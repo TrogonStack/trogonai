@@ -178,24 +178,18 @@ fn assert_durable_turns(home: &Path) {
                 let bytes = std::fs::read(directory.join("session.json")).ok()?;
                 let metadata: Value = serde_json::from_slice(&bytes).unwrap();
                 let root = Path::new(metadata["workspace_root"].as_str().unwrap());
-                (root.canonicalize().unwrap() == workspace).then_some((directory, metadata))
+                (root.canonicalize().unwrap() == workspace).then_some(directory)
             })
             .collect();
         assert_eq!(matching.len(), 1, "one durable session for {label}");
-        let (directory, metadata) = &matching[0];
-        assert_eq!(metadata["history_len"], 1, "complete durable history for {label}");
-        let events = std::fs::read_to_string(directory.join("events.jsonl")).unwrap();
-        let turns: Vec<Value> = events
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .filter(|event| event["kind"] == "history_turn_committed")
-            .collect();
+        let directory = &matching[0];
+        let state = terminal_acceptance_tests::saved_session_state(directory);
+        let turns = state.history.turns();
         assert_eq!(turns.len(), 1, "one committed turn for {label}");
         assert!(
-            turns[0]["payload"]["turn"]["assistant"]
-                .as_str()
-                .unwrap()
-                .contains("shared-refresh-ok")
+            turns[0]
+                .assistant_text()
+                .is_some_and(|text| text.contains("shared-refresh-ok"))
         );
     }
 }

@@ -37,11 +37,25 @@ pub(crate) fn schedule_from_view(view: &projections_v1::ScheduleProjection) -> R
     let delivery = view.delivery.as_option().ok_or_else(|| malformed("missing delivery"))?;
     let message = view.message.as_option().ok_or_else(|| malformed("missing message"))?;
 
+    let status = status_from_proto(view.status.as_option());
+    let completed = view.completed.unwrap_or(false);
     Ok(Schedule {
         id: view.schedule_id.clone(),
-        status: status_from_proto(view.status.as_option()),
-        completed: view.completed.unwrap_or(false),
-        next_occurrence_at: view.next_occurrence_at.as_option().map(timestamp_to_datetime),
+        status,
+        completed,
+        catchup_window: schedule
+            .catchup_window
+            .as_option()
+            .map(trogonai_proto::convert::std_from_duration)
+            .transpose()
+            .map_err(|_| malformed("invalid catch-up window"))?,
+        // The aggregate can still record an in-flight wakeup while paused.
+        // That retained timestamp is not a future run.
+        next_occurrence_at: view
+            .next_occurrence_at
+            .as_option()
+            .filter(|_| !completed && status == ScheduleEventStatus::Scheduled)
+            .map(timestamp_to_datetime),
         last_occurrence_at: view.last_occurrence_at.as_option().map(timestamp_to_datetime),
         schedule: schedule_from_proto(schedule)?,
         delivery: delivery_from_proto(delivery)?,

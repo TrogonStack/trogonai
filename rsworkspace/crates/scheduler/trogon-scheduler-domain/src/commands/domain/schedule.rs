@@ -88,6 +88,20 @@ impl Schedule {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CatchupWindow(Duration);
+
+impl CatchupWindow {
+    pub fn new(duration: Duration) -> Result<Self, trogonai_proto::convert::DurationConversionError> {
+        trogonai_proto::convert::duration_from_std(duration)?;
+        Ok(Self(duration))
+    }
+
+    pub fn as_duration(self) -> Duration {
+        self.0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct EveryDuration(Duration);
 

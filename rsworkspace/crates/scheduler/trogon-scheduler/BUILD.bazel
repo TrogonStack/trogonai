@@ -9,6 +9,7 @@ workspace_crate(
     ],
     # These start NATS and Postgres in containers through Docker.
     integration_tests = {
+        "command_host": {"tags": ["requires-network"]},
         "integration": {"tags": ["requires-network"]},
         "postgres_projection": {"tags": ["requires-network"]},
         "postgres_projector_e2e": {"tags": ["requires-network"]},

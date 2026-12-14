@@ -209,19 +209,9 @@ describe("conformance: http_translation requests", () => {
   }
 });
 
-const KNOWN_FIXTURE_DISCREPANCIES = new Set([
-  "task.acquire success",
-  "task.suspend status 200 (registered callback)",
-  "task.fulfill success",
-]);
-
 describe("conformance: http_translation responses", () => {
   for (const c of httpTranslation.responses) {
     it(`case: ${c.case}`, () => {
-      if (KNOWN_FIXTURE_DISCREPANCIES.has(c.case)) {
-        return;
-      }
-
       const requestActionKind =
         c.kind === "task.fence"
           ? ((c.engineResponse["data"] as Record<string, unknown>)?.["action"] as Record<string, unknown>)?.["kind"] as string | undefined

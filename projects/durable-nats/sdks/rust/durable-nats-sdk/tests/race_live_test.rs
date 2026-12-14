@@ -261,14 +261,23 @@ impl Live {
         }
     }
 
+    // Requests carry no time of their own; only an explicit tick moves the
+    // engine's work to a chosen instant.
     async fn debug_send(&self, kind: &str, data: Value, now: i64) -> Value {
+        let tick = self
+            .nats_send("debug.tick", json!({ "time": now }), now)
+            .await;
+        assert_eq!(tick["head"]["status"], 200, "{tick}");
+        self.nats_send(kind, data, now).await
+    }
+
+    async fn nats_send(&self, kind: &str, data: Value, now: i64) -> Value {
         let request = json!({
             "kind": kind,
             "head": {
-                "corrId": format!("debug-{now}"),
+                "corrId": format!("debug-{kind}-{now}"),
                 "version": VERSION,
                 "workflow:origin": self.group,
-                "workflow:debug_time": now,
             },
             "data": data,
         });
@@ -276,7 +285,7 @@ impl Live {
             .nats
             .send(request.to_string())
             .await
-            .expect("debug-time request");
+            .expect("debug request");
         serde_json::from_str(&raw).expect("response json")
     }
 
@@ -468,7 +477,7 @@ async fn run_timed_wait_case(
 ) -> anyhow::Result<()> {
     let mut registry = Registry::new();
     register_timed_wait(&mut registry);
-    let Some(live) = Live::start(registry).await else {
+    let Some(live) = Live::start_with_extra_args(registry, vec!["--debug".to_owned()]).await else {
         return Ok(());
     };
 
@@ -750,7 +759,7 @@ async fn live_race_two_timers_due_in_one_dispatch_is_deterministic() -> anyhow::
     let second = now_ms() + 60_000;
     let mut registry = Registry::new();
     register_two_timers(&mut registry, first, second);
-    let Some(live) = Live::start(registry).await else {
+    let Some(live) = Live::start_with_extra_args(registry, vec!["--debug".to_owned()]).await else {
         return Ok(());
     };
 
@@ -777,7 +786,7 @@ async fn live_race_two_timers_with_the_same_deadline_use_id_order() -> anyhow::R
     let deadline = now_ms() + 120_000;
     let mut registry = Registry::new();
     register_two_timers(&mut registry, deadline, deadline);
-    let Some(live) = Live::start(registry).await else {
+    let Some(live) = Live::start_with_extra_args(registry, vec!["--debug".to_owned()]).await else {
         return Ok(());
     };
 
@@ -808,7 +817,7 @@ async fn live_race_root_deadline_during_a_race_is_unchanged_by_late_children() -
 {
     let mut registry = Registry::new();
     register_race_two_children(&mut registry);
-    let Some(live) = Live::start(registry).await else {
+    let Some(live) = Live::start_with_extra_args(registry, vec!["--debug".to_owned()]).await else {
         return Ok(());
     };
 

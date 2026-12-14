@@ -332,6 +332,19 @@ impl JetStreamPublisher for InMemoryExecution {
     }
 }
 
+impl crate::processor::execution::execution_schedules::LatestPayload for InMemoryExecution {
+    async fn latest_payload(
+        &self,
+        subject: &crate::commands::domain::SamplingSubject,
+    ) -> Result<Bytes, crate::processor::execution::execution_schedules::ExecutionScheduleWriteError> {
+        self.payload_for(subject.as_str()).ok_or_else(|| {
+            crate::processor::execution::execution_schedules::ExecutionScheduleWriteError::Sample {
+                source: Box::new(InMemoryError("missing sample".into())),
+            }
+        })
+    }
+}
+
 impl JetStreamSubjectPurger for InMemoryExecution {
     type PurgeResponse = ();
     type Error = InMemoryError;
@@ -440,6 +453,17 @@ impl MemoryEventStore {
         }))
         .unwrap()
         .events
+    }
+
+    /// Stores an already-built event as the next one in its stream, so a test
+    /// can process a hand-built creation and still arm against the aggregate.
+    pub fn seed(&self, stream_event: &StreamEvent) {
+        self.streams
+            .lock()
+            .unwrap()
+            .entry(stream_event.stream_id.clone())
+            .or_default()
+            .push(stream_event.event.clone());
     }
 
     fn position_for_len(len: usize) -> Option<StreamPosition> {

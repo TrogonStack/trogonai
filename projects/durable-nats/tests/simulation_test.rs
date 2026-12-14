@@ -7,6 +7,8 @@
 
 mod simulation;
 
+use simulation::drift;
+
 use std::future::Future;
 use std::path::Path;
 
@@ -129,6 +131,8 @@ fn report_failure(failure: &Failure, minimized: Option<(&RunConfig, &Failure)>) 
         failure.config.seed, failure.violation.invariant, failure.violation.detail
     );
     eprintln!("bounds: {:?}", failure.config.bounds);
+    let trace = minimized.map_or(&failure.trace, |(_, failed)| &failed.trace);
+    eprintln!("{}", trace.join("\n"));
     eprintln!(
         "replay seed: {}",
         replay_seed_command(failure.config.seed, failure.config.bounds.events)
@@ -256,7 +260,18 @@ fn default_seed_range_is_deterministic_and_faults_fire() {
     let bounds = bounds();
     let single = std::env::var("DURABLE_SIM_SEED").is_ok();
     let mut aggregate = Aggregate::default();
+    let check_interactions = seeds == (0..DEFAULT_SEEDS).collect::<Vec<_>>();
+    let mut counts = Default::default();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    let mut pipeline_digests = Vec::new();
+    assert!(!seeds.is_empty(), "empty seed plan");
+    println!("seed range {}..={}", seeds[0], seeds.last().unwrap());
     for seed in seeds {
+        pipeline_digests.push(runtime.block_on(simulation::replay::check(seed, &mut counts)));
         let config = schedule::config_for_seed(seed, bounds);
         match block_on(schedule::run_schedule(config)) {
             Ok(report) => {
@@ -278,7 +293,14 @@ fn default_seed_range_is_deterministic_and_faults_fire() {
         bounds.events,
         aggregate.digest
     );
+    println!(
+        "pipeline trace_digest={}",
+        simulation::model::trace_digest(&pipeline_digests)
+    );
     print_stats(&aggregate.stats);
+    if check_interactions {
+        simulation::replay::coverage(&counts);
+    }
     if !single {
         assert_fault_coverage(&aggregate.stats);
     }
@@ -389,6 +411,14 @@ fn run_case(case: &Case) {
 #[test]
 fn replay_stored_cases() {
     let only = std::env::var("DURABLE_SIM_CASE").ok();
+    if let Some(path) = only.as_deref().map(Path::new) {
+        if path.parent().is_some_and(|p| p.ends_with("pipeline")) {
+            return block_on(simulation::replay::replay_fixture(path));
+        }
+    }
+    if only.is_none() {
+        assert!(block_on(simulation::replay::replay_directory(false)) > 0);
+    }
     let mut cases = fixtures::load_cases();
     if let Some(path) = only {
         let name = Path::new(&path)
@@ -416,10 +446,16 @@ fn replay_stored_cases() {
 #[test]
 #[ignore = "replays a stored case that demonstrates a real engine defect"]
 fn replay_known_defect_cases() {
+    let mut executed = block_on(simulation::replay::replay_directory(true));
     for case in fixtures::load_cases() {
         if case.name.starts_with("known_defect_") {
             run_case(&case);
+            executed += 1;
         }
+    }
+    println!("known defects replayed={executed}");
+    if executed == 0 {
+        println!("empty known-defect set, no defect coverage");
     }
 }
 
@@ -509,33 +545,13 @@ async fn drift_against_broker(config: RunConfig) -> anyhow::Result<()> {
     durable_nats::stream::ensure_stream(&js, 1).await?;
     let kv = durable_nats::stream::ensure_kv(&js).await?;
 
-    let expected =
-        schedule::run_schedule_with_engine(config.clone(), SimEngine::with_start(DRIFT_START_MS))
-            .await
-            .map_err(|failure| {
-                anyhow::anyhow!(
-                    "in-memory schedule failed {}: {}",
-                    failure.violation.invariant,
-                    failure.violation.detail
-                )
-            })?;
+    let expected = drift::capture(config.clone(), SimEngine::with_start(DRIFT_START_MS)).await?;
     let engine = simulation::engine::NatsEngine::with_start(&nc, &js, &kv, DRIFT_START_MS);
-    let actual = schedule::run_schedule_with_engine(config, engine)
-        .await
-        .map_err(|failure| {
-            anyhow::anyhow!(
-                "broker schedule failed {}: {}",
-                failure.violation.invariant,
-                failure.violation.detail
-            )
-        })?;
-
-    assert_eq!(actual.final_promises, expected.final_promises);
-    assert_eq!(actual.effect_counts, expected.effect_counts);
+    let actual = drift::capture(config, engine).await?;
+    drift::compare(&expected, &actual)?;
     println!(
-        "drift check matched {} promises and {} effects",
-        actual.final_promises.len(),
-        actual.effect_counts.values().sum::<u64>()
+        "broker replay matched public history, broker trace_digest={}",
+        actual.report.trace_digest
     );
     container.rm().await?;
     Ok(())

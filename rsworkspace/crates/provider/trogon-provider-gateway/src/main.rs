@@ -5,6 +5,7 @@ mod cli;
 mod config;
 mod constants;
 mod error;
+mod model_request;
 mod server;
 mod telemetry;
 
@@ -16,15 +17,16 @@ use trogon_std::fs::SystemFs;
 #[cfg_attr(coverage_nightly, coverage(off))]
 async fn main() -> Result<(), error::Error> {
     let cli = cli::Cli::parse();
+    if let Some(cli::Command::ModelRequest { settings }) = &cli.command {
+        init_runtime();
+        let result = model_request::run(settings).await;
+        let shutdown = shutdown_telemetry();
+        result?;
+        shutdown?;
+        return Ok(());
+    }
     let config = config::load(&cli, &SystemEnv)?;
-    trogon_std::tls::install_default_crypto_provider();
-
-    trogon_telemetry::init_logger(
-        trogon_telemetry::ServiceName::TrogonProviderGateway,
-        [],
-        &SystemEnv,
-        &SystemFs,
-    );
+    init_runtime();
 
     let health = trogon_provider_gateway::Health::default();
     let result = match server::bind(config.bind_addr()).await {
@@ -39,12 +41,27 @@ async fn main() -> Result<(), error::Error> {
         }
         Err(error) => Err(error),
     };
+    let shutdown = shutdown_telemetry();
+    result?;
+    shutdown?;
+    Ok(())
+}
+
+fn init_runtime() {
+    trogon_std::tls::install_default_crypto_provider();
+    trogon_telemetry::init_logger(
+        trogon_telemetry::ServiceName::TrogonProviderGateway,
+        [],
+        &SystemEnv,
+        &SystemFs,
+    );
+}
+
+fn shutdown_telemetry() -> Result<(), trogon_telemetry::TelemetryShutdownError> {
     let shutdown = trogon_telemetry::shutdown_otel();
     if let Err(error) = &shutdown {
         tracing::error!(%error, "OpenTelemetry shutdown failed");
     }
 
-    result?;
-    shutdown?;
-    Ok(())
+    shutdown
 }

@@ -54,6 +54,23 @@ workflow runs it on pull requests that touch the harness crates or the model.
 
 ## Models
 
+### Decider store
+
+[DeciderStore.tla](decider-store/DeciderStore.tla) checks conditional
+batch appends, complete suffix reads and lost acknowledgements for one
+retained stream. [AppendRecovery.tla](decider-recovery/AppendRecovery.tla)
+checks whether a delayed original can race a guarded resend safely after
+broker deduplication expires. Run `mise run verification:decider-store` to check the
+[store contract](../projects/decider-store-contract/README.md) against
+the in-memory and JetStream adapters and replay the JetStream trace.
+
+### Scheduler wakeup journal
+
+The [journal model](decider-journal/JournalRecovery.tla) checks first-create
+ownership and confirmation across application crashes and lost replies.
+Run `mise run verification:scheduler-journal` for its checks and the
+[RRULE journal contract](../projects/decider-store-contract/JOURNAL.md).
+
 ### `acp-commands`: agent hosts consuming COMMANDS
 
 Agent hosts pull commands from one shared JetStream durable

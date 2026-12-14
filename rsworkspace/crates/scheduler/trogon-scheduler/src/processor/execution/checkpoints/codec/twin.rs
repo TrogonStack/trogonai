@@ -41,6 +41,7 @@ pub fn schedule_to_checkpoint(value: v1::Schedule) -> checkpoints_v1::Schedule {
 
 pub fn schedule_from_checkpoint(value: checkpoints_v1::Schedule) -> v1::Schedule {
     v1::Schedule {
+        catchup_window: Default::default(),
         kind: value.kind.map(|kind| match kind {
             CheckpointScheduleKind::At(at) => EventScheduleKind::At(Box::new(v1::schedule::At { at: at.at })),
             CheckpointScheduleKind::Every(every) => {

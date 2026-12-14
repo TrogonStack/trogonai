@@ -45,6 +45,7 @@ pub struct RelayFetch {
     pub method: String,
     pub path_and_query: String,
     pub content_type: String,
+    /// Extra signed header names may contain only lowercase ASCII letters, digits and hyphens.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub created_at: i64,

@@ -26,12 +26,13 @@ use async_trait::async_trait;
 use futures_channel::oneshot;
 use trogonai_harness_host::{ApprovalDecision, ContractApprover};
 use trogonai_harness_types::contract::TaskContract;
-use wasmtime::component::{Component, HasSelf, Linker};
-use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
+use wasmtime::component::{HasSelf, Linker};
+use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 
 #[allow(missing_docs)]
 mod bindings;
 
+use crate::embedded_component::{ComponentCode, component_engine_config};
 use bindings::exports::trogonstack::trogonai_contract::approver::Decision;
 use bindings::{ContractApprover as ApproverWorld, ContractApproverPre};
 
@@ -62,13 +63,13 @@ pub struct ContractApproverComponent {
 
 struct Prepared {
     engine: Engine,
-    bytes: Vec<u8>,
+    code: ComponentCode,
     instance: OnceLock<Result<ContractApproverPre<ApproverState>, String>>,
 }
 
 impl Prepared {
     fn instance(&self) -> &Result<ContractApproverPre<ApproverState>, String> {
-        self.instance.get_or_init(|| compile(&self.engine, &self.bytes))
+        self.instance.get_or_init(|| compile(&self.engine, &self.code))
     }
 }
 
@@ -102,14 +103,12 @@ impl ContractApproverComponent {
     ///
     /// Returns [`ContractApproverLoadError::Engine`] when the engine cannot be
     /// configured.
-    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, ContractApproverLoadError> {
-        let mut config = Config::new();
-        config.wasm_component_model_async(true);
-        config.epoch_interruption(true);
-        let engine = Engine::new(&config).map_err(|error| ContractApproverLoadError::Engine(error.to_string()))?;
+    pub fn from_bytes(code: impl Into<ComponentCode>) -> Result<Self, ContractApproverLoadError> {
+        let engine = Engine::new(&component_engine_config())
+            .map_err(|error| ContractApproverLoadError::Engine(error.to_string()))?;
         let prepared = Arc::new(Prepared {
             engine,
-            bytes,
+            code: code.into(),
             instance: OnceLock::new(),
         });
         let compiling = Arc::clone(&prepared);
@@ -141,8 +140,8 @@ impl ContractApproverComponent {
     }
 }
 
-fn compile(engine: &Engine, bytes: &[u8]) -> Result<ContractApproverPre<ApproverState>, String> {
-    let component = Component::new(engine, bytes).map_err(|error| error.to_string())?;
+fn compile(engine: &Engine, code: &ComponentCode) -> Result<ContractApproverPre<ApproverState>, String> {
+    let component = code.load(engine).map_err(|error| error.to_string())?;
     let mut linker = Linker::<ApproverState>::new(engine);
     // The only import a policy is offered. Anything else it names stays
     // unresolved, so instantiate_pre refuses the component.

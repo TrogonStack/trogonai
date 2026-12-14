@@ -20,7 +20,7 @@ import pytest
 
 from durable_nats_sdk.durable import _make_envelope
 from tests.test_child_suspend_e2e import _start
-from tests.live_harness import _E2E_ENABLED, _SKIP_MSG, live_engine_factory
+from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = [
     pytest.mark.asyncio,

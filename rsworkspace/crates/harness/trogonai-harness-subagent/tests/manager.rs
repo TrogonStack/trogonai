@@ -25,7 +25,7 @@ use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::relationship_index::page_file_name;
 use trogonai_harness_session::root::SessionsRoot;
-use trogonai_harness_session::start::start_writable_session;
+use trogonai_harness_session::start::start_event_log_session;
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::store_types::SessionListScope;
 use trogonai_harness_session::summary_index::{MigrationCursor, RELATIONSHIP_MIGRATION_CANDIDATE_LIMIT};
@@ -202,7 +202,7 @@ impl Env {
             .put_dir(Profile::SESSIONS_DIR, FileMode::PRIVATE_DIR);
         let store = Self::store_over(&home);
         for name in names {
-            let started = block_on(start_writable_session(
+            let started = block_on(start_event_log_session(
                 &store,
                 DurableSessionState::new(session(name), workspace(), UnixMillis::new(1), preferences()),
                 &Options::default(),

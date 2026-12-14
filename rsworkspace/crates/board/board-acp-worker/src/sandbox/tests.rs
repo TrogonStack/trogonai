@@ -11,6 +11,7 @@ fn settings() -> SandboxSettings {
         repo_url: "https://example.com/repo.git".into(),
         default_sha: "HEAD".into(),
         env: BTreeMap::from([("TROGONAI_AGENT_PROVIDER".to_owned(), "local".to_owned())]),
+        network: NetworkPolicy::DenyAll,
         cpu_seconds: NonZeroU32::new(60).unwrap(),
         memory_mib: NonZeroU32::new(512).unwrap(),
         ttl: Duration::from_secs(3600),
@@ -179,4 +180,22 @@ async fn nothing_listening_does_not_answer() {
     let address = listener.local_addr().unwrap().to_string();
     drop(listener);
     assert!(!answers(&address).await);
+}
+
+#[test]
+fn the_lease_carries_the_configured_network_policy() {
+    let network: NetworkPolicy = serde_json::from_value(serde_json::json!({
+        "user_defined": {
+            "rules": [{ "domain": "models.example.com", "action": "pass_through" }],
+            "allow_ranges": [],
+            "deny_ranges": [],
+        }
+    }))
+    .unwrap();
+    let settings = SandboxSettings {
+        network: network.clone(),
+        ..settings()
+    };
+    let request = lease_request(&settings, "key-1", &thread_labelled(&[])).unwrap();
+    assert_eq!(request.spec.network_policy(), Some(&network));
 }

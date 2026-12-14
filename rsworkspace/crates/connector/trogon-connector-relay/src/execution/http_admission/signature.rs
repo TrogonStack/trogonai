@@ -250,7 +250,7 @@ fn is_component_identifier(component: &str) -> bool {
     !component.is_empty()
         && component
             .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'@' | b'-'))
+            .all(|byte| byte == b'@' || crate::is_signed_header_name_byte(byte))
 }
 
 fn parse_parameters(mut input: &str) -> Result<Vec<(&str, ParameterValue)>, HttpProofError> {

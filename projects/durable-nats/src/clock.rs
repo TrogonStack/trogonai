@@ -1,4 +1,4 @@
-//! One shared notion of "now" for outbox leases, taken from NATS server time.
+//! Broker time for workflow deadlines and best-effort outbox leases.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,6 +11,93 @@ const OFFSET_WINDOW: usize = 32;
 
 /// How often the background task re-probes the server clock.
 pub const PROBE_INTERVAL: Duration = Duration::from_secs(30);
+
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+pub const DEADLINE_MAX_SAMPLE_AGE_MS: i64 =
+    (2 * PROBE_INTERVAL.as_millis() + PROBE_TIMEOUT.as_millis()) as i64;
+pub const DEADLINE_MAX_UNCERTAINTY_MS: i64 = PROBE_TIMEOUT.as_millis() as i64 / 5;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Authority {
+    pub stream_created_nanos: i128,
+    pub leader: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Readiness {
+    Healthy,
+    Degraded,
+    Unready,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClockFailure {
+    NoSample,
+    StaleSample,
+    ExcessiveUncertainty,
+    ProbeFailed,
+    ProbeTimedOut,
+    LeadershipChanged,
+    Suspended,
+}
+
+#[derive(Debug, Clone)]
+pub struct DeadlineDiagnostics {
+    pub state: Readiness,
+    pub deadline_now_ms: Option<i64>,
+    pub offset_ms: Option<i64>,
+    pub age_ms: Option<i64>,
+    pub uncertainty_ms: Option<i64>,
+    pub failure_cause: Option<ClockFailure>,
+    pub authority: Option<Authority>,
+}
+
+#[derive(Debug, Default)]
+struct DeadlineSamples {
+    sample: Option<ClockProbe>,
+    failure: Option<ClockFailure>,
+    authority: Option<Authority>,
+}
+
+impl DeadlineSamples {
+    fn record(&mut self, probe: ClockProbe) {
+        if probe.precise() {
+            self.sample = Some(probe);
+            self.failure = None;
+        } else {
+            if self.sample.is_none_or(|p| !p.precise()) {
+                self.sample = Some(probe);
+            }
+            self.failure = Some(ClockFailure::ExcessiveUncertainty);
+        }
+    }
+
+    fn failure_at(&self, now: MonotonicMillis) -> Option<ClockFailure> {
+        match self.sample {
+            None => Some(self.failure.unwrap_or(ClockFailure::NoSample)),
+            Some(p) if !p.precise() => Some(ClockFailure::ExcessiveUncertainty),
+            Some(p) if !(0..=DEADLINE_MAX_SAMPLE_AGE_MS).contains(&p.age(now)) => {
+                Some(ClockFailure::StaleSample)
+            }
+            Some(_) => None,
+        }
+    }
+
+    fn now(&self, now: MonotonicMillis) -> Option<i64> {
+        let probe = self.sample?;
+        self.failure_at(now).is_none().then(|| {
+            // Receipt follows the broker stamp. Subtract the fractional tick
+            // that can be counted when both local readings round down.
+            let elapsed = (probe.age(now) - 1).max(0);
+            probe.server_millis.saturating_add(elapsed)
+        })
+    }
+
+    fn invalidate(&mut self, failure: ClockFailure) {
+        self.sample = None;
+        self.failure = Some(failure);
+    }
+}
 
 /// Deliveries older than this stop counting, so a backward step of the server
 /// clock stops inflating the estimate once the samples taken before it expire.
@@ -92,6 +179,18 @@ pub struct ClockProbe {
 }
 
 impl ClockProbe {
+    fn uncertainty(self) -> i64 {
+        self.received.0.saturating_sub(self.sent.0)
+    }
+
+    fn precise(self) -> bool {
+        (0..=DEADLINE_MAX_UNCERTAINTY_MS).contains(&self.uncertainty())
+    }
+
+    fn age(self, now: MonotonicMillis) -> i64 {
+        now.0.saturating_sub(self.received.0)
+    }
+
     pub fn local_midpoint(&self) -> MonotonicMillis {
         self.sent.midpoint(self.received)
     }
@@ -130,6 +229,7 @@ impl Delivery {
 
 #[derive(Debug, Default)]
 struct Samples {
+    deadline: DeadlineSamples,
     probe: Option<ClockOffset>,
     deliveries: VecDeque<Delivery>,
     last_read: Option<LocalReading>,
@@ -146,6 +246,7 @@ impl Samples {
             .is_some_and(|last| reading.unseen_since(&last) > SUSPEND_GAP_MS);
         self.last_read = Some(reading);
         if suspended {
+            self.deadline.invalidate(ClockFailure::Suspended);
             self.probe = None;
             self.deliveries.clear();
             self.measured_since = Some(reading.monotonic);
@@ -160,6 +261,7 @@ impl Samples {
 
     fn record_probe(&mut self, probe: ClockProbe) {
         if self.measured_after_suspend(probe.sent) {
+            self.deadline.record(probe);
             let offset = ClockOffset::between(probe.server_millis, probe.local_midpoint());
             self.probe = Some(offset);
         }
@@ -267,6 +369,49 @@ impl ServerClock {
         self.samples().wakes
     }
 
+    pub fn deadline_now(&self) -> Option<i64> {
+        let (samples, reading) = self.read();
+        samples.deadline.now(reading.monotonic)
+    }
+
+    pub fn deadline_diagnostics(&self) -> DeadlineDiagnostics {
+        let (samples, reading) = self.read();
+        let d = &samples.deadline;
+        let now = reading.monotonic;
+        let unavailable = d.failure_at(now);
+        DeadlineDiagnostics {
+            state: if unavailable.is_some() {
+                Readiness::Unready
+            } else if d.failure.is_some() {
+                Readiness::Degraded
+            } else {
+                Readiness::Healthy
+            },
+            deadline_now_ms: d.now(now),
+            offset_ms: d
+                .sample
+                .map(|p| p.server_millis.saturating_sub(p.received.0)),
+            age_ms: d.sample.map(|p| p.age(now)),
+            uncertainty_ms: d.sample.map(ClockProbe::uncertainty),
+            failure_cause: unavailable.or(d.failure),
+            authority: d.authority.clone(),
+        }
+    }
+
+    pub(crate) fn probe_failed(&self, failure: ClockFailure) {
+        self.samples().deadline.failure = Some(failure);
+    }
+
+    pub(crate) fn observe_authority(&self, authority: Option<Authority>) {
+        let mut samples = self.samples();
+        let d = &mut samples.deadline;
+        let changed = authority.is_none() || (d.authority.is_some() && d.authority != authority);
+        if changed {
+            d.invalidate(ClockFailure::LeadershipChanged);
+        }
+        d.authority = authority;
+    }
+
     pub fn now(&self) -> i64 {
         let (samples, reading) = self.read();
         match samples.estimate_at(reading.monotonic) {
@@ -287,7 +432,16 @@ impl ServerClock {
     /// Records a probe of the server clock. The server stamped it somewhere
     /// between send and receive, so the midpoint is the local time it pairs with.
     pub fn observe_probe(&self, probe: ClockProbe) {
-        self.read().0.record_probe(probe);
+        self.install_probe(probe, self.wake_count());
+    }
+
+    pub(crate) fn install_probe(&self, probe: ClockProbe, started: WakeCount) {
+        let (mut samples, _) = self.read();
+        // Sleep can leave the monotonic millisecond unchanged.
+        if samples.wakes != started {
+            return;
+        }
+        samples.record_probe(probe);
     }
 
     /// Records a server timestamp for a message received at `local`.
@@ -490,6 +644,29 @@ mod tests {
     }
 
     #[test]
+    fn suspension_during_probe_installation_invalidates_same_millisecond_samples() {
+        for intervening_read in [false, true] {
+            let local = ManualSources::new(1_000_000, 0);
+            let clock = local.clock();
+            let started = clock.wake_count();
+            let sample = probe_at(clock.monotonic_now().0, 1_000_000);
+            local.sleep(600_000);
+            if intervening_read {
+                assert_eq!(clock.deadline_now(), None);
+            }
+            clock.install_probe(sample, started);
+            assert_eq!(clock.deadline_now(), None);
+            assert_eq!(
+                clock.deadline_diagnostics().failure_cause,
+                Some(ClockFailure::Suspended)
+            );
+            assert_eq!(clock.now(), 1_600_000);
+            clock.install_probe(probe_at(0, 1_600_000), clock.wake_count());
+            assert_eq!(clock.deadline_now(), Some(1_600_000));
+        }
+    }
+
+    #[test]
     fn samples_measured_before_a_sleep_are_ignored() {
         let local = ManualSources::new(1_000_000, 0);
         let clock = local.clock();
@@ -532,5 +709,107 @@ mod tests {
         assert!(clock.clone().begin_sync().is_none());
         drop(guard);
         assert!(clock.begin_sync().is_some());
+    }
+
+    #[test]
+    fn deadline_clock_does_not_round_a_partial_millisecond_up() {
+        // Receipt at 1.9 ms and dispatch at 2.1 ms on the local clock can
+        // both fall within the broker's millisecond 50,000.
+        let local = ManualSources::new(50_000, 1);
+        let clock = local.clock();
+        clock.observe_probe(probe_at(1, 50_000));
+        assert_eq!(clock.deadline_now(), Some(50_000));
+        local.advance(1);
+        assert_eq!(clock.deadline_now(), Some(50_000));
+        local.advance(1);
+        assert_eq!(clock.deadline_now(), Some(50_001));
+    }
+
+    #[test]
+    fn deadline_clock_uses_only_a_fresh_conservative_probe() {
+        let local = ManualSources::new(700_000, 1_000);
+        let clock = local.clock();
+        clock.observe(900_000);
+        assert_eq!(clock.deadline_now(), None);
+        clock.observe_probe(ClockProbe {
+            sent: MonotonicMillis(0),
+            received: MonotonicMillis(1_000),
+            server_millis: 50_000,
+        });
+        assert_eq!(clock.deadline_now(), Some(50_000));
+        assert_eq!(clock.now(), 900_000);
+        local.step_wall(-400_000);
+        local.advance(65_000);
+        assert_eq!(clock.deadline_now(), Some(114_999));
+        local.advance(1);
+        assert_eq!(clock.deadline_now(), None);
+        clock.observe_probe(probe_at(66_001, 115_100));
+        assert_eq!(clock.deadline_now(), Some(115_100));
+        local.sleep(100_000);
+        assert_eq!(clock.deadline_now(), None);
+    }
+
+    #[test]
+    fn deadline_clock_rejects_uncertain_samples() {
+        let clock = ServerClock::with_local_source(|| 2_000);
+        clock.observe_probe(ClockProbe {
+            sent: MonotonicMillis(999),
+            received: MonotonicMillis(2_000),
+            server_millis: 10_000,
+        });
+        assert_eq!(clock.deadline_now(), None);
+    }
+
+    #[test]
+    fn deadline_clock_reports_loss_staleness_and_authority_recovery() {
+        let local = ManualSources::new(0, 0);
+        let clock = local.clock();
+        let leader = |name: &str| {
+            Some(Authority {
+                stream_created_nanos: 1,
+                leader: Some(name.into()),
+            })
+        };
+        assert_eq!(
+            clock.deadline_diagnostics().failure_cause,
+            Some(ClockFailure::NoSample)
+        );
+        clock.observe_authority(leader("A"));
+        clock.observe_probe(probe_at(0, 100));
+        for failure in [ClockFailure::ProbeFailed, ClockFailure::ProbeTimedOut] {
+            clock.probe_failed(failure);
+            let health = clock.deadline_diagnostics();
+            assert_eq!(health.state, Readiness::Degraded);
+            assert_eq!(health.deadline_now_ms, Some(100));
+            assert_eq!(health.failure_cause, Some(failure));
+        }
+        local.advance(65_001);
+        let health = clock.deadline_diagnostics();
+        assert_eq!(health.state, Readiness::Unready);
+        assert_eq!(health.failure_cause, Some(ClockFailure::StaleSample));
+        assert_eq!(
+            (health.offset_ms, health.age_ms, health.uncertainty_ms),
+            (Some(100), Some(65_001), Some(0))
+        );
+        clock.observe_probe(probe_at(65_001, 70_000));
+        assert_eq!(clock.deadline_diagnostics().state, Readiness::Healthy);
+        for authority in [
+            leader("B"),
+            Some(Authority {
+                stream_created_nanos: 2,
+                leader: Some("B".into()),
+            }),
+            None,
+        ] {
+            clock.observe_authority(authority);
+            assert_eq!(clock.deadline_now(), None);
+            assert_eq!(
+                clock.deadline_diagnostics().failure_cause,
+                Some(ClockFailure::LeadershipChanged)
+            );
+            clock.observe_authority(leader("A"));
+            clock.observe_probe(probe_at(65_001, 69_000));
+            assert_eq!(clock.deadline_now(), Some(69_000));
+        }
     }
 }

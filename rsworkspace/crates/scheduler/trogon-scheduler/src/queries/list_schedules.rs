@@ -10,7 +10,23 @@ use super::read_model::Schedule;
 #[derive(Debug, Clone, Default)]
 pub struct ListSchedules;
 
+/// Trusted administrative read across namespaces. Use [`run_for_owner`] for end-user queries.
 pub async fn run<K>(store: &K, _command: ListSchedules) -> Result<Vec<Schedule>, SchedulerError>
+where
+    K: JetStreamKvGet + JetStreamKvKeys,
+{
+    list(store, None).await
+}
+
+/// Lists the verified owner's schedules. Only matching values are fetched.
+pub async fn run_for_owner<K>(store: &K, owner: crate::ScheduleOwner) -> Result<Vec<Schedule>, SchedulerError>
+where
+    K: JetStreamKvGet + JetStreamKvKeys,
+{
+    list(store, Some(owner)).await
+}
+
+async fn list<K>(store: &K, owner: Option<crate::ScheduleOwner>) -> Result<Vec<Schedule>, SchedulerError>
 where
     K: JetStreamKvGet + JetStreamKvKeys,
 {
@@ -23,7 +39,7 @@ where
     while let Some(result) = keys.next().await {
         let key =
             result.map_err(|source| SchedulerError::kv_source("failed to read projected schedule key", source))?;
-        if key == SCHEDULES_CHECKPOINT_KEY {
+        if key == SCHEDULES_CHECKPOINT_KEY || owner.is_some_and(|owner| !owner.owns_key(&key)) {
             continue;
         }
         let Some(value) = store
@@ -36,7 +52,8 @@ where
         // One corrupt entry must not suppress every other schedule in the listing.
         // Skip it with a warning; catch-up rebuilds the read model on restart.
         match decode_schedule(&value) {
-            Ok(job) => jobs.push(job),
+            Ok(job) if job.id == key => jobs.push(job),
+            Ok(_) => tracing::warn!(%key, "skipping projected schedule with a mismatched identifier"),
             Err(source) => {
                 tracing::warn!(%key, %source, "skipping unreadable projected schedule entry during list");
             }

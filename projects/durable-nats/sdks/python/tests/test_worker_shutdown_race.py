@@ -116,6 +116,12 @@ class _HeartbeatNetwork(LocalNetwork):
         self.fulfilled = asyncio.Event()
         self.events: list[str] = []
 
+    def _expire_due_leases_nolock(self, now: int) -> None:
+        # The held heartbeat never renews the short lease these tests use, so
+        # on a slow machine the lease would lapse before the fulfill. The tests
+        # are about stop waiting for that heartbeat, not about lease expiry.
+        return None
+
     async def send(self, envelope):
         if envelope.kind == "task.heartbeat":
             self.heartbeat_started.set()

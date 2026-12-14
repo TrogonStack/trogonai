@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::embedded_component::{ComponentCode, component_engine_config};
 use bytes::Bytes;
 use http_body_util::BodyExt;
 use http_body_util::combinators::UnsyncBoxBody;
@@ -32,7 +33,7 @@ use trogonai_harness_telemetry::{
     TurnOutcome,
 };
 use wasmtime::component::{Component, Linker, ResourceTable};
-use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
+use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 use wasmtime_wasi::clocks::{WasiClocksCtx, WasiClocksCtxView, WasiClocksView};
 use wasmtime_wasi::random::{WasiRandomCtx, WasiRandomView};
 use wasmtime_wasi_http::{
@@ -267,10 +268,7 @@ impl WasiRandomView for State {
 ///
 /// [`OtlpExportError::Component`] when the engine cannot be configured.
 pub fn exporter_engine() -> Result<Engine, OtlpExportError> {
-    let mut config = Config::new();
-    config.wasm_component_model_async(true);
-    config.epoch_interruption(true);
-    Engine::new(&config).map_err(|error| OtlpExportError::Component(error.to_string()))
+    Engine::new(&component_engine_config()).map_err(|error| OtlpExportError::Component(error.to_string()))
 }
 
 /// A loaded, configured exporter instance. Mutable access serializes calls.
@@ -284,16 +282,18 @@ pub struct OtlpExporterComponent {
 }
 
 impl OtlpExporterComponent {
-    /// Instantiates the component in `bytes`, grants it the configured
+    /// Instantiates the component in `code`, grants it the configured
     /// endpoints' origins, and configures it.
     ///
     /// # Errors
     ///
     /// When an endpoint is not a usable URL, the component is not an
     /// `otlp-exporter`, or it refuses the configuration.
-    pub async fn load(engine: &Engine, bytes: &[u8], config: &ExporterConfig) -> Result<Self, OtlpExportError> {
+    pub async fn load(engine: &Engine, code: &ComponentCode, config: &ExporterConfig) -> Result<Self, OtlpExportError> {
         let grant = CollectorGrant::for_endpoints(config.endpoints()).map_err(OtlpExportError::Endpoint)?;
-        let component = Component::new(engine, bytes).map_err(|error| OtlpExportError::Component(error.to_string()))?;
+        let component = code
+            .load(engine)
+            .map_err(|error| OtlpExportError::Component(error.to_string()))?;
         admissible(engine, &component)?;
         let timeout = config.timeout.saturating_add(SLACK);
         let mut store = Store::new(
@@ -522,7 +522,12 @@ impl OtlpExport {
     ///
     /// [`OtlpExportError::Endpoint`] for an endpoint that is not a URL, and
     /// [`OtlpExportError::Thread`] when the thread cannot start.
-    pub fn start(bytes: Vec<u8>, config: ExporterConfig, tracer: Arc<Tracer>) -> Result<Arc<Self>, OtlpExportError> {
+    pub fn start(
+        code: impl Into<ComponentCode>,
+        config: ExporterConfig,
+        tracer: Arc<Tracer>,
+    ) -> Result<Arc<Self>, OtlpExportError> {
+        let code = code.into();
         CollectorGrant::for_endpoints(config.endpoints()).map_err(OtlpExportError::Endpoint)?;
         install_tls_provider();
         let engine = exporter_engine()?;
@@ -541,7 +546,7 @@ impl OtlpExport {
                         stopped: &stopped,
                         tracer: &tracer,
                     };
-                    run(&run_seams, &bytes, &config, records);
+                    run(&run_seams, &code, &config, records);
                 })
                 .map_err(|error| OtlpExportError::Thread(error.to_string()))?
         };
@@ -665,7 +670,12 @@ impl Run<'_> {
 }
 
 /// The export thread: one instance, records in order, sent in batches.
-fn run(seams: &Run<'_>, bytes: &[u8], config: &ExporterConfig, mut records: tokio::sync::mpsc::Receiver<Message>) {
+fn run(
+    seams: &Run<'_>,
+    code: &ComponentCode,
+    config: &ExporterConfig,
+    mut records: tokio::sync::mpsc::Receiver<Message>,
+) {
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
         seams.stopped.store(true, Ordering::Release);
         seams.counts.problem("the export runtime could not start".to_owned());
@@ -686,7 +696,7 @@ fn run(seams: &Run<'_>, bytes: &[u8], config: &ExporterConfig, mut records: toki
             .ok()
     };
     runtime.block_on(async {
-        let mut exporter = match OtlpExporterComponent::load(seams.engine, bytes, config).await {
+        let mut exporter = match OtlpExporterComponent::load(seams.engine, code, config).await {
             Ok(loaded) => Some(loaded),
             Err(error) => {
                 seams.failed("exporter_unavailable", error.to_string());

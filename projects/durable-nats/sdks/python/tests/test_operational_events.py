@@ -899,17 +899,22 @@ async def test_no_observer_start_creates_no_dispatcher() -> None:
 async def test_never_returning_observer_does_not_delay_handler_settle_or_heartbeat(
     monkeypatch,
 ) -> None:
-    monkeypatch.setattr("durable_nats_sdk.worker._TASK_TTL_MS", 100)
+    monkeypatch.setattr("durable_nats_sdk.worker._TASK_TTL_MS", 500)
     inner = LocalNetwork()
     network = _RecordingNetwork(inner)
     _make_task(inner, "task-blocked-observer", "fn", [])
+    entered = threading.Event()
     release = threading.Event()
 
     def blocking_observer(event: OperationalEvent) -> None:
+        entered.set()
         release.wait()
 
     async def slow(ctx: Context) -> int:
-        await asyncio.sleep(0.22)
+        # Keep the handler live until two renewals occur with the observer blocked.
+        await _wait_until(entered.is_set)
+        before = network.heartbeats
+        await _wait_until(lambda: network.heartbeats >= before + 2)
         return 7
 
     worker = Worker(
@@ -919,29 +924,31 @@ async def test_never_returning_observer_does_not_delay_handler_settle_or_heartbe
     start_task = asyncio.create_task(worker.start())
     await _wait_until(lambda: "workers.events-blocked" in inner._subs)
 
-    started = time.monotonic()
-    await inner._subs["workers.events-blocked"][0].push(
-        _execute("task-blocked-observer", 0)
-    )
-    await _wait_until(
-        lambda: inner._promises["task-blocked-observer"]["state"] == "resolved"
-    )
-    elapsed = time.monotonic() - started
+    try:
+        started = time.monotonic()
+        await inner._subs["workers.events-blocked"][0].push(
+            _execute("task-blocked-observer", 0)
+        )
+        await _wait_until(
+            lambda: inner._promises["task-blocked-observer"]["state"] == "resolved"
+        )
+        elapsed = time.monotonic() - started
 
-    assert elapsed < 2.0
-    assert network.heartbeats >= 2
-    assert (
-        CODEC.decode(Value.model_validate(inner._promises["task-blocked-observer"]["value"]))
-        == 7
-    )
+        assert elapsed < 2.0
+        assert network.heartbeats >= 2
+        assert (
+            CODEC.decode(Value.model_validate(inner._promises["task-blocked-observer"]["value"]))
+            == 7
+        )
 
-    stopped = time.monotonic()
-    result = await worker.stop()
-    stop_elapsed = time.monotonic() - stopped
-    assert result.outcome == "drained"
-    assert stop_elapsed < DEFAULT_EVENT_SHUTDOWN_TIMEOUT_SECS + 0.5
-    await asyncio.wait_for(start_task, 2.0)
-    release.set()
+        stopped = time.monotonic()
+        result = await worker.stop()
+        stop_elapsed = time.monotonic() - stopped
+        assert result.outcome == "drained"
+        assert stop_elapsed < DEFAULT_EVENT_SHUTDOWN_TIMEOUT_SECS + 0.5
+        await asyncio.wait_for(start_task, 2.0)
+    finally:
+        release.set()
 
 
 async def test_async_never_returning_observer_does_not_delay_shutdown() -> None:

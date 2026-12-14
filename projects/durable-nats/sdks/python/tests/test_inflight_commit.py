@@ -7,6 +7,7 @@ import pytest
 
 from durable_nats_sdk.client import Client
 from durable_nats_sdk.context import Context
+from durable_nats_sdk.durable import _make_envelope
 from durable_nats_sdk.local_network import LocalNetwork
 from durable_nats_sdk.network import ServerError
 
@@ -178,7 +179,9 @@ async def test_divergence_does_not_authorize_repeating_an_unsafe_root_effect():
 
     network.allow_release.set()
     await asyncio.wait_for(first, timeout=2)
-    await repaired_worker._execute_task("payment", 0)
+    # A redelivery carries the version the first attempt left on the task.
+    task = await network.send(_make_envelope("task.get", {"id": "payment"}))
+    await repaired_worker._execute_task("payment", task.data["task"]["version"])
 
     try:
         outcome = await asyncio.wait_for(handle.result(), timeout=2)

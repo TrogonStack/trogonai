@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/scheduler/schedules/v1/schedule_occurrence_recorded.proto.
  */
 export const file_trogonai_scheduler_schedules_v1_schedule_occurrence_recorded: GenFile = /*@__PURE__*/
-  fileDesc("CkJ0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3NjaGVkdWxlX29jY3VycmVuY2VfcmVjb3JkZWQucHJvdG8SH3Ryb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEixwEKGlNjaGVkdWxlT2NjdXJyZW5jZVJlY29yZGVkEhoKC3NjaGVkdWxlX2lkGAEgASgJQgWqAQIIAxIbChNvY2N1cnJlbmNlX3NlcXVlbmNlGAIgASgEEjgKDW9jY3VycmVuY2VfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wQgWqAQIIAxI2CgtyZWNvcmRlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCBaoBAggDYghlZGl0aW9uc3DpBw", [file_google_protobuf_timestamp]);
+  fileDesc("CkJ0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3NjaGVkdWxlX29jY3VycmVuY2VfcmVjb3JkZWQucHJvdG8SH3Ryb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEi2AEKGlNjaGVkdWxlT2NjdXJyZW5jZVJlY29yZGVkEhoKC3NjaGVkdWxlX2lkGAEgASgJQgWqAQIIAxIbChNvY2N1cnJlbmNlX3NlcXVlbmNlGAIgASgEEjgKDW9jY3VycmVuY2VfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wQgWqAQIIAxI2CgtyZWNvcmRlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCBaoBAggDEg8KB2V4cGlyZWQYBSABKAhiCGVkaXRpb25zcOkH", [file_google_protobuf_timestamp]);
 
 /**
  * ScheduleOccurrenceRecorded records a due occurrence that the schedule aggregate accepted.
@@ -42,12 +42,20 @@ export type ScheduleOccurrenceRecorded = Message<"trogonai.scheduler.schedules.v
   occurrenceAt?: Timestamp | undefined;
 
   /**
-   * Wall-clock instant the aggregate recorded the occurrence; audit only, never
+   * Wall-clock instant the aggregate recorded the occurrence; never
    * an identity input. Lateness is recorded_at - occurrence_at.
    *
    * @generated from field: google.protobuf.Timestamp recorded_at = 4 [features.field_presence = LEGACY_REQUIRED];
    */
   recordedAt?: Timestamp | undefined;
+
+  /**
+   * True when lateness exceeded the catch-up window at recording time.
+   * Unset on older events and on-time occurrences.
+   *
+   * @generated from field: bool expired = 5;
+   */
+  expired: boolean;
 };
 
 /**

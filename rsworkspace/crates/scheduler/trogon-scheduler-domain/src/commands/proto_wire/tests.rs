@@ -10,6 +10,7 @@ fn minimal_create_proto(id: &str) -> v1::CreateSchedule {
             kind: Some(v1::schedule_status::Scheduled {}.into()),
         }),
         schedule: MessageField::some(v1::Schedule {
+            catchup_window: Default::default(),
             kind: Some(
                 v1::schedule::Every {
                     every: MessageField::some(buffa_types::google::protobuf::Duration {
@@ -75,7 +76,10 @@ fn timezone(id: &str) -> trogonai_proto::google::r#type::TimeZone {
 
 fn create_proto_with_schedule(kind: v1::schedule::Kind) -> v1::CreateSchedule {
     let mut proto = minimal_create_proto("0198fa2f6d0a7b1a8cf9f762e73a1c45");
-    proto.schedule = MessageField::some(v1::Schedule { kind: Some(kind) });
+    proto.schedule = MessageField::some(v1::Schedule {
+        kind: Some(kind),
+        ..Default::default()
+    });
     proto
 }
 
@@ -225,7 +229,10 @@ fn create_rejects_schedule_without_kind() {
 
 fn create_proto_with_schedule_none() -> v1::CreateSchedule {
     let mut proto = minimal_create_proto("0198fa2f6d0a7b1a8cf9f762e73a1c45");
-    proto.schedule = MessageField::some(v1::Schedule { kind: None });
+    proto.schedule = MessageField::some(v1::Schedule {
+        kind: None,
+        ..Default::default()
+    });
     proto
 }
 
@@ -366,4 +373,28 @@ fn resume_command_requires_schedule_id() {
         })
         .is_err()
     );
+}
+
+#[test]
+fn catchup_window_survives_wire_decode_and_rejects_invalid_durations() {
+    let mut proto = minimal_create_proto("0198fa2f6d0a7b1a8cf9f762e73a1c45");
+    assert_eq!(CreateSchedule::try_from(proto.clone()).unwrap().catchup_window, None);
+    for (seconds, nanos) in [(0, 0), (600, 42)] {
+        let duration = std::time::Duration::new(seconds, nanos);
+        proto.schedule.get_or_insert_default().catchup_window =
+            MessageField::some(trogonai_proto::convert::duration_from_std(duration).unwrap());
+        assert_eq!(
+            CreateSchedule::try_from(proto.clone())
+                .unwrap()
+                .catchup_window
+                .unwrap()
+                .as_duration(),
+            duration
+        );
+    }
+    for seconds in [-1, trogonai_proto::convert::PROTOBUF_DURATION_MAX_SECONDS as i64 + 1] {
+        proto.schedule.get_or_insert_default().catchup_window =
+            MessageField::some(buffa_types::google::protobuf::Duration::from_secs_nanos(seconds, 0));
+        assert!(CreateSchedule::try_from(proto.clone()).is_err());
+    }
 }

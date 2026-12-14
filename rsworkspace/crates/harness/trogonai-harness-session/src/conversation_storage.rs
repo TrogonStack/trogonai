@@ -822,6 +822,30 @@ pub(crate) async fn load_conversation_recovery_checkpoint(
     select_recovery_checkpoint(store, conversation_seq, &scan).await
 }
 
+/// The metadata and recovery checkpoint of a conversation session whose log
+/// is at most `max_log_bytes`, without replaying its history.
+///
+/// `None` means the session is not in the conversation format. A log over the
+/// bound is [`ConversationStorageError::RawStateTooLarge`], so a caller that only
+/// glances at a session never reads an unbounded journal.
+pub(crate) async fn observe_conversation_recovery(
+    store: &PrivateStore,
+    max_log_bytes: usize,
+) -> Result<Option<(SessionMetadata, Option<RecoveryCheckpoint>)>, ConversationStorageError> {
+    let Some(metadata) = read_conversation_metadata(store).await? else {
+        return Ok(None);
+    };
+    let log = event_file_stat(store.handle().as_ref(), EVENTS_FILE)
+        .await
+        .map_err(|_| ConversationStorageError::InvalidMetadata)?;
+    if log.size > max_log_bytes as u64 {
+        return Err(ConversationStorageError::RawStateTooLarge);
+    }
+    let (_, scan) = journal_scan(store).await?;
+    let checkpoint = select_recovery_checkpoint(store, scan.last_seq, &scan).await?;
+    Ok(Some((metadata, checkpoint)))
+}
+
 fn recovery_generation(scan: &crate::canonical_checkpoint::Scan) -> Option<String> {
     scan.canonical
         .as_ref()
@@ -1490,6 +1514,7 @@ async fn load_conversation_state_core_with_history(
         .ok_or(ConversationStorageError::InvalidMetadata)?;
     let mut reply_usage = crate::reply_usage::ReplyUsageState::default();
     let mut task_contract = crate::task_contract::TaskContractState::default();
+    let mut adopted_transcript = crate::adopted_transcript::AdoptedTranscriptState::default();
     let mut total_input_tokens = 0u64;
     let mut total_output_tokens = 0u64;
     for line in event_text
@@ -1504,6 +1529,9 @@ async fn load_conversation_state_core_with_history(
             task_contract
                 .record((**record).clone())
                 .map_err(|_| ConversationStorageError::InvalidMetadata)?;
+        }
+        if let crate::conversation_event::ConversationEvent::TranscriptAdopted(record) = &envelope.event {
+            adopted_transcript.record((**record).clone());
         }
         if let crate::conversation_event::ConversationEvent::ReplyUsage(reply) = envelope.event {
             let usage = reply.usage;
@@ -1546,6 +1574,7 @@ async fn load_conversation_state_core_with_history(
         total_output_tokens,
         reply_usage,
         task_contract,
+        adopted_transcript,
         permission_state,
         last_subagent_work_id: last_work_id,
         subagent_child: metadata.subagent_child,
@@ -2192,6 +2221,16 @@ async fn write_conversation_archive_with_predecessor(
             .append(
                 state.updated_at.as_millis(),
                 crate::conversation_event::ConversationEvent::TaskContract(Box::new(record.clone())),
+            )
+            .await?;
+    }
+    // A rewritten archive keeps the transcript the model was last shown, or a
+    // reload after compaction would forget what the model last saw.
+    if let Some(record) = state.adopted_transcript.current() {
+        writer
+            .append(
+                state.updated_at.as_millis(),
+                crate::conversation_event::ConversationEvent::TranscriptAdopted(Box::new(record.clone())),
             )
             .await?;
     }

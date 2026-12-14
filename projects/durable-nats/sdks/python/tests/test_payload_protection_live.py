@@ -16,7 +16,7 @@ from durable_nats_sdk.protection import PayloadProtection
 from durable_nats_sdk.signals import Signals
 from durable_nats_sdk.wire import Envelope, Head, VERSION
 
-from tests.live_harness import _E2E_ENABLED, _SKIP_MSG, live_engine_factory
+from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = [
     pytest.mark.asyncio,
