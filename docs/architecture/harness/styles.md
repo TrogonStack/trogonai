@@ -503,80 +503,65 @@ continuations explicitly.
 
 ### What the paired runs showed
 
-We ran both TrogonAI binaries against the same scripted endpoint four times
-per case. At revision `92b6050a1e`, every case produced a request on both
-sides. The table counts a result only if it held in all four trials.
+At `9f8a30a483`, both styles finished every scripted exchange. They
+also matched the final workspace files, answers and process exit codes.
+Each row counts a case only when the observation held in all four trials.
+The output row covers the 33 cases in which the reference sent tool
+results back to the model.
 
 | Observation | FreeHand | Pi |
 | --- | ---: | ---: |
 | Paired captures | 28/28 | 23/23 |
-| Both completed the script | 24/28 | 23/23 |
+| Both completed the script | 28/28 | 23/23 |
 | Both completed the critical script | 12/12 | 11/11 |
-| Same number of requests | 24/28 | 23/23 |
+| Same number of requests | 28/28 | 23/23 |
 | Same initial reasoning effort | 28/28 | 23/23 |
 | Same initial tool order | 28/28 | 23/23 |
 | Same full initial declarations | 0/28 | 0/23 |
-| Same follow-up tool output items | 10/18 | 7/15 |
-| Same workspace file hashes | 27/28 | 22/23 |
-| Same final answer | 24/28 | 23/23 |
-| Same initial exit status | 24/28 | 23/23 |
+| Same follow-up tool output items | 11/18 | 13/15 |
+| Same workspace file hashes | 28/28 | 23/23 |
+| Same final answer | 28/28 | 23/23 |
+| Same initial exit status | 28/28 | 23/23 |
 | Same entire request sequence | 0/28 | 0/23 |
 
-Completion counts exchanges, including any requested second invocation.
-Both Pi edit scripts also finished before batch support, but the files
-differed. With batches, the files matched in all four trials. The tool output
-row uses only cases with reference tool output. The comparison keeps
-elapsed times, temporary paths and session identifiers.
+A finished script can still hide different behavior. The endpoint
+returns the next scripted response even when the request differs.
+For example, the stock FreeHand binary included project guidance in
+an untrusted workspace because the host supplied no trust decision.
+Both styles missed some home and project instructions in nested runs.
+FreeHand sent status and refusal notices on a different message role.
+Both styles sent different tool descriptions and schemas.
 
-Only the Bash recovery probes left different workspace files. Both
-styles saved the expected bytes in the workspace and named the relative
-path. The reference paths pointed outside the workspace snapshot.
-Both styles also retained the text printed before timeout. Their
-Responses tool results included an extra `Tool error: ` prefix.
+### Why nine tool outputs differed
 
-Both TrogonAI styles now put the working directory in the same message
-as the reference in every case with stored input. The FreeHand budget
-case stores a digest instead. The stock binaries still lack the host
-trust decision used by the references. In the untrusted FreeHand case,
-TrogonAI included workspace guidance that the reference excluded.
+Five FreeHand cases differed only in the elapsed time in the Bash exit
+footer. Even a change from `0.0s` to `0.1s` counts. The other four cases
+also varied when we repeated the references alone.
 
-Before the changes, at `bc876f33d3`, Pi offered its tools alphabetically
-in all 23 cases. Selecting registration order fixed that difference. The
-model now receives the continuation offset after line 2,000 and the same
-path confirmation after a write. Those two cases raised Pi's exact
-follow-up count from 2 to 4. The full tool declarations still differ.
+- The FreeHand login shell prints the session directory. Pi prints
+  its session ID and log path. Both candidates named paths under their
+  own disposable homes. Pi's fixed environment settings matched, with
+  a different order in the printed output.
+- Both long-output probes print a path to the saved bytes. The
+  candidate files under the advertised paths had the expected hashes
+  in all four trials. The reference snapshots did not include those
+  external files. The workspace comparison covers every workspace file.
 
-Both TrogonAI styles sent an explicit automatic tool choice and omitted
-the prompt cache key that both references sent. For FreeHand, the
-reference also requested parallel tool calls, omitted an output token
-limit and specified only the reasoning effort. TrogonAI sent a token
-limit and requested automatic reasoning summaries.
+In a separate check, we ran all 33 output cases one at a time for four
+trials. Exact outputs matched on 12/18 FreeHand and 13/15 Pi cases.
+Different commands missed on timing. The table keeps the original
+full sweeps.
 
-Both style binaries continued the requested session with the previous
-answer. FreeHand still omitted home guidance. Both styles summarized
-the oldest step and kept the last two exchanges on the overflow retry.
-The small-window case also completed with different output caps.
-
-Four FreeHand scripts stopped early. The transcript parser rejected
-the image and standalone function call edits before the repair probes
-reached their scripted refusal. The empty-answer case stopped before
-the partial reply. The FreeHand style stopped after
-nine requests in three repeated-command trials and twelve in one
-despite the 1,000-step configuration. In a separate experiment at `a9a11fe93b` with a different
-description on each call, both agents reached 1,000 requests twice. FreeHand reported
-the limit and exited successfully. TrogonAI exited with an error.
-
-The harness also checks for progress. It counts the tool arguments as
-part of the evidence and stops after eight consecutive rounds without
-new evidence. That explains why a repeated command can stop well before
-the configured step limit. A different description can count as new
-evidence even when the command produces the same output.
+FreeHand reached the 1,000-request limit and returned the same
+notice with exit code zero in each run. It continued after an empty
+reply and a text cutoff. The other two previously incomplete scripts
+recovered after an image rejection and a missing tool result. The
+historical call received an error result without a new execution.
 
 The reference ran on Linux and the candidate on macOS. The clock,
-temporary paths, trust integration and available image support differed.
-The run record in `experiments/harness-fidelity/live/results.md` gives the
-builds, family counts and outstanding probes. These observations cannot
-establish a strict match rate.
+temporary paths, shell utilities and trust integration differed.
+See `experiments/harness-fidelity/live/results.md` for build identities,
+conditions, the earlier results and the limits of these checks.
 
 ## How to measure fidelity
 

@@ -1,11 +1,93 @@
 # Paired FreeHand and Pi runs on 2026-12-14
 
-Do TrogonAI's style binaries send the same requests and produce the same
-effects as the pinned agents when a loopback provider returns the same
-script? At `92b6050a1e`, both sides completed 24 of 28 FreeHand scripts
-and all 23 Pi scripts, including every critical script. The first tool
-declarations and full request sequences still differed in every case.
-Completion measures how far each process ran. It cannot establish parity.
+At `9f8a30a483`, both sides finished all 51 scripts, including all 23
+critical cases, and produced the same final workspace hashes. Exact
+follow-up tool items agreed in 24 of 33 cases. Initial tool declarations
+and full request sequences differed in all 51. A scripted provider
+continues independently of request equality.
+
+## Turn limits, recovery and tool results
+
+From 15:47 to 16:03 UTC we ran four native sweeps, two at a time,
+with each collector running one case at a time. Each used a fresh
+workspace and home and one of the four corrected upstream captures
+from 08:19 to 08:29 UTC. The [conditions and limits](#conditions-and-limits)
+and inventory still apply. The native driver now selects the same
+`loopback` provider name and Pi offline setting as the reference and
+declares the fixture's image support on the configured Responses model.
+The build, configuration, host load and concurrency changed together.
+We cannot attribute the change in counts to a single factor.
+
+| Observation | FreeHand | Pi |
+| --- | ---: | ---: |
+| Paired captures | 28/28 | 23/23 |
+| Both completed the script | 28/28 | 23/23 |
+| Both completed the critical script | 12/12 | 11/11 |
+| Same number of requests | 28/28 | 23/23 |
+| Same initial reasoning effort | 28/28 | 23/23 |
+| Same initial tool order | 28/28 | 23/23 |
+| Same full initial declarations | 0/28 | 0/23 |
+| Same follow-up tool output items | 11/18 | 13/15 |
+| Same workspace file hashes | 28/28 | 23/23 |
+| Same final answer | 28/28 | 23/23 |
+| Same initial exit status | 28/28 | 23/23 |
+| Same entire request sequence | 0/28 | 0/23 |
+
+A case counts once and must agree in all four trials. The output
+denominator includes every case with a reference output item.
+The comparison retains call IDs, values, ordering, paths and durations.
+
+### What changed since the previous full sweep
+
+- FreeHand finished four more scripts. For the repeated Bash command,
+  every run made exactly 1,000 requests, returned `max_turns=1000 reached`
+  and exited zero within the existing 600-second guard. The empty reply
+  and cutoff probe made three requests. In the image case the four
+  requests carried zero, one, one and zero images. In the detached call
+  case the four requests carried zero, one, two and three results.
+  The last request placed the missing-result error between the two
+  live results. A refused fresh edit returned to the original task.
+- Both native Bash tools saved truncated output under the session home.
+  The recorder checked the exact advertised path in the separate
+  recovery snapshot. All eight candidate files matched the expected
+  bytes, including the trailing newline. The existing upstream snapshots
+  lack these out-of-workspace hashes. Both timeout results kept the
+  partial output and matched the reference without an extra error label.
+- Pi matched both edit probes and both read probes, including the
+  overlap error, the empty read and the image on the next request.
+
+### Where the exact output comparison failed
+
+| Cases | Difference in the four full trials |
+| --- | --- |
+| `fh.bash.timeout.range`, `fh.bash.empty-command`, `fh.bash.parallel-serial`, `fh.history.notes`, `fh.history.overflow-retry` | Only the elapsed seconds in the exit footer changed. |
+| `fh.bash.login-shell`, `pi.bash.session-env` | Each run reports its own session path. Pi also reports its session ID and prints environment entries in a different order. |
+| `fh.bash.output-recovery`, `pi.bash.tail-recovery` | The path to the saved output changes with each run. FreeHand also reports elapsed seconds. |
+
+The two shell and two recovery cases varied across the upstream
+captures themselves. The native session paths were under each run's
+home. Pi's ID appeared in its log path and the six fixed settings
+matched. To diagnose the other five cases, we compared every item
+again after removing only the elapsed field from the final Bash
+footer. The original verdicts above still count all nine differences.
+
+Both styles missed guidance outside the workspace grant. FreeHand
+included project guidance in the untrusted case and put status and
+refusal notices on a different role. Configuration, instruction text
+and declaration differences remain observable on the wire.
+
+### Serial check of all 33 output cases
+
+From 16:03 to 16:05 UTC we ran the same binaries against the same four
+reference sweeps, selecting every case with reference tool output.
+One collector ran at a time. All 33 scripts finished with matching
+workspace files in all four trials. Exact outputs matched on 12/18
+FreeHand and 13/15 Pi cases. The same four session and recovery cases
+differed. The timing-only misses were now `fh.bash.parallel-serial`,
+`fh.history.fallback-compaction`, `fh.recovery.transcript-restore`
+and `fh.history.image-rejection`. Host load varied during both series.
+This check cannot isolate the effect of concurrency, and it does not
+replace any observation in the full sweeps.
 
 ## Long turns and continuation
 
@@ -441,6 +523,8 @@ the context window minus 16,384, whichever was smaller.
 | --- | --- | --- |
 | FreeHand headless | `67a968330f376e5b3791e2778caf27cd908c5781` | `37b1a0d20113db206ce2d987cffb1a24b17711d581e326f7080d400335885db6` |
 | Pi print, default tools, extensions off | `7cf495dd7a90b837afe3ca5eaf35180f561e4b8f` | Same image |
+| FreeHand turn and recovery changes | `9f8a30a4838916eaa90760433162d4adcd216e3c` | `a3b56adf63d0521d0b04af37fcb5b1ef4647d8e7904c0918ecc868246caab841` |
+| Pi turn and recovery changes | `9f8a30a4838916eaa90760433162d4adcd216e3c` | `50416c279ebc1e40d287ac2c5674d6bda1012db92ca341f59a80e6bd49a946c3` |
 | FreeHand before | `bc876f33d3b321d94a8ecc393d399b1cd3b29bac` | `ea5d109cfee10aefb775fb23c4b4b9bf762811666e4571324b0bc813a80f5172` |
 | FreeHand ordered | `a9a11fe93b17824d27be91cf6d7a02df0ccb3394` | `ba823eb168057243244534c8d07b291f71cf9b65216b3c2fbf90ea0764f02f64` |
 | Pi before | `bc876f33d3b321d94a8ecc393d399b1cd3b29bac` | `d3ca3092beac72a78d3e44199f1163fef9a34b0f01c872f01bf702414d8a42d3` |
