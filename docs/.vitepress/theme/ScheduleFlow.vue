@@ -8,7 +8,7 @@ const nodes = [
   { icon: "inbox", title: "Your subject", line: "Subscribers receive it" },
 ];
 
-const links = ["create", "set timer", "fires"];
+const links = ["create", "set timer", "wake and send"];
 
 const steps = [
   {
@@ -21,11 +21,11 @@ const steps = [
   },
   {
     title: "NATS holds the timer",
-    text: "The scheduler turns the event into a NATS scheduled message. Nothing waits in the scheduler's memory.",
+    text: "The scheduler records the next due time and sets a one-time NATS wakeup.",
   },
   {
     title: "The message arrives on your subject",
-    text: "Anything subscribed there receives it. A one-time, interval or cron schedule can send the latest message from another subject instead of a fixed body.",
+    text: "The scheduler records the occurrence and sends the fixed body or the latest payload from the sampling subject.",
   },
 ];
 </script>
