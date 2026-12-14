@@ -455,6 +455,30 @@ theorem sourceByteCodecRoundTrip
   exact sourceStoredCodecRoundTrip renderSchedule deriveEvent restoreHeaders entry stored revision
     valid headers storedRecord
 
+theorem sourceByteCodecReturnsOriginalAtSuppliedRevision
+    (serialize : StoredWakeup → Except Error (List UInt8))
+    (deserialize : List UInt8 → Except Error StoredWakeup)
+    (renderSchedule : Id → String) (deriveEvent : Id → Nat → Id)
+    (restoreHeaders : HeaderEntries → Except Error HeaderEntries)
+    (entry : Entry) (bytes : List UInt8) (revision : Nat)
+    (valid : fromRequest deriveEvent entry.prepared.commandId entry.prepared.scheduleId
+      entry.prepared.guard entry.prepared.events = .ok entry.prepared)
+    (headers : ∀ event, event ∈ entry.prepared.events →
+      (event.headers.map Prod.fst).Nodup ∧
+      restoreHeaders event.headers = .ok event.headers)
+    (serde : ∀ stored encoded, serialize stored = .ok encoded →
+      deserialize encoded = .ok stored)
+    (encoded : encodeBytes serialize renderSchedule entry = .ok bytes)
+    (nonzero : revision ≠ 0)
+    (afterGuard : ∀ guard terminal, entry.prepared.guard = .at guard →
+      entry.confirmed = some terminal → guard < terminal) :
+    decodeBytes deserialize renderSchedule deriveEvent restoreHeaders bytes revision
+      entry.prepared.commandId entry.prepared.scheduleId =
+      .ok { prepared := entry.prepared, revision := revision, confirmed := entry.confirmed } := by
+  rw [sourceByteCodecRoundTrip serialize deserialize renderSchedule deriveEvent restoreHeaders
+    entry bytes revision valid headers serde encoded]
+  exact entryConstructorAcceptsValid entry.prepared revision entry.confirmed nonzero afterGuard
+
 def isSuffixAtGuard (events : List StreamEvent) (guard : Option Nat)
     (suffix : List StreamEvent) : Prop :=
   match guard with
