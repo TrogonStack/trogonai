@@ -7,11 +7,11 @@
 //!
 //! | difference        | NATS (server.rs)                  | Connect-RPC (connectrpc)      |
 //! |-------------------|-----------------------------------|-------------------------------|
-//! | now               | head debug_time or wall clock     | wall clock                    |
+//! | now               | probe estimate per attempt        | probe estimate per attempt    |
 //! | lease clock       | shared NATS server clock estimate | shared NATS server clock est. |
 //! | headers           | broker message headers            | none                          |
-//! | debug dispatch    | --debug CLI flag                  | always false                  |
-//! | publish_outbox    | false while debug mode is active  | always true                   |
+//! | debug dispatch    | active debug session              | always false                  |
+//! | publish_outbox    | false while debug mode is active  | false while debug mode active |
 //! | server_url        | serving URL                       | empty                         |
 //! | retry_ttl         | --retry-ttl CLI flag               | --retry-ttl CLI flag          |
 //! | cache             | long-lived per worker             | fresh per request             |
@@ -34,6 +34,7 @@ use crate::store::{load_state_bounded, save_state_bounded, Cache, PayloadLimit, 
 pub use crate::constants::MAX_CAS_RETRIES;
 
 pub struct ExecuteOptions<'a> {
+    /// Explicit workflow time for in-process execution only.
     pub now: i64,
     pub headers: Option<HashMap<String, String>>,
     pub debug: bool,
@@ -50,6 +51,7 @@ pub enum ExecuteError {
     Save(StoreError),
     StateTooLarge { size: usize, limit: usize },
     CasExhausted,
+    ClockUnavailable,
 }
 
 impl std::fmt::Display for ExecuteError {
@@ -61,6 +63,7 @@ impl std::fmt::Display for ExecuteError {
                 f,
                 "resulting state of {size} bytes exceeds the {limit} byte payload limit"
             ),
+            ExecuteError::ClockUnavailable => write!(f, "workflow clock unavailable"),
             ExecuteError::CasExhausted => write!(f, "CAS retry limit exceeded"),
         }
     }
@@ -391,6 +394,13 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
         }
         let served_from_cache = cache.contains_key(origin);
         io.load(cache, origin).await.map_err(ExecuteError::Load)?;
+        let now = match transport {
+            Transport::InProcess => opts.now,
+            Transport::Nats | Transport::ConnectRpc => opts
+                .clock
+                .deadline_now()
+                .ok_or(ExecuteError::ClockUnavailable)?,
+        };
         let entry = match cache.get_mut(origin) {
             Some(e) => e,
             None => {
@@ -414,7 +424,7 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
             req,
             opts.headers.clone(),
             js,
-            opts.now,
+            now,
             opts.debug,
             schedule_batch,
         );

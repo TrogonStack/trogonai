@@ -616,45 +616,58 @@ reconciliation work, and the declared objective. The existing three-node
 leader-cut rehearsal is evidence for its lab profile only and cannot select the
 intended production profile by itself.
 
-## Authoritative time contract
+## Workflow deadline clock
 
-Workflow deadline decisions across NATS and Connect-RPC share one broker-authoritative deadline clock (`ServerClock::deadline_now() -> Option<i64>`), sampled on each dispatch attempt and CAS retry. The deadline clock is independent of the outbox lease clock (`ServerClock::now() -> i64`): it reads only JetStream KV probes against `WORKFLOW_STATE` paired with the process monotonic clock (`MonotonicMillis`), ignores host wall time, ignores request-stream delivery timestamps (`msg.info().published`), ignores ordinary request `workflow:debug_time`, and returns `None` rather than falling back to host time whenever authority is unready.
+NATS and Connect use the same [deadline clock](../src/clock.rs). The
+[pipeline](../src/pipeline.rs) reads it after loading the origin on every
+attempt, including retries after a conflicting write. A get or search can
+expire promises across the origin, so it needs the same clock as a write.
 
-### Time roles
-
-| Role | Clock source and boundary rule |
+| Operation | Time used |
 | --- | --- |
-| Workflow expiry and timer resolution | `ServerClock::deadline_now()`. A pending promise with deadline `d` stays pending at `t = d - 1` (`t < d`) and settles once at `t = d` and `t = d + 1` (`t >= d`): `rejected_timedout` for ordinary promises and `resolved` for `workflow:timer` promises. |
-| Task lease revocation and retry wake | `ServerClock::deadline_now()`. A wake matching the stored state, version, and armed `timeout_at = d` re-arms at `t = d - 1` (`t < d`) and fires at `t = d` and `t = d + 1` (`t >= d`). Until revocation commits, the current lease holder can still renew or fulfill a live root. |
-| Scheduled cron fire time | Logical occurrence instant `fired_at` from the schedule cursor. Catch-up anchors occurrence identity, `created_at`, and `timeout_at = fired_at + promise_timeout` to `fired_at` without changing `deadline_now()` for unrelated promises or granting a live lease to an already-expired run. |
-| Controlled debug tick | Explicit `--debug` `debug.tick` time `data.time` while debug mode is enabled. Ordinary NATS and Connect requests never override `deadline_now()`. |
-| Outbox publication leases | `ServerClock::now()`. Uses the probe midpoint plus recent first-delivery offsets with local wall-clock fallback for `OUTBOX_LEASE_MS` (`5,000` ms) publication coordination, where JetStream `Nats-Msg-Id` and worker deduplication absorb duplicate sends. |
+| Promise expiry | At or after `timeoutAt`, an ordinary pending promise becomes `rejected_timedout` and a timer resolves. Settlement records the deadline and assigns one sequence number. Before the deadline the promise stays pending. |
+| Task revocation | An early matching wake re-arms the lease. A matching wake at or after the deadline can revoke the acquisition. Only a committed revocation fences a worker that could otherwise renew or fulfill a live root. |
+| Cron catch-up | The scheduled instant determines the occurrence ID, creation time and absolute deadline. An already expired run receives no lease. Retained scheduler envelopes carry the instant in `workflow:debug_time` with schedule and lineage tags. This field never changes the expiry check. |
+| Debug tick | With `--debug`, an explicit `debug.tick` advances work at `data.time`. Ordinary requests cannot advance or rewind the clock. |
+| Outbox publication | The five-second publication lease uses `ServerClock::now()`, which estimates time from probe midpoints and recent first deliveries and can fall back to local wall time. It cannot authorize workflow expiry. |
 
-### Probe bound and policy limits
+### Probe accuracy and readiness
 
-Each probe writes this process's reserved `clock.<id>` key in `WORKFLOW_STATE`, reads back the server-stamped `entry.created` (`server_millis`), purges the probe subject, and verifies stable `KV_WORKFLOW_STATE` stream authority (`stream_created_nanos` and clustered Raft `leader`) before and after the round trip.
+The [probe loop](../src/clock_sync.rs) writes a reserved key in
+`WORKFLOW_STATE` and reads the timestamp that JetStream assigned to that
+revision. It checks the stream creation time and, on a cluster, the reported
+leader before and after the probe. The deadline estimate adds elapsed
+monotonic milliseconds since receipt to the broker timestamp. Using receipt
+keeps network latency from moving an expiry forward.
 
-- **Conservative lower bound**: The KV leader stamped `server_millis` at an unknown local monotonic instant in `[sent, received]` (`received >= sent`). The deadline clock uses `offset_ms = server_millis - received`, returning `deadline_now(now) = server_millis + (now - received)`. True broker time at `now` lies in `[deadline_now(now), deadline_now(now) + uncertainty_ms]`, where `uncertainty_ms = received - sent`, so a deadline is never declared reached before the broker clock has reached it.
-- **Host skew independence**: Constant or stepped host wall-clock offsets in either direction do not shift `deadline_now()` because host wall time is never read.
-- **Maximum probe uncertainty**: `DEADLINE_MAX_UNCERTAINTY_MS = 1,000` ms (`PROBE_TIMEOUT / 5`, derived from the `5,000` ms `PROBE_TIMEOUT`). Probes with `0 <= uncertainty_ms <= 1,000` ms are accepted; probes with `uncertainty_ms >= 1,001` ms (or `received < sent`) are rejected as `ExcessiveUncertainty` so a round trip stalled across a multi-second pause inside `PROBE_TIMEOUT` cannot introduce multi-second deadline lag.
-- **Maximum sample age**: `DEADLINE_MAX_SAMPLE_AGE_MS = 65,000` ms (`2 * PROBE_INTERVAL + PROBE_TIMEOUT`, derived from the `30,000` ms `PROBE_INTERVAL` and `5,000` ms `PROBE_TIMEOUT`), where `age_ms = max(0, now - received)`. Samples with `age_ms <= 65,000` ms remain usable across a single failed periodic probe while the next scheduled probe completes; samples with `age_ms >= 65,001` ms become `StaleSample` and return `None`.
+The policy allows any constant host wall-clock offset. Host time only helps
+detect a possible suspension. The estimate assumes the broker and monotonic
+clocks advance at the same rate between probes. The round trip bounds network
+uncertainty. Broker clock steps, oscillator drift and leader changes between
+probes can fall outside that bound.
 
-### Readiness states and diagnostics
+The default probe period is 30 seconds with a five-second timeout. The
+uncertainty budget is one second, one fifth of the probe timeout. The age
+budget is 65 seconds, two probe periods plus one timeout, to tolerate a missed
+probe. Both limits are inclusive.
 
-`ServerClock::deadline_diagnostics()` reports `state` (`Healthy`, `Degraded`, or `Unready`), `deadline_now_ms`, conservative `offset_ms`, `age_ms`, `uncertainty_ms`, `failure_cause` (`NoSample`, `StaleSample`, `ExcessiveUncertainty`, `ProbeFailed`, `ProbeTimedOut`, or `LeadershipChanged`), and bound `authority`.
-
-| Condition | Readiness and deadline clock behavior |
+| Clock readiness | Behavior |
 | --- | --- |
-| Startup before valid probe | `Unready`, `deadline_now() == None`, `failure_cause = NoSample` (or `ProbeFailed`, `ProbeTimedOut`, `ExcessiveUncertainty` when the startup probe fails). Rejected excessive-uncertainty probes expose their observed `offset_ms`, `age_ms`, and `uncertainty_ms` without enabling `deadline_now()`. |
-| Healthy probe | `Healthy`, `deadline_now() == Some(t)`, `failure_cause = None`, recording conservative `offset_ms`, `age_ms <= 65,000` ms, `uncertainty_ms <= 1,000` ms, and `authority`. |
-| Probe outage | While a previously recorded valid probe remains within `DEADLINE_MAX_SAMPLE_AGE_MS`, a failed, timed-out, or excessive-uncertainty probe preserves that last valid sample, reports `Degraded` with the failure cause, and continues serving its conservative bound. Once `age_ms > 65,000` ms, readiness becomes `Unready` with `StaleSample` and `deadline_now() == None`, never local wall time. |
-| Stale sample | `Unready` at `age_ms >= 65,001` ms with `failure_cause = StaleSample` and `deadline_now() == None`, retaining `offset_ms`, `age_ms`, and `uncertainty_ms` for inspection. |
-| Delayed or early delivery | Transport wakes re-evaluate the stored version and exact deadline against `deadline_now()`. Stale wakes are no-ops, early matching wakes re-arm, and due matching wakes perform the fenced transition. |
-| Leadership change and recovery | A change in `KV_WORKFLOW_STATE` `stream_created_nanos` or clustered Raft `leader`, a leaderless interval, a mid-probe authority change, or explicit invalidation immediately drops the prior sample (`Unready`, `failure_cause = LeadershipChanged`, `deadline_now() == None`) and requests an immediate resync. Only a fresh probe within `DEADLINE_MAX_UNCERTAINTY_MS` under a stable authority restores `Healthy` readiness. |
+| Healthy | A stable probe within both limits supplies the deadline estimate. |
+| Degraded | A failed, timed-out or overly uncertain probe leaves the last usable estimate in force until it ages out. |
+| Unready | Startup without a usable sample, stale data, suspension, or an observed change or loss of authority blocks ordinary dispatch. NATS requests are negatively acknowledged for redelivery. Connect returns `Unavailable`. Engine information and outbox recovery remain available. |
 
-[Server clock](../src/clock.rs) · [Clock synchronization](../src/clock_sync.rs) · [Clock synchronization tests](../tests/clock_sync_test.rs)
+After an unready probe the loop retries in one second. A fresh sample under
+stable authority restores readiness. Transport startup signals indicate that
+listeners accept requests. Use `ServerClock::deadline_diagnostics()` for the
+clock state, failure cause, stream identity, offset from monotonic time,
+sample age and round-trip uncertainty. Probe failures log these diagnostics.
 
-Transport dispatch admission when `deadline_now()` returns `None` and multi-host replicated failover receipts remain separate integration and release-verification layers outside the clock module.
+[Clock synchronization tests](../tests/clock_sync_test.rs) cover startup with
+a real broker. [Clock tests](../src/clock.rs) inject outages and authority
+changes. [Transport tests](../tests/interop/connect_write_nats_read.rs)
+exercise engine replacement on one broker. Replicated failover with clock
+skew remains part of [release verification](release-gate.md).
 
 ## Proposed timer reconciliation contract
 
