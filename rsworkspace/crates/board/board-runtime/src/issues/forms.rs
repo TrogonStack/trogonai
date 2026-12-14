@@ -273,7 +273,7 @@ impl Store {
                 self.check_form_artifact(board, caller, &form.channel, artifact).await?;
             }
         }
-        let triage = if triage_enabled {
+        let triage = if triage_enabled && committed.is_none() {
             let route = form.triage.route(&rendered.issue.labels);
             let rule_id = route.map(|rule| rule.id.clone());
             let requested_reviewer = route.map(|rule| rule.reviewer.clone());
@@ -308,7 +308,9 @@ impl Store {
             issue_key.as_deref(),
         ))
         .await?;
-        let triage_entry = if triage_enabled {
+        let triage_entry = if triage_enabled
+            && super::require_triage(&self.board_state(board).await?, caller, &issue.data.channel, false).is_ok()
+        {
             let book = self.issue_book(board).await?;
             book.triage.values().find(|entry| entry.issue_id == issue.id).cloned()
         } else {
