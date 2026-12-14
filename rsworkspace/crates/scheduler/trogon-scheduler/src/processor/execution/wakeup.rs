@@ -14,6 +14,8 @@ use crate::processor::execution::reconciliation::{RRuleWakeupPayload, RRuleWakeu
 use trogonai_proto::scheduler::schedules::ScheduleEventPayloadError;
 
 pub mod journal;
+mod durable;
+pub use durable::DurableRRuleWakeupProcessor;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RRuleWakeupObsoleteReason {

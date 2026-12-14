@@ -1,4 +1,4 @@
-use trogon_decider_runtime::{AppendStreamRequest, CommandId, Event, StreamWritePrecondition};
+use trogon_decider_runtime::{AppendStreamRequest, CommandId, Event, StreamPosition, StreamWritePrecondition};
 
 use crate::commands::domain::ScheduleId;
 
@@ -6,6 +6,36 @@ use crate::commands::domain::ScheduleId;
 pub enum WakeupJournalError {
     #[error("wakeup journal record is invalid")]
     InvalidRecord,
+    #[error("wakeup journal backend is unavailable")]
+    Backend(#[source] Box<dyn std::error::Error + Send + Sync>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WakeupJournalEntry {
+    prepared: PreparedWakeup,
+    revision: u64,
+    confirmed: Option<StreamPosition>,
+}
+
+impl WakeupJournalEntry {
+    pub fn new(prepared: PreparedWakeup, revision: u64, confirmed: Option<StreamPosition>) -> Result<Self, WakeupJournalError> {
+        if revision == 0 || confirmed.is_some_and(|position| matches!(prepared.guard, StreamWritePrecondition::At(guard) if position <= guard)) {
+            return Err(WakeupJournalError::InvalidRecord);
+        }
+        Ok(Self { prepared, revision, confirmed })
+    }
+    pub fn prepared(&self) -> &PreparedWakeup { &self.prepared }
+    pub fn revision(&self) -> u64 { self.revision }
+    pub fn confirmed(&self) -> Option<StreamPosition> { self.confirmed }
+}
+
+pub trait WakeupAppendJournal: Send + Sync {
+    fn load(&self, command_id: CommandId, schedule_id: &ScheduleId)
+        -> impl std::future::Future<Output = Result<Option<WakeupJournalEntry>, WakeupJournalError>> + Send;
+    fn prepare(&self, prepared: PreparedWakeup)
+        -> impl std::future::Future<Output = Result<WakeupJournalEntry, WakeupJournalError>> + Send;
+    fn confirm(&self, entry: &WakeupJournalEntry, position: StreamPosition)
+        -> impl std::future::Future<Output = Result<WakeupJournalEntry, WakeupJournalError>> + Send;
 }
 
 #[derive(Debug, Clone, PartialEq)]
