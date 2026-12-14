@@ -292,6 +292,8 @@ def rejection(directory, control):
         return {"stage": "projection", "reason": "source change rejected by supported projection"}
     compile_sources(directory)
     checked = lean(directory, "--json", "Properties.lean")
+    (directory / "properties.jsonl").write_text(checked.stdout)
+    (directory / "properties.stderr").write_text(checked.stderr)
     if checked.returncode == 0:
         raise ValueError("Source mutation was accepted: " + control)
     messages = [json.loads(line) for line in checked.stdout.splitlines()]
