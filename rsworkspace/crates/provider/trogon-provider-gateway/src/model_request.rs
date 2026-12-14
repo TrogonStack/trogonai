@@ -29,17 +29,17 @@ use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as stat
 use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 const MAX_REQUEST_BYTES: u64 = 4 * 1024 * 1024;
-const NATS_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const NATS_TIMEOUT: Duration = Duration::from_secs(10);
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Settings {
+pub(crate) struct Settings {
     tenant: String,
     runtime_service: String,
     secrets_service_xkey: String,
-    history_stream: String,
-    history_subject_prefix: String,
+    pub(crate) history_stream: String,
+    pub(crate) history_subject_prefix: String,
     connection_id: String,
     binding_id: String,
     connection_sha256: String,
@@ -50,11 +50,11 @@ struct Settings {
     model: String,
 }
 
-struct Route {
-    tenant: TenantAccount,
-    connection_id: ProviderConnectionId,
-    binding: ModelCredentialBinding,
-    model: String,
+pub(crate) struct Route {
+    pub(crate) tenant: TenantAccount,
+    pub(crate) connection_id: ProviderConnectionId,
+    pub(crate) binding: ModelCredentialBinding,
+    pub(crate) model: String,
 }
 
 #[derive(Deserialize)]
@@ -77,7 +77,7 @@ pub(crate) enum ModelRequestError {
     RequestTooLarge,
     #[error("request must contain the configured model and enable streaming")]
     InvalidRequest,
-    #[error("model requests require authenticated NATS over TLS")]
+    #[error("provider operations require authenticated NATS over TLS")]
     NatsSecurity,
     #[error("could not connect to the configured NATS server")]
     NatsConnect,
@@ -108,8 +108,7 @@ pub(crate) enum ModelRequestError {
 }
 
 pub(crate) async fn run(path: &Path) -> Result<(), ModelRequestError> {
-    let content = std::fs::read_to_string(path).map_err(ModelRequestError::ReadSettings)?;
-    let settings: Settings = toml::from_str(&content).map_err(|_| ModelRequestError::InvalidSettings)?;
+    let settings = Settings::read(path)?;
     let nats = NatsConfig::from_env(&SystemEnv);
     validate_nats_security(&nats)?;
 
@@ -124,9 +123,7 @@ pub(crate) async fn run(path: &Path) -> Result<(), ModelRequestError> {
     }
     validate_request(&request, &settings.model)?;
 
-    let client = trogon_nats::connect_once(&nats, nats.auth.clone(), NATS_TIMEOUT)
-        .await
-        .map_err(|_| ModelRequestError::NatsConnect)?;
+    let client = connect_operator(&nats).await?;
     let mut response = invoke(settings, client, request).await?;
     let mut output = tokio::io::stdout();
     while let Some(chunk) = response.chunk().await.map_err(|_| ModelRequestError::ProviderStream)? {
@@ -137,6 +134,13 @@ pub(crate) async fn run(path: &Path) -> Result<(), ModelRequestError> {
         output.flush().await.map_err(ModelRequestError::WriteResponse)?;
     }
     Ok(())
+}
+
+pub(crate) async fn connect_operator(nats: &NatsConfig) -> Result<async_nats::Client, ModelRequestError> {
+    validate_nats_security(nats)?;
+    trogon_nats::connect_once(nats, nats.auth.clone(), NATS_TIMEOUT)
+        .await
+        .map_err(|_| ModelRequestError::NatsConnect)
 }
 
 fn validate_nats_security(settings: &NatsConfig) -> Result<(), ModelRequestError> {
@@ -237,12 +241,21 @@ fn responses_uri(state: &ProviderConnectionState, model: &str) -> Result<Uri, Mo
     let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
         return Err(ModelRequestError::RouteDenied);
     };
+    if connection.lifecycle.as_known() != Some(v1alpha1::ProviderConnectionLifecycle::Active) {
+        return Err(ModelRequestError::RouteDenied);
+    }
+    configured_responses_uri(state, model)
+}
+
+pub(crate) fn configured_responses_uri(state: &ProviderConnectionState, model: &str) -> Result<Uri, ModelRequestError> {
+    let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
+        return Err(ModelRequestError::RouteDenied);
+    };
     let configuration = connection
         .configuration
         .as_option()
         .ok_or(ModelRequestError::RouteDenied)?;
-    if connection.lifecycle.as_known() != Some(v1alpha1::ProviderConnectionLifecycle::Active)
-        || configuration.access_scope.as_known() != Some(v1alpha1::ProviderAccessScope::Managed)
+    if configuration.access_scope.as_known() != Some(v1alpha1::ProviderAccessScope::Managed)
         || connection
             .routing_policy
             .as_option()
@@ -291,7 +304,12 @@ fn validate_response(response: ProviderResponse) -> Result<ProviderResponse, Mod
 }
 
 impl Settings {
-    fn authority(&self) -> Result<(Route, ModelCredentialMappings, ReleaseClientConfig), ModelRequestError> {
+    pub(crate) fn read(path: &Path) -> Result<Self, ModelRequestError> {
+        let content = std::fs::read_to_string(path).map_err(ModelRequestError::ReadSettings)?;
+        toml::from_str(&content).map_err(|_| ModelRequestError::InvalidSettings)
+    }
+
+    pub(crate) fn authority(&self) -> Result<(Route, ModelCredentialMappings, ReleaseClientConfig), ModelRequestError> {
         let tenant = setting(TenantAccount::parse(&self.tenant), "tenant")?;
         let connection_id = setting(ProviderConnectionId::parse(&self.connection_id), "connection_id")?;
         let binding_id = setting(CredentialBindingId::parse(&self.binding_id), "binding_id")?;

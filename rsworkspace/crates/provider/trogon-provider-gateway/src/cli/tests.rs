@@ -66,3 +66,36 @@ fn model_request_requires_its_own_operator_settings() {
         .is_err()
     );
 }
+
+#[test]
+fn provider_connection_mutations_require_command_identity_and_positive_revision() {
+    let prefix = [
+        "trogon-provider-gateway",
+        "provider-connection",
+        "--settings",
+        "route.toml",
+    ];
+    let revoke = ["revoke", "--expected-revision", "7"];
+    assert!(Cli::try_parse_from(prefix.into_iter().chain(revoke)).is_err());
+
+    let command_id = uuid::Uuid::new_v4().to_string();
+    let arguments = ["--command-id", command_id.as_str()];
+    let cli = Cli::try_parse_from(prefix.into_iter().chain(revoke).chain(arguments)).unwrap();
+    let Some(super::Command::ProviderConnection {
+        settings,
+        operation:
+            super::ProviderConnectionOperation::Revoke {
+                expected_revision,
+                command_id: parsed_id,
+            },
+    }) = cli.command
+    else {
+        panic!("expected a scoped revoke command");
+    };
+    assert_eq!(settings, Path::new("route.toml"));
+    assert_eq!(expected_revision.get(), 7);
+    assert_eq!(parsed_id.to_string(), command_id);
+
+    let zero = ["revoke", "--expected-revision", "0"];
+    assert!(Cli::try_parse_from(prefix.into_iter().chain(zero).chain(arguments)).is_err());
+}

@@ -1,5 +1,8 @@
 use std::net::IpAddr;
+use std::num::NonZeroU64;
 use std::path::PathBuf;
+
+use trogon_decider_runtime::CommandId;
 
 #[derive(clap::Parser, Debug)]
 #[command(
@@ -29,6 +32,47 @@ pub(crate) enum Command {
         /// Operator-provisioned model route and custody mapping.
         #[arg(long)]
         settings: PathBuf,
+    },
+    /// Manage one provider connection provisioned by the operator.
+    ProviderConnection {
+        /// Operator-provisioned model route and custody mapping.
+        #[arg(long)]
+        settings: PathBuf,
+        #[command(subcommand)]
+        operation: ProviderConnectionOperation,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub(crate) enum ProviderConnectionOperation {
+    /// Register a pending connection and its initial custody-backed binding.
+    Register {
+        /// Binary RegisterProviderConnection protobuf containing the reviewed registration.
+        #[arg(long)]
+        registration: PathBuf,
+        /// Reuse this UUID when retrying the same command.
+        #[arg(long)]
+        command_id: CommandId,
+    },
+    /// Read the authoritative lifecycle and revision.
+    Show,
+    /// Activate the connection using a receipt issued by the provider validator.
+    Activate {
+        #[arg(long)]
+        validation_id: String,
+        #[arg(long)]
+        expected_revision: NonZeroU64,
+        /// Reuse this UUID when retrying the same command.
+        #[arg(long)]
+        command_id: CommandId,
+    },
+    /// Permanently revoke the connection and its bindings.
+    Revoke {
+        #[arg(long)]
+        expected_revision: NonZeroU64,
+        /// Reuse this UUID when retrying the same command.
+        #[arg(long)]
+        command_id: CommandId,
     },
 }
 

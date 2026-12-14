@@ -1,6 +1,6 @@
 use async_nats::RequestErrorKind;
 use async_nats::jetstream;
-use buffa::{Message, MessageField, MessageName};
+use buffa::{Message, MessageField};
 use nkeys::{KeyPair, XKey};
 use tokio_util::sync::CancellationToken;
 use trogon_credential_aggregate::proto::active_state_to_proto;
@@ -9,8 +9,7 @@ use trogon_credential_domain::{
     CredentialIdentity, CredentialKey, CredentialKind, CredentialOwnerId, CredentialScope, InjectionLocation,
     InjectionLocations, RuntimeReleasePolicy, RuntimeServiceId, SourceKind,
 };
-use trogon_decider_nats::append_stream;
-use trogon_decider_runtime::Event;
+use trogon_decider_runtime::CommandId;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_secret_store::{InMemorySecretStore, SecretStorePut};
 use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService, ServiceXkey, TenantAccount};
@@ -23,24 +22,30 @@ use trogon_std::time::SystemClock;
 use trogonai_proto::agents::agents::v1alpha1::Digest;
 use trogonai_proto::gateway::credentials::state_v1::CredentialStateSnapshot;
 use trogonai_proto::model_access::provider_connections::v1alpha1;
-use trogonai_proto::model_access::provider_connections::v1alpha1::provider_connection_event::Event as Case;
 use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use super::*;
 use crate::provider_connection::commands::domain::{CredentialBindingId, ProviderConnectionId, Sha256Digest};
+use crate::provider_connection::commands::{
+    ActivateProviderConnection, RegisterProviderConnection, RevokeProviderConnection,
+};
 use crate::provider_connection::credential_release::{
     ModelCredentialBinding, ModelCredentialMapping, ModelCredentialMappings, ModelCredentialRelease,
 };
 use crate::provider_connection::history::ProviderConnectionHistory;
-use crate::provider_connection::tests::{activated_event, registered_event, registration, revoked_event};
+use crate::provider_connection::management::ProviderConnectionManagement;
+use crate::provider_connection::tests::registration;
+use crate::provider_connection::validation::{ProviderValidationReceipts, tests::publish_fixture};
 
+const STREAM: &str = "PROVIDER_CUSTODY_REQUEST_TEST";
 const PREFIX: &str = "model-access.events.provider-connections";
 const RUNTIME: &str = "model-access";
 const REFERENCE: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-const BODY: &[u8] = b"{\"model\":\"gpt-4.1\",\"input\":\"fixture\"}";
+const BODY: &[u8] = br#"{"model":"gpt-4.1","input":"fixture","stream":true}"#;
+const RESPONSE: &[u8] = b"event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n";
 
-/// The local listener and in-memory key backend are fixtures. The history,
-/// release subject, sealed release exchange, and one-shot TLS send are real.
+/// The validator receipt, upstream listener and in-memory key backend are
+/// fixtures. Management, receipt verification, release and TLS run end to end.
 #[tokio::test]
 async fn sends_a_provider_turn_using_custody_and_refuses_the_next_turn_after_revocation() {
     let (transport, listener, tls) = local_tls_transport().await;
@@ -60,7 +65,7 @@ async fn sends_a_provider_turn_using_custody_and_refuses_the_next_turn_after_rev
     let js = jetstream::new(client.clone());
     let stream = js
         .create_stream(jetstream::stream::Config {
-            name: "PROVIDER_CUSTODY_REQUEST_TEST".to_owned(),
+            name: STREAM.to_owned(),
             subjects: vec![format!("{PREFIX}.*.*")],
             allow_atomic_publish: true,
             deny_delete: true,
@@ -70,21 +75,38 @@ async fn sends_a_provider_turn_using_custody_and_refuses_the_next_turn_after_rev
         .await
         .unwrap();
     let history = ProviderConnectionHistory::new(stream, PREFIX).unwrap();
-    let subject = history.subject(&tenant, &connection).unwrap();
-    let Some(Case::Registered(registered)) = registered_event(&registration).event else {
-        panic!("registration fixture must be a registered event");
-    };
-    let Some(Case::Activated(activated)) = activated_event(&registration).event else {
-        panic!("activation fixture must be an activated event");
-    };
-    let active_position = append_stream(
-        &js,
-        subject.clone(),
-        Some(0),
-        &[event(1, registered.as_ref()), event(2, activated.as_ref())],
-    )
-    .await
+    let management = ProviderConnectionManagement::open(js.clone(), STREAM, PREFIX)
+        .await
+        .unwrap();
+    let register = RegisterProviderConnection::try_from(v1alpha1::RegisterProviderConnection {
+        registration: MessageField::some(registration.clone()),
+    })
     .unwrap();
+    let pending_position = management
+        .register(&tenant, CommandId::new(uuid::Uuid::new_v4()), register)
+        .await
+        .unwrap();
+    let pending = management.read(&tenant, &connection).await.unwrap();
+    assert_eq!(pending.revision, Some(pending_position));
+
+    let validation_id = publish_fixture(&js, &tenant, &registration, pending_position).await;
+    let receipts = ProviderValidationReceipts::open(&js).await.unwrap();
+    let verified = receipts
+        .verify(&tenant, &pending.state, pending_position, &validation_id)
+        .await
+        .unwrap();
+    let expires_at = verified.expires_at();
+    let activate = ActivateProviderConnection::from_trusted_validation(connection.clone(), verified.into_validation());
+    let active_position = management
+        .activate(
+            &tenant,
+            CommandId::new(uuid::Uuid::new_v4()),
+            pending_position,
+            expires_at,
+            activate,
+        )
+        .await
+        .unwrap();
 
     let fixture_value = SecretString::new(KeyPair::new_user().public_key()).unwrap();
     let (custody, key, audit, service_xkey) = custody_fixture(&tenant, fixture_value.clone()).await;
@@ -121,10 +143,12 @@ async fn sends_a_provider_turn_using_custody_and_refuses_the_next_turn_after_rev
             name.eq_ignore_ascii_case("authorization").then_some(value.trim_start())
         });
         assert!(authorization.and_then(|value| value.strip_prefix("Bearer ")) == Some(fixture_value.as_str()));
-        stream
-            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
-            .await
-            .unwrap();
+        let headers = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            RESPONSE.len(),
+        );
+        stream.write_all(headers.as_bytes()).await.unwrap();
+        stream.write_all(RESPONSE).await.unwrap();
         stream.shutdown().await.unwrap();
     });
     let active = history.load(&tenant, &connection).await.unwrap();
@@ -145,7 +169,7 @@ async fn sends_a_provider_turn_using_custody_and_refuses_the_next_turn_after_rev
     while let Some(chunk) = response.chunk().await.unwrap() {
         body.extend_from_slice(&chunk);
     }
-    assert_eq!(body, b"{}");
+    assert_eq!(body, RESPONSE);
     upstream.await.unwrap();
 
     let releases = audit.releases();
@@ -164,17 +188,15 @@ async fn sends_a_provider_turn_using_custody_and_refuses_the_next_turn_after_rev
         &InjectionLocation::header("authorization").unwrap()
     );
 
-    let Some(Case::Revoked(revoked)) = revoked_event(&registration).event else {
-        panic!("revocation fixture must be a revoked event");
-    };
-    append_stream(
-        &js,
-        subject,
-        Some(active_position.as_u64()),
-        &[event(3, revoked.as_ref())],
-    )
-    .await
-    .unwrap();
+    management
+        .revoke(
+            &tenant,
+            CommandId::new(uuid::Uuid::new_v4()),
+            active_position,
+            RevokeProviderConnection::new(connection.clone()),
+        )
+        .await
+        .unwrap();
     let current = history.load(&tenant, &connection).await.unwrap();
     assert!(matches!(
         model_credentials
@@ -267,6 +289,7 @@ async fn wait_for_release_server(client: &async_nats::Client, tenant: &TenantAcc
 fn stored_registration(uri: &Uri) -> v1alpha1::ProviderConnectionRegistration {
     let mut registration = registration();
     let mut config = registration.configuration.take().unwrap();
+    config.supported_protocols = vec![v1alpha1::ProviderProtocol::OpenaiResponses.into()];
     config.endpoint = MessageField::some(v1alpha1::ProviderEndpoint {
         endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
             v1alpha1::NetworkEndpoint {
@@ -301,15 +324,6 @@ fn digest_for(bytes: &[u8]) -> Digest {
     Digest {
         algorithm: "sha256".to_owned(),
         value: Sha256Digest::of(bytes).as_bytes().to_vec(),
-    }
-}
-
-fn event<P: Message + MessageName>(ordinal: u8, payload: &P) -> Event {
-    Event {
-        id: format!("00000000-0000-0000-0000-{ordinal:012}").parse().unwrap(),
-        r#type: P::FULL_NAME.to_owned(),
-        content: payload.encode_to_vec(),
-        headers: Default::default(),
     }
 }
 

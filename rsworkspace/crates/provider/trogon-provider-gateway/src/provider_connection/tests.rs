@@ -209,12 +209,12 @@ fn receipt_for(registration: &v1alpha1::ProviderConnectionRegistration) -> Trust
     }
 }
 
-fn activation_for(registration: &v1alpha1::ProviderConnectionRegistration) -> ActivateProviderConnection {
+pub(super) fn activation_for(registration: &v1alpha1::ProviderConnectionRegistration) -> ActivateProviderConnection {
     ActivateProviderConnection::from_trusted_receipt(connection_id(), receipt_for(registration))
         .expect("trusted receipt is valid")
 }
 
-fn register_command(registration: &v1alpha1::ProviderConnectionRegistration) -> RegisterProviderConnection {
+pub(super) fn register_command(registration: &v1alpha1::ProviderConnectionRegistration) -> RegisterProviderConnection {
     RegisterProviderConnection::try_from(v1alpha1::RegisterProviderConnection {
         registration: MessageField::some(registration.clone()),
     })

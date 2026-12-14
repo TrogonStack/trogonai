@@ -3,6 +3,8 @@ pub(crate) enum Error {
     #[error(transparent)]
     ModelRequest(#[from] crate::model_request::ModelRequestError),
     #[error(transparent)]
+    ProviderConnection(#[from] crate::provider_connection_cli::ProviderConnectionCliError),
+    #[error(transparent)]
     Config(#[from] crate::config::ConfigError),
     #[error(transparent)]
     Server(#[from] crate::server::ServerError),

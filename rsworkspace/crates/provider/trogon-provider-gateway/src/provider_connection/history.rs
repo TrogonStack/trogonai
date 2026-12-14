@@ -61,6 +61,17 @@ pub enum ProviderConnectionHistoryError {
     ConnectionMismatch,
 }
 
+pub(super) struct LoadedHistory {
+    pub state: ProviderConnectionState,
+    pub events: Vec<StreamEvent>,
+}
+
+impl LoadedHistory {
+    pub fn position(&self) -> Option<StreamPosition> {
+        self.events.last().map(|event| event.stream_position)
+    }
+}
+
 impl ProviderConnectionHistory {
     /// Opens an existing protected stream with subjects `{prefix}.*.*`.
     pub fn new(events: Stream, subject_prefix: &str) -> Result<Self, ProviderConnectionHistoryError> {
@@ -94,9 +105,20 @@ impl ProviderConnectionHistory {
         connection_id: &ProviderConnectionId,
     ) -> Result<ProviderConnectionState, ProviderConnectionHistoryError> {
         let subject = self.subject(tenant, connection_id)?;
+        Ok(self.read_history(&subject, connection_id).await?.state)
+    }
+
+    pub(super) async fn read_history(
+        &self,
+        subject: &StreamSubject,
+        connection_id: &ProviderConnectionId,
+    ) -> Result<LoadedHistory, ProviderConnectionHistoryError> {
         verify_stream_config(&self.events.get_info().await?.config, &self.scope)?;
-        let Some(position) = subject_current_position(&self.events, &subject).await? else {
-            return Ok(ProviderConnectionState::default());
+        let Some(position) = subject_current_position(&self.events, subject).await? else {
+            return Ok(LoadedHistory {
+                state: ProviderConnectionState::default(),
+                events: Vec::new(),
+            });
         };
         let events = read_subject_stream_bounded(
             &self.events,
@@ -112,10 +134,10 @@ impl ProviderConnectionHistory {
             return Err(ProviderConnectionHistoryError::Incomplete);
         }
         let state = fold_events(connection_id, &events)?;
-        if subject_current_position(&self.events, &subject).await? != Some(position) {
+        if subject_current_position(&self.events, subject).await? != Some(position) {
             return Err(ProviderConnectionHistoryError::Changed);
         }
-        Ok(state)
+        Ok(LoadedHistory { state, events })
     }
 }
 
@@ -131,11 +153,14 @@ fn verify_stream_config(config: &Config, scope: &SubjectScope) -> Result<(), Pro
     Ok(())
 }
 
-fn fold_events(
+pub(super) fn fold_events(
     connection_id: &ProviderConnectionId,
     events: &[StreamEvent],
 ) -> Result<ProviderConnectionState, ProviderConnectionHistoryError> {
     let mut state = ProviderConnectionState::default();
+    if events.is_empty() {
+        return Ok(state);
+    }
     for stored in events {
         let event = decode_event(stored)?;
         state = state

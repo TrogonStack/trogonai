@@ -6,6 +6,7 @@ mod config;
 mod constants;
 mod error;
 mod model_request;
+mod provider_connection_cli;
 mod server;
 mod telemetry;
 
@@ -17,9 +18,16 @@ use trogon_std::fs::SystemFs;
 #[cfg_attr(coverage_nightly, coverage(off))]
 async fn main() -> Result<(), error::Error> {
     let cli = cli::Cli::parse();
-    if let Some(cli::Command::ModelRequest { settings }) = &cli.command {
+    if let Some(command) = cli.command {
         init_runtime();
-        let result = model_request::run(settings).await;
+        let result: Result<(), error::Error> = match command {
+            cli::Command::ModelRequest { settings } => model_request::run(&settings).await.map_err(Into::into),
+            cli::Command::ProviderConnection { settings, operation } => {
+                provider_connection_cli::run(&settings, operation)
+                    .await
+                    .map_err(Into::into)
+            }
+        };
         let shutdown = shutdown_telemetry();
         result?;
         shutdown?;

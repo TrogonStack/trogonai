@@ -22,7 +22,7 @@ use trogonai_proto::secrets::v1alpha1::SecretRef;
 use super::*;
 use crate::provider_connection::credential_release::{
     ModelCredentialBinding, ModelCredentialMapping, ModelCredentialMappingError, ModelCredentialMappings,
-    ModelCredentialRelease, ModelCredentialReleaseError,
+    ModelCredentialRelease, ModelCredentialReleaseError, ModelCredentialValidation,
 };
 
 const CUSTODY_REF: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -441,4 +441,122 @@ async fn rejects_a_different_secret_ref_even_when_both_configuration_digests_mat
         Err(ModelCredentialReleaseError::MissingMapping)
     ));
     assert!(fake.received().is_empty());
+}
+
+#[test]
+fn checks_the_pending_custody_mapping_without_release() {
+    let pinned = pinned_binding(tenant(), "binding-1");
+    let registration = bearer_registration();
+    let mappings =
+        ModelCredentialMappings::new([mapping(pinned.clone(), &registration, credential("custody.owner"))]).unwrap();
+    let approved = "https://model-provider.example:8443/v1/responses"
+        .parse::<Uri>()
+        .unwrap();
+    let state = pending(&registration);
+
+    assert!(mappings.verify_pending_binding(&pinned, &state, &approved).is_ok());
+    assert!(matches!(
+        mappings.verify_pending_binding(&pinned_binding(tenant(), "binding-1"), &state, &approved),
+        Err(ModelCredentialReleaseError::MissingMapping)
+    ));
+    assert!(matches!(
+        mappings.verify_pending_binding(
+            &pinned,
+            &state,
+            &"https://model-provider.example/v1/responses".parse().unwrap()
+        ),
+        Err(ModelCredentialReleaseError::DestinationMismatch)
+    ));
+    let changed = stored_registration(
+        "https://model-provider.example:8443/v1",
+        "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        v1alpha1::AuthorizationScheme::BearerToken,
+    );
+    assert!(matches!(
+        mappings.verify_pending_binding(&pinned, &pending(&changed), &approved),
+        Err(ModelCredentialReleaseError::MissingMapping)
+    ));
+}
+
+#[tokio::test]
+async fn validation_uses_a_separate_runtime_and_only_the_pending_binding() {
+    let tenant = tenant();
+    let pinned = pinned_binding(tenant.clone(), "binding-1");
+    let registration = bearer_registration();
+    let current = pending(&registration);
+    let revoked: ProviderConnectionState = evolve(current.clone().into(), &revoked_event(&registration))
+        .unwrap()
+        .into();
+    let key = credential("custody.owner");
+    let mappings = || ModelCredentialMappings::new([mapping(pinned.clone(), &registration, key.clone())]).unwrap();
+    let approved = "https://model-provider.example:8443/v1/responses"
+        .parse::<Uri>()
+        .unwrap();
+    let request = || Request::post(approved.clone()).body(Body::empty()).unwrap();
+    let model = RuntimeService::new(&RuntimeServiceId::new("model-access").unwrap()).unwrap();
+    let validation = RuntimeService::new(&RuntimeServiceId::new("model-validation").unwrap()).unwrap();
+    let fake = FakeSecretsService::new();
+    let client = |runtime| {
+        ReleaseClient::new(
+            fake.clone(),
+            FixedEpochClock::from_secs(NOW),
+            ReleaseClientConfig::new(runtime, fake.service_xkey()),
+        )
+    };
+    assert!(matches!(
+        ModelCredentialValidation::new(mappings(), client(model.clone()), &model),
+        Err(ModelCredentialReleaseError::SharedValidationRuntime)
+    ));
+    let inference = ModelCredentialRelease::new(mappings(), client(model.clone()));
+    let validation = ModelCredentialValidation::new(mappings(), client(validation), &model).unwrap();
+
+    assert!(matches!(
+        inference
+            .authorize_request(&pinned, &current, &approved, correlation_id(), request())
+            .await,
+        Err(ModelCredentialReleaseError::IneligibleBinding)
+    ));
+    for state in [active(&registration), revoked] {
+        assert!(matches!(
+            validation
+                .authorize_request(&pinned, &state, &approved, correlation_id(), request())
+                .await,
+            Err(ModelCredentialReleaseError::IneligibleBinding)
+        ));
+    }
+    assert!(fake.received().is_empty());
+
+    let fixture = SecretString::new(KeyPair::new_account().public_key()).unwrap();
+    fake.script(FakeOutcome::release(
+        fixture,
+        UNIX_EPOCH + Duration::from_secs(NOW + 30),
+        0,
+    ));
+    let authorized = validation
+        .authorize_request(&pinned, &current, &approved, correlation_id(), request())
+        .await
+        .unwrap();
+    let request = authorized
+        .into_request_at(UNIX_EPOCH + Duration::from_secs(NOW))
+        .unwrap();
+    assert!(request.headers().get(AUTHORIZATION).unwrap().is_sensitive());
+
+    let observed = fake.received();
+    assert_eq!(observed.len(), 1);
+    assert_eq!(
+        observed[0].subject(),
+        format!("{tenant}.secrets.v1.service.model-validation.SecretExchangeService.ResolveForRelease")
+    );
+    let command = observed[0].request();
+    assert_eq!(
+        command.credential.as_option().unwrap().owner_id,
+        key.owner_id().as_str()
+    );
+    let destination = command.destination_host.as_option().unwrap();
+    assert_eq!(destination.host, HOST);
+    assert_eq!(destination.port, u32::from(PORT));
+    assert_eq!(
+        command.location.as_option().unwrap().value,
+        Some(Value::Header("authorization".to_owned()))
+    );
 }
