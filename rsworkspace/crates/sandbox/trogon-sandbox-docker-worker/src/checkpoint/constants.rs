@@ -12,6 +12,8 @@ pub(crate) const FILESYSTEM_METADATA: &str = "filesystem.json";
 pub(crate) const CHECKPOINT_PARENT_LABEL: &str = "sandbox.trogon.live/checkpoint-parent";
 /// Repository of the temporary tags that keep rebuilt checkpoint images alive.
 pub(crate) const TEMPORARY_REPOSITORY: &str = "trogon-sandbox-live";
+/// What Podman's Docker API puts before a name that was tagged without a registry.
+pub(crate) const DOCKER_HUB_LIBRARY_PREFIX: &str = "docker.io/library/";
 /// Layer annotation naming the cipher a checkpoint archive is sealed with.
 pub(crate) const ENCRYPTION_ANNOTATION: &str = "trogon.docker.checkpoint.encryption";
 /// Layer annotation naming the key a sealed checkpoint archive needs.
