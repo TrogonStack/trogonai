@@ -2,7 +2,7 @@
 #MISE description="Run one durable-nats check through Bazel"
 set -euo pipefail
 
-: "${CHECK:?CHECK is required (conformance, rust_fmt, recovery_quickstart or python_package)}"
+: "${CHECK:?CHECK is required (conformance, rust_fmt, recovery_quickstart, python_package, engine, wasm_worker or typescript)}"
 ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
 cd "$ROOT"
 

@@ -16,5 +16,8 @@ load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
         "rust_fmt",
         "recovery_quickstart",
         "python_package",
+        "engine",
+        "wasm_worker",
+        "typescript",
     ]
 ]

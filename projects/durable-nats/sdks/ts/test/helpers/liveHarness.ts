@@ -395,7 +395,7 @@ async function waitForTcp(port: number, timeoutMs: number, deps: HarnessDeps): P
   throw new LivePrerequisiteError("broker container did not become reachable");
 }
 
-async function waitForJetStream(
+export async function waitForJetStream(
   url: string,
   timeoutMs: number,
   deps: HarnessDeps,
