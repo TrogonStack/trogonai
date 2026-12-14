@@ -209,10 +209,18 @@ async fn handle_wakeups(
     while let Some(message) = messages.next().await {
         let message = message?;
         let result = recorder.process(message.subject.as_str(), &message.payload).await;
-        let delivery = JetStreamDeliveredMessage::new(message);
         match result {
-            Ok(_) => delivery.ack().await,
-            Err(error) if error.is_transient() => delivery.retry().await,
+            Ok(_) => JetStreamDeliveredMessage::new(message).ack().await,
+            Err(DurableWakeupError::RequiresReview(cause)) => {
+                tracing::error!(
+                    subject = %message.subject,
+                    sequence = message.info().ok().map(|info| info.stream_sequence),
+                    %cause,
+                    "scheduler wakeup requires manual review"
+                );
+                JetStreamDeliveredMessage::new(message).term().await
+            }
+            Err(error) if error.is_transient() => JetStreamDeliveredMessage::new(message).retry().await,
             Err(error) => return Err(error.into()),
         }
         .map_err(ExecutionRuntimeError::Settlement)?;

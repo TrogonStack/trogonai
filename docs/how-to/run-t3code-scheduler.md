@@ -41,8 +41,10 @@ internal streams and buckets private to this account's scheduler.
 | `SCHEDULER_SCHEDULE_EXECUTION` | One-shot NATS timers and wakeups consumed by `scheduler_rrule_wakeup_v1`. Requires scheduling, direct reads and purge. |
 | `SCHEDULER_SCHEDULE_STATE` | KV checkpoints for processing events |
 | `SCHEDULER_WAKEUP_JOURNAL_V1` | KV recovery records for interrupted wakeups |
-| `T3CODE_DUE` | File-backed deliveries with limits retention and per-message TTL support |
+| `T3CODE_DUE` | File-backed deliveries with limits retention, per-message TTL support and publish acknowledgements |
 
+Keep `no_ack` disabled on `T3CODE_DUE`. The scheduler waits for JetStream
+to confirm each delivery before it advances the schedule checkpoint.
 Set retention limits on `T3CODE_DUE` to cover the longest expected client
 outage. By default, messages without a TTL stay in the stream even after
 acknowledgement. Monitor available storage.
@@ -83,6 +85,15 @@ Use `GetSchedule` to look up the next due time. When a message arrives,
 deduplicate by schedule ID and occurrence sequence. Persist the run or
 missed-run decision before acknowledging the message. Acknowledging first
 can lose work if the application stops.
+
+## Investigate an interrupted wakeup
+
+If the service logs `scheduler wakeup requires manual review`, use the
+logged subject and stream sequence to identify the wakeup. Compare the
+record in `SCHEDULER_WAKEUP_JOURNAL_V1` with the schedule's history in
+`SCHEDULER_EVENTS` before intervening. The scheduler stops redelivery of
+that wakeup, preserves its journal entry and continues processing other
+schedules.
 
 ## Verify the wire contract locally
 
