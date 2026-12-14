@@ -657,6 +657,7 @@ impl PendingStage {
 }
 
 /// A settled, authorized change waiting for its walk.
+/// The walk rechecks the call's token (see [`MutationWalk::unless_cancelled`]).
 struct PendingCommit {
     walk: MutationWalk,
     change: PreparedChange,
@@ -1515,6 +1516,7 @@ impl WorkspaceFiles {
             approval: self.component_mutation_approval.clone(),
             approved_directory: self.approved_directory,
             next_staged_file: Arc::clone(&self.next_staged_file),
+            cancel: self.mutation_cancel.clone(),
         }
     }
 
@@ -1740,9 +1742,26 @@ struct MutationWalk {
     /// this was copied out.
     approved_directory: Option<FileIdentity>,
     next_staged_file: Arc<AtomicU64>,
+    /// The call's token, checked again right before a commit changes the
+    /// tree: the walk runs on the blocking pool after `begin_commit` checked
+    /// it, and a call cancelled in between must not land its change.
+    cancel: CancelToken,
 }
 
 impl MutationWalk {
+    /// Refuses to go on once the call is cancelled.
+    ///
+    /// A commit checks this when its walk starts and again right before its
+    /// first step that changes the tree. A cancel that arrives after that step does not undo it: the
+    /// commit answers what it did, and the guest, which still waits on the
+    /// commit, reports that.
+    fn unless_cancelled(&self) -> Result<(), WorkspaceFileError> {
+        if self.cancel.is_cancelled() {
+            return Err(WorkspaceFileError::Cancelled);
+        }
+        Ok(())
+    }
+
     fn components(&self, workspace_id: &str, path: &str) -> Result<Vec<String>, WorkspaceFileError> {
         granted_components(&self.root_paths, &self.target_grants, workspace_id, path)
     }
@@ -1901,6 +1920,7 @@ impl MutationWalk {
     /// Applies `change`, answering the identity of the directory an approved
     /// change created for its file, when it created one.
     fn apply(&self, change: PreparedChange) -> Result<Option<FileIdentity>, WorkspaceFileError> {
+        self.unless_cancelled()?;
         match change {
             PreparedChange::Write { target, bytes } => {
                 let permissions = self.target_permissions(&target)?;
@@ -1909,6 +1929,7 @@ impl MutationWalk {
             PreparedChange::Remove(target) => {
                 self.validate_target(&target)?;
                 let state = block_on(target.parent.child_state(&target.name)).map_err(map_fs)?;
+                self.unless_cancelled()?;
                 if state.identity.kind == FileKind::Directory {
                     block_on(target.parent.remove_child_dir(&target.name)).map_err(map_fs)?;
                 } else {
@@ -1920,6 +1941,7 @@ impl MutationWalk {
                 self.validate_target(&source)?;
                 self.validate_target(&destination)?;
                 let replace = matches!(destination.expected, Precondition::Matches(_));
+                self.unless_cancelled()?;
                 block_on(source.parent.rename_child_to(
                     &source.name,
                     destination.parent.as_ref(),
@@ -1954,6 +1976,8 @@ impl MutationWalk {
                 self.atomic_write(destination, &bytes, permissions).map(|()| None)
             }
             PreparedChange::CreateDirectory(target) => {
+                // Checked on entry; once the first directory is made the chain
+                // is finished, so a cancel never leaves half of it behind.
                 let mut directory = target.base;
                 for name in target.remaining {
                     block_on(directory.create_child_dir(&name)).map_err(map_fs)?;
@@ -2010,6 +2034,7 @@ impl MutationWalk {
                 return Err(WorkspaceFileError::Conflict);
             }
             self.validate_target(&target)?;
+            self.unless_cancelled()?;
             block_on(target.parent.rename_child_to(
                 &temporary_name,
                 target.parent.as_ref(),
@@ -2222,7 +2247,8 @@ impl<T: Send> wit_mutate::HostStagedChangeWithStore<T> for WorkspaceFileData {
         staged: Resource<wit_mutate::StagedChange>,
     ) -> impl Future<Output = Result<(), wit_types::WorkspaceError>> + Send {
         // The change is settled here, before the walk, and is spent whether or
-        // not this call is still waiting when the walk answers.
+        // not this call is still waiting when the walk answers. The walk
+        // rechecks the call's token before it changes the tree.
         let begun = with_files(accessor, |files| {
             files.begin_commit(&Resource::new_borrow(staged.rep()))
         });
