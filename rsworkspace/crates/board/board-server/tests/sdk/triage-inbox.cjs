@@ -2,7 +2,8 @@ const assert = require("node:assert/strict");
 
 module.exports = async function verifyTriageInbox(page) {
   const endpoint = process.env.BOARD_ENDPOINT;
-  const board = process.env.BOARD_ID;
+  const suiteBoard = process.env.BOARD_ID;
+  const board = suiteBoard.slice(0, -1) + (suiteBoard.endsWith("c") ? "d" : "c");
   const base = endpoint + "/v1/boards/" + board;
   const owner = {authorization: "Bearer " + process.env.BOARD_TOKEN, "content-type": "application/json"};
   const reviewer = {authorization: "Bearer " + process.env.BOARD_TEST_READER, "content-type": "application/json"};
@@ -13,6 +14,7 @@ module.exports = async function verifyTriageInbox(page) {
     return text ? JSON.parse(text) : null;
   };
 
+  await api(":mutate", "POST", {createName: "Triage inbox browser"});
   await api(":mutate", "POST", {grant: {
     id: "triage-inbox-reviewer",
     pattern: "triage-private",
