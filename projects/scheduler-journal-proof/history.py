@@ -284,7 +284,7 @@ class Inspector:
             return operation("search", values, key, mapper, ty="SearchResult")
         if full == "core::result::map_err":
             value, closure = args
-            mapper = self.mapper(closure, "Nat", "searchError")
+            mapper = self.mapper(closure, "Nat", "_searchError")
             return operation("mapError", value, mapper, ty="SearchResult")
         if full == "core::result::branch":
             return operation("branch", args[0], ty="ControlFlow")

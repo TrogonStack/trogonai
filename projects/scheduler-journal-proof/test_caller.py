@@ -1,6 +1,10 @@
+import copy
+import os
+from pathlib import Path
 import unittest
 
-from caller import UnsupportedCaller, functions
+from caller import Caller, UnsupportedCaller, _lean, functions
+from source import load
 
 
 MIR = """fn caller(_1: bool) -> u64 {
@@ -29,6 +33,67 @@ class CallerTests(unittest.TestCase):
         self.assertEqual(program.successors(0), (1, 2))
         self.assertEqual(program.successors(1), ())
         self.assertEqual(program.successors(2), (2,))
+
+
+class SemanticCallerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        base = Path(".trogonai/analysis/journal-source-proof")
+        cls.caller = Caller(Path(os.environ.get("JOURNAL_SCHEDULER_MIR", base / "scheduler.mir")).read_text(),
+                            load(Path(os.environ.get("JOURNAL_RECORD_LLBC", base / "record-final.llbc"))),
+                            load(Path(os.environ.get("JOURNAL_INSPECT_LLBC", base / "inspect-final.llbc"))))
+        cls.baseline = _lean(cls.caller.project())
+
+    def model(self):
+        return copy.deepcopy(self.caller)
+
+    def test_actual_caller_guards_and_call_arguments_are_rendered(self):
+        for value in ("(entry).prepared", "(entry).confirmed", "storeCommandId", "scheduleId",
+                      "sourcePreparedEq", "(.recover true", "(.recover false", "(.confirm entry recovered)"):
+            self.assertIn(value, self.baseline)
+
+    def test_identity_branch_mutation_changes_the_program(self):
+        model = self.model()
+        function = model.select("::recover::{closure#0}")
+        block = next(index for index, body in function.blocks.items() if body.startswith("switchInt(move _4)"))
+        body = function.blocks[block]
+        function.blocks[block] = body.replace("0: bb6, otherwise: bb8", "0: bb8, otherwise: bb6")
+        self.assertNotEqual(_lean(model.project()), self.baseline)
+
+    def test_confirmed_route_branch_mutation_changes_the_program(self):
+        model = self.model()
+        function = model.select("::recover::{closure#0}")
+        block = next(index for index, body in function.blocks.items() if body.startswith("switchInt(move _14)"))
+        function.blocks[block] = function.blocks[block].replace("0: bb27, otherwise: bb13", "0: bb13, otherwise: bb27")
+        self.assertNotEqual(_lean(model.project()), self.baseline)
+
+    def test_receipt_guard_bypass_changes_the_program(self):
+        model = self.model()
+        function = model.select("::recover::{closure#0}")
+        block = next(index for index, body in function.blocks.items() if body.startswith("switchInt(move _80)"))
+        function.blocks[block] = "goto -> bb65;"
+        self.assertNotEqual(_lean(model.project()), self.baseline)
+
+    def test_changed_resume_destination_is_rejected(self):
+        model = self.model()
+        function = model.select("::recover::{closure#0}")
+        block = next(index for index, body in function.blocks.items() if "_30 = move _106;" in body)
+        function.blocks[block] = function.blocks[block].replace("goto -> bb16", "goto -> bb40")
+        with self.assertRaises(UnsupportedCaller):
+            model.project()
+
+    def test_unknown_semantic_call_is_rejected(self):
+        model = self.model()
+        function = model.select("::recover::{closure#0}")
+        block = next(index for index, body in function.blocks.items() if "PreparedWakeup::command_id" in body)
+        function.blocks[block] = function.blocks[block].replace("PreparedWakeup::command_id", "PreparedWakeup::unknown_operation")
+        with self.assertRaisesRegex(UnsupportedCaller, "unsupported semantic call"):
+            model.project()
+
+    def test_readonly_append_body_has_no_operations(self):
+        result = self.model().readonly()
+        self.assertEqual(result.kind, "failure")
+        self.assertEqual(result.args[0], ())
 
     def test_missing_target_fails_closed(self):
         with self.assertRaisesRegex(UnsupportedCaller, "target"):
