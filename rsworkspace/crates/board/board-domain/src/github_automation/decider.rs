@@ -1193,7 +1193,7 @@ fn merge_gate(
         );
         return;
     }
-    if closing.is_empty() {
+    if link.role != IssueLinkRole::Closing || closing.is_empty() {
         planner.audit(
             state,
             link,
