@@ -95,6 +95,9 @@ mod replay_chunk_size;
 mod replay_limit;
 /// Snapshot read/write contracts and payload codec traits.
 pub mod snapshot;
+/// Reusable conformance checks for retained Decider event stores.
+#[cfg(feature = "test-support")]
+pub mod store_contract;
 /// Stream read/write contracts shared by event store backends.
 pub mod stream;
 
