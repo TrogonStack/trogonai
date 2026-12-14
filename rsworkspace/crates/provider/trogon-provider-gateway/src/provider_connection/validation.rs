@@ -12,7 +12,7 @@ use async_nats::jetstream::{
     stream::{Config, InfoError, LastRawMessageError, LastRawMessageErrorKind, Stream},
 };
 use serde::Deserialize;
-use trogon_decider::Decider;
+use trogon_decider::evaluate_decision;
 use trogon_decider_nats::{ProtectedHistoryError, require_protected_history};
 use trogon_decider_runtime::StreamPosition;
 use trogon_secrets_client::TenantAccount;
@@ -240,7 +240,7 @@ fn verify_record(
     .map_err(|_| Error::Malformed)?;
 
     let command = ActivateProviderConnection::from_trusted_validation(connection_id, verified.clone());
-    ActivateProviderConnection::decide(state, &command).map_err(|_| Error::Mismatch)?;
+    evaluate_decision(state.clone(), &command).map_err(|_| Error::Mismatch)?;
     Ok(VerifiedValidationReceipt {
         validation: verified,
         expires_at,
