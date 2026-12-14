@@ -580,11 +580,14 @@ def sourceSequenceEqBy {A : Type} (compare : A → A → Bool) : List A → List
 
 
 def render_inspection(crate, eq_crate=None):
-    equality = Inspector(eq_crate or crate)
-    function, = [function for function in equality.crate.functions
-                 if function and name(function) == EVENT_EQ]
-    eq_expression = equality.evaluate(function, [atom("left", "Event"), atom("right", "Event")])
     expression = inspect_projection(crate)
+    equality = Inspector(eq_crate or crate)
+    functions = [function for function in equality.crate.functions
+                 if function and name(function) == EVENT_EQ]
+    if len(functions) != 1:
+        raise ValueError("Unsupported missing or ambiguous inspector Event equality body")
+    function, = functions
+    eq_expression = equality.evaluate(function, [atom("left", "Event"), atom("right", "Event")])
     return "\ndef sourceEventEq (left right : Event) : Bool :=\n  " + lean(eq_expression) + "\n" + HELPERS + """
 def inspectWith
     (eventEq : Event → Event → Bool)

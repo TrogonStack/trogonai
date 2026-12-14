@@ -150,6 +150,13 @@ class InspectProjectionTests(unittest.TestCase):
         body["statements"] = [copy.deepcopy(false_assignment), {"kind": "Return"}]
         self.assertNotEqual(render_inspection(changed), baseline)
 
+    def test_missing_source_event_equality_is_rejected(self):
+        changed = copy.deepcopy(self.crate)
+        function = next(f for f in changed.functions if f and name(f) == "trogon_decider_runtime::event::eq")
+        function["item_meta"]["name"][-1] = {"Ident": ["missing_event_equality", 0]}
+        with self.assertRaisesRegex(ValueError, "Unsupported missing or ambiguous inspector Event equality body"):
+            render_inspection(changed)
+
     def test_binary_search_key_is_source_bound(self):
         baseline = render_inspection(self.crate)
         changed = copy.deepcopy(self.crate)
