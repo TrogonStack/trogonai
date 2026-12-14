@@ -574,6 +574,31 @@ async fn a_previewed_file_that_can_no_longer_be_reached_is_refused_as_stale() {
     }
 }
 
+// Nothing establishes that an unreadable file changed, so it is not said to have.
+#[tokio::test]
+async fn a_previewed_file_that_can_no_longer_be_read_says_so() {
+    let Some(session) = Serving::new().await else {
+        return;
+    };
+    session.roots.write("opaque.txt", "previewed");
+    let lease = session
+        .lease(
+            "edit_file",
+            &serde_json::json!({"path":"opaque.txt","old_string":"previewed","new_string":"edited"}),
+        )
+        .await;
+    std::fs::write(session.roots.path("opaque.txt"), [0xff]).unwrap();
+
+    let unreadable = commit(&lease).await;
+
+    assert!(
+        matches!(&unreadable, Err(ToolError::Failed(message)) if message
+            == "file mutation not applied: file mutation preparation failed: unable to read the approved preimage"),
+        "{unreadable:?}"
+    );
+    assert_eq!(std::fs::read(session.roots.path("opaque.txt")).unwrap(), [0xff]);
+}
+
 #[tokio::test]
 async fn a_second_commit_is_refused() {
     let Some(session) = Serving::new().await else {
