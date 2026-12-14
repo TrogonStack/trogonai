@@ -205,7 +205,12 @@ class BudgetRecorder(RecordingProvider):
 def make_recorder(case, model, replies, root):
     provider = BudgetRecorder if case == BUDGET_CASE else RecordingProvider
     return provider(
-        case_id=case, script=replies, model=model, log_path=root / "trace.jsonl"
+        case_id=case,
+        script=replies,
+        model=model,
+        log_path=root / "trace.jsonl",
+        audit=True,
+        audit_markers=(SYNTHETIC_API_KEY,),
     )
 
 
@@ -301,35 +306,42 @@ def execute(cmd, cwd, env, limit):
     return proc.returncode, out, err, timeout
 
 
-def require_reference_container():
+def require_reference_container(staging):
     import pwd
 
     if (
-        not Path("/sys/class/net/lo").exists()
+        staging is None
+        or Path("/bench").exists()
+        or not Path("/sys/class/net/lo").exists()
         or set(os.listdir("/sys/class/net")) != {"lo"}
         or os.getuid() == 0
         or pwd.getpwuid(os.getuid()).pw_name != FIXTURE_USER
     ):
         raise RuntimeError(
-            "reference requires the fixture account in a loopback-only container"
+            "reference requires private staging in a loopback-only fixture container"
         )
 
 
-def run(case, binary=None):
+def run(case, binary=None, *, staging=None):
     if Path(case).name != case or case.split(".")[0] not in PINS:
         raise ValueError("unknown scenario")
     source = BASE / "cases/fixtures" / case
-    record = json.loads((source / "run.json").read_text())
+    raw = (source / "run.json").read_bytes()
+    record = json.loads(raw)
     style = case.split(".")[0]
     if record["case_id"] != case or record["reference_sha"] != PINS[style]:
         raise ValueError("case identity mismatch")
     replies = script_for(case, record)
     check_script(replies)
     if binary is None:
-        require_reference_container()
+        require_reference_container(staging)
     with tempfile.TemporaryDirectory(dir="/private/tmp" if binary else None) as tmp:
         root = Path(tmp).resolve()
         home, work, cwd = _restore_inputs(root, source / "tree", record)
+        if staging is not None:
+            if Path(staging.name).resolve() != BASE or binary is not None:
+                raise ValueError("invalid reference stage")
+            staging.cleanup()
         private = root / "tmp"
         private.mkdir()
         env = {
@@ -401,15 +413,18 @@ def run(case, binary=None):
             duration = time.monotonic() - start
         finally:
             server.stop()
+        audit = server.audit_counts()
+        events = server.events()
+        if audit["blocked"] or audit["checked"] * 2 != len(events):
+            raise ValueError("request audit failed")
         result = {
+            "audit": audit,
             "case_id": case,
             "side": "reference" if binary is None else "candidate",
             "platform": platform.system(),
             "arch": platform.machine(),
             "pin": record["reference_sha"],
-            "record_sha256": hashlib.sha256(
-                (source / "run.json").read_bytes()
-            ).hexdigest(),
+            "record_sha256": hashlib.sha256(raw).hexdigest(),
             "script_sha256": hashlib.sha256(
                 json.dumps(replies, sort_keys=True).encode()
             ).hexdigest(),
@@ -426,7 +441,7 @@ def run(case, binary=None):
             "returncode": code,
             "continuation": continuation,
             "timeout": timeout,
-            "events": server.events(),
+            "events": events,
             "before": before,
             "after": file_state(work),
             "answer": out.decode(errors="replace").strip(),
@@ -440,7 +455,3 @@ def run(case, binary=None):
             else:
                 result["session_recovery"] = recovery_files(home)
         return json.loads(json.dumps(result).replace(SYNTHETIC_API_KEY, "[redacted]"))
-
-
-if __name__ == "__main__":
-    print(json.dumps(run(sys.argv[1])))

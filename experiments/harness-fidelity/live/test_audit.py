@@ -18,7 +18,9 @@ class AuditCoverage(unittest.TestCase):
             for _ in range(999):
                 self.assertEqual(recorder.handle("POST", "/responses", b"{}")[0], 200)
             body = {"input": [{"content": [{"text": observe.SYNTHETIC_API_KEY}]}]}
-            status, _, _ = recorder.handle("POST", "/responses", json.dumps(body).encode())
+            status, _, _ = recorder.handle(
+                "POST", "/responses", json.dumps(body).encode()
+            )
             self.assertEqual(status, 400)
             self.assertEqual(recorder.audit_counts(), {"checked": 1000, "blocked": 1})
             self.assertEqual(len(recorder.events()), 1998)
@@ -43,6 +45,10 @@ class AuditCoverage(unittest.TestCase):
     def test_comparison_refuses_missing_partial_or_failed_audits(self):
         row = capture("candidate")
         total = len(row["events"]) // 2
-        for audit in (None, {"checked": total - 1, "blocked": 0}, {"checked": total, "blocked": 1}):
+        for audit in (
+            None,
+            {"checked": total - 1, "blocked": 0},
+            {"checked": total, "blocked": 1},
+        ):
             with self.subTest(audit=audit), self.assertRaisesRegex(ValueError, "audit"):
                 requests(CASE, dict(row, audit=audit), "candidate")

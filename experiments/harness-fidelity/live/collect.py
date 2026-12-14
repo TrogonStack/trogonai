@@ -2,13 +2,17 @@
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import subprocess
 import sys
+import tempfile
+import zipfile
 from pathlib import Path
 
 from observe import BASE, BUDGET_CASE, FIXTURE_USER, check_script, run, script_for
+from runner import _restore_inputs
 
 IMAGE = "local/harness-fidelity:refs-v1"
 
@@ -21,6 +25,69 @@ def selected():
         if script := script_for(case, record):
             check_script(script)
             yield case
+
+
+RUNNER = (
+    "live/observe.py",
+    "live/history.py",
+    "live/transcript.py",
+    "live/variants.py",
+    "recorder/provider.py",
+    "recorder/privacy.py",
+    "recorder/runner.py",
+)
+BOOTSTRAP = """
+import io, json, sys, tempfile, zipfile
+from pathlib import Path
+
+stage = tempfile.TemporaryDirectory()
+with stage as folder:
+    root = Path(folder)
+    with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
+        archive.extractall(root)
+    sys.path.insert(0, str(root / "live"))
+    import observe
+    case = (root / "scenario").read_text()
+    row = observe.run(case, staging=stage)
+    print(json.dumps(row))
+"""
+
+
+def reference_bundle(case):
+    """Send verified fixture bytes, never a checkout or a directory archive."""
+    if Path(case).name != case or not case.startswith(("fh.", "pi.")):
+        raise ValueError("invalid fixture name")
+    fixture = Path("cases/fixtures") / case
+    source = BASE / fixture
+    data = io.BytesIO()
+    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(data, "w") as archive:
+
+        def add_file(name):
+            path = BASE / name
+            if (
+                path.resolve() != path
+                or not path.is_file()
+                or path.stat().st_nlink != 1
+            ):
+                raise ValueError("unexpected runner or fixture source")
+            raw = path.read_bytes()
+            archive.writestr(str(name), raw)
+            return raw
+
+        for module in RUNNER:
+            add_file(module)
+        record = json.loads(add_file(fixture / "run.json"))
+        if record["case_id"] != case:
+            raise ValueError("inconsistent fixture")
+        root = Path(tmp)
+        _restore_inputs(root, source / "tree", record)
+        for path in (root / "tree").rglob("*"):
+            if path.is_file():
+                archive.writestr(
+                    str(fixture / path.relative_to(root)), path.read_bytes()
+                )
+        archive.writestr("scenario", case)
+    return data.getvalue()
 
 
 def docker_reference(case, image):
@@ -38,16 +105,17 @@ def docker_reference(case, image):
         "--memory=1024m",
         "--tmpfs",
         "/tmp:rw,size=192m",
-        "--mount",
-        f"type=bind,source={BASE},target=/bench,readonly",
+        "--interactive",
         image,
         "python3",
+        "-I",
         "-B",
-        "/bench/live/observe.py",
-        case,
+        "-c",
+        BOOTSTRAP,
     ]
     result = subprocess.run(
         command,
+        input=reference_bundle(case),
         capture_output=True,
         timeout=660 if case == BUDGET_CASE else 110,
         check=True,

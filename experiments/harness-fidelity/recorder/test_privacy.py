@@ -31,15 +31,16 @@ class RequestPrivacyTests(unittest.TestCase):
         self.assertEqual(self.trace.read_bytes(), b"")
 
     def test_nested_key_value_or_encoded_argument_stops_before_recording(self):
+        domain = "example.invalid"
         for value in (
-            {"FiXtUre-Canary": "ok"},
+            {"FIXTURE-Canary": "ok"},
             {"input": [{"output": "fixture-canary"}]},
             {"arguments": r'{"arg":"fixture-\u0063anary"}'},
             {"output": r'{"api_key":"canary"}'},
             {"input": [{"token": "canary"}]},
             {"authorization": "canary"},
             {"clientSecret": "canary"},
-            {"content": "from " + "@".join(["sample", "example.invalid"])},
+            {"content": f"from sample@{domain}"},
             {"content": "/home/operator/canary"},
             {"content": r"C:\Users\example\canary"},
             {"content": "<environment_context>"},
@@ -75,8 +76,13 @@ class RequestPrivacyTests(unittest.TestCase):
         status, _, _ = self.recorder.handle("GET", "/v1/models", b"")
         self.assertEqual(status, 200)
         self.assertEqual(self.recorder.audit_counts(), {"checked": 0, "blocked": 0})
-        body = {"prompt_cache_key": "a" * 32, "input": "/tmp/run/tree/home/file"}
-        status, _, _ = self.recorder.handle("POST", "/responses", json.dumps(body).encode())
+        body = {
+            "prompt_cache_key": "a" * 32,
+            "input": "/tmp/run/tree/home/file task-execution-set",
+        }
+        status, _, _ = self.recorder.handle(
+            "POST", "/responses", json.dumps(body).encode()
+        )
         self.assertEqual(status, 200)
         self.assertEqual(self.recorder.audit_counts(), {"checked": 1, "blocked": 0})
         self.assertEqual(self.recorder.events()[0]["payload"]["body"], body)

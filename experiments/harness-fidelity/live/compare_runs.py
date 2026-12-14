@@ -77,6 +77,14 @@ def requests(case, row, side):
     events = row["events"]
     if not events or len(events) % 2:
         raise ValueError(f"{case}: missing request or response")
+    audit = row.get("audit")
+    if (
+        not isinstance(audit, dict)
+        or type(audit.get("checked")) is not int
+        or type(audit.get("blocked")) is not int
+        or audit != {"checked": len(events) // 2, "blocked": 0}
+    ):
+        raise ValueError(f"{case}: missing or incomplete request audit")
     for n, e in enumerate(events):
         if (
             e["seq"] != n
@@ -298,6 +306,7 @@ def report(references, candidates):
                     "exit": row["returncode"],
                     "timeout": row["timeout"],
                     "requests": len(calls),
+                    "audit": row["audit"],
                     "tool_free": [n for n, r in enumerate(calls, 1) if not tools(r)],
                     "seconds": round(row["seconds"], 3),
                 }

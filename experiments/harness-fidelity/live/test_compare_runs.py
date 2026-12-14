@@ -20,6 +20,7 @@ def capture(side):
         timeout=False,
         answer="private",
         events=[],
+        audit={"checked": len(script), "blocked": 0},
         seconds=1.25,
         platform="test",
         arch="test",
@@ -145,6 +146,7 @@ class CompareTests(unittest.TestCase):
                 else:
                     follow_up[0]["payload"]["body"]["tools"] = []
                 row["events"].extend(follow_up)
+                row["audit"]["checked"] += 1
                 (directory / (CASE + ".json")).write_text(json.dumps(row))
             result = report(dirs[:2], dirs[2:])
             case = result["cases"][CASE]

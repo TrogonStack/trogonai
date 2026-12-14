@@ -1,7 +1,6 @@
 """Exercise the reference boundary without running an upstream agent."""
 
 import io
-import json
 import shutil
 import tempfile
 import unittest
@@ -55,3 +54,25 @@ class ReferenceIsolation(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     collect.docker_reference(case, "fixture")
                 launch.assert_called_once()
+
+    def test_runner_and_script_disappear_before_executing_the_agent(self):
+        case = "fh.bash.schema"
+        stage = tempfile.TemporaryDirectory()
+        with stage as directory:
+            root = Path(directory).resolve()
+            with zipfile.ZipFile(io.BytesIO(collect.reference_bundle(case))) as bundle:
+                bundle.extractall(root)
+
+            def inspect(cmd, cwd, env, limit):
+                self.assertFalse(root.exists())
+                self.assertTrue(cwd.is_dir())
+                self.assertTrue(Path(env["HOME"]).is_dir())
+                return 0, b"", b"", False
+
+            with (
+                patch.object(observe, "BASE", root),
+                patch("observe.require_reference_container"),
+                patch("observe.execute", side_effect=inspect) as execute,
+            ):
+                observe.run(case, staging=stage)
+                execute.assert_called_once()

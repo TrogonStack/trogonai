@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from privacy import audited_body
+
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 RESPONSE_PATHS = frozenset({"/v1/responses", "/responses"})
 SERVER_POLL_INTERVAL = 0.02
@@ -27,6 +29,8 @@ class RecordingProvider:
         log_path: Path,
         host: str = "127.0.0.1",
         model: str | None = None,
+        audit: bool = False,
+        audit_markers: tuple[str, ...] = (),
     ) -> None:
         if host not in LOOPBACK_HOSTS:
             raise ValueError("recording provider binds loopback only")
@@ -35,6 +39,9 @@ class RecordingProvider:
         self.log_path = Path(log_path)
         self.host = host
         self.model = model
+        self._audit = audit
+        self._markers = tuple(audit_markers)
+        self._checked = self._blocked = 0
         self._lock = threading.Lock()
         self._seq = 0
         self._index = 0
@@ -75,9 +82,14 @@ class RecordingProvider:
                 self.case_id = case_id
             if script is not None:
                 self.script = list(script)
+            self._checked = self._blocked = 0
             self._seq = 0
             self._index = 0
             self.log_path.write_text("")
+
+    def audit_counts(self) -> dict[str, int]:
+        with self._lock:
+            return {"checked": self._checked, "blocked": self._blocked}
 
     def events(self) -> list[dict[str, Any]]:
         if not self.log_path.exists():
@@ -93,8 +105,8 @@ class RecordingProvider:
     def _handle_locked(
         self, method: str, path: str, raw_body: bytes
     ) -> tuple[int, str, bytes]:
-        route = urlparse(path).path
-        if method == "GET" and route == "/v1/models" and self.model:
+        route = path if self._audit else urlparse(path).path
+        if method == "GET" and route == "/v1/models" and self.model and not raw_body:
             return (
                 200,
                 "application/json",
@@ -102,20 +114,40 @@ class RecordingProvider:
                     {"object": "list", "data": [{"id": self.model, "object": "model"}]}
                 ),
             )
-        if method != "POST":
-            return self._fail(route, None, 405, "method_not_allowed", "POST required")
-        if route not in RESPONSE_PATHS:
-            return self._fail(route, None, 404, "not_found", "unknown path")
-        try:
-            body = json.loads(raw_body.decode() or "null")
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return self._fail(
-                route, None, 400, "invalid_json", "request body is not JSON"
-            )
-        if not isinstance(body, dict):
-            return self._fail(
-                route, body, 400, "invalid_request", "request body must be an object"
-            )
+        if self._audit:
+            self._checked += 1
+            try:
+                if self._blocked or method != "POST" or route not in RESPONSE_PATHS:
+                    raise ValueError("request withheld")
+                body = audited_body(raw_body, (*self._markers, self.case_id))
+            except (TypeError, ValueError, RecursionError):
+                self._blocked += 1
+                return (
+                    400,
+                    "application/json",
+                    _json_bytes({"error": {"message": "request withheld by audit"}}),
+                )
+        else:
+            if method != "POST":
+                return self._fail(
+                    route, None, 405, "method_not_allowed", "POST required"
+                )
+            if route not in RESPONSE_PATHS:
+                return self._fail(route, None, 404, "not_found", "unknown path")
+            try:
+                body = json.loads(raw_body.decode() or "null")
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                return self._fail(
+                    route, None, 400, "invalid_json", "request body is not JSON"
+                )
+            if not isinstance(body, dict):
+                return self._fail(
+                    route,
+                    body,
+                    400,
+                    "invalid_request",
+                    "request body must be an object",
+                )
 
         recorded_body = _redact(body)
         self._record("request", {"path": route, "body": recorded_body})
