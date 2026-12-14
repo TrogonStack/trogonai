@@ -42,6 +42,21 @@ class SchemaTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "guard.*type"):
             check_schema(self.crate)
 
+    def test_unknown_runtime_guard_variant_is_rejected(self):
+        guard = next(d for d in self.crate.decls if d and name(d) == "trogon_decider_runtime::stream::append_stream::StreamWritePrecondition")
+        extra = copy.deepcopy(guard["kind"]["Enum"][0])
+        extra["name"] = "FutureGuard"
+        guard["kind"]["Enum"].append(extra)
+        with self.assertRaisesRegex(ValueError, "runtime guard"):
+            check_schema(self.crate)
+
+    def test_runtime_guard_payload_type_change_is_rejected(self):
+        guard = next(d for d in self.crate.decls if d and name(d) == "trogon_decider_runtime::stream::append_stream::StreamWritePrecondition")
+        variant = next(v for v in guard["kind"]["Enum"] if v["name"] == "At")
+        variant["fields"][0]["ty"] = next(f["ty"] for f in self.stored_event()["kind"]["Struct"] if f["name"] == "type")
+        with self.assertRaisesRegex(ValueError, "runtime guard.*type"):
+            check_schema(self.crate)
+
     def test_encoded_event_fields_follow_the_actual_mapper(self):
         mapping = codec_projection(self.crate)
         self.assertEqual(mapping.get("encodeEvent"), {
