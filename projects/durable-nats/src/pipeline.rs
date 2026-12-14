@@ -902,3 +902,6 @@ mod tests {
         assert!(has_sendable(&state, 2_000));
     }
 }
+
+#[cfg(test)]
+mod deadline_tests;

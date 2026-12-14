@@ -29,6 +29,8 @@ struct Head {
     version: String,
     #[serde(rename = "workflow:origin")]
     origin: String,
+    #[serde(rename = "workflow:debug_time")]
+    debug_time: i64,
 }
 
 #[derive(Serialize)]
@@ -137,7 +139,8 @@ async fn connect_write_nats_read() -> anyhow::Result<()> {
     // ---- 5. Write via Connect-RPC -----------------------------------------
     let origin = format!("interop-{}", random_hex(4));
     let promise_id = format!("interop-1-{}", random_hex(6));
-    let timeout_at = chrono::Utc::now().timestamp_millis() + 10 * 365 * 24 * 3600 * 1000_i64;
+    let now = chrono::Utc::now().timestamp_millis();
+    let timeout_at = now + 150_000;
 
     let body = serde_json::json!({
         "origin": origin,
@@ -186,6 +189,7 @@ async fn connect_write_nats_read() -> anyhow::Result<()> {
             corr_id: new_corr_id(),
             version: durable_nats::protocol::VERSION.to_owned(),
             origin: origin.clone(),
+            debug_time: now + 200_000,
         },
         data: raw_get,
     };
@@ -229,6 +233,21 @@ async fn connect_write_nats_read() -> anyhow::Result<()> {
         state, "pending",
         "newly created promise should be pending; got {state}"
     );
+    let readback: serde_json::Value = client
+        .post(format!(
+            "http://{http_addr}/durable_nats.v1.PromiseService/Get"
+        ))
+        .json(&serde_json::json!({"origin": origin, "id": promise_id}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    for promise in [&nats_reply["data"]["promise"], &readback["promise"]] {
+        assert_eq!(promise["state"], "pending");
+        assert!(promise["settledAt"].is_null());
+        assert!(promise["settlementSeq"].is_null());
+    }
 
     // ---- 8. Shutdown ------------------------------------------------------
     let _ = tx.send(false);
