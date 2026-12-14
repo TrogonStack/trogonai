@@ -55,8 +55,10 @@ the position observed by a command. Use `At` or `NoStream` for that purpose.
 | Tested | [Publisher timeout](../../rsworkspace/crates/decider/trogon-decider-nats/src/stream_store/tests.rs) | A simulated acknowledgement timeout preserves the specific publish error |
 | Model-checked | [Append recovery](../../tlaworkspace/decider-recovery/AppendRecovery.tla) | One delayed original, one competitor and one resend without broker deduplication |
 | Tested | [JetStream recovery](../../rsworkspace/crates/decider/trogon-decider-nats/src/store/tests/command_execution_tests/recovery_tests.rs) | Injected loss before send and after commit, observed duplicate-window expiry, late delivery and a single-server restart |
+| Proved and model-checked | [Journal laws](JournalLaws.lean) and [crash protocol](../../tlaworkspace/decider-journal/JournalRecovery.tla) | Immutable preparation and evidence-based confirmation in the abstract specification |
+| Tested | [Durable wakeup journal](JOURNAL.md) | Fresh-client recovery at preparation, send and confirmation boundaries, canonical CAS races, lost journal replies and invalid persisted state |
 | Assumed | Adapter and broker semantics | Correct stream identity, retention, fresh positions, atomic comparison and atomic batch visibility |
-| Unknown | Production failure recovery | General Rust refinement, cluster failover, crash durability and persistence of the caller's original request |
+| Unknown | Production failure recovery | General Rust refinement, cluster failover, power-loss durability and persistence for callers outside the durable wakeup API |
 
 `snapshotReplay` assumes a valid snapshot and a complete split of history.
 `currentAppendsWholeBatch` and `staleWritesNothing` characterize the atomic
@@ -150,6 +152,8 @@ and requires a write conflict with unchanged history.
 `CommandExecution` still stops its conflict retry loop on
 `AppendFailure::Fatal`. Recovery is opt-in. We don't know yet where
 each caller will persist pending requests or when an unresolved outcome
-requires human review. If the request is missing, keep the outcome
+requires human review. The [RRULE wakeup journal](JOURNAL.md) records the
+original append for one scheduler operation. Other callers still need
+their own persistence and acknowledgement policy. If the request is missing, keep the outcome
 unknown. These checks establish no exactly-once guarantee for external
 effects such as charging a card. No guarantee is waived.

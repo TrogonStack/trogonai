@@ -64,6 +64,13 @@ broker deduplication expires. Run `mise run verification:decider-store` to check
 [store contract](../projects/decider-store-contract/README.md) against
 the in-memory and JetStream adapters and replay the JetStream trace.
 
+### Scheduler wakeup journal
+
+The [journal model](decider-journal/JournalRecovery.tla) checks first-create
+ownership and confirmation across application crashes and lost replies.
+Run `mise run verification:scheduler-journal` for its checks and the
+[RRULE journal contract](../projects/decider-store-contract/JOURNAL.md).
+
 ### `acp-commands`: agent hosts consuming COMMANDS
 
 Agent hosts pull commands from one shared JetStream durable
