@@ -522,7 +522,7 @@ class Observations(unittest.TestCase):
             (
                 "fh.bash.output-recovery",
                 "…[10001 chars truncated; full output: {}]…",
-                b"A" * 50000 + b"\n",
+                b"$ python3 -c \"print('A'*50000)\"\n" + b"A" * 50000 + b"\n",
             ),
             (
                 "pi.bash.tail-recovery",

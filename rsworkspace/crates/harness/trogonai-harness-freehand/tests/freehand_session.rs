@@ -494,11 +494,18 @@ fn freehand_bash_saves_recoverable_output_in_its_session() {
             .1;
         let path = std::path::Path::new(saved.split_once(']').unwrap().0);
         assert!(path.starts_with(directory.join(".bash-output")));
-        assert_eq!(std::fs::read_to_string(path).unwrap(), format!("{:040100}", 1));
+        let expected = format!("$ printf '%040100d' 1\n{:040100}", 1);
+        let contents = std::fs::read_to_string(path).unwrap();
+        assert!(
+            contents.starts_with("$ printf '%040100d' 1\n"),
+            "missing command in the private log"
+        );
+        assert_eq!(contents, expected);
+        assert!(!bash_result(&seen[1].request).unwrap().contains("printf"));
         let recovered = results(&seen[2].request)[1].1;
         let mut lines = recovered.lines();
         assert_eq!(lines.next().unwrap(), directory.to_string_lossy());
-        assert_eq!(lines.next().unwrap().trim(), "40100");
+        assert_eq!(lines.next().unwrap().trim(), expected.len().to_string());
     });
 }
 
