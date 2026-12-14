@@ -1,6 +1,7 @@
 use super::*;
 use crate::adapter::test_support::{lease_request, spec_parts};
 use crate::config::{BaseRootfs, FirecrackerBinary, KernelImage, StateDir};
+use trogon_sandbox_contract::WorkerCapabilities;
 
 fn worker() -> anyhow::Result<WorkerId> {
     Ok(WorkerId::new("w1")?)
