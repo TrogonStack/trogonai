@@ -18,6 +18,9 @@ use trogonai_harness_host::journal::{JournalId, JournalStoreError};
 
 use crate::worker_handoff::WorkerAuthority;
 
+mod constants;
+use constants::REGISTER_ATTEMPTS;
+
 /// A producer/session binding installed by an admitted host transport.
 #[derive(Clone)]
 pub struct ExternalInbox {
@@ -397,10 +400,6 @@ async fn run_transport<T>(
         yield_once().await;
     }
 }
-
-/// How many times one registration asks the store before an undecided
-/// answer becomes the caller's error.
-const REGISTER_ATTEMPTS: usize = 3;
 
 /// Whether the store only failed to decide, so an exact retry is safe and may
 /// succeed: a refusal, conflict, or bound is final.
