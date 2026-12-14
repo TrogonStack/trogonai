@@ -711,6 +711,20 @@ mod tests {
     }
 
     #[test]
+    fn deadline_clock_does_not_round_a_partial_millisecond_up() {
+        // Receipt at 1.9 ms and dispatch at 2.1 ms on the local clock can
+        // both fall within the broker's millisecond 50,000.
+        let local = ManualSources::new(50_000, 1);
+        let clock = local.clock();
+        clock.observe_probe(probe_at(1, 50_000));
+        assert_eq!(clock.deadline_now(), Some(50_000));
+        local.advance(1);
+        assert_eq!(clock.deadline_now(), Some(50_000));
+        local.advance(1);
+        assert_eq!(clock.deadline_now(), Some(50_001));
+    }
+
+    #[test]
     fn deadline_clock_uses_only_a_fresh_conservative_probe() {
         let local = ManualSources::new(700_000, 1_000);
         let clock = local.clock();
