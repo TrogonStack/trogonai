@@ -466,6 +466,23 @@ impl Store {
                 continue;
             }
             let context = self.recovery_context(board, caller, &actor, &state, &operation).await?;
+            // A crash can leave the issue write committed but its settlement pending.
+            // Recover that exact revision even if the rule or the issue has since changed.
+            if context
+                .issue
+                .as_ref()
+                .is_none_or(|issue| issue.revision != operation.expected_issue_revision)
+                && let Some(issue_revision) = self
+                    .github_automation_applied_revision(board, caller, &operation)
+                    .await?
+            {
+                self.run_github_automation_intent(
+                    board,
+                    super::intent::settle(operation.id, Settlement::Applied { issue_revision }, clock_ms()?),
+                )
+                .await?;
+                continue;
+            }
             match recovery::decide(&operation, context) {
                 recovery::RecoveryDecision::Apply => {
                     match self.apply_github_automation_status(board, caller, &operation).await {

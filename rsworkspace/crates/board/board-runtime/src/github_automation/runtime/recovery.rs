@@ -138,13 +138,6 @@ pub(super) fn decide(operation: &TransitionOperation, context: RecoveryContext<'
     let Some(issue) = context.issue.as_ref() else {
         return RecoveryDecision::Skip(AutomationReason::IssueUnavailable);
     };
-    if !issue.is_open() {
-        return RecoveryDecision::Skip(if link.completion_operation_id.is_some() {
-            AutomationReason::AlreadyApplied
-        } else {
-            AutomationReason::IssueClosed
-        });
-    }
     if !context.access.can_read || !context.access.can_manage || !context.maintainer_access {
         return RecoveryDecision::Block(AutomationReason::PermissionChanged);
     }
@@ -161,6 +154,9 @@ pub(super) fn decide(operation: &TransitionOperation, context: RecoveryContext<'
     };
     if target_for(rule, action) != Some(&operation.target) {
         return RecoveryDecision::Skip(AutomationReason::StaleObservation);
+    }
+    if !issue.is_open() {
+        return RecoveryDecision::Skip(AutomationReason::IssueClosed);
     }
     if facts.base_branch != rule.allowed_base_branch {
         return RecoveryDecision::Skip(AutomationReason::BranchExcluded);
