@@ -698,14 +698,15 @@ impl Decider for RetractInboxReview {
 
     fn decide(state: &InboxState, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let item = state.items.get(&command.issue_id).ok_or(InboxError::Missing)?;
-        let known = match item.review_revisions.get(&command.source_id) {
-            Some(revision) => *revision <= command.revision,
-            None => item
-                .reasons
-                .values()
-                .any(|reason| reason.kind == InboxReasonKind::ReviewRequest && reason.source_id == command.source_id),
+        let active = item
+            .reasons
+            .values()
+            .any(|reason| reason.kind == InboxReasonKind::ReviewRequest && reason.source_id == command.source_id);
+        let should_retract = match item.review_revisions.get(&command.source_id) {
+            Some(revision) => *revision < command.revision || (*revision == command.revision && active),
+            None => active,
         };
-        if !known {
+        if !should_retract {
             return Err(InboxError::NoAttention);
         }
         Ok(Decision::event(review_retracted_event(

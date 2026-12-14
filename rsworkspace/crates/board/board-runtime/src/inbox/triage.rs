@@ -8,13 +8,28 @@
 use super::{PendingReviewRequest, owner};
 use crate::{Store, access::Caller};
 use anyhow::Result;
-use board_domain::inbox::{InboxOwner, InboxReasonKind};
-use std::collections::{BTreeMap, BTreeSet};
+use board_domain::inbox::{InboxReasonKind, InboxState};
+use std::collections::BTreeMap;
 
 const TRIAGE_REVIEW_SOURCE_PREFIX: &str = "triage:";
 
 fn triage_review_source_id(entry_id: &str) -> String {
     format!("{TRIAGE_REVIEW_SOURCE_PREFIX}{entry_id}")
+}
+
+fn active_reviews(state: InboxState) -> BTreeMap<(String, String), u64> {
+    let mut reviews = BTreeMap::new();
+    for (issue_id, item) in state.items {
+        for reason in item.reasons.into_values() {
+            if reason.kind == InboxReasonKind::ReviewRequest
+                && reason.source_id.starts_with(TRIAGE_REVIEW_SOURCE_PREFIX)
+            {
+                let revision = item.review_revisions.get(&reason.source_id).copied().unwrap_or(0);
+                reviews.insert((issue_id.clone(), reason.source_id), revision);
+            }
+        }
+    }
+    reviews
 }
 
 impl Store {
@@ -26,14 +41,16 @@ impl Store {
     /// and reminder state is never written back to triage.
     pub async fn sync_triage_review_requests(&self, board: &str, caller: &Caller) -> Result<()> {
         let recipient = owner(caller);
+        // Capture retraction candidates before reading the queue. A concurrent
+        // sync may publish a newer assignment while this one is in flight.
+        let mut stale = active_reviews(self.inbox_state(board, &recipient).await?);
         let requests = self.pending_review_requests(board, caller).await?;
-        let mut active = BTreeSet::new();
         for request in requests {
             if request.recipient != recipient.actor {
                 continue;
             }
             let source_id = triage_review_source_id(&request.triage_entry_id);
-            active.insert((request.issue_id.clone(), source_id.clone()));
+            stale.remove(&(request.issue_id.clone(), source_id.clone()));
             self.record_pending_review_request(PendingReviewRequest {
                 board: board.to_owned(),
                 issue_id: request.issue_id,
@@ -45,34 +62,9 @@ impl Store {
             })
             .await?;
         }
-        self.retract_stale_triage_reviews(board, &recipient, &active).await
-    }
-
-    async fn retract_stale_triage_reviews(
-        &self,
-        board: &str,
-        recipient: &InboxOwner,
-        active: &BTreeSet<(String, String)>,
-    ) -> Result<()> {
-        let state = self.inbox_state(board, recipient).await?;
-        for (issue_id, item) in &state.items {
-            let mut known: BTreeMap<String, u64> = item.review_revisions.clone();
-            for reason in item.reasons.values() {
-                if reason.kind == InboxReasonKind::ReviewRequest
-                    && reason.source_id.starts_with(TRIAGE_REVIEW_SOURCE_PREFIX)
-                {
-                    known.entry(reason.source_id.clone()).or_insert(0);
-                }
-            }
-            for (source_id, revision) in known {
-                if !source_id.starts_with(TRIAGE_REVIEW_SOURCE_PREFIX)
-                    || active.contains(&(issue_id.clone(), source_id.clone()))
-                {
-                    continue;
-                }
-                self.retract_pending_review_request(board, recipient, issue_id, &source_id, revision)
-                    .await?;
-            }
+        for ((issue_id, source_id), revision) in stale {
+            self.retract_pending_review_request(board, &recipient, &issue_id, &source_id, revision)
+                .await?;
         }
         Ok(())
     }
