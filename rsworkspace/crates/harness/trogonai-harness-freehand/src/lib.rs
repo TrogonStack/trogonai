@@ -23,17 +23,21 @@ use trogonai_harness_acp::resolved_credential::ResolvedCredential;
 use trogonai_harness_agent::builtin_prompt::{AgentDefinition, DefinitionPart};
 use trogonai_harness_agent::launch_config::LaunchConfig;
 use trogonai_harness_agent::model_call_hook::ModelCallHook;
+use trogonai_harness_agent::runtime_config::ResponsesSummary;
 use trogonai_harness_agent::runtime_config::{HistoryStrategy, ReplyPolicy, StepLimitPolicy, StepPacing, TurnPolicy};
 use trogonai_harness_cli::entry::EntryDeps;
 use trogonai_harness_cli::entry::embedded::{EmbeddedSessionError, Transport};
 use trogonai_harness_config::MaxAgentSteps;
+use trogonai_harness_contracts::provider::{
+    ResponsesCacheFormat, ResponsesInstructions, ResponsesMessages, ResponsesOutputLimit, ResponsesPresentation,
+};
 use trogonai_harness_contracts::{PermissionMode, Tool};
 use trogonai_harness_host::FileSystem;
 use trogonai_harness_style::{
     BashPresentation, BashTool, ComposeError, ComposeInputs, FREEHAND_INSTRUCTION_FILES, InstructionDiscovery,
     InstructionOrigin, InstructionPlacement, InstructionWalk, Opening, OpeningFacts, OpeningKind, OutputShape, Reply,
-    SessionFiles, SkillCollision, SkillRoot, Style, StyleSession, StyleSessionError, TranscriptFile, compose,
-    named_reasoning,
+    SessionFiles, SkillCollision, SkillRoot, Style, StyleSession, StyleSessionError, ToolWording, TranscriptFile,
+    compose, named_reasoning,
 };
 use trogonai_harness_types::SessionId;
 
@@ -114,6 +118,22 @@ pub fn freehand() -> Style {
         },
         pacing: StepPacing::Silent,
         turn_policy: TurnPolicy {
+            responses: ResponsesPresentation {
+                omit_tool_strict: true,
+                implicit_auto_choice: true,
+                instructions: ResponsesInstructions::TopLevel,
+                messages: ResponsesMessages::Explicit,
+                omit_reasoning_summary: true,
+                output_limit: ResponsesOutputLimit::OmitModelDefault,
+                session_cache: Some(ResponsesCacheFormat::Compact),
+                parallel_tool_calls: Some(true),
+                include_empty_tools: true,
+                replay_item_ids: false,
+            },
+            responses_summary: Some(ResponsesSummary {
+                ceiling: std::num::NonZeroU32::new(16_384),
+                share_cache: true,
+            }),
             tool_errors: trogonai_harness_contracts::provider::ToolErrorPresentation::Verbatim,
             replies: ReplyPolicy {
                 empty_retries: 2,
@@ -150,8 +170,17 @@ fn definition(paths: &SessionFiles) -> AgentDefinition {
 }
 
 fn bash_only(shape: OutputShape) -> Vec<Arc<dyn Tool>> {
+    tools_with_wording(shape, ToolWording::default())
+}
+
+/// Compose the same ordered tools with caller-supplied descriptions.
+/// Input checking, approval, execution and output shaping stay with each tool.
+#[must_use]
+pub fn tools_with_wording(shape: OutputShape, bash: ToolWording<'_>) -> Vec<Arc<dyn Tool>> {
     vec![Arc::new(
-        BashTool::presented(BashPresentation::FreeHand, shape).with_shell_session(),
+        BashTool::presented(BashPresentation::FreeHand, shape)
+            .with_wording(&bash)
+            .with_shell_session(),
     )]
 }
 
@@ -188,10 +217,21 @@ pub enum FreeHandError {
 /// # Errors
 /// Fails when the style does not compose.
 pub fn launch(deps: &EntryDeps) -> Result<Launch, FreeHandError> {
+    launch_with_tools(deps, bash_only)
+}
+
+/// Launch with a replacement tool factory, preserving the style's other choices.
+///
+/// # Errors
+/// Fails when the tools or launch settings cannot be composed.
+pub fn launch_with_tools(
+    deps: &EntryDeps,
+    tools: fn(OutputShape) -> Vec<Arc<dyn Tool>>,
+) -> Result<Launch, FreeHandError> {
     let embedded = deps.embedded_launch();
     let workspace = embedded.workspace.clone();
     let cfg = compose(
-        &freehand(),
+        &Style { tools, ..freehand() },
         ComposeInputs {
             default_model: embedded.default_model,
             retry_count: embedded.retry_count,

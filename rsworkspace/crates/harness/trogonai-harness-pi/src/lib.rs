@@ -22,16 +22,18 @@ use futures_executor::block_on;
 use trogonai_harness_acp::resolved_credential::ResolvedCredential;
 use trogonai_harness_agent::builtin_prompt::{AgentDefinition, DefinitionPart};
 use trogonai_harness_agent::launch_config::LaunchConfig;
+use trogonai_harness_agent::runtime_config::ResponsesSummary;
 use trogonai_harness_agent::runtime_config::{HistoryStrategy, StepPacing};
 use trogonai_harness_cli::entry::EntryDeps;
 use trogonai_harness_cli::entry::embedded::{EmbeddedSessionError, Transport};
 use trogonai_harness_config::MaxAgentSteps;
+use trogonai_harness_contracts::provider::{ResponsesCacheFormat, ResponsesPresentation};
 use trogonai_harness_contracts::{PermissionMode, Tool};
 use trogonai_harness_style::{
     BashPresentation, BashTool, ComposeError, ComposeInputs, EditPresentation, EditTool, InstructionDiscovery,
     InstructionOrigin, InstructionPlacement, InstructionWalk, Opening, OpeningFacts, OpeningKind, OutputShape,
     ReadPresentation, ReadTool, Reply, SessionFiles, SessionId, SkillCollision, SkillRoot, Style, StyleSession,
-    StyleSessionError, WriteTool, compose, named_reasoning,
+    StyleSessionError, ToolWording, WritePresentation, WriteTool, compose, named_reasoning,
 };
 
 pub use constants::{
@@ -121,6 +123,17 @@ pub fn pi() -> Style {
         },
         pacing: StepPacing::Silent,
         turn_policy: trogonai_harness_agent::runtime_config::TurnPolicy {
+            responses: ResponsesPresentation {
+                omit_tool_strict: true,
+                implicit_auto_choice: true,
+                session_cache: Some(ResponsesCacheFormat::Hyphenated),
+                replay_item_ids: true,
+                ..Default::default()
+            },
+            responses_summary: Some(ResponsesSummary {
+                ceiling: None,
+                share_cache: false,
+            }),
             tool_errors: trogonai_harness_contracts::provider::ToolErrorPresentation::Verbatim,
             ..Default::default()
         },
@@ -143,11 +156,38 @@ fn definition(_paths: &SessionFiles) -> AgentDefinition {
 
 /// `read`, `bash`, `edit` and `write`, in the order the model is offered them.
 fn four_tools(shape: OutputShape) -> Vec<Arc<dyn Tool>> {
+    tools_with_wording(
+        shape,
+        ToolWording::default(),
+        ToolWording::default(),
+        ToolWording::default(),
+        ToolWording::default(),
+    )
+}
+
+/// Compose the same ordered tools with caller-supplied descriptions.
+/// Input checking, approval, execution and output shaping stay with each tool.
+#[must_use]
+pub fn tools_with_wording(
+    shape: OutputShape,
+    read: ToolWording<'_>,
+    bash: ToolWording<'_>,
+    edit: ToolWording<'_>,
+    write: ToolWording<'_>,
+) -> Vec<Arc<dyn Tool>> {
     vec![
-        Arc::new(ReadTool::presented(ReadPresentation::Pi)),
-        Arc::new(BashTool::presented(BashPresentation::Pi, shape).with_shell_session()),
-        Arc::new(EditTool::presented(EditPresentation::Pi)),
-        Arc::new(WriteTool::new().with_receipt(|path, _| format!("Successfully wrote to {path}"))),
+        Arc::new(ReadTool::presented(ReadPresentation::Pi).with_wording(&read)),
+        Arc::new(
+            BashTool::presented(BashPresentation::Pi, shape)
+                .with_wording(&bash)
+                .with_shell_session(),
+        ),
+        Arc::new(EditTool::presented(EditPresentation::Pi).with_wording(&edit)),
+        Arc::new(
+            WriteTool::presented(WritePresentation::Pi)
+                .with_wording(&write)
+                .with_receipt(|path, _| format!("Successfully wrote to {path}")),
+        ),
     ]
 }
 
@@ -180,10 +220,18 @@ pub enum PiError {
 /// # Errors
 /// Fails when the style does not compose.
 pub fn launch(deps: &EntryDeps) -> Result<Launch, PiError> {
+    launch_with_tools(deps, four_tools)
+}
+
+/// Launch with a replacement tool factory, preserving the style's other choices.
+///
+/// # Errors
+/// Fails when the tools or launch settings cannot be composed.
+pub fn launch_with_tools(deps: &EntryDeps, tools: fn(OutputShape) -> Vec<Arc<dyn Tool>>) -> Result<Launch, PiError> {
     let embedded = deps.embedded_launch();
     let workspace = embedded.workspace.clone();
     let cfg = compose(
-        &pi(),
+        &Style { tools, ..pi() },
         ComposeInputs {
             default_model: embedded.default_model,
             retry_count: embedded.retry_count,

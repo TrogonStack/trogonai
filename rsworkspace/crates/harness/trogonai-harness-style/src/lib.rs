@@ -31,6 +31,7 @@ mod session_files;
 mod style;
 mod style_session;
 mod transcript_file;
+mod wording;
 mod write_tool;
 
 pub use bash_tool::{BASH_TOOL_NAME, BashPresentation, BashTool, DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S};
@@ -56,4 +57,5 @@ pub use style::{
 pub use style_session::{Reply, StyleSession, StyleSessionError};
 pub use transcript_file::TranscriptFile;
 pub use trogonai_harness_types::{ReasoningEffort, SessionId};
-pub use write_tool::{WRITE_TOOL_NAME, WriteTool};
+pub use wording::ToolWording;
+pub use write_tool::{WRITE_TOOL_NAME, WritePresentation, WriteTool};

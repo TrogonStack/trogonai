@@ -13,7 +13,8 @@ use trogonai_harness_host::FileReadLimit;
 use trogonai_harness_types::{ToolActivityKind, ToolName};
 
 use crate::file_tool::{
-    fs_failure, line_count_property, object, object_schema, optional_line_count, path, path_property, workspace_path,
+    PATH_FIELD, fs_failure, line_count_property, number_property, object, object_schema, open_object_schema,
+    optional_line_count, path, path_property, workspace_path,
 };
 use crate::output_shape::OutputShape;
 
@@ -22,7 +23,7 @@ use constants::{DESCRIPTION, LIMIT_DESCRIPTION, LIMIT_FIELD, MAX_FILE_BYTES, OFF
 use image::{detect, image_outcome};
 use render::{OffsetPastEnd, render_text_read};
 
-/// How an empty read or an offset beyond the last line reaches the model.
+/// How the tool declares line ranges and reports empty or out-of-range reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadPresentation {
     /// Preserve empty text and report invalid offsets as argument errors.
@@ -57,27 +58,38 @@ impl ReadTool {
         Self::presented(ReadPresentation::Shared)
     }
 
-    /// Selects the result wording independently of the Bash output shape.
+    /// Selects the declaration and result wording independently of Bash output shaping.
     #[must_use]
     pub fn presented(presentation: ReadPresentation) -> Self {
+        let properties = |range: fn(&str) -> Value| {
+            vec![
+                path_property(),
+                (OFFSET_FIELD, range(OFFSET_DESCRIPTION)),
+                (LIMIT_FIELD, range(LIMIT_DESCRIPTION)),
+            ]
+        };
+        let input_schema = match presentation {
+            ReadPresentation::Shared => object_schema(properties(line_count_property), &[PATH_FIELD]),
+            ReadPresentation::Pi => open_object_schema(properties(number_property), &[PATH_FIELD]),
+        };
         Self {
             presentation,
             spec: ToolSpec {
                 name: ToolName::from_static(READ_TOOL_NAME),
                 description: DESCRIPTION.to_owned(),
-                input_schema: object_schema(
-                    vec![
-                        path_property(),
-                        (OFFSET_FIELD, line_count_property(OFFSET_DESCRIPTION)),
-                        (LIMIT_FIELD, line_count_property(LIMIT_DESCRIPTION)),
-                    ],
-                    &[crate::file_tool::PATH_FIELD],
-                ),
+                input_schema,
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::ToolName,
                 permission_category: None,
             },
         }
+    }
+
+    /// Selects the wording shown to the model.
+    #[must_use]
+    pub fn with_wording(mut self, wording: &crate::ToolWording<'_>) -> Self {
+        wording.apply(&mut self.spec);
+        self
     }
 }
 

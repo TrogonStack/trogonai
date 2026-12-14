@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use trogonai_harness_config::MaxAgentSteps;
 use trogonai_harness_config::context_limits::Limits as ContextLimits;
+use trogonai_harness_contracts::provider::{ResponsesCacheKey, ResponsesPresentation};
 use trogonai_harness_gateway::ChatUrl;
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_permissions::RootUserContext;
@@ -138,9 +139,23 @@ pub struct ReplyPolicy {
     pub continue_cutoff: bool,
 }
 
+/// How a tool-free summary uses the configured Responses endpoint.
+/// The model's ceiling and the accepted handoff size remain independent bounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResponsesSummary {
+    /// Optional upper bound within the model's output budget.
+    pub ceiling: Option<std::num::NonZeroU32>,
+    /// Whether a summary shares the session's prompt cache.
+    pub share_cache: bool,
+}
+
 /// Independent choices for a turn, resolved against its effective limits.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TurnPolicy {
+    /// Wire choices on a configured Responses route.
+    pub responses: ResponsesPresentation,
+    /// Opt into the model's effort and budget on summary calls.
+    pub responses_summary: Option<ResponsesSummary>,
     /// How the provider sees errors from executed tools.
     pub tool_errors: trogonai_harness_contracts::provider::ToolErrorPresentation,
     /// What to do with an empty or truncated reply.
@@ -155,6 +170,8 @@ impl TurnPolicy {
     /// Apply the resolved budget. An unlimited turn keeps the ordinary stall guard.
     pub fn apply(self, config: &mut RuntimeConfig) {
         config.tool_errors = self.tool_errors;
+        config.responses = self.responses;
+        config.prompt_cache_key = None;
         config.replies = self.replies;
         if let MaxAgentSteps::UpTo(limit) = config.steps.limit {
             if self.stall_until_limit {
@@ -362,6 +379,10 @@ pub struct RuntimeConfig {
     pub tool_progress: ToolProgressPolicy,
     /// Recovery for completed empty and truncated answers.
     pub replies: ReplyPolicy,
+    /// Presentation of requests to a configured Responses provider.
+    pub responses: ResponsesPresentation,
+    /// A pseudonymous partition for this session on the configured route.
+    pub prompt_cache_key: Option<ResponsesCacheKey>,
     /// Presentation only, independent of the recorded tool status.
     pub tool_errors: trogonai_harness_contracts::provider::ToolErrorPresentation,
     /// How the turn answers: how hard, how fast, how much it may be shown.
@@ -418,6 +439,8 @@ impl RuntimeConfig {
             history: HistoryStrategy::default(),
             tool_progress: ToolProgressPolicy::default(),
             replies: ReplyPolicy::default(),
+            responses: Default::default(),
+            prompt_cache_key: None,
             tool_errors: Default::default(),
             settings: AgentTurnSettings::default(),
             cancel,

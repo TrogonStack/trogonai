@@ -207,6 +207,8 @@ impl AttemptRequest {
             recovery_source_messages,
             exposure,
             provider_options: ProviderOptions {
+                responses: config.responses,
+                prompt_cache_key: config.prompt_cache_key.clone(),
                 tool_errors: config.tool_errors,
                 service_tier: config.settings.service_tier,
                 // The gateway always takes the request. A configured route

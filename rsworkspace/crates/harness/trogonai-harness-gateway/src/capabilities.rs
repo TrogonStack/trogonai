@@ -293,6 +293,8 @@ impl Capabilities {
     #[must_use]
     pub fn provider_options(&self, effort: &ReasoningEffort, fast_mode: bool) -> ProviderOptions {
         ProviderOptions {
+            responses: Default::default(),
+            prompt_cache_key: None,
             tool_errors: Default::default(),
             imported_calls: Vec::new(),
             service_tier: trogonai_harness_types::service_tier::ServiceTierPreference::Off,

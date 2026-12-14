@@ -369,6 +369,30 @@ fn arguments_are_checked_before_the_call() {
 }
 
 #[test]
+fn pi_file_schema_advertises_numeric_ranges_without_changing_read_validation() {
+    let shared = ReadTool::new(OutputShape::pi());
+    let pi = ReadTool::presented(ReadPresentation::Pi);
+    let schema = &pi.spec().input_schema;
+    assert_eq!(schema["type"], "object");
+    assert_eq!(schema["required"], json!(["path"]));
+    assert!(schema.get("additionalProperties").is_none());
+    assert_eq!(schema["properties"]["path"]["type"], "string");
+    assert_eq!(shared.spec().input_schema["additionalProperties"], false);
+    for field in ["offset", "limit"] {
+        let count = &schema["properties"][field];
+        assert_eq!(count["type"], "number");
+        assert!(count.get("minimum").is_none());
+        assert!(count["description"].is_string());
+        let original = &shared.spec().input_schema["properties"][field];
+        assert_eq!(original["type"], "integer");
+        assert_eq!(original["minimum"], 1);
+        for invalid in [json!(0), json!(-1), json!(1.5)] {
+            assert!(pi.validate(&json!({"path": "a", (field): invalid})).is_err());
+        }
+    }
+}
+
+#[test]
 fn the_tool_is_named_read_and_takes_a_path_an_offset_and_a_limit() {
     let tool = ReadTool::new(OutputShape::pi());
 

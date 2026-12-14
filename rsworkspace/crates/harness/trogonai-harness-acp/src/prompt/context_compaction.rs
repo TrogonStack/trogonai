@@ -318,6 +318,31 @@ pub(crate) async fn summarize_active_prefix<T: trogonai_harness_host::http::Http
     request_summary(handles, messages, None).await.ok()
 }
 
+fn summary_options<T>(handles: &crate::prompt_seam::PromptHandles<T>) -> (ProviderOptions, Option<u32>) {
+    use super::agent_config::{cache_partition, configured_responses};
+    use trogonai_harness_contracts::provider::ResponsesOutputLimit;
+
+    let policy = handles.cfg.turn_policy;
+    let Some(summary) = policy.responses_summary.filter(|_| configured_responses(handles)) else {
+        return (ProviderOptions::default(), Some(2048));
+    };
+    let settings = handles.session.settings();
+    let capabilities = handles
+        .connection
+        .borrow()
+        .available_capabilities(settings.provider, &settings.model);
+    let mut options = capabilities.provider_options(&settings.effort, false);
+    options.responses = policy.responses;
+    options.responses.output_limit = ResponsesOutputLimit::Explicit;
+    if !summary.share_cache {
+        options.responses.session_cache = None;
+    }
+    options.prompt_cache_key = cache_partition(options.responses.session_cache, handles.session.session_id.as_str());
+    let limit = trogonai_harness_agent::request_shape::request_max_output_tokens(&capabilities)
+        .map(|budget| summary.ceiling.map_or(budget, |cap| cap.min(budget)).get());
+    (options, limit)
+}
+
 async fn request_summary<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
     handles: &crate::prompt_seam::PromptHandles<T>,
     messages: &[trogonai_harness_types::Message],
@@ -342,6 +367,7 @@ async fn request_summary<T: trogonai_harness_host::http::HttpTransport + Clone +
         .telemetry
         .as_ref()
         .map(|sink| crate::prompt::trace_context::session_telemetry(handles, sink).detached());
+    let (provider_options, max_output_tokens) = summary_options(handles);
     let compacted = compact(
         &provider,
         messages,
@@ -352,10 +378,10 @@ async fn request_summary<T: trogonai_harness_host::http::HttpTransport + Clone +
             retry_count: 0,
             cancel: &handles.session.cancel_token,
             accepted_tokens: 2048,
-            max_output_tokens: Some(2048),
+            max_output_tokens,
             deadline: None,
             compactor_input_tokens: Some(24_000),
-            provider_options: ProviderOptions::default(),
+            provider_options,
             policy: CompactionPolicy::Legacy,
             usage: None,
             trace: TraceContext::default(),

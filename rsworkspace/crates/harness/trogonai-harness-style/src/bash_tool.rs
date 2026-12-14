@@ -72,6 +72,13 @@ impl BashTool {
         }
     }
 
+    /// Selects the wording shown to the model.
+    #[must_use]
+    pub fn with_wording(mut self, wording: &crate::ToolWording<'_>) -> Self {
+        wording.apply(&mut self.spec);
+        self
+    }
+
     /// Asks the host to bind the shell to its session. A missing or refused
     /// private store never redirects output into the workspace.
     #[must_use]

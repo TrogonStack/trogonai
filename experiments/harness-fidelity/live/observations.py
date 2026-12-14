@@ -9,6 +9,57 @@ from pathlib import Path
 
 from variants import CONTINUE_TASK, RESUMES
 
+# Schema property names can be arbitrary strings. Report only the known vocabulary.
+DECLARATION_KEYS = {
+    "additionalProperties",
+    "command",
+    "content",
+    "default",
+    "description",
+    "edits",
+    "enum",
+    "items",
+    "limit",
+    "maxItems",
+    "maximum",
+    "minItems",
+    "minimum",
+    "name",
+    "newText",
+    "offset",
+    "oldText",
+    "parameters",
+    "path",
+    "properties",
+    "required",
+    "strict",
+    "timeout",
+    "timeout_s",
+    "type",
+}
+
+
+def declaration_paths(left, right, path="tools"):
+    """Yield unequal declaration locations, preserving order and JSON scalar types."""
+    if type(left) is not type(right):
+        yield path
+    elif isinstance(left, dict):
+        for key in left.keys() | right.keys():
+            child = f"{path}.{key if key in DECLARATION_KEYS else '<other>'}"
+            if key not in left or key not in right:
+                yield child
+            else:
+                yield from declaration_paths(left[key], right[key], child)
+    elif isinstance(left, list):
+        for index in range(max(len(left), len(right))):
+            child = f"{path}[{index}]"
+            if index >= min(len(left), len(right)):
+                yield child
+            else:
+                yield from declaration_paths(left[index], right[index], child)
+    elif left != right:
+        yield path
+
 
 def message_text(content, types=("input_text",)):
     if isinstance(content, str):

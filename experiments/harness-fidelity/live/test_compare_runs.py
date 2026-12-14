@@ -55,6 +55,113 @@ def capture(side):
 
 
 class CompareTests(unittest.TestCase):
+    def test_request_diagnostics_find_later_changes_and_unpaired_requests(self):
+        from compare_runs import request_diagnostics
+
+        same = {"body": {"input": "private", "tools": []}}
+        left = [
+            same,
+            {"path": "/private", "body": {"max_output_tokens": 1, "tools": []}},
+            {"body": {"reasoning": None}},
+            {"body": {"instructions": "private"}},
+        ]
+        right = [
+            same,
+            {"body": {"max_output_tokens": 1.0, "tools": [{"name": "private"}]}},
+            {"body": {"max_output_tokens": 2}},
+        ]
+        result = request_diagnostics(left, right)
+        self.assertEqual(
+            result["body_fields"], {"max_output_tokens": 2, "tools": 2, "reasoning": 3}
+        )
+        self.assertEqual(result["envelope_fields"], {"path": 2})
+        self.assertEqual(result["declaration_paths"], {"tools[0]": 2})
+        self.assertEqual(result["left_only_requests"], 1)
+        self.assertEqual(result["right_only_requests"], 0)
+        self.assertEqual(result["unpaired_body_fields"], ["instructions"])
+        self.assertEqual(request_diagnostics(right, left)["right_only_requests"], 1)
+        self.assertNotIn("private", json.dumps(result))
+
+    def test_request_diagnostics_keep_schema_paths_and_redact_unknown_names(self):
+        from compare_runs import request_diagnostics
+
+        def request(kind, required, extra):
+            schema = {
+                "properties": {
+                    "edits": {"items": {"properties": {"oldText": {"type": kind}}}},
+                    "private": {"description": extra},
+                },
+                "required": required,
+            }
+            tool = {"parameters": schema, "name": "private"}
+            return {
+                "private": extra,
+                "body": {"tools": [tool], "private": extra},
+            }
+
+        left = request("string", ["path", "edits"], True)
+        right = request("private", ["edits", "path"], 1)
+        right["body"]["tools"][0]["strict"] = False
+        result = request_diagnostics([left], [right])
+        self.assertEqual(
+            result["declaration_paths"],
+            {
+                "tools[0].parameters.properties.edits.items.properties.oldText.type": 1,
+                "tools[0].parameters.properties.<other>.description": 1,
+                "tools[0].parameters.required[0]": 1,
+                "tools[0].parameters.required[1]": 1,
+                "tools[0].strict": 1,
+            },
+        )
+        self.assertEqual(result["body_fields"], {"tools": 1, "<other>": 1})
+        self.assertEqual(result["envelope_fields"], {"<other>": 1})
+        self.assertNotIn("private", json.dumps(result))
+
+    def test_budget_digest_changes_do_not_identify_an_input_difference(self):
+        from compare_runs import request_diagnostics
+
+        left = {"body_sha256": "private", "input_count": 1, "body": {}}
+        right = dict(left, body_sha256="different", input_count=2)
+        result = request_diagnostics([left], [right])
+        self.assertEqual(
+            result["envelope_fields"], {"body_sha256": 1, "input_count": 1}
+        )
+        self.assertFalse(result["body_fields"])
+        self.assertNotIn("private", json.dumps(result))
+
+    def test_later_declaration_variation_stays_outside_the_existing_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dirs = [Path(tmp) / str(n) for n in range(4)]
+            for n, directory in enumerate(dirs):
+                directory.mkdir()
+                side = "reference" if n < 2 else "candidate"
+                row = capture(side)
+                row["events"][0]["payload"]["body"]["instructions"] = side
+                follow_up = capture(side)["events"][:2]
+                for event in follow_up:
+                    event["seq"] += len(row["events"])
+                if n == 1:
+                    follow_up[0]["payload"]["body"].pop("tools")
+                else:
+                    follow_up[0]["payload"]["body"]["tools"] = []
+                row["events"].extend(follow_up)
+                (directory / (CASE + ".json")).write_text(json.dumps(row))
+            result = report(dirs[:2], dirs[2:])
+            case = result["cases"][CASE]
+            first, second = case["trials"]
+            self.assertEqual(first["comparison"], second["comparison"])
+            self.assertTrue(first["comparison"]["same_declarations"])
+            self.assertEqual(result["styles"]["pi"]["same_declaration_sequence"], 0)
+            self.assertEqual(result["styles"]["pi"]["variable_comparison"], 0)
+            self.assertEqual(first["request_diagnostics"]["declaration_paths"], {})
+            self.assertEqual(
+                second["request_diagnostics"]["declaration_paths"], {"tools": 2}
+            )
+            self.assertEqual(
+                case["request_variation"]["reference"][0]["body_fields"], {"tools": 2}
+            )
+            self.assertFalse(case["request_variation"]["candidate"][0]["body_fields"])
+
     def test_declaration_details_follow_names_and_preserve_omissions(self):
         ref, row = capture("reference"), capture("candidate")
         for run in [ref, row]:
@@ -123,6 +230,7 @@ class CompareTests(unittest.TestCase):
                 row = capture("reference" if n < 2 else "candidate")
                 (d / (CASE + ".json")).write_text(json.dumps(row))
             result = report(dirs[:2], dirs[2:])
+            self.assertEqual(result["styles"]["pi"]["same_declaration_sequence"], 1)
             self.assertEqual(result["styles"]["pi"]["critical_completed"], 1)
             self.assertEqual(result["families"]["pi"]["tools"]["critical_completed"], 1)
             row["timeout"] = True
@@ -198,6 +306,16 @@ class CompareTests(unittest.TestCase):
             result = report(dirs[:2], dirs[2:])
             self.assertEqual(result["styles"]["pi"]["same_requests"], 0)
             self.assertFalse(result["cases"][CASE]["repeat"]["candidate"]["requests"])
+            case = result["cases"][CASE]
+            self.assertEqual(
+                case["request_variation"]["reference"][0]["body_fields"],
+                {"instructions": 1},
+            )
+            for trial in case["trials"]:
+                self.assertEqual(
+                    trial["request_diagnostics"]["body_fields"], {"instructions": 1}
+                )
+            self.assertEqual(result["styles"]["pi"]["variable_comparison"], 0)
             self.assertNotIn("private", json.dumps(result))
 
 

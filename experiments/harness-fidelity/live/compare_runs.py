@@ -8,7 +8,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from observations import facts
+from observations import declaration_paths, facts
 from observe import BASE, BUDGET_CASE, PINS, TASK, script_for
 from variants import RESUMES
 
@@ -16,6 +16,28 @@ sys.path.insert(0, str(BASE / "comparator"))
 from diff import first_diff
 
 SCOPE = json.loads((BASE / "cases/openai-responses.json").read_text())
+BODY_KEYS = {
+    "include",
+    "input",
+    "instructions",
+    "max_output_tokens",
+    "metadata",
+    "model",
+    "parallel_tool_calls",
+    "previous_response_id",
+    "prompt_cache_key",
+    "reasoning",
+    "service_tier",
+    "store",
+    "stream",
+    "temperature",
+    "text",
+    "tool_choice",
+    "tools",
+    "top_p",
+    "truncation",
+}
+ENVELOPE_KEYS = {"path", "body_sha256", "input_count"}
 
 
 def expected(case):
@@ -101,6 +123,36 @@ def changed_fields(first, second):
         for key in first.keys() | second.keys()
         if key not in first or key not in second or first_diff(first[key], second[key])
     )
+
+
+def request_diagnostics(left, right):
+    """Map each unequal field to its first one-based request in the shared prefix."""
+    fields, envelope, declarations = {}, {}, {}
+    for number, (a, b) in enumerate(zip(left, right), 1):
+        for key in (a.keys() | b.keys()) - {"body"}:
+            if key not in a or key not in b or first_diff(a[key], b[key]):
+                envelope.setdefault(key if key in ENVELOPE_KEYS else "<other>", number)
+        first, second = a["body"], b["body"]
+        for key in changed_fields(first, second):
+            fields.setdefault(key if key in BODY_KEYS else "<other>", number)
+            if key == "tools":
+                if key not in first or key not in second:
+                    declarations.setdefault("tools", number)
+                else:
+                    for path in declaration_paths(first[key], second[key]):
+                        declarations.setdefault(path, number)
+    common = min(len(left), len(right))
+    tail = left[common:] or right[common:]
+    return {
+        "body_fields": fields,
+        "envelope_fields": envelope,
+        "declaration_paths": declarations,
+        "left_only_requests": len(left) - common,
+        "right_only_requests": len(right) - common,
+        "unpaired_body_fields": sorted(
+            {key if key in BODY_KEYS else "<other>" for r in tail for key in r["body"]}
+        ),
+    }
 
 
 def completed(case, row):
@@ -195,6 +247,7 @@ def report(references, candidates):
             both_completed=0,
             same_requests=0,
             same_declarations=0,
+            same_declaration_sequence=0,
             same_tool_order=0,
             same_effort=0,
             same_output_items=0,
@@ -255,10 +308,24 @@ def report(references, candidates):
                 trial["comparison"] = compare(
                     case, pair["reference"], pair["candidate"]
                 )
+                # Keep diagnostics outside comparison, including its variability count.
+                trial["request_diagnostics"] = request_diagnostics(
+                    repeated["reference"][-1]["requests"],
+                    repeated["candidate"][-1]["requests"],
+                )
             trials.append(trial)
         if all("comparison" in trial for trial in trials):
             counts["paired"] = 1
             counts["critical_paired"] = counts["critical"]
+            # Count the ordered declaration sequence separately so variation
+            # in later calls never changes the original first-call metric.
+            counts["same_declaration_sequence"] = int(
+                all(
+                    trial["comparison"]["same_request_count"]
+                    and "tools" not in trial["request_diagnostics"]["body_fields"]
+                    for trial in trials
+                )
+            )
             comparisons = [trial["comparison"] for trial in trials]
             for k, v in comparisons[0].items():
                 if isinstance(v, bool) and all(row[k] is True for row in comparisons):
@@ -283,8 +350,17 @@ def report(references, candidates):
                     )
                     for key in observations[0]
                 }
+        variation = {
+            side: [
+                request_diagnostics(rows[0]["requests"], row["requests"])
+                for row in rows[1:]
+            ]
+            for side, rows in repeated.items()
+            if side in repeat
+        }
         details[case] = {
             "repeat": repeat,
+            "request_variation": variation,
             "family": spec["family"],
             "critical": spec["critical"],
             "trials": trials,

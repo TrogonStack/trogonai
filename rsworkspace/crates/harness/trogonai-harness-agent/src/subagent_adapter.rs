@@ -783,6 +783,8 @@ pub async fn run_with_permission_dispatch(
         history: crate::runtime_config::HistoryStrategy::default(),
         tool_progress: crate::runtime_config::ToolProgressPolicy::default(),
         replies: Default::default(),
+        responses: Default::default(),
+        prompt_cache_key: None,
         tool_errors: Default::default(),
         settings: settled_settings,
         cancel: context.cancel().clone(),

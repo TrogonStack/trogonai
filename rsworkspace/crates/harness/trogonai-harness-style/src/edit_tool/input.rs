@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::file_tool::{PATH_FIELD, object, object_schema, path, path_property, string_property};
+use crate::file_tool::{PATH_FIELD, object, open_object_schema, path, path_property, string_property};
 
 use super::EDIT_TOOL_NAME;
 use super::apply::EditReplacement;
@@ -13,7 +13,7 @@ use super::constants::{
 
 /// The schema Pi advertises: a path and a list of replacements.
 pub(super) fn pi_schema() -> Value {
-    object_schema(
+    open_object_schema(
         vec![
             path_property(),
             (
@@ -32,7 +32,7 @@ pub(super) fn pi_schema() -> Value {
 }
 
 fn edit_item_schema() -> Value {
-    object_schema(
+    open_object_schema(
         vec![
             (PI_OLD_TEXT_FIELD, string_property(PI_OLD_TEXT_DESCRIPTION)),
             (PI_NEW_TEXT_FIELD, string_property(PI_NEW_TEXT_DESCRIPTION)),

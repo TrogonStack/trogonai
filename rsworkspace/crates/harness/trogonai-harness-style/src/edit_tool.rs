@@ -97,6 +97,13 @@ impl EditTool {
         }
     }
 
+    /// Selects the wording shown to the model.
+    #[must_use]
+    pub fn with_wording(mut self, wording: &crate::ToolWording<'_>) -> Self {
+        wording.apply(&mut self.spec);
+        self
+    }
+
     /// How this tool advertises, decodes and reports a call.
     #[must_use]
     pub const fn edit_presentation(&self) -> EditPresentation {

@@ -61,6 +61,20 @@ fn pi_advertises_a_path_and_a_list_of_replacements() {
 }
 
 #[test]
+fn pi_file_schema_omits_extra_key_constraints_on_the_edit_and_each_replacement() {
+    let pi = tool();
+    let schema = &pi.spec().input_schema;
+    assert!(schema.get("additionalProperties").is_none());
+    let item = &schema["properties"]["edits"]["items"];
+    assert_eq!(item["type"], "object");
+    assert!(item.get("additionalProperties").is_none());
+    for field in ["oldText", "newText"] {
+        assert_eq!(item["properties"][field]["type"], "string");
+    }
+    assert_eq!(EditTool::new().spec().input_schema["additionalProperties"], false);
+}
+
+#[test]
 fn pi_and_shared_keep_the_same_operation_identity() {
     let shared = EditTool::new();
     let pi = tool();
