@@ -49,7 +49,7 @@ use trogonai_proto::session::sessions::v1alpha1::SessionId;
 use super::*;
 use crate::execution::http_admission::WorkloadConfirmationKeyFuture;
 use crate::execution::journaled_http::{AdmittedHttpBinding, HttpRequestFacts};
-use crate::execution::{AttestedConfirmationKey, HttpGrantError};
+use crate::execution::{AdmittedInvocation, AttestedConfirmationKey, HttpGrantError};
 use crate::journal::{RelayInvocationKey, protected_relay_stream_config};
 
 const TENANT: &str = "tenant-a";
@@ -1594,10 +1594,24 @@ async fn admits_a_workload_grant_and_audits_the_signed_file_attribution() {
         expected_principal.spiffe_id.as_str()
     );
 
-    adapter
+    let acceptance = adapter
         .record_acceptance(context, &admission)
         .await
         .expect("durable acceptance");
+    let admitted = AdmittedInvocation::from_authorized(
+        admission.authorized_use().clone(),
+        admission.credential_use().clone(),
+        invocation,
+        admission.correlation_id().clone(),
+        admission.purpose().clone(),
+        acceptance,
+    )
+    .expect("acknowledged workload invocation");
+    assert_eq!(admitted.workload_use(), Some(workload));
+    let admission_session: Option<&GrantedUse> = admission.granted_use().into();
+    let invocation_session: Option<&GrantedUse> = admitted.granted_use().into();
+    assert_eq!(admission_session, None);
+    assert_eq!(invocation_session, None);
     let facts = audit.facts.lock().unwrap();
     let (key, _, fact) = facts.first().expect("one audit fact");
     assert!(matches!(key.authorization(), AuditAuthorization::Workload(_)));
