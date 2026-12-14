@@ -62,10 +62,43 @@ async fn only_one_service_owns_the_store_and_serves_both_endpoints() {
     assert!(first.try_wait().unwrap().is_none());
 
     let owners = js.get_key_value("T3CODE_SCHEDULER_LEASE").await.unwrap();
+    let initial = owners.entry("active").await.unwrap().unwrap();
+    timeout(Duration::from_secs(12), async {
+        loop {
+            let current = owners.entry("active").await.unwrap().unwrap();
+            assert_eq!(current.value, initial.value);
+            if current.revision > initial.revision {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("active scheduler did not renew its lease");
     owners.put("active", "successor".into()).await.unwrap();
     let lost = timeout(Duration::from_secs(12), first.wait()).await.unwrap().unwrap();
     assert!(!lost.success());
     assert_eq!(owners.get("active").await.unwrap().unwrap().as_ref(), b"successor");
+}
+
+#[tokio::test]
+async fn incompatible_target_stream_stops_startup_and_releases_the_lease() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    js.create_stream(async_nats::jetstream::stream::Config {
+        name: "T3CODE_DUE".into(),
+        subjects: vec!["t3code.due.v1.*.*.*".into()],
+        allow_message_ttl: false,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let mut service = launch(&server);
+    let exit = timeout(Duration::from_secs(15), service.wait()).await.unwrap().unwrap();
+    assert!(!exit.success());
+    let owners = js.get_key_value("T3CODE_SCHEDULER_LEASE").await.unwrap();
+    assert!(owners.get("active").await.unwrap().is_none());
+    assert!(js.get_stream("SCHEDULER_EVENTS").await.is_err());
 }
 
 #[tokio::test]
@@ -90,4 +123,17 @@ async fn node_client_receives_an_identifiable_delivery() {
     .unwrap()
     .unwrap();
     assert!(status.success());
+    let stream = server.jetstream().await.get_stream("T3CODE_DUE").await.unwrap();
+    let message = stream
+        .get_last_raw_message_by_subject("t3code.due.v1.agent.alice.task1")
+        .await
+        .unwrap();
+    assert_eq!(
+        message
+            .headers
+            .get("Trogon-Schedule-Occurrence-Sequence")
+            .unwrap()
+            .as_str(),
+        "1"
+    );
 }
