@@ -43,6 +43,7 @@ jobs:
           - rust_fmt
           - recovery_quickstart
           - python_package
+          - python_sdk
           - engine
           - wasm_worker
           - typescript

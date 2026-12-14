@@ -9,7 +9,7 @@ if [[ -z "$workspace" ]]; then
     echo "Run a durable-nats check with bazel run //projects/durable-nats:<check>." >&2
     exit 2
 fi
-check="${1:?usage: check <conformance|broker|replicated|lean|tlc|rust_fmt|recovery_quickstart|python_package|engine|wasm_worker|typescript>}"
+check="${1:?usage: check <conformance|broker|replicated|lean|tlc|rust_fmt|recovery_quickstart|python_package|python_sdk|engine|wasm_worker|typescript>}"
 cd "$workspace/projects/durable-nats"
 
 # build.rs generates the Connect bindings with protoc, which the repository
@@ -70,9 +70,22 @@ case "$check" in
             return 0
         }
         trap print_receipts EXIT
+        build_engine
         uv python install 3.11 3.12 3.13
-        uv run --no-project --python 3.12 python \
-            sdks/python/packaging/verify_distribution.py --skip-engine
+        # Engine qualification starts its own broker, pinned to the version the
+        # Docker-based checks run.
+        mise exec nats-server@2.14.6 -- uv run --no-project --python 3.12 python \
+            sdks/python/packaging/verify_distribution.py \
+            --engine-binary target/debug/durable-nats
+        ;;
+    python_sdk)
+        build_engine
+        cd sdks/python
+        # Live tests fail instead of skipping when Docker, the engine or
+        # nats-server is missing.
+        DURABLE_NATS_E2E=1 DURABLE_NATS_LIVE_REQUIRED=1 \
+            mise exec nats-server@2.14.6 -- \
+            uv run --frozen --extra dev python -m pytest -q -rs
         ;;
     engine)
         with_protoc cargo test --locked

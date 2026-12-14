@@ -58,7 +58,9 @@ workflow runs it on pull requests that touch the harness crates or the model.
 
 [DeciderStore.tla](decider-store/DeciderStore.tla) checks conditional
 batch appends, complete suffix reads and lost acknowledgements for one
-retained stream. Run `mise run verification:decider-store` to check the
+retained stream. [AppendRecovery.tla](decider-recovery/AppendRecovery.tla)
+checks whether a delayed original can race a guarded resend safely after
+broker deduplication expires. Run `mise run verification:decider-store` to check the
 [store contract](../projects/decider-store-contract/README.md) against
 the in-memory and JetStream adapters and replay the JetStream trace.
 

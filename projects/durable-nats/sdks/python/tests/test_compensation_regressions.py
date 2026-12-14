@@ -11,12 +11,14 @@ import durable_nats_sdk.compensation as comp
 from durable_nats_sdk.client import Client
 from durable_nats_sdk.codec import JsonCodec
 from durable_nats_sdk.context import Context
+from durable_nats_sdk.durable import CoroutineEngine
 from durable_nats_sdk.errors import (
+    NondeterminismError,
     CompensationOpenError,
     CompensationPlanConflictError,
     PayloadTooLargeError,
 )
-from durable_nats_sdk.events import HandlerFinished, HandlerOutcome
+from durable_nats_sdk.events import HandlerFinished, HandlerOutcome, ReplayTracker
 from durable_nats_sdk.journal import ARGS_TAG, FN_TAG
 from durable_nats_sdk.local_network import LocalNetwork, ManualClock
 from durable_nats_sdk.network import Network, ServerError
@@ -373,6 +375,40 @@ async def test_idempotent_create_reuse_rejects_different_arguments() -> None:
     await _run_to_terminal(network, worker, run_id)
 
     assert calls == []
+
+
+async def test_compensation_child_argument_mismatch_marks_replay_diverged() -> None:
+    run_id = "compensation-fingerprint-diverged"
+    child_id = _action_child_id(run_id, "run/0", "undo")
+    recorded = _promise(child_id).model_dump(by_alias=True, exclude_none=True)
+    recorded["tags"] = {
+        FN_TAG: "undo",
+        ARGS_TAG: CODEC.fingerprint({"args": [], "kwargs": {"seat": "12A"}}),
+    }
+    network = _StaleCreateNetwork(child_id, recorded)
+    await _seed_run(network, run_id)
+    tracker = ReplayTracker()
+
+    def undo(ctx: Context, seat: str) -> None:
+        return None
+
+    def workflow(ctx: Context) -> Any:
+        plan = comp.CompensationPlan.empty().add(
+            "undo", "run/0", undo, kwargs={"seat": "12B"}
+        )
+        return (yield ctx.compensate(plan, failure="boom"))
+
+    with pytest.raises(NondeterminismError):
+        await CoroutineEngine(
+            network=network,
+            codec=CODEC,
+            registry={"undo": undo},
+            task_id=run_id,
+            pid="worker-a",
+            replay_tracker=tracker,
+        ).run(workflow, (), {})
+
+    assert not tracker.matched
 
 
 async def test_success_evidence_receives_action_value() -> None:
@@ -1214,6 +1250,124 @@ async def test_new_intervention_allowed_after_previous_resolution() -> None:
     assert opened.record.intervention.action_id == "b"
     assert opened.record.intervention.status == "open"
     assert [entry.action_id for entry in opened.record.interventions] == ["a", "b"]
+
+
+async def _begin_two_actions(
+    network: LocalNetwork, namespace: comp.Compensations
+) -> int:
+    await _seed_run(network, "run")
+    version = await _acquire(network, "run")
+    await namespace.begin(
+        "run",
+        pid="worker-a",
+        version=version,
+        original_failure=comp.CompensationFailureInput(value=Value()),
+        actions=[
+            comp.CompensationActionInput(action_id="a", target_child_id="run/0"),
+            comp.CompensationActionInput(action_id="b", target_child_id="run/1"),
+        ],
+    )
+    return version
+
+
+async def test_unknown_report_without_wait_clears_previous_action_wait() -> None:
+    network = LocalNetwork()
+    namespace = comp.Compensations(network)
+    version = await _begin_two_actions(network, namespace)
+    await namespace.report_action(
+        "run",
+        pid="worker-a",
+        version=version,
+        action_id="a",
+        external_wait_id="w",
+        wait_reason="waiting",
+    )
+    result = await namespace.report_action(
+        "run",
+        pid="worker-a",
+        version=version,
+        action_id="a",
+        outcome="unknown",
+    )
+    assert result.record.external_wait_id is None
+    assert result.record.wait_reason is None
+    assert result.record.actions[0].external_wait_id is None
+
+
+async def test_opening_intervention_for_other_action_clears_stale_wait() -> None:
+    network = LocalNetwork()
+    namespace = comp.Compensations(network)
+    version = await _begin_two_actions(network, namespace)
+    await namespace.report_action(
+        "run",
+        pid="worker-a",
+        version=version,
+        action_id="a",
+        external_wait_id="w",
+        wait_reason="waiting",
+    )
+    opened = await namespace.open_intervention(
+        "run",
+        pid="worker-a",
+        version=version,
+        action_id="b",
+        failure=comp.CompensationFailureInput(value=Value()),
+    )
+    assert opened.record.blocking_action_id == "b"
+    assert opened.record.external_wait_id is None
+    assert opened.record.wait_reason is None
+
+
+async def test_unknown_authorization_is_scoped_to_the_reported_action() -> None:
+    network = LocalNetwork()
+    namespace = comp.Compensations(network)
+    version = await _begin_two_actions(network, namespace)
+    await namespace.report_action(
+        "run", pid="worker-a", version=version, action_id="a", outcome="unknown"
+    )
+    await namespace.resolve("run", action_id="a", resolution="retry")
+    await namespace.open_intervention(
+        "run",
+        pid="worker-a",
+        version=version,
+        action_id="b",
+        failure=comp.CompensationFailureInput(value=Value()),
+    )
+    await namespace.resolve("run", action_id="b", resolution="retry")
+    settled = await namespace.report_action(
+        "run", pid="worker-a", version=version, action_id="a", outcome="completed"
+    )
+    assert settled.record.actions[0].outcome == "completed"
+
+
+async def test_second_intervention_keeps_action_resolution_policy() -> None:
+    network = LocalNetwork()
+    namespace = comp.Compensations(network)
+    version = await _begin_two_actions(network, namespace)
+    await namespace.report_action(
+        "run", pid="worker-a", version=version, action_id="a", outcome="unknown"
+    )
+    await namespace.resolve(
+        "run", action_id="a", resolution="mark_completed", action_outcome="completed"
+    )
+    await namespace.open_intervention(
+        "run",
+        pid="worker-a",
+        version=version,
+        action_id="b",
+        failure=comp.CompensationFailureInput(value=Value()),
+        allowed_resolutions=["retry"],
+    )
+    await namespace.resolve("run", action_id="b", resolution="retry")
+    await namespace.report_action(
+        "run", pid="worker-a", version=version, action_id="b", outcome="unknown"
+    )
+    result = await namespace.report_action(
+        "run", pid="worker-a", version=version, action_id="b", outcome="unknown"
+    )
+    assert result.record.intervention is not None
+    assert result.record.intervention.status == "open"
+    assert result.record.intervention.allowed_resolutions == ["retry"]
 
 
 async def test_handler_outcome_uses_retained_compensation_record() -> None:

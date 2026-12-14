@@ -132,6 +132,63 @@ async def test_task_mutation_rejects_a_stale_version(operation: str):
     assert network._promises[task_id]["state"] == "pending"
 
 
+@pytest.mark.parametrize("backing", ["settled", "timed_out"])
+@pytest.mark.parametrize(
+    "operation", ["task.release", "task.suspend", "task.fulfill"]
+)
+async def test_task_mutation_rejects_a_task_whose_backing_promise_is_gone(
+    operation: str, backing: str
+):
+    """The engine refuses with a bare 409 conflict when the task's own promise
+    is no longer pending, whatever promise a fulfill action targets."""
+    network = LocalNetwork()
+    task_id = f"stale-backing-{operation}-{backing}"
+    _seed_acquired_task(
+        network, task_id, publish_subject("stale-backing-group"), version=1
+    )
+    now = _now_ms()
+    network._promises["other-target"] = {
+        "id": "other-target",
+        "state": "pending",
+        "param": {},
+        "value": {},
+        "tags": {},
+        "timeoutAt": now + 3_600_000,
+        "createdAt": now,
+    }
+    if backing == "settled":
+        network._promises[task_id]["state"] = "resolved"
+    else:
+        network._promises[task_id]["timeoutAt"] = now - 1
+    body = _task_mutation(operation, task_id, 1)
+    if operation == "task.fulfill":
+        body["action"]["id"] = "other-target"
+
+    with pytest.raises(ServerError) as exc_info:
+        await network.send(_make_envelope(operation, body))
+
+    assert exc_info.value.status == 409
+    assert exc_info.value.data["error"] == "conflict"
+    assert network._promises["other-target"]["state"] == "pending"
+
+
+@pytest.mark.parametrize(
+    "operation", ["task.release", "task.suspend", "task.fulfill"]
+)
+async def test_task_mutation_accepts_the_current_version(operation: str):
+    network = LocalNetwork()
+    task_id = f"current-{operation}"
+    _seed_acquired_task(
+        network, task_id, publish_subject("current-group"), version=2
+    )
+
+    resp = await network.send(
+        _make_envelope(operation, _task_mutation(operation, task_id, 2))
+    )
+
+    assert resp.head.status == 200
+
+
 @pytest.mark.parametrize(
     "operation", ["task.release", "task.suspend", "task.fulfill"]
 )
