@@ -167,7 +167,7 @@ impl SimEngine {
                 now: self.clock.now(),
                 headers: None,
                 debug: false,
-                publish_outbox: true,
+                publish_outbox: fault != Fault::HoldOutbox,
                 server_url: "",
                 retry_ttl: TASK_RETRY_TTL,
                 clock: self.clock.server(),

@@ -7,6 +7,10 @@
 //!
 //!   cargo test --test connect_write_nats_read -- --ignored
 
+#[path = "../lifecycle_model/mod.rs"]
+pub mod lifecycle_model;
+
+use lifecycle_model::{check, Event};
 use std::time::{Duration, Instant};
 
 use async_nats::{jetstream::kv::Store, HeaderMap};
@@ -84,6 +88,7 @@ async fn connect_write_nats_read() -> anyhow::Result<()> {
         outcomes.push((case.origin, terminal, nats_first));
     }
 
+    let (mut history, settled_at) = replay_terminal_read(&engine, &nc, deadline).await?;
     // Leave a live timer for the new process, alongside the retained outcomes.
     let live = engine.create_timeout(&kv, 10_000).await?;
     let before = pending_promise("p", live.deadline);
@@ -103,6 +108,9 @@ async fn connect_write_nats_read() -> anyhow::Result<()> {
             .check_retained(&nc, &origin, &terminal, nats_first)
             .await?;
     }
+    let (req, reply) = envelopes(&nc, "race", "promise.get", json!({"id":"p"}), None).await?;
+    history.push(Event::nats(9..=10, settled_at, &req, Some(&reply))?);
+    check(&history, None)?;
     let expired = replacement.wait_for_timeout(&nc, &kv, &live, true).await?;
     replacement
         .check_retained(&nc, &live.origin, &expired, false)
@@ -204,6 +212,17 @@ async fn nats_at(
     data: Value,
     supplied_time: Option<i64>,
 ) -> anyhow::Result<Value> {
+    let (_, reply) = envelopes(nc, origin, kind, data, supplied_time).await?;
+    Ok(reply["data"].clone())
+}
+
+async fn envelopes(
+    nc: &async_nats::Client,
+    origin: &str,
+    kind: &str,
+    data: Value,
+    supplied_time: Option<i64>,
+) -> anyhow::Result<(Value, Value)> {
     let inbox = nc.new_inbox();
     let mut sub = nc.subscribe(inbox.clone()).await?;
     let mut headers = HeaderMap::new();
@@ -228,7 +247,61 @@ async fn nats_at(
         .ok_or_else(|| anyhow::anyhow!("missing reply"))?;
     let reply: Value = serde_json::from_slice(&msg.payload)?;
     assert_eq!(reply["head"]["status"], 200, "{reply}");
-    Ok(reply["data"].clone())
+    Ok((request, reply))
+}
+
+// Replay the observable order of the minimized stale-read schedule. The
+// simulator alone controls the paused CAS and selection of an old KV revision.
+async fn replay_terminal_read(
+    engine: &Engine,
+    nc: &async_nats::Client,
+    deadline: i64,
+) -> anyhow::Result<(Vec<Event>, i64)> {
+    let case: Value = serde_json::from_str(include_str!(
+        "../fixtures/simulation/pipeline/terminal_read.json"
+    ))?;
+    assert_eq!(case["schedule"]["mode"], "Normal");
+    assert!(case["expected"].is_null());
+    assert_eq!(
+        case["schedule"]["events"],
+        json!([
+            [1,"Create"], [3,{"Race":{"paused":0,"revision":2}}], [4,{"Read":{"revision":2}}]
+        ])
+    );
+    let mut history = Vec::new();
+    let create = json!({"id":"p", "timeoutAt":deadline, "tags":{"workflow:external":"true"}});
+    let (req, reply) = envelopes(nc, "race", "promise.create", create, None).await?;
+    let created_at = reply["data"]["promise"]["createdAt"].as_i64().unwrap();
+    history.push(Event::nats(1..=2, created_at, &req, Some(&reply))?);
+
+    // The Connect writer has a separate cache from the partition consumer.
+    let settle = json!({"origin":"race", "id":"p","state":"resolved","value":{"data":"winner"}});
+    let result = engine.connect("Settle", "race", settle.clone()).await?;
+    let settled_at = projection(&result["promise"])["settledAt"]
+        .as_i64()
+        .unwrap();
+    assert!(settled_at < deadline);
+    history.push(Event::connect(
+        3..=4,
+        settled_at,
+        "PromiseService/Settle",
+        &settle,
+        Some((200, &result)),
+    )?);
+    for (start, kind, data) in [
+        (5, "promise.settle", json!({"id":"p","state":"rejected"})),
+        (7, "promise.get", json!({"id":"p"})),
+    ] {
+        let (req, reply) = envelopes(nc, "race", kind, data, None).await?;
+        history.push(Event::nats(
+            start..=start + 1,
+            settled_at,
+            &req,
+            Some(&reply),
+        )?);
+    }
+    check(&history, None)?;
+    Ok((history, settled_at))
 }
 
 impl Engine {

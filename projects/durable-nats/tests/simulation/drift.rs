@@ -85,6 +85,10 @@ impl<E: Engine> Engine for Recording<'_, E> {
         batch
     }
 
+    fn drain_trace(&self) -> Vec<String> {
+        self.inner.drain_trace()
+    }
+
     async fn recover_outbox(&mut self) {
         self.inner.recover_outbox().await;
     }

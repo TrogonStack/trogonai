@@ -1,0 +1,11 @@
+{
+  "schedule": {
+    "seed": 3,
+    "mode": "Normal",
+    "events": [
+      [0, {"Outbox": "Held"}],
+      [1, {"Delivery": {"late": true, "delay": 500}}]
+    ]
+  },
+  "expected": null
+}

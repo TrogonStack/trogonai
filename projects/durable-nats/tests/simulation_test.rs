@@ -267,8 +267,11 @@ fn default_seed_range_is_deterministic_and_faults_fire() {
         .start_paused(true)
         .build()
         .unwrap();
+    let mut pipeline_digests = Vec::new();
+    assert!(!seeds.is_empty(), "empty seed plan");
+    println!("seed range {}..={}", seeds[0], seeds.last().unwrap());
     for seed in seeds {
-        runtime.block_on(simulation::replay::check(seed, &mut counts));
+        pipeline_digests.push(runtime.block_on(simulation::replay::check(seed, &mut counts)));
         let config = schedule::config_for_seed(seed, bounds);
         match block_on(schedule::run_schedule(config)) {
             Ok(report) => {
@@ -289,6 +292,10 @@ fn default_seed_range_is_deterministic_and_faults_fire() {
         aggregate.trace_digests.len(),
         bounds.events,
         aggregate.digest
+    );
+    println!(
+        "pipeline trace_digest={}",
+        simulation::model::trace_digest(&pipeline_digests)
     );
     print_stats(&aggregate.stats);
     if check_interactions {
@@ -543,7 +550,7 @@ async fn drift_against_broker(config: RunConfig) -> anyhow::Result<()> {
     let actual = drift::capture(config, engine).await?;
     drift::compare(&expected, &actual)?;
     println!(
-        "broker drift check matched seed and trace {}",
+        "broker replay matched public history, broker trace_digest={}",
         actual.report.trace_digest
     );
     container.rm().await?;

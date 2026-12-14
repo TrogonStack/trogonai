@@ -5,6 +5,9 @@
 )]
 mod engine;
 pub mod lifecycle_model;
+#[path = "simulation/storage.rs"]
+#[expect(dead_code, reason = "only the simulator injects storage faults")]
+mod storage;
 
 use engine::{Engine, Published, SimEngine, ORIGIN};
 use lifecycle_model::model::{retained, Effect, Operation::*, Origin, Phase, State};

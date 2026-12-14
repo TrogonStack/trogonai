@@ -2,6 +2,9 @@
 #[allow(dead_code)]
 #[path = "simulation/engine.rs"]
 mod engine;
+#[path = "simulation/storage.rs"]
+#[expect(dead_code, reason = "only the simulator injects storage faults")]
+mod storage;
 
 use durable_nats::handler::dispatch;
 use durable_nats::protocol::{RawRequest, RequestHead, MAX_TIMESTAMP_MS, VERSION};

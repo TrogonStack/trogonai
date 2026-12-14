@@ -220,7 +220,7 @@ fn verify_fresh_replay(case: &Case) {
         .contains(&format!("reproduced {invariant} at {step}")));
 }
 
-pub async fn check(seed: u64, counts: &mut Counts) {
+pub async fn check(seed: u64, counts: &mut Counts) -> String {
     let schedule = generate(seed);
     let recorded = run(&schedule, true).await;
     if let Some(failure) = &recorded.failure {
@@ -245,6 +245,7 @@ pub async fn check(seed: u64, counts: &mut Counts) {
     for (name, n) in recorded.counts {
         *counts.entry(name).or_default() += n;
     }
+    super::model::trace_digest(&recorded.trace)
 }
 
 pub fn coverage(counts: &Counts) {

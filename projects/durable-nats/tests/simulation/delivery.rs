@@ -14,6 +14,7 @@ use super::storage::Fault;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub enum Interruption {
+    Held,
     Messages,
     Timers,
     Process,
@@ -64,6 +65,7 @@ impl Cluster {
         self.db.drain();
         let req = settle(origin, "resolved");
         let fault = match interruption {
+            Interruption::Held => Fault::HoldOutbox,
             Interruption::Messages => Fault::PartialMessages,
             Interruption::Timers => Fault::PartialTimers,
             Interruption::Process => Fault::CrashAfterPublish,
@@ -75,7 +77,11 @@ impl Cluster {
         } else {
             let reply = self.nodes[0].execute(&req, fault, None).await.unwrap();
             assert_eq!(reply.status(), 200);
-            assert!(self.nodes[0].recovery.is_scheduled(origin));
+            if fault == Fault::HoldOutbox {
+                self.nodes[0].delivery("origin=outbox op=promise.settle client_reply=lost");
+            } else {
+                assert!(self.nodes[0].recovery.is_scheduled(origin));
+            }
         }
         let retained = self.db.state(origin);
         assert_eq!(retained.messages.len(), 2);
@@ -83,6 +89,7 @@ impl Cluster {
         assert_eq!(retained.last_settlement_seq, 1);
         let sent = self.db.drain();
         let expected = match interruption {
+            Interruption::Held => 0,
             Interruption::Messages => 1,
             Interruption::Timers => 3,
             _ => 4,

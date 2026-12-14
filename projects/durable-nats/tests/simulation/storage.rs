@@ -118,6 +118,7 @@ pub enum Fault {
     Healthy,
     BeforeCommit,
     AfterCommit,
+    HoldOutbox,
     PartialMessages,
     PartialTimers,
     CrashAfterPublish,
