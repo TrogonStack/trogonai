@@ -113,7 +113,14 @@ from reviewed sources before relying on a supplied bundle.
 | Collections | Standard iterator, map, set membership and binary-search contracts hold. Any explicit contract parameters remain assumptions of the theorems. |
 | Execution | Normal borrowing, allocation, dropping and compiler semantics hold. Inspector panic and bounds failures are non-success markers; they are not claimed to return a Rust error. |
 | Storage | Reads return retained, consistent histories; guarded appends and journal CAS are atomic. The broker and adapter implementations are not proved here. |
-| Lean | The kernel and the standard foundations `propext` and `Quot.sound` are trusted. The gate rejects unfinished proofs and additional domain axioms. |
+| Lean | The kernel and the standard foundations `propext`, `Classical.choice` and `Quot.sound` are trusted. The gate rejects unfinished proofs and additional axioms. |
+
+The standard `UInt8` order-package equality instance contributes
+`Classical.choice` to the generated `sourceEventEq` definition before any
+theorem proof. We permit that standard mathematical foundation and retain
+the original comparator and representation. The receipt records each
+theorem's exact dependencies. Custom journal assumptions cannot be
+introduced as axioms to satisfy a property.
 
 The direct Aeneas backend cannot translate the generated Serde operations
 or the async coroutine in this slice. The source-derived projection makes
