@@ -48,6 +48,8 @@ Two optional record fields let a reader order terminal outcomes and count task a
 
 State-changing operations in this slice use an origin revision check. A success returned by the server establishes that the operation found or committed the stated durable record. Publishing a notification, timer, or dispatch message can fail after the commit. Downstream progress depends on subsequent delivery of that intent. Broker acknowledgement and client response delivery are separate events. Clients may observe a transport error after the state has committed.
 
+A retained promise settles once. Its listener can receive the same `unblock` more than once. If the server sends the notification but fails to clear the outbox, [recovery](../tests/terminal_outcome_race_test.rs) can resend it when the lease expires. Both copies carry the same promise and settlement sequence. The [publisher](../src/server.rs) uses unconfirmed Core NATS for these messages, so JetStream does not deduplicate them. Listeners must tolerate duplicates and can read the retained promise to reconcile a missed notification.
+
 | Lost reply | Safe interpretation |
 | --- | --- |
 | Create | Read the origin and ID or send the create again using that identity. A returned record establishes which intent is retained. Compare the values relevant to the caller's intent before treating a retry as equivalent. |

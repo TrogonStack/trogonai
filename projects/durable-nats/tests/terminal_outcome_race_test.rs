@@ -5,7 +5,7 @@
 //! Connect-RPC transports against a broker.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -40,6 +40,7 @@ struct MemIo {
     store: Mutex<HashMap<String, (OriginState, u64)>>,
     save_calls: AtomicUsize,
     publish_failures: AtomicUsize,
+    fail_clear_after_send: AtomicBool,
     published_messages: Mutex<Vec<OutgoingMessage>>,
     published_timeouts: Mutex<Vec<OutgoingTimeout>>,
     race_gate: Mutex<Option<Arc<tokio::sync::Barrier>>>,
@@ -148,6 +149,9 @@ impl PipelineIo for MemIo {
             .lock()
             .unwrap()
             .extend(messages.iter().cloned());
+        if !messages.is_empty() && self.fail_clear_after_send.swap(false, Ordering::SeqCst) {
+            *self.fault.lock().unwrap() = Some(SaveFault::BeforeCommit);
+        }
         Ok(())
     }
 
@@ -916,6 +920,43 @@ async fn read_p(io: &MemIo, cache: &mut Cache, now: i64) -> Value {
     reply["data"]["promise"].clone()
 }
 
+fn assert_unblock(message: &OutgoingMessage, winner: &Value) {
+    assert_eq!(message.key, "unblock:p:nats://listener");
+    assert_eq!(message.address, "nats://listener");
+    assert!(!message.confirm);
+    let wire: Value = serde_json::from_str(message.message.get()).unwrap();
+    assert_eq!(wire["kind"], "unblock");
+    assert_eq!(&wire["data"]["promise"], winner);
+}
+
+async fn assert_recovery_complete(io: &MemIo, winner: &Value, sends: usize) {
+    let revision = {
+        let store = io.store.lock().unwrap();
+        let (state, revision) = &store[ORIGIN];
+        assert_eq!(state.last_settlement_seq, 1);
+        assert_eq!(
+            &serde_json::to_value(state.promises["p"].to_promise()).unwrap(),
+            winner
+        );
+        assert!(state.listeners.is_empty());
+        assert!(state.messages.is_empty());
+        assert!(state.timeouts.is_empty());
+        *revision
+    };
+    let later = ServerClock::with_local_source(|| i64::MAX / 2);
+    assert_eq!(
+        flush_outbox(io, &mut Cache::new(), ORIGIN, &later).await,
+        OutboxStatus::Empty
+    );
+    assert_eq!(io.store.lock().unwrap()[ORIGIN].1, revision);
+    let published = io.published_messages.lock().unwrap();
+    assert_eq!(published.len(), sends);
+    for message in published.iter() {
+        assert_unblock(message, winner);
+        assert_eq!(message.message.get(), published[0].message.get());
+    }
+}
+
 #[tokio::test]
 async fn a_slow_cached_engine_observes_the_committed_timeout() {
     let io = MemIo::default();
@@ -990,8 +1031,47 @@ async fn timeout_survives_lost_save_ack_and_lost_client_reply() {
             OutboxStatus::Empty
         );
         assert_eq!(read_p(&io, &mut replacement, 10).await, committed);
-        assert_eq!(io.published_messages.lock().unwrap().len(), 1);
+        assert_recovery_complete(&io, &committed, 1).await;
     }
+}
+
+#[tokio::test]
+async fn failed_clear_after_unblock_resends_the_same_settlement_at_lease_expiry() {
+    let io = MemIo::default();
+    let mut cache = pending_with_listener(&io).await;
+    io.fail_clear_after_send.store(true, Ordering::SeqCst);
+    let reply = execute(&io, &mut cache, &promise_get_req(ORIGIN, "p"), 20, true)
+        .await
+        .unwrap();
+    assert_eq!(status_of(&reply), 200);
+    let winner = &reply["data"]["promise"];
+    assert_eq!(winner["state"], "rejected_timedout");
+    assert_eq!(winner["settledAt"], 15);
+    assert_eq!(winner["settlementSeq"], 1);
+    assert!(!cache.contains_key(ORIGIN));
+    let until = {
+        let store = io.store.lock().unwrap();
+        let state = &store[ORIGIN].0;
+        assert!(state.listeners.is_empty());
+        assert_eq!(state.messages.len(), 1);
+        assert_unblock(&state.messages[0], winner);
+        state.messages[0].lease.as_ref().unwrap().until
+    };
+    assert_eq!(io.published_messages.lock().unwrap().len(), 1);
+    let mut replacement = Cache::new();
+    let held = ServerClock::with_local_source(move || until - 1);
+    assert_eq!(
+        flush_outbox(&io, &mut replacement, ORIGIN, &held).await,
+        OutboxStatus::Held
+    );
+    assert_eq!(io.published_messages.lock().unwrap().len(), 1);
+    let expired = ServerClock::with_local_source(move || until);
+    assert_eq!(
+        flush_outbox(&io, &mut replacement, ORIGIN, &expired).await,
+        OutboxStatus::Empty
+    );
+    assert_eq!(&read_p(&io, &mut replacement, 10).await, winner);
+    assert_recovery_complete(&io, winner, 2).await;
 }
 
 #[tokio::test]
@@ -1038,6 +1118,6 @@ async fn timeout_and_settlement_each_win_one_forced_cas_order() {
         }
         assert_eq!(&lost["data"]["promise"], expected);
         assert_eq!(&read_p(&io, &mut Cache::new(), 10).await, expected);
-        assert_eq!(io.published_messages.lock().unwrap().len(), 1);
+        assert_recovery_complete(&io, expected, 1).await;
     }
 }
