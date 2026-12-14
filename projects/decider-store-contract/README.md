@@ -53,8 +53,10 @@ the position observed by a command. Use `At` or `NoStream` for that purpose.
 | Model-checked | [TLA+ protocol](../../tlaworkspace/decider-store/DeciderStore.tla) | Two writers with the same observed prefix, distinct two-event batches, one suffix read and possible loss before or after commit |
 | Tested | [Shared Rust suite](../../rsworkspace/crates/decider/trogon-decider-runtime/src/store_contract.rs) | In-memory and [JetStream](../../rsworkspace/crates/decider/trogon-decider-nats/src/store/tests/command_execution_tests.rs) stores, concurrent read, conflicting appends, stream isolation, every read boundary and persisted snapshot replay |
 | Tested | [Publisher timeout](../../rsworkspace/crates/decider/trogon-decider-nats/src/stream_store/tests.rs) | A simulated acknowledgement timeout preserves the specific publish error |
+| Model-checked | [Append recovery](../../tlaworkspace/decider-recovery/AppendRecovery.tla) | One delayed original, one competitor and one resend without broker deduplication |
+| Tested | [JetStream recovery](../../rsworkspace/crates/decider/trogon-decider-nats/src/store/tests/command_execution_tests/recovery_tests.rs) | Injected loss before send and after commit, observed duplicate-window expiry, late delivery and a single-server restart |
 | Assumed | Adapter and broker semantics | Correct stream identity, retention, fresh positions, atomic comparison and atomic batch visibility |
-| Unknown | Production failure recovery | General Rust refinement, cluster failover, crash durability and how a caller resolves a lost acknowledgement |
+| Unknown | Production failure recovery | General Rust refinement, cluster failover, crash durability and persistence of the caller's original request |
 
 `snapshotReplay` assumes a valid snapshot and a complete split of history.
 `currentAppendsWholeBatch` and `staleWritesNothing` characterize the atomic
@@ -95,11 +97,59 @@ let race = assert_store_contract(&store).await;
 Register the adapter test with the verification task and require its
 result. Keep the [domain proof](../scheduler-proof/README.md) separate.
 
-## Open decision on retries
+## Recover a conditional append after a timeout
 
-The runtime's `AppendFailure::Fatal` stops its conflict retry loop. It
-cannot tell a caller whether a timed-out commit took effect. No automatic
-retry or idempotency policy is assumed here. A caller needs a way to
-identify the original operation and establish its outcome before retrying.
-The choice of durable operation identity and reconciliation policy is
-open. No guarantee above is waived.
+Keep the original request before sending it. Include the stream ID,
+`NoStream` or `At(position)`, and every ordered event ID, type, payload
+and header. A command ID alone cannot reconstruct the guard or guarantee
+the same bytes. If the process can restart, the request must survive it.
+
+Call [`stream::recover_append(&store, &original)`](../../rsworkspace/crates/decider/trogon-decider-runtime/src/stream/recover_append.rs)
+only on a fully retained stream. It reads the entire stream and may send
+the unchanged request once per call. Never refresh its guard. For example,
+if a payment batch committed at position 12 and another write advanced
+the stream to 19, recovery must return 12. Resending with a guard of 19
+could record the payment again.
+
+| Given | When | Then |
+| --- | --- | --- |
+| The exact batch follows the original guard | Later writes exist or the acknowledgement was lost | Return the last position of that batch |
+| No original IDs appear and the guard still holds | The first read completes | Resend with the original guard |
+| The resend fails | The delayed original or resend might have committed | Read again and return `Unconfirmed` if the guard is still current and the batch is absent |
+| Another writer passed the guard and no original IDs appear | Either read completes | Return `Superseded` and stop |
+| A guard position is missing or the batch is partial, altered, reordered or repeated | Either read completes | Return `InconsistentHistory` and stop |
+| The request has an inexact guard, no events or repeated IDs | Recovery starts | Return `InvalidRequest` before writing |
+| A read fails | The outcome is uncertain | Return `Read` and leave the outcome unresolved |
+
+### Why the original guard matters
+
+In Lean, `noMoreCommits` and `immutableGuardAtMostOnce` show that any
+finite sequence of deliveries of this request interleaved with other
+commits can accept it at most once. Atomic comparison and a position that
+never returns to the guard are essential. `exactBatchAfterLaterAppends`
+proves that the original batch remains at the same offset after any suffix.
+Identifying that batch with a particular operation also requires unique
+event IDs and faithful storage of the envelopes.
+
+TLC checks the recovery protocol under weak fairness of its steps.
+Termination permits an unknown result and assumes each store operation
+returns. It gives no wall-clock deadline. `RefreshGuard`, `MatchFirst`
+and `RejectTimeout` expose duplicate commits, false confirmation and
+false rejection respectively. `WitnessRecheck` reaches a second read
+where the exact batch is present after a failed resend.
+
+The JetStream tests discard a real successful commit reply or inject a
+failure before publication. A newer probe on another subject in the same
+stream must first be deduplicated and then accepted again. After expiry,
+one test restarts the server and checks the retained envelopes and
+positions through a fresh client. The other delivers the original again
+and requires a write conflict with unchanged history.
+
+### Open application decisions
+
+`CommandExecution` still stops its conflict retry loop on
+`AppendFailure::Fatal`. Recovery is opt-in. We don't know yet where
+each caller will persist pending requests or when an unresolved outcome
+requires human review. If the request is missing, keep the outcome
+unknown. These checks establish no exactly-once guarantee for external
+effects such as charging a card. No guarantee is waived.
