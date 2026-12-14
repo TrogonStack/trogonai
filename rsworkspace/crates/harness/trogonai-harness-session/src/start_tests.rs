@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use futures_executor::block_on;
 use trogonai_harness_host::memory::{FixedClock, FixedTimer};
+use trogonai_harness_host::private_state::counting::CountingPrivateDir;
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{CancelToken, Clock, Entropy, Timer};
@@ -182,4 +183,147 @@ fn a_store_with_nowhere_to_keep_sessions_starts_none() {
     ));
 
     assert!(matches!(refused, Err(StartError::Unavailable(_))));
+}
+
+fn said(id: &str, updated_at: i64) -> DurableSessionState {
+    let mut state = state(id);
+    state.updated_at = UnixMillis::new(updated_at);
+    state.history = crate::durable_state::DurableHistory::new(vec![trogonai_harness_types::HistoryTurn::from(
+        trogonai_harness_types::history::AssistantHistoryTurn::new(
+            trogonai_harness_types::UserTurn::new("hello"),
+            "hi",
+        ),
+    )]);
+    state
+}
+
+fn first_turn(text: &str) -> crate::loaded_writable::SessionUpdate {
+    crate::loaded_writable::SessionUpdate::HistoryTurnCommitted(crate::event_log::HistoryTurnCommitted {
+        conversation_language: Default::default(),
+        total_input_tokens: 0,
+        total_output_tokens: 0,
+        work_id: None,
+        turn: trogonai_harness_types::HistoryTurn::Interrupted(Box::new(
+            trogonai_harness_types::InterruptedHistoryTurn::cancelled(trogonai_harness_types::UserTurn::new(text)),
+        )),
+    })
+}
+
+fn started(store: &SessionStore, harness: &Harness, state: DurableSessionState) -> StartedSession {
+    block_on(start_writable_session_observing_latest(
+        store,
+        state,
+        &Options::default(),
+        harness.wait(),
+        &harness.host(),
+    ))
+    .expect("a fresh session")
+}
+
+fn latest(store: &SessionStore, harness: &Harness) -> LoadedWritableSession {
+    block_on(store.resume_target_for_write(
+        &crate::store_types::ResumeTarget::Last,
+        &crate::store_types::ResumeOptions::default(),
+        &crate::resume::NoImageRepair,
+        &harness.wait(),
+        &harness.host(),
+    ))
+    .expect("the session this project was last in")
+}
+
+#[test]
+fn a_new_root_session_reopens_without_a_conversation_import() {
+    let counted = CountingPrivateDir::wrap(home());
+    let opened = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let sink = opened.clone();
+    counted.on_open(move |path| sink.lock().unwrap().push(path.as_str().to_owned()));
+    let root = block_on(SessionsRoot::from_home(
+        counted.as_ref(),
+        "/home/ada",
+        OpenMode::Writable,
+    ))
+    .expect("a root under a fresh home");
+    let store = SessionStore::new(root, workspace(), Arc::new(Settings));
+    let harness = Harness::new();
+
+    drop(started(&store, &harness, state("root-2702")).session);
+    opened.lock().unwrap().clear();
+    drop(
+        block_on(store.resume_for_write(
+            &SessionId::new("root-2702").unwrap(),
+            &crate::store_types::ResumeOptions::default(),
+            &crate::resume::NoImageRepair,
+            &harness.wait(),
+            &harness.host(),
+        ))
+        .expect("the new root opens again"),
+    );
+
+    let opened = opened.lock().unwrap();
+    let intent_opens = opened
+        .iter()
+        .filter(|path| path.ends_with(crate::constants::INTENT))
+        .count();
+    assert!(
+        intent_opens <= 1,
+        "only the recovery check may look for an import intent, got {intent_opens} opens"
+    );
+    assert!(
+        !opened.iter().any(|path| path.ends_with("events.v4.tmp")),
+        "opening a new root staged an imported log"
+    );
+}
+
+#[test]
+fn a_session_that_started_empty_is_the_latest_once_its_first_turn_lands() {
+    let home = home();
+    let store = store_over(&home, OpenMode::Writable);
+    let harness = Harness::new();
+    drop(started(&store, &harness, said("s1", 100)).session);
+
+    let fresh = started(&store, &harness, {
+        let mut empty = state("s2");
+        empty.updated_at = UnixMillis::new(200);
+        empty
+    });
+    assert_eq!(
+        fresh
+            .prior_latest
+            .map(|prior| prior.session_id.as_str().to_owned())
+            .as_deref(),
+        Some("s1"),
+        "the pointer the new session took over is observed"
+    );
+    assert_eq!(pointed_at(&store).as_deref(), Some("s2"));
+    let mut session = fresh.session;
+    block_on(session.append_event(first_turn("first"), 300, &harness.tracer)).expect("a first turn");
+    drop(session);
+
+    let resumed = latest(&store, &harness);
+
+    assert_eq!(resumed.state().id.as_str(), "s2");
+    assert_eq!(
+        resumed.state().history.len(),
+        1,
+        "the first turn is the one that landed"
+    );
+}
+
+#[test]
+fn a_discarded_empty_session_hands_latest_back_to_the_one_before() {
+    let home = home();
+    let store = store_over(&home, OpenMode::Writable);
+    let harness = Harness::new();
+    drop(started(&store, &harness, said("s1", 100)).session);
+    let mut empty = state("s2");
+    empty.updated_at = UnixMillis::new(200);
+    let session = started(&store, &harness, empty).session;
+
+    let disposition = block_on(store.discard_pristine_native_session(
+        crate::NativeWritableSession::from_conversation(session),
+        &harness.tracer,
+    ));
+    assert_eq!(disposition, crate::pristine::PristineDiscardDisposition::Discarded);
+
+    assert_eq!(latest(&store, &harness).state().id.as_str(), "s1");
 }

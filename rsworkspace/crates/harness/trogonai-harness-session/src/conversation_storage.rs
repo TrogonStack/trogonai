@@ -822,6 +822,30 @@ pub(crate) async fn load_conversation_recovery_checkpoint(
     select_recovery_checkpoint(store, conversation_seq, &scan).await
 }
 
+/// The metadata and recovery checkpoint of a conversation session whose log
+/// is at most `max_log_bytes`, without replaying its history.
+///
+/// `None` means the session is not in the conversation format. A log over the
+/// bound is [`ConversationStorageError::RawStateTooLarge`], so a caller that only
+/// glances at a session never reads an unbounded journal.
+pub(crate) async fn observe_conversation_recovery(
+    store: &PrivateStore,
+    max_log_bytes: usize,
+) -> Result<Option<(SessionMetadata, Option<RecoveryCheckpoint>)>, ConversationStorageError> {
+    let Some(metadata) = read_conversation_metadata(store).await? else {
+        return Ok(None);
+    };
+    let log = event_file_stat(store.handle().as_ref(), EVENTS_FILE)
+        .await
+        .map_err(|_| ConversationStorageError::InvalidMetadata)?;
+    if log.size > max_log_bytes as u64 {
+        return Err(ConversationStorageError::RawStateTooLarge);
+    }
+    let (_, scan) = journal_scan(store).await?;
+    let checkpoint = select_recovery_checkpoint(store, scan.last_seq, &scan).await?;
+    Ok(Some((metadata, checkpoint)))
+}
+
 fn recovery_generation(scan: &crate::canonical_checkpoint::Scan) -> Option<String> {
     scan.canonical
         .as_ref()

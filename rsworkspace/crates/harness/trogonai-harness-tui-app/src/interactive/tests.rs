@@ -145,6 +145,22 @@ use trogonai_harness_types::{
 
 use super::*;
 
+/// The turns a session has committed, read back from its directory: a session
+/// in the conversation format keeps them on disk rather than in its state.
+fn persisted_turns(writable: &trogonai_harness_session::NativeWritableSession) -> Vec<HistoryTurn> {
+    block_on(
+        trogonai_harness_session::conversation_storage::load_conversation_state_if_present(
+            writable.store(),
+            writable.active_id(),
+        ),
+    )
+    .expect("a session that reads back")
+    .expect("a session in the conversation format")
+    .history
+    .turns()
+    .to_vec()
+}
+
 #[test]
 fn native_resume_cache_removes_only_complete_hyperlink_wrappers() {
     let cache = |text: String| trogonai_harness_session::View {
@@ -4012,7 +4028,7 @@ fn with_native_writable_tool_result_runtime_and_home(
         .writable
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(
-        trogonai_harness_session::NativeWritableSession::from_event_log(writable),
+        trogonai_harness_session::NativeWritableSession::from_conversation(writable),
     );
 
     // File a result directly under the session's own tool-results child,
@@ -4986,6 +5002,41 @@ fn current_resume_views_do_not_reconstruct_transcript_for_live_or_loaded_owners(
 fn stale_resume_views_are_written_for_current_and_parked_owners() {
     for parked in [false, true] {
         with_native_writable_tool_result_runtime(|runtime| {
+            // The resume view is kept beside the event log only; a session in
+            // the conversation format has none to go stale.
+            let state = trogonai_harness_cli::ask::run::fresh_ask_state(
+                runtime.clock,
+                runtime.entropy.as_ref(),
+                &runtime.workspace_root,
+                &Default::default(),
+                &Default::default(),
+                trogonai_harness_session::DurableSessionPreferences::new(ModelId::new(DEFAULT_MODEL).unwrap()),
+            );
+            let cancel = CancelToken::new();
+            let tracer = Arc::new(Tracer::disabled());
+            let host = SessionHost {
+                clock: &runtime.clock_handle,
+                timer: runtime.timer.as_ref(),
+                entropy: runtime.entropy.as_ref(),
+                cancel: &cancel,
+                tracer: &tracer,
+            };
+            let wait = HeldCommitWait {
+                within: Duration::from_secs(5),
+                clock: Arc::clone(&runtime.clock_handle),
+                timer: Arc::clone(&runtime.timer),
+                cancel: cancel.clone(),
+            };
+            *runtime.writable.lock().unwrap() = Some(trogonai_harness_session::NativeWritableSession::from_event_log(
+                block_on(trogonai_harness_session::start::start_event_log_session(
+                    &runtime.session_store,
+                    state,
+                    &SessionLogOptions::default(),
+                    wait,
+                    &host,
+                ))
+                .unwrap(),
+            ));
             runtime
                 .transcript
                 .lock()
@@ -5090,12 +5141,11 @@ fn native_clear_runtime_preserves_durable_history_and_live_transcript_state() {
         drop(transcript);
 
         let persistence = runtime.session_persistence.lock().unwrap();
-        let persisted = persistence
-            .writable()
-            .expect("the session remains open in production persistence")
-            .state()
-            .history
-            .turns();
+        let persisted = persisted_turns(
+            persistence
+                .writable()
+                .expect("the session remains open in production persistence"),
+        );
         assert!(persisted.iter().any(|turn| matches!(
             turn,
             HistoryTurn::Assistant(turn) if turn.assistant == "durable answer"
@@ -5262,7 +5312,7 @@ fn shutdown_persists_a_finished_turn_the_ui_never_collected() {
         let writable = persistence
             .writable()
             .expect("the session stays writable through shutdown");
-        assert_eq!(writable.state().history.turns().len(), 1);
+        assert_eq!(persisted_turns(writable).len(), 1);
     });
 }
 
@@ -5311,7 +5361,7 @@ fn native_replay_spools_keep_their_owner_and_refuse_unknown_handles_after_a_sess
             timer: Arc::clone(&runtime.timer),
             cancel: cancel.clone(),
         };
-        let mut replacement = trogonai_harness_session::NativeWritableSession::from_event_log(
+        let mut replacement = trogonai_harness_session::NativeWritableSession::from_conversation(
             block_on(trogonai_harness_session::start::start_writable_session(
                 &runtime.session_store,
                 state,

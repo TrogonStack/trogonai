@@ -152,7 +152,7 @@ fn pointed_at(store: &SessionStore) -> Option<String> {
 }
 
 fn start_with_latest(store: &SessionStore, harness: &Harness) -> WritableSession {
-    block_on(crate::start::start_writable_session(
+    block_on(crate::start::start_event_log_session(
         store,
         state("s1", 100),
         &crate::log::Options::default(),
