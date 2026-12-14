@@ -1,11 +1,11 @@
 ---
-number: "0112"
+number: "0113"
 slug: scheduler-recurrence-and-jetstream-wakeups
 status: draft
 date: 2026-12-14
 ---
 
-# ADR#0112: Trogon Plans Occurrences and JetStream Provides One-Shot Timers
+# ADR#0113: Trogon Plans Occurrences and JetStream Provides One-Shot Timers
 
 ## Context
 

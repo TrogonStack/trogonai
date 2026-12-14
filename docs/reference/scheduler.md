@@ -39,7 +39,7 @@ See [ADR 0057](../adr/0057-decider-command-nats-binding.md).
 
 ## Delivery and recovery
 
-[ADR#0112](../adr/0112-scheduler-recurrence-and-jetstream-wakeups.md) explains
+[ADR#0113](../adr/0113-scheduler-recurrence-and-jetstream-wakeups.md) explains
 why Trogon calculates each due time and uses a one-shot JetStream timer,
 including how it recovers missed intervals after an outage.
 
