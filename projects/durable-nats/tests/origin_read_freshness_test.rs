@@ -14,6 +14,7 @@ struct LaggingReplica {
     committed: Mutex<HashMap<String, BlobEntry>>,
     direct: HashMap<String, BlobEntry>,
     replacement_after_chunk: Mutex<Option<BlobEntry>>,
+    unavailable: Mutex<Option<(String, usize)>>,
     limit: PayloadLimit,
 }
 
@@ -50,6 +51,14 @@ impl BlobKv for LaggingReplica {
             limit, self.limit,
             "reads must retain the broker request cap"
         );
+        if let Some((failed_key, remaining)) = self.unavailable.lock().unwrap().as_mut() {
+            if failed_key == key {
+                if *remaining == 0 {
+                    return Err(StoreError::Kv("authority unavailable".into()));
+                }
+                *remaining -= 1;
+            }
+        }
         Ok(self.read(key, true))
     }
 
@@ -103,6 +112,7 @@ fn json_replica(direct: Option<BlobEntry>) -> LaggingReplica {
             .map(|entry| HashMap::from([(kv_key(ORIGIN), entry)]))
             .unwrap_or_default(),
         replacement_after_chunk: Mutex::new(None),
+        unavailable: Mutex::new(None),
         limit: PayloadLimit::from_max_payload(4_096),
     }
 }
@@ -170,7 +180,32 @@ fn blob_replica() -> LaggingReplica {
         direct: committed.clone(),
         committed: Mutex::new(committed),
         replacement_after_chunk: Mutex::new(None),
+        unavailable: Mutex::new(None),
         limit,
+    }
+}
+
+#[tokio::test]
+async fn authority_loss_at_each_blob_read_never_falls_back_to_a_direct_value() {
+    let root = kv_key(ORIGIN);
+    let chunk = chunk_key(&format!("{:032x}", 1), 0);
+    // The second root read validates the manifest after fetching its chunks.
+    for fault in [(root.clone(), 0), (chunk, 0), (root, 1)] {
+        for missing in [false, true] {
+            let mut io = blob_replica();
+            if missing {
+                io.direct.clear();
+            }
+            *io.unavailable.lock().unwrap() = Some(fault.clone());
+            let result = load_origin(&io, ORIGIN, io.limit).await;
+            assert!(
+                matches!(result, Err(StoreError::Kv(ref error)) if error == "authority unavailable")
+            );
+            *io.unavailable.lock().unwrap() = None;
+            let (state, revision) = load_origin(&io, ORIGIN, io.limit).await.unwrap().unwrap();
+            assert_eq!(revision, 9);
+            assert!(state.promises.contains_key("committed"));
+        }
     }
 }
 

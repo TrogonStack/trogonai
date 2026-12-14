@@ -226,6 +226,10 @@ export function assertSuccessReplyData(
   transport: "nats" | "http",
   raw: unknown = data,
 ): void {
+  if (transport === "nats" && requestKind === "debug.tick") {
+    if (Array.isArray(data) && data.length === 0) return;
+    reject({ transport, requestKind, status, reason: "malformed_body", data });
+  }
   if (!isRecord(data)) {
     reject({ transport, requestKind, status, reason: "malformed_body", data });
   }
