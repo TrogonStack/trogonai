@@ -9,7 +9,8 @@ trap 'rm -rf "$work"' EXIT
 model=tlaworkspace/decider-store
 
 lean -DwarningAsError=true projects/decider-store-contract/StoreLaws.lean | tee "$work/laws"
-for law in snapshotReplay currentAppendsWholeBatch staleWritesNothing secondWriterConflicts replayAfterContention timeoutIsAmbiguous; do
+for law in snapshotReplay currentAppendsWholeBatch staleWritesNothing secondWriterConflicts \
+  replayAfterContention timeoutIsAmbiguous noMoreCommits immutableGuardAtMostOnce exactBatchAfterLaterAppends; do
   grep -Fxq "'DeciderStore.$law' does not depend on any axioms" "$work/laws" || {
     echo "Missing axiom-free theorem $law" >&2
     exit 1
@@ -17,6 +18,7 @@ for law in snapshotReplay currentAppendsWholeBatch staleWritesNothing secondWrit
 done
 
 .config/mise/tasks/tla/check "$model"/{Guarded,Partial,Unchecked,SnapshotOnly,TimeoutAsConflict,LostCommit,LostRequest}.cfg
+.config/mise/tasks/tla/check tlaworkspace/decider-recovery/{Guarded,RefreshGuard,MatchFirst,RejectTimeout,WitnessRecheck}.cfg
 
 (
   cd rsworkspace
@@ -28,6 +30,19 @@ grep -Fq 'store_contract::tests::retained_store_contract ... ok' "$work/stores"
 grep -Fq 'suffix_checker_rejects_a_current_position_paired_with_missing_events - should panic ... ok' "$work/stores"
 grep -Fq 'command_execution_tests::retained_store_contract ... ok' "$work/stores"
 grep -Fq 'store_contract_preserves_commit_timeout_as_an_unknown_outcome ... ok' "$work/stores"
+for case_name in \
+  recovery_recognizes_the_whole_original_batch_before_later_writes \
+  recovery_resends_once_only_with_the_unchanged_guard \
+  recovery_refuses_partial_reordered_changed_or_reused_events \
+  recovery_never_guesses_a_missing_guard_or_identity \
+  recovery_rechecks_a_failed_resend_without_looping \
+  store_contract_recovers_lost_ack_after_expiry_and_restart \
+  store_contract_recovers_loss_before_send_and_fences_late_original; do
+  grep -Fq "::$case_name ... ok" "$work/stores" || {
+    echo "Missing successful recovery test $case_name" >&2
+    exit 1
+  }
+done
 
 python3 - "$work" <<'PY'
 import json

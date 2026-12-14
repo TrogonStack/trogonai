@@ -21,6 +21,8 @@ use crate::{
     StreamSubjectResolver, SubjectScope, SubjectState, subject_current_position,
 };
 
+mod recovery_tests;
+
 const CREATED_EVENT_TYPE: &str = "test.command-execution.created.v1";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

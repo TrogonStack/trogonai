@@ -74,7 +74,82 @@ theorem replayAfterContention (step : State → Event → State) (initial snapsh
   | nil => rfl
   | cons event _ ih => exact congrArg (List.cons event) ih
 
+/-- A delivery of the original request, or an unrelated committed batch.
+    No committed position can restore the original guard. -/
+structure RecoveryStep (Position Event : Type) (guard : Option Position) where
+  next : Position
+  fresh : some next ≠ guard
+  other : Option (Batch Event)
+
+def Reply.addCommit : Reply → Nat → Nat
+  | .conflict, n => n
+  | .committed, n => n.succ
+
+def accepted (s : History Position Event) (guard : Option Position) (batch : Batch Event) :
+    List (RecoveryStep Position Event guard) → Nat
+  | [] => 0
+  | ⟨next, _, some b⟩ :: rest => accepted (commit s next b) guard batch rest
+  | ⟨next, _, none⟩ :: rest =>
+    let r := appendIf s guard next batch
+    r.1.addCommit (accepted r.2 guard batch rest)
+
+theorem noMoreCommits (s : History Position Event) (guard : Option Position) (batch : Batch Event)
+    (steps : List (RecoveryStep Position Event guard)) (stale : s.position ≠ guard) :
+    accepted s guard batch steps = 0 := by
+  induction steps generalizing s with
+  | nil => rfl
+  | cons step rest ih =>
+    obtain ⟨next, fresh, other⟩ := step
+    cases other with
+    | some b => exact ih (commit s next b) fresh
+    | none =>
+      change (appendIf s guard next batch).1.addCommit
+        (accepted (appendIf s guard next batch).2 guard batch rest) = 0
+      rw [staleWritesNothing s guard next batch stale]
+      exact ih s stale
+
+theorem immutableGuardAtMostOnce (s : History Position Event) (batch : Batch Event)
+    (steps : List (RecoveryStep Position Event s.position)) :
+    accepted s s.position batch steps ≤ 1 := by
+  cases steps with
+  | nil => exact Nat.zero_le _
+  | cons step rest =>
+    obtain ⟨next, fresh, other⟩ := step
+    cases other with
+    | some b =>
+      change accepted (commit s next b) s.position batch rest ≤ 1
+      rw [noMoreCommits (commit s next b) s.position batch rest fresh]
+      exact Nat.zero_le _
+    | none =>
+      change (appendIf s s.position next batch).1.addCommit
+        (accepted (appendIf s s.position next batch).2 s.position batch rest) ≤ 1
+      rw [currentAppendsWholeBatch s next batch]
+      change (accepted (commit s next batch) s.position batch rest).succ ≤ 1
+      rw [noMoreCommits (commit s next batch) s.position batch rest fresh]
+      exact Nat.le_refl _
+
 end Conditional
+
+private theorem dropPriorEvents (prior payload later : List Event) :
+    ((prior ++ payload) ++ later).drop prior.length = payload ++ later := by
+  induction prior with
+  | nil => rfl
+  | cons _ _ ih => exact ih
+
+private theorem takeOriginalEvents (payload later : List Event) :
+    (payload ++ later).take payload.length = payload := by
+  induction payload with
+  | nil => rfl
+  | cons e _ ih => exact congrArg (List.cons e) ih
+
+theorem exactBatchAfterLaterAppends (s : History Position Event) (next : Position)
+    (batch : Batch Event) (later : List Event) :
+    let payload := batch.first :: batch.rest
+    (((commit s next batch).events ++ later).drop s.events.length).take payload.length = payload := by
+  change (((s.events ++ (batch.first :: batch.rest)) ++ later).drop s.events.length).take
+    (batch.first :: batch.rest).length = batch.first :: batch.rest
+  rw [dropPriorEvents]
+  exact takeOriginalEvents _ _
 
 inductive Loss where
   | beforeCommit
@@ -101,5 +176,8 @@ theorem timeoutIsAmbiguous (s : History Position Event) (next : Position) (batch
 #print axioms secondWriterConflicts
 #print axioms replayAfterContention
 #print axioms timeoutIsAmbiguous
+#print axioms noMoreCommits
+#print axioms immutableGuardAtMostOnce
+#print axioms exactBatchAfterLaterAppends
 
 end DeciderStore

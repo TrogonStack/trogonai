@@ -1,4 +1,7 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::*;
+use crate::AppendStreamResponse;
 use crate::InMemoryStore;
 use crate::stream::{AppendRecoveryError, recover_append};
 
@@ -59,8 +62,14 @@ async fn recovery_refuses_partial_reordered_changed_or_reused_events() {
     let end = append(&store, "recovery", guard, &[1, 2]).await.unwrap();
     let mut changed = request(guard, &[1, 2]);
     changed.events[1].content.push(9);
+    let mut changed_type = request(guard, &[1, 2]);
+    changed_type.events[1].r#type = "test.store.v1.Replaced".into();
+    let mut changed_headers = request(guard, &[1, 2]);
+    changed_headers.events[1].headers = Headers::from_entries([("source", "different")]).unwrap();
     for original in [
         changed,
+        changed_type,
+        changed_headers,
         request(guard, &[1, 2, 3]),
         request(guard, &[2, 1]),
         request(StreamWritePrecondition::At(end), &[1]),
@@ -102,6 +111,74 @@ async fn recovery_never_guesses_a_missing_guard_or_identity() {
 #[tokio::test]
 async fn retained_store_contract() {
     assert_store_contract(&InMemoryStore::new()).await;
+}
+
+enum Resend {
+    OriginalWins,
+    ReplyLost,
+    NeverSent,
+}
+
+struct UncertainStore {
+    inner: InMemoryStore,
+    resend: Resend,
+    attempts: AtomicUsize,
+}
+
+impl StreamRead<str> for UncertainStore {
+    type Error = std::convert::Infallible;
+
+    async fn read_stream(&self, request: ReadStreamRequest<'_, str>) -> Result<ReadStreamResponse, Self::Error> {
+        self.inner.read_stream(request).await
+    }
+}
+
+impl StreamAppend<str> for UncertainStore {
+    type Error = std::io::Error;
+
+    async fn append_stream(&self, resend: AppendStreamRequest<'_, str>) -> Result<AppendStreamResponse, Self::Error> {
+        assert_eq!(self.attempts.fetch_add(1, Ordering::SeqCst), 0);
+        let original = request(StreamWritePrecondition::NoStream, &[1, 2]);
+        assert_eq!(resend, original);
+        match self.resend {
+            Resend::OriginalWins => {
+                self.inner.append_stream(original).await.unwrap();
+                self.inner.append_stream(resend).await.unwrap_err();
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            Resend::ReplyLost => {
+                self.inner.append_stream(resend).await.unwrap();
+            }
+            Resend::NeverSent => {}
+        }
+        Err(std::io::ErrorKind::TimedOut.into())
+    }
+}
+
+#[tokio::test]
+async fn recovery_rechecks_a_failed_resend_without_looping() {
+    for resend in [Resend::OriginalWins, Resend::ReplyLost, Resend::NeverSent] {
+        let store = UncertainStore {
+            inner: InMemoryStore::new(),
+            resend,
+            attempts: AtomicUsize::new(0),
+        };
+        let original = request(StreamWritePrecondition::NoStream, &[1, 2]);
+        let result = recover_append(&store, &original).await;
+        assert_eq!(store.attempts.load(Ordering::SeqCst), 1);
+        let history = read(&store, original.stream_id, ReadFrom::Beginning).await;
+        match store.resend {
+            Resend::NeverSent => {
+                assert!(
+                    matches!(result, Err(AppendRecoveryError::Unconfirmed(error)) if error.kind() == std::io::ErrorKind::TimedOut)
+                );
+                assert_read(&history, None, &[]);
+            }
+            Resend::OriginalWins | Resend::ReplyLost => {
+                assert_read(&history, Some(result.unwrap().stream_position), &original.events);
+            }
+        }
+    }
 }
 
 #[tokio::test]
