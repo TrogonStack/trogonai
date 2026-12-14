@@ -95,6 +95,15 @@ class SemanticCallerTests(unittest.TestCase):
         self.assertEqual(result.kind, "failure")
         self.assertEqual(result.args[0], ())
 
+    def test_readonly_error_callbacks_cannot_be_abstracted_away(self):
+        model = self.model()
+        function = model.select("::append_stream::{closure#0}")
+        block = next(index for index, body in function.blocks.items() if "drop(_4)" in body)
+        function.blocks[block] = function.blocks[block].replace("drop(_4)",
+            "_6 = Result::<AppendStreamResponse, WakeupJournalError>::map_err::<WakeupJournalError, Callback>(copy _6, copy _3)")
+        with self.assertRaisesRegex(UnsupportedCaller, "unsupported call in read-only append"):
+            model.readonly()
+
     def test_missing_target_fails_closed(self):
         with self.assertRaisesRegex(UnsupportedCaller, "target"):
             functions(MIR.replace("otherwise: bb2", "otherwise: bb9"))

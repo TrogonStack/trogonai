@@ -253,6 +253,7 @@ class Caller:
         self.contracts = set()
         self.pending_checks = set()
         self.slots = {}
+        self.readonly_mode = False
         process = self.select("::process::{closure#0}")
         store_fields = set()
         for block in process.blocks.values():
@@ -410,6 +411,8 @@ class Caller:
         return self.execute(candidates[0], 0, {("local", 1): closure, ("local", 2): argument}, (), ())
 
     def call(self, label, operands, state, trace):
+        if self.readonly_mode:
+            raise UnsupportedCaller("unsupported call in read-only append " + label)
         args = [self.dereference(self.expression(operand, state), state) for operand in operands]
         self.contracts.add(label)
         if label == "WakeupJournalEntry::prepared":
@@ -603,8 +606,12 @@ class Caller:
         body = self.select("::append_stream::{closure#0}")
         self.set_layout(body)
         store = Value("record", ("ReadOnlyConfirmed", (_value("eventStore", "EventStore"),)), "ReadOnlyConfirmed")
-        state = self.initial(constructor, [View(store), _value("request", "Request")])
-        return self.execute(body, 0, state, (), ())
+        self.readonly_mode = True
+        try:
+            state = self.initial(constructor, [View(store), _value("request", "Request")])
+            return self.execute(body, 0, state, (), ())
+        finally:
+            self.readonly_mode = False
 
 
 def _lean(value):
