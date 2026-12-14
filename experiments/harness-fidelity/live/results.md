@@ -1,5 +1,76 @@
 # Paired FreeHand and Pi runs on 2026-12-14
 
+## Every Responses request at `e028783ff9`
+
+The stock binaries differed from the reference tool declarations only
+in description strings. The [local wording build](README.md#compare-descriptions-from-local-source-trees)
+matched the ordered declarations on all 4,516 requests across four
+sweeps. Neither build matched a complete request sequence.
+
+| Observation across all repeats | Stock FreeHand | Local wording FreeHand | Stock Pi | Local wording Pi |
+| --- | ---: | ---: | ---: | ---: |
+| Both completed the script | 28/28 | 28/28 | 23/23 | 23/23 |
+| Both completed the critical script | 12/12 | 12/12 | 11/11 | 11/11 |
+| Same initial declarations | 0/28 | 28/28 | 0/23 | 23/23 |
+| Same declarations on every request | 0/28 | 28/28 | 0/23 | 23/23 |
+| Same follow-up output items | 14/18 | 15/18 | 13/15 | 13/15 |
+| Same entire request sequence | 0/28 | 0/28 | 0/23 | 0/23 |
+
+All cases matched on request count, initial reasoning effort, initial tool
+order, workspace file hashes, final answer and exit status. Each case
+counts once and must match in all four trials. The declaration comparison
+checks presence, array order, names, descriptions, parameter schemas and
+all other function fields. It includes tool-free summaries and every
+request in the 1,000-step case.
+
+### Conditions
+
+From 18:14 to 18:24 UTC, we ran two batches of four native collectors.
+Each batch contained two stock runs and two local wording runs. Each
+collector ran one case at a time in a fresh home and workspace. Both
+conditions used the same four corrected reference sweeps, fixtures,
+scripts and loopback endpoint described under [conditions and limits](#conditions-and-limits).
+The shared host also ran builds. The stock binaries came from a locked
+debug build. The local Cargo examples use the same command entry points
+and tool factories with description strings read from digest-checked
+source files. The account name supplied to the FreeHand template was
+the one in the reference container. No trace was used to construct a
+tool. Binary SHA-256 prefixes identify each build.
+
+| Build | FreeHand | Pi |
+| --- | --- | --- |
+| Stock | `876c1c764f2d` | `c28cd7d553a0` |
+| Local wording | `8918f52b9d7d` | `4c3e44619093` |
+
+### Remaining differences
+
+- All 51 reference request sequences also differed from themselves on
+  repeat. Each side produced 204 distinct cache partitions across 204
+  case runs. A partition stayed the same within each session, including
+  continuation. Only Pi omitted it for summaries. The comparator keeps
+  every value.
+- The local wording build still differed on `input` in all 50 cases
+  retaining that field. The long budget case retains the body digest
+  instead. Top-level `instructions` differed in all 28 FreeHand cases.
+  Differences include prompt text, paths, guidance, status roles and
+  the messages retained after compaction. Session variability cannot
+  explain all of them.
+- `fh.history.fallback-compaction` also differed on `max_output_tokens`
+  starting with request two. The native runtime lowers a limit near a
+  full window and caps the summary at the fixture model's 15,616 tokens.
+  The reference omitted normal limits and requested 16,384 for the summary.
+- The two shell environment and two recovery-path cases differed on
+  both builds. The only other output differences were elapsed seconds in
+  `fh.history.notes` on both builds and `fh.history.image-rejection`
+  on stock. These durations vary with host load. The extra output match
+  cannot be attributed to wording.
+
+These observations cover scripted OpenAI Responses traffic. An exact
+tool list says nothing about whether a real model chooses the same call
+or whether an implementation provides all the described capabilities.
+
+## Earlier full sweeps
+
 At `9f8a30a483`, both sides finished all 51 scripts, including all 23
 critical cases, and produced the same final workspace hashes. Exact
 follow-up tool items agreed in 24 of 33 cases. Initial tool declarations

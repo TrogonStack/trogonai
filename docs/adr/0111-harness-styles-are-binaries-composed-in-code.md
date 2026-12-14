@@ -112,7 +112,12 @@ pieces more than one style can use:
   composition selects `EditPresentation::Pi` to validate a batch against
   one snapshot before writing once. Both presentations keep the same
   operation name, path checks and permission target.
-- `WriteTool` writes a whole file.
+- `ToolWording` can replace a function description and existing parameter
+  descriptions. It cannot alter argument types, identity or permissions.
+  The style libraries expose `tools_with_wording` and `launch_with_tools`
+  so another composition can reuse the same tools and session lifecycle.
+- `WriteTool` writes a whole file. `WritePresentation` selects whether
+  the declaration closes the object to additional keys.
   A write receipt function renders the requested path and byte count
   after the filesystem operation succeeds. It cannot change authorization
   or the recorded target.
@@ -153,6 +158,15 @@ pieces more than one style can use:
   session's directory.
 
 None of these reads settings, environment variables or flags.
+
+A configured Responses route can select instruction placement, item
+representation, tool defaults, reasoning summaries, output limits and a
+session cache partition independently. The encoder MUST preserve explicit
+tool choices and reduced output bounds. Only same-route replay may carry
+provider item identities. A replay identity MUST NOT introduce another
+tool call or supply its arguments. The default policy keeps the ordinary
+gateway behavior. A style can opt into a distinct summary request budget
+without increasing the accepted handoff size.
 
 The file tools are new rather than the harness's `read_file`, `edit_file` and
 `write_file` under other names. Those are WASM components, and their names
@@ -210,7 +224,7 @@ Four small seams make this possible, each off by default:
 | Seam | Set through | Values | Default |
 | --- | --- | --- | --- |
 | `StepPacing` on `StepBudget` | `LaunchConfig::with_step_pacing` | `Announced`, `Silent` | `Announced` |
-| `TurnPolicy` | `LaunchConfig::turn_policy` | Tool error text, empty reply retries, cutoff continuation, stall allowance and step-limit outcome | Prefixed errors, ordinary reply and progress handling, failure at the limit |
+| `TurnPolicy` | `LaunchConfig::turn_policy` | Configured Responses presentation and summary options, tool error text, empty reply retries, cutoff continuation, stall allowance and step-limit outcome | Prefixed errors, ordinary reply and progress handling, failure at the limit |
 | `HistoryStrategy` on `RuntimeConfig` | `LaunchConfig::with_history_strategy` | `Shed`, `Whole`, `ReserveTokens(n)`, `Summarize { reserve, keep_recent }`, `Fallback { reserve, keep_recent }` | `Shed` |
 | `ModelCallHook` | `LaunchConfig::with_model_call_hook`, or `SessionRuntime::use_model_call_hook` on an open session | a hook, or none | none |
 

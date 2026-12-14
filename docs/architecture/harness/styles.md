@@ -181,6 +181,68 @@ support. The paired runs also confirmed these efforts in the first
 OpenAI Responses request and after CLI continuation on the same model.
 Other providers and explicit overrides still need verification.
 
+### Configured OpenAI Responses requests
+
+`TurnPolicy.responses` selects how the gateway serializes an existing
+conversation. The configured provider still owns the model, route,
+capabilities and any explicit parallelism setting. Ordinary launches
+keep their existing wire defaults. Neither style changes the protocol of
+a profile that uses a different endpoint.
+
+| Wire choice | FreeHand | Pi |
+| --- | --- | --- |
+| System text | Top-level `instructions` | First `developer` input item |
+| Conversation | Explicit message items, implicit assistant completion | Standard input items, replay provider item IDs on the same route |
+| Reasoning when supported | High, no summary preference | Medium with automatic reasoning summaries |
+| Automatic tool choice and function strictness | Both fields omitted | Both fields omitted |
+| Parallel tool calls | Requests parallel calls unless the provider overrides it | Provider setting |
+| Session cache | Compact hexadecimal partition | Hyphenated hexadecimal partition |
+| Normal output limit | Omits the known model default, sends lower limits | Sends the resolved limit |
+| Tool-free summary | Empty tool list, same cache partition, up to 16,384 tokens | Omits tools and cache partition, uses the model budget |
+
+Both styles keep explicit tool choices. A parallelism preference on a
+model request does not authorize concurrent execution. Replay IDs refer
+to existing assistant items. A replay record cannot supply a new command
+or replace its arguments. The host derives the cache partition from a
+domain-separated digest of the session ID. Reopening a session keeps the
+partition. Starting another session changes it.
+
+`TurnPolicy.responses_summary` selects the model's supported effort and
+an optional ceiling for compaction. The model budget still applies, and
+the harness still accepts at most 2,048 tokens of handoff text. Extra
+output allowance can cover reasoning. A reduced limit near a full
+window can differ from the reference and counts as a request mismatch.
+
+### Tool descriptions and schemas
+
+A host can call `launch_with_tools` with a factory that uses
+`tools_with_wording`. For example, a custom FreeHand launch can change
+only the text describing the timeout.
+
+```rust
+use trogonai_harness_freehand::{launch_with_tools, tools_with_wording};
+use trogonai_harness_style::ToolWording;
+
+let launch = launch_with_tools(&deps, |shape| {
+    tools_with_wording(shape, ToolWording {
+        description: None,
+        parameters: &[("/properties/timeout_s", "Time limit in seconds")],
+    })
+})?;
+```
+
+Each pointer names a parameter schema. The builder writes only an
+existing description string. An unknown path leaves the schema alone.
+The gateway still applies its description size limits. Changing the
+wording cannot change required arguments, permission targets or tool
+execution. A replacement tool factory can replace behavior, so give that
+choice only to the code composing the launch.
+
+Pi leaves additional keys unspecified on file tools and on each edit
+item. The read schema advertises numeric offsets and limits. The reader
+still validates positive whole numbers and checks the workspace grant.
+The ordinary constructors retain their original schemas.
+
 ### Ending a turn
 
 The composition root sets `Style.turn_policy`. The runtime applies it
@@ -502,6 +564,30 @@ fields before updating expectations. Count partial variants and missing
 continuations explicitly.
 
 ### What the paired runs showed
+
+At `e028783ff9`, the stock tools matched every structural field in the
+reference declarations. Their description strings differed. A private
+experiment supplied descriptions from the pinned sources through
+`tools_with_wording`. It matched the ordered declarations on all 4,516
+requests, including requests that omitted tools or sent an empty array.
+The stock binaries continue to use independently written descriptions.
+
+| Exact comparison in all four trials | FreeHand | Pi |
+| --- | ---: | ---: |
+| Stock declarations on every request | 0/28 | 0/23 |
+| Declarations with local source wording on every request | 28/28 | 23/23 |
+| Complete requests with either build | 0/28 | 0/23 |
+| Complete requests across reference repeats | 0/28 | 0/23 |
+
+Both builds completed every script and matched workspace files, answers,
+exit codes and request counts. Cache partitions changed on every fresh
+run. Prompt text, workspace guidance, FreeHand status roles and retained
+history also differed. The FreeHand fallback probe used a smaller output
+budget. The repository's
+`experiments/harness-fidelity/live/results.md` reports both builds and
+the individual differences.
+
+### Earlier comparison of tool results
 
 At `9f8a30a483`, both styles finished every scripted exchange. They
 also matched the final workspace files, answers and process exit codes.

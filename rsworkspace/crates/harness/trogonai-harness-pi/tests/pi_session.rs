@@ -23,7 +23,8 @@ use trogonai_harness_host_native::{SystemEntropy, open_profile_parent};
 use trogonai_harness_pi::{PI_SUMMARY_RESERVE, launch, open};
 use trogonai_harness_session::title_generation::INSTRUCTIONS_TEXT as TITLE_INSTRUCTIONS;
 use trogonai_harness_style::{
-    BashPresentation, BashTool, EditPresentation, EditTool, OutputShape, ReadTool, WriteTool,
+    BashPresentation, BashTool, EditPresentation, EditTool, OutputShape, ReadPresentation, ReadTool, WritePresentation,
+    WriteTool,
 };
 use trogonai_harness_types::completion::ProviderCompletion;
 use trogonai_harness_types::service_tier::PremiumLatencyCapability;
@@ -482,12 +483,12 @@ fn pi_session() {
 
     // The model sees the order selected at the composition root.
     let offered = [
-        ReadTool::new(OutputShape::pi()).spec().clone(),
+        ReadTool::presented(ReadPresentation::Pi).spec().clone(),
         BashTool::presented(BashPresentation::Pi, OutputShape::pi())
             .spec()
             .clone(),
         EditTool::presented(EditPresentation::Pi).spec().clone(),
-        WriteTool::new().spec().clone(),
+        WriteTool::presented(WritePresentation::Pi).spec().clone(),
     ];
     let names: Vec<&str> = offered.iter().map(|spec| spec.name.as_str()).collect();
     assert_eq!(names, ["read", "bash", "edit", "write"]);
@@ -509,6 +510,16 @@ fn pi_session() {
         let body: Value = serde_json::from_str(&trogonai_harness_gateway::request_body(request).unwrap()).unwrap();
         assert_eq!(body["reasoning"], "medium", "Pi request {index}");
         assert_eq!(request.tools, offered, "request {index} offers the four tools alone");
+        for spec in &request.tools {
+            assert!(spec.input_schema.get("additionalProperties").is_none());
+        }
+        let read = &request.tools[0].input_schema["properties"];
+        for key in ["offset", "limit"] {
+            assert_eq!(read[key]["type"], "number");
+            assert!(read[key].get("minimum").is_none());
+        }
+        let item = &request.tools[2].input_schema["properties"]["edits"]["items"];
+        assert!(item.get("additionalProperties").is_none());
         assert!(
             request.selected_dynamic.is_empty(),
             "request {index} offers no MCP tool"

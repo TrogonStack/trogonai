@@ -69,6 +69,35 @@ long-output probes use the standalone macOS Command Line Tools Python
 interpreter. The driver sets the disposable login profile for FreeHand
 so the system shim cannot add Xcode cache errors to the output.
 
+## Compare descriptions from local source trees
+
+The stock binaries use their own descriptions. To isolate wording, build
+separate local examples from the same revision. Use source trees checked
+out at the pinned commits and the reference container's account name.
+The generator checks source digests before reading literal descriptions.
+It never imports the reference agents or reads recorded requests.
+
+```sh
+mise exec -- python3 -B "$live/build_worded.py" \
+  --freehand "$FREEHAND_CLONE" --pi "$PI_CLONE" --user node \
+  --output "$runs/worded-bins"
+python3 -B "$live/collect.py" candidate "$runs/worded1" \
+  --bin-dir "$runs/worded-bins" --revision "$revision"
+python3 -B "$live/collect.py" candidate "$runs/worded2" \
+  --bin-dir "$runs/worded-bins" --revision "$revision"
+python3 -B "$live/compare_runs.py" \
+  --reference "$runs/ref1" --candidate "$runs/worded1" \
+  --reference "$runs/ref2" --candidate "$runs/worded2" > "$runs/worded.json"
+```
+
+Choose a fresh private output directory. Cargo discovers the example
+wrappers through temporary links in the style crates. The builder removes
+the links after the build. Keep the generated source and binaries private
+and use them only with the isolated recorder. The reference account and
+description text can describe a different host or capability. Runtime
+limits and permissions still come from the native tools. Report these
+runs separately from stock, with the binary digests in each report.
+
 ## Read the evidence
 
 - `styles` and `families` count each case once across all repeats.
@@ -90,6 +119,15 @@ so the system shim cannot add Xcode cache errors to the output.
   session IDs, tool order or defaults. In the budget case the recorder
   hashes the whole request and retains its non-input fields and input
   count to bound storage. The digest cannot localize an input mismatch.
+- `same_declarations` checks the first request. `same_declaration_sequence`
+  requires equal request counts and identical ordered tool lists on
+  every request in every paired trial. An omitted list differs from an
+  empty list. Inspect `both_completed` separately for truncated scripts.
+- `request_diagnostics` gives the first one-based request number where
+  each body field, envelope field or declaration path differs. Tool array
+  indices start at zero. Unpaired tails are counted separately.
+  `request_variation` compares each repeat to the first run on that same
+  side. A changing reference value still counts in the raw comparison.
 - `tool_fields_changed` compares the initial declarations for `bash`,
   `read`, `edit` and `write` by name. A list names the unequal fields
   or reports a missing, extra or duplicate declaration. An empty list
