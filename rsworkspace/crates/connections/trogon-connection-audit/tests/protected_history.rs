@@ -5,9 +5,9 @@ use std::num::NonZeroUsize;
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use trogon_connection_audit::{
-    AuditAuthorization, AuditEventKind, AuditFactKey, AuditReadError, AuditReadQuery, AuditWriteError,
-    ConnectionAuditReader, ConnectionAuditStreamError, ConnectionAuditWriter, CorrelationAssurance,
-    connection_audit_stream_config, provision_connection_audit_stream, relay_audit_event_id,
+    AuditAuthorization, AuditEventKind, AuditFactKey, AuditFactKeyError, AuditReadError, AuditReadQuery,
+    AuditWriteError, ConnectionAuditReader, ConnectionAuditStreamError, ConnectionAuditWriter, CorrelationAssurance,
+    connection_audit_stream_config, key_from_fact, provision_connection_audit_stream, relay_audit_event_id,
     validate_connection_audit_stream,
 };
 use trogon_nats::test_support::JetStreamTestServer;
@@ -18,8 +18,8 @@ use trogonai_proto::connections::audit::v1alpha1::{
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionGrantId, ConnectionGrantRef,
     ConnectionId, ConnectionRef, ConnectionUseMode, ConnectionUseResult, ConnectorId, ConnectorReleaseId,
-    ConnectorReleaseRef, Digest, InvocationId, PrincipalId, ProjectResourceParent, ProviderAccountRef, ProxyBindingId,
-    provider_account_ref,
+    ConnectorReleaseRef, Digest, InvocationId, McpBindingId, McpToolName, PrincipalId, ProjectResourceParent,
+    ProviderAccountRef, ProxyBindingId, provider_account_ref,
 };
 use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
@@ -594,6 +594,57 @@ async fn identity_probe_facts_use_attempt_parent_without_a_grant() {
         writer.append_accepted(&key, event_id, &with_grant_fields).await,
         Err(AuditWriteError::Key(_))
     ));
+}
+
+#[test]
+fn workload_fact_requires_http_proxy_mode() {
+    let key = workload_key("tenant-a", "workload-invocation-1");
+    let mut fact = accepted_fact(&key);
+    assert_eq!(key_from_fact(&fact, key.correlation().clone()), Ok(key.clone()));
+    for mode in [
+        None,
+        Some(ConnectionUseMode::TokenIssuance),
+        Some(ConnectionUseMode::McpSession),
+    ] {
+        fact.mode = mode.map(Into::into);
+        assert_eq!(
+            key_from_fact(&fact, key.correlation().clone()),
+            Err(AuditFactKeyError::FactAuthorizationMismatch),
+            "mode {mode:?}"
+        );
+    }
+}
+
+#[test]
+fn workload_fact_requires_a_nonempty_proxy_binding() {
+    let key = workload_key("tenant-a", "workload-invocation-1");
+    let mut fact = accepted_fact(&key);
+    for binding in [MessageField::none(), MessageField::some(ProxyBindingId::default())] {
+        fact.proxy_binding_id = binding;
+        assert_eq!(
+            key_from_fact(&fact, key.correlation().clone()),
+            Err(AuditFactKeyError::FactAuthorizationMismatch)
+        );
+    }
+}
+
+#[test]
+fn workload_fact_requires_http_only_provenance() {
+    let key = workload_key("tenant-a", "workload-invocation-1");
+    let mut with_binding = accepted_fact(&key);
+    with_binding.mcp_binding_id = MessageField::some(McpBindingId {
+        value: "mcp-binding".to_owned(),
+    });
+    let mut with_tool = accepted_fact(&key);
+    with_tool.mcp_tool = MessageField::some(McpToolName {
+        value: "search".to_owned(),
+    });
+    for fact in [with_binding, with_tool] {
+        assert_eq!(
+            key_from_fact(&fact, key.correlation().clone()),
+            Err(AuditFactKeyError::FactAuthorizationMismatch)
+        );
+    }
 }
 
 #[tokio::test]
