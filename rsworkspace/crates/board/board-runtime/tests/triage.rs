@@ -532,12 +532,12 @@ async fn shared_snooze_returns_once_due_and_personal_reads_do_not_change_it() ->
         .await?;
     let submitted = intake(&store, &reviewers, "snooze").await?;
     let entry = submitted.triage_entry.unwrap();
-    let now = now_ms();
+    let initial_deadline = now_ms() + 60_000;
     let snoozed = store
-        .snooze_triage_entry(BOARD, &billing, &entry.id, entry.revision, now + 5_000)
+        .snooze_triage_entry(BOARD, &billing, &entry.id, entry.revision, initial_deadline)
         .await?;
     assert_eq!(snoozed.state, TriageState::Snoozed);
-    assert_eq!(snoozed.snoozed_until_ms, Some(now + 5_000));
+    assert_eq!(snoozed.snoozed_until_ms, Some(initial_deadline));
     assert!(
         store
             .list_triage_entries(BOARD, &owner(), TriageView::Active)
@@ -560,19 +560,25 @@ async fn shared_snooze_returns_once_due_and_personal_reads_do_not_change_it() ->
             .await?
             .unwrap()
             .snoozed_until_ms,
-        Some(now + 5_000)
+        Some(initial_deadline)
     );
-    let due = now_ms() + 20;
-    store
+    // Admission reads the broker before validating the deadline. Allow for that
+    // round trip and wait only for the remaining time after the write.
+    let due = now_ms() + 3_000;
+    let rescheduled = store
         .snooze_triage_entry(BOARD, &billing, &entry.id, snoozed.revision, due)
         .await?;
-    tokio::time::sleep(Duration::from_millis(60)).await;
+    tokio::time::sleep(Duration::from_millis(due.saturating_sub(now_ms()))).await;
     let active = store.list_triage_entries(BOARD, &owner(), TriageView::Active).await?;
     assert_eq!(active.len(), 1);
     assert_eq!(active[0].state, TriageState::Pending);
     assert_eq!(active[0].snoozed_until_ms, None);
     assert!(active[0].is_pending_at(now_ms()));
-    assert_eq!(store.pending_review_requests(BOARD, &billing).await?.len(), 1);
+    assert_eq!(active[0].revision, rescheduled.revision + 1);
+    let requests = store.pending_review_requests(BOARD, &billing).await?;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].triage_entry_id, entry.id);
+    assert_eq!(requests[0].revision, active[0].revision);
     Ok(())
 }
 
