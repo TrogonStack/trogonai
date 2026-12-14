@@ -616,25 +616,45 @@ reconciliation work, and the declared objective. The existing three-node
 leader-cut rehearsal is evidence for its lab profile only and cannot select the
 intended production profile by itself.
 
-## Proposed authoritative time contract
+## Authoritative time contract
 
-The server's stamped time is authoritative for broker delivery observations and
-outbox lease work. Workflow transition deadlines need one declared source of
-time across engine instances.
+Workflow deadline decisions across NATS and Connect-RPC share one broker-authoritative deadline clock (`ServerClock::deadline_now() -> Option<i64>`), sampled on each dispatch attempt and CAS retry. The deadline clock is independent of the outbox lease clock (`ServerClock::now() -> i64`): it reads only JetStream KV probes against `WORKFLOW_STATE` paired with the process monotonic clock (`MonotonicMillis`), ignores host wall time, ignores request-stream delivery timestamps (`msg.info().published`), ignores ordinary request `workflow:debug_time`, and returns `None` rather than falling back to host time whenever authority is unready.
 
-| Condition | Required behavior |
+### Time roles
+
+| Role | Clock source and boundary rule |
 | --- | --- |
-| Healthy probe | Record server time, local midpoint, offset estimate, uncertainty, and sample age. Use the estimate only within the configured skew bound. |
-| Skew beyond bound | Mark the clock unhealthy and stop claiming deadlines that require a strict wall-clock guarantee. Continue only explicitly safe reads or idempotent recovery work. |
-| Probe outage | Preserve the last valid estimate with its age and uncertainty. Do not silently substitute local wall time for a strict lease fence. Expose degraded readiness. |
-| Delayed delivery | Re-evaluate the stored version and exact deadline at handling time. A stale wake is harmless, an early matching wake re-arms the timer, and a due matching wake performs the fenced transition. |
-| Leader change | The successor recomputes readiness and clock health before scheduling new work. It must not infer authority from a prior process's local clock. |
+| Workflow expiry and timer resolution | `ServerClock::deadline_now()`. A pending promise with deadline `d` stays pending at `t = d - 1` (`t < d`) and settles once at `t = d` and `t = d + 1` (`t >= d`): `rejected_timedout` for ordinary promises and `resolved` for `workflow:timer` promises. |
+| Task lease revocation and retry wake | `ServerClock::deadline_now()`. A wake matching the stored state, version, and armed `timeout_at = d` re-arms at `t = d - 1` (`t < d`) and fires at `t = d` and `t = d + 1` (`t >= d`). Until revocation commits, the current lease holder can still renew or fulfill a live root. |
+| Scheduled cron fire time | Logical occurrence instant `fired_at` from the schedule cursor. Catch-up anchors occurrence identity, `created_at`, and `timeout_at = fired_at + promise_timeout` to `fired_at` without changing `deadline_now()` for unrelated promises or granting a live lease to an already-expired run. |
+| Controlled debug tick | Explicit `--debug` `debug.tick` time `data.time` while debug mode is enabled. Ordinary NATS and Connect requests never override `deadline_now()`. |
+| Outbox publication leases | `ServerClock::now()`. Uses the probe midpoint plus recent first-delivery offsets with local wall-clock fallback for `OUTBOX_LEASE_MS` (`5,000` ms) publication coordination, where JetStream `Nats-Msg-Id` and worker deduplication absorb duplicate sends. |
 
-The acceptance matrix covers forward and backward skew, stale samples, probe
-outage, delayed wake, early wake, leader change, and a late heartbeat or
-fulfillment. Each case records offset, uncertainty, sample age, transition
-result, and readiness state. The current implementation covers bounded local
-cases but does not yet provide this cross-node contract.
+### Probe bound and policy limits
+
+Each probe writes this process's reserved `clock.<id>` key in `WORKFLOW_STATE`, reads back the server-stamped `entry.created` (`server_millis`), purges the probe subject, and verifies stable `KV_WORKFLOW_STATE` stream authority (`stream_created_nanos` and clustered Raft `leader`) before and after the round trip.
+
+- **Conservative lower bound**: The KV leader stamped `server_millis` at an unknown local monotonic instant in `[sent, received]` (`received >= sent`). The deadline clock uses `offset_ms = server_millis - received`, returning `deadline_now(now) = server_millis + (now - received)`. True broker time at `now` lies in `[deadline_now(now), deadline_now(now) + uncertainty_ms]`, where `uncertainty_ms = received - sent`, so a deadline is never declared reached before the broker clock has reached it.
+- **Host skew independence**: Constant or stepped host wall-clock offsets in either direction do not shift `deadline_now()` because host wall time is never read.
+- **Maximum probe uncertainty**: `DEADLINE_MAX_UNCERTAINTY_MS = 1,000` ms (`PROBE_TIMEOUT / 5`, derived from the `5,000` ms `PROBE_TIMEOUT`). Probes with `0 <= uncertainty_ms <= 1,000` ms are accepted; probes with `uncertainty_ms >= 1,001` ms (or `received < sent`) are rejected as `ExcessiveUncertainty` so a round trip stalled across a multi-second pause inside `PROBE_TIMEOUT` cannot introduce multi-second deadline lag.
+- **Maximum sample age**: `DEADLINE_MAX_SAMPLE_AGE_MS = 65,000` ms (`2 * PROBE_INTERVAL + PROBE_TIMEOUT`, derived from the `30,000` ms `PROBE_INTERVAL` and `5,000` ms `PROBE_TIMEOUT`), where `age_ms = max(0, now - received)`. Samples with `age_ms <= 65,000` ms remain usable across a single failed periodic probe while the next scheduled probe completes; samples with `age_ms >= 65,001` ms become `StaleSample` and return `None`.
+
+### Readiness states and diagnostics
+
+`ServerClock::deadline_diagnostics()` reports `state` (`Healthy`, `Degraded`, or `Unready`), `deadline_now_ms`, conservative `offset_ms`, `age_ms`, `uncertainty_ms`, `failure_cause` (`NoSample`, `StaleSample`, `ExcessiveUncertainty`, `ProbeFailed`, `ProbeTimedOut`, or `LeadershipChanged`), and bound `authority`.
+
+| Condition | Readiness and deadline clock behavior |
+| --- | --- |
+| Startup before valid probe | `Unready`, `deadline_now() == None`, `failure_cause = NoSample` (or `ProbeFailed`, `ProbeTimedOut`, `ExcessiveUncertainty` when the startup probe fails). Rejected excessive-uncertainty probes expose their observed `offset_ms`, `age_ms`, and `uncertainty_ms` without enabling `deadline_now()`. |
+| Healthy probe | `Healthy`, `deadline_now() == Some(t)`, `failure_cause = None`, recording conservative `offset_ms`, `age_ms <= 65,000` ms, `uncertainty_ms <= 1,000` ms, and `authority`. |
+| Probe outage | While a previously recorded valid probe remains within `DEADLINE_MAX_SAMPLE_AGE_MS`, a failed, timed-out, or excessive-uncertainty probe preserves that last valid sample, reports `Degraded` with the failure cause, and continues serving its conservative bound. Once `age_ms > 65,000` ms, readiness becomes `Unready` with `StaleSample` and `deadline_now() == None`, never local wall time. |
+| Stale sample | `Unready` at `age_ms >= 65,001` ms with `failure_cause = StaleSample` and `deadline_now() == None`, retaining `offset_ms`, `age_ms`, and `uncertainty_ms` for inspection. |
+| Delayed or early delivery | Transport wakes re-evaluate the stored version and exact deadline against `deadline_now()`. Stale wakes are no-ops, early matching wakes re-arm, and due matching wakes perform the fenced transition. |
+| Leadership change and recovery | A change in `KV_WORKFLOW_STATE` `stream_created_nanos` or clustered Raft `leader`, a leaderless interval, a mid-probe authority change, or explicit invalidation immediately drops the prior sample (`Unready`, `failure_cause = LeadershipChanged`, `deadline_now() == None`) and requests an immediate resync. Only a fresh probe within `DEADLINE_MAX_UNCERTAINTY_MS` under a stable authority restores `Healthy` readiness. |
+
+[Server clock](../src/clock.rs) · [Clock synchronization](../src/clock_sync.rs) · [Clock synchronization tests](../tests/clock_sync_test.rs)
+
+Transport dispatch admission when `deadline_now()` returns `None` and multi-host replicated failover receipts remain separate integration and release-verification layers outside the clock module.
 
 ## Proposed timer reconciliation contract
 
