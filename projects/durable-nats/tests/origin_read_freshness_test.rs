@@ -219,3 +219,27 @@ async fn blob_root_revalidation_observes_a_committed_replacement() {
     assert!(state.promises.contains_key("replacement"));
     assert!(!state.promises.contains_key("committed"));
 }
+
+#[tokio::test]
+async fn retained_timeout_wins_over_a_pending_or_missing_direct_read() {
+    let mut state = state_with_promise("p");
+    let promise = state.promises.get_mut("p").unwrap();
+    promise.state = "pending".into();
+    promise.settled_at = None;
+    let pending = json_entry(&state, 7);
+    durable_nats::promises::apply_timeouts(&mut state, 60_000);
+    let terminal = json_entry(&state, 9);
+    for direct in [Some(pending), None] {
+        let io = json_replica(direct);
+        io.committed
+            .lock()
+            .unwrap()
+            .insert(kv_key(ORIGIN), terminal.clone());
+        let (fresh, revision) = load_origin(&io, ORIGIN, io.limit).await.unwrap().unwrap();
+        assert_eq!(revision, 9);
+        let p = &fresh.promises["p"];
+        assert_eq!(p.state, "rejected_timedout");
+        assert_eq!(p.settled_at, Some(60_000));
+        assert_eq!(p.settlement_seq, Some(1));
+    }
+}
