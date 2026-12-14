@@ -69,10 +69,13 @@ class CallerHarnessTests(unittest.TestCase):
 class SemanticCallerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        base = Path(".trogonai/analysis/journal-source-proof")
-        cls.caller = Caller(Path(os.environ.get("JOURNAL_SCHEDULER_MIR", base / "scheduler.mir")).read_text(),
-                            load(Path(os.environ.get("JOURNAL_RECORD_LLBC", base / "record-final.llbc"))),
-                            load(Path(os.environ.get("JOURNAL_INSPECT_LLBC", base / "inspect-final.llbc"))))
+        required = ("JOURNAL_CALLER_MIR", "JOURNAL_RECORD_LLBC", "JOURNAL_INSPECT_LLBC")
+        missing = [key for key in required if not os.environ.get(key)]
+        if missing:
+            raise ValueError("Missing required compiler artifact variables: " + ", ".join(missing))
+        cls.caller = Caller(Path(os.environ["JOURNAL_CALLER_MIR"]).read_text(),
+                            load(Path(os.environ["JOURNAL_RECORD_LLBC"])),
+                            load(Path(os.environ["JOURNAL_INSPECT_LLBC"])))
         cls.baseline = _lean(cls.caller.project())
 
     def model(self):
