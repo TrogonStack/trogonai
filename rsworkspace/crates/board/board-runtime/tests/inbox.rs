@@ -129,8 +129,20 @@ async fn mention_and_subscription_group_once_per_recipient_and_survive_restart()
     store
         .acknowledge_inbox(BOARD, &observer, &issue.id, Some(1), None)
         .await?;
-    assert_eq!(store.read_inbox(BOARD, &observer, InboxReadOptions::default(), 0).await?.unread_count, 0);
-    assert_eq!(store.read_inbox(BOARD, &agent, InboxReadOptions::default(), 0).await?.unread_count, 1);
+    assert_eq!(
+        store
+            .read_inbox(BOARD, &observer, InboxReadOptions::default(), 0)
+            .await?
+            .unread_count,
+        0
+    );
+    assert_eq!(
+        store
+            .read_inbox(BOARD, &agent, InboxReadOptions::default(), 0)
+            .await?
+            .unread_count,
+        1
+    );
 
     let broker = broker.restart().await;
     let store = Store::open(broker.jetstream().await).await?;
@@ -138,7 +150,10 @@ async fn mention_and_subscription_group_once_per_recipient_and_survive_restart()
     let agent_after = store.sync_inbox(BOARD, &agent).await?;
     assert_eq!(observer_after.unread_count_at(0), 0);
     assert_eq!(agent_after.unread_count_at(0), 1);
-    assert_eq!(agent_after.items[&issue.id].reasons["mention"].comment_id.as_deref(), Some(first.as_str()));
+    assert_eq!(
+        agent_after.items[&issue.id].reasons["mention"].comment_id.as_deref(),
+        Some(first.as_str())
+    );
     Ok(())
 }
 
@@ -168,7 +183,9 @@ async fn acknowledgement_through_eight_retains_nine_and_exact_comment_link() -> 
     store
         .acknowledge_inbox(BOARD, &observer, &issue.id, Some(8), None)
         .await?;
-    let view = store.read_inbox(BOARD, &observer, InboxReadOptions::default(), 0).await?;
+    let view = store
+        .read_inbox(BOARD, &observer, InboxReadOptions::default(), 0)
+        .await?;
     assert_eq!(view.unread_count, 1);
     assert_eq!(view.items[0].revision, 9);
     assert_eq!(view.items[0].comment_id.as_deref(), Some(comments[8].as_str()));
@@ -233,10 +250,14 @@ async fn assignment_review_reminder_snooze_and_retraction_are_durable() -> anyho
     assert!(state.items[&issue.id].reasons.contains_key("review:task-review-1"));
     assert_eq!(state.items[&issue.id].reasons["review:task-review-1"].revision, 2);
 
-    store
-        .snooze_inbox(BOARD, &observer, &issue.id, u64::MAX, None)
-        .await?;
-    assert_eq!(store.read_inbox(BOARD, &observer, InboxReadOptions::default(), 0).await?.unread_count, 0);
+    store.snooze_inbox(BOARD, &observer, &issue.id, u64::MAX, None).await?;
+    assert_eq!(
+        store
+            .read_inbox(BOARD, &observer, InboxReadOptions::default(), 0)
+            .await?
+            .unread_count,
+        0
+    );
     store.snooze_inbox(BOARD, &observer, &issue.id, 0, None).await?;
     store
         .set_inbox_reminder(BOARD, &observer, &issue.id, "reminder-1", 1)
@@ -283,8 +304,20 @@ async fn revoked_or_deleted_sources_disappear_with_pending_reminders() -> anyhow
         .await?;
     let state = store.sync_inbox(BOARD, &observer).await?;
     assert!(state.items[&issue.id].reminder.is_none());
-    assert_eq!(store.read_inbox(BOARD, &observer, InboxReadOptions::default(), 0).await?.unread_count, 0);
-    assert!(store.read_inbox(BOARD, &observer, InboxReadOptions::default(), 0).await?.items.is_empty());
+    assert_eq!(
+        store
+            .read_inbox(BOARD, &observer, InboxReadOptions::default(), 0)
+            .await?
+            .unread_count,
+        0
+    );
+    assert!(
+        store
+            .read_inbox(BOARD, &observer, InboxReadOptions::default(), 0)
+            .await?
+            .items
+            .is_empty()
+    );
     Ok(())
 }
 
@@ -301,11 +334,19 @@ async fn deleted_source_disappears_from_reads_and_counts() -> anyhow::Result<()>
     let issue = create_issue(&store, &owner).await?;
     comment(&store, &owner, &issue.id, "one", "@observer private").await?;
     store.sync_inbox(BOARD, &observer).await?;
-    assert_eq!(store.read_inbox(BOARD, &observer, InboxReadOptions::default(), 0).await?.unread_count, 1);
+    assert_eq!(
+        store
+            .read_inbox(BOARD, &observer, InboxReadOptions::default(), 0)
+            .await?
+            .unread_count,
+        1
+    );
     store.delete_issue(BOARD, &owner, &issue.id, issue.revision).await?;
     let state = store.sync_inbox(BOARD, &observer).await?;
     assert!(state.items[&issue.id].unread);
-    let view = store.read_inbox(BOARD, &observer, InboxReadOptions::default(), 0).await?;
+    let view = store
+        .read_inbox(BOARD, &observer, InboxReadOptions::default(), 0)
+        .await?;
     assert_eq!(view.unread_count, 0);
     assert!(view.items.is_empty());
     Ok(())

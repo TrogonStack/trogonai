@@ -64,12 +64,17 @@ async fn authenticated_inbox_rest_and_rpc_cover_read_rules() -> anyhow::Result<(
         .await?
         .error_for_status()?;
     let comment = |key: &str, text: &str| {
-        http.post(format!("{endpoint}/v1/boards/{board}/threads/{issue_id}/messages:write"))
-            .bearer_auth(&auth.owner)
-            .header("Idempotency-Key", key)
-            .json(&json!({"reply":{"content":{"markdown":text}}}))
+        http.post(format!(
+            "{endpoint}/v1/boards/{board}/threads/{issue_id}/messages:write"
+        ))
+        .bearer_auth(&auth.owner)
+        .header("Idempotency-Key", key)
+        .json(&json!({"reply":{"content":{"markdown":text}}}))
     };
-    comment("one", "Please review @observer").send().await?.error_for_status()?;
+    comment("one", "Please review @observer")
+        .send()
+        .await?
+        .error_for_status()?;
 
     let inbox_url = format!("{endpoint}/v1/boards/{board}/inbox");
     let read = || http.get(&inbox_url).bearer_auth(&auth.observer);
@@ -131,7 +136,10 @@ async fn authenticated_inbox_rest_and_rpc_cover_read_rules() -> anyhow::Result<(
         .json()
         .await?;
     assert_eq!(unread(&snoozed), 0);
-    comment("wake", "@observer direct mention").send().await?.error_for_status()?;
+    comment("wake", "@observer direct mention")
+        .send()
+        .await?
+        .error_for_status()?;
     let woken: Value = read().send().await?.error_for_status()?.json().await?;
     assert_eq!(unread(&woken), 1);
 
@@ -142,11 +150,13 @@ async fn authenticated_inbox_rest_and_rpc_cover_read_rules() -> anyhow::Result<(
         .await?
         .error_for_status()?;
     let reminded: Value = read().send().await?.error_for_status()?.json().await?;
-    assert!(reminded["items"][0]["reasons"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|reason| reason["kind"] == "reminder"));
+    assert!(
+        reminded["items"][0]["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|reason| reason["kind"] == "reminder")
+    );
     let before: Value = http
         .get(format!("{endpoint}/v1/boards/{board}/issues/{issue_id}"))
         .bearer_auth(&auth.owner)

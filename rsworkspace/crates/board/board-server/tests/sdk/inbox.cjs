@@ -2,7 +2,8 @@ const assert = require("node:assert/strict");
 
 module.exports = async function verifyInbox(page) {
   const endpoint = process.env.BOARD_ENDPOINT;
-  const board = process.env.BOARD_ID;
+  const suiteBoard = process.env.BOARD_ID;
+  const board = suiteBoard.slice(0, -1) + (suiteBoard.endsWith("a") ? "b" : "a");
   const owner = {authorization:"Bearer " + process.env.BOARD_TOKEN, "content-type":"application/json"};
   const reader = {authorization:"Bearer " + process.env.BOARD_TEST_READER, "content-type":"application/json"};
   const base = endpoint + "/v1/boards/" + board;
@@ -11,11 +12,13 @@ module.exports = async function verifyInbox(page) {
     assert.ok(response.ok(), path + " returned " + response.status());
     return response.json();
   };
+  await send(":mutate", "POST", {createName:"Inbox browser"});
   await send(":mutate", "POST", {grant:{id:"inbox-browser-observer",pattern:"*",grantee:{person:"observer"},permissions:["PERMISSION_READ","PERMISSION_POST"]}});
   const issue = await send("/issues", "POST", {channel:"engineering", title:"Private inbox scenario"});
   await send("/issues/" + issue.id + "/subscription", "PUT", {subscribed:true}, reader);
   await send("/threads/" + issue.id + "/messages:write", "POST", {reply:{content:{markdown:"@observer please review"}}});
 
+  const first = await page.context().browser().newPage();
   const second = await page.context().browser().newPage();
   const connect = async target => {
     await target.goto(endpoint + "/board");
@@ -30,9 +33,9 @@ module.exports = async function verifyInbox(page) {
     await panel.waitFor();
     return panel;
   };
-  await connect(page);
+  await connect(first);
   await connect(second);
-  const firstInbox = await openInbox(page);
+  const firstInbox = await openInbox(first);
   const secondInbox = await openInbox(second);
   await firstInbox.getByRole("button", {name:/Private inbox scenario/}).waitFor({timeout:30000});
   await secondInbox.getByRole("button", {name:/Private inbox scenario/}).waitFor({timeout:30000});
@@ -54,5 +57,6 @@ module.exports = async function verifyInbox(page) {
   await fresh.getByText("No unread attention.", {exact:true}).waitFor();
   assert.equal(await fresh.getByText("Private inbox scenario", {exact:true}).count(), 0);
   await fresh.getByRole("button", {name:"Close", exact:true}).click();
+  await first.close();
   await second.close();
 };

@@ -100,7 +100,7 @@ pub enum FeedPayload {
         channel: board_domain::board::ChannelPath,
         kind: String,
         #[serde(skip)]
-        facts: IssueFeedFacts,
+        facts: Box<IssueFeedFacts>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         status_change: Option<Box<board_domain::issue_status::StatusChange>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -977,7 +977,7 @@ impl Visibility {
                 revision: issue.revision,
                 channel: channel.clone(),
                 kind: event.kind().into(),
-                facts: IssueFeedFacts::from_issue(issue, event.work.as_deref().cloned()),
+                facts: Box::new(IssueFeedFacts::from_issue(issue, event.work.as_deref().cloned())),
             }));
         }
         if event_type != "issue.transferred_in" {
@@ -1019,7 +1019,7 @@ impl Visibility {
             revision: transfer.receipt.revision,
             channel: transfer.channel.clone(),
             kind: event_type.into(),
-            facts: IssueFeedFacts::from_issue(&issue, None),
+            facts: Box::new(IssueFeedFacts::from_issue(&issue, None)),
         }))
     }
 
@@ -1319,7 +1319,7 @@ impl Visibility {
                     revision: t.receipt.revision,
                     channel: t.channel.clone(),
                     kind: event_type.into(),
-                    facts: IssueFeedFacts::default(),
+                    facts: Box::new(IssueFeedFacts::default()),
                 }
             }
             "issue" if matches!(event_type, "issue.suggestion_changed" | "issue.suggestion_transferred") => {
@@ -1421,7 +1421,7 @@ impl Visibility {
                         revision: issue.revision,
                         channel: channel.clone(),
                         kind: event.kind().into(),
-                        facts: IssueFeedFacts::from_issue(issue, event.work.as_deref().cloned()),
+                        facts: Box::new(IssueFeedFacts::from_issue(issue, event.work.as_deref().cloned())),
                     }
                 }
             }

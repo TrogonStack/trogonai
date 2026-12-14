@@ -57,6 +57,17 @@ impl Store {
 
     pub async fn subscription(&self, board: &str, caller: &Caller, thread: &str) -> Result<Option<Cursor>> {
         Box::pin(self.read_thread(board, caller, thread)).await?;
+        self.subscription_floor(board, caller, thread).await
+    }
+
+    /// Read the subscription floor after the caller's access to the issue has
+    /// already been established by the enclosing operation.
+    pub(crate) async fn subscription_floor(
+        &self,
+        board: &str,
+        caller: &Caller,
+        thread: &str,
+    ) -> Result<Option<Cursor>> {
         let key = Self::subscription_key(board, caller, thread)?;
         let state = self.subscription_state(&key).await?;
         Ok(state.position().map(|position| Cursor::at(board, position)))
