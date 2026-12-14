@@ -1,7 +1,4 @@
-//! Interop test 1: Connect-RPC writes, NATS reads.
-//!
-//! Proves that a promise created via the Connect-RPC HTTP transport is
-//! immediately visible through the raw NATS wire protocol.
+//! NATS and Connect must agree on pending and settled promises across engine replacement.
 //!
 //! Requires Docker. Marked `#[ignore]` so it is skipped by default. Run with:
 //!
@@ -76,44 +73,80 @@ async fn connect_write_nats_read() -> anyhow::Result<()> {
     for reply in [created, nats_reply] {
         assert_eq!(projection(&reply["promise"]), pending);
     }
-    engine.check_retained(&nc, &origin, &pending, false).await?;
+    engine
+        .check_retained(&nc, &origin, &[&pending], false)
+        .await?;
 
     let mut outcomes = Vec::new();
     for nats_first in [false, true] {
         let case = engine.create_timeout(&kv, 2_000).await?;
         let terminal = engine.wait_for_timeout(&nc, &kv, &case, nats_first).await?;
         engine
-            .check_retained(&nc, &case.origin, &terminal, !nats_first)
+            .check_retained(&nc, &case.origin, &[&terminal], !nats_first)
             .await?;
         outcomes.push((case.origin, terminal, nats_first));
     }
 
     let (mut history, settled_at) = replay_terminal_read(&engine, &nc, deadline).await?;
+    let winner = json!({
+        "id":"p", "state":"resolved", "timeoutAt":deadline,
+        "data":"winner", "headers":{}, "settledAt":settled_at, "settlementSeq":1
+    });
+    engine.check_retained(&nc, "race", &[&winner], true).await?;
+
     // Leave a live timer for the new process, alongside the retained outcomes.
     let live = engine.create_timeout(&kv, 10_000).await?;
     let before = pending_promise("p", live.deadline);
     engine
-        .check_retained(&nc, &live.origin, &before, true)
+        .check_retained(&nc, &live.origin, &[&before], true)
         .await?;
     engine.child.kill().await?;
     let mut replacement = start_engine(&nats_url).await?;
     replacement
-        .check_retained(&nc, &live.origin, &before, false)
+        .check_retained(&nc, &live.origin, &[&before], false)
         .await?;
     replacement
-        .check_retained(&nc, &origin, &pending, true)
+        .check_retained(&nc, &origin, &[&pending], true)
         .await?;
     for (origin, terminal, nats_first) in outcomes {
         replacement
-            .check_retained(&nc, &origin, &terminal, nats_first)
+            .check_retained(&nc, &origin, &[&terminal], nats_first)
             .await?;
     }
     let (req, reply) = envelopes(&nc, "race", "promise.get", json!({"id":"p"}), None).await?;
     history.push(Event::nats(9..=10, settled_at, &req, Some(&reply))?);
     check(&history, None)?;
+    replacement
+        .check_retained(&nc, "race", &[&winner], false)
+        .await?;
+
+    // Continue the same origin through the other writer after the recorded replay.
+    let create = json!({"id":"q", "timeoutAt":deadline, "tags":{"workflow:external":"true"}});
+    let created = nats(&nc, "race", "promise.create", create).await?;
+    assert_eq!(
+        projection(&created["promise"]),
+        pending_promise("q", deadline)
+    );
+    let reject = json!({
+        "id":"q", "state":"rejected",
+        "value":{"data":"ZGVuaWVk", "headers":{"content-type":"text/plain"}}
+    });
+    let reply = nats(&nc, "race", "promise.settle", reject).await?;
+    let rejected_at = reply["promise"]["settledAt"].as_i64().unwrap();
+    assert!(rejected_at < deadline);
+    let rejected = json!({
+        "id":"q", "state":"rejected", "timeoutAt":deadline,
+        "data":"ZGVuaWVk", "headers":{"content-type":"text/plain"},
+        "settledAt":rejected_at, "settlementSeq":2
+    });
+    assert_eq!(projection(&reply["promise"]), rejected);
+    replacement
+        .check_retained(&nc, "race", &[&winner, &rejected], false)
+        .await?;
+
     let expired = replacement.wait_for_timeout(&nc, &kv, &live, true).await?;
     replacement
-        .check_retained(&nc, &live.origin, &expired, false)
+        .check_retained(&nc, &live.origin, &[&expired], false)
         .await?;
     replacement.child.kill().await?;
     Ok(())
@@ -386,39 +419,49 @@ impl Engine {
         &self,
         nc: &async_nats::Client,
         origin: &str,
-        expected: &Value,
+        expected: &[&Value],
         nats_first: bool,
     ) -> anyhow::Result<()> {
         for raw in [nats_first, !nats_first] {
-            let get = json!({"id":expected["id"]});
+            for promise in expected {
+                let get = json!({"id":promise["id"]});
+                let single = if raw {
+                    nats(nc, origin, "promise.get", get).await?
+                } else {
+                    self.connect("Get", origin, get).await?
+                };
+                assert_eq!(&projection(&single["promise"]), *promise);
+            }
             let search = json!({"limit":10});
-            let (single, list) = if raw {
-                (
-                    nats(nc, origin, "promise.get", get).await?,
-                    nats(nc, origin, "promise.search", search).await?,
-                )
+            let list = if raw {
+                nats(nc, origin, "promise.search", search).await?
             } else {
-                (
-                    self.connect("Get", origin, get).await?,
-                    self.connect("Search", origin, search).await?,
-                )
+                self.connect("Search", origin, search).await?
             };
-            assert_eq!(&projection(&single["promise"]), expected);
-            assert_eq!(list["promises"].as_array().unwrap().len(), 1);
-            assert_eq!(&projection(&list["promises"][0]), expected);
+            let rows = list["promises"].as_array().unwrap();
+            assert_eq!(rows.len(), expected.len());
+            for (row, promise) in rows.iter().zip(expected) {
+                assert_eq!(&projection(row), *promise);
+            }
         }
-        let inspection = nats(nc, origin, "run.inspect", json!({"id":expected["id"]})).await?;
-        for key in ["id", "state", "timeoutAt"] {
-            assert_eq!(inspection["root"][key], expected[key], "{inspection}");
-        }
-        let reason = &inspection["reason"];
-        if expected["state"] == "rejected_timedout" {
+        for promise in expected {
+            let inspection = nats(nc, origin, "run.inspect", json!({"id":promise["id"]})).await?;
+            for key in ["id", "state", "timeoutAt"] {
+                assert_eq!(inspection["root"][key], promise[key], "{inspection}");
+            }
+            let reason = &inspection["reason"];
+            let outcome = match promise["state"].as_str().unwrap() {
+                "pending" => {
+                    assert_ne!(reason["kind"], "terminal");
+                    assert!(reason["outcome"].is_null());
+                    continue;
+                }
+                "rejected_timedout" => "timed_out",
+                state => state,
+            };
             assert_eq!(reason["kind"], "terminal");
             assert_eq!(reason["authority"], "authoritative");
-            assert_eq!(reason["outcome"], "timed_out");
-        } else {
-            assert_ne!(reason["kind"], "terminal");
-            assert!(reason["outcome"].is_null());
+            assert_eq!(reason["outcome"], outcome);
         }
         Ok(())
     }
