@@ -38,6 +38,15 @@ class NativeEnvironmentTests(unittest.TestCase):
             environment = compiler_env()
         self.assertEqual(environment["CC"], "/native/toolchain/bin/clang")
 
+    def test_generic_clang_from_an_explicit_external_toolchain_is_preserved(self):
+        def which(command):
+            return "/custom/bin/clang" if command == "clang" else "/tools/lean/bin/lean"
+        explicit = {"CC": "clang", "CXX": "/custom/clang++", "SDKROOT": "/custom/sdk"}
+        with patch.dict(os.environ, explicit, clear=True), patch("extract.sys.platform", "darwin"), patch("extract.shutil.which", side_effect=which), patch("extract.subprocess.check_output") as query:
+            environment = compiler_env()
+        self.assertEqual(environment["CC"], "clang")
+        query.assert_not_called()
+
     def test_linux_native_configuration_is_unchanged(self):
         explicit = {"CC": "clang", "CXX": "clang++", "SDKROOT": "configured-sdk"}
         with patch.dict(os.environ, explicit, clear=True), patch("extract.sys.platform", "linux"), patch("extract.subprocess.check_output") as query:

@@ -18,7 +18,7 @@ class ExtractionTests(unittest.TestCase):
                 def fail(command, **arguments):
                     arguments["stdout"].write("x" * 300_000 + "\ncompiler diagnostic marker\n")
                     raise subprocess.CalledProcessError(101, command)
-                with patch("extract.DIAGNOSTICS", retained), patch("extract.subprocess.run", side_effect=fail):
+                with patch("extract.DIAGNOSTICS", retained), patch("extract.compiler_env", return_value={}), patch("extract.subprocess.run", side_effect=fail):
                     with self.assertRaisesRegex(RuntimeError, "retained"):
                         extract(Path("tools"), root, "record", output)
             artifacts = list(retained.glob("*.internal.trogonai.md"))
@@ -32,7 +32,7 @@ class ExtractionTests(unittest.TestCase):
             def fail(command, **arguments):
                 arguments["stderr"].write("MIR compiler diagnostic marker\n")
                 raise subprocess.CalledProcessError(101, command)
-            with patch("extract.DIAGNOSTICS", root / "retained"), patch("extract.subprocess.run", side_effect=fail):
+            with patch("extract.DIAGNOSTICS", root / "retained"), patch("extract.compiler_env", return_value={}), patch("extract.subprocess.run", side_effect=fail):
                 with self.assertRaisesRegex(RuntimeError, "retained") as rejected:
                     extract_mir(root, root / "scheduler.mir")
             self.assertNotIn("rustup", str(rejected.exception))

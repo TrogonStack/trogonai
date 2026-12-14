@@ -6,12 +6,13 @@ import os
 from pathlib import Path
 import re
 import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
 
 from extract import (CONTROLS, HERE, REPO, RUST, SHARED, WORKSPACE, digest, extract, extract_mir,
-                     files, mutate, prepare, setup)
+                     compiler_env, files, mutate, prepare, setup)
 from history import inspection_contracts, render_inspection
 from render import render_partial
 from source import load
@@ -80,11 +81,31 @@ def inputs(tools, workspace=WORKSPACE):
         executable_path = shutil.which(executable)
         if executable_path:
             tool_hashes[executable] = digest(Path(executable_path))
-    compiler_variables = {key: hashlib.sha256(value.encode()).hexdigest() for key, value in os.environ.items()
+    effective_environment = compiler_env()
+    native_variables = {"CC": "cc", "CXX": "c++"}
+    native_variables.update({key: value for key, value in effective_environment.items()
+                             if key.startswith(("CC_", "CXX_")) or key in {"HOST_CC", "HOST_CXX", "TARGET_CC", "TARGET_CXX"}})
+    for variable, fallback in native_variables.items():
+        command = shlex.split(effective_environment.get(variable, fallback))
+        native_path = shutil.which(command[0]) if command else None
+        if native_path:
+            tool_hashes[variable] = digest(Path(native_path))
+    sdk = effective_environment.get("SDKROOT")
+    sdk_identity = {}
+    if sdk and sys.platform == "darwin":
+        for filename in ["SDKSettings.json", "SDKSettings.plist"]:
+            metadata = Path(sdk) / filename
+            if metadata.is_file():
+                sdk_identity[filename + "_sha256"] = digest(metadata)
+        sdk_identity["version"] = subprocess.check_output(["/usr/bin/xcrun", "--sdk", sdk, "--show-sdk-version"], text=True).strip()
+    compiler_variables = {key: hashlib.sha256(value.encode()).hexdigest() for key, value in effective_environment.items()
                           if key in {"RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC_BOOTSTRAP", "RUSTC_WRAPPER",
-                                     "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_TARGET"}
-                          or (key.startswith("CARGO_TARGET_") and key.endswith("_RUSTFLAGS"))}
-    return {"files_sha256": hashes, "source_symlinks_sha256": links, "compiler_environment_sha256": compiler_variables,
+                                     "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_TARGET", "CC", "CXX", "SDKROOT",
+                                     "CFLAGS", "CXXFLAGS", "MACOSX_DEPLOYMENT_TARGET"}
+                          or (key.startswith("CARGO_TARGET_") and key.endswith("_RUSTFLAGS"))
+                          or key.startswith(("CC_", "CXX_", "CFLAGS_", "CXXFLAGS_"))
+                          or key in {"HOST_CC", "HOST_CXX", "TARGET_CC", "TARGET_CXX"}}
+    return {"files_sha256": hashes, "source_symlinks_sha256": links, "compiler_environment_sha256": compiler_variables, "native_sdk": sdk_identity,
             "tools_sha256": tool_hashes,
             "rustc": subprocess.check_output(["rustup", "run", RUST, "rustc", "-Vv"], text=True),
             "lean": subprocess.check_output(["lean", "--version"], text=True).strip()}

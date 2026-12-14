@@ -71,8 +71,23 @@ def prepare(destination):
 
 def compiler_env():
     # This assignment happens after mise tool resolution, so its default cannot replace the pin.
-    return dict(os.environ, RUSTUP_TOOLCHAIN=RUST, CARGO_INCREMENTAL="0", CARGO_PROFILE_DEV_DEBUG="0",
-                MBX_SCHEDULER="false", CARGO_BUILD_JOBS="4")
+    environment = dict(os.environ, RUSTUP_TOOLCHAIN=RUST, CARGO_INCREMENTAL="0", CARGO_PROFILE_DEV_DEBUG="0",
+                       MBX_SCHEDULER="false", CARGO_BUILD_JOBS="4")
+    if sys.platform == "darwin":
+        def native_tool(variable, fallback, generic):
+            selected = environment.get(variable)
+            resolved = shutil.which(selected) if selected in generic else None
+            lean = shutil.which("lean")
+            shadowed = resolved is not None and lean is not None and Path(resolved).parent == Path(lean).parent
+            if not selected or shadowed:
+                environment[variable] = subprocess.check_output(["/usr/bin/xcrun", "--find", fallback], text=True).strip()
+        # Lean bundles a clang that has no macOS system SDK search defaults.
+        # Redirect only absent defaults or a generic compiler shadowed by that bundle.
+        native_tool("CC", "clang", {"cc", "clang"})
+        native_tool("CXX", "clang++", {"c++", "clang++"})
+        if not environment.get("SDKROOT"):
+            environment["SDKROOT"] = subprocess.check_output(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+    return environment
 
 
 def extract(tools, workspace, kind, output):
