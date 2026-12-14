@@ -664,8 +664,17 @@ pub fn build_http_body_safe(kind: &str, origin: &str, data: Json) -> Result<Json
 ///
 /// This function is pure and testable without any network.
 pub fn reconstruct_response(kind: &str, corr_id: &str, http_status: i32, body: Json) -> Json {
+    let signal_details = if kind.starts_with("signal.") {
+        signal_error_data_for_http(&body, http_status)
+    } else {
+        None
+    };
     let status = if http_status != 200 {
-        connect_error_status_for_kind(kind, &body, http_status)
+        signal_details
+            .as_ref()
+            .and_then(signal_error_code_from_data)
+            .map(signal_error_code_status)
+            .unwrap_or_else(|| connect_error_status_for_kind(kind, &body, http_status))
     } else {
         let inline = body["status"].as_i64().unwrap_or(0) as i32;
         if inline != 0 {
@@ -687,7 +696,12 @@ pub fn reconstruct_response(kind: &str, corr_id: &str, http_status: i32, body: J
             .or_else(|| body.as_str())
             .unwrap_or("")
             .to_owned();
-        let data = if msg.contains(crate::wire::VERSION_MISMATCH_CODE) {
+        let data = if let Some(data) = signal_details {
+            data
+        } else if status == 409
+            && matches!(kind, "task.acquire" | "task.create")
+            && msg.starts_with(&format!("{kind} failed: version_mismatch: "))
+        {
             serde_json::json!({
                 "code": crate::wire::VERSION_MISMATCH_CODE,
                 "reason": crate::wire::VERSION_MISMATCH_CODE,
@@ -751,6 +765,13 @@ fn connect_error_status_for_kind(kind: &str, body: &Json, http_status: i32) -> i
     if !kind.starts_with("signal.") {
         return connect_error_code_to_status(body, http_status);
     }
+    if let Some(status) = signal_error_data_for_http(body, http_status)
+        .as_ref()
+        .and_then(signal_error_code_from_data)
+        .map(signal_error_code_status)
+    {
+        return status;
+    }
     if let Some(status) = body["message"]
         .as_str()
         .and_then(|message| signal_error_code_from_message(kind, message))
@@ -797,6 +818,14 @@ fn validate_signal_connect_error(body: &Json, http_status: i32) -> Result<()> {
             "Connect error code {code:?} does not match HTTP status {http_status}"
         )));
     }
+    if let Some(data) = signal_error_data_from_details(body) {
+        let signal_code = signal_error_code_from_data(&data).unwrap_or_default();
+        if signal_error_connect_http_status(signal_code) != Some(http_status) {
+            return Err(malformed_reply(format!(
+                "signal detail code {signal_code:?} does not match HTTP status {http_status}"
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -824,6 +853,249 @@ fn signal_error_code_status(code: &str) -> i32 {
         "inbox_full" => 429,
         _ => 409,
     }
+}
+
+const SIGNAL_ERROR_DETAIL_TYPE: &str = "durable_nats.v1.SignalErrorDetail";
+
+fn signal_error_code_from_data(data: &Json) -> Option<&str> {
+    data.get("code")?.as_str()
+}
+
+fn is_known_signal_error_code(code: &str) -> bool {
+    matches!(
+        code,
+        "conflict" | "workflow_finished" | "generation_closed" | "expired" | "inbox_full"
+    )
+}
+
+fn signal_error_connect_http_status(code: &str) -> Option<i32> {
+    match code {
+        "expired" => Some(400),
+        "inbox_full" => Some(429),
+        "conflict" | "workflow_finished" | "generation_closed" => Some(409),
+        _ => None,
+    }
+}
+
+fn signal_error_data_for_http(body: &Json, http_status: i32) -> Option<Json> {
+    let data = signal_error_data_from_details(body)?;
+    let code = signal_error_code_from_data(&data)?;
+    (signal_error_connect_http_status(code) == Some(http_status)).then_some(data)
+}
+
+/// Reads the structured signal detail a new engine attaches to Connect
+/// errors. `debug` is the JSON representation of the same typed detail and is
+/// the easiest form for the SDK to consume; `value` remains the canonical
+/// protobuf form for generated clients and is decoded when `debug` is absent.
+fn signal_error_data_from_details(body: &Json) -> Option<Json> {
+    let details = body.get("details")?.as_array()?;
+    details.iter().find_map(|detail| {
+        let type_url = detail.get("type")?.as_str()?;
+        if type_url != SIGNAL_ERROR_DETAIL_TYPE
+            && type_url != format!("type.googleapis.com/{SIGNAL_ERROR_DETAIL_TYPE}")
+        {
+            return None;
+        }
+        if let Some(data) = detail.get("debug").and_then(Json::as_object) {
+            let data = Json::Object(data.clone());
+            if signal_error_code_from_data(&data).is_some_and(is_known_signal_error_code) {
+                return Some(data);
+            }
+        }
+        let value = detail.get("value")?.as_str()?;
+        decode_signal_error_detail(value, body)
+    })
+}
+
+fn decode_signal_error_detail(value: &str, body: &Json) -> Option<Json> {
+    use base64::Engine as _;
+
+    let bytes = base64::engine::general_purpose::STANDARD_NO_PAD
+        .decode(value)
+        .or_else(|_| base64::engine::general_purpose::STANDARD.decode(value))
+        .ok()?;
+    let mut pos = 0;
+    let mut code = None;
+    let mut message = None;
+    let mut receipt = None;
+    let mut retryable = None;
+    let mut active_generation = None;
+    let mut task_id = None;
+
+    while pos < bytes.len() {
+        let (field, wire) = proto_next_field(&bytes, &mut pos)?;
+        match (field, wire) {
+            (1, 2) => code = Some(proto_string(&bytes, &mut pos)?),
+            (2, 2) => message = Some(proto_string(&bytes, &mut pos)?),
+            (3, 2) => {
+                receipt = decode_signal_receipt(proto_bytes(&bytes, &mut pos)?);
+            }
+            (4, 0) => retryable = Some(proto_varint(&bytes, &mut pos)? != 0),
+            (5, 0) => active_generation = Some(proto_varint(&bytes, &mut pos)?),
+            (6, 2) => task_id = Some(proto_string(&bytes, &mut pos)?),
+            _ => proto_skip(&bytes, &mut pos, wire)?,
+        }
+    }
+
+    let code = code?;
+    if !is_known_signal_error_code(&code) {
+        return None;
+    }
+    let mut data = serde_json::Map::new();
+    data.insert("code".to_owned(), Json::String(code));
+    let message = message.or_else(|| {
+        body.get("message")
+            .and_then(Json::as_str)
+            .map(str::to_owned)
+    });
+    if let Some(message) = message {
+        data.insert("message".to_owned(), Json::String(message));
+    }
+    if let Some(receipt) = receipt {
+        data.insert("receipt".to_owned(), receipt);
+    }
+    if let Some(retryable) = retryable {
+        data.insert("retryable".to_owned(), Json::Bool(retryable));
+    }
+    if let Some(active_generation) = active_generation {
+        data.insert(
+            "activeGeneration".to_owned(),
+            Json::Number(active_generation.into()),
+        );
+    }
+    if let Some(task_id) = task_id.filter(|task_id| !task_id.is_empty()) {
+        data.insert("taskId".to_owned(), Json::String(task_id));
+    }
+    Some(Json::Object(data))
+}
+
+fn decode_signal_receipt(data: &[u8]) -> Option<Json> {
+    let mut pos = 0;
+    let mut inbox = None;
+    let mut signal = None;
+    let mut message_id = None;
+    let mut sequence = None;
+    let mut state = None;
+    let mut payload_hash = None;
+    let mut timeout_at = None;
+    let mut accepted_at = None;
+    let mut delivered_at = None;
+    let mut delivery_count = None;
+    let mut generation = None;
+
+    while pos < data.len() {
+        let (field, wire) = proto_next_field(data, &mut pos)?;
+        match (field, wire) {
+            (1, 2) => inbox = Some(proto_string(data, &mut pos)?),
+            (2, 2) => signal = Some(proto_string(data, &mut pos)?),
+            (3, 2) => message_id = Some(proto_string(data, &mut pos)?),
+            (4, 0) => sequence = Some(proto_varint(data, &mut pos)?),
+            (5, 2) => state = Some(proto_string(data, &mut pos)?),
+            (6, 2) => payload_hash = Some(proto_string(data, &mut pos)?),
+            (7, 0) => timeout_at = Some(proto_varint(data, &mut pos)? as i64),
+            (8, 0) => accepted_at = Some(proto_varint(data, &mut pos)? as i64),
+            (9, 0) => delivered_at = Some(proto_varint(data, &mut pos)? as i64),
+            (10, 0) => delivery_count = Some(proto_varint(data, &mut pos)?),
+            (11, 0) => generation = Some(proto_varint(data, &mut pos)?),
+            _ => proto_skip(data, &mut pos, wire)?,
+        }
+    }
+
+    let mut receipt = serde_json::Map::new();
+    receipt.insert("inbox".to_owned(), Json::String(inbox?));
+    receipt.insert("signal".to_owned(), Json::String(signal?));
+    receipt.insert("messageId".to_owned(), Json::String(message_id?));
+    receipt.insert(
+        "sequence".to_owned(),
+        Json::Number(sequence.unwrap_or(0).into()),
+    );
+    receipt.insert("state".to_owned(), Json::String(state?));
+    receipt.insert("payloadHash".to_owned(), Json::String(payload_hash?));
+    if let Some(timeout_at) = timeout_at {
+        receipt.insert("timeoutAt".to_owned(), Json::Number(timeout_at.into()));
+    }
+    receipt.insert(
+        "acceptedAt".to_owned(),
+        Json::Number(accepted_at.unwrap_or(0).into()),
+    );
+    if let Some(delivered_at) = delivered_at {
+        receipt.insert("deliveredAt".to_owned(), Json::Number(delivered_at.into()));
+    }
+    receipt.insert(
+        "deliveryCount".to_owned(),
+        Json::Number(delivery_count.unwrap_or(0).into()),
+    );
+    receipt.insert(
+        "generation".to_owned(),
+        Json::Number(generation.unwrap_or(0).into()),
+    );
+    Some(Json::Object(receipt))
+}
+
+fn proto_next_field(data: &[u8], pos: &mut usize) -> Option<(u32, u8)> {
+    let tag = proto_varint(data, pos)?;
+    let field = u32::try_from(tag >> 3).ok()?;
+    if field == 0 {
+        return None;
+    }
+    Some((field, (tag & 0x07) as u8))
+}
+
+fn proto_varint(data: &[u8], pos: &mut usize) -> Option<u64> {
+    let mut value = 0u64;
+    let mut shift = 0u32;
+    loop {
+        let byte = *data.get(*pos)?;
+        *pos += 1;
+        if shift == 63 && byte > 1 {
+            return None;
+        }
+        value |= u64::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
+        shift = shift.checked_add(7)?;
+        if shift >= 70 {
+            return None;
+        }
+    }
+}
+
+fn proto_bytes<'a>(data: &'a [u8], pos: &mut usize) -> Option<&'a [u8]> {
+    let len = usize::try_from(proto_varint(data, pos)?).ok()?;
+    let end = pos.checked_add(len)?;
+    let bytes = data.get(*pos..end)?;
+    *pos = end;
+    Some(bytes)
+}
+
+fn proto_string(data: &[u8], pos: &mut usize) -> Option<String> {
+    std::str::from_utf8(proto_bytes(data, pos)?)
+        .ok()
+        .map(str::to_owned)
+}
+
+fn proto_skip(data: &[u8], pos: &mut usize, wire: u8) -> Option<()> {
+    match wire {
+        0 => {
+            proto_varint(data, pos)?;
+        }
+        1 => {
+            let end = pos.checked_add(8)?;
+            data.get(*pos..end)?;
+            *pos = end;
+        }
+        2 => {
+            proto_bytes(data, pos)?;
+        }
+        5 => {
+            let end = pos.checked_add(4)?;
+            data.get(*pos..end)?;
+            *pos = end;
+        }
+        _ => return None,
+    }
+    Some(())
 }
 
 /// The HTTP status a Connect error code is documented to use.
@@ -2337,5 +2609,160 @@ mod tests {
             assert_eq!(response["head"]["status"], status);
             assert_eq!(response["data"]["code"], code);
         }
+    }
+
+    fn push_proto_varint(mut value: u64, out: &mut Vec<u8>) {
+        loop {
+            let mut byte = (value & 0x7f) as u8;
+            value >>= 7;
+            if value != 0 {
+                byte |= 0x80;
+            }
+            out.push(byte);
+            if value == 0 {
+                return;
+            }
+        }
+    }
+
+    fn push_proto_bytes(field: u32, value: &[u8], out: &mut Vec<u8>) {
+        push_proto_varint(u64::from(field << 3 | 2), out);
+        push_proto_varint(value.len() as u64, out);
+        out.extend_from_slice(value);
+    }
+
+    fn push_proto_string(field: u32, value: &str, out: &mut Vec<u8>) {
+        push_proto_bytes(field, value.as_bytes(), out);
+    }
+
+    fn push_proto_u64(field: u32, value: u64, out: &mut Vec<u8>) {
+        push_proto_varint(u64::from(field << 3), out);
+        push_proto_varint(value, out);
+    }
+
+    fn typed_signal_detail_value() -> String {
+        use base64::Engine as _;
+
+        let mut receipt = Vec::new();
+        push_proto_string(1, "inbox", &mut receipt);
+        push_proto_string(2, "approval", &mut receipt);
+        push_proto_string(3, "m-1", &mut receipt);
+        push_proto_u64(4, 7, &mut receipt);
+        push_proto_string(5, "accepted", &mut receipt);
+        push_proto_string(6, "hash", &mut receipt);
+        push_proto_u64(7, 1700, &mut receipt);
+        push_proto_u64(8, 123, &mut receipt);
+        push_proto_u64(10, 0, &mut receipt);
+        push_proto_u64(11, 2, &mut receipt);
+
+        let mut detail = Vec::new();
+        push_proto_string(1, "conflict", &mut detail);
+        push_proto_string(2, "different payload", &mut detail);
+        push_proto_bytes(3, &receipt, &mut detail);
+        push_proto_u64(4, 1, &mut detail);
+        push_proto_u64(5, 3, &mut detail);
+        push_proto_string(6, "task-a", &mut detail);
+        base64::engine::general_purpose::STANDARD_NO_PAD.encode(detail)
+    }
+
+    #[test]
+    fn signal_connect_error_prefers_typed_detail_value() {
+        let response = reconstruct_response(
+            "signal.send",
+            "c",
+            409,
+            serde_json::json!({
+                "code": "already_exists",
+                "message": "this formatted message must not be needed",
+                "details": [{
+                    "type": "durable_nats.v1.SignalErrorDetail",
+                    "value": typed_signal_detail_value(),
+                }],
+            }),
+        );
+
+        assert_eq!(response["head"]["status"], 409);
+        assert_eq!(response["data"]["code"], "conflict");
+        assert_eq!(response["data"]["message"], "different payload");
+        assert_eq!(response["data"]["receipt"]["messageId"], "m-1");
+        assert_eq!(response["data"]["receipt"]["sequence"], 7);
+        assert_eq!(response["data"]["receipt"]["timeoutAt"], 1700);
+        assert_eq!(response["data"]["receipt"]["acceptedAt"], 123);
+        assert_eq!(response["data"]["retryable"], true);
+        assert_eq!(response["data"]["activeGeneration"], 3);
+        assert_eq!(response["data"]["taskId"], "task-a");
+    }
+
+    #[test]
+    fn signal_connect_error_prefers_structured_debug_over_message() {
+        let response = reconstruct_response(
+            "signal.send",
+            "c",
+            429,
+            serde_json::json!({
+                "code": "resource_exhausted",
+                "message": "this formatted message must not be needed",
+                "details": [{
+                    "type": "type.googleapis.com/durable_nats.v1.SignalErrorDetail",
+                    "debug": {
+                        "code": "inbox_full",
+                        "message": "full",
+                        "retryable": true,
+                        "activeGeneration": 2,
+                    },
+                }],
+            }),
+        );
+
+        assert_eq!(response["head"]["status"], 429);
+        assert_eq!(
+            response["data"],
+            serde_json::json!({
+                "code": "inbox_full",
+                "message": "full",
+                "retryable": true,
+                "activeGeneration": 2,
+            })
+        );
+    }
+
+    #[test]
+    fn signal_details_do_not_change_unrelated_error_mapping() {
+        let response = reconstruct_response(
+            "promise.get",
+            "c",
+            409,
+            serde_json::json!({
+                "code": "already_exists",
+                "message": "plain error",
+                "details": [{
+                    "type": "durable_nats.v1.SignalErrorDetail",
+                    "debug": {"code": "conflict", "message": "wrong operation"},
+                }],
+            }),
+        );
+
+        assert_eq!(response["head"]["status"], 409);
+        assert_eq!(response["data"], "plain error");
+    }
+
+    #[test]
+    fn signal_detail_code_must_match_the_connect_http_status() {
+        let response = reconstruct_response(
+            "signal.send",
+            "c",
+            500,
+            serde_json::json!({
+                "code": "internal",
+                "message": "internal failure",
+                "details": [{
+                    "type": "durable_nats.v1.SignalErrorDetail",
+                    "debug": {"code": "conflict", "message": "wrong status"},
+                }],
+            }),
+        );
+
+        assert_eq!(response["head"]["status"], 500);
+        assert_eq!(response["data"], "internal failure");
     }
 }

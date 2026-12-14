@@ -128,11 +128,26 @@ async def test_signal_expired_and_conflict_refusals(
 
         conflict_inbox = f"conflict-{uuid.uuid4()}"
         identity = _identity(conflict_inbox)
-        await signals.send(**identity, payload={"version": 1})
+        accepted = await signals.send(
+            **identity, payload={"version": 1}, inbox_capacity=1, generation=3
+        )
         with pytest.raises(ServerError) as conflict:
             await signals.send(**identity, payload={"version": 2})
         assert conflict.value.status == 409
         assert signal_error_code(conflict.value) == "conflict"
+        assert isinstance(conflict.value.data, dict)
+        original = conflict.value.data["receipt"]
+        assert original["messageId"] == identity["message_id"]
+        assert original["sequence"] == accepted.receipt.sequence
+        assert original["payloadHash"] == accepted.receipt.payload_hash
+
+        with pytest.raises(ServerError) as full:
+            await signals.send(inbox=conflict_inbox, signal="approval", message_id="m-2")
+        assert full.value.status == 429
+        assert isinstance(full.value.data, dict)
+        assert full.value.data["code"] == "inbox_full"
+        assert full.value.data["retryable"] is True
+        assert full.value.data["activeGeneration"] == 3
 
         receipt = await signals.receipt(**identity)
         assert receipt.receipt.sequence == 1

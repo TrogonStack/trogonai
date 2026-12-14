@@ -203,23 +203,22 @@ Signal refusals preserve the engine status on both transports. Use
 
 | `data.code` | Status | Meaning |
 | --- | --- | --- |
-| `conflict` | 409 | Same identity, different payload; `data.receipt` is the original receipt on NATS |
+| `conflict` | 409 | Same identity, different payload; `data.receipt` is the original receipt on both transports |
 | `workflow_finished` | 409 | New message id for a terminal logical run |
-| `generation_closed` | 409 | Explicit generation is not active; `data.activeGeneration` is returned on NATS |
+| `generation_closed` | 409 | Explicit generation is not active; `data.activeGeneration` is returned |
 | `expired` | 410 | New message id arrived after `timeoutAt` |
-| `inbox_full` | 429 | Inbox or per-signal capacity is full; `data.retryable` is true on NATS |
+| `inbox_full` | 429 | Inbox or per-signal capacity is full; `data.retryable` is true |
 
-NATS replies carry `data.code` directly. Connect error messages carry the
-engine code, and the SDK validates the Connect code and HTTP status before
-mapping the refusal back to the same engine status. `expired` is HTTP 400
-`failed_precondition` on the Connect wire but 410 in the SDK on both
+NATS replies carry `data.code` directly. Connect engines attach a typed
+`durable_nats.v1.SignalErrorDetail` with the same structured fields. The SDK
+validates the Connect code and HTTP status, then prefers the detail and
+falls back to the legacy formatted message for older engines. `expired` is
+HTTP 400 `failed_precondition` on the Connect wire but 410 in the SDK on both
 transports. A Connect code that does not match its HTTP status, an unknown
 Connect code, or an unknown engine code is an ambiguous reply rather than a
 signal refusal.
 
-A missing receipt read returns 404. Connect signal errors do not carry the
-original receipt, retryable flag, or active generation; use `receipt()` to
-recover the original receipt after a conflict over HTTP.
+A missing receipt read returns 404.
 
 The shared error decision test drives every signal row on both transports.
 `expired` and `generation_closed` are `correct_request` decisions on both

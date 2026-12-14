@@ -538,6 +538,119 @@ defmodule DurableNats.SignalsTest do
       end
     end
 
+    test "Connect prefers typed signal details over the formatted message" do
+      value =
+        "Cghjb25mbGljdBIRZGlmZmVyZW50IHBheWxvYWQaMQoFaW5ib3gSCGFwcHJvdmFs" <>
+          "GgNtLTEgByoIYWNjZXB0ZWQyBGhhc2g4pA1Ae1AAWAIgASgDMgZ0YXNrLWE"
+
+      server =
+        TestHTTPServer.start(fn _request ->
+          {409,
+           %{
+             "code" => "already_exists",
+             "message" => "formatted text that must not be needed",
+             "details" => [
+               %{
+                 "type" => "durable_nats.v1.SignalErrorDetail",
+                 "value" => value
+               }
+             ]
+           }}
+        end)
+
+      try do
+        assert {:error, {409, "signal.send", error_data}} =
+                 Signals.send(http_client(server.port),
+                   inbox: "inbox",
+                   signal: "approval",
+                   message_id: "m-1"
+                 )
+
+        assert error_data["code"] == "conflict"
+        assert error_data["message"] == "different payload"
+        assert error_data["receipt"]["messageId"] == "m-1"
+        assert error_data["receipt"]["sequence"] == 7
+        assert error_data["receipt"]["timeoutAt"] == 1700
+        assert error_data["receipt"]["acceptedAt"] == 123
+        assert error_data["retryable"] == true
+        assert error_data["activeGeneration"] == 3
+        assert error_data["taskId"] == "task-a"
+      after
+        TestHTTPServer.stop(server)
+      end
+    end
+
+    test "Connect prefers structured signal debug data over the message" do
+      server =
+        TestHTTPServer.start(fn _request ->
+          {429,
+           %{
+             "code" => "resource_exhausted",
+             "message" => "formatted text that must not be needed",
+             "details" => [
+               %{
+                 "type" => "type.googleapis.com/durable_nats.v1.SignalErrorDetail",
+                 "debug" => %{
+                   "code" => "inbox_full",
+                   "message" => "full",
+                   "retryable" => true,
+                   "activeGeneration" => 2
+                 }
+               }
+             ]
+           }}
+        end)
+
+      try do
+        assert {:error, {429, "signal.send", error_data}} =
+                 Signals.send(http_client(server.port),
+                   inbox: "inbox",
+                   signal: "approval",
+                   message_id: "m-1"
+                 )
+
+        assert error_data == %{
+                 "code" => "inbox_full",
+                 "message" => "full",
+                 "retryable" => true,
+                 "activeGeneration" => 2
+               }
+      after
+        TestHTTPServer.stop(server)
+      end
+    end
+
+    test "Connect rejects signal details with an unrelated status" do
+      server =
+        TestHTTPServer.start(fn _request ->
+          {500,
+           %{
+             "code" => "internal",
+             "message" => "internal failure",
+             "details" => [
+               %{
+                 "type" => "durable_nats.v1.SignalErrorDetail",
+                 "debug" => %{"code" => "conflict", "message" => "wrong status"}
+               }
+             ]
+           }}
+        end)
+
+      try do
+        assert {:error, {:unrecognized_reply, details}} =
+                 Signals.send(http_client(server.port),
+                   inbox: "inbox",
+                   signal: "approval",
+                   message_id: "m-1"
+                 )
+
+        assert details.status == 500
+        assert details.reason == :signal_detail_status_mismatch
+      after
+        TestHTTPServer.stop(server)
+      end
+    end
+
     test "a missing receipt stays a status-only 404 on Connect" do
       server =
         TestHTTPServer.start(fn _request ->

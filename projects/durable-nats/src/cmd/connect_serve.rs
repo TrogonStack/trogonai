@@ -120,7 +120,7 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
 
     tokio::try_join!(nats_task, http_task)?;
 
-    nc.flush().await.ok();
+    super::shutdown::close_nats(nc, super::shutdown::NATS_CLOSE_GRACE).await;
     Ok(())
 }
 

@@ -212,6 +212,7 @@ pub enum CallKind {
     Rpc,
     Detached,
     Sleep,
+    External,
     Now,
     Random,
     Uuid,
@@ -1515,29 +1516,48 @@ impl Context {
         self.note_abort(result)
     }
 
+    async fn replay_wait(
+        &self,
+        sink: &ReplaySink,
+        id: &str,
+        external: bool,
+    ) -> Result<Option<DurablePromise>> {
+        let promise = match PromiseClient::new(self.transport.clone()).get(id).await {
+            Ok(promise) => Some(promise),
+            Err(ClientError::ServerError { code: 404, .. }) => None,
+            Err(error) => return Err(error),
+        };
+        if external {
+            sink.record(ReplayCall {
+                seq: self.sequencer.position().await,
+                child_id: id.to_owned(),
+                kind: CallKind::External,
+                function: None,
+                stored: stored_outcome(promise.as_ref()),
+            });
+        }
+        Ok(promise)
+    }
+
     async fn await_promise_inner(&self, id: &str, create: bool) -> Result<Value> {
         self.ensure_running()?;
         if id.is_empty() {
             return Err(ClientError::Terminal("promise id must not be empty".into()));
         }
-        let promises = PromiseClient::new(self.transport.clone());
-
         if let Some(sink) = &self.replay {
-            return match promises.get(id).await {
-                Ok(p) if p.is_settled() => self.outcome_of(&p),
-                Ok(_) => Err(sink.stop(ReplayOutcome::Frontier {
+            return match self.replay_wait(sink, id, create).await? {
+                Some(p) if p.is_settled() => self.outcome_of(&p),
+                Some(_) => Err(sink.stop(ReplayOutcome::Frontier {
                     child_id: id.to_owned(),
                 })),
-                Err(ClientError::ServerError { code: 404, .. }) => {
-                    Err(sink.stop(ReplayOutcome::NewEffect {
-                        child_id: id.to_owned(),
-                    }))
-                }
-                Err(e) => Err(e),
+                None => Err(sink.stop(ReplayOutcome::NewEffect {
+                    child_id: id.to_owned(),
+                })),
             };
         }
 
         self.effect_tracker.mark();
+        let promises = PromiseClient::new(self.transport.clone());
         let promise = if create {
             let (promise, _handle) = promises
                 .create(CreateOptions::new(id, i64::MAX).tag("workflow:external", "true"))
@@ -2185,18 +2205,12 @@ impl Context {
                     });
                 }
                 ResolvedRaceBranchKind::External { id } => {
-                    let promise = match PromiseClient::new(self.transport.clone()).get(id).await {
-                        Ok(promise) => Some(promise),
-                        Err(ClientError::ServerError { code: 404, .. })
-                            if index == choice.winner =>
-                        {
-                            return Err(sink.stop(ReplayOutcome::NewEffect {
-                                child_id: id.clone(),
-                            }))
-                        }
-                        Err(ClientError::ServerError { code: 404, .. }) => None,
-                        Err(error) => return Err(error),
-                    };
+                    let promise = self.replay_wait(&sink, id, true).await?;
+                    if promise.is_none() && index == choice.winner {
+                        return Err(sink.stop(ReplayOutcome::NewEffect {
+                            child_id: id.clone(),
+                        }));
+                    }
                     prepared.push(PreparedRaceBranch {
                         id: id.clone(),
                         kind: PreparedRaceBranchKind::External,
