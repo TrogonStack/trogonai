@@ -434,8 +434,13 @@ impl ServerClock {
         self.install_probe(probe, self.wake_count());
     }
 
-    pub(crate) fn install_probe(&self, probe: ClockProbe, _started: WakeCount) {
-        self.read().0.record_probe(probe);
+    pub(crate) fn install_probe(&self, probe: ClockProbe, started: WakeCount) {
+        let (mut samples, _) = self.read();
+        // Sleep can leave the monotonic millisecond unchanged.
+        if samples.wakes != started {
+            return;
+        }
+        samples.record_probe(probe);
     }
 
     /// Records a server timestamp for a message received at `local`.

@@ -107,8 +107,9 @@ pub async fn sweep(kv: &Store) {
 }
 
 async fn probe_into(kv: &Store, clock: &ServerClock, timeout: Duration) {
+    let started = clock.wake_count();
     match tokio::time::timeout(timeout, probe(kv, clock)).await {
-        Ok(Ok(sample)) => clock.observe_probe(sample),
+        Ok(Ok(sample)) => clock.install_probe(sample, started),
         Ok(Err(error)) => {
             let failure = match error {
                 ProbeError::LeadershipChanged => ClockFailure::LeadershipChanged,
