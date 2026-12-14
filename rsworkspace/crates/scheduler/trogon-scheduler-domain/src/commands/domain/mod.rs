@@ -19,7 +19,7 @@ pub use message::{
     MessageHeadersError,
 };
 pub use schedule::{
-    CronExpression, CronExpressionError, Delivery, DeliveryRoute, DeliveryRouteError, EveryDuration,
+    CatchupWindow, CronExpression, CronExpressionError, Delivery, DeliveryRoute, DeliveryRouteError, EveryDuration,
     EveryDurationError, RRuleDateTime, RRuleDateTimeError, RRuleExpression, RRuleExpressionError, RRuleTimezone,
     SamplingSource, SamplingSubject, SamplingSubjectError, Schedule, ScheduleError, ScheduleHeaders,
     ScheduleHeadersError, ScheduleMessage, ScheduleTimezone, TimeZone, TimeZoneError, TtlDuration, TtlDurationError,

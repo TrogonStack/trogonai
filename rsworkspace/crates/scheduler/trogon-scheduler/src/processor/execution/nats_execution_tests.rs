@@ -1,37 +1,13 @@
-//! Local NATS integration check for the NATS-first execution slice.
-//!
-//! This proves the concrete slice-3 path against a live server: command event
-//! appends through the JetStream event store, KV checkpoint writes, execution
-//! schedule publish/purge, and purge-then-publish convergence to a single
-//! execution schedule message even when the same writer repeats far past the
-//! `Nats-Msg-Id` duplicate window. It requires a NATS 2.14+ server (the
-//! consumer's `verify_message_scheduling_support` rejects anything older) with
-//! `AllowAtomicPublish` on the event stream and `AllowMsgSchedules` on the
-//! execution stream, so it is `#[ignore]` by default and only runs when
-//! `SCHEDULER_NATS_URL` is set.
-//! CI stays on the mock-backed unit tests.
-//!
-//! Run with, for example:
-//!
-//! ```sh
-//! SCHEDULER_NATS_URL=localhost:4222 \
-//!   cargo test -p trogon-scheduler -- --ignored
-//! ```
+//! End-to-end delivery through the command store, execution processor and JetStream.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use async_nats::jetstream::stream::Stream;
 use async_nats::jetstream::{self, stream};
 use chrono::{Duration as ChronoDuration, SecondsFormat, Timelike, Utc};
 use futures::StreamExt;
-use trogon_decider_nats::{
-    JetStreamStore, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectState, subject_current_position,
-};
 use trogon_decider_runtime::{CommandExecution, ReadFrom, ReadStreamRequest, StreamRead};
 use trogon_nats::jetstream::JetStreamSubjectPurger;
-use trogon_nats::{NatsConfig, NatsTls};
-use trogon_std::env::{ReadEnv, SystemEnv};
 use trogon_std::{NowV7, UuidV7Generator};
 
 use super::checkpoints::{ReconcileOutcome, ScheduleCheckpointRecord, ScheduleCheckpointStore, ScheduleStatus};
@@ -45,58 +21,17 @@ use crate::commands::domain::{
 };
 
 const EXECUTION_STREAM: &str = "SCHEDULER_SCHEDULE_EXECUTION_IT";
-const EVENT_STREAM: &str = "SCHEDULER_SCHEDULE_EVENTS_IT";
 const STATE_BUCKET: &str = "SCHEDULER_SCHEDULE_STATE_IT";
-const SNAPSHOT_BUCKET: &str = "SCHEDULER_SCHEDULE_SNAPSHOTS_IT";
 const EXECUTION_SUBJECT_WILDCARD: &str = "scheduler.schedules.execution.v1.>";
-const EVENT_SUBJECT_WILDCARD: &str = "scheduler.schedules.events.v1.>";
 const EXECUTION_TARGET_SUBJECT: &str = "agent.run";
 
-#[derive(Clone)]
-struct ScheduleEventSubjectResolver;
-
-impl StreamSubjectResolver<ScheduleId> for ScheduleEventSubjectResolver {
-    type Error = StreamStoreError;
-
-    async fn resolve_subject_state(
-        &self,
-        events_stream: &Stream,
-        stream_id: &ScheduleId,
-    ) -> Result<SubjectState, Self::Error> {
-        let subject = StreamSubject::new(ScheduleSubject::event(stream_id).as_str()).expect("event subject is valid");
-        let current_position = subject_current_position(events_stream, &subject).await?;
-
-        Ok(SubjectState {
-            subject,
-            current_position,
-        })
-    }
-}
-
-async fn context() -> Option<jetstream::Context> {
-    let url = SystemEnv.var("SCHEDULER_NATS_URL").ok()?;
-    let config = NatsConfig::from_url(url).with_tls(NatsTls::Disabled);
-    let client = trogon_nats::connect(&config, Duration::from_secs(5))
-        .await
-        .expect("connect to NATS");
-    Some(jetstream::new(client))
-}
-
 fn request(id: &ScheduleId) -> ScheduleRequest {
-    ScheduleRequest::build(
-        id,
-        &Schedule::every(Duration::from_secs(30)).unwrap(),
-        &Delivery::nats_event(EXECUTION_TARGET_SUBJECT).unwrap(),
-        &ScheduleMessage {
-            content: MessageContent::json(r#"{"ok":true}"#),
-            headers: ScheduleHeaders::default(),
-        },
-    )
-    .unwrap()
+    ScheduleRequest::build_rrule_wakeup(id, chrono::Utc::now() + chrono::Duration::hours(1)).unwrap()
 }
 
 fn create_schedule(id: ScheduleId) -> CreateSchedule {
     CreateSchedule {
+        catchup_window: None,
         id,
         status: ScheduleEventStatus::Scheduled,
         schedule: Schedule::every(Duration::from_secs(30)).unwrap(),
@@ -110,6 +45,7 @@ fn create_schedule(id: ScheduleId) -> CreateSchedule {
 
 fn create_rrule_schedule(id: ScheduleId, dtstart: &str, rrule: &str) -> CreateSchedule {
     CreateSchedule {
+        catchup_window: None,
         id,
         status: ScheduleEventStatus::Scheduled,
         schedule: Schedule::rrule(dtstart, rrule, Some("UTC".to_string())).unwrap(),
@@ -137,7 +73,6 @@ fn utc_seconds(datetime: chrono::DateTime<Utc>) -> String {
 }
 
 async fn execution_stream(context: &jetstream::Context) -> jetstream::stream::Stream {
-    let _ = context.delete_stream(EXECUTION_STREAM).await;
     context
         .get_or_create_stream(stream::Config {
             name: EXECUTION_STREAM.to_string(),
@@ -150,19 +85,6 @@ async fn execution_stream(context: &jetstream::Context) -> jetstream::stream::St
         })
         .await
         .expect("create execution stream")
-}
-
-async fn event_stream(context: &jetstream::Context) -> jetstream::stream::Stream {
-    let _ = context.delete_stream(EVENT_STREAM).await;
-    context
-        .get_or_create_stream(stream::Config {
-            name: EVENT_STREAM.to_string(),
-            subjects: vec![EVENT_SUBJECT_WILDCARD.to_string()],
-            allow_atomic_publish: true,
-            ..Default::default()
-        })
-        .await
-        .expect("create event stream")
 }
 
 async fn key_value(context: &jetstream::Context, bucket: &str) -> jetstream::kv::Store {
@@ -196,12 +118,9 @@ async fn fetch_wakeup(
 }
 
 #[tokio::test]
-#[ignore = "requires NATS 2.14+ with AllowMsgSchedules; set SCHEDULER_NATS_URL"]
 async fn purge_then_publish_converges_and_state_persists_against_live_nats() {
-    let Some(context) = context().await else {
-        eprintln!("SCHEDULER_NATS_URL not set; skipping live NATS integration check");
-        return;
-    };
+    let server = trogon_nats::test_support::JetStreamTestServer::start().await;
+    let context = server.jetstream().await;
 
     // NATS requires the schedule target to belong to the same stream as the
     // scheduling subject, while still being distinct from that subject.
@@ -272,19 +191,13 @@ async fn purge_then_publish_converges_and_state_persists_against_live_nats() {
 }
 
 #[tokio::test]
-#[ignore = "requires NATS 2.14+ with AllowAtomicPublish and AllowMsgSchedules; set SCHEDULER_NATS_URL"]
 async fn create_command_event_is_processed_into_a_live_execution_schedule() {
-    let Some(context) = context().await else {
-        eprintln!("SCHEDULER_NATS_URL not set; skipping live NATS integration check");
-        return;
-    };
+    let server = trogon_nats::test_support::JetStreamTestServer::start().await;
+    let context = server.jetstream().await;
 
     let execution_stream = execution_stream(&context).await;
-    let events_stream = event_stream(&context).await;
     let checkpoint_kv = key_value(&context, &format!("{STATE_BUCKET}_{}", test_nonce())).await;
-    let snapshot_kv = key_value(&context, &format!("{SNAPSHOT_BUCKET}_{}", test_nonce())).await;
-    let store = JetStreamStore::builder(context.clone(), events_stream.clone(), snapshot_kv)
-        .with_subject_resolver(ScheduleEventSubjectResolver);
+    let store = crate::connect_store(server.client().await).await.unwrap().event_store;
 
     let id = test_schedule_id();
     let subject = ScheduleSubject::execution(&id);
@@ -309,11 +222,11 @@ async fn create_command_event_is_processed_into_a_live_execution_schedule() {
         .expect("read command-produced event");
     assert_eq!(read.events.len(), 1);
 
-    let processor = ScheduleProcessor::new(
-        ExecutionScheduleWriter::new(context.clone(), execution_stream.clone()),
-        ScheduleCheckpointStore::new(checkpoint_kv.clone()),
+    let processor = ScheduleProcessor::from_jetstream(
+        context.clone(),
+        execution_stream.clone(),
+        checkpoint_kv.clone(),
         store.clone(),
-        EVENT_STREAM,
         Arc::default(),
     );
 
@@ -322,6 +235,20 @@ async fn create_command_event_is_processed_into_a_live_execution_schedule() {
         .await
         .expect("process command-produced event");
     assert_eq!(processed.outcome, ProcessedOutcome::Published);
+
+    let read = store
+        .read_stream(ReadStreamRequest {
+            stream_id: &command.id,
+            from: ReadFrom::Beginning,
+        })
+        .await
+        .expect("read armed occurrence event");
+    assert_eq!(read.events.len(), 2);
+    let armed = processor
+        .process(&read.events[1], Utc::now())
+        .await
+        .expect("process armed occurrence");
+    assert_eq!(armed.outcome, ProcessedOutcome::Published);
 
     let last = execution_stream
         .get_last_raw_message_by_subject(subject.as_str())
@@ -338,19 +265,13 @@ async fn create_command_event_is_processed_into_a_live_execution_schedule() {
 }
 
 #[tokio::test]
-#[ignore = "requires NATS 2.14+ with AllowAtomicPublish and AllowMsgSchedules; set SCHEDULER_NATS_URL"]
 async fn rrule_command_event_is_processed_and_continued_against_live_nats() {
-    let Some(context) = context().await else {
-        eprintln!("SCHEDULER_NATS_URL not set; skipping live NATS integration check");
-        return;
-    };
+    let server = trogon_nats::test_support::JetStreamTestServer::start().await;
+    let context = server.jetstream().await;
 
     let execution_stream = execution_stream(&context).await;
-    let events_stream = event_stream(&context).await;
     let checkpoint_kv = key_value(&context, &format!("{STATE_BUCKET}_{}", test_nonce())).await;
-    let snapshot_kv = key_value(&context, &format!("{SNAPSHOT_BUCKET}_{}", test_nonce())).await;
-    let store = JetStreamStore::builder(context.clone(), events_stream.clone(), snapshot_kv)
-        .with_subject_resolver(ScheduleEventSubjectResolver);
+    let store = crate::connect_store(server.client().await).await.unwrap().event_store;
 
     let first_occurrence = Utc::now() + ChronoDuration::seconds(3);
     let first_occurrence = first_occurrence
@@ -390,11 +311,11 @@ async fn rrule_command_event_is_processed_and_continued_against_live_nats() {
     assert_eq!(read.events.len(), 1);
 
     let checkpoints = ScheduleCheckpointStore::new(checkpoint_kv.clone());
-    let processor = ScheduleProcessor::new(
-        ExecutionScheduleWriter::new(context.clone(), execution_stream.clone()),
-        checkpoints.clone(),
+    let processor = ScheduleProcessor::from_jetstream(
+        context.clone(),
+        execution_stream.clone(),
+        checkpoint_kv,
         store.clone(),
-        EVENT_STREAM,
         Arc::default(),
     );
 
@@ -644,11 +565,11 @@ async fn every_kind_delivers_its_recorded_slot_on_first_delivery_and_redelivery(
         })
         .await
         .unwrap();
-    let processor = ScheduleProcessor::new(
-        ExecutionScheduleWriter::new(context.clone(), stream),
-        ScheduleCheckpointStore::new(key_value(&context, STATE_BUCKET).await),
+    let processor = ScheduleProcessor::from_jetstream(
+        context.clone(),
+        stream,
+        key_value(&context, STATE_BUCKET).await,
         store.clone(),
-        crate::constants::EVENTS_STREAM,
         Arc::default(),
     );
     let recorder = RRuleWakeupProcessor::new(store.clone());
@@ -716,3 +637,6 @@ async fn every_kind_delivers_its_recorded_slot_on_first_delivery_and_redelivery(
         }
     }
 }
+
+mod expiry;
+mod restart;

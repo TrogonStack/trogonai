@@ -44,6 +44,7 @@ fn recorded(id: &str, sequence: u64, at: DateTime<Utc>) -> v1::ScheduleEvent {
     v1::ScheduleEvent {
         event: Some(
             v1::ScheduleOccurrenceRecorded {
+                expired: None,
                 schedule_id: schedule_id(id).to_string(),
                 occurrence_sequence: Some(sequence),
                 occurrence_at: timestamp(at),

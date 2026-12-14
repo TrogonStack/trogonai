@@ -27,33 +27,27 @@ pub const COMMAND_SNAPSHOT_BUCKET: &str = "scheduler_command_snapshots";
 
 // reconciliation::request: scheduler-owned NATS header names.
 pub(crate) const NATS_SCHEDULE_HEADER: &str = "Nats-Schedule";
-pub(crate) const NATS_SCHEDULE_TIME_ZONE_HEADER: &str = "Nats-Schedule-Time-Zone";
 pub(crate) const NATS_SCHEDULE_TARGET_HEADER: &str = "Nats-Schedule-Target";
-pub(crate) const NATS_SCHEDULE_TTL_HEADER: &str = "Nats-Schedule-TTL";
-pub(crate) const NATS_SCHEDULE_SOURCE_HEADER: &str = "Nats-Schedule-Source";
+pub(crate) const NATS_TTL_HEADER: &str = "Nats-TTL";
 pub(crate) const CONTENT_TYPE_HEADER: &str = "Content-Type";
 pub(crate) const TROGON_SCHEDULE_ID_HEADER: &str = "Trogon-Schedule-Id";
 pub(crate) const TROGON_SCHEDULE_OCCURRENCE_SEQUENCE_HEADER: &str = "Trogon-Schedule-Occurrence-Sequence";
 pub(crate) const TROGON_SCHEDULE_OCCURRENCE_AT_HEADER: &str = "Trogon-Schedule-Occurrence-At";
+pub(crate) const TROGON_SCHEDULE_OCCURRENCE_EXPIRED_HEADER: &str = "Trogon-Schedule-Occurrence-Expired";
 pub(crate) const TROGON_SCHEDULE_RESERVED_PREFIX: &str = "Trogon-Schedule";
 
-pub(crate) const NATS_RESERVED_HEADERS: [&str; 6] = [
+pub(crate) const NATS_RESERVED_HEADERS: [&str; 7] = [
     "Nats-Msg-Id",
     "Nats-Schedule",
     "Nats-Schedule-Source",
     "Nats-Schedule-Target",
     "Nats-Schedule-Time-Zone",
     "Nats-Schedule-TTL",
+    "Nats-TTL",
 ];
 
 // reconciliation::reconcile
 pub(crate) const CORRUPT_CHECKPOINT_PLACEHOLDER_ROUTE: &str = "trogon.scheduler.corrupt-checkpoint";
-
-/// One-shot schedules past-due by no more than this window still publish: the
-/// execution stream fires an `@at` in the past immediately, so a schedule that
-/// is late only because of processing lag is delivered instead of silently
-/// expired. Anything older (e.g. replayed history) expires without publishing.
-pub(crate) const PAST_AT_GRACE: chrono::Duration = chrono::Duration::minutes(5);
 
 // reconciliation::wakeup
 pub const RRULE_WAKEUP_FILTER: &str = "scheduler.schedules.execution.v1.rrule.>";
@@ -68,7 +62,7 @@ pub(crate) const RRULE_WAKEUP_COMMAND_NAMESPACE: uuid::Uuid = uuid::uuid!("8f301
 
 // reconciliation::schedule_subject
 pub(crate) const EXECUTION_SUBJECT_PREFIX: &str = "scheduler.schedules.execution.v1";
-pub(crate) const EVENT_SUBJECT_PREFIX: &str = "scheduler.schedules.events.v1";
+pub(crate) const EVENT_SUBJECT_PREFIX: &str = "scheduler.schedules.events";
 pub(crate) const RRULE_WAKEUP_SUBJECT_PREFIX: &str = "scheduler.schedules.execution.v1.rrule";
 /// Namespace reserved for scheduler-internal sentinel routes (e.g. the
 /// corrupt-checkpoint placeholder). Reserving it at request validation keeps
@@ -84,11 +78,11 @@ pub(crate) const CHECKPOINT_KEY_PREFIX: &str = "v1.";
 
 // execution::worker::consumer
 /// Event stream the scheduler consumes persisted schedule events from.
-pub const SCHEDULE_EVENT_STREAM: &str = "SCHEDULER_SCHEDULE_EVENTS";
+pub const SCHEDULE_EVENT_STREAM: &str = EVENTS_STREAM;
 /// Subject the scheduler consumer filters on. Must stay
 /// `{EVENT_SUBJECT_PREFIX}.>`; a test enforces the
 /// derivation since consts cannot be concatenated at compile time.
-pub const SCHEDULE_EVENT_FILTER: &str = "scheduler.schedules.events.v1.>";
+pub const SCHEDULE_EVENT_FILTER: &str = EVENTS_SUBJECT_PATTERN;
 /// Durable name the scheduler pull consumer registers under.
 pub const SCHEDULE_EVENT_CONSUMER: &str = "scheduler_execution_v1";
 /// KV bucket holding the rebuildable scheduler checkpoint cache.
@@ -125,7 +119,7 @@ macro_rules! select_columns {
         "SELECT schedule_id, status, completed, next_occurrence_at, last_occurrence_at, \
          schedule_kind, at_at, every_seconds, cron_expr, rrule, rrule_dtstart, timezone, rrule_rdate, rrule_exdate, \
          delivery_kind, delivery_subject, delivery_ttl_seconds, delivery_source_subject, \
-         message_content_type, message_body, message_headers \
+         message_content_type, message_body, message_headers, catchup_window_seconds, catchup_window_nanos \
          FROM schedules_projection"
     };
 }
@@ -133,7 +127,10 @@ macro_rules! select_columns {
 #[cfg(feature = "postgres")]
 pub(crate) const SELECT_PROJECTION_BY_ID: &str = concat!(select_columns!(), " WHERE schedule_id = $1");
 #[cfg(feature = "postgres")]
-pub(crate) const SELECT_ALL_PROJECTIONS: &str = concat!(select_columns!(), " ORDER BY schedule_id");
+pub(crate) const SELECT_ALL_PROJECTIONS: &str = concat!(
+    select_columns!(),
+    " WHERE $1::text IS NULL OR starts_with(schedule_id, $1) ORDER BY schedule_id"
+);
 
 // projections::postgres::postgres_url
 #[cfg(feature = "postgres")]
@@ -151,10 +148,18 @@ pub(crate) const PEM_BEGIN_MARKER: &str = "-----BEGIN CERTIFICATE-----";
 #[cfg(feature = "postgres")]
 pub(crate) const PEM_END_MARKER: &str = "-----END CERTIFICATE-----";
 
-// commands::schedule_next_occurrence
+// commands::domain::recurrence
+/// One-shot schedules past-due by no more than this window still fire: the
+/// execution stream fires an `@at` in the past immediately, so a schedule that
+/// is late only because of processing lag is delivered instead of silently
+/// expired. Anything older (e.g. replayed history) completes without firing.
+pub(crate) const PAST_AT_GRACE: chrono::Duration = PAST_OCCURRENCE_GRACE;
+
 /// Occurrences whose due instant is at most this far in the past are still armed,
 /// absorbing scheduling/processing latency around recently due occurrences.
 pub(crate) const PAST_OCCURRENCE_GRACE: chrono::Duration = chrono::Duration::minutes(5);
+pub(crate) const DEFAULT_CATCHUP_WINDOW: std::time::Duration =
+    std::time::Duration::from_secs(PAST_OCCURRENCE_GRACE.num_seconds() as u64);
 
 // commands::snapshot
 pub(crate) const COMMAND_SNAPSHOT_EVERY: NonZeroU64 = NonZeroU64::new(32).unwrap();

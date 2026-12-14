@@ -145,7 +145,7 @@ fn wakeup_command_id(schedule_id: &ScheduleId, occurrence_at: DateTime<Utc>) -> 
 pub fn rrule_wakeup_consumer_config() -> pull::Config {
     pull::Config {
         durable_name: Some(RRULE_WAKEUP_CONSUMER.to_string()),
-        description: Some("records fired RRULE wakeups into schedule event streams".to_string()),
+        description: Some("records fired wakeups into schedule event streams".to_string()),
         deliver_policy: DeliverPolicy::All,
         ack_policy: AckPolicy::Explicit,
         ack_wait: Duration::from_secs(120),

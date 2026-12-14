@@ -16,6 +16,7 @@ fn state(value: state_v1::StateValue) -> state_v1::State {
 
 fn schedule() -> v1::Schedule {
     v1::Schedule {
+        catchup_window: Default::default(),
         kind: Some(
             v1::schedule::Every {
                 every: MessageField::some(buffa_types::google::protobuf::Duration {
@@ -70,6 +71,7 @@ fn occurrence_recorded() -> v1::ScheduleEvent {
     v1::ScheduleEvent {
         event: Some(
             v1::ScheduleOccurrenceRecorded {
+                expired: None,
                 schedule_id: "0198fa2f6d0a7b1a8cf9f762e73a1c45".to_string(),
                 occurrence_sequence: Some(1),
                 occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),
@@ -331,6 +333,7 @@ fn evolve_created_resets_progress_and_stashes_schedule() {
         pending_occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),
     };
     let schedule = v1::Schedule {
+        catchup_window: Default::default(),
         kind: Some(
             v1::schedule::Every {
                 every: MessageField::some(buffa_types::google::protobuf::Duration {
@@ -474,6 +477,7 @@ fn evolve_occurrence_recorded_requires_occurrence_at() {
     let event = v1::ScheduleEvent {
         event: Some(
             v1::ScheduleOccurrenceRecorded {
+                expired: None,
                 schedule_id: "0198fa2f6d0a7b1a8cf9f762e73a1c45".to_string(),
                 occurrence_sequence: Some(1),
                 occurrence_at: MessageField::default(),
@@ -494,6 +498,7 @@ fn evolve_occurrence_recorded_requires_occurrence_sequence() {
     let event = v1::ScheduleEvent {
         event: Some(
             v1::ScheduleOccurrenceRecorded {
+                expired: None,
                 schedule_id: "0198fa2f6d0a7b1a8cf9f762e73a1c45".to_string(),
                 occurrence_sequence: None,
                 occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),

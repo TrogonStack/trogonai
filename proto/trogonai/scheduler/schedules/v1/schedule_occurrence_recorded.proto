@@ -12,7 +12,10 @@ message ScheduleOccurrenceRecorded {
   uint64 occurrence_sequence = 2;
   // Concrete recurrence instant that the recorded occurrence represents.
   google.protobuf.Timestamp occurrence_at = 3 [features.field_presence = LEGACY_REQUIRED];
-  // Wall-clock instant the aggregate recorded the occurrence; audit only, never
+  // Wall-clock instant the aggregate recorded the occurrence; never
   // an identity input. Lateness is recorded_at - occurrence_at.
   google.protobuf.Timestamp recorded_at = 4 [features.field_presence = LEGACY_REQUIRED];
+  // True when lateness exceeded the catch-up window at recording time.
+  // Unset on older events and on-time occurrences.
+  bool expired = 5;
 }
