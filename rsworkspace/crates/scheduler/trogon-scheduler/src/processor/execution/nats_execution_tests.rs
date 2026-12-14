@@ -548,3 +548,165 @@ async fn rrule_command_event_is_processed_and_continued_against_live_nats() {
     assert_eq!(checkpoint.record.status, ScheduleStatus::Expired);
     assert_eq!(checkpoint.record.last_outcome, ReconcileOutcome::Expired);
 }
+
+#[test]
+fn execution_consumes_the_command_stores_events() {
+    let id = test_schedule_id();
+    assert_eq!(super::worker::SCHEDULE_EVENT_STREAM, crate::constants::EVENTS_STREAM);
+    assert_eq!(
+        super::worker::scheduler_execution_consumer_config().filter_subject,
+        crate::constants::EVENTS_SUBJECT_PATTERN
+    );
+    assert_eq!(ScheduleSubject::event(&id).as_str(), crate::nats::event_subject(&id));
+}
+
+#[tokio::test]
+async fn dispatch_samples_the_latest_payload_without_forwarding_source_headers() {
+    use super::reconciliation::DispatchRequest;
+    use crate::commands::domain::{DeliveryRoute, SamplingSource, ScheduleOccurrenceSequence};
+    let server = trogon_nats::test_support::JetStreamTestServer::start().await;
+    let context = server.jetstream().await;
+    let stream = context
+        .create_stream(stream::Config {
+            name: EXECUTION_STREAM.into(),
+            subjects: vec![EXECUTION_TARGET_SUBJECT.into(), "agent.events".into()],
+            allow_direct: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let id = test_schedule_id();
+    let request = DispatchRequest::build_occurrence(
+        &id,
+        ScheduleOccurrenceSequence::try_new(7).unwrap(),
+        Utc::now(),
+        &Delivery::NatsEvent {
+            route: DeliveryRoute::new(EXECUTION_TARGET_SUBJECT).unwrap(),
+            ttl: None,
+            source: Some(SamplingSource::latest_from_subject("agent.events").unwrap()),
+        },
+        &create_schedule(id.clone()).message,
+    )
+    .expect("dispatch should accept sampling");
+    context
+        .publish("agent.events", "old".into())
+        .await
+        .unwrap()
+        .await
+        .unwrap();
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert("Trogon-Schedule-Occurrence-Sequence", "500");
+    context
+        .publish_with_headers("agent.events", headers, "latest".into())
+        .await
+        .unwrap()
+        .await
+        .unwrap();
+    ExecutionScheduleWriter::new(context, stream.clone())
+        .dispatch(&request, "sample", &async_nats::HeaderMap::new())
+        .await
+        .unwrap();
+    let message = stream
+        .get_last_raw_message_by_subject(EXECUTION_TARGET_SUBJECT)
+        .await
+        .unwrap();
+    assert_eq!(message.payload.as_ref(), b"latest");
+    assert_eq!(
+        message
+            .headers
+            .get("Trogon-Schedule-Occurrence-Sequence")
+            .unwrap()
+            .as_str(),
+        "7"
+    );
+}
+
+#[tokio::test]
+async fn every_kind_delivers_its_recorded_slot_on_first_delivery_and_redelivery() {
+    use super::reconciliation::RRuleWakeupPayload;
+    use async_nats::jetstream::{AckKind, consumer};
+    let server = trogon_nats::test_support::JetStreamTestServer::start().await;
+    let context = server.jetstream().await;
+    let store = crate::connect_store(server.client().await).await.unwrap().event_store;
+    let stream = execution_stream(&context).await;
+    let wakeups = stream.create_consumer(rrule_wakeup_consumer_config()).await.unwrap();
+    let deliveries = stream
+        .create_consumer(consumer::pull::Config {
+            filter_subject: EXECUTION_TARGET_SUBJECT.into(),
+            ack_policy: consumer::AckPolicy::Explicit,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let processor = ScheduleProcessor::new(
+        ExecutionScheduleWriter::new(context.clone(), stream),
+        ScheduleCheckpointStore::new(key_value(&context, STATE_BUCKET).await),
+        store.clone(),
+        crate::constants::EVENTS_STREAM,
+        Arc::default(),
+    );
+    let recorder = RRuleWakeupProcessor::new(store.clone());
+    for kind in 0..4 {
+        let now = Utc::now().with_nanosecond(0).unwrap();
+        let at = now + ChronoDuration::seconds(1);
+        let schedule = match kind {
+            0 => Schedule::At { at },
+            1 => Schedule::every(Duration::from_secs(1)).unwrap(),
+            2 => Schedule::cron(at.format("%S %M %H * * *").to_string(), None).unwrap(),
+            _ => Schedule::rrule(utc_seconds(at), "FREQ=DAILY;COUNT=1", None).unwrap(),
+        };
+        let id = test_schedule_id();
+        let command = CreateSchedule {
+            schedule,
+            ..create_schedule(id.clone())
+        };
+        CommandExecution::new(&store, &command).execute().await.unwrap();
+        let history = || {
+            store.read_stream(ReadStreamRequest {
+                stream_id: &id,
+                from: ReadFrom::Beginning,
+            })
+        };
+        for index in 0..2 {
+            let events = history().await.unwrap().events;
+            assert_eq!(events.len(), index + 1);
+            assert_eq!(
+                processor.process(&events[index], now).await.unwrap().outcome,
+                ProcessedOutcome::Published
+            );
+        }
+
+        let wakeup = fetch_wakeup(&wakeups, "occurrence wakeup").await;
+        let payload = RRuleWakeupPayload::decode(&wakeup.payload).unwrap();
+        assert_eq!(payload.schedule_id(), &id);
+        assert_eq!(payload.occurrence_at(), at);
+        let record = || recorder.process(wakeup.subject.as_str(), &wakeup.payload);
+        assert!(matches!(record().await.unwrap(), RRuleWakeupOutcome::Recorded { .. }));
+        assert_eq!(record().await.unwrap(), RRuleWakeupOutcome::DuplicateStale);
+        wakeup.ack().await.unwrap();
+        let events = history().await.unwrap().events;
+        assert_eq!(events.len(), 4);
+        assert_eq!(
+            processor.process(&events[2], Utc::now()).await.unwrap().outcome,
+            ProcessedOutcome::Published
+        );
+        for attempt in 1..=2 {
+            let delivery = fetch_wakeup(&deliveries, "user delivery").await;
+            assert_eq!(delivery.info().unwrap().delivered, attempt);
+            let headers = delivery.headers.as_ref().unwrap();
+            assert_eq!(headers.get("Trogon-Schedule-Id").unwrap().as_str(), id.to_string());
+            assert_eq!(
+                headers.get("Trogon-Schedule-Occurrence-At").unwrap().as_str(),
+                utc_seconds(at)
+            );
+            assert_eq!(
+                headers.get("Trogon-Schedule-Occurrence-Sequence").unwrap().as_str(),
+                "1"
+            );
+            delivery
+                .ack_with(if attempt == 1 { AckKind::Nak(None) } else { AckKind::Ack })
+                .await
+                .unwrap();
+        }
+    }
+}
