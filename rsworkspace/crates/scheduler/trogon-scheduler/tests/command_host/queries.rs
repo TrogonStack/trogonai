@@ -134,3 +134,46 @@ async fn nats_queries_show_the_owners_projected_times_and_hide_other_schedules()
     command_task.abort();
     query_task.abort();
 }
+
+#[tokio::test]
+async fn a_list_larger_than_the_nats_payload_limit_does_not_stop_the_query_host() {
+    let (_server, client) = nats::start().await;
+    let store = connect_store(client.clone()).await.unwrap();
+    let commands = ScheduleCommandHost::subscribe(
+        client.clone(),
+        SubjectPrefix::new("scheduler").unwrap(),
+        store.event_store,
+        |_, _| true,
+    )
+    .await
+    .unwrap();
+    let command_task = tokio::spawn(commands.serve());
+    client.flush().await.unwrap();
+    let alice = owner("alice");
+    for number in 1..=16 {
+        let id = alice.schedule_id(number).to_string();
+        accepted(send(&client, ALICE, &create(&id, "alice.due", None)).await);
+    }
+
+    // Limit only the query transport. JetStream provisioning needs larger messages.
+    let broker = trogon_nats::test_support::CoreTestServer::start_with_config("max_payload: 512").await;
+    let caller = async_nats::connect(broker.address()).await.unwrap();
+    let host = ScheduleQueryHost::subscribe(
+        caller.clone(),
+        SubjectPrefix::new("t3code.scheduler.v1").unwrap(),
+        store.schedules_bucket,
+    )
+    .await
+    .unwrap();
+    let query_task = tokio::spawn(host.serve());
+    caller.flush().await.unwrap();
+    let reply = caller.request(LIST, bytes::Bytes::new()).await.unwrap();
+    let info = refused(reply, Code::RESOURCE_EXHAUSTED);
+    assert_eq!(info.reason, "SCHEDULE_REPLY_TOO_LARGE");
+    let id = alice.schedule_id(1).to_string();
+    let reply = get(&caller, id.clone()).await;
+    let row = GetScheduleResponse::decode_from_slice(&reply.payload).unwrap();
+    assert_eq!(row.schedule.as_option().unwrap().schedule_id, id);
+    query_task.abort();
+    command_task.abort();
+}
