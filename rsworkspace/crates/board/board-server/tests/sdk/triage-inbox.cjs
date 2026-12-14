@@ -8,8 +8,9 @@ module.exports = async function verifyTriageInbox(page) {
   const reviewer = {authorization: "Bearer " + process.env.BOARD_TEST_READER, "content-type": "application/json"};
   const api = async (path, method = "GET", body, headers = owner) => {
     const response = await page.request.fetch(base + path, {method, headers, data: body});
-    assert.ok(response.ok(), method + " " + path + " returned " + response.status());
-    return response.status() === 204 ? null : response.json();
+    const text = await response.text();
+    assert.ok(response.ok(), method + " " + path + " returned " + response.status() + " " + text);
+    return text ? JSON.parse(text) : null;
   };
 
   await api(":mutate", "POST", {grant: {
@@ -17,6 +18,12 @@ module.exports = async function verifyTriageInbox(page) {
     pattern: "triage-private",
     grantee: {person: "observer"},
     permissions: ["PERMISSION_READ", "PERMISSION_LABEL"],
+  }});
+  await api(":mutate", "POST", {grant: {
+    id: "triage-inbox-owner",
+    pattern: "triage-private",
+    grantee: {person: "owner"},
+    permissions: ["PERMISSION_READ", "PERMISSION_POST", "PERMISSION_LABEL", "PERMISSION_MANAGE"],
   }});
   await api("/issue-forms/triage-inbox-e2e", "PUT", {form: {
     name: "Triage inbox",
