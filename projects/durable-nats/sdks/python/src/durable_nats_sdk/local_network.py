@@ -1370,9 +1370,7 @@ class LocalNetwork(Network):
             return _error("task.release", corr_id, 404, f"task not found: {tid}")
 
         if not self._backing_promise_ok(tid):
-            return _error(
-                "task.release", corr_id, 409, f"backing promise unavailable: {tid}"
-            )
+            return _error("task.release", corr_id, 409, "conflict")
         if t.get("state") != "acquired" or t.get("version") != data.get("version"):
             return _error("task.release", corr_id, 409, "conflict")
 
@@ -1429,6 +1427,12 @@ class LocalNetwork(Network):
         if t is None:
             return _error("task.fulfill", corr_id, 404, f"task not found: {tid}")
 
+        # The engine checks the task's own promise before the version, so a
+        # fulfill on a task whose promise settled or expired is refused no
+        # matter which promise the action targets.
+        if not self._backing_promise_ok(tid):
+            return _error("task.fulfill", corr_id, 409, "conflict")
+
         if t.get("state") != "acquired" or t.get("version") != data.get("version"):
             return _error("task.fulfill", corr_id, 409, "conflict")
 
@@ -1478,9 +1482,7 @@ class LocalNetwork(Network):
             return _error("task.suspend", corr_id, 404, f"task not found: {tid}")
 
         if not self._backing_promise_ok(tid):
-            return _error(
-                "task.suspend", corr_id, 409, f"backing promise unavailable: {tid}"
-            )
+            return _error("task.suspend", corr_id, 409, "conflict")
 
         if t.get("state") != "acquired" or t.get("version") != data.get("version"):
             return _error("task.suspend", corr_id, 409, "conflict")
