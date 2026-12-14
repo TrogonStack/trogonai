@@ -42,9 +42,13 @@ Event equality includes the ID, type, content and headers.
 
 [caller.py](caller.py) reads pinned rustc MIR for the async recovery caller.
 This is a separate connection because Charon cannot currently translate
-the coroutine body. Parsing the control-flow graph alone establishes no
-recovery property. The generated obligations and their checked theorem
-inventory determine the caller coverage of a successful receipt.
+the coroutine body. It follows assignments, saved coroutine fields,
+conditional branches and the successful continuations of awaited results.
+Pending continuations must preserve the modeled saved values and future
+provenance before they can be treated as stuttering. Local record accessors,
+request reconstruction and prepared-record equality are checked against
+their compiled bodies. The generated definitions include the selected
+recovery receiver and confirmation call.
 
 [Properties.lean](Properties.lean) states properties over the generated
 definitions. Its codec obligations distinguish the encoded payload from
@@ -61,11 +65,37 @@ confirmation while using the supplied nonzero revision.
 | An exact guard and a receipt at or before it | Construct an entry | Reject the receipt | `entryConstructorRejectsTerminalBeforeGuard` |
 | A stored event with duplicate header names | Decode it | Reject the event | `sourceEventDecoderRejectsDuplicateHeaders` |
 | Arbitrary retained envelopes and a sound position lookup | History inspection confirms a batch | Preserve every envelope, locate its original guard, and return the actual batch-end position | `sourceInspectorConfirmsExactBatchAtStoredPosition` |
+| An arbitrary journal entry and external call outcomes | The recovery caller returns success | Validate command and schedule identities, preserve the prepared request, and match the recovered and confirmed receipts | `sourceRecoverCallerSuccessPreservesOriginal` |
+| An entry already has a receipt | The recovery caller returns success | Select the read-only recovery receiver and return the same terminal position | `sourceConfirmedCallerUsesReadOnlyRecovery` |
+| The read-only receiver receives an append request | Its append body returns | Return an error without calling the underlying append operation | `sourceReadOnlyWrapperNeverAppends` |
 
 The inspector property also checks the observed stream head, stream
 identity, strict position order and total matching-ID count. Its lookup
 soundness premise is a library contract. The properties quantify over
 arbitrary finite lists and payloads in the supported representation.
+
+## Receipt and negative checks
+
+The gate writes a local `.evidence/result.json` only after verification
+succeeds. The receipt records source, dependency, tool and projector
+fingerprints, generated artifact hashes, theorem dependencies and rejected
+mutations. `verified_revision` records provenance. A commit that changes
+only unrelated files does not itself change the semantic input identity.
+
+Mutations run against disposable source copies with the properties fixed.
+A compiler failure is not evidence that a property caught a regression.
+The control must reach extraction and then fail its intended projection
+check or Lean obligation. Checker controls separately reject unfinished
+proofs, undeclared axioms, missing obligations and stale artifacts.
+
+CI requires the journal job through the existing Bazel result on both
+execution paths. Relevant Rust, protobuf, proof, tool and workflow changes
+select verification. Uncertain selection runs the gate. CI retains the
+receipt and generated Lean modules; raw compiler output stays local.
+
+Evidence assumes a trusted local build environment. It does not authenticate
+an untrusted receipt or arbitrary external build-script inputs. Regenerate
+from reviewed sources before relying on a supplied bundle.
 
 ## Trusted boundary
 
@@ -78,7 +108,7 @@ arbitrary finite lists and payloads in the supported representation.
 | Collections | Standard iterator, map, set membership and binary-search contracts hold. Any explicit contract parameters remain assumptions of the theorems. |
 | Execution | Normal borrowing, allocation, dropping and compiler semantics hold. Inspector panic and bounds failures are non-success markers; they are not claimed to return a Rust error. |
 | Storage | Reads return retained, consistent histories; guarded appends and journal CAS are atomic. The broker and adapter implementations are not proved here. |
-| Lean | The kernel and declared standard foundations are trusted. The gate must reject unfinished proofs and additional domain axioms. |
+| Lean | The kernel and the standard foundations `propext` and `Quot.sound` are trusted. The gate rejects unfinished proofs and additional domain axioms. |
 
 The direct Aeneas backend cannot translate the generated Serde operations
 or the async coroutine in this slice. The source-derived projection makes
@@ -90,6 +120,17 @@ or eventual recovery. Pending operations can remain pending indefinitely
 unless the environment supplies a progress contract. A read-only recovery
 claim concerns calls to the underlying append operation. It does not imply
 that arbitrary readers have no effects or that concurrent writers stop.
+Error-mapping callbacks, destructors and unwinding remain outside the
+caller's successful-trace property. The read-only append-body check is
+separate from that property.
+
+The caller models `recover_append` and journal confirmation as external
+futures with arbitrary outcomes. The inspector theorem proves the pure
+inspector's successful result; it does not prove that the generic
+`recover_append` coroutine invokes it correctly on every path. Journal
+CAS selection and the full recovery orchestration still rely on the
+separate protocol specifications and Rust tests. These properties are
+not a composed proof of the entire scheduler.
 
 Cluster failover, power-loss durability, production deployment and external
 effects remain outside this proof. The [journal contract](../decider-store-contract/JOURNAL.md)
