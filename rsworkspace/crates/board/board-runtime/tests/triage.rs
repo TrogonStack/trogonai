@@ -8,10 +8,13 @@ use board_domain::{
     issue::{IssueError, IssueStatus},
     issue_form::{IssueForm, Submission, TriageRoutingRule, TriageSettings},
     triage::TriageState,
+    workflow::WorkflowIntent,
+    workflow_step::{WorkflowBaseStatus, WorkflowStepId},
 };
 use board_runtime::{
     Store,
     access::Caller,
+    feed::{EventFilter, Feed, FeedPayload},
     issue_relationships::BoardCallers,
     issues::triage::{AcceptTriage, DuplicateTriage, TriageView},
 };
@@ -875,5 +878,145 @@ async fn triage_submission_keeps_the_queue_private_on_creation_and_retry() -> Re
         store.list_triage_entries(BOARD, &owner(), TriageView::All).await?.len(),
         1
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn triage_workflow_records_the_step_on_assignment_and_duplicate() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let who = owner();
+    store
+        .mutate_board(
+            BOARD,
+            &who,
+            BoardAction::Create {
+                name: "Engineering".into(),
+            },
+        )
+        .await?;
+    store.save_issue_form(BOARD, &who, 0, form(vec![])).await?;
+    let canonical = intake(&store, &BTreeMap::new(), "canonical").await?;
+    let copy = intake(&store, &BTreeMap::new(), "copy").await?;
+    for (revision, base_status, id, name) in [
+        (0, WorkflowBaseStatus::InProgress, "wfs-investigating", "Investigating"),
+        (1, WorkflowBaseStatus::Duplicate, "wfs-reported", "Already reported"),
+    ] {
+        store
+            .change_workflow(
+                BOARD,
+                &who,
+                revision,
+                WorkflowIntent::CreateStep {
+                    step_id: WorkflowStepId::parse(id)?,
+                    name: name.into(),
+                    base_status,
+                    position: Some(7),
+                    make_default: true,
+                },
+            )
+            .await?;
+    }
+    let entry = canonical.triage_entry.unwrap();
+    store
+        .accept_triage_entry(
+            BOARD,
+            &who,
+            AcceptTriage {
+                entry_id: entry.id,
+                expected: entry.revision,
+                classification: "Bug".into(),
+                assignee: "worker".into(),
+                key: None,
+            },
+            |_, id| async move { Ok(Some(Principal::Workload(id.try_into()?))) },
+        )
+        .await?;
+    let entry = copy.triage_entry.unwrap();
+    store
+        .duplicate_triage_entry(
+            BOARD,
+            &Scope(who.clone()),
+            &who,
+            DuplicateTriage {
+                entry_id: entry.id,
+                expected: entry.revision,
+                target: canonical.issue.id.clone(),
+                key: None,
+            },
+        )
+        .await?;
+    let events = Feed::new(&store)
+        .read(BOARD, &who.access, None, &EventFilter::default(), 64)
+        .await?;
+    for (source, expected_step, name) in [
+        (canonical.issue, "wfs-investigating", "Investigating"),
+        (copy.issue, "wfs-reported", "Already reported"),
+    ] {
+        let issue = store.get_issue(BOARD, &who, &source.id).await?;
+        assert_eq!(issue.workflow_step_id, Some(WorkflowStepId::parse(expected_step)?));
+        if issue.data.status == IssueStatus::InProgress {
+            assert_eq!(issue.started_at_ms, Some(issue.updated_at_ms));
+        }
+        let change = events
+            .iter()
+            .find_map(|event| match &event.event {
+                FeedPayload::Issue {
+                    id,
+                    revision,
+                    status_change: Some(change),
+                    ..
+                } if id == &issue.id && *revision == issue.revision => Some(change.as_ref()),
+                _ => None,
+            })
+            .expect("disposition must describe its status change");
+        assert_eq!(
+            change.from_step.as_ref().map(|step| &step.id),
+            source.workflow_step_id.as_ref().map(ToString::to_string).as_ref()
+        );
+        let step = change
+            .to_step
+            .as_ref()
+            .expect("disposition must record its workflow step");
+        assert_eq!(step.id, expected_step);
+        assert_eq!(step.name, name);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn triage_workflow_private_decisions_do_not_interrupt_the_issue_feed() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let who = owner();
+    store
+        .mutate_board(
+            BOARD,
+            &who,
+            BoardAction::Create {
+                name: "Engineering".into(),
+            },
+        )
+        .await?;
+    let reader = reviewer("reader");
+    grant(&store, &reader, "reader", &[Permission::Read]).await?;
+    store.save_issue_form(BOARD, &who, 0, form(vec![])).await?;
+    let first = intake(&store, &BTreeMap::new(), "first").await?;
+    let entry = first.triage_entry.unwrap();
+    store
+        .decline_triage_entry(BOARD, &who, &entry.id, entry.revision, "Private decision", None)
+        .await?;
+    let second = intake(&store, &BTreeMap::new(), "second").await?;
+    let events = Feed::new(&store)
+        .read(BOARD, &reader.access, None, &EventFilter::default(), 64)
+        .await?;
+    let ids = events
+        .iter()
+        .filter_map(|event| match &event.event {
+            FeedPayload::Issue { id, .. } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [first.issue.id.as_str(), second.issue.id.as_str()]);
     Ok(())
 }
