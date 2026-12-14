@@ -9,13 +9,19 @@ if [[ -z "$workspace" ]]; then
     echo "Run a durable-nats check with bazel run //projects/durable-nats:<check>." >&2
     exit 2
 fi
-check="${1:?usage: check <conformance|rust_fmt|recovery_quickstart|python_package>}"
+check="${1:?usage: check <conformance|rust_fmt|recovery_quickstart|python_package|engine|wasm_worker|typescript>}"
 cd "$workspace/projects/durable-nats"
 
 # build.rs generates the Connect bindings with protoc, which the repository
 # tools do not pin.
 with_protoc() {
     mise exec protoc@36.2 -- "$@"
+}
+
+# The wasm-worker and TypeScript live tests drive a real engine binary from
+# target/debug.
+build_engine() {
+    with_protoc cargo build --locked --bin durable-nats
 }
 
 case "$check" in
@@ -61,6 +67,30 @@ case "$check" in
         uv python install 3.11 3.12 3.13
         uv run --no-project --python 3.12 python \
             sdks/python/packaging/verify_distribution.py --skip-engine
+        ;;
+    engine)
+        with_protoc cargo test --locked
+        ;;
+    wasm_worker)
+        build_engine
+        # The wasm-worker is its own workspace without a committed lockfile,
+        # and its live tests start NATS in Docker, so they are ignored by
+        # default and run one at a time here.
+        cd runtimes/wasm-worker
+        with_protoc cargo test -- --include-ignored --test-threads=1
+        ;;
+    typescript)
+        build_engine
+        cd sdks/ts
+        pnpm install --frozen-lockfile --ignore-scripts
+        pnpm run typecheck
+        pnpm run typecheck:fixtures
+        # The samples import the package by name, which resolves to dist.
+        pnpm run build
+        pnpm run typecheck:samples
+        # Live tests fail instead of skipping when Docker or the engine is
+        # missing.
+        DURABLE_NATS_E2E=1 DURABLE_NATS_LIVE_REQUIRED=1 pnpm test
         ;;
     *)
         echo "Unknown durable-nats check: $check" >&2

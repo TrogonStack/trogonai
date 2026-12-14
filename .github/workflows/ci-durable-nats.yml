@@ -24,7 +24,8 @@ jobs:
     # Hosted runners: the checks start NATS in Docker, and a labeled fork pull
     # request must not run on a runner that holds the private cache.
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # The full engine suite compiles every test target and doc-test from cold.
+    timeout-minutes: ${{ matrix.check == 'engine' && 90 || 45 }}
     # Grouped per job, not per workflow, so a skipped run from another label
     # does not cancel checks already in flight.
     concurrency:
@@ -33,7 +34,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [conformance, rust_fmt, recovery_quickstart, python_package]
+        check:
+          - conformance
+          - rust_fmt
+          - recovery_quickstart
+          - python_package
+          - engine
+          - wasm_worker
+          - typescript
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,11 +49,11 @@ jobs:
           persist-credentials: false
 
       # Bazel resolves the toolchains the repository registers from these, and
-      # the checks themselves run cargo and uv.
+      # the checks themselves run cargo, pnpm and uv.
       - name: Install mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          install_args: bazel go node rust uv
+          install_args: bazel go node pnpm rust uv
 
       - name: Run check
         run: mise run --skip-tools github:workflows:ci-durable-nats:check
