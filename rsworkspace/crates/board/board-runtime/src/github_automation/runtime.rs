@@ -16,9 +16,7 @@ use crate::access::{AccessError, Caller};
 use crate::clock::clock_ms;
 use crate::gateway_ingress::GatewayCommandContext;
 
-#[cfg(test)]
-#[path = "runtime/recovery_tests.rs"]
-mod recovery_tests;
+mod recovery;
 
 fn require_board_maintainer(board: &Board, caller: &Caller) -> Result<()> {
     ensure!(
@@ -70,8 +68,10 @@ impl Store {
         let mut visible_issues = BTreeSet::new();
         let mut visible_pulls = BTreeSet::new();
         for link in state.links.values() {
-            let Ok(issue) = self.get_issue(board, caller, &link.issue_id).await else {
-                continue;
+            let issue = match self.get_issue(board, caller, &link.issue_id).await {
+                Ok(issue) => issue,
+                Err(error) if recovery::is_unavailable(&error) => continue,
+                Err(error) => return Err(error),
             };
             if !board_state
                 .resolve(&caller.access, &issue.data.channel)
@@ -244,8 +244,10 @@ impl Store {
             .await?;
         self.run_github_automation_intent(board, super::intent::reevaluate(issue_id.map(str::to_owned), context))
             .await?;
-        self.settle_github_automation(board, caller).await?;
-        self.deliver_github_automation_notifications(board, caller).await?;
+        let scope = issue_id.map_or_else(recovery::RecoveryScope::all, recovery::RecoveryScope::for_issue);
+        self.settle_github_automation_scoped(board, caller, &scope).await?;
+        self.deliver_github_automation_notifications_scoped(board, caller, &scope)
+            .await?;
         self.github_automation_snapshot(board, caller).await
     }
 
@@ -254,6 +256,11 @@ impl Store {
         context: &GatewayCommandContext<'_>,
         inbound: GitHubAutomationInbound,
     ) -> Result<()> {
+        let pull = match &inbound {
+            GitHubAutomationInbound::PullRequest(observation) => (observation.repository_id, observation.number),
+            GitHubAutomationInbound::Review(review) => (review.repository_id, review.number),
+            GitHubAutomationInbound::VerificationPending(pending) => (pending.repository_id, pending.number),
+        };
         match inbound {
             GitHubAutomationInbound::PullRequest(observation) => {
                 self.observe_github_pull_request(context, observation).await?;
@@ -265,8 +272,11 @@ impl Store {
                 self.mark_github_verification_pending(context, pending).await?;
             }
         }
-        self.settle_github_automation(context.board, context.caller).await?;
-        self.deliver_github_automation_notifications(context.board, context.caller)
+        let state = self.github_automation_state(context.board).await?;
+        let scope = recovery::RecoveryScope::for_pull(&state, pull.0, pull.1, &context.caller.actor());
+        self.settle_github_automation_scoped(context.board, context.caller, &scope)
+            .await?;
+        self.deliver_github_automation_notifications_scoped(context.board, context.caller, &scope)
             .await?;
         Ok(())
     }
@@ -376,9 +386,13 @@ impl Store {
         let mut access = BTreeMap::new();
         let mut maintainer_access = BTreeMap::new();
         for link in links {
-            let Ok(issue) = self.get_issue(board, caller, &link.issue_id).await else {
-                maintainer_access.insert(link.key(), false);
-                continue;
+            let issue = match self.get_issue(board, caller, &link.issue_id).await {
+                Ok(issue) => issue,
+                Err(error) if recovery::is_unavailable(&error) => {
+                    maintainer_access.insert(link.key(), false);
+                    continue;
+                }
+                Err(error) => return Err(error),
             };
             let rights = board_state.resolve(&caller.access, &issue.data.channel).permissions;
             access.insert(
@@ -421,94 +435,254 @@ impl Store {
         })
     }
 
+    #[cfg(test)]
     async fn settle_github_automation(&self, board: &str, caller: &Caller) -> Result<()> {
-        loop {
-            let state = self.github_automation_state(board).await?;
-            let Some(operation) = state
-                .operations
-                .values()
-                .find(|operation| {
-                    operation.state == super::OperationState::Pending && operation.blocked_reason.is_none()
-                })
-                .cloned()
-            else {
-                return Ok(());
-            };
-            if self.get_issue(board, caller, &operation.issue_id).await.is_err() {
-                return Ok(());
-            }
-            match self.apply_github_automation_status(board, caller, &operation).await {
-                Ok(issue) => {
-                    self.run_github_automation_intent(
-                        board,
-                        super::intent::settle(
-                            operation.id.clone(),
-                            Settlement::Applied {
-                                issue_revision: issue.revision,
-                            },
-                            clock_ms()?,
-                        ),
-                    )
-                    .await?;
-                }
-                Err(error)
-                    if error.chain().any(|cause| {
-                        matches!(cause.downcast_ref::<IssueError>(), Some(IssueError::RevisionConflict))
-                    }) =>
-                {
-                    self.run_github_automation_intent(
-                        board,
-                        super::intent::settle(
-                            operation.id.clone(),
-                            Settlement::Skipped {
-                                reason: AutomationReason::ManualOverride,
-                            },
-                            clock_ms()?,
-                        ),
-                    )
-                    .await?;
-                }
-                Err(error)
-                    if error
-                        .chain()
-                        .any(|cause| matches!(cause.downcast_ref::<AccessError>(), Some(AccessError::Denied))) =>
-                {
-                    self.run_github_automation_intent(
-                        board,
-                        super::intent::block(operation.id.clone(), AutomationReason::PermissionChanged, clock_ms()?),
-                    )
-                    .await?;
-                    return Ok(());
-                }
-                Err(error)
-                    if error
-                        .chain()
-                        .any(|cause| matches!(cause.downcast_ref::<IssueError>(), Some(IssueError::Missing))) =>
-                {
-                    self.run_github_automation_intent(
-                        board,
-                        super::intent::settle(
-                            operation.id.clone(),
-                            Settlement::Skipped {
-                                reason: AutomationReason::IssueUnavailable,
-                            },
-                            clock_ms()?,
-                        ),
-                    )
-                    .await?;
-                }
-                Err(error) => return Err(error),
-            }
-        }
+        self.settle_github_automation_scoped(board, caller, &recovery::RecoveryScope::all())
+            .await
     }
 
-    async fn deliver_github_automation_notifications(&self, board: &str, caller: &Caller) -> Result<()> {
+    async fn settle_github_automation_scoped(
+        &self,
+        board: &str,
+        caller: &Caller,
+        scope: &recovery::RecoveryScope,
+    ) -> Result<()> {
+        let actor = caller.actor();
         let state = self.github_automation_state(board).await?;
-        for notification in state.notifications.values().filter(|item| !item.sent) {
-            let Ok(issue) = self.get_issue(board, caller, &notification.issue_id).await else {
+        let operation_ids: Vec<_> = state
+            .operations
+            .values()
+            .filter(|operation| operation.state == super::OperationState::Pending && operation.blocked_reason.is_none())
+            .filter(|operation| scope.includes_issue(&operation.issue_id))
+            .filter(|operation| operation.actor == actor)
+            .map(|operation| operation.id.clone())
+            .collect();
+        for operation_id in operation_ids {
+            let state = self.github_automation_state(board).await?;
+            let Some(operation) = state.operations.get(&operation_id).cloned() else {
                 continue;
             };
-            if !issue.data.assignees.contains(&notification.assignee) {
+            if operation.state != super::OperationState::Pending || operation.blocked_reason.is_some() {
+                continue;
+            }
+            let context = self.recovery_context(board, caller, &actor, &state, &operation).await?;
+            match recovery::decide(&operation, context) {
+                recovery::RecoveryDecision::Apply => {
+                    match self.apply_github_automation_status(board, caller, &operation).await {
+                        Ok(issue) => {
+                            self.run_github_automation_intent(
+                                board,
+                                super::intent::settle(
+                                    operation.id.clone(),
+                                    Settlement::Applied {
+                                        issue_revision: issue.revision,
+                                    },
+                                    clock_ms()?,
+                                ),
+                            )
+                            .await?;
+                        }
+                        Err(error)
+                            if error.chain().any(|cause| {
+                                matches!(cause.downcast_ref::<IssueError>(), Some(IssueError::RevisionConflict))
+                            }) =>
+                        {
+                            self.run_github_automation_intent(
+                                board,
+                                super::intent::settle(
+                                    operation.id.clone(),
+                                    Settlement::Skipped {
+                                        reason: AutomationReason::ManualOverride,
+                                    },
+                                    clock_ms()?,
+                                ),
+                            )
+                            .await?;
+                        }
+                        Err(error)
+                            if error.chain().any(|cause| {
+                                matches!(cause.downcast_ref::<AccessError>(), Some(AccessError::Denied))
+                            }) =>
+                        {
+                            self.run_github_automation_intent(
+                                board,
+                                super::intent::block(
+                                    operation.id.clone(),
+                                    AutomationReason::PermissionChanged,
+                                    clock_ms()?,
+                                ),
+                            )
+                            .await?;
+                        }
+                        Err(error)
+                            if error.chain().any(|cause| {
+                                matches!(cause.downcast_ref::<IssueError>(), Some(IssueError::Missing))
+                            }) =>
+                        {
+                            self.run_github_automation_intent(
+                                board,
+                                super::intent::settle(
+                                    operation.id.clone(),
+                                    Settlement::Skipped {
+                                        reason: AutomationReason::IssueUnavailable,
+                                    },
+                                    clock_ms()?,
+                                ),
+                            )
+                            .await?;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+                recovery::RecoveryDecision::Skip(reason) => {
+                    self.run_github_automation_intent(
+                        board,
+                        super::intent::settle(operation.id.clone(), Settlement::Skipped { reason }, clock_ms()?),
+                    )
+                    .await?;
+                }
+                recovery::RecoveryDecision::Block(reason) => {
+                    self.run_github_automation_intent(
+                        board,
+                        super::intent::block(operation.id.clone(), reason, clock_ms()?),
+                    )
+                    .await?;
+                }
+                recovery::RecoveryDecision::Defer => {}
+            }
+        }
+        Ok(())
+    }
+
+    async fn recovery_context<'a>(
+        &self,
+        board: &str,
+        caller: &Caller,
+        caller_actor: &'a str,
+        state: &'a super::GitHubAutomationState,
+        operation: &super::TransitionOperation,
+    ) -> Result<recovery::RecoveryContext<'a>> {
+        let link = state.links.get(&operation.link_key);
+        let mut issue_facts = None;
+        let mut issue_denied = false;
+        let mut access = AutomationAccess::default();
+        let mut maintainer_access = false;
+        match self.get_issue(board, caller, &operation.issue_id).await {
+            Ok(issue) => {
+                let board_state = self.board_state(board).await?;
+                let rights = board_state.resolve(&caller.access, &issue.data.channel).permissions;
+                access = AutomationAccess {
+                    can_read: rights.contains(&board_domain::board::Permission::Read),
+                    can_post: rights.contains(&board_domain::board::Permission::Post),
+                    can_manage: rights.contains(&board_domain::board::Permission::Manage),
+                };
+                if let Some(link) = link {
+                    let authority = link.confirmed_by.access_context();
+                    maintainer_access = link
+                        .confirmed_by
+                        .role_cap
+                        .contains(&board_domain::board::Permission::Manage)
+                        && board_state
+                            .resolve(&authority, &issue.data.channel)
+                            .permissions
+                            .contains(&board_domain::board::Permission::Manage);
+                }
+                issue_facts = Some(IssueAutomationFacts {
+                    issue_id: issue.id,
+                    revision: issue.revision,
+                    status: issue.data.status,
+                    assignees: issue.data.assignees,
+                    channel: issue.data.channel.as_str().to_owned(),
+                });
+            }
+            Err(error) if recovery::is_access_denied(&error) => issue_denied = true,
+            Err(error) if recovery::is_missing(&error) => {
+                issue_denied = self.issue_exists(board, &operation.issue_id).await?;
+            }
+            Err(error) => return Err(error),
+        }
+        let repository_bound = match state.rule.as_ref() {
+            Some(rule) => self.github_rule_bound(board, rule).await?,
+            None => false,
+        };
+        Ok(recovery::RecoveryContext {
+            state,
+            rule: state.rule.as_ref(),
+            link,
+            issue: issue_facts,
+            issue_denied,
+            access,
+            maintainer_access,
+            repository_bound,
+            caller_actor,
+        })
+    }
+
+    #[cfg(test)]
+    async fn deliver_github_automation_notifications(&self, board: &str, caller: &Caller) -> Result<()> {
+        self.deliver_github_automation_notifications_scoped(board, caller, &recovery::RecoveryScope::all())
+            .await
+    }
+
+    async fn deliver_github_automation_notifications_scoped(
+        &self,
+        board: &str,
+        caller: &Caller,
+        scope: &recovery::RecoveryScope,
+    ) -> Result<()> {
+        let state = self.github_automation_state(board).await?;
+        for notification in state
+            .notifications
+            .values()
+            .filter(|notification| !notification.sent && scope.includes_notification(notification))
+        {
+            let rule_is_current = state
+                .rule
+                .as_ref()
+                .is_some_and(|rule| rule.enabled && rule.repository_id == notification.repository_id);
+            if !rule_is_current {
+                self.run_github_automation_intent(
+                    board,
+                    super::intent::mark_notification_sent(notification.id.clone()),
+                )
+                .await?;
+                continue;
+            }
+            let link_key = board_domain::github_automation::link_key(
+                notification.repository_id,
+                notification.pull_number,
+                &notification.issue_id,
+            );
+            let Some(link) = state.links.get(&link_key).filter(|link| link.confirmed) else {
+                self.run_github_automation_intent(
+                    board,
+                    super::intent::mark_notification_sent(notification.id.clone()),
+                )
+                .await?;
+                continue;
+            };
+            if notification.reason != AutomationReason::PullRequestClosedUnmerged {
+                continue;
+            }
+            let pull_key =
+                board_domain::github_automation::pull_key(notification.repository_id, notification.pull_number);
+            let Some(facts) = state.pull_requests.get(&pull_key) else {
+                continue;
+            };
+            if facts.state != "closed" || facts.merged {
+                self.run_github_automation_intent(
+                    board,
+                    super::intent::mark_notification_sent(notification.id.clone()),
+                )
+                .await?;
+                continue;
+            }
+            let issue = match self.get_issue(board, caller, &notification.issue_id).await {
+                Ok(issue) => issue,
+                Err(error) if recovery::is_unavailable(&error) => continue,
+                Err(error) => return Err(error),
+            };
+            if !issue.is_open() || !issue.data.assignees.contains(&notification.assignee) {
                 self.run_github_automation_intent(
                     board,
                     super::intent::mark_notification_sent(notification.id.clone()),
@@ -517,11 +691,25 @@ impl Store {
                 continue;
             }
             let board_state = self.board_state(board).await?;
-            if !board_state
-                .resolve(&caller.access, &issue.data.channel)
-                .permissions
-                .contains(&board_domain::board::Permission::Post)
-            {
+            let rights = board_state.resolve(&caller.access, &issue.data.channel).permissions;
+            if !rights.contains(&board_domain::board::Permission::Post) {
+                continue;
+            }
+            let authority = link.confirmed_by.access_context();
+            let maintainer = link
+                .confirmed_by
+                .role_cap
+                .contains(&board_domain::board::Permission::Manage)
+                && board_state
+                    .resolve(&authority, &issue.data.channel)
+                    .permissions
+                    .contains(&board_domain::board::Permission::Manage);
+            if !maintainer {
+                self.run_github_automation_intent(
+                    board,
+                    super::intent::mark_notification_sent(notification.id.clone()),
+                )
+                .await?;
                 continue;
             }
             let content = Content {
@@ -588,3 +776,7 @@ fn notification_reply_id(notification_id: &str) -> String {
     bytes.copy_from_slice(&digest[..16]);
     format!("msg-{}", ulid::Ulid::from_bytes(bytes).to_string().to_ascii_lowercase())
 }
+
+#[cfg(test)]
+#[path = "runtime/recovery_tests.rs"]
+mod recovery_tests;

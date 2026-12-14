@@ -982,6 +982,12 @@ impl Store {
         let book = self.issue_book(board).await?;
         Ok(book.issues.contains_key(id) || book.deleted.contains_key(id))
     }
+
+    pub(crate) async fn issue_exists(&self, board: &str, id: &str) -> Result<bool> {
+        let book = self.issue_book(board).await?;
+        Ok(book.issues.contains_key(id))
+    }
+
     async fn issue_book(&self, board: &str) -> Result<Book> {
         Box::pin(self.state::<Book, LedgerEvent>(board, Family::Issues, STREAM)).await
     }

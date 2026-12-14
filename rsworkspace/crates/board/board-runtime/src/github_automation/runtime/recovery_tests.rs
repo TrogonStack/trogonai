@@ -137,9 +137,8 @@ impl Fixture {
         }
     }
 
-    async fn save_rule(&self, mut rule: AutomationRule) -> Result<AutomationRule> {
+    async fn save_rule(&self, rule: AutomationRule) -> Result<AutomationRule> {
         let revision = rule.revision;
-        rule.revision = revision;
         self.store
             .save_github_automation_rule(BOARD, &self.manager, revision, rule)
             .await
