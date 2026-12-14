@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+#MISE description="Verify Decider store laws, protocol interleavings and adapter conformance"
+#MISE tools={"github:leanprover/lean4"="4.35.0-rc4"}
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+model=tlaworkspace/decider-store
+
+lean -DwarningAsError=true projects/decider-store-contract/StoreLaws.lean | tee "$work/laws"
+for law in snapshotReplay currentAppendsWholeBatch staleWritesNothing secondWriterConflicts replayAfterContention timeoutIsAmbiguous; do
+  grep -Fxq "'DeciderStore.$law' does not depend on any axioms" "$work/laws" || {
+    echo "Missing axiom-free theorem $law" >&2
+    exit 1
+  }
+done
+
+.config/mise/tasks/tla/check "$model"/{Guarded,Partial,Unchecked,SnapshotOnly,TimeoutAsConflict,LostCommit,LostRequest}.cfg
+
+(
+  cd rsworkspace
+  TROGONAI_DECIDER_STORE_TRACE="$work/jetstream.json" \
+    cargo test --locked -p trogon-decider-runtime -p trogon-decider-nats \
+      --features trogon-decider-runtime/test-support --lib store_contract
+) | tee "$work/stores"
+grep -Fq 'store_contract::tests::retained_store_contract ... ok' "$work/stores"
+grep -Fq 'suffix_checker_rejects_a_current_position_paired_with_missing_events - should panic ... ok' "$work/stores"
+grep -Fq 'command_execution_tests::retained_store_contract ... ok' "$work/stores"
+grep -Fq 'store_contract_preserves_commit_timeout_as_an_unknown_outcome ... ok' "$work/stores"
+
+python3 - "$work" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+work = Path(sys.argv[1])
+trace = json.loads((work / "jetstream.json").read_text())
+initial, settled, read = (row["state"] for row in trace)
+if not initial["history"] or len(settled["history"]) != 3 or len(read["suffix"]) != 2:
+    sys.exit("Incomplete JetStream trace")
+if sorted(settled["reply"]) != ["committed", "conflict"] or not read["readDone"] or read["observed"] != len(settled["history"]):
+    sys.exit("Missing race outcome")
+read["suffix"] = []
+(work / "omitted.json").write_text(json.dumps(trace))
+PY
+
+conform() {
+  everystate conform -hidden 1 -trace "$work/$1.json" -config "$model/Guarded.cfg" "$model/DeciderStore.tla"
+}
+
+conform jetstream
+status=0
+conform omitted > "$work/control" 2>&1 || status=$?
+if [[ "$status" != 20 ]]; then
+  cat "$work/control" >&2
+  echo "Expected a missing suffix to fail conformance with exit 20, got $status" >&2
+  exit 1
+fi
+echo "Rejected a trace with the winning batch missing from replay."
