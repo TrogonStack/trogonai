@@ -88,6 +88,23 @@ pub enum ProviderTransportError {
 }
 
 impl ProviderTransport {
+    #[cfg(test)]
+    pub(super) fn for_local_tls_fixture(
+        approved_uri: Uri,
+        address: SocketAddr,
+        server_name: ServerName<'static>,
+        tls: TlsConnector,
+        timeout: Duration,
+    ) -> Self {
+        Self {
+            approved_uri,
+            addresses: vec![address],
+            server_name,
+            tls,
+            timeout,
+        }
+    }
+
     /// Resolves the destination and pins its approved addresses before credential release.
     pub async fn prepare(approved_uri: &Uri, timeout: Duration) -> Result<Self, ProviderTransportError> {
         if timeout.is_zero() {

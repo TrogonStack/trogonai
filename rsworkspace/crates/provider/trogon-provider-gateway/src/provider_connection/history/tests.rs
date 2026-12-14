@@ -3,6 +3,7 @@ use nkeys::KeyPair;
 use trogon_decider_nats::append_stream;
 use trogon_decider_runtime::{Event, EventId, StreamPosition};
 use trogon_nats::test_support::JetStreamTestServer;
+use v1alpha1::provider_connection_event::Event as Case;
 
 use super::*;
 use crate::provider_connection::tests::{activated_event, registered_event, registration, revoked_event};
@@ -87,8 +88,6 @@ fn rejects_history_with_removal_or_another_subject_scope() {
 
 #[tokio::test]
 async fn reads_only_the_tenants_history_and_observes_the_next_revocation() {
-    use v1alpha1::provider_connection_event::Event as Case;
-
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let js = server.jetstream().await;
     let stream = js.create_stream(protected_stream()).await.unwrap();

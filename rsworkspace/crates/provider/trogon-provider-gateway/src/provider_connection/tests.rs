@@ -15,7 +15,7 @@ use super::commands::{
     RevokeProviderConnection, RevokeProviderConnectionError, evolve,
 };
 
-mod credential_release;
+mod credential_release_tests;
 
 fn digest_for(bytes: &[u8]) -> Digest {
     Digest {

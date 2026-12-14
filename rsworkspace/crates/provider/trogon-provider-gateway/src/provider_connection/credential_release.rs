@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use axum::http::header::{AUTHORIZATION, HOST};
 use axum::http::{HeaderValue, Request, Uri};
-use trogon_credential_domain::{AuditCorrelationId, CredentialKey, InjectionLocation, ReleaseHost};
+use trogon_credential_domain::{AuditCorrelationId, CredentialKey, CredentialVersion, InjectionLocation, ReleaseHost};
 use trogon_nats::RequestClient;
 use trogon_secrets_client::{
     ReleaseClient, ReleaseDestination, ReleaseError, ReleaseRequest, ReleasedValue, RuntimeService, TenantAccount,
@@ -35,6 +35,17 @@ impl ModelCredentialBinding {
             connection_id,
             binding_id,
         }
+    }
+    pub fn tenant(&self) -> &TenantAccount {
+        &self.tenant
+    }
+
+    pub fn connection_id(&self) -> &ProviderConnectionId {
+        &self.connection_id
+    }
+
+    pub fn binding_id(&self) -> &CredentialBindingId {
+        &self.binding_id
     }
 }
 
@@ -114,12 +125,18 @@ impl ModelCredentialMappings {
         Ok(())
     }
 
+    pub fn matches_credential(&self, binding: &ModelCredentialBinding, expected: &Sha256Digest) -> bool {
+        self.0
+            .get(binding)
+            .is_some_and(|mapping| credential_digest(&mapping.credential) == *expected)
+    }
+
     fn authorized_mapping(
         &self,
         pinned_binding: &ModelCredentialBinding,
         state: &ProviderConnectionState,
         approved_destination: &ReleaseDestination,
-        purpose: CredentialUse,
+        purpose: CredentialUse<'_>,
     ) -> Result<&ModelCredentialMapping, ModelCredentialReleaseError> {
         validate_state(state.as_ref())?;
         let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
@@ -196,6 +213,8 @@ pub enum ModelCredentialReleaseError {
     RequestExpired,
     #[error("no credential mapping matches the admitted provider connection and binding")]
     MissingMapping,
+    #[error("the custody credential does not match the validated identity or version")]
+    CredentialPinMismatch,
     #[error("provider validation requires a separate custody runtime service")]
     SharedValidationRuntime,
     #[error("credential custody release failed")]
@@ -206,6 +225,8 @@ pub enum ModelCredentialReleaseError {
 pub struct AuthorizedModelRequest<B> {
     request: Request<B>,
     hold_until: SystemTime,
+    credential_version: Option<CredentialVersion>,
+    credential_digest: Sha256Digest,
 }
 
 impl<B> AuthorizedModelRequest<B> {
@@ -215,7 +236,20 @@ impl<B> AuthorizedModelRequest<B> {
 
     #[cfg(test)]
     pub(super) fn test_request(request: Request<B>, hold_until: SystemTime) -> Self {
-        Self { request, hold_until }
+        Self {
+            request,
+            hold_until,
+            credential_version: None,
+            credential_digest: Sha256Digest::of(b"fixture"),
+        }
+    }
+
+    pub const fn credential_version(&self) -> Option<CredentialVersion> {
+        self.credential_version
+    }
+
+    pub fn credential_digest(&self) -> &Sha256Digest {
+        &self.credential_digest
     }
 
     /// Consumes the request immediately before sending it with the host transport.
@@ -267,6 +301,26 @@ where
         .await
     }
 
+    pub async fn authorize_pinned_request<B>(
+        &self,
+        pinned_binding: &ModelCredentialBinding,
+        state: &ProviderConnectionState,
+        approved_uri: &Uri,
+        correlation_id: AuditCorrelationId,
+        request: Request<B>,
+        pin: (CredentialVersion, &Sha256Digest),
+    ) -> Result<AuthorizedModelRequest<B>, ModelCredentialReleaseError> {
+        self.authorize_for(
+            pinned_binding,
+            state,
+            approved_uri,
+            correlation_id,
+            request,
+            CredentialUse::Pinned(pin),
+        )
+        .await
+    }
+
     async fn authorize_for<B>(
         &self,
         pinned_binding: &ModelCredentialBinding,
@@ -274,7 +328,7 @@ where
         approved_uri: &Uri,
         correlation_id: AuditCorrelationId,
         mut request: Request<B>,
-        purpose: CredentialUse,
+        purpose: CredentialUse<'_>,
     ) -> Result<AuthorizedModelRequest<B>, ModelCredentialReleaseError> {
         if request.uri() != approved_uri {
             return Err(ModelCredentialReleaseError::DestinationMismatch);
@@ -284,7 +338,7 @@ where
             return Err(ModelCredentialReleaseError::ConflictingRequestHeader);
         }
 
-        let value = self
+        let (value, credential_digest) = self
             .release_for(pinned_binding, state, &destination, correlation_id, purpose)
             .await?;
         let mut authorization = HeaderValue::try_from(format!("Bearer {}", value.value().as_str()))
@@ -294,6 +348,8 @@ where
         Ok(AuthorizedModelRequest {
             request,
             hold_until: value.hold_until(),
+            credential_version: value.credential_version(),
+            credential_digest,
         })
     }
 
@@ -313,6 +369,7 @@ where
             CredentialUse::Inference,
         )
         .await
+        .map(|(value, _)| value)
     }
 
     async fn release_for(
@@ -321,11 +378,12 @@ where
         state: &ProviderConnectionState,
         approved_destination: &ReleaseDestination,
         correlation_id: AuditCorrelationId,
-        purpose: CredentialUse,
-    ) -> Result<ReleasedValue, ModelCredentialReleaseError> {
+        purpose: CredentialUse<'_>,
+    ) -> Result<(ReleasedValue, Sha256Digest), ModelCredentialReleaseError> {
         let mapping = self
             .mappings
             .authorized_mapping(pinned_binding, state, approved_destination, purpose)?;
+        let digest = credential_digest(&mapping.credential);
         let request = ReleaseRequest::new(
             pinned_binding.tenant.clone(),
             mapping.credential.clone(),
@@ -333,7 +391,26 @@ where
             InjectionLocation::Header("authorization".to_owned()),
             correlation_id,
         );
-        self.client.release(&request).await.map_err(Into::into)
+        let request = match purpose {
+            CredentialUse::Pinned((version, expected_digest)) => {
+                if &digest != expected_digest {
+                    return Err(ModelCredentialReleaseError::CredentialPinMismatch);
+                }
+                request.requiring_static_version(Some(version))
+            }
+            CredentialUse::VersionedValidation => request.requiring_static_version(None),
+            CredentialUse::Inference | CredentialUse::Validation => request,
+        };
+        let value = self.client.release(&request).await?;
+        match purpose {
+            CredentialUse::Pinned((version, _)) if value.credential_version() != Some(version) => {
+                Err(ModelCredentialReleaseError::CredentialPinMismatch)
+            }
+            CredentialUse::VersionedValidation if value.credential_version().is_none() => {
+                Err(ModelCredentialReleaseError::CredentialPinMismatch)
+            }
+            _ => Ok((value, digest)),
+        }
     }
 }
 
@@ -380,15 +457,46 @@ where
             )
             .await
     }
+    pub async fn authorize_versioned_request<B>(
+        &self,
+        pinned_binding: &ModelCredentialBinding,
+        state: &ProviderConnectionState,
+        approved_uri: &Uri,
+        correlation_id: AuditCorrelationId,
+        request: Request<B>,
+    ) -> Result<AuthorizedModelRequest<B>, ModelCredentialReleaseError> {
+        self.0
+            .authorize_for(
+                pinned_binding,
+                state,
+                approved_uri,
+                correlation_id,
+                request,
+                CredentialUse::VersionedValidation,
+            )
+            .await
+    }
+}
+
+fn credential_digest(key: &CredentialKey) -> Sha256Digest {
+    let owner = key.owner_id().as_str();
+    let address = format!(
+        "trogonai:model-access:credential:v1:{}:{owner}:{}",
+        owner.len(),
+        key.credential_id()
+    );
+    Sha256Digest::of(address.as_bytes())
 }
 
 #[derive(Clone, Copy)]
-enum CredentialUse {
+enum CredentialUse<'a> {
     Inference,
     Validation,
+    Pinned((CredentialVersion, &'a Sha256Digest)),
+    VersionedValidation,
 }
 
-impl CredentialUse {
+impl CredentialUse<'_> {
     fn lifecycles(
         self,
     ) -> (
@@ -396,11 +504,11 @@ impl CredentialUse {
         v1alpha1::CredentialBindingLifecycle,
     ) {
         match self {
-            Self::Inference => (
+            Self::Inference | Self::Pinned(_) => (
                 v1alpha1::ProviderConnectionLifecycle::Active,
                 v1alpha1::CredentialBindingLifecycle::Active,
             ),
-            Self::Validation => (
+            Self::Validation | Self::VersionedValidation => (
                 v1alpha1::ProviderConnectionLifecycle::Pending,
                 v1alpha1::CredentialBindingLifecycle::Pending,
             ),

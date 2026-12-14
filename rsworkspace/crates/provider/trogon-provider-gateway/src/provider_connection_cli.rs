@@ -5,8 +5,9 @@ use std::io::Read;
 use std::path::Path;
 
 use buffa::Message;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
+use trogon_credential_domain::RuntimeServiceId;
 use trogon_decider::{Decider, evaluate_decision};
 use trogon_decider_runtime::{CommandId, StreamPosition};
 use trogon_nats::NatsConfig;
@@ -14,20 +15,25 @@ use trogon_provider_gateway::provider_connection::commands::domain::ProviderVali
 use trogon_provider_gateway::provider_connection::commands::{
     ActivateProviderConnection, ProviderConnectionState, RegisterProviderConnection, RevokeProviderConnection,
 };
-use trogon_provider_gateway::provider_connection::credential_release::ModelCredentialMappings;
+use trogon_provider_gateway::provider_connection::credential_release::{
+    ModelCredentialMappings, ModelCredentialValidation,
+};
+use trogon_provider_gateway::provider_connection::custody_inventory::{CustodyEntry, ProviderCustodyInventory};
 use trogon_provider_gateway::provider_connection::management::{
     ProviderConnectionManagement, ProviderConnectionManagementError,
 };
 use trogon_provider_gateway::provider_connection::validation::ProviderValidationReceipts;
+use trogon_provider_gateway::provider_connection::validator::{ApprovedOpenAiModel, OpenAiResponsesValidator};
+use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService};
 use trogon_std::env::SystemEnv;
+use trogon_std::time::SystemClock;
 use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 
 use crate::cli::ProviderConnectionOperation;
+use crate::constants::{MAX_CONTROL_RECORD_BYTES, MAX_REGISTRATION_BYTES, NATS_TIMEOUT, VALIDATOR_TIMEOUT};
 use crate::model_request::{
-    ModelRequestError, NATS_TIMEOUT, Route, Settings, configured_responses_uri, connect_operator,
+    CredentialSource, ModelRequestError, Route, Settings, configured_responses_uri, connect_operator, digest,
 };
-
-const MAX_REGISTRATION_BYTES: u64 = 512 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ProviderConnectionCliError {
@@ -45,6 +51,12 @@ pub(crate) enum ProviderConnectionCliError {
     ConnectionMismatch,
     #[error("the registration does not match the approved custody mapping")]
     CredentialMappingDenied,
+    #[error("could not read or validate the scoped operator record")]
+    InvalidControlRecord,
+    #[error("could not confirm publication in the provider credential custody inventory")]
+    CustodyPublication,
+    #[error("the provider validation probe did not produce a receipt")]
+    ProbeDenied,
     #[error("provider connection validation receipt is unavailable or does not match the pending connection")]
     ValidationDenied,
     #[error("the connection revision changed before activation")]
@@ -64,6 +76,8 @@ struct CommandResult {
     // A JetStream position is opaque. Keep exact values when parsed by JSON clients.
     revision: Option<String>,
     lifecycle: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    validation_id: Option<String>,
 }
 
 impl CommandResult {
@@ -71,23 +85,79 @@ impl CommandResult {
         Self {
             revision: revision.map(|revision| revision.as_u64().to_string()),
             lifecycle,
+            validation_id: None,
         }
     }
 }
 
-pub(crate) async fn run(path: &Path, operation: ProviderConnectionOperation) -> Result<(), ProviderConnectionCliError> {
-    let settings = Settings::read(path)?;
-    let (route, mappings, _) = settings.authority()?;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ValidatorSettings {
+    runtime_service: String,
+    served_model: String,
+    catalog_model_id: String,
+    catalog_version: String,
+    catalog_definition_sha256: String,
+}
+
+pub(crate) async fn publish_credential(path: &Path) -> Result<(), ProviderConnectionCliError> {
+    let entry: CustodyEntry = read_control_record(path)?;
     let nats = NatsConfig::from_env(&SystemEnv);
     let jetstream = async_nats::jetstream::new(connect_operator(&nats).await?);
-    let result = tokio::time::timeout(NATS_TIMEOUT, async {
+    tokio::time::timeout(NATS_TIMEOUT, async {
+        ProviderCustodyInventory::open(&jetstream).await?.publish(entry).await
+    })
+    .await
+    .map_err(|_| ProviderConnectionCliError::Timeout)?
+    .map_err(|_| ProviderConnectionCliError::CustodyPublication)
+}
+
+fn read_control_record<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, ProviderConnectionCliError> {
+    let invalid = ProviderConnectionCliError::InvalidControlRecord;
+    let file = File::open(path).map_err(|_| ProviderConnectionCliError::InvalidControlRecord)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_CONTROL_RECORD_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ProviderConnectionCliError::InvalidControlRecord)?;
+    if bytes.len() as u64 > MAX_CONTROL_RECORD_BYTES {
+        return Err(invalid);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| invalid)
+}
+
+pub(crate) async fn run(path: &Path, operation: ProviderConnectionOperation) -> Result<(), ProviderConnectionCliError> {
+    let settings = Settings::read(path)?;
+    let (route, credentials, release_config) = settings.authority()?;
+    let nats = NatsConfig::from_env(&SystemEnv);
+    let client = connect_operator(&nats).await?;
+    let jetstream = async_nats::jetstream::new(client.clone());
+    let operation_timeout = if matches!(&operation, ProviderConnectionOperation::Validate { .. }) {
+        VALIDATOR_TIMEOUT
+    } else {
+        NATS_TIMEOUT
+    };
+    let result = tokio::time::timeout(operation_timeout, async {
         let management = ProviderConnectionManagement::open(
             jetstream.clone(),
             &settings.history_stream,
             &settings.history_subject_prefix,
         )
         .await?;
-        execute(operation, &route, &mappings, &jetstream, &management).await
+        match operation {
+            ProviderConnectionOperation::Validate { validator_settings } => {
+                validate(
+                    &validator_settings,
+                    &route,
+                    credentials,
+                    &jetstream,
+                    management,
+                    client,
+                    &release_config,
+                )
+                .await
+            }
+            operation => execute(operation, &route, credentials, &jetstream, &management).await,
+        }
     })
     .await
     .map_err(|_| ProviderConnectionCliError::Timeout)??;
@@ -104,7 +174,7 @@ pub(crate) async fn run(path: &Path, operation: ProviderConnectionOperation) -> 
 async fn execute(
     operation: ProviderConnectionOperation,
     route: &Route,
-    mappings: &ModelCredentialMappings,
+    credentials: CredentialSource,
     jetstream: &async_nats::jetstream::Context,
     management: &ProviderConnectionManagement,
 ) -> Result<CommandResult, ProviderConnectionCliError> {
@@ -115,10 +185,13 @@ async fn execute(
         } => {
             let command = read_registration(&registration)?;
             let command_id = non_nil(command_id)?;
-            check_registration(&command, route, mappings)?;
+            let pending = preview_registration(&command, route)?;
+            let mappings = credentials.resolve(jetstream, route, &pending).await?;
+            check_pending_route(&pending, route, &mappings)?;
             let revision = management.register(&route.tenant, command_id, command).await?;
             Ok(CommandResult::new(Some(revision), "pending"))
         }
+        ProviderConnectionOperation::Validate { .. } => Err(ProviderConnectionCliError::InvalidControlRecord),
         ProviderConnectionOperation::Show => {
             let snapshot = management.read(&route.tenant, &route.connection_id).await?;
             let lifecycle = match snapshot.state.state.as_ref() {
@@ -157,7 +230,9 @@ async fn execute(
             if snapshot.revision != Some(expected_revision) {
                 return Err(ProviderConnectionCliError::RevisionChanged);
             }
-            check_pending_route(&snapshot.state, route, mappings)?;
+            let requires_pin = credentials.requires_pin();
+            let mappings = credentials.resolve(jetstream, route, &snapshot.state).await?;
+            check_pending_route(&snapshot.state, route, &mappings)?;
             let receipts = ProviderValidationReceipts::open(jetstream)
                 .await
                 .map_err(|_| ProviderConnectionCliError::ValidationDenied)?;
@@ -165,6 +240,11 @@ async fn execute(
                 .verify(&route.tenant, &snapshot.state, expected_revision, &validation_id)
                 .await
                 .map_err(|_| ProviderConnectionCliError::ValidationDenied)?;
+            match validation.credential_pin() {
+                Some(pin) if mappings.matches_credential(&route.binding, pin.credential_digest()) => {}
+                None if !requires_pin => {}
+                _ => return Err(ProviderConnectionCliError::ValidationDenied),
+            }
             let expires_at = validation.expires_at();
             let command = ActivateProviderConnection::from_trusted_validation(
                 route.connection_id.clone(),
@@ -194,17 +274,63 @@ async fn execute(
     }
 }
 
-fn check_registration(
+async fn validate(
+    settings_path: &Path,
+    route: &Route,
+    credentials: CredentialSource,
+    jetstream: &async_nats::jetstream::Context,
+    management: ProviderConnectionManagement,
+    client: async_nats::Client,
+    release_config: &ReleaseClientConfig,
+) -> Result<CommandResult, ProviderConnectionCliError> {
+    let settings: ValidatorSettings = read_control_record(settings_path)?;
+    if settings.served_model != route.model {
+        return Err(ProviderConnectionCliError::InvalidControlRecord);
+    }
+    let runtime_id = RuntimeServiceId::new(&settings.runtime_service)
+        .map_err(|_| ProviderConnectionCliError::InvalidControlRecord)?;
+    let validator_runtime =
+        RuntimeService::new(&runtime_id).map_err(|_| ProviderConnectionCliError::InvalidControlRecord)?;
+    let approved_model = ApprovedOpenAiModel::new(
+        settings.served_model,
+        settings.catalog_model_id,
+        settings.catalog_version,
+        digest(&settings.catalog_definition_sha256, "catalog_definition_sha256")?,
+    )
+    .map_err(|_| ProviderConnectionCliError::InvalidControlRecord)?;
+    let snapshot = management.read(&route.tenant, &route.connection_id).await?;
+    let mappings = credentials.resolve(jetstream, route, &snapshot.state).await?;
+    check_pending_route(&snapshot.state, route, &mappings)?;
+    let release = ReleaseClient::new(
+        client,
+        SystemClock,
+        ReleaseClientConfig::new(validator_runtime, release_config.service_xkey().clone()),
+    );
+    let validator = ModelCredentialValidation::new(mappings, release, release_config.runtime_service())
+        .map_err(|_| ProviderConnectionCliError::CredentialMappingDenied)?;
+    let receipts = ProviderValidationReceipts::open(jetstream)
+        .await
+        .map_err(|_| ProviderConnectionCliError::ValidationDenied)?;
+    let issuer = OpenAiResponsesValidator::new(management, receipts, validator, approved_model);
+    let validation_id = issuer
+        .validate(&route.binding)
+        .await
+        .map_err(|_| ProviderConnectionCliError::ProbeDenied)?;
+    let mut result = CommandResult::new(snapshot.revision, "pending");
+    result.validation_id = Some(validation_id.to_string());
+    Ok(result)
+}
+
+fn preview_registration(
     command: &RegisterProviderConnection,
     route: &Route,
-    mappings: &ModelCredentialMappings,
-) -> Result<(), ProviderConnectionCliError> {
+) -> Result<ProviderConnectionState, ProviderConnectionCliError> {
     if command.stream_id() != &route.connection_id {
         return Err(ProviderConnectionCliError::ConnectionMismatch);
     }
     let (pending, _) = evaluate_decision(ProviderConnectionState::default(), command)
         .map_err(|_| ProviderConnectionCliError::InvalidRegistration)?;
-    check_pending_route(&pending, route, mappings)
+    Ok(pending)
 }
 
 fn check_pending_route(

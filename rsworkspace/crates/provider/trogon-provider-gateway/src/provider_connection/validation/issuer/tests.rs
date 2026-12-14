@@ -1,0 +1,334 @@
+use std::net::Ipv4Addr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_nats::jetstream::stream::Config;
+use buffa::{Message, MessageField};
+use nkeys::KeyPair;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio_rustls::rustls::{
+    ClientConfig, RootCertStore, ServerConfig,
+    pki_types::{PrivatePkcs8KeyDer, ServerName},
+};
+use tokio_rustls::{TlsAcceptor, TlsConnector};
+use trogon_credential_domain::{CredentialId, CredentialKey, CredentialOwnerId, CredentialVersion, RuntimeServiceId};
+use trogon_decider_runtime::CommandId;
+use trogon_nats::test_support::JetStreamTestServer;
+use trogon_secrets_client::{FakeOutcome, FakeSecretsService, ReleaseClient, ReleaseClientConfig, RuntimeService};
+use trogon_std::{SecretString, time::SystemClock};
+use trogonai_proto::agents::agents::v1alpha1::Digest;
+use trogonai_proto::secrets::v1alpha1::SecretRef;
+
+use super::super::PROVIDER_VALIDATION_SUBJECTS;
+use super::*;
+use crate::provider_connection::commands::domain::{CredentialBindingId, ProviderConnectionId};
+use crate::provider_connection::credential_release::{ModelCredentialMapping, ModelCredentialMappings};
+use crate::provider_connection::tests::{register_command, registration};
+
+#[test]
+fn admits_only_a_dated_model_in_the_independent_catalog() {
+    let approved = ApprovedOpenAiModel::new(
+        "gpt-4.1-2025-04-14".to_owned(),
+        "gpt-4.1".to_owned(),
+        "2025-04-14".to_owned(),
+        Sha256Digest::of(b"approved catalog definition"),
+    )
+    .unwrap();
+
+    for invalid in [
+        "gpt-4.1",
+        "gpt-4.1-2025-02-29",
+        "gpt-4.1-2024-04-31",
+        "gpt-4.1-2025-13-01",
+    ] {
+        assert!(matches!(
+            ApprovedOpenAiModel::new(
+                invalid.to_owned(),
+                "gpt-4.1".to_owned(),
+                "2025-04-14".to_owned(),
+                approved.catalog_digest.clone(),
+            ),
+            Err(OpenAiValidationError::InvalidApproval)
+        ));
+    }
+
+    let mut route = ResponsesRoute {
+        connection_id: "openai-connection",
+        binding_id: "bound-credential",
+        configuration_digest: Sha256Digest::of(b"configuration"),
+        binding_digest: Sha256Digest::of(b"binding"),
+        provider: "openai",
+        base_url: OPENAI_BASE_URL,
+        served_model: &approved.served_model,
+        provider_revision: None,
+        catalog_model_id: &approved.catalog_model_id,
+        catalog_version: &approved.catalog_version,
+        catalog_digest: approved.catalog_digest.clone(),
+        provider_subject: SubjectEvidence::Unavailable,
+    };
+    assert!(approved.permits(&route));
+
+    route.base_url = "https://proxy.example/v1";
+    assert!(!approved.permits(&route));
+    route.base_url = OPENAI_BASE_URL;
+    route.provider_revision = Some("different-revision");
+    assert!(!approved.permits(&route));
+    route.provider_revision = Some(&approved.served_model);
+    assert!(approved.permits(&route));
+
+    route.catalog_digest = Sha256Digest::of(b"uncatalogued definition");
+    assert!(!approved.permits(&route));
+    route.catalog_digest = approved.catalog_digest.clone();
+    route.provider_subject = SubjectEvidence::Fingerprint {
+        value: "configured-subject".to_owned(),
+    };
+    assert!(!approved.permits(&route));
+}
+
+#[test]
+fn sends_a_bounded_non_streaming_probe_and_rejects_unproven_models() {
+    let uri = OPENAI_RESPONSES_URI.parse().unwrap();
+    let model = "gpt-4.1-2025-04-14";
+    let request = probe_request(&uri, model).unwrap();
+    let body: serde_json::Value = serde_json::from_slice(request.body()).unwrap();
+    assert_eq!(request.uri(), &uri);
+    assert_eq!(body.get("model").and_then(serde_json::Value::as_str), Some(model));
+    assert_eq!(body.get("store").and_then(serde_json::Value::as_bool), Some(false));
+    assert_eq!(body.get("stream").and_then(serde_json::Value::as_bool), Some(false));
+    assert_eq!(
+        body.get("max_output_tokens").and_then(serde_json::Value::as_u64),
+        Some(u64::from(MAX_OUTPUT_TOKENS))
+    );
+    assert!(body.get("tools").is_none());
+
+    assert!(verify_probe(br#"{"model":"gpt-4.1-2025-04-14","status":"completed"}"#, model).is_ok());
+    let rejected = [
+        br#"{"model":"gpt-4.1","status":"completed"}"#.as_slice(),
+        br#"{"model":"gpt-4.1-2025-04-14","status":"incomplete"}"#.as_slice(),
+        br#"{"model":"gpt-4.1-2025-04-14"}"#.as_slice(),
+        br#"{"model":"gpt-4.1-2025-04-14","model":"gpt-4.1","status":"completed"}"#.as_slice(),
+    ];
+    assert!(
+        rejected
+            .iter()
+            .all(|body| matches!(verify_probe(body, model), Err(OpenAiValidationError::Response)))
+    );
+}
+
+#[tokio::test]
+async fn validates_a_pending_route_and_issues_the_attested_credential_version() {
+    let server = JetStreamTestServer::start_with_atomic_batches().await;
+    let js = server.jetstream().await;
+    let stream_name = "PROVIDER_OPENAI_ISSUER_TEST";
+    let subject_prefix = "model-access.events.provider-connections";
+    for (name, scope) in [
+        (stream_name, format!("{subject_prefix}.*.*")),
+        (PROVIDER_VALIDATION_STREAM, PROVIDER_VALIDATION_SUBJECTS.to_owned()),
+    ] {
+        js.create_stream(Config {
+            name: name.to_owned(),
+            subjects: vec![scope],
+            allow_atomic_publish: true,
+            deny_delete: true,
+            deny_purge: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    }
+    let management = ProviderConnectionManagement::open(js.clone(), stream_name, subject_prefix)
+        .await
+        .unwrap();
+    let receipts = ProviderValidationReceipts::open(&js).await.unwrap();
+    let model = "gpt-4.1-2025-04-14";
+    let reference = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    let registration = validator_registration(model, reference);
+    let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
+    let connection = ProviderConnectionId::try_from(registration.id.as_option().unwrap()).unwrap();
+    let binding = registration.initial_binding.as_option().unwrap();
+    let binding_id = CredentialBindingId::try_from(binding.id.as_option().unwrap()).unwrap();
+    let route = ModelCredentialBinding::new(tenant.clone(), connection.clone(), binding_id);
+
+    let version = CredentialVersion::new(7).unwrap();
+    let fake = FakeSecretsService::new();
+    fake.script(FakeOutcome::release_static_version(
+        SecretString::new("fixture-value").unwrap(),
+        SystemTime::now() + Duration::from_secs(60),
+        version,
+    ));
+    let mapping = ModelCredentialMapping::new(
+        route.clone(),
+        Sha256Digest::of(&registration.configuration_bytes),
+        Sha256Digest::of(&binding.configuration_bytes),
+        SecretRef {
+            id: reference.to_owned(),
+        },
+        CredentialKey::new(
+            CredentialOwnerId::new("fixture-owner").unwrap(),
+            CredentialId::new(Uuid::new_v4().to_string()).unwrap(),
+        ),
+    )
+    .unwrap();
+    let validator_service = RuntimeService::new(&RuntimeServiceId::new("provider-validator").unwrap()).unwrap();
+    let model_service = RuntimeService::new(&RuntimeServiceId::new("model-access").unwrap()).unwrap();
+    let credentials = ModelCredentialValidation::new(
+        ModelCredentialMappings::new([mapping]).unwrap(),
+        ReleaseClient::new(
+            fake.clone(),
+            SystemClock,
+            ReleaseClientConfig::new(validator_service, fake.service_xkey()),
+        ),
+        &model_service,
+    )
+    .unwrap();
+    let catalog = registration.configuration.as_option().unwrap().allowed_models[0]
+        .catalog_pin
+        .as_option()
+        .unwrap();
+    let version_ref = catalog.version_ref.as_option().unwrap();
+    let approval = ApprovedOpenAiModel::new(
+        model.to_owned(),
+        version_ref.model_id.clone(),
+        version_ref.version.clone(),
+        Sha256Digest::from_digest(catalog.definition_digest.as_option().unwrap()).unwrap(),
+    )
+    .unwrap();
+    let revision = management
+        .register(&tenant, CommandId::new(Uuid::new_v4()), register_command(&registration))
+        .await
+        .unwrap();
+    let validator = OpenAiResponsesValidator::new(management.clone(), receipts.clone(), credentials, approval);
+    let (listener, connector, acceptor) = local_openai_fixture().await;
+    let address = listener.local_addr().unwrap();
+    let serve = tokio::spawn(serve_probe(listener, acceptor, model));
+    let id = tokio::time::timeout(
+        VALIDATION_TIMEOUT,
+        validator.probe_and_issue(&route, |uri| async move {
+            Ok(ProviderTransport::for_local_tls_fixture(
+                uri,
+                address,
+                ServerName::try_from("api.openai.com").unwrap(),
+                connector,
+                VALIDATION_TIMEOUT,
+            ))
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    serve.await.unwrap();
+
+    let pending = management.read(&tenant, &connection).await.unwrap();
+    let receipt = receipts.verify(&tenant, &pending.state, revision, &id).await.unwrap();
+    assert_eq!(receipt.credential_pin().unwrap().version(), version);
+    assert_eq!(fake.received().len(), 1);
+}
+
+fn validator_registration(model: &str, reference: &str) -> v1alpha1::ProviderConnectionRegistration {
+    let mut registration = registration();
+    let mut configuration = registration.configuration.as_option().unwrap().clone();
+    configuration.supported_protocols = vec![v1alpha1::ProviderProtocol::OpenaiResponses.into()];
+    configuration.provider_subject = MessageField::none();
+    configuration.allowed_models[0].identifier = MessageField::some(v1alpha1::ProviderModelIdentifier {
+        value: model.to_owned(),
+    });
+    registration.configuration_bytes = configuration.encode_to_vec();
+    registration.configuration_digest = MessageField::some(digest(&registration.configuration_bytes));
+    registration.configuration = MessageField::some(configuration);
+
+    let mut binding = registration.initial_binding.take().unwrap();
+    let mut configuration = binding.configuration.take().unwrap();
+    let Some(v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(auth)) =
+        configuration.authentication.as_mut()
+    else {
+        panic!("fixture binding requires a stored key");
+    };
+    auth.secret_ref = MessageField::some(v1alpha1::SecretRef {
+        value: reference.to_owned(),
+    });
+    binding.configuration_bytes = configuration.encode_to_vec();
+    binding.configuration_digest = MessageField::some(digest(&binding.configuration_bytes));
+    binding.configuration = MessageField::some(configuration);
+    registration.initial_binding = MessageField::some(binding);
+    registration
+}
+
+fn digest(bytes: &[u8]) -> Digest {
+    Digest {
+        algorithm: "sha256".to_owned(),
+        value: Sha256Digest::of(bytes).as_bytes().to_vec(),
+    }
+}
+
+async fn local_openai_fixture() -> (TcpListener, TlsConnector, TlsAcceptor) {
+    trogon_std::tls::install_default_crypto_provider();
+    let certified = rcgen::generate_simple_self_signed(vec!["api.openai.com".to_owned()]).unwrap();
+    let key = PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der());
+    let server = ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![certified.cert.der().clone()], key.into())
+        .unwrap();
+    let mut roots = RootCertStore::empty();
+    roots.add(certified.cert.der().clone()).unwrap();
+    let client = ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    (
+        listener,
+        TlsConnector::from(Arc::new(client)),
+        TlsAcceptor::from(Arc::new(server)),
+    )
+}
+
+async fn serve_probe(listener: TcpListener, acceptor: TlsAcceptor, model: &str) {
+    let (socket, _) = listener.accept().await.unwrap();
+    let mut stream = acceptor.accept(socket).await.unwrap();
+    let mut received = Vec::new();
+    let header_end = loop {
+        let mut chunk = [0_u8; 1024];
+        let count = stream.read(&mut chunk).await.unwrap();
+        assert!(count > 0);
+        received.extend_from_slice(&chunk[..count]);
+        if let Some(offset) = received.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
+            break offset + 4;
+        }
+        assert!(received.len() < 4096);
+    };
+    let headers = std::str::from_utf8(&received[..header_end]).unwrap();
+    assert!(headers.starts_with("POST /v1/responses HTTP/1.1\r\n"));
+    assert!(
+        headers
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .any(|(name, value)| {
+                name.eq_ignore_ascii_case("authorization") && value.trim_start().starts_with("Bearer ")
+            })
+    );
+    let length = headers
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find_map(|(name, value)| name.eq_ignore_ascii_case("content-length").then(|| value.trim()))
+        .unwrap()
+        .parse::<usize>()
+        .unwrap();
+    let mut body = received.split_off(header_end);
+    if body.len() < length {
+        let mut tail = vec![0_u8; length - body.len()];
+        stream.read_exact(&mut tail).await.unwrap();
+        body.extend(tail);
+    }
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body.get("model").and_then(serde_json::Value::as_str), Some(model));
+    assert_eq!(body.get("store").and_then(serde_json::Value::as_bool), Some(false));
+
+    let response = serde_json::json!({"status": "completed", "model": model}).to_string();
+    let headers = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        response.len()
+    );
+    stream.write_all(headers.as_bytes()).await.unwrap();
+    stream.write_all(response.as_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
+}

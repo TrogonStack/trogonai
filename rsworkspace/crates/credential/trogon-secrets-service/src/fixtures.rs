@@ -73,6 +73,7 @@ pub(crate) fn release_wire(requester_xkey: &str) -> ResolveForReleaseRequest {
         requester_xkey: MessageField::some(RequesterXkey {
             public_key: requester_xkey.to_owned(),
         }),
+        static_version: MessageField::none(),
     }
 }
 

@@ -124,3 +124,7 @@ pub(crate) const INVALIDATION_PUBLISHER_ACK_WAIT: Duration = Duration::from_secs
 /// window, while a stream that refuses every notice is asked once a second
 /// per event rather than in a tight loop.
 pub(crate) const INVALIDATION_RETRY_DELAY: Duration = Duration::from_secs(1);
+
+/// Marker for authenticated static credential frames. Its leading byte is
+/// invalid UTF-8, so a legacy credential cannot be interpreted as a frame.
+pub(crate) const STATIC_VERSION_TAG: &[u8] = b"\xfftrogon-static-credential/v1:";

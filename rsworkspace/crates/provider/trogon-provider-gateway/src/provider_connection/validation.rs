@@ -11,7 +11,8 @@ use async_nats::jetstream::{
     context::GetStreamError,
     stream::{Config, InfoError, LastRawMessageError, LastRawMessageErrorKind, Stream},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use trogon_credential_domain::CredentialVersion;
 use trogon_decider::evaluate_decision;
 use trogon_decider_nats::{ProtectedHistoryError, require_protected_history};
 use trogon_decider_runtime::StreamPosition;
@@ -29,13 +30,16 @@ use super::commands::{
     },
 };
 
-pub const PROVIDER_VALIDATION_STREAM: &str = "PROVIDER_CONNECTION_VALIDATIONS";
-pub const PROVIDER_VALIDATION_SUBJECTS: &str = "model-access.validation.receipts.*.*";
-const SUBJECT_PREFIX: &str = "model-access.validation.receipts";
+mod constants;
+pub mod issuer;
+
+use constants::SUBJECT_PREFIX;
+pub use constants::{PROVIDER_VALIDATION_STREAM, PROVIDER_VALIDATION_SUBJECTS};
 
 #[derive(Clone, Debug)]
 pub struct ProviderValidationReceipts {
     stream: Stream,
+    context: Context,
 }
 
 /// Receipt evidence and its last permissible dispatch time.
@@ -43,6 +47,7 @@ pub struct ProviderValidationReceipts {
 pub struct VerifiedValidationReceipt {
     validation: VerifiedProviderValidation,
     expires_at: SystemTime,
+    credential_pin: Option<ValidatedCredentialPin>,
 }
 
 impl VerifiedValidationReceipt {
@@ -50,8 +55,29 @@ impl VerifiedValidationReceipt {
         self.expires_at
     }
 
+    pub const fn credential_pin(&self) -> Option<&ValidatedCredentialPin> {
+        self.credential_pin.as_ref()
+    }
+
     pub fn into_validation(self) -> VerifiedProviderValidation {
         self.validation
+    }
+}
+
+/// Exact custody credential checked by OpenAI during validation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValidatedCredentialPin {
+    version: CredentialVersion,
+    credential_digest: Sha256Digest,
+}
+
+impl ValidatedCredentialPin {
+    pub const fn version(&self) -> CredentialVersion {
+        self.version
+    }
+
+    pub const fn credential_digest(&self) -> &Sha256Digest {
+        &self.credential_digest
     }
 }
 
@@ -77,7 +103,7 @@ pub enum ProviderValidationReceiptError {
     Malformed,
     #[error("the provider validation receipt is outside its validity window")]
     Expired,
-    #[error("the provider validation receipt does not match the pending connection")]
+    #[error("the provider validation receipt does not match the connection")]
     Mismatch,
 }
 
@@ -88,7 +114,10 @@ impl ProviderValidationReceipts {
             .await
             .map_err(ProviderValidationReceiptError::Open)?;
         validate_stream(&stream.cached_info().config)?;
-        Ok(Self { stream })
+        Ok(Self {
+            stream,
+            context: context.clone(),
+        })
     }
 
     /// Verifies evidence for an authenticated tenant and an authoritative
@@ -100,15 +129,31 @@ impl ProviderValidationReceipts {
         revision: StreamPosition,
         validation_id: &ProviderValidationId,
     ) -> Result<VerifiedValidationReceipt, ProviderValidationReceiptError> {
+        let data = self.load_receipt(tenant, validation_id).await?;
+        verify_record(&data, tenant, state, revision, validation_id, SystemTime::now())
+    }
+
+    /// Reads the credential pin after admission from the receipt in the committed activation.
+    /// The caller must obtain that reference from protected connection history.
+    /// Its dispatch expiry applies to activation, which has already been committed.
+    /// A legacy receipt can prove prior activation without attesting a credential version.
+    pub async fn active_credential_pin(
+        &self,
+        tenant: &TenantAccount,
+        state: &ProviderConnectionState,
+        validation_id: &ProviderValidationId,
+    ) -> Result<Option<ValidatedCredentialPin>, ProviderValidationReceiptError> {
+        let data = self.load_receipt(tenant, validation_id).await?;
+        verify_active_record(&data, tenant, state, validation_id)
+    }
+
+    async fn load_receipt(
+        &self,
+        tenant: &TenantAccount,
+        validation_id: &ProviderValidationId,
+    ) -> Result<axum::body::Bytes, ProviderValidationReceiptError> {
         let subject = receipt_subject(tenant, validation_id)?;
-        validate_stream(
-            &self
-                .stream
-                .get_info()
-                .await
-                .map_err(ProviderValidationReceiptError::Inspect)?
-                .config,
-        )?;
+        self.check_stream().await?;
         let message = self
             .stream
             .get_last_raw_message_by_subject(&subject)
@@ -120,14 +165,17 @@ impl ProviderValidationReceipts {
         if message.subject.as_str() != subject {
             return Err(ProviderValidationReceiptError::Integrity);
         }
+        Ok(message.payload)
+    }
 
-        verify_record(
-            &message.payload,
-            tenant,
-            state,
-            revision,
-            validation_id,
-            SystemTime::now(),
+    async fn check_stream(&self) -> Result<(), ProviderValidationReceiptError> {
+        validate_stream(
+            &self
+                .stream
+                .get_info()
+                .await
+                .map_err(ProviderValidationReceiptError::Inspect)?
+                .config,
         )
     }
 }
@@ -156,15 +204,14 @@ fn receipt_subject(
     Ok(format!("{SUBJECT_PREFIX}.{tenant}.{id}"))
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum ValidationKind {
     OpenaiResponsesBearerActivationV1,
+    OpenaiResponsesBearerActivationV2,
 }
 
-#[derive(Deserialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize))]
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
 enum SubjectEvidence {
     Fingerprint { value: String },
@@ -173,8 +220,7 @@ enum SubjectEvidence {
 
 // The validator attests the upstream observation and its catalog mapping.
 // Absence of a provider subject requires an explicit unavailable observation.
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ReceiptRecord {
     kind: ValidationKind,
@@ -191,8 +237,68 @@ struct ReceiptRecord {
     catalog_version: String,
     catalog_definition_sha256: String,
     provider_subject: SubjectEvidence,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    credential_pin: Option<CredentialPinRecord>,
     issued_at: u64,
     expires_at: u64,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CredentialPinRecord {
+    version: u64,
+    credential_sha256: String,
+}
+
+impl ReceiptRecord {
+    fn validated_pin(&self) -> Result<Option<ValidatedCredentialPin>, ProviderValidationReceiptError> {
+        type Error = ProviderValidationReceiptError;
+        match (&self.kind, &self.credential_pin) {
+            (ValidationKind::OpenaiResponsesBearerActivationV1, None) => Ok(None),
+            (ValidationKind::OpenaiResponsesBearerActivationV2, Some(pin)) => Ok(Some(ValidatedCredentialPin {
+                version: CredentialVersion::new(pin.version).map_err(|_| Error::Malformed)?,
+                credential_digest: parse_sha256(&pin.credential_sha256)?,
+            })),
+            _ => Err(Error::Malformed),
+        }
+    }
+}
+
+fn receipt_record(
+    bytes: &[u8],
+    tenant: &TenantAccount,
+    id: &ProviderValidationId,
+) -> Result<ReceiptRecord, ProviderValidationReceiptError> {
+    type Error = ProviderValidationReceiptError;
+    if hex::encode(Sha256Digest::of(bytes).as_bytes()) != id.as_str() {
+        return Err(Error::Integrity);
+    }
+    let record: ReceiptRecord = serde_json::from_slice(bytes).map_err(|_| Error::Malformed)?;
+    if record.tenant != tenant.as_str() {
+        return Err(Error::Mismatch);
+    }
+    Ok(record)
+}
+
+fn verify_active_record(
+    bytes: &[u8],
+    tenant: &TenantAccount,
+    state: &ProviderConnectionState,
+    id: &ProviderValidationId,
+) -> Result<Option<ValidatedCredentialPin>, ProviderValidationReceiptError> {
+    type Error = ProviderValidationReceiptError;
+    let record = receipt_record(bytes, tenant, id)?;
+    let route = responses_route(state, v1alpha1::ProviderConnectionLifecycle::Active).ok_or(Error::Mismatch)?;
+    if !route.matches(&record)
+        || route.connection_id != record.connection_id
+        || route.binding_id != record.binding_id
+        || route.configuration_digest != parse_sha256(&record.configuration_sha256)?
+        || route.binding_digest != parse_sha256(&record.binding_configuration_sha256)?
+        || route.provider_subject != record.provider_subject
+    {
+        return Err(Error::Mismatch);
+    }
+    record.validated_pin()
 }
 
 fn verify_record(
@@ -205,11 +311,8 @@ fn verify_record(
 ) -> Result<VerifiedValidationReceipt, ProviderValidationReceiptError> {
     type Error = ProviderValidationReceiptError;
 
-    if hex::encode(Sha256Digest::of(bytes).as_bytes()) != id.as_str() {
-        return Err(Error::Integrity);
-    }
-    let record: ReceiptRecord = serde_json::from_slice(bytes).map_err(|_| Error::Malformed)?;
-    if record.tenant != tenant.as_str() || record.revision != revision.as_u64() {
+    let record = receipt_record(bytes, tenant, id)?;
+    if record.revision != revision.as_u64() {
         return Err(Error::Mismatch);
     }
     let now = now.duration_since(UNIX_EPOCH).map_err(|_| Error::Expired)?.as_secs();
@@ -219,8 +322,11 @@ fn verify_record(
     let expires_at = UNIX_EPOCH
         .checked_add(Duration::from_secs(record.expires_at))
         .ok_or(Error::Malformed)?;
-    let ValidationKind::OpenaiResponsesBearerActivationV1 = record.kind;
-    verify_responses_route(state, &record).ok_or(Error::Mismatch)?;
+    let route = responses_route(state, v1alpha1::ProviderConnectionLifecycle::Pending).ok_or(Error::Mismatch)?;
+    if !route.matches(&record) {
+        return Err(Error::Mismatch);
+    }
+    let credential_pin = record.validated_pin()?;
 
     let connection_id = ProviderConnectionId::parse(record.connection_id).map_err(|_| Error::Malformed)?;
     let provider_subject = match record.provider_subject {
@@ -244,6 +350,7 @@ fn verify_record(
     Ok(VerifiedValidationReceipt {
         validation: verified,
         expires_at,
+        credential_pin,
     })
 }
 
@@ -256,9 +363,46 @@ fn parse_sha256(value: &str) -> Result<Sha256Digest, ProviderValidationReceiptEr
     .map_err(|_| ProviderValidationReceiptError::Malformed)
 }
 
-fn verify_responses_route(state: &ProviderConnectionState, record: &ReceiptRecord) -> Option<()> {
+struct ResponsesRoute<'a> {
+    connection_id: &'a str,
+    binding_id: &'a str,
+    configuration_digest: Sha256Digest,
+    binding_digest: Sha256Digest,
+    provider: &'a str,
+    base_url: &'a str,
+    served_model: &'a str,
+    provider_revision: Option<&'a str>,
+    catalog_model_id: &'a str,
+    catalog_version: &'a str,
+    catalog_digest: Sha256Digest,
+    provider_subject: SubjectEvidence,
+}
+
+impl ResponsesRoute<'_> {
+    fn matches(&self, record: &ReceiptRecord) -> bool {
+        self.base_url == record.base_url
+            && self.served_model == record.served_model
+            && self.provider_revision == record.provider_revision.as_deref()
+            && self.catalog_model_id == record.catalog_model_id
+            && self.catalog_version == record.catalog_version
+            && parse_sha256(&record.catalog_definition_sha256).is_ok_and(|digest| self.catalog_digest == digest)
+    }
+}
+
+fn responses_route(
+    state: &ProviderConnectionState,
+    lifecycle: v1alpha1::ProviderConnectionLifecycle,
+) -> Option<ResponsesRoute<'_>> {
     let state_v1::state::State::Present(connection) = state.state.as_ref()? else {
         return None;
+    };
+    if connection.lifecycle.as_known() != Some(lifecycle) {
+        return None;
+    }
+    let binding_lifecycle = match lifecycle {
+        v1alpha1::ProviderConnectionLifecycle::Pending => v1alpha1::CredentialBindingLifecycle::Pending,
+        v1alpha1::ProviderConnectionLifecycle::Active => v1alpha1::CredentialBindingLifecycle::Active,
+        _ => return None,
     };
     let configuration = connection.configuration.as_option()?;
     let [protocol] = configuration.supported_protocols.as_slice() else {
@@ -272,34 +416,46 @@ fn verify_responses_route(state: &ProviderConnectionState, record: &ReceiptRecor
     else {
         return None;
     };
-    let pending_binding = connection
+    let binding = connection
         .bindings
         .iter()
-        .find(|binding| binding.lifecycle.as_known() == Some(v1alpha1::CredentialBindingLifecycle::Pending))?;
-    let v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(authentication) = pending_binding
+        .find(|state| state.lifecycle.as_known() == Some(binding_lifecycle))?
         .binding
-        .as_option()?
-        .configuration
-        .as_option()?
-        .authentication
-        .as_ref()?
+        .as_option()?;
+    let v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(authentication) =
+        binding.configuration.as_option()?.authentication.as_ref()?
     else {
         return None;
     };
+    if configuration.access_scope.as_known() != Some(v1alpha1::ProviderAccessScope::Managed)
+        || protocol.as_known() != Some(v1alpha1::ProviderProtocol::OpenaiResponses)
+        || authentication.authorization.as_known() != Some(v1alpha1::AuthorizationScheme::BearerToken)
+    {
+        return None;
+    }
     let catalog_pin = offering.catalog_pin.as_option()?;
     let version = catalog_pin.version_ref.as_option()?;
-    let catalog_digest = Sha256Digest::from_digest(catalog_pin.definition_digest.as_option()?).ok()?;
+    let provider_subject = configuration
+        .provider_subject
+        .as_option()
+        .map_or(SubjectEvidence::Unavailable, |subject| SubjectEvidence::Fingerprint {
+            value: subject.value.clone(),
+        });
 
-    (configuration.access_scope.as_known() == Some(v1alpha1::ProviderAccessScope::Managed)
-        && protocol.as_known() == Some(v1alpha1::ProviderProtocol::OpenaiResponses)
-        && authentication.authorization.as_known() == Some(v1alpha1::AuthorizationScheme::BearerToken)
-        && endpoint.base_url == record.base_url
-        && offering.identifier.as_option()?.value == record.served_model
-        && offering.provider_revision == record.provider_revision
-        && version.model_id == record.catalog_model_id
-        && version.version == record.catalog_version
-        && catalog_digest == parse_sha256(&record.catalog_definition_sha256).ok()?)
-    .then_some(())
+    Some(ResponsesRoute {
+        connection_id: &connection.id.as_option()?.value,
+        binding_id: &binding.id.as_option()?.value,
+        configuration_digest: Sha256Digest::from_digest(connection.configuration_digest.as_option()?).ok()?,
+        binding_digest: Sha256Digest::from_digest(binding.configuration_digest.as_option()?).ok()?,
+        provider: &configuration.provider.as_option()?.value,
+        base_url: &endpoint.base_url,
+        served_model: &offering.identifier.as_option()?.value,
+        provider_revision: offering.provider_revision.as_deref(),
+        catalog_model_id: &version.model_id,
+        catalog_version: &version.version,
+        catalog_digest: Sha256Digest::from_digest(catalog_pin.definition_digest.as_option()?).ok()?,
+        provider_subject,
+    })
 }
 
 #[cfg(test)]

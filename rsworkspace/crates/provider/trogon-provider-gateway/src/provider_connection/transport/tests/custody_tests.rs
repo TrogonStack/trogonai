@@ -6,12 +6,12 @@ use tokio_util::sync::CancellationToken;
 use trogon_credential_aggregate::proto::active_state_to_proto;
 use trogon_credential_domain::{
     AllowedHosts, AllowedRuntimeServices, AuditCorrelationId, ConfiguredReleasePolicy, CredentialFingerprint,
-    CredentialIdentity, CredentialKey, CredentialKind, CredentialOwnerId, CredentialScope, InjectionLocation,
-    InjectionLocations, RuntimeReleasePolicy, RuntimeServiceId, SourceKind,
+    CredentialIdentity, CredentialKey, CredentialKind, CredentialOwnerId, CredentialRef, CredentialScope,
+    InjectionLocation, InjectionLocations, RuntimeReleasePolicy, RuntimeServiceId, SourceKind,
 };
 use trogon_decider_runtime::CommandId;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_secret_store::{InMemorySecretStore, SecretStorePut};
+use trogon_secret_store::{InMemorySecretStore, SecretStorePut, SecretStoreRotate};
 use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService, ServiceXkey, TenantAccount};
 use trogon_secrets_service::{
     AdmissionLimit, CredentialRelease, InMemoryCredentialStates, RecordingReleaseAudit, ReleaseCredential,
@@ -22,24 +22,26 @@ use trogon_std::time::SystemClock;
 use trogonai_proto::agents::agents::v1alpha1::Digest;
 use trogonai_proto::gateway::credentials::state_v1::CredentialStateSnapshot;
 use trogonai_proto::model_access::provider_connections::v1alpha1;
-use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use super::*;
 use crate::provider_connection::commands::domain::{CredentialBindingId, ProviderConnectionId, Sha256Digest};
 use crate::provider_connection::commands::{
     ActivateProviderConnection, RegisterProviderConnection, RevokeProviderConnection,
 };
+use crate::provider_connection::constants::{CUSTODY_STREAM, CUSTODY_SUBJECTS};
 use crate::provider_connection::credential_release::{
-    ModelCredentialBinding, ModelCredentialMapping, ModelCredentialMappings, ModelCredentialRelease,
+    ModelCredentialBinding, ModelCredentialRelease, ModelCredentialValidation,
 };
+use crate::provider_connection::custody_inventory::{CustodyEntry, ProviderCustodyInventory};
 use crate::provider_connection::history::ProviderConnectionHistory;
 use crate::provider_connection::management::ProviderConnectionManagement;
 use crate::provider_connection::tests::registration;
-use crate::provider_connection::validation::{ProviderValidationReceipts, tests::publish_fixture};
+use crate::provider_connection::validation::{ProviderValidationReceipts, tests::publish_fixture_with_pin};
 
 const STREAM: &str = "PROVIDER_CUSTODY_REQUEST_TEST";
 const PREFIX: &str = "model-access.events.provider-connections";
 const RUNTIME: &str = "model-access";
+const VALIDATOR: &str = "model-validator";
 const REFERENCE: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const BODY: &[u8] = br#"{"model":"gpt-4.1","input":"fixture","stream":true}"#;
 const RESPONSE: &[u8] = b"event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n";
@@ -47,7 +49,7 @@ const RESPONSE: &[u8] = b"event: response.completed\ndata: {\"type\":\"response.
 /// The validator receipt, upstream listener and in-memory key backend are
 /// fixtures. Management, receipt verification, release and TLS run end to end.
 #[tokio::test]
-async fn sends_a_provider_turn_using_custody_and_refuses_the_next_turn_after_revocation() {
+async fn settings_resolve_custody_and_pin_the_validated_key_until_rotation_or_revocation() {
     let (transport, listener, tls) = local_tls_transport().await;
     let approved_uri = transport.approved_uri.clone();
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
@@ -89,7 +91,94 @@ async fn sends_a_provider_turn_using_custody_and_refuses_the_next_turn_after_rev
     let pending = management.read(&tenant, &connection).await.unwrap();
     assert_eq!(pending.revision, Some(pending_position));
 
-    let validation_id = publish_fixture(&js, &tenant, &registration, pending_position).await;
+    let fixture_value = SecretString::new(KeyPair::new_user().public_key()).unwrap();
+    let (custody, key, audit, service_xkey, rotation) = custody_fixture(&tenant, fixture_value.clone()).await;
+    let shutdown = CancellationToken::new();
+    let release_task = tokio::spawn(
+        ReleaseServer::new(client.clone(), Arc::new(custody), AdmissionLimit::default()).run(shutdown.clone()),
+    );
+    wait_for_release_server(&client, &tenant).await;
+
+    js.create_stream(jetstream::stream::Config {
+        name: CUSTODY_STREAM.to_owned(),
+        subjects: vec![CUSTODY_SUBJECTS.to_owned()],
+        allow_atomic_publish: true,
+        deny_delete: true,
+        deny_purge: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let inventory = ProviderCustodyInventory::open(&js).await.unwrap();
+    assert!(inventory.resolve(&pinned, &pending.state).await.is_err());
+    let configuration = registration.configuration.as_option().unwrap();
+    let entry = serde_json::json!({
+        "tenant": tenant.as_str(),
+        "secret_ref": REFERENCE,
+        "parent_node_id": configuration.parent.as_option().unwrap().value,
+        "provider_id": configuration.provider.as_option().unwrap().value,
+        "base_url": format!("https://{}/v1", approved_uri.authority().unwrap()),
+        "credential_owner": key.owner_id().as_str(),
+        "credential_id": key.credential_id().to_string(),
+    });
+    inventory
+        .publish(serde_json::from_value::<CustodyEntry>(entry.clone()).unwrap())
+        .await
+        .unwrap();
+    inventory
+        .publish(serde_json::from_value::<CustodyEntry>(entry.clone()).unwrap())
+        .await
+        .unwrap();
+    let mut reassigned = entry;
+    reassigned["credential_id"] = serde_json::json!(uuid::Uuid::new_v4().to_string());
+    assert!(
+        inventory
+            .publish(serde_json::from_value::<CustodyEntry>(reassigned).unwrap())
+            .await
+            .is_err()
+    );
+    let another_tenant = ModelCredentialBinding::new(
+        TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap(),
+        pinned.connection_id().clone(),
+        pinned.binding_id().clone(),
+    );
+    assert!(inventory.resolve(&another_tenant, &pending.state).await.is_err());
+    let mappings = inventory.resolve(&pinned, &pending.state).await.unwrap();
+    mappings
+        .verify_pending_binding(&pinned, &pending.state, &approved_uri)
+        .unwrap();
+    let runtime = RuntimeService::new(&RuntimeServiceId::new(RUNTIME).unwrap()).unwrap();
+    let validator_runtime = RuntimeService::new(&RuntimeServiceId::new(VALIDATOR).unwrap()).unwrap();
+    let validator = ModelCredentialValidation::new(
+        mappings,
+        ReleaseClient::new(
+            client.clone(),
+            SystemClock,
+            ReleaseClientConfig::new(validator_runtime, service_xkey.clone()),
+        ),
+        &runtime,
+    )
+    .unwrap();
+    let authorized_probe = validator
+        .authorize_versioned_request(
+            &pinned,
+            &pending.state,
+            &approved_uri,
+            AuditCorrelationId::new("provider-validation-custody").unwrap(),
+            request(&approved_uri),
+        )
+        .await
+        .unwrap();
+    let validation_id = publish_fixture_with_pin(
+        &js,
+        &tenant,
+        &registration,
+        pending_position,
+        authorized_probe.credential_version().unwrap(),
+        authorized_probe.credential_digest(),
+    )
+    .await;
+    drop(authorized_probe);
     let receipts = ProviderValidationReceipts::open(&js).await.unwrap();
     let verified = receipts
         .verify(&tenant, &pending.state, pending_position, &validation_id)
@@ -108,28 +197,17 @@ async fn sends_a_provider_turn_using_custody_and_refuses_the_next_turn_after_rev
         .await
         .unwrap();
 
-    let fixture_value = SecretString::new(KeyPair::new_user().public_key()).unwrap();
-    let (custody, key, audit, service_xkey) = custody_fixture(&tenant, fixture_value.clone()).await;
-    let shutdown = CancellationToken::new();
-    let release_task = tokio::spawn(
-        ReleaseServer::new(client.clone(), Arc::new(custody), AdmissionLimit::default()).run(shutdown.clone()),
+    let (active, committed_receipt) = history.load_active(&tenant, &connection).await.unwrap().unwrap();
+    assert_eq!(committed_receipt, validation_id);
+    let pin = receipts
+        .active_credential_pin(&tenant, &active, &committed_receipt)
+        .await
+        .unwrap()
+        .unwrap();
+    let model_credentials = ModelCredentialRelease::new(
+        inventory.resolve(&pinned, &active).await.unwrap(),
+        ReleaseClient::new(client, SystemClock, ReleaseClientConfig::new(runtime, service_xkey)),
     );
-    wait_for_release_server(&client, &tenant).await;
-
-    let runtime = RuntimeService::new(&RuntimeServiceId::new(RUNTIME).unwrap()).unwrap();
-    let client = ReleaseClient::new(client, SystemClock, ReleaseClientConfig::new(runtime, service_xkey));
-    let mappings = ModelCredentialMappings::new([ModelCredentialMapping::new(
-        pinned.clone(),
-        Sha256Digest::of(&registration.configuration_bytes),
-        Sha256Digest::of(&binding.configuration_bytes),
-        SecretRef {
-            id: REFERENCE.to_owned(),
-        },
-        key.clone(),
-    )
-    .unwrap()])
-    .unwrap();
-    let model_credentials = ModelCredentialRelease::new(mappings, client);
 
     let upstream = tokio::spawn(async move {
         let (socket, _) = listener.accept().await.unwrap();
@@ -151,15 +229,15 @@ async fn sends_a_provider_turn_using_custody_and_refuses_the_next_turn_after_rev
         stream.write_all(RESPONSE).await.unwrap();
         stream.shutdown().await.unwrap();
     });
-    let active = history.load(&tenant, &connection).await.unwrap();
     let correlation = AuditCorrelationId::new("provider-turn-custody").unwrap();
     let authorized = model_credentials
-        .authorize_request(
+        .authorize_pinned_request(
             &pinned,
             &active,
             &approved_uri,
             correlation.clone(),
             request(&approved_uri),
+            (pin.version(), pin.credential_digest()),
         )
         .await
         .unwrap();
@@ -173,9 +251,10 @@ async fn sends_a_provider_turn_using_custody_and_refuses_the_next_turn_after_rev
     upstream.await.unwrap();
 
     let releases = audit.releases();
-    let [release] = releases.as_slice() else {
-        panic!("the single provider turn should release a credential once");
+    let [validated, release] = releases.as_slice() else {
+        panic!("validation and inference should each release once");
     };
+    assert_eq!(validated.request().runtime_service().as_str(), VALIDATOR);
     let released = release.request();
     assert_eq!(released.tenant().to_string(), tenant.to_string());
     assert_eq!(released.runtime_service().as_str(), RUNTIME);
@@ -187,6 +266,23 @@ async fn sends_a_provider_turn_using_custody_and_refuses_the_next_turn_after_rev
         released.location(),
         &InjectionLocation::header("authorization").unwrap()
     );
+
+    rotation.rotate().await;
+    assert!(matches!(
+        model_credentials
+            .authorize_pinned_request(
+                &pinned,
+                &active,
+                &approved_uri,
+                AuditCorrelationId::new("provider-turn-after-rotation").unwrap(),
+                request(&approved_uri),
+                (pin.version(), pin.credential_digest()),
+            )
+            .await,
+        Err(ModelCredentialReleaseError::Custody(_)),
+    ));
+    assert_eq!(audit.releases().len(), 2);
+    assert_eq!(audit.denials().len(), 1);
 
     management
         .revoke(
@@ -210,11 +306,42 @@ async fn sends_a_provider_turn_using_custody_and_refuses_the_next_turn_after_rev
             .await,
         Err(ModelCredentialReleaseError::IneligibleBinding)
     ));
-    assert_eq!(audit.releases().len(), 1);
-    assert!(audit.denials().is_empty());
+    assert_eq!(audit.releases().len(), 2);
+    assert_eq!(audit.denials().len(), 1);
 
     shutdown.cancel();
     release_task.await.unwrap().unwrap();
+}
+
+struct RotationFixture {
+    store: InMemorySecretStore,
+    states: InMemoryCredentialStates,
+    key: CredentialKey,
+    version: CredentialRef,
+}
+
+impl RotationFixture {
+    async fn rotate(&self) {
+        let replacement = SecretString::new(KeyPair::new_user().public_key()).unwrap();
+        let next = self.store.rotate(&self.version, replacement).await.unwrap();
+        set_current(&self.states, &self.key, &next);
+    }
+}
+
+fn set_current(states: &InMemoryCredentialStates, key: &CredentialKey, version: &CredentialRef) {
+    states.set(
+        key.clone(),
+        CredentialStateSnapshot {
+            state: Some(
+                active_state_to_proto(
+                    version,
+                    &CredentialFingerprint::new("fixture-fingerprint").unwrap(),
+                    &[],
+                )
+                .into(),
+            ),
+        },
+    );
 }
 
 async fn custody_fixture(
@@ -225,6 +352,7 @@ async fn custody_fixture(
     CredentialKey,
     RecordingReleaseAudit,
     ServiceXkey,
+    RotationFixture,
 ) {
     let owner = CredentialOwnerId::new("model-provider-test").unwrap();
     let credential = CredentialIdentity::derive(
@@ -235,25 +363,19 @@ async fn custody_fixture(
     let store = InMemorySecretStore::default();
     let version = store.put(credential, value).await.unwrap();
     let states = InMemoryCredentialStates::new();
-    states.set(
-        key.clone(),
-        CredentialStateSnapshot {
-            state: Some(
-                active_state_to_proto(
-                    &version,
-                    &CredentialFingerprint::new("fixture-fingerprint").unwrap(),
-                    &[],
-                )
-                .into(),
-            ),
-        },
-    );
+    set_current(&states, &key, &version);
+    let rotation = RotationFixture {
+        states: states.clone(),
+        store: store.clone(),
+        key: key.clone(),
+        version,
+    };
 
     let owners = StaticTenantOwners::new().with_owner(ServiceTenantAccount::parse(&tenant.to_string()).unwrap(), owner);
     let policy = ConfiguredReleasePolicy::try_from(
         RuntimeReleasePolicy::default()
             .with_allowed_hosts(AllowedHosts::only([PROVIDER_HOST]).unwrap())
-            .with_allowed_runtime_services(AllowedRuntimeServices::only([RUNTIME]).unwrap())
+            .with_allowed_runtime_services(AllowedRuntimeServices::only([RUNTIME, VALIDATOR]).unwrap())
             .with_injection_locations(InjectionLocations::new([
                 InjectionLocation::header("authorization").unwrap()
             ])),
@@ -265,7 +387,7 @@ async fn custody_fixture(
     let service_xkey = ServiceXkey::from_public_key(&sealer.public_key()).unwrap();
     let audit = RecordingReleaseAudit::new();
     let release = CredentialRelease::new(owners, policies, states, store, audit.clone(), sealer, SystemClock);
-    (release, key, audit, service_xkey)
+    (release, key, audit, service_xkey, rotation)
 }
 
 async fn wait_for_release_server(client: &async_nats::Client, tenant: &TenantAccount) {

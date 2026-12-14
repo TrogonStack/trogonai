@@ -1,7 +1,6 @@
 //! Operator-scoped invocation using an admitted connection and native custody.
 
 use std::path::Path;
-use std::time::Duration;
 
 use axum::http::header::{ACCEPT, CONTENT_TYPE};
 use axum::http::{Request, Uri};
@@ -14,13 +13,14 @@ use trogon_provider_gateway::provider_connection::commands::domain::{
     CredentialBindingId, ProviderConnectionId, Sha256Digest,
 };
 use trogon_provider_gateway::provider_connection::credential_release::{
-    AuthorizedModelRequest, ModelCredentialBinding, ModelCredentialMapping, ModelCredentialMappings,
-    ModelCredentialRelease,
+    ModelCredentialBinding, ModelCredentialMapping, ModelCredentialMappings, ModelCredentialRelease,
 };
+use trogon_provider_gateway::provider_connection::custody_inventory::ProviderCustodyInventory;
 use trogon_provider_gateway::provider_connection::history::ProviderConnectionHistory;
 use trogon_provider_gateway::provider_connection::transport::{
     ProviderResponse, ProviderTransport, ProviderTransportError,
 };
+use trogon_provider_gateway::provider_connection::validation::ProviderValidationReceipts;
 use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService, ServiceXkey, TenantAccount};
 use trogon_std::env::SystemEnv;
 use trogon_std::time::SystemClock;
@@ -28,9 +28,7 @@ use trogonai_proto::agents::agents::v1alpha1::Digest;
 use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 use trogonai_proto::secrets::v1alpha1::SecretRef;
 
-const MAX_REQUEST_BYTES: u64 = 4 * 1024 * 1024;
-pub(crate) const NATS_TIMEOUT: Duration = Duration::from_secs(10);
-const PROVIDER_TIMEOUT: Duration = Duration::from_secs(120);
+use crate::constants::{MAX_REQUEST_BYTES, NATS_TIMEOUT, PROVIDER_TIMEOUT};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,11 +40,11 @@ pub(crate) struct Settings {
     pub(crate) history_subject_prefix: String,
     connection_id: String,
     binding_id: String,
-    connection_sha256: String,
-    binding_sha256: String,
-    secret_ref: String,
-    credential_owner: String,
-    credential_id: String,
+    connection_sha256: Option<String>,
+    binding_sha256: Option<String>,
+    secret_ref: Option<String>,
+    credential_owner: Option<String>,
+    credential_id: Option<String>,
     model: String,
 }
 
@@ -55,6 +53,34 @@ pub(crate) struct Route {
     pub(crate) connection_id: ProviderConnectionId,
     pub(crate) binding: ModelCredentialBinding,
     pub(crate) model: String,
+}
+
+pub(crate) enum CredentialSource {
+    Configured(ModelCredentialMappings),
+    CustodyInventory,
+}
+
+impl CredentialSource {
+    pub(crate) fn requires_pin(&self) -> bool {
+        matches!(self, Self::CustodyInventory)
+    }
+
+    pub(crate) async fn resolve(
+        self,
+        jetstream: &async_nats::jetstream::Context,
+        route: &Route,
+        state: &ProviderConnectionState,
+    ) -> Result<ModelCredentialMappings, ModelRequestError> {
+        match self {
+            Self::Configured(mappings) => Ok(mappings),
+            Self::CustodyInventory => ProviderCustodyInventory::open(jetstream)
+                .await
+                .map_err(|_| ModelRequestError::Credential)?
+                .resolve(&route.binding, state)
+                .await
+                .map_err(|_| ModelRequestError::Credential),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -158,23 +184,64 @@ async fn invoke(
     client: async_nats::Client,
     request: Vec<u8>,
 ) -> Result<ProviderResponse, ModelRequestError> {
-    let (route, mappings, release_config) = settings.authority()?;
-    let stream = async_nats::jetstream::new(client.clone())
+    let (route, credentials, release_config) = settings.authority()?;
+    let jetstream = async_nats::jetstream::new(client.clone());
+    let stream = jetstream
         .get_stream(&settings.history_stream)
         .await
         .map_err(|_| ModelRequestError::History)?;
     let history = ProviderConnectionHistory::new(stream, &settings.history_subject_prefix)
         .map_err(|_| ModelRequestError::History)?;
-    let release = ModelCredentialRelease::new(mappings, ReleaseClient::new(client, SystemClock, release_config));
     let correlation =
         AuditCorrelationId::new(uuid::Uuid::new_v4().to_string()).map_err(|_| ModelRequestError::InvalidSettings)?;
 
-    let state = load_current(&history, &route).await?;
+    let (state, receipt_id) =
+        tokio::time::timeout(NATS_TIMEOUT, history.load_active(&route.tenant, &route.connection_id))
+            .await
+            .map_err(|_| ModelRequestError::History)?
+            .map_err(|_| ModelRequestError::History)?
+            .ok_or(ModelRequestError::RouteDenied)?;
+    let receipts = ProviderValidationReceipts::open(&jetstream)
+        .await
+        .map_err(|_| ModelRequestError::Credential)?;
+    let pin = receipts
+        .active_credential_pin(&route.tenant, &state, &receipt_id)
+        .await
+        .map_err(|_| ModelRequestError::Credential)?;
+    if credentials.requires_pin() && pin.is_none() {
+        return Err(ModelRequestError::Credential);
+    }
+    let mappings = credentials.resolve(&jetstream, &route, &state).await?;
+    let release = ModelCredentialRelease::new(mappings, ReleaseClient::new(client, SystemClock, release_config));
     let uri = responses_uri(&state, &route.model)?;
     let transport = ProviderTransport::prepare(&uri, PROVIDER_TIMEOUT)
         .await
         .map_err(|_| ModelRequestError::Transport)?;
-    let authorized = authorize(&release, &route, &state, &uri, &correlation, request).await?;
+    let request = Request::post(uri.clone())
+        .header(CONTENT_TYPE, "application/json")
+        .header(ACCEPT, "text/event-stream")
+        .body(request)
+        .map_err(|_| ModelRequestError::InvalidRequest)?;
+    let authorized = match pin {
+        Some(pin) => {
+            release
+                .authorize_pinned_request(
+                    &route.binding,
+                    &state,
+                    &uri,
+                    correlation.clone(),
+                    request,
+                    (pin.version(), pin.credential_digest()),
+                )
+                .await
+        }
+        None => {
+            release
+                .authorize_request(&route.binding, &state, &uri, correlation.clone(), request)
+                .await
+        }
+    }
+    .map_err(|_| ModelRequestError::Credential)?;
 
     // A revoke or other change during egress preparation or credential release
     // prevents the send. This read is not an atomic send/revocation fence.
@@ -205,28 +272,6 @@ async fn load_current(
         .await
         .map_err(|_| ModelRequestError::History)?
         .map_err(|_| ModelRequestError::History)
-}
-
-async fn authorize<N: trogon_nats::RequestClient>(
-    release: &ModelCredentialRelease<N, SystemClock>,
-    route: &Route,
-    state: &ProviderConnectionState,
-    uri: &Uri,
-    correlation: &AuditCorrelationId,
-    request: Vec<u8>,
-) -> Result<AuthorizedModelRequest<Vec<u8>>, ModelRequestError>
-where
-    N::RequestError: 'static,
-{
-    let request = Request::post(uri.clone())
-        .header(CONTENT_TYPE, "application/json")
-        .header(ACCEPT, "text/event-stream")
-        .body(request)
-        .map_err(|_| ModelRequestError::InvalidRequest)?;
-    release
-        .authorize_request(&route.binding, state, uri, correlation.clone(), request)
-        .await
-        .map_err(|_| ModelRequestError::Credential)
 }
 
 fn validate_request(bytes: &[u8], model: &str) -> Result<(), ModelRequestError> {
@@ -309,26 +354,38 @@ impl Settings {
         toml::from_str(&content).map_err(|_| ModelRequestError::InvalidSettings)
     }
 
-    pub(crate) fn authority(&self) -> Result<(Route, ModelCredentialMappings, ReleaseClientConfig), ModelRequestError> {
+    pub(crate) fn authority(&self) -> Result<(Route, CredentialSource, ReleaseClientConfig), ModelRequestError> {
         let tenant = setting(TenantAccount::parse(&self.tenant), "tenant")?;
         let connection_id = setting(ProviderConnectionId::parse(&self.connection_id), "connection_id")?;
         let binding_id = setting(CredentialBindingId::parse(&self.binding_id), "binding_id")?;
         let binding = ModelCredentialBinding::new(tenant.clone(), connection_id.clone(), binding_id);
-        let owner = setting(CredentialOwnerId::new(&self.credential_owner), "credential_owner")?;
-        let credential = setting(CredentialId::new(&self.credential_id), "credential_id")?;
-        let mapping = setting(
-            ModelCredentialMapping::new(
-                binding.clone(),
-                digest(&self.connection_sha256, "connection_sha256")?,
-                digest(&self.binding_sha256, "binding_sha256")?,
-                SecretRef {
-                    id: self.secret_ref.clone(),
-                },
-                CredentialKey::new(owner, credential),
-            ),
-            "custody binding",
-        )?;
-        let mappings = setting(ModelCredentialMappings::new([mapping]), "custody binding")?;
+        let credentials = match (
+            self.connection_sha256.as_deref(),
+            self.binding_sha256.as_deref(),
+            self.secret_ref.as_deref(),
+            self.credential_owner.as_deref(),
+            self.credential_id.as_deref(),
+        ) {
+            (None, None, None, None, None) => CredentialSource::CustodyInventory,
+            (Some(connection), Some(binding_digest), Some(reference), Some(owner), Some(credential)) => {
+                let owner = setting(CredentialOwnerId::new(owner), "credential_owner")?;
+                let credential = setting(CredentialId::new(credential), "credential_id")?;
+                let mapping = setting(
+                    ModelCredentialMapping::new(
+                        binding.clone(),
+                        digest(connection, "connection_sha256")?,
+                        digest(binding_digest, "binding_sha256")?,
+                        SecretRef {
+                            id: reference.to_owned(),
+                        },
+                        CredentialKey::new(owner, credential),
+                    ),
+                    "custody binding",
+                )?;
+                CredentialSource::Configured(setting(ModelCredentialMappings::new([mapping]), "custody binding")?)
+            }
+            _ => return Err(ModelRequestError::InvalidSetting("partial legacy custody mapping")),
+        };
         let service = setting(RuntimeServiceId::new(&self.runtime_service), "runtime_service")?;
         let service = setting(RuntimeService::new(&service), "runtime_service")?;
         let xkey = setting(
@@ -345,13 +402,13 @@ impl Settings {
                 binding,
                 model: self.model.clone(),
             },
-            mappings,
+            credentials,
             ReleaseClientConfig::new(service, xkey),
         ))
     }
 }
 
-fn digest(value: &str, name: &'static str) -> Result<Sha256Digest, ModelRequestError> {
+pub(crate) fn digest(value: &str, name: &'static str) -> Result<Sha256Digest, ModelRequestError> {
     let value = setting(hex::decode(value), name)?;
     setting(
         Sha256Digest::from_digest(&Digest {

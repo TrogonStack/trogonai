@@ -6,7 +6,7 @@ import {
   ProviderProtocol,
   ProviderRoutingEligibility,
 } from '@trogonai/proto';
-import { CircleAlertIcon, PlusIcon, SparklesIcon, Trash2Icon } from 'lucide-react';
+import { CircleAlertIcon, DownloadIcon, PlusIcon, SparklesIcon, Trash2Icon } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { FaultAlert } from '@/components/fault-alert';
@@ -27,6 +27,7 @@ import { Segmented, type SegmentedOption } from '@/components/ui/segmented';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 
+import { useProviderConnectionsClient } from '../context';
 import type { RegistrationDraft } from '../domain/draft';
 import {
   accessScopeLabels,
@@ -36,6 +37,7 @@ import {
   selectableOutputLimits,
   selectableProtocols,
 } from '../domain/labels';
+import { encodeGatewayRegistration } from '../domain/registration-export';
 import { endpointHost } from '../domain/view';
 import { withProtocolAuthorization } from '../forms/binding';
 import { applyPreset, presets, type Preset } from '../forms/presets';
@@ -48,6 +50,7 @@ import {
   type RegistrationFormValues,
 } from '../forms/registration';
 import { BindingFields } from './binding-fields';
+import { credentialScope, CustodyCredentialPicker } from './custody-credential-picker';
 
 const accessScopeOptions: readonly SegmentedOption<string>[] = [
   ProviderAccessScope.MANAGED,
@@ -78,6 +81,8 @@ const sections = [
   { id: 'binding', label: 'Binding' },
   { id: 'profile', label: 'Profile' },
 ] as const;
+
+type RegistrationAction = 'register' | 'download';
 
 interface RegistrationFormProps {
   onSubmit: (draft: RegistrationDraft) => Promise<unknown>;
@@ -289,6 +294,8 @@ export function RegistrationForm({
   initialValues = emptyRegistrationValues,
   initialPreset,
 }: RegistrationFormProps) {
+  const client = useProviderConnectionsClient();
+  const [operatorError, setOperatorError] = useState<string>();
   const [presetKey, setPresetKey] = useState(initialPreset?.key ?? '');
   const schemePicked = useRef(false);
   const [defaultValues, setDefaultValues] = useState(() =>
@@ -298,12 +305,58 @@ export function RegistrationForm({
   const form = useForm({
     defaultValues,
     validators: { onChange: registrationFormSchema },
-    onSubmit: async ({ value }) => {
+    onSubmitMeta: { action: 'register' as RegistrationAction },
+    onSubmit: async ({ value, meta }) => {
       const parsed = registrationFormSchema.safeParse(value);
       if (!parsed.success) return;
-      await onSubmit(toRegistrationDraft(parsed.data));
+      const draft = toRegistrationDraft(parsed.data);
+      const binding = draft.binding.authentication;
+      if (
+        client.listEligibleCredentials &&
+        draft.accessScope === ProviderAccessScope.MANAGED &&
+        draft.endpoint.kind === 'network' &&
+        binding.kind === 'stored-api-key'
+      ) {
+        const scope = credentialScope(draft.parentNodeId, draft.providerId, draft.endpoint.baseUrl);
+        try {
+          const eligible = scope ? await client.listEligibleCredentials(scope) : [];
+          if (!eligible.some(({ secretRef }) => secretRef === binding.secretRef)) {
+            setOperatorError('Select an eligible custody credential for this endpoint.');
+            return;
+          }
+        } catch {
+          setOperatorError('Eligible credentials are unavailable. Try again.');
+          return;
+        }
+      }
+
+      if (meta.action === 'download') {
+        try {
+          const bytes = await encodeGatewayRegistration(draft);
+          const href = URL.createObjectURL(new Blob([Uint8Array.from(bytes)], { type: 'application/protobuf' }));
+          const link = document.createElement('a');
+          link.href = href;
+          link.download = 'provider-registration.binpb';
+          document.body.append(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(href), 0);
+        } catch (error) {
+          setOperatorError(
+            error instanceof Error ? error.message : 'The gateway registration could not be downloaded.',
+          );
+        }
+        return;
+      }
+
+      await onSubmit(draft);
     },
   });
+
+  const submit = (action: RegistrationAction) => {
+    setOperatorError(undefined);
+    void form.handleSubmit({ action });
+  };
 
   const choosePreset = (preset: Preset | undefined) => {
     setPresetKey(preset?.key ?? '');
@@ -324,13 +377,23 @@ export function RegistrationForm({
       onSubmit={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        void form.handleSubmit();
+        submit('register');
       }}
     >
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-[10rem_minmax(0,1fr)]">
         <SectionNav />
         <div className="flex min-w-0 flex-col gap-5">
           <FaultAlert error={submitError} title="The registration was rejected" />
+          {client.mode === 'demo' ? (
+            <p className="text-muted-foreground text-sm">
+              Register connection saves a demo entry. Download gateway registration creates the file for the gateway.
+            </p>
+          ) : null}
+          {operatorError ? (
+            <p role="alert" className="text-danger-ink text-sm">
+              {operatorError}
+            </p>
+          ) : null}
 
           <Section
             id="preset"
@@ -665,15 +728,34 @@ export function RegistrationForm({
                 binding: state.values.binding,
                 accessScope: state.values.accessScope,
                 endpointKind: state.values.endpointKind,
+                parentNodeId: state.values.parentNodeId,
+                providerId: state.values.providerId,
+                baseUrl: state.values.baseUrl,
                 attempted: state.submissionAttempts > 0,
               })}
             >
-              {({ binding, accessScope, endpointKind, attempted }) => (
+              {({ binding, accessScope, endpointKind, parentNodeId, providerId, baseUrl, attempted }) => (
                 <BindingFields
                   idPrefix="initial"
                   value={binding}
                   context={{ accessScope, endpointKind }}
                   showErrors={attempted}
+                  credentialSelection={
+                    client.listEligibleCredentials &&
+                    accessScope === ProviderAccessScope.MANAGED &&
+                    endpointKind === 'network' &&
+                    binding.authenticationKind === 'stored-api-key'
+                      ? (error) => (
+                          <CustodyCredentialPicker
+                            id="initial-custody-credential"
+                            scope={credentialScope(parentNodeId, providerId, baseUrl)}
+                            value={binding.secretRef}
+                            error={error}
+                            onChange={(secretRef) => form.setFieldValue('binding', { ...binding, secretRef })}
+                          />
+                        )
+                      : undefined
+                  }
                   onChange={(next) => {
                     if (next.authorization !== binding.authorization) schemePicked.current = true;
                     form.setFieldValue('binding', next);
@@ -772,9 +854,21 @@ export function RegistrationForm({
           </Link>
           <form.Subscribe selector={(state) => state.isSubmitting}>
             {(submitting) => (
-              <Button type="submit" size="lg" disabled={submitting}>
-                {submitting ? 'Registering...' : 'Register connection'}
-              </Button>
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  disabled={submitting}
+                  onClick={() => submit('download')}
+                >
+                  <DownloadIcon data-icon="inline-start" />
+                  Download gateway registration
+                </Button>
+                <Button type="submit" size="lg" disabled={submitting}>
+                  {submitting ? 'Submitting...' : 'Register connection'}
+                </Button>
+              </>
             )}
           </form.Subscribe>
         </div>

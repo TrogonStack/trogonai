@@ -95,6 +95,14 @@ where
             }
             .into());
         }
+        let version = credential.version();
+        let static_version = request.static_version();
+        if static_version
+            .and_then(|requirement| requirement.expected)
+            .is_some_and(|expected| expected != version)
+        {
+            return Err(DenialReason::StaticVersionMismatch.into());
+        }
         let value = match self.store.get_correlated(&credential, request.correlation_id()).await? {
             SecretMaterial::Plaintext(value) => value,
             SecretMaterial::Verifier(_) => return Err(DenialReason::VerifierOnly.into()),
@@ -105,12 +113,19 @@ where
             .record_release(&record)
             .await
             .map_err(ReleaseFaultError::AuditUnavailable)?;
-        let sealed = self
-            .sealer
-            .seal(&value, &recipient)
-            .map_err(ReleaseFaultError::SealFailed)?;
+        let sealed = if static_version.is_some() {
+            self.sealer.seal_static_version(&value, version, &recipient)
+        } else {
+            self.sealer.seal(&value, &recipient)
+        }
+        .map_err(ReleaseFaultError::SealFailed)?;
         tracing::info!(version = credential.version().get(), tenant = %request.tenant(), credential = %request.credential(), runtime_service = %request.runtime_service(), destination = %request.destination(), location = %request.location(), correlation_id = %request.correlation_id(), "credential released");
-        Ok(SealedRelease::new(sealed, valid_until))
+        let release = SealedRelease::new(sealed, valid_until);
+        if static_version.is_some() {
+            Ok(release.attesting_static_version())
+        } else {
+            Ok(release)
+        }
     }
 
     async fn deny(&self, request: &ReleaseRequest, reason: DenialReason) -> CredentialReleaseError {

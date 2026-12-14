@@ -8,7 +8,7 @@ use tokio_rustls::server::TlsStream;
 
 use super::*;
 
-mod custody;
+mod custody_tests;
 
 const PROVIDER_HOST: &str = "provider.example";
 

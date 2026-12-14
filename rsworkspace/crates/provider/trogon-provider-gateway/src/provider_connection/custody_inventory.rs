@@ -1,0 +1,264 @@
+//! Resolve provider settings against the custodian's scoped, write-once inventory.
+
+use async_nats::HeaderMap;
+use async_nats::header::{NATS_EXPECTED_LAST_SUBJECT_SEQUENCE, NATS_EXPECTED_STREAM};
+use async_nats::jetstream::{
+    Context,
+    stream::{Config, Stream},
+};
+use serde::{Deserialize, Serialize};
+use trogon_credential_domain::{CredentialId, CredentialKey, CredentialOwnerId};
+use trogon_decider_nats::require_protected_history;
+use trogon_secrets_client::TenantAccount;
+use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
+use trogonai_proto::secrets::v1alpha1::SecretRef;
+
+use super::commands::domain::Sha256Digest;
+use super::commands::{ProviderConnectionState, validate_state};
+use super::constants::{CUSTODY_PREFIX, CUSTODY_STREAM, CUSTODY_SUBJECTS, MAX_CUSTODY_RECORD_BYTES};
+use super::credential_release::{ModelCredentialBinding, ModelCredentialMapping, ModelCredentialMappings};
+
+/// Non-secret metadata published by the workload administering existing custody keys.
+/// The stream's write permission belongs to that workload alone.
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CustodyEntry {
+    tenant: String,
+    secret_ref: String,
+    parent_node_id: String,
+    provider_id: String,
+    base_url: String,
+    credential_owner: String,
+    credential_id: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CustodyInventoryError {
+    #[error("could not access the provider credential custody inventory")]
+    Unavailable,
+    #[error("the provider credential custody stream does not meet its protection contract")]
+    Topology,
+    #[error("the provider credential custody entry is invalid")]
+    InvalidEntry,
+    #[error("custody has no eligible provider credential for this route")]
+    Denied,
+    #[error("could not confirm publication of the custody entry; retry with the same entry")]
+    PublishUnconfirmed,
+}
+
+pub struct ProviderCustodyInventory {
+    context: Context,
+    stream: Stream,
+}
+
+impl ProviderCustodyInventory {
+    pub async fn open(context: &Context) -> Result<Self, CustodyInventoryError> {
+        let stream = context
+            .get_stream(CUSTODY_STREAM)
+            .await
+            .map_err(|_| CustodyInventoryError::Unavailable)?;
+        check_config(&stream.cached_info().config)?;
+        Ok(Self {
+            context: context.clone(),
+            stream,
+        })
+    }
+
+    /// Returns only the mapping for this trusted tenant and exact decoded binding.
+    pub async fn resolve(
+        &self,
+        binding: &ModelCredentialBinding,
+        state: &ProviderConnectionState,
+    ) -> Result<ModelCredentialMappings, CustodyInventoryError> {
+        validate_state(state.as_ref()).map_err(|_| CustodyInventoryError::Denied)?;
+        let denied = CustodyInventoryError::Denied;
+        let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
+            return Err(denied);
+        };
+        let expected_lifecycle = match connection.lifecycle.as_known() {
+            Some(v1alpha1::ProviderConnectionLifecycle::Pending) => v1alpha1::CredentialBindingLifecycle::Pending,
+            Some(v1alpha1::ProviderConnectionLifecycle::Active) => v1alpha1::CredentialBindingLifecycle::Active,
+            _ => return Err(denied),
+        };
+        if !connection
+            .id
+            .as_option()
+            .is_some_and(|id| id.value == binding.connection_id().as_str())
+        {
+            return Err(denied);
+        }
+        let config = connection
+            .configuration
+            .as_option()
+            .ok_or(CustodyInventoryError::Denied)?;
+        if config.access_scope.as_known() != Some(v1alpha1::ProviderAccessScope::Managed) {
+            return Err(denied);
+        }
+        let candidate = connection
+            .bindings
+            .iter()
+            .filter(|state| state.lifecycle.as_known() == Some(expected_lifecycle))
+            .filter_map(|state| state.binding.as_option())
+            .find(|item| {
+                item.id
+                    .as_option()
+                    .is_some_and(|id| id.value == binding.binding_id().as_str())
+            })
+            .ok_or(CustodyInventoryError::Denied)?;
+        let auth = candidate
+            .configuration
+            .as_option()
+            .and_then(|config| config.authentication.as_ref());
+        let Some(v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(key)) = auth else {
+            return Err(denied);
+        };
+        if key.authorization.as_known() != Some(v1alpha1::AuthorizationScheme::BearerToken) {
+            return Err(denied);
+        }
+        let secret_ref = &key.secret_ref.as_option().ok_or(CustodyInventoryError::Denied)?.value;
+        let endpoint = config
+            .endpoint
+            .as_option()
+            .and_then(|endpoint| endpoint.endpoint.as_ref());
+        let Some(v1alpha1::provider_endpoint::Endpoint::Network(endpoint)) = endpoint else {
+            return Err(denied);
+        };
+        let subject = subject(binding.tenant(), secret_ref)?;
+        self.check_stream().await?;
+        let record = self.read(&subject).await?;
+        if record.tenant != binding.tenant().as_str()
+            || record.secret_ref != *secret_ref
+            || !config
+                .parent
+                .as_option()
+                .is_some_and(|id| id.value == record.parent_node_id)
+            || !config
+                .provider
+                .as_option()
+                .is_some_and(|id| id.value == record.provider_id)
+            || record.base_url != endpoint.base_url
+        {
+            return Err(denied);
+        }
+        let mapping = ModelCredentialMapping::new(
+            binding.clone(),
+            digest(connection.configuration_digest.as_option())?,
+            digest(candidate.configuration_digest.as_option())?,
+            SecretRef {
+                id: record.secret_ref.clone(),
+            },
+            record.credential()?,
+        )
+        .map_err(|_| CustodyInventoryError::Denied)?;
+        ModelCredentialMappings::new([mapping]).map_err(|_| CustodyInventoryError::Denied)
+    }
+
+    /// A custodian can provision an already enrolled key. An existing reference
+    /// can only be retried with identical metadata.
+    pub async fn publish(&self, entry: CustodyEntry) -> Result<(), CustodyInventoryError> {
+        let tenant = entry.validate()?;
+        let subject = subject(&tenant, &entry.secret_ref)?;
+        let body = serde_json::to_vec(&entry).map_err(|_| CustodyInventoryError::InvalidEntry)?;
+        if body.len() > MAX_CUSTODY_RECORD_BYTES {
+            return Err(CustodyInventoryError::InvalidEntry);
+        }
+        self.check_stream().await?;
+        let mut headers = HeaderMap::new();
+        headers.insert(NATS_EXPECTED_STREAM, CUSTODY_STREAM);
+        headers.insert(NATS_EXPECTED_LAST_SUBJECT_SEQUENCE, "0");
+        if let Ok(ack) = self
+            .context
+            .publish_with_headers(subject.clone(), headers, body.into())
+            .await
+            && ack.await.is_ok()
+        {
+            return Ok(());
+        }
+        if self.read(&subject).await.is_ok_and(|stored| stored == entry) {
+            return Ok(());
+        }
+        Err(CustodyInventoryError::PublishUnconfirmed)
+    }
+
+    async fn check_stream(&self) -> Result<(), CustodyInventoryError> {
+        let info = self
+            .stream
+            .get_info()
+            .await
+            .map_err(|_| CustodyInventoryError::Unavailable)?;
+        check_config(&info.config)
+    }
+
+    async fn read(&self, subject: &str) -> Result<CustodyEntry, CustodyInventoryError> {
+        let message = self
+            .stream
+            .get_last_raw_message_by_subject(subject)
+            .await
+            .map_err(|_| CustodyInventoryError::Denied)?;
+        if message.subject.as_str() != subject || message.payload.len() > MAX_CUSTODY_RECORD_BYTES {
+            return Err(CustodyInventoryError::Denied);
+        }
+        let record: CustodyEntry =
+            serde_json::from_slice(&message.payload).map_err(|_| CustodyInventoryError::InvalidEntry)?;
+        record.validate()?;
+        Ok(record)
+    }
+}
+
+impl CustodyEntry {
+    fn validate(&self) -> Result<TenantAccount, CustodyInventoryError> {
+        let invalid = CustodyInventoryError::InvalidEntry;
+        let tenant = TenantAccount::parse(&self.tenant).map_err(|_| invalid)?;
+        subject(&tenant, &self.secret_ref)?;
+        self.credential()?;
+        let url = url::Url::parse(&self.base_url).map_err(|_| CustodyInventoryError::InvalidEntry)?;
+        if self.parent_node_id.is_empty()
+            || self.provider_id.is_empty()
+            || url.scheme() != "https"
+            || url.host().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(CustodyInventoryError::InvalidEntry);
+        }
+        Ok(tenant)
+    }
+
+    fn credential(&self) -> Result<CredentialKey, CustodyInventoryError> {
+        Ok(CredentialKey::new(
+            CredentialOwnerId::new(&self.credential_owner).map_err(|_| CustodyInventoryError::InvalidEntry)?,
+            CredentialId::new(&self.credential_id).map_err(|_| CustodyInventoryError::InvalidEntry)?,
+        ))
+    }
+}
+
+fn check_config(config: &Config) -> Result<(), CustodyInventoryError> {
+    if config.name != CUSTODY_STREAM
+        || config.subjects != [CUSTODY_SUBJECTS]
+        || config.mirror.is_some()
+        || config.sources.as_ref().is_some_and(|sources| !sources.is_empty())
+        || config.republish.is_some()
+    {
+        return Err(CustodyInventoryError::Topology);
+    }
+    require_protected_history(config).map_err(|_| CustodyInventoryError::Topology)
+}
+
+fn subject(tenant: &TenantAccount, reference: &str) -> Result<String, CustodyInventoryError> {
+    if reference.len() != 43
+        || !reference
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err(CustodyInventoryError::InvalidEntry);
+    }
+    Ok(format!("{CUSTODY_PREFIX}.{tenant}.{reference}"))
+}
+
+fn digest(
+    value: Option<&trogonai_proto::agents::agents::v1alpha1::Digest>,
+) -> Result<Sha256Digest, CustodyInventoryError> {
+    Sha256Digest::from_digest(value.ok_or(CustodyInventoryError::Denied)?).map_err(|_| CustodyInventoryError::Denied)
+}

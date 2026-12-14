@@ -15047,6 +15047,7 @@ dependencies = [
  "trogon-semconv",
  "trogon-std",
  "trogonai-proto",
+ "zeroize",
 ]
 
 [[package]]

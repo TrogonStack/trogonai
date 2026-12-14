@@ -22,6 +22,9 @@ async fn main() -> Result<(), error::Error> {
         init_runtime();
         let result: Result<(), error::Error> = match command {
             cli::Command::ModelRequest { settings } => model_request::run(&settings).await.map_err(Into::into),
+            cli::Command::PublishProviderCredential { entry } => provider_connection_cli::publish_credential(&entry)
+                .await
+                .map_err(Into::into),
             cli::Command::ProviderConnection { settings, operation } => {
                 provider_connection_cli::run(&settings, operation)
                     .await

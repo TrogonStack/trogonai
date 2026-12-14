@@ -3,6 +3,7 @@ use nkeys::KeyPair;
 use trogon_decider::Evolve;
 use trogon_nats::test_support::JetStreamTestServer;
 
+use super::ProviderValidationReceiptError as Error;
 use super::*;
 use crate::provider_connection::tests::{registered_event, registration, revoked_event};
 
@@ -66,6 +67,7 @@ fn record_for(
             .map_or(SubjectEvidence::Unavailable, |subject| SubjectEvidence::Fingerprint {
                 value: subject.value.clone(),
             }),
+        credential_pin: None,
         issued_at,
         expires_at: issued_at + 60,
     }
@@ -101,8 +103,6 @@ fn verify_fixture(
 
 #[test]
 fn checks_receipt_purpose_window_and_exact_pending_route() {
-    use ProviderValidationReceiptError as Error;
-
     let (registration, state) = state_with_subject(Some("provider-subject-1"));
     let tenant = tenant();
     let position = revision(5);
@@ -223,9 +223,28 @@ pub(in crate::provider_connection) async fn publish_fixture(
     id
 }
 
+pub(in crate::provider_connection) async fn publish_fixture_with_pin(
+    js: &Context,
+    tenant: &TenantAccount,
+    registration: &v1alpha1::ProviderConnectionRegistration,
+    revision: StreamPosition,
+    version: CredentialVersion,
+    digest: &Sha256Digest,
+) -> ProviderValidationId {
+    js.create_stream(stream_config()).await.unwrap();
+    let receipts = ProviderValidationReceipts::open(js).await.unwrap();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let mut record = record_for(tenant, registration, revision, now);
+    record.kind = ValidationKind::OpenaiResponsesBearerActivationV2;
+    record.credential_pin = Some(CredentialPinRecord {
+        version: version.get(),
+        credential_sha256: hex::encode(digest.as_bytes()),
+    });
+    issuer::publish_receipt(&receipts, tenant, &record).await.unwrap()
+}
+
 #[tokio::test]
 async fn reads_exact_immutable_receipt_under_authenticated_tenant() {
-    use ProviderValidationReceiptError as Error;
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let js = server.jetstream().await;
     let owner = tenant();
@@ -243,6 +262,18 @@ async fn reads_exact_immutable_receipt_under_authenticated_tenant() {
         .into_validation();
     assert_eq!(verified.validation_id(), &id);
     assert_eq!(verified.evidence().provider_subject, None);
+    let command = ActivateProviderConnection::from_trusted_validation(
+        ProviderConnectionId::try_from(registration.id.as_option().unwrap()).unwrap(),
+        verified,
+    );
+    let (active, _) = evaluate_decision(state.clone(), &command).unwrap();
+    assert!(
+        receipts
+            .active_credential_pin(&owner, &active, &id)
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert!(matches!(
         receipts.verify(&other, &state, position, &id).await,
         Err(Error::NotFound)
@@ -253,4 +284,62 @@ async fn reads_exact_immutable_receipt_under_authenticated_tenant() {
         receipts.verify(&owner, &state, position, &id).await,
         Err(Error::Integrity)
     ));
+}
+
+#[tokio::test]
+async fn publishes_a_first_write_only_receipt_and_pins_the_active_credential() {
+    let server = JetStreamTestServer::start_with_atomic_batches().await;
+    let js = server.jetstream().await;
+    js.create_stream(stream_config()).await.unwrap();
+    let receipts = ProviderValidationReceipts::open(&js).await.unwrap();
+
+    let tenant = tenant();
+    let (registration, pending) = state_with_subject(None);
+    let position = revision(19);
+    let issued_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let mut record = record_for(&tenant, &registration, position, issued_at);
+    let fingerprint = Sha256Digest::of(b"custody-assigned credential digest");
+    record.kind = ValidationKind::OpenaiResponsesBearerActivationV2;
+    record.credential_pin = Some(CredentialPinRecord {
+        version: 7,
+        credential_sha256: hex::encode(fingerprint.as_bytes()),
+    });
+    let id = issuer::publish_receipt(&receipts, &tenant, &record).await.unwrap();
+    assert!(issuer::publish_receipt(&receipts, &tenant, &record).await.is_err());
+
+    let verified = receipts.verify(&tenant, &pending, position, &id).await.unwrap();
+    let pin = verified.credential_pin().unwrap();
+    assert_eq!(pin.version().get(), 7);
+    assert_eq!(pin.credential_digest(), &fingerprint);
+    let connection = ProviderConnectionId::parse(record.connection_id.clone()).unwrap();
+    let command = ActivateProviderConnection::from_trusted_validation(connection, verified.into_validation());
+    let (active, _) = evaluate_decision(pending.clone(), &command).unwrap();
+    assert!(matches!(
+        receipts.active_credential_pin(&tenant, &pending, &id).await,
+        Err(Error::Mismatch)
+    ));
+    let pin = receipts
+        .active_credential_pin(&tenant, &active, &id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(pin.version().get(), 7);
+    assert_eq!(pin.credential_digest(), &fingerprint);
+    let revoked = active.clone().evolve(&revoked_event(&registration)).unwrap();
+    assert!(matches!(
+        receipts.active_credential_pin(&tenant, &revoked, &id).await,
+        Err(Error::Mismatch)
+    ));
+
+    record.issued_at = 10;
+    record.expires_at = 11;
+    let (bytes, expired_id) = encode(&record);
+    assert!(matches!(
+        verify_record(&bytes, &tenant, &pending, position, &expired_id, SystemTime::now()),
+        Err(Error::Expired)
+    ));
+    let expired_pin = verify_active_record(&bytes, &tenant, &active, &expired_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(expired_pin, pin);
 }

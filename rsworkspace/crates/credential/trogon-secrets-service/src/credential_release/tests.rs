@@ -21,6 +21,7 @@ use trogonai_proto::gateway::credentials::state_v1::{self, CredentialStateSnapsh
 
 use super::*;
 use crate::fixtures::{CORRELATION_ID, HEADER, HOST, OWNER, RUNTIME_SERVICE, identity, request, tenant};
+use crate::release_request::StaticVersionRequirement;
 use crate::{
     CredentialStateReadError, InMemoryCredentialStates, RecordingReleaseAudit, SealError, SealedValue,
     StaticReleasePolicies, StaticTenantOwners, TenantAccount, XkeySealer,
@@ -65,6 +66,19 @@ impl Sealer for CountingSealer {
             Some(sealer) => sealer.seal(value, recipient),
             None => Err(SealError::new("sealer refused")),
         }
+    }
+
+    fn seal_static_version(
+        &self,
+        value: &SecretString,
+        version: CredentialVersion,
+        recipient: &RequesterXkey,
+    ) -> Result<SealedValue, SealError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.inner
+            .as_ref()
+            .ok_or_else(|| SealError::new("sealer refused"))?
+            .seal_static_version(value, version, recipient)
     }
 }
 
@@ -117,6 +131,10 @@ impl Harness {
     }
 
     async fn release(&self) -> Result<SealedRelease, CredentialReleaseError> {
+        self.release_for(&request(&self.tenant)).await
+    }
+
+    async fn release_for(&self, request: &ReleaseRequest) -> Result<SealedRelease, CredentialReleaseError> {
         CredentialRelease::new(
             self.owners.clone(),
             self.policies.clone(),
@@ -126,7 +144,7 @@ impl Harness {
             self.sealer.clone(),
             FixedEpochClock::from_secs(NOW),
         )
-        .release(&request(&self.tenant), &self.requester_xkey)
+        .release(request, &self.requester_xkey)
         .await
     }
 
@@ -589,4 +607,39 @@ async fn a_policy_never_lengthens_how_long_the_value_is_held() {
         release.valid_until(),
         FixedEpochClock::from_secs(NOW).0 + RELEASE_TTL_BOUND
     );
+}
+
+#[tokio::test]
+async fn seals_the_selected_version_along_with_the_value() {
+    let harness = Harness::new().await;
+    let request = request(&harness.tenant).requiring_static_version(StaticVersionRequirement { expected: None });
+    let released = harness.release_for(&request).await.unwrap();
+
+    assert!(released.static_version_attested());
+    let opened = harness
+        .requester
+        .open(released.sealed_value().as_bytes(), &harness.service)
+        .unwrap();
+    let tag = b"\xfftrogon-static-credential/v1:";
+    let opened = opened.strip_prefix(tag).unwrap();
+    let (version, value) = opened.split_at(8);
+    assert_eq!(version, CredentialVersion::initial().get().to_be_bytes());
+    assert!(value == VALUE.as_bytes());
+    assert_eq!(harness.audit.releases().len(), 1);
+}
+
+#[tokio::test]
+async fn a_pin_for_the_previous_version_denies_before_the_store_read() {
+    let mut harness = Harness::new().await;
+    let original = version_one();
+    let rotated = CredentialRef::new(identity(), original.version().next());
+    harness.states.set(original.key(), active(&rotated));
+    harness.store = TestStore::VerifierOnly;
+    let request = request(&harness.tenant).requiring_static_version(StaticVersionRequirement {
+        expected: Some(original.version()),
+    });
+
+    let result = harness.release_for(&request).await;
+
+    harness.assert_denied(result, DenialReason::StaticVersionMismatch);
 }

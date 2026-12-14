@@ -9,12 +9,12 @@ use trogon_decider_nats::{
 use trogon_decider_runtime::{StreamEvent, StreamPosition};
 use trogon_secrets_client::TenantAccount;
 use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
+use v1alpha1::provider_connection_event::Event;
 
-use super::commands::domain::ProviderConnectionId;
+use super::commands::domain::{ProviderConnectionId, ProviderValidationId};
 use super::commands::{EvolveError, ProviderConnectionState};
 
-// Registration, activation and revocation are the supported transitions.
-const SUPPORTED_HISTORY_LENGTH: u64 = 3;
+use super::constants::SUPPORTED_HISTORY_LENGTH;
 
 /// Folds the protected, tenant-scoped event history of a Provider Connection.
 #[derive(Clone, Debug)]
@@ -108,6 +108,33 @@ impl ProviderConnectionHistory {
         Ok(self.read_history(&subject, connection_id).await?.state)
     }
 
+    /// Reads the connection and activation receipt reference from the same
+    /// protected history snapshot. The receipt applies only while active.
+    pub async fn load_active(
+        &self,
+        tenant: &TenantAccount,
+        connection_id: &ProviderConnectionId,
+    ) -> Result<Option<(ProviderConnectionState, ProviderValidationId)>, ProviderConnectionHistoryError> {
+        let subject = self.subject(tenant, connection_id)?;
+        let loaded = self.read_history(&subject, connection_id).await?;
+        let Some(state_v1::state::State::Present(connection)) = loaded.state.state.as_ref() else {
+            return Ok(None);
+        };
+        if connection.lifecycle.as_known() != Some(v1alpha1::ProviderConnectionLifecycle::Active) {
+            return Ok(None);
+        }
+        let receipt = loaded
+            .events
+            .iter()
+            .find_map(|event| match decode_event(event).ok()?.event {
+                Some(Event::Activated(activated)) => {
+                    ProviderValidationId::try_from(activated.validation.as_option()?).ok()
+                }
+                _ => None,
+            });
+        Ok(receipt.map(|id| (loaded.state, id)))
+    }
+
     pub(super) async fn read_history(
         &self,
         subject: &StreamSubject,
@@ -185,8 +212,6 @@ pub(super) fn fold_events(
 }
 
 fn decode_event(stored: &StreamEvent) -> Result<v1alpha1::ProviderConnectionEvent, ProviderConnectionHistoryError> {
-    use v1alpha1::provider_connection_event::Event;
-
     let position = stored.stream_position;
     let payload = &stored.event.content;
     let case = match stored.event.r#type.as_str() {

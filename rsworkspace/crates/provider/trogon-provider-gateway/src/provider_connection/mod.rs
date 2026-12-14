@@ -6,11 +6,15 @@
 //! facts; it performs no provider I/O, secret resolution, or clock reads.
 
 pub mod commands;
+mod constants;
 pub mod credential_release;
+pub mod custody_inventory;
 pub mod history;
 pub mod management;
 pub mod transport;
 pub mod validation;
+
+pub use validation::issuer as validator;
 
 #[cfg(test)]
 mod tests;

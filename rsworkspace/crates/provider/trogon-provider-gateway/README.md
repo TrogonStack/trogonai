@@ -86,11 +86,6 @@ history_stream = "PROVIDER_CONNECTIONS"
 history_subject_prefix = "model-access.events.provider-connections"
 connection_id = "<provider connection ID>"
 binding_id = "<stored bearer binding ID>"
-connection_sha256 = "<hex SHA-256 of the retained connection configuration>"
-binding_sha256 = "<hex SHA-256 of the retained credential binding configuration>"
-secret_ref = "<custody-issued secret reference>"
-credential_owner = "<existing custody credential owner>"
-credential_id = "<existing custody credential UUID>"
 model = "<registered provider model identifier>"
 ```
 
@@ -140,68 +135,117 @@ if the state changed. The credential hold bounds TLS setup and outbound writes.
 Once sent, the response stream uses the provider timeout. Full Session admission
 and a send/revocation fence belong to the managed gateway path.
 
-## Manage a provider connection
+## Set up a provider connection
 
-The operator CLI supports a managed OpenAI Responses route with a stored bearer
-credential. Use the same approved route settings for management and inference.
-Custody supplies the owner, credential UUID and opaque reference in those
-settings. The API key stays in custody.
+The operator workflow uses one managed OpenAI Responses route and a key already
+enrolled in platform custody. The Console can export the connection settings.
+The gateway uses the custody reference in the export to look up the key and
+checks the version that the validator used before sending an inference request.
 
-Use a management workload authorized to publish to the connection's exact
-history subject and to perform the history reads listed above. Give the
-inference workload read access to history and its own custody release
-entitlement. Give the separate validator its own release entitlement and
-exclusive write access to the validation receipt subjects.
+### Publish the enrolled credential
 
-Prepare the approved registration as a `RegisterProviderConnection` protobuf.
-The configuration bytes in it and the digests in the route settings must cover
-the same connection and binding. From the repository root, convert a reviewed
-registration JSON file that already contains those bytes and digests.
+Provision `PROVIDER_CREDENTIAL_CUSTODY` with the protection settings shown for
+connection history and subject scope `model-access.custody.credentials.*.*`.
+Give the custodian write access only to its tenant's subjects and give the
+trusted management, validation, and inference workloads stream info and message
+read access. These workloads must be trusted to read the provisioned stream.
+Keep custody administration credentials separate from the workloads that release
+a key.
 
-```sh
-mise exec -- buf convert proto \
-  --type trogonai.model_access.provider_connections.v1alpha1.RegisterProviderConnection \
-  --from registration.json --to registration.binpb
+As the custodian, describe a key already enrolled in the secrets service. The
+entry contains identifiers only. The secrets service must also authorize the
+model and validator runtimes for the key, host, and authorization header.
+
+```json
+{
+  "tenant": "<tenant NATS account public key>",
+  "secret_ref": "<opaque custody reference>",
+  "parent_node_id": "<approved hierarchy node>",
+  "provider_id": "openai",
+  "base_url": "https://api.openai.com/v1",
+  "credential_owner": "<existing custody credential owner>",
+  "credential_id": "<existing custody credential UUID>"
+}
 ```
 
-With the gateway binary available, register the connection and read its status.
+```sh
+trogon-provider-gateway publish-provider-credential --entry custody-entry.json
+```
+
+The command registers the reference at
+`model-access.custody.credentials.<tenant account>.<secret ref>`. An identical
+retry works. To reassign the credential or expand its route scope, provision a
+fresh reference. A settings export can name that reference only within its
+authorized tenant, parent, provider, and base URL.
+
+### Register, validate, and activate
+
+In the Console's Provider Settings, configure one managed OpenAI Responses
+offering with a dated model name and its approved catalog pin. Enter the opaque
+reference on the bearer binding and use **Download gateway registration**.
+The Console exports the binary registration for the operator to submit. Its
+in-browser connection demo is separate from the deployed management service.
+Use the exported connection and binding IDs and the model name in the route
+settings above.
 
 ```sh
 trogon-provider-gateway provider-connection --settings model-route.toml \
-  register --registration registration.binpb --command-id "$REGISTER_COMMAND_ID"
+  register --registration provider-registration.binpb --command-id "$REGISTER_COMMAND_ID"
 trogon-provider-gateway provider-connection --settings model-route.toml show
 ```
 
-Provision a separate stream named `PROVIDER_CONNECTION_VALIDATIONS` with the
-same protection settings as the connection history stream and the exact subject
-scope `model-access.validation.receipts.*.*`. The management workload needs
-`STREAM.INFO` and `STREAM.MSG.GET` access on that stream. The validator writes
-the [receipt record](src/provider_connection/validation.rs) under
-`model-access.validation.receipts.<tenant account>.<SHA-256 of receipt bytes>`.
-The validator must independently attest the pending connection's credential,
-provider subject or its absence, and exact catalog offering. This operator
-command consumes those receipts. Validator deployment and credential enrollment
-are separate provisioning steps. The operator route assumes a fixed custody
-credential. Provision a new reference and connection to change credentials.
-The current static release API cannot attest the credential version to the
-validator or the gateway.
+Provision `PROVIDER_CONNECTION_VALIDATIONS` with the same protection settings
+and exact subject scope `model-access.validation.receipts.*.*`. Only the
+independent validator may publish receipts. Give management and inference
+`STREAM.INFO` and `STREAM.MSG.GET` access on the validation stream.
 
-Activate with the validator's receipt ID and the pending revision from `show`.
-After activation, run the streaming request above. To revoke, pass the current
-revision from `show`.
+The validator receives its catalog pin from independently approved
+configuration. Use the validator's NATS identity with read access to the
+connection and custody streams, its own release entitlement, and write access
+to receipt subjects.
+
+```json
+{
+  "runtime_service": "model-validator",
+  "served_model": "<exact approved dated OpenAI model>",
+  "catalog_model_id": "<approved catalog model ID>",
+  "catalog_version": "<approved catalog version>",
+  "catalog_definition_sha256": "<approved catalog definition digest>"
+}
+```
+
+```sh
+trogon-provider-gateway provider-connection --settings model-route.toml \
+  validate --validator-settings validator.json
+```
+
+Validation sends a bounded request to the official OpenAI Responses endpoint
+with response storage disabled. It checks the returned model against the
+independent pin. This endpoint does not provide the stable subject evidence
+used by the gateway, so this workflow requires the subject to be omitted in
+the registration. The receipt binds the observed credential version to the
+pending revision. Switch to the management workload's NATS identity before
+activation.
 
 ```sh
 trogon-provider-gateway provider-connection --settings model-route.toml \
   activate --validation-id "$VALIDATION_ID" --expected-revision "$PENDING_REVISION" \
   --command-id "$ACTIVATE_COMMAND_ID"
+```
+
+Run the streaming request above with the inference workload's NATS identity.
+If custody rotates the key, inference refuses to use that replacement under
+the old receipt. Register and validate a new connection for the rotated key.
+Revoke the old connection using its current revision.
+
+```sh
 trogon-provider-gateway provider-connection --settings model-route.toml \
   revoke --expected-revision "$CURRENT_REVISION" --command-id "$REVOKE_COMMAND_ID"
 ```
 
-Generate a UUID for each new command and keep the same UUID, arguments and
-revision when retrying it. A mutation returns the revision and lifecycle of
-its committed transition. Use `show` to see the current state after subsequent
-commands.
+Generate a UUID for each new management command and preserve it with the exact
+arguments and revision when retrying. A mutation returns the revision and
+lifecycle of its committed transition. Use `show` for the latest state.
 
 ## Telemetry
 

@@ -65,3 +65,7 @@ pub(crate) const INVALIDATION_FILTER: &str = "secrets.invalidation.v1.*.>";
 
 /// The tokens before the tenant in an invalidation subject.
 pub(crate) const INVALIDATION_DOMAIN: [&str; 3] = ["secrets", "invalidation", "v1"];
+
+/// Marker for authenticated static credential frames. Its leading byte is
+/// invalid UTF-8, so a legacy credential cannot be interpreted as a frame.
+pub(crate) const STATIC_VERSION_TAG: &[u8] = b"\xfftrogon-static-credential/v1:";

@@ -33,6 +33,12 @@ pub(crate) enum Command {
         #[arg(long)]
         settings: PathBuf,
     },
+    /// Publish a scoped reference to an already enrolled key as the custody operator.
+    PublishProviderCredential {
+        /// Non-secret custody entry JSON.
+        #[arg(long)]
+        entry: PathBuf,
+    },
     /// Manage one provider connection provisioned by the operator.
     ProviderConnection {
         /// Operator-provisioned model route and custody mapping.
@@ -56,6 +62,12 @@ pub(crate) enum ProviderConnectionOperation {
     },
     /// Read the authoritative lifecycle and revision.
     Show,
+    /// Probe the pending connection as the independent provider validator.
+    Validate {
+        /// Trusted validator runtime and independently approved model catalog pin.
+        #[arg(long)]
+        validator_settings: PathBuf,
+    },
     /// Activate the connection using a receipt issued by the provider validator.
     Activate {
         #[arg(long)]
