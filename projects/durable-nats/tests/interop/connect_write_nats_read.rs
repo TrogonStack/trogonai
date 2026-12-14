@@ -7,9 +7,10 @@
 //!
 //!   cargo test --test connect_write_nats_read -- --ignored
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use async_nats::HeaderMap;
+use async_nats::{jetstream::kv::Store, HeaderMap};
+use durable_nats::{clock::ServerClock, clock_sync::probe};
 use futures::StreamExt;
 use serde_json::{json, Value};
 use testcontainers::{
@@ -50,78 +51,62 @@ async fn connect_write_nats_read() -> anyhow::Result<()> {
     let mut engine = start_engine(&nats_url).await?;
     let origin = format!("interop-{}", random_hex(4));
     let promise_id = format!("interop-1-{}", random_hex(6));
-    let now = chrono::Utc::now().timestamp_millis();
+    let js = async_nats::jetstream::new(nc.clone());
+    let kv = durable_nats::stream::ensure_kv(&js).await?;
+    let now = probe(&kv, &ServerClock::new()).await?.server_millis;
+    let deadline = now + 150_000;
     let body = json!({
-        "id": promise_id, "timeoutAt": now + 150_000,
+        "id": promise_id, "timeoutAt": deadline,
         "param": { "data": "", "headers": {} }, "tags": {},
     });
     let created = engine.connect("Create", &origin, body).await?;
-    let get = json!({"id":promise_id});
     let nats_reply = nats_at(
         &nc,
         &origin,
         "promise.get",
-        get.clone(),
+        json!({"id":promise_id}),
         Some(now + 200_000),
     )
     .await?;
-    let readback = engine.connect("Get", &origin, get).await?;
-    for reply in [created, nats_reply, readback.clone()] {
-        let promise = &reply["promise"];
-        assert_eq!(promise["id"], promise_id);
-        assert_eq!(promise["state"], "pending");
-        assert!(promise["settledAt"].is_null());
-        assert!(promise["settlementSeq"].is_null());
+    let pending = pending_promise(&promise_id, deadline);
+    for reply in [created, nats_reply] {
+        assert_eq!(projection(&reply["promise"]), pending);
     }
+    engine.check_retained(&nc, &origin, &pending, false).await?;
 
     let mut outcomes = Vec::new();
     for nats_first in [false, true] {
-        let origin = format!("timeout-{}", random_hex(6));
-        let deadline = chrono::Utc::now().timestamp_millis() + 2_000;
-        let create = json!({"id":"p", "timeoutAt":deadline});
-        let pending = engine.connect("Create", &origin, create).await?;
-        assert_eq!(pending["promise"]["state"], "pending");
-        let get = json!({"id":"p"});
-        let first = tokio::time::timeout(Duration::from_secs(15), async {
-            loop {
-                let reply = if nats_first {
-                    nats(&nc, &origin, "promise.get", get.clone()).await?
-                } else {
-                    engine.connect("Get", &origin, get.clone()).await?
-                };
-                let promise = &reply["promise"];
-                if promise["state"] != "pending" {
-                    break anyhow::Ok(projection(promise));
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-        })
-        .await??;
-        assert_eq!(
-            first,
-            json!(["p", "rejected_timedout", "", {}, deadline, 1])
-        );
+        let case = engine.create_timeout(&kv, 2_000).await?;
+        let terminal = engine.wait_for_timeout(&nc, &kv, &case, nats_first).await?;
         engine
-            .check_retained(&nc, &origin, &first, !nats_first)
+            .check_retained(&nc, &case.origin, &terminal, !nats_first)
             .await?;
-        outcomes.push((origin, first, nats_first));
+        outcomes.push((case.origin, terminal, nats_first));
     }
+
+    // Leave a live timer for the new process, alongside the retained outcomes.
+    let live = engine.create_timeout(&kv, 10_000).await?;
+    let before = pending_promise("p", live.deadline);
+    engine
+        .check_retained(&nc, &live.origin, &before, true)
+        .await?;
     engine.child.kill().await?;
     let mut replacement = start_engine(&nats_url).await?;
-    let expected = projection(&readback["promise"]);
-    for promise in [
+    replacement
+        .check_retained(&nc, &live.origin, &before, false)
+        .await?;
+    replacement
+        .check_retained(&nc, &origin, &pending, true)
+        .await?;
+    for (origin, terminal, nats_first) in outcomes {
         replacement
-            .connect("Get", &origin, json!({"id":promise_id}))
-            .await?,
-        nats(&nc, &origin, "promise.get", json!({"id":promise_id})).await?,
-    ] {
-        assert_eq!(projection(&promise["promise"]), expected);
-    }
-    for (origin, first, nats_first) in outcomes {
-        replacement
-            .check_retained(&nc, &origin, &first, nats_first)
+            .check_retained(&nc, &origin, &terminal, nats_first)
             .await?;
     }
+    let expired = replacement.wait_for_timeout(&nc, &kv, &live, true).await?;
+    replacement
+        .check_retained(&nc, &live.origin, &expired, false)
+        .await?;
     replacement.child.kill().await?;
     Ok(())
 }
@@ -173,23 +158,34 @@ async fn start_engine(url: &str) -> anyhow::Result<Engine> {
     })
 }
 
+struct TimeoutCase {
+    origin: String,
+    deadline: i64,
+    earliest_reply: Instant,
+}
+
+fn pending_promise(id: &str, deadline: i64) -> Value {
+    json!({
+        "id": id, "state": "pending", "timeoutAt": deadline,
+        "data": "", "headers": {}, "settledAt": null, "settlementSeq": null
+    })
+}
+
 fn projection(p: &Value) -> Value {
-    let number = |key: &str| {
-        p[key]
-            .as_u64()
-            .or_else(|| p[key].as_str()?.parse::<u64>().ok())
+    // Connect encodes 64-bit numbers as decimal strings. NATS uses JSON numbers.
+    let number = |key: &str| match &p[key] {
+        Value::String(s) => json!(s.parse::<u64>().unwrap()),
+        other => other.clone(),
     };
-    json!([
-        p["id"],
-        p["state"],
-        p["value"]["data"].as_str().unwrap_or_default(),
-        p["value"]["headers"]
-            .as_object()
-            .cloned()
-            .unwrap_or_default(),
-        number("settledAt"),
-        number("settlementSeq")
-    ])
+    json!({
+        "id": p["id"],
+        "state": p["state"],
+        "timeoutAt": number("timeoutAt"),
+        "data": p["value"]["data"].as_str().unwrap_or_default(),
+        "headers": p["value"]["headers"].as_object().cloned().unwrap_or_default(),
+        "settledAt": number("settledAt"),
+        "settlementSeq": number("settlementSeq")
+    })
 }
 
 async fn nats(
@@ -250,6 +246,69 @@ impl Engine {
             .await?)
     }
 
+    async fn create_timeout(&self, kv: &Store, delay_ms: u64) -> anyhow::Result<TimeoutCase> {
+        let origin = format!("timeout-{}", random_hex(6));
+        // The broker stamp falls after the start of the probe and is truncated
+        // to milliseconds. Bound the first reply independently of settledAt.
+        let started = Instant::now();
+        let now = probe(kv, &ServerClock::new()).await?.server_millis;
+        let deadline = now + i64::try_from(delay_ms)?;
+        let earliest_reply = started + Duration::from_millis(delay_ms - 1);
+        let create = json!({"id":"p", "timeoutAt":deadline});
+        let reply = self.connect("Create", &origin, create).await?;
+        assert_eq!(
+            projection(&reply["promise"]),
+            pending_promise("p", deadline)
+        );
+        Ok(TimeoutCase {
+            origin,
+            deadline,
+            earliest_reply,
+        })
+    }
+
+    async fn wait_for_timeout(
+        &self,
+        nc: &async_nats::Client,
+        kv: &Store,
+        case: &TimeoutCase,
+        nats_first: bool,
+    ) -> anyhow::Result<Value> {
+        let pending = pending_promise("p", case.deadline);
+        let expected = json!({
+            "id":"p", "state":"rejected_timedout", "timeoutAt":case.deadline,
+            "data":"", "headers":{}, "settledAt":case.deadline, "settlementSeq":1
+        });
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let get = json!({"id":"p"});
+                let reply = if nats_first {
+                    nats(nc, &case.origin, "promise.get", get).await?
+                } else {
+                    self.connect("Get", &case.origin, get).await?
+                };
+                let received = Instant::now();
+                let promise = projection(&reply["promise"]);
+                if promise["state"] != "pending" {
+                    assert!(
+                        received >= case.earliest_reply,
+                        "early timeout reply: {reply}"
+                    );
+                    assert_eq!(promise, expected);
+                    let broker_now = probe(kv, &ServerClock::new()).await?.server_millis;
+                    assert!(
+                        broker_now >= case.deadline,
+                        "broker time {broker_now}, reply {reply}"
+                    );
+                    return anyhow::Ok(expected);
+                }
+                assert_eq!(promise, pending);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await?
+    }
+
     async fn check_retained(
         &self,
         nc: &async_nats::Client,
@@ -258,7 +317,7 @@ impl Engine {
         nats_first: bool,
     ) -> anyhow::Result<()> {
         for raw in [nats_first, !nats_first] {
-            let get = json!({"id":"p"});
+            let get = json!({"id":expected["id"]});
             let search = json!({"limit":10});
             let (single, list) = if raw {
                 (
@@ -275,10 +334,19 @@ impl Engine {
             assert_eq!(list["promises"].as_array().unwrap().len(), 1);
             assert_eq!(&projection(&list["promises"][0]), expected);
         }
-        let inspection = nats(nc, origin, "run.inspect", json!({"id":"p"})).await?;
-        assert_eq!(inspection["root"]["id"], expected[0]);
-        assert_eq!(inspection["root"]["state"], expected[1]);
-        assert_eq!(inspection["root"]["timeoutAt"], expected[4]);
+        let inspection = nats(nc, origin, "run.inspect", json!({"id":expected["id"]})).await?;
+        for key in ["id", "state", "timeoutAt"] {
+            assert_eq!(inspection["root"][key], expected[key], "{inspection}");
+        }
+        let reason = &inspection["reason"];
+        if expected["state"] == "rejected_timedout" {
+            assert_eq!(reason["kind"], "terminal");
+            assert_eq!(reason["authority"], "authoritative");
+            assert_eq!(reason["outcome"], "timed_out");
+        } else {
+            assert_ne!(reason["kind"], "terminal");
+            assert!(reason["outcome"].is_null());
+        }
         Ok(())
     }
 }
@@ -287,7 +355,7 @@ impl Engine {
 #[ignore = "requires Docker"]
 async fn unavailable_clock_defers_nats_and_rejects_connect_until_a_probe_arrives(
 ) -> anyhow::Result<()> {
-    use durable_nats::{clock::ServerClock, debug::DebugMode, protocol::TASK_RETRY_TTL, stream};
+    use durable_nats::{debug::DebugMode, protocol::TASK_RETRY_TTL, stream};
     use tokio::sync::{oneshot, watch};
 
     let container = GenericImage::new("nats", "2.14.6")
