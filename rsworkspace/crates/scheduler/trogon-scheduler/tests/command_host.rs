@@ -208,3 +208,6 @@ async fn nats_commands_require_ownership_and_replay_the_original_acceptance() {
     }
     task.abort();
 }
+
+#[path = "command_host/queries.rs"]
+mod queries;
