@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+#MISE description="Verify durable RRULE wakeup preparation, recovery and confirmation"
+#MISE tools={"github:leanprover/lean4"="4.35.0-rc4"}
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+lean -DwarningAsError=true projects/decider-store-contract/JournalLaws.lean | tee "$work/laws"
+for law in firstPreparationWins preparedRequestCannotChange unpreparedCannotSend \
+  sendUsesCanonicalRequest confirmationPreservesRequest operationPreservesOriginal \
+  restartResumesOriginal restartPreservesGuard settlementRequiresExactHistory \
+  settledReceiptNeverChanges acknowledgementRequiresRetainedEvidence \
+  acknowledgementRejectsMissingBatch crashKeepsDurableReceipt \
+  consumedGuardRejectsAllDeliveries durableOriginalAtMostOnce; do
+  grep -Fxq "'DeciderJournal.$law' does not depend on any axioms" "$work/laws" || {
+    echo "Missing axiom-free journal theorem $law" >&2
+    exit 1
+  }
+done
+
+.config/mise/tasks/tla/check tlaworkspace/decider-journal/{Guarded,Fair,BeforePrepare,LocalCandidate,ReplacePrepared,RefreshGuard,ForgetOnCrash,ForgedConfirmation,WitnessCrash,WitnessPreparedCrash,WitnessInFlightCrash,WitnessCommittedCrash,WitnessConfirmedCrash,WitnessPrepareReply,WitnessSettleReply}.cfg
+
+(
+  cd rsworkspace
+  cargo test --locked -p trogon-scheduler --lib journal_ -- --test-threads=3
+) | tee "$work/tests"
+
+for case_name in \
+  journal_prepared_request_preserves_the_original_guard_and_envelope \
+  journal_serialization_preserves_pending_and_confirmed_requests \
+  journal_decode_rejects_malformed_or_misidentified_records \
+  journal_configuration_rejects_eviction_expiry_and_alternate_sources \
+  journal_wakeup_persists_original_before_reporting_committed \
+  journal_confirmed_receipt_never_creates_missing_evidence \
+  journal_failed_prepare_never_appends \
+  journal_failed_settlement_never_reports_success \
+  journal_load_failure_never_redecides_or_reads_the_clock \
+  journal_confirmed_original_is_found_before_later_writes_without_a_clock \
+  journal_application_restart_covers_send_and_settlement_boundaries \
+  journal_real_compare_and_set_keeps_the_first_request_and_receipt \
+  journal_tombstone_is_never_recreated_as_an_absent_request \
+  journal_existing_expiring_bucket_is_refused_without_mutation \
+  journal_backend_read_failure_is_not_an_absent_request \
+  journal_concurrent_wakeup_processors_share_the_canonical_request \
+  journal_superseded_original_requires_review_without_redeciding; do
+  grep -Fq "::$case_name ... ok" "$work/tests" || {
+    echo "Missing successful journal test $case_name" >&2
+    exit 1
+  }
+done

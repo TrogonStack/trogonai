@@ -13,6 +13,10 @@ use crate::constants::{RRULE_WAKEUP_COMMAND_NAMESPACE, RRULE_WAKEUP_CONSUMER, RR
 use crate::processor::execution::reconciliation::{RRuleWakeupPayload, RRuleWakeupPayloadDecodeError, ScheduleSubject};
 use trogonai_proto::scheduler::schedules::ScheduleEventPayloadError;
 
+mod durable;
+pub mod journal;
+pub use durable::{DurableRRuleWakeupProcessor, DurableWakeupError};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RRuleWakeupObsoleteReason {
     Missing,

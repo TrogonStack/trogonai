@@ -8,11 +8,24 @@ use crate::{
 };
 
 use super::event_store::EventStore;
+use crate::processor::execution::wakeup::{
+    DurableRRuleWakeupProcessor,
+    journal::{JetStreamWakeupJournal, WakeupJournalError},
+};
 
 #[derive(Clone)]
 pub struct Store {
     pub event_store: EventStore,
     pub schedules_bucket: kv::Store,
+}
+
+impl Store {
+    pub async fn durable_wakeup_processor(
+        &self,
+    ) -> Result<DurableRRuleWakeupProcessor<EventStore, JetStreamWakeupJournal>, WakeupJournalError> {
+        let journal = JetStreamWakeupJournal::open(self.event_store.as_jetstream()).await?;
+        Ok(DurableRRuleWakeupProcessor::new(self.event_store.clone(), journal))
+    }
 }
 
 pub async fn connect_store(nats: async_nats::Client) -> Result<Store, SchedulerError> {
