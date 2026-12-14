@@ -53,6 +53,12 @@ module.exports = async function verifyInbox(page) {
   const fresh = await openInbox(second);
   await fresh.getByRole("button", {name:/Private inbox scenario/}).waitFor();
   await send(":mutate", "POST", {revokeGrantId:"inbox-browser-observer"});
+  await second.route("**/v1/boards/" + board + "/inbox", route =>
+    route.fulfill({status:503, json:{message:"Inbox unavailable"}}), {times:1});
+  await fresh.getByRole("button", {name:"Refresh", exact:true}).click();
+  await fresh.getByText("Inbox unavailable", {exact:true}).waitFor();
+  assert.equal(await fresh.locator("#inboxItems").textContent(), "");
+  assert.equal(await second.locator("#attentionCount").isHidden(), true);
   await fresh.getByRole("button", {name:"Refresh", exact:true}).click();
   await fresh.getByText("No unread attention.", {exact:true}).waitFor();
   assert.equal(await fresh.getByText("Private inbox scenario", {exact:true}).count(), 0);
