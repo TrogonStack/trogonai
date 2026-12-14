@@ -25,9 +25,11 @@ use trogon_connector_control::runtime::{ConnectorRuntime, RuntimeError};
 use trogonai_proto::connections::audit::v1alpha1::{
     ConnectionAuditFact, ConnectionUseAccepted, DelegatedUse, GrantedUse, connection_audit_fact,
 };
-use trogonai_proto::connections::catalog::v1alpha1::ConnectorReleaseStanding;
+use trogonai_proto::connections::catalog::v1alpha1::{
+    AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, ProxyProfile,
+};
 use trogonai_proto::connections::connections::v1alpha1::{
-    CommittedConfiguration, ConnectionConfiguration, ConnectionLifecycle,
+    AuthorizationRecord, CommittedConfiguration, ConnectionConfiguration, ConnectionLifecycle, authentication,
 };
 use trogonai_proto::connections::grants::v1alpha1::WorkloadHolder;
 use trogonai_proto::connections::grants::v1alpha1::{
@@ -36,7 +38,8 @@ use trogonai_proto::connections::grants::v1alpha1::{
 use trogonai_proto::connections::provider_apps::v1alpha1::ProviderAppLifecycle;
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantRef, ConnectionOwner, ConnectionRef, ConnectionUseMode, ConnectorId,
-    ConnectorReleaseRef, CredentialRoleName, Digest, PrincipalId, ProviderScope, ProxyBinding, ProxyBindingRef,
+    ConnectorReleaseRef, CredentialRoleName, Digest, PrincipalId, ProviderAccountRef, ProviderScope, ProxyBinding,
+    ProxyBindingRef,
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
@@ -54,7 +57,9 @@ use super::http_ingress::{
     AuthoritativeAdmission, AuthoritativeAttribution, IngressAdmissionContext, IngressAdmissionError,
     IngressAdmissionPort,
 };
-use super::http_transport::{RELAY_PATH_PREFIX, TransportError, enforce_restrictions, validate_file_import_rules};
+use super::http_transport::{
+    RELAY_PATH_PREFIX, TransportError, enforce_restrictions, validate_destination, validate_file_import_rules,
+};
 use super::journaled_http::{
     AdmittedHttpBinding, HttpInvocationRevalidator, RevalidatedAuthority, RevalidationRequest,
 };
@@ -133,6 +138,13 @@ fn map_permission_error(error: ConnectionPermissionReadError) -> IngressAdmissio
     }
 }
 
+/// HTTP authority derived from the committed method and its pinned release.
+#[derive(Clone, Debug)]
+pub enum LiveHttpAuthentication {
+    Credentialed(Vec<CredentialRoleName>),
+    Anonymous(Box<ProxyProfile>),
+}
+
 /// Live Connection, release, and app state needed to admit a proxy binding.
 #[derive(Clone, Debug)]
 pub struct LiveConnection {
@@ -140,7 +152,7 @@ pub struct LiveConnection {
     pub configuration_digest: Digest,
     pub lifecycle: ConnectionLifecycle,
     pub authorization_generation: u64,
-    pub credential_roles: Vec<CredentialRoleName>,
+    pub authentication: LiveHttpAuthentication,
     pub granted_scopes: Vec<ProviderScope>,
     pub owner: ConnectionOwner,
     pub release_ref: ConnectorReleaseRef,
@@ -281,11 +293,8 @@ impl LiveConnectionSource for ConnectorBindingSource {
             .as_option()
             .cloned()
             .ok_or(IngressAdmissionError::Internal)?;
-        let credential_roles = authorization
-            .bindings
-            .iter()
-            .filter_map(|binding| binding.role.as_option().cloned())
-            .collect();
+        let authentication =
+            live_authentication(committed_configuration, authorization, release.definition.as_option())?;
         let granted_scopes = authorization
             .granted_authority
             .as_option()
@@ -296,7 +305,7 @@ impl LiveConnectionSource for ConnectorBindingSource {
             configuration_digest,
             lifecycle,
             authorization_generation: authorization.authorization_generation,
-            credential_roles,
+            authentication,
             granted_scopes,
             owner,
             release_ref,
@@ -305,6 +314,43 @@ impl LiveConnectionSource for ConnectorBindingSource {
             stream_revision: revision.unwrap_or(0),
         }))
     }
+}
+
+fn live_authentication(
+    configuration: &ConnectionConfiguration,
+    authorization: &AuthorizationRecord,
+    definition: Option<&ConnectorDefinition>,
+) -> Result<LiveHttpAuthentication, IngressAdmissionError> {
+    let method = configuration
+        .authentication
+        .as_option()
+        .and_then(|authentication| authentication.method.as_ref())
+        .ok_or(IngressAdmissionError::ConnectionUnavailable)?;
+    if !matches!(method, authentication::Method::None(_)) {
+        return Ok(LiveHttpAuthentication::Credentialed(
+            authorization
+                .bindings
+                .iter()
+                .filter_map(|binding| binding.role.as_option().cloned())
+                .collect(),
+        ));
+    }
+    let definition = definition.ok_or(IngressAdmissionError::ConnectionUnavailable)?;
+    if !authorization.bindings.is_empty()
+        || authorization.provider_account.is_set()
+        || authorization.account_claim_id.is_set()
+        || !definition
+            .authentication_methods
+            .iter()
+            .any(|method| method.as_known() == Some(AuthenticationMethod::None))
+    {
+        return Err(IngressAdmissionError::ConnectionUnavailable);
+    }
+    let profile = definition
+        .proxy
+        .as_option()
+        .ok_or(IngressAdmissionError::ConnectionUnavailable)?;
+    Ok(LiveHttpAuthentication::Anonymous(Box::new(profile.clone())))
 }
 
 fn verify_configuration(
@@ -473,14 +519,8 @@ where
             return Err(IngressAdmissionError::Internal);
         }
         validate_connection_standing(&connection, &terms, context.binding().binding())?;
-        let upstream = context
-            .binding()
-            .binding()
-            .upstream
-            .as_option()
-            .ok_or(IngressAdmissionError::Internal)?;
         let path = provider_path(context.binding().binding(), context.target_uri())?;
-        enforce_authority_restrictions(&terms, context.method(), upstream, path)?;
+        enforce_authority_restrictions(&terms, &connection, context.method(), path)?;
 
         let admitted_permit = terms
             .admitting_permit_ref
@@ -523,6 +563,18 @@ fn require_file_import_rules(
     validate_file_import_rules(binding, restrictions).map_err(map_restriction_error)
 }
 
+fn workload_account_matches(
+    binding: &ProxyBinding,
+    granted: Option<&ProviderAccountRef>,
+    requested: Option<&ProviderAccountRef>,
+) -> bool {
+    match (binding.credential_role.as_option(), granted, requested) {
+        (Some(role), Some(account), Some(request)) => !role.value.is_empty() && account == request,
+        (None, None, None) => true,
+        _ => false,
+    }
+}
+
 fn workload_permit_use(
     holder: &WorkloadHolder,
     context: &IngressAdmissionContext<'_>,
@@ -549,18 +601,8 @@ fn workload_permit_use(
     {
         return Err(IngressAdmissionError::GrantMismatch);
     }
-    let credentialed = binding
-        .credential_role
-        .as_option()
-        .is_some_and(|role| !role.value.is_empty());
-    match (
-        credentialed,
-        holder.provider_account.as_option(),
-        context.provider_account(),
-    ) {
-        (true, Some(granted), Some(requested)) if granted == requested => {}
-        (false, None, None) => {}
-        _ => return Err(IngressAdmissionError::NotPermitted),
+    if !workload_account_matches(binding, holder.provider_account.as_option(), context.provider_account()) {
+        return Err(IngressAdmissionError::NotPermitted);
     }
     Ok(PermitUse::Workload(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT))
 }
@@ -588,10 +630,13 @@ fn validate_connection_standing(
     {
         return Err(IngressAdmissionError::ConnectionUnavailable);
     }
-    if let Some(role) = binding.credential_role.as_option()
-        && !connection.credential_roles.iter().any(|candidate| candidate == role)
-    {
-        return Err(IngressAdmissionError::ConnectionUnavailable);
+    match (&connection.authentication, binding.credential_role.as_option()) {
+        (LiveHttpAuthentication::Credentialed(roles), Some(role)) if !role.value.is_empty() && roles.contains(role) => {
+        }
+        (LiveHttpAuthentication::Anonymous(profile), None)
+            if profile.transport_profile == binding.transport_profile
+                && matches!(terms.holder, Some(connection_grant_terms::Holder::Workload(_))) => {}
+        _ => return Err(IngressAdmissionError::ConnectionUnavailable),
     }
     let ceiling = terms
         .authority_ceiling
@@ -665,6 +710,7 @@ fn permit_admits(
         }
         connection_target::Target::Under(under) => {
             person.is_none()
+                && matches!(connection.authentication, LiveHttpAuthentication::Credentialed(_))
                 && under.project_id.as_option()
                     == connection
                         .connection_ref
@@ -763,10 +809,27 @@ fn provider_path<'a>(binding: &ProxyBinding, target_uri: &'a str) -> Result<&'a 
 
 fn enforce_authority_restrictions(
     terms: &ConnectionGrantTerms,
+    connection: &LiveConnection,
     method: &str,
-    upstream: &trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost,
     path: &str,
 ) -> Result<(), IngressAdmissionError> {
+    let binding = terms
+        .proxy_binding
+        .as_option()
+        .ok_or(IngressAdmissionError::GrantMismatch)?;
+    let upstream = binding.upstream.as_option().ok_or(IngressAdmissionError::Internal)?;
+    if let LiveHttpAuthentication::Anonymous(profile) = &connection.authentication {
+        let destination = validate_destination(profile, binding).map_err(map_restriction_error)?;
+        let rules = destination
+            .file_import_rules
+            .as_option()
+            .ok_or(IngressAdmissionError::NotPermitted)?;
+        enforce_restrictions(std::slice::from_ref(rules), method, upstream, path).map_err(map_restriction_error)?;
+        if let Some(restrictions) = profile.restrictions.as_option() {
+            enforce_restrictions(std::slice::from_ref(restrictions), method, upstream, path)
+                .map_err(map_restriction_error)?;
+        }
+    }
     let Some(ceiling) = terms.authority_ceiling.as_option() else {
         return Err(IngressAdmissionError::GrantMismatch);
     };
@@ -1031,12 +1094,11 @@ where
         if terms.authorization_generation != request.authorization_generation() {
             return Err(IngressAdmissionError::ConnectionSuperseded);
         }
-        if terms
+        let binding = terms
             .proxy_binding
             .as_option()
-            .and_then(|binding| binding.binding_id.as_option())
-            != Some(request.binding_id())
-        {
+            .ok_or(IngressAdmissionError::GrantMismatch)?;
+        if binding != request.pinned_binding() {
             return Err(IngressAdmissionError::GrantMismatch);
         }
         let expires_at = terms
@@ -1055,29 +1117,17 @@ where
             .load(connection_ref)
             .await?
             .ok_or(IngressAdmissionError::ConnectionUnavailable)?;
-        validate_connection_standing(
-            &connection,
-            terms,
-            terms
-                .proxy_binding
-                .as_option()
-                .ok_or(IngressAdmissionError::GrantMismatch)?,
-        )?;
+        validate_connection_standing(&connection, terms, binding)?;
         let admitted_permit = terms
             .admitting_permit_ref
             .as_option()
             .cloned()
             .ok_or(IngressAdmissionError::GrantMismatch)?;
         let permit_read = self.permits.load(&admitted_permit).await?;
-        let binding = terms
-            .proxy_binding
-            .as_option()
-            .ok_or(IngressAdmissionError::GrantMismatch)?;
         let method_and_path = match request.request_facts() {
             Some(facts) => {
-                let upstream = binding.upstream.as_option().ok_or(IngressAdmissionError::Internal)?;
                 let path = provider_path(binding, facts.target_uri())?;
-                enforce_authority_restrictions(terms, facts.method(), upstream, path)?;
+                enforce_authority_restrictions(terms, &connection, facts.method(), path)?;
                 Some((facts.method(), path))
             }
             None => None,
@@ -1090,7 +1140,11 @@ where
                     || &admitted.grant_ref != request.grant()
                     || holder.principal.as_option() != Some(&admitted.principal)
                     || holder.purpose.as_known() != Some(admitted.purpose)
-                    || holder.provider_account.as_option() != admitted.provider_account.as_ref()
+                    || !workload_account_matches(
+                        binding,
+                        holder.provider_account.as_option(),
+                        admitted.provider_account.as_ref(),
+                    )
                 {
                     return Err(IngressAdmissionError::NotPermitted);
                 }
@@ -1107,13 +1161,6 @@ where
                     return Err(IngressAdmissionError::GrantMismatch);
                 }
                 if holder.purpose.as_known() != Some(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT) {
-                    return Err(IngressAdmissionError::NotPermitted);
-                }
-                let credentialed = binding
-                    .credential_role
-                    .as_option()
-                    .is_some_and(|role| !role.value.is_empty());
-                if credentialed != holder.provider_account.is_set() {
                     return Err(IngressAdmissionError::NotPermitted);
                 }
                 PermitUse::Workload(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT)
@@ -1238,9 +1285,11 @@ where
             .confirmation_key_thumbprint
             .as_option()
             .ok_or(HttpGrantError::BindingMismatch)?;
-        let mut workload = false;
-        let key = match terms.holder.as_ref() {
+        let (key, admitted) = match terms.holder.as_ref() {
             Some(connection_grant_terms::Holder::SessionAttempt(holder)) => {
+                if !binding.credential_role.is_set() {
+                    return Err(HttpGrantError::BindingMismatch);
+                }
                 if context.file_import_id.is_set() || context.provider_account.is_set() {
                     return Err(HttpGrantError::UnsupportedHolder);
                 }
@@ -1254,10 +1303,15 @@ where
                 {
                     return Err(HttpGrantError::UnsupportedHolder);
                 }
-                self.keys
+                let key = self
+                    .keys
                     .key_for(thumbprint)
                     .ok_or(HttpGrantError::ConfirmationKeyUnavailable)?
-                    .clone()
+                    .clone();
+                (
+                    key,
+                    AdmittedHttpBinding::new(binding.clone(), grant_ref.clone(), terms.authorization_generation),
+                )
             }
             Some(connection_grant_terms::Holder::Workload(holder)) => {
                 let principal = holder.principal.as_option().ok_or(HttpGrantError::UnsupportedHolder)?;
@@ -1281,18 +1335,12 @@ where
                 {
                     return Err(HttpGrantError::FileImportRequired);
                 }
-                let credentialed = binding
-                    .credential_role
-                    .as_option()
-                    .is_some_and(|role| !role.value.is_empty());
-                match (
-                    credentialed,
+                if !workload_account_matches(
+                    binding,
                     holder.provider_account.as_option(),
                     context.provider_account.as_option(),
                 ) {
-                    (true, Some(granted), Some(requested)) if granted == requested => {}
-                    (false, None, None) => {}
-                    _ => return Err(HttpGrantError::ProviderAccountMismatch),
+                    return Err(HttpGrantError::ProviderAccountMismatch);
                 }
                 let source = self
                     .workload_keys
@@ -1307,8 +1355,14 @@ where
                     })?;
                 key.require_grant_thumbprint(thumbprint)
                     .map_err(|_| HttpGrantError::ConfirmationKeyUnavailable)?;
-                workload = true;
-                key
+                (
+                    key,
+                    AdmittedHttpBinding::new_workload(
+                        binding.clone(),
+                        grant_ref.clone(),
+                        terms.authorization_generation,
+                    ),
+                )
             }
             None => return Err(HttpGrantError::UnsupportedHolder),
         };
@@ -1318,11 +1372,10 @@ where
             .and_then(|ceiling| ceiling.http_requests.as_option())
             .map(|requests| vec![requests.clone()])
             .unwrap_or_default();
-        let admitted = AdmittedHttpBinding::new(binding.clone(), grant_ref.clone(), terms.authorization_generation)
-            .map_err(|_| HttpGrantError::LookupFailed)?
+        let admitted = admitted
+            .map_err(|_| HttpGrantError::BindingMismatch)?
             .with_grant_expiry(expires_at.seconds)
-            .with_restrictions(restrictions)
-            .with_workload(workload);
+            .with_restrictions(restrictions);
         Ok(ResolvedHttpGrant::new(admitted, key))
     }
 }

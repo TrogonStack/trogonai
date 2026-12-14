@@ -429,9 +429,8 @@ fn workload_request_must_match_the_pinned_destinations_file_import_rules() {
             path_prefix: path.to_owned(),
         }],
     };
-    let workload = session
-        .clone()
-        .with_workload(true)
+    let workload = AdmittedHttpBinding::new_workload(session.binding().clone(), grant_ref(), 1)
+        .unwrap()
         .with_restrictions(vec![rules("/api")]);
     let mut release = profile(UPSTREAM_HOST, 443);
     let headers = signed_headers(b"", &[]);
