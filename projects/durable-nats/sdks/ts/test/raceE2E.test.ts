@@ -7,8 +7,10 @@ import {
   FunctionRegistry,
   NetworkError,
   SETTLEMENT_SEQUENCE_CAPABILITY,
+  VERSION,
   Worker,
   defaultCodec,
+  publishSubject,
   replay,
   runCoroutine,
   type DurablePromise,
@@ -19,6 +21,11 @@ import {
   type RequestEnvelope,
   type ResponseEnvelope,
 } from "../src/index.js";
+import {
+  connect as natsConnect,
+  createInbox,
+  headers as natsHeaders,
+} from "@nats-io/transport-node";
 import { createLiveRun, type LiveEngine } from "./helpers/liveHarness.ts";
 
 const E2E = process.env["DURABLE_NATS_E2E"] === "1";
@@ -197,17 +204,46 @@ describe.skipIf(!E2E)("race live", () => {
     return response.data;
   }
 
+  // Requests carry no time of their own; only an explicit tick moves the
+  // engine's work to a chosen instant. The engine answers a tick with an
+  // empty array, which the SDK's reply checks refuse, so the tick goes out
+  // as a plain NATS message.
+  async function tickTo(time: number): Promise<void> {
+    const nc = await natsConnect({ servers: engine!.natsUrl });
+    try {
+      const inbox = createInbox();
+      const reply = nc.subscribe(inbox, { max: 1, timeout: 10_000 });
+      const hdrs = natsHeaders();
+      hdrs.set("Workflow-Reply-To", inbox);
+      nc.publish(
+        publishSubject(origin),
+        JSON.stringify({
+          kind: "debug.tick",
+          head: { corrId: `tick-${time}`, version: VERSION, "workflow:origin": origin },
+          data: { time },
+        }),
+        { headers: hdrs },
+      );
+      for await (const msg of reply) {
+        expect(msg.json<{ head: { status: number } }>().head.status).toBe(200);
+      }
+    } finally {
+      await nc.close();
+    }
+  }
+
   async function settleAt(
     id: string,
     value: unknown,
     debugTime: number,
   ): Promise<DurablePromise> {
+    await tickTo(debugTime);
     const response = await raw!.sendViaNats<
       { id: string; state: "resolved"; value: unknown },
       { promise: DurablePromise }
     >({
       kind: "promise.settle",
-      head: { corrId: "", version: "", "workflow:debug_time": debugTime },
+      head: { corrId: "", version: "" },
       data: { id, state: "resolved", value: defaultCodec.encode(value) },
     });
     return response.data.promise;
@@ -506,16 +542,8 @@ describe.skipIf(!E2E)("race live", () => {
     await stopWorker();
 
     await startWorker("timer-order-replacement");
-    const response = await raw!.sendViaNats<{ id: string }, { promise: DurablePromise }>({
-      kind: "promise.get",
-      head: {
-        corrId: "",
-        version: "",
-        "workflow:debug_time": Date.now() + 60_000,
-      },
-      data: { id: `${rootId}.1` },
-    });
-    expect(response.data.promise.state).toBe("resolved");
+    await tickTo(Date.now() + 60_000);
+    expect((await client!.promises.get(`${rootId}.1`)).state).toBe("resolved");
 
     const result = await handle.result({ timeoutMs: 20_000 });
     expect(result).toEqual({ index: 1, promiseId: `${rootId}.2`, value: undefined });
@@ -542,15 +570,7 @@ describe.skipIf(!E2E)("race live", () => {
     await waitForPending(`${rootId}/other`);
     await stopWorker();
 
-    await raw!.sendViaNats<{ id: string }, { promise: DurablePromise }>({
-      kind: "promise.get",
-      head: {
-        corrId: "",
-        version: "",
-        "workflow:debug_time": rootDeadline + 1,
-      },
-      data: { id: rootId },
-    });
+    await tickTo(rootDeadline + 1);
 
     const expired = await client!.workflows.get(rootId);
     expect(expired.state).toBe("rejected_timedout");
