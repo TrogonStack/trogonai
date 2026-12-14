@@ -1,6 +1,7 @@
 //! Loading the built-in file-tool components the way a binary that carries
-//! them does, compiling them or loading their precompiled code, and, for
-//! scale, the same two ways of loading `trogonai-core`.
+//! them does, compiling them or loading their precompiled code, and the same
+//! two ways of loading the other components a binary carries or loads:
+//! `trogonai-core` and the host-native ones.
 //!
 //! Needs `target/components`; build it with `mise run harness:components`.
 
@@ -60,6 +61,13 @@ fn component_load(c: &mut Criterion) {
             unsafe { EmbeddedComponent::new(name, bytes).with_precompiled(code) }
         })
         .collect();
+    for component in &precompiled[..4] {
+        println!(
+            "{}: {} KiB precompiled code",
+            component.name(),
+            component.precompiled().map_or(0, <[u8]>::len) / 1024
+        );
+    }
     println!(
         "file tools: {} KiB of components, {} KiB of precompiled code",
         wasm.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() / 1024,
@@ -80,27 +88,42 @@ fn component_load(c: &mut Criterion) {
     group.bench_function("ten_file_tools_precompiled", |b| {
         b.iter(|| black_box(compile_embedded_tool_components(&precompiled, None).expect("loads")));
     });
+    // The four read-only tools `trogonai-harness-sdk-native` carries.
+    group.bench_function("four_sdk_file_tools_compiled", |b| {
+        b.iter(|| black_box(compile_embedded_tool_components(&compiled[..4], None).expect("loads")));
+    });
+    group.bench_function("four_sdk_file_tools_precompiled", |b| {
+        b.iter(|| black_box(compile_embedded_tool_components(&precompiled[..4], None).expect("loads")));
+    });
     group.finish();
 
-    let core = read("trogonai-core.wasm");
     let engine = engine().expect("engine");
-    let code = precompile_component(core, None).expect("core precompiled");
-    println!(
-        "trogonai-core: {} KiB component, {} KiB precompiled code",
-        core.len() / 1024,
-        code.len() / 1024
-    );
-    let mut group = c.benchmark_group("core_component_load");
-    group.sample_size(10);
-    group.warm_up_time(Duration::from_millis(500));
-    group.bench_function("compiled", |b| {
-        b.iter(|| black_box(Component::new(&engine, core).expect("compiles")));
-    });
-    group.bench_function("precompiled", |b| {
-        // SAFETY: compiled just above from these bytes, for this machine.
-        b.iter(|| black_box(unsafe { Component::deserialize(&engine, &code) }.expect("loads")));
-    });
-    group.finish();
+    for name in [
+        "trogonai-core",
+        "trogonai-contract-checker",
+        "trogonai-contract-approver",
+        "trogonai-herdr-hook",
+        "trogonai-otlp-exporter",
+    ] {
+        let wasm = read(&format!("{name}.wasm"));
+        let code = precompile_component(wasm, None).expect("precompiled");
+        println!(
+            "{name}: {} KiB component, {} KiB precompiled code",
+            wasm.len() / 1024,
+            code.len() / 1024
+        );
+        let mut group = c.benchmark_group(format!("{name}_load"));
+        group.sample_size(10);
+        group.warm_up_time(Duration::from_millis(500));
+        group.bench_function("compiled", |b| {
+            b.iter(|| black_box(Component::new(&engine, wasm).expect("compiles")));
+        });
+        group.bench_function("precompiled", |b| {
+            // SAFETY: compiled just above from these bytes, for this machine.
+            b.iter(|| black_box(unsafe { Component::deserialize(&engine, &code) }.expect("loads")));
+        });
+        group.finish();
+    }
 }
 
 criterion_group!(benches, component_load);

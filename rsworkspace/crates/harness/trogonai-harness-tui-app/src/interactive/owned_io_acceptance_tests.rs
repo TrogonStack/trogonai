@@ -163,7 +163,7 @@ fn exercise_cancelled_shutdown_completion(
             "revoked UI publication remains refused"
         );
         let persistence = runtime.session_persistence.lock().unwrap();
-        let turns = persistence.writable().unwrap().state().history.turns();
+        let turns = persisted_turns(persistence.writable().unwrap());
         assert_eq!(
             turns.len(),
             usize::from(
@@ -302,10 +302,8 @@ fn shutdown_reports_a_failed_durable_completion_acknowledgment() {
                 .lock()
                 .unwrap()
                 .writable()
+                .map(persisted_turns)
                 .unwrap()
-                .state()
-                .history
-                .turns()
                 .len(),
             1,
             "history committed before its queue acknowledgment failed"

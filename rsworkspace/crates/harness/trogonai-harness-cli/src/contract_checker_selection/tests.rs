@@ -48,3 +48,12 @@ fn a_named_component_that_is_not_there_fails_the_launch() {
     let error = load_with(&environment, None).unwrap_err();
     assert!(error.starts_with(VARIABLE), "{error}");
 }
+
+/// A release carries its contract checker precompiled for the engine every component shares,
+/// so a launch loads it without compiling.
+#[cfg(all(trogonai_embedded_contract_checker, trogonai_embedded_precompiled_tool_components))]
+#[test]
+fn a_release_carries_the_checker_precompiled() {
+    let engine = wasmtime::Engine::new(&trogonai_harness_host_native::component_engine_config()).expect("engine");
+    assert!(EMBEDDED.expect("embedded").load_precompiled(&engine).is_some());
+}

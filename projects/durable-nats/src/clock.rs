@@ -85,11 +85,12 @@ impl DeadlineSamples {
 
     fn now(&self, now: MonotonicMillis) -> Option<i64> {
         let probe = self.sample?;
-        // The broker stamp preceded receipt. Using receipt instead of the
-        // midpoint never advances a deadline by half the network round trip.
-        self.failure_at(now)
-            .is_none()
-            .then(|| probe.server_millis.saturating_add(probe.age(now)))
+        self.failure_at(now).is_none().then(|| {
+            // Receipt follows the broker stamp. Subtract the fractional tick
+            // that can be counted when both local readings round down.
+            let elapsed = (probe.age(now) - 1).max(0);
+            probe.server_millis.saturating_add(elapsed)
+        })
     }
 
     fn invalidate(&mut self, failure: ClockFailure) {
@@ -711,6 +712,20 @@ mod tests {
     }
 
     #[test]
+    fn deadline_clock_does_not_round_a_partial_millisecond_up() {
+        // Receipt at 1.9 ms and dispatch at 2.1 ms on the local clock can
+        // both fall within the broker's millisecond 50,000.
+        let local = ManualSources::new(50_000, 1);
+        let clock = local.clock();
+        clock.observe_probe(probe_at(1, 50_000));
+        assert_eq!(clock.deadline_now(), Some(50_000));
+        local.advance(1);
+        assert_eq!(clock.deadline_now(), Some(50_000));
+        local.advance(1);
+        assert_eq!(clock.deadline_now(), Some(50_001));
+    }
+
+    #[test]
     fn deadline_clock_uses_only_a_fresh_conservative_probe() {
         let local = ManualSources::new(700_000, 1_000);
         let clock = local.clock();
@@ -725,7 +740,7 @@ mod tests {
         assert_eq!(clock.now(), 900_000);
         local.step_wall(-400_000);
         local.advance(65_000);
-        assert_eq!(clock.deadline_now(), Some(115_000));
+        assert_eq!(clock.deadline_now(), Some(114_999));
         local.advance(1);
         assert_eq!(clock.deadline_now(), None);
         clock.observe_probe(probe_at(66_001, 115_100));

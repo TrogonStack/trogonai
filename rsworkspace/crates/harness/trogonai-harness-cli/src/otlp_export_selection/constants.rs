@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use trogonai_harness_agent::turn_telemetry::SessionTelemetry;
+use trogonai_harness_host_native::EmbeddedComponent;
 use trogonai_harness_host_native::otlp_export::OtlpExport;
 use trogonai_harness_types::SessionId;
 
@@ -15,8 +16,16 @@ pub(super) static SESSION: Mutex<Option<(Option<SessionId>, Arc<SessionTelemetry
 
 /// The OTLP exporter this binary carries, when it was built with one.
 #[cfg(trogonai_embedded_otlp_exporter)]
-pub(super) const EMBEDDED: Option<&[u8]> = Some(include_bytes!(env!("TROGONAI_EMBEDDED_OTLP_EXPORTER")));
+#[allow(
+    unsafe_code,
+    reason = "a release vouches for the precompiled code it embeds; see `embedded_component!`"
+)]
+pub(super) const EMBEDDED: Option<EmbeddedComponent<'static>> = Some(embedded_component!(
+    "trogonai-otlp-exporter",
+    include_bytes!(env!("TROGONAI_EMBEDDED_OTLP_EXPORTER")),
+    "trogonai-otlp-exporter"
+));
 
 /// The OTLP exporter this binary carries, when it was built with one.
 #[cfg(not(trogonai_embedded_otlp_exporter))]
-pub(super) const EMBEDDED: Option<&[u8]> = None;
+pub(super) const EMBEDDED: Option<EmbeddedComponent<'static>> = None;

@@ -375,17 +375,26 @@ async fn booking_workflow(ctx: Context, args: Vec<Value>) -> Result<Value> {
             let reconcile = ReconcileRequest {
                 key: charge_key.clone(),
             };
-            let charged: bool = codec::decode(
+            let lookup: Option<ChargeLookup> = codec::decode(
                 &ctx.step("reconcile-charge", vec![codec::encode(&reconcile)?])
                     .await?,
-            )?
-            .unwrap_or(false);
-            if charged {
-                return codec::encode(&json!({
-                    "status": "booked",
-                    "seat": seat,
-                    "reconciled": true,
-                }));
+            )?;
+            match lookup {
+                Some(ChargeLookup::Committed) => {
+                    return codec::encode(&json!({
+                        "status": "booked",
+                        "seat": seat,
+                        "reconciled": true,
+                    }));
+                }
+                Some(ChargeLookup::Unknown) | None => {
+                    return codec::encode(&json!({
+                        "status": "payment_unknown",
+                        "seat": seat,
+                        "chargeKey": charge_key,
+                    }));
+                }
+                Some(ChargeLookup::ConfirmedAbsent) => {}
             }
             let release = ReleaseRequest {
                 key: release_key.clone(),
@@ -435,7 +444,12 @@ Register the charge as `not_idempotent` so an interrupted attempt returns
 `ClientError::Interrupted` means the effect may have happened. Reconcile with
 the provider by idempotency key, and release only when the provider reports
 that the charge did not happen. Treating an interrupted charge as a plain
-decline can release a seat that was paid for.
+decline can release a seat that was paid for. Here the charge handler reserves
+`Rejected` for an explicit decline. The lookup returns `Committed`,
+`ConfirmedAbsent` or `Unknown`. A missing record gives `payment_unknown`
+and keeps the seat reserved. Record the charge key for later review and use
+a new lookup step to obtain fresh evidence. See the
+[payment recovery guide](../../../../docs/external-effect-recovery.md).
 
 `Drop` is not a durable cleanup surface. When a run suspends, the handler
 future is dropped, so a `Drop` guard runs synchronously at that point and

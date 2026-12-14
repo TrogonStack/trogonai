@@ -178,3 +178,106 @@ async fn ambiguous_heads_are_quarantined_by_physical_scans_and_debug() -> anyhow
     assert_eq!(before_canonical.value, after_canonical.value);
     Ok(())
 }
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn wasm_capture_leaves_overdue_timers_and_queued_deliveries_untouched() -> anyhow::Result<()>
+{
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    use futures::StreamExt;
+
+    let (container, kv) = broker().await?;
+    let port = container.get_host_port_ipv4(4222).await?;
+    let address = format!("nats://127.0.0.1:{port}");
+    let client = async_nats::connect(&address).await?;
+    let mut deliveries = client.subscribe("workers.wasm").await?;
+    let mut requests = client.subscribe("workflow.requests.>").await?;
+    client.flush().await?;
+
+    let mut state = OriginState::new("capture");
+    for (id, tags, timeout) in [
+        (
+            "run",
+            json!({
+                "workflow:fn": "workflow",
+                "workflow:target": "nats://workers.wasm",
+                "workflow:module": format!("sha256:{}", "a".repeat(64)),
+            }),
+            i64::MAX,
+        ),
+        (
+            "run/0",
+            json!({
+                "workflow:timer": "true",
+                "workflow:branch": "run",
+                "workflow:parent": "run",
+            }),
+            1,
+        ),
+    ] {
+        state.promises.insert(
+            id.into(),
+            serde_json::from_value(json!({
+                "id": id, "state": "pending", "createdAt": 0, "timeoutAt": timeout,
+                "tags": tags, "param": if id == "run" { json!({"data":"WzBd"}) } else { json!({}) },
+                "value": {}
+            }))?,
+        );
+    }
+    state.messages.push(serde_json::from_value(json!({
+        "address":"nats://workers.wasm", "key":"execution", "message":{"kind":"execute"}
+    }))?);
+    let key = kv_key(&state.origin);
+    let before = serde_json::to_vec(&state)?;
+    let revision = kv.put(&key, before.clone().into()).await?;
+    let path =
+        std::env::temp_dir().join(format!("wasm-capture-{:016x}.json", rand::random::<u64>()));
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_durable-nats"));
+    command
+        .args([
+            "wasm-capture",
+            "--nats-url",
+            &address,
+            "--origin",
+            "capture",
+            "--run",
+            "run",
+            "--output",
+        ])
+        .arg(&path);
+    let output = command.output().await?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty());
+    assert_eq!(std::fs::metadata(&path)?.permissions().mode() & 0o077, 0);
+    let captured: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    assert!(!command.output().await?.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&std::fs::read(&path)?)?,
+        captured
+    );
+    std::fs::remove_file(path)?;
+
+    assert_eq!(captured["revision"], revision);
+    assert_eq!(captured["children"][0]["state"], "pending");
+    assert_eq!(captured["children"][0]["timeoutAt"], 1);
+    assert!(captured.get("messages").is_none());
+    let after = kv.entry(&key).await?.unwrap();
+    assert_eq!(after.revision, revision);
+    assert_eq!(after.value.as_ref(), before);
+    assert!(tokio::time::timeout(Duration::from_millis(250), async {
+        tokio::select! {
+            _ = requests.next() => (),
+            _ = deliveries.next() => (),
+        }
+    })
+    .await
+    .is_err());
+    Ok(())
+}

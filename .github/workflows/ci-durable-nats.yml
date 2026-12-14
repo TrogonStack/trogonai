@@ -36,6 +36,10 @@ jobs:
       matrix:
         check:
           - conformance
+          - broker
+          - replicated
+          - lean
+          - tlc
           - rust_fmt
           - recovery_quickstart
           - python_package

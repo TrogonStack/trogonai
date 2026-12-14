@@ -1623,9 +1623,22 @@ fn parse_tool_result(payload: &Value) -> Result<ConversationToolResult, Conversa
         },
         command_replay_ref: replay_ref,
         command_replay_bytes: replay_bytes,
-        command_process_presentation: None,
-        terminal_action_presentation: None,
+        command_process_presentation: optional_plain(object.get("command_process_presentation"))?,
+        terminal_action_presentation: optional_plain(object.get("terminal_action_presentation"))?,
     })
+}
+
+/// A plain record [`crate::plain_json::plain_value`] wrote, or nothing when
+/// it is absent or null.
+fn optional_plain<'a, T: serde::Deserialize<'a>>(
+    value: Option<&'a Value>,
+) -> Result<Option<T>, ConversationEventError> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => T::deserialize(value)
+            .map(Some)
+            .map_err(|_| ConversationEventError::InvalidFrame),
+    }
 }
 
 fn parse_steering(payload: &Value) -> Result<ConversationText, ConversationEventError> {

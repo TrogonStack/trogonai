@@ -1,12 +1,15 @@
 mod batch;
+mod capture;
 mod child;
 mod host;
 mod http;
 mod limits;
 mod module;
 mod policy;
+mod replay;
 
 pub use batch::{Batch, BatchEntry, JOURNAL_HEADER};
+pub use capture::{Capture, CaptureError};
 pub use child::{FunctionName, JsonArgs, PromiseId};
 pub use host::{Execution, HostValue, WasmWorker};
 pub use http::{
@@ -16,6 +19,7 @@ pub use http::{
 pub use limits::{BatchCap, Fuel, Limits, MemoryCap};
 pub use module::{ModuleCache, ModuleHash, MODULE_TAG};
 pub use policy::{AddressScope, ByteLimit, HostRule, HostRuleError, HttpDenial, HttpPolicy};
+pub use replay::{Attempt, Outcome, Report};
 
 use durable_nats_sdk::error::ClientError;
 

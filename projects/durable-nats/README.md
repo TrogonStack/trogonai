@@ -7,11 +7,10 @@ NATS path. Four first-party SDKs (Rust, TypeScript, Python, Elixir).
 
 ## Recover an order on a replacement worker
 
-An order reserves inventory in an independent local ledger, waits for
-approval, and finishes on a replacement worker. Worker A is killed only after
-the reservation child promise is resolved. Approval is settled while no worker
-is running. Worker B resumes the same order from the recorded state, and the
-ledger still contains exactly one reservation, written by worker A.
+An order reserves inventory in an independent local ledger and waits for
+approval. If worker A disappears, worker B can reuse a recorded receipt.
+If the reservation started but the receipt is missing from the workflow,
+worker B queries the ledger with the original operation key before proceeding.
 
 With Rust, the protocol compiler (`protoc`), Docker, curl and Python 3 installed,
 run the command below. It builds the example, starts a fresh JetStream broker,
@@ -21,7 +20,29 @@ and checks the final order against the independent ledger.
 ./scripts/smoke-recovery-quickstart.sh
 ```
 
-### Run the recovery steps
+The script first kills worker A after the reservation settles, approves the
+order while both workers are offline and starts worker B. Then it tests four
+crash points with inline and queued reservations over Connect-RPC and NATS.
+
+| Worker A stops | Provider attempts | Reservations | Worker B's decision |
+| --- | --- | --- | --- |
+| Before dispatch | 0 | 0 | Look up the key. Report an unknown outcome. |
+| After dispatch, before the ledger commits | 1 | 0 | Look up the key. Report an unknown outcome. |
+| After the ledger commits, before returning a receipt | 1 | 1 | Look up the key. Use the matching receipt and wait for approval. |
+| After the engine settles the child, before the SDK receives the reply | 1 | 1 | Reuse the settled receipt without a lookup. |
+
+The [crash tests](scripts/recovery_crash.py) use `--transport connect|nats`,
+`--queued` for a separate task and `--pause` to hold the worker at each
+boundary. They read promises through Connect-RPC in every case. The inline
+child itself marks an attempt. A queued task has a separate inflight marker
+that remains pending when its acknowledgement is lost. The settled child
+still determines the result.
+
+Two more Connect-RPC cases hide a committed receipt during lookup. They pause
+the replacement after it records `Unknown` and verify that cancellation or
+timeout preserves this evidence. Neither outcome authorizes a second reservation.
+
+### Run the offline approval steps manually
 
 Start a fresh, dedicated NATS 2.14 or newer broker with JetStream enabled on
 port 4222. Build and run the workflow server in a terminal.
@@ -92,13 +113,12 @@ operator who approved the order.
 }
 ```
 
-The ledger has one line for each call to reserve inventory. A second call from
-either worker would add a second line and fail the smoke test. This example
-stops worker A after the engine records the step result. A crash between the
-ledger write and that commit would require reconciling the ledger before retrying.
-
-See [`recovery_quickstart.rs`](sdks/rust/durable-nats-sdk/examples/recovery_quickstart.rs)
-for the complete worker, control commands, and ledger implementation.
+The [single-writer ledger](sdks/rust/durable-nats-sdk/examples/recovery_quickstart/ledger.rs)
+records attempts, commits and lookups separately. It accepts duplicate calls
+so the smoke test can detect them. It models process loss on one host.
+For provider retention limits and inconclusive lookups, see
+[Recover an interrupted payment](docs/external-effect-recovery.md) and the
+[worker implementation](sdks/rust/durable-nats-sdk/examples/recovery_quickstart.rs).
 
 ## What's in this repo
 
@@ -354,7 +374,7 @@ cargo test -- --include-ignored --skip regenerate_conformance_fixtures --test-th
 | `repair` | Inspect or republish a request quarantined at max-deliveries |
 | `status` | Read-only readiness and retained-origin progress status, with bounded `--all` aggregation |
 
-Run any subcommand with `--help` for full flag documentation. To look at a run before replaying it, see [docs/inspect-a-run.md](docs/inspect-a-run.md).
+Run any subcommand with `--help` for full flag documentation. To look at a run before replaying it, see [docs/inspect-a-run.md](docs/inspect-a-run.md). To compare a Wasm patch without a broker, see [Replay a Wasm run offline](docs/how-to/replay-a-wasm-run.md).
 
 ## License
 

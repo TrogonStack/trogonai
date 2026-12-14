@@ -252,29 +252,91 @@ impl Profile {
     }
 
     pub fn recovery_checkpoint(&self) -> Option<trogonai_harness_session::RecoveryCheckpoint> {
-        let path = self.events_path(&self.only_session_id());
-        let events = std::fs::read_to_string(path).expect("the actual native event log is readable");
-        let mut checkpoint = None;
-        for line in events.split_inclusive('\n') {
-            match trogonai_harness_session::event_log::decode_frame(line)
-                .expect("the native event frame is valid")
-                .event
-            {
-                trogonai_harness_session::event_log::Event::RecoveryCheckpointSet(payload) => {
-                    checkpoint = Some(payload.checkpoint);
-                }
-                trogonai_harness_session::event_log::Event::RecoveryCheckpointCleared => checkpoint = None,
-                _ => {}
-            }
-        }
-        checkpoint
+        self.saved_state().recovery_checkpoint
     }
 
+    /// How many turns the only saved session holds; none while no session
+    /// has been saved yet or a write is still landing.
     pub fn committed_turn_count(&self) -> usize {
-        let path = self.events_path(&self.only_session_id());
-        let events = std::fs::read_to_string(path).expect("the actual native event log is readable");
-        events.lines().filter(|line| is_turn_commit(line)).count()
+        self.saved_turns().len()
     }
+
+    /// The turns the only saved session holds; none while no session has
+    /// been saved yet or a write is still landing.
+    ///
+    /// An event-log fixture that holds committed turns without the frames
+    /// that start a session still yields those turns, read frame by frame.
+    pub fn saved_turns(&self) -> Vec<trogonai_harness_types::HistoryTurn> {
+        let Some(directory) = only_saved_session_dir(&self.home.join(".trogonai-agent/sessions")) else {
+            return Vec::new();
+        };
+        match load_saved_session_state(&directory) {
+            Ok(state) => state.history.turns().to_vec(),
+            Err(_) => committed_event_log_turns(&directory),
+        }
+    }
+
+    /// The only saved session's durable state, as the product reads it back.
+    pub fn saved_state(&self) -> trogonai_harness_session::DurableSessionState {
+        saved_session_state(&self.home.join(".trogonai-agent/sessions").join(self.only_session_id()))
+    }
+}
+
+/// Reads a saved session's durable state through the production loaders, in
+/// whichever format the session was written: the conversation format new
+/// sessions use, or the older event log.
+pub fn saved_session_state(directory: &Path) -> trogonai_harness_session::DurableSessionState {
+    load_saved_session_state(directory).unwrap_or_else(|error| panic!("{}: {error}", directory.display()))
+}
+
+fn load_saved_session_state(directory: &Path) -> Result<trogonai_harness_session::DurableSessionState, String> {
+    let id = directory
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| trogonai_harness_types::SessionId::new(name).ok())
+        .ok_or("a session directory is named for its id")?;
+    let store = trogonai_harness_host::private_state::PrivateStore::new(
+        trogonai_harness_host_native::private_state::open_private_dir(directory)
+            .map_err(|error| format!("the session directory opens: {error:?}"))?,
+    );
+    let conversation = futures_executor::block_on(
+        trogonai_harness_session::conversation_storage::load_conversation_state_if_present(&store, &id),
+    )
+    .map_err(|error| format!("the conversation loader accepts it: {error:?}"))?;
+    if let Some(state) = conversation {
+        return Ok(state);
+    }
+    let log = std::fs::read_to_string(directory.join("events.jsonl"))
+        .map_err(|error| format!("the event log reads: {error}"))?;
+    trogonai_harness_session::event_log::reduce_jsonl(&log, None)
+        .map(|reduction| reduction.state)
+        .map_err(|error| format!("the event-log reducer accepts it: {error:?}"))
+}
+
+/// The state of the only session saved under `sessions`, or `None` while
+/// there is none or it does not read back yet.
+/// The only directory under `sessions` with a session manifest in it.
+fn only_saved_session_dir(sessions: &Path) -> Option<std::path::PathBuf> {
+    let mut saved = std::fs::read_dir(sessions)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.join("session.json").is_file());
+    let directory = saved.next()?;
+    saved.next().is_none().then_some(directory)
+}
+
+/// The turns committed in an event log's whole frames, skipping any frame
+/// that does not decode.
+fn committed_event_log_turns(directory: &Path) -> Vec<trogonai_harness_types::HistoryTurn> {
+    let log = std::fs::read_to_string(directory.join("events.jsonl")).unwrap_or_default();
+    log.split_inclusive('\n')
+        .filter_map(|line| trogonai_harness_session::event_log::decode_frame(line).ok())
+        .filter_map(|frame| match frame.event {
+            trogonai_harness_session::event_log::Event::HistoryTurnCommitted(payload) => Some(payload.turn),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whether an event log line commits a turn, in either the live or the

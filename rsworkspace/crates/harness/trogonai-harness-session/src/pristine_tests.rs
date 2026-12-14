@@ -14,7 +14,7 @@ use crate::latest_publish::HeldCommitWait;
 use crate::layout::WorkspaceRoot;
 use crate::migration::MigrationSettings;
 use crate::root::SessionsRoot;
-use crate::start::start_writable_session;
+use crate::start::start_event_log_session;
 use crate::writable::SessionHost;
 
 use super::*;
@@ -119,7 +119,7 @@ fn store_over(home: &Arc<MemoryPrivateDir>, root: WorkspaceRoot, mode: OpenMode)
 }
 
 fn started(store: &SessionStore, harness: &Harness, state: DurableSessionState) -> WritableSession {
-    block_on(start_writable_session(
+    block_on(start_event_log_session(
         store,
         state,
         &Options::default(),

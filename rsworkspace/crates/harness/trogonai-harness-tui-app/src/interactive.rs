@@ -7949,7 +7949,7 @@ impl NativeAppRuntimeComposition<'_> {
             });
         }
         *self.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(
-            trogonai_harness_session::NativeWritableSession::from_event_log(started.session),
+            trogonai_harness_session::NativeWritableSession::from_conversation(started.session),
         );
         Ok(())
     }
@@ -11855,7 +11855,7 @@ fn run_native_interactive(
                     prior,
                     fresh_session: started.session.active_id().clone(),
                 });
-                Some(trogonai_harness_session::NativeWritableSession::from_event_log(
+                Some(trogonai_harness_session::NativeWritableSession::from_conversation(
                     started.session,
                 ))
             }

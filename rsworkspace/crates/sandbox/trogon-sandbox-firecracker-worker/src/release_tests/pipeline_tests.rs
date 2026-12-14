@@ -2,12 +2,12 @@
 //! broker grants a lease to this worker, releases it, the builder captures and publishes a
 //! protected snapshot, and the broker restores and forks new leases from it.
 
-use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Child, Command, Stdio};
 
 use anyhow::{Context, bail, ensure};
 use futures::StreamExt;
+use trogon_nats::test_support::ConfigFileTestServer;
 use trogon_sandbox_broker::active_lease::InMemoryActiveLeaseStore;
 use trogon_sandbox_broker::core::{BrokerConfig, BrokerCore, InMemoryDriveStore};
 use trogon_sandbox_broker::digest_pinning::InMemorySnapshotPinStore;
@@ -40,14 +40,6 @@ impl Drop for OwnedProcess {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
-}
-
-/// The client URL from a ports file, once the server has fully written it.
-/// The server picks its own ports: reserving them here and handing them over races other tests
-/// doing the same, and the loser's client silently connects to the winner's server.
-fn server_url(ports_file: &std::path::Path) -> Option<String> {
-    let ports: serde_json::Value = serde_json::from_slice(&std::fs::read(ports_file).ok()?).ok()?;
-    Some(ports["nats"][0].as_str()?.to_string())
 }
 
 /// Waits until the snapshot builder reads the lease release stream, which it creates when absent.
@@ -143,38 +135,6 @@ fn base_image(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
     Ok(base)
 }
 
-/// Starts a JetStream-enabled server on ports of its own choosing and connects to it.
-async fn nats_server(root: &std::path::Path) -> anyhow::Result<(OwnedProcess, String, async_nats::Client)> {
-    let mut child = Command::new("nats-server")
-        .args(["-c", "/dev/stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let ports_file = root.join(format!("nats-server_{}.ports", child.id()));
-    let stdin = child.stdin.take();
-    let server = OwnedProcess(child);
-    writeln!(
-        stdin.context("nats-server has no stdin")?,
-        "host: 127.0.0.1\nport: -1\nports_file_dir: {:?}\nmax_payload: 65536\njetstream {{ store_dir: {:?} }}",
-        root,
-        root.join("nats")
-    )?;
-    let (url, client) = tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            if let Some(url) = server_url(&ports_file)
-                && let Ok(client) = async_nats::connect(&url).await
-            {
-                break (url, client);
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .context("nats-server never accepted a client")?;
-    Ok((server, url, client))
-}
-
 /// A scanner stand-in that proves the builder handed it the captured disk's package database
 /// and never the captured memory.
 fn fake_scanner(tools: &std::path::Path) -> anyhow::Result<()> {
@@ -189,7 +149,7 @@ fn fake_scanner(tools: &std::path::Path) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires Linux, nats-server, mkfs.ext4, and SANDBOX_TEST_SNAPSHOT_BUILDER pointing to the built trogon-sandbox-snapshot-builder binary"]
+#[ignore = "requires Linux, Docker, mkfs.ext4, and SANDBOX_TEST_SNAPSHOT_BUILDER pointing to the built trogon-sandbox-snapshot-builder binary"]
 async fn broker_release_builder_protected_publication_and_new_lease_restore() -> anyhow::Result<()> {
     tokio::time::timeout(Duration::from_secs(90), pipeline())
         .await
@@ -206,7 +166,8 @@ async fn pipeline() -> anyhow::Result<()> {
     let provider = Arc::new(provider_config(root.path(), &registry, |_| {}, launcher.clone()).await?);
     let expected_disk = hash(&tokio::fs::read(base_image(root.path())?).await?);
 
-    let (_nats, url, client) = nats_server(root.path()).await?;
+    let nats = ConfigFileTestServer::start("max_payload: 65536\njetstream { store_dir: \"/tmp/nats\" }\n", &[]).await;
+    let client = async_nats::connect(nats.address()).await?;
     let mut heartbeats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Firecracker))
         .await?;
@@ -237,7 +198,7 @@ async fn pipeline() -> anyhow::Result<()> {
     builder_command
         .args([
             "--nats-url",
-            &url,
+            nats.address(),
             "--registry-url",
             &registry.address,
             "--oci-insecure-registries",
