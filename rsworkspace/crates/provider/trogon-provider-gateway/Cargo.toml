@@ -18,22 +18,28 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+async-nats = { workspace = true }
 axum = { workspace = true, features = ["http2"] }
 buffa = { workspace = true }
 clap = { workspace = true }
+hex = { workspace = true }
 http-body = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true }
 pin-project-lite = "=0.2.19"
+reqwest = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["sync", "rt-multi-thread", "macros", "net", "signal"] }
+tokio = { workspace = true, features = ["sync", "rt-multi-thread", "macros", "net", "signal", "io-std", "io-util", "time"] }
 toml = { workspace = true }
 tracing = { workspace = true }
 tracing-opentelemetry = { workspace = true }
 trogon-credential-domain = { workspace = true }
 trogon-decider = { workspace = true }
+trogon-decider-nats = { workspace = true }
+trogon-decider-runtime = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
 trogon-secrets-client = { workspace = true }
@@ -42,17 +48,25 @@ trogon-std = { workspace = true, features = ["signal", "tls"] }
 trogon-telemetry = { workspace = true }
 trogonai-proto = { workspace = true, features = ["model-access", "secrets-exchange"] }
 url = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 futures-util = { workspace = true }
 h2 = "=0.4.16"
 nkeys = { workspace = true }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
-serde_json = { workspace = true }
+rcgen = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "sync", "time", "process"] }
+tokio-rustls = { workspace = true }
+tokio-util = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 tracing-subscriber = { workspace = true }
+trogon-credential-aggregate = { workspace = true }
 trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-secret-store = { workspace = true, features = ["test-support"] }
 trogon-secrets-client = { workspace = true, features = ["test-support"] }
+trogon-secrets-service = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }
+trogonai-proto = { workspace = true, features = ["gateway"] }

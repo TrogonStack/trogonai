@@ -7,6 +7,8 @@
 
 pub mod commands;
 pub mod credential_release;
+pub mod history;
+pub mod transport;
 
 #[cfg(test)]
 mod tests;

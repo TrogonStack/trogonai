@@ -1,7 +1,8 @@
 # Provider gateway reference
 
-The HTTP foundation for provider egress. Provider integrations, OAuth, account pools,
-inference routes and management routes are not implemented yet.
+The HTTP listener serves operational endpoints. The `model-request` command
+runs one operator-scoped OpenAI Responses stream through an active Provider
+Connection and the native secrets exchange.
 
 ## Audience and listener
 
@@ -52,6 +53,59 @@ Readiness changes before graceful shutdown starts draining in-flight requests.
 Operational paths are unauthenticated and create no server spans. The server
 stops accepting connections when draining starts. `/`, `/healthz`, `/metrics`,
 inference and management paths return `404`.
+
+## Run an enrolled model connection
+
+Use a workload identity with access to read the tenant's protected Provider
+Connection events and call the secrets exchange under its configured runtime
+service. The secrets service must hold the current credential version and
+permit that runtime service to release it to the provider host in the
+`authorization` header.
+
+Use the platform's existing NATS settings, such as `NATS_URL`, `NATS_CREDS`,
+and `NATS_CA`. The command requires TLS and NATS authentication. The
+operator-provisioned settings file holds the approved route and references.
+Restrict the file and the workload's NATS permissions to the operator and
+connection that own the route.
+
+```toml
+tenant = "<tenant NATS account public key>"
+runtime_service = "model-access"
+secrets_service_xkey = "<secrets service public curve key>"
+history_stream = "PROVIDER_CONNECTIONS"
+history_subject_prefix = "model-access.events.provider-connections"
+connection_id = "<active provider connection ID>"
+binding_id = "<active bearer binding ID>"
+connection_sha256 = "<hex SHA-256 of the retained connection configuration>"
+binding_sha256 = "<hex SHA-256 of the retained credential binding configuration>"
+secret_ref = "<custody-issued secret reference>"
+credential_owner = "<existing custody credential owner>"
+credential_id = "<existing custody credential UUID>"
+model = "<registered provider model identifier>"
+```
+
+The protected JetStream stream must use the exact subject scope
+`model-access.events.provider-connections.*.*` for the example above. Persist the
+connection events at `<prefix>.<tenant account>.<connection ID>` with the native
+Decider event headers and the concrete protobuf event payload. The command loads
+this history on every invocation. The active connection must admit OpenAI
+Responses, the configured model, and the stored bearer binding. The request uses
+the connection's registered base URL with `responses` appended to its path.
+
+Run from `rsworkspace/`. Supply a native Responses JSON request with the approved
+`model` and `"stream": true`. Standard output carries the provider's event stream
+and standard error carries diagnostics.
+
+```sh
+mise exec -- cargo run -p trogon-provider-gateway -- \
+  model-request --settings /path/to/model-route.toml < request.json
+```
+
+The command pins DNS results that satisfy public egress before requesting a
+credential. It sends one HTTPS request without redirect following or automatic
+retry. It rechecks connection state after release and before send, and aborts
+if the state changed. Full Session admission and a send/revocation fence belong
+to the managed gateway path.
 
 ## Telemetry
 
