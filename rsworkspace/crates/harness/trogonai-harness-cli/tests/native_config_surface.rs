@@ -204,8 +204,7 @@ fn safe_get_and_list_resolve_layers_without_exposing_unknown_values_or_mutating(
 }
 
 /// How to get the real shells the completion tests run.
-const INSTALL_SHELLS: &str =
-    "run `mise run github:workflows:ci-cargo:install-test-shells` and put rsworkspace/target/test-shells/bin on PATH";
+const INSTALL_SHELLS: &str = "run `mise run github:workflows:ci-cargo:install-test-shells` and put its bin directory (rsworkspace/target/test-shells/bin, or $TROGONAI_TEST_SHELLS_DIR/bin when that is set) on PATH";
 
 #[test]
 #[cfg_attr(
