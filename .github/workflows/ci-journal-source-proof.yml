@@ -53,5 +53,6 @@ jobs:
           path: |
             projects/scheduler-journal-proof/.evidence/result.json
             projects/scheduler-journal-proof/.evidence/*.lean
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 7

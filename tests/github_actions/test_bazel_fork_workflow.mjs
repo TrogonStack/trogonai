@@ -153,7 +153,9 @@ test('journal proof bootstraps owned routing before conditional verification too
 
 test('journal proof uploads hidden evidence using only the explicit receipt and Lean whitelist', () => {
   const steps = workflows.find((workflow) => workflow.name === 'CI journal source proof').jobs.proof.steps;
-  const upload = steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
+  const uploads = steps.filter((step) => step.uses?.startsWith('actions/upload-artifact@'));
+  assert.equal(uploads.length, 1);
+  const [upload] = uploads;
   assert.equal(upload.with['include-hidden-files'], true);
   assert.equal(upload.with['if-no-files-found'], 'error');
   assert.deepEqual(upload.with.path.trim().split(/\r?\n/), [
