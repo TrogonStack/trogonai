@@ -14,6 +14,7 @@ use trogonai_proto::content::v1alpha1::Content;
 use trogonai_proto::decider::v1::{DecideRequest, DecideResponse};
 use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
 use uuid::Uuid;
+use v1::delivery::nats_message::{LatestFromSubject, Source};
 
 #[path = "support/nats.rs"]
 mod nats;
@@ -30,8 +31,6 @@ fn request<C: buffa::Message + buffa::MessageName>(command: C) -> DecideRequest 
 }
 
 fn create(id: &str, subject: &str, sample: Option<&str>) -> DecideRequest {
-    use v1::delivery::nats_message::{LatestFromSubject, Source};
-
     request(v1::CreateSchedule {
         schedule_id: id.to_owned(),
         status: MessageField::some(v1::ScheduleStatus {
@@ -209,5 +208,5 @@ async fn nats_commands_require_ownership_and_replay_the_original_acceptance() {
     task.abort();
 }
 
-#[path = "command_host/queries.rs"]
-mod queries;
+#[path = "command_host/queries_tests.rs"]
+mod queries_tests;
