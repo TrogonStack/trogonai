@@ -19,6 +19,7 @@ RUST, digest = setup.RUST, setup.digest
 RECORD = "trogon_scheduler::processor::execution::wakeup::journal::record"
 RUNTIME = "trogon_decider_runtime::"
 RECORD_FILE = Path("crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs")
+EVENT_FILE = Path("crates/decider/trogon-decider-runtime/src/event/mod.rs")
 DURABLE_FILE = Path("crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/durable.rs")
 INSPECT_FILE = Path("crates/decider/trogon-decider-runtime/src/stream/recover_append.rs")
 EXCLUDED = {"target", ".git", "__pycache__", ".trogonai"}
@@ -107,6 +108,8 @@ def extract(tools, workspace, kind, output):
                "--opaque", opaque, "--start-from", start, "--dest-file", str(output.resolve())]
     for declaration in includes:
         command += ["--include", declaration]
+    if kind == "inspect":
+        command += ["--start-from", RUNTIME + "event"]
     command += ["--", "--locked", "--lib", "-p", package]
     logfile = output.with_suffix(".log")
     try:
@@ -132,6 +135,9 @@ def extract_mir(workspace, output):
 
 
 CONTROLS = {
+    "headerInsertTwice": (RECORD_FILE, "record", "!names.insert(name)", "{ let _ = names.insert(name); !names.insert(name) }"),
+    "eventCloneDropsPayload": (EVENT_FILE, "inspect", "#[derive(Debug, Clone, PartialEq)]\npub struct Event {",
+        "impl Clone for Event {\n    fn clone(&self) -> Self {\n        Self { id: self.id, r#type: self.r#type.clone(), content: Vec::new(), headers: self.headers.clone() }\n    }\n}\n\n/// A stored event envelope.\n#[derive(Debug, PartialEq)]\npub struct Event {"),
     "writableConfirmedRoute": (DURABLE_FILE, "mir", "if entry.confirmed().is_some()", "if entry.confirmed().is_none()"),
     "bypassedPreparedReceipt": (DURABLE_FILE, "mir", "confirmed.prepared() != entry.prepared() || ", ""),
     "droppedPayload": (RECORD_FILE, "record", "content: event.content.clone(),", "content: Vec::new(),"),

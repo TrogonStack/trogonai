@@ -14,6 +14,7 @@ import tempfile
 from extract import (CONTROLS, HERE, REPO, RUST, SHARED, WORKSPACE, digest, extract, extract_mir,
                      compiler_env, files, mutate, prepare, setup)
 from history import inspection_contracts, render_inspection
+from event_clone import event_clone_contracts, validate_event_clone
 from render import render_partial
 from source import load
 
@@ -146,6 +147,7 @@ def lean(directory, *arguments):
 
 def generate(directory, record, inspect, mir):
     from caller import render_caller
+    validate_event_clone(load(inspect))
     (directory / "Source.lean").write_text(render_partial(load(record)))
     (directory / "Inspect.lean").write_text("import Source\nnamespace JournalSource\n" + render_inspection(load(inspect)) + "\nend JournalSource\n")
     (directory / "Caller.lean").write_text("import Source\nnamespace JournalSource\n" + render_caller(mir.read_text(), load(record), load(inspect)) + "\nend JournalSource\n")
@@ -213,9 +215,11 @@ def rejection(directory, control):
         text = str(error)
         allowed = {
             "skippedPayload": {"Review unsupported compiler source attribute"},
+            "eventCloneDropsPayload": {"Review source Event::clone field flow"},
             "idOnlyEnvelope": {"Unsupported iterator equality"},
         }.get(control, set())
-        if text not in allowed:
+        effect_control = control == "headerInsertTwice" and text.startswith("Unsupported HashSet source effect inventory:")
+        if text not in allowed and not effect_control:
             raise
         return {"stage": "projection", "reason": "source change rejected by supported projection"}
     compile_sources(directory)
@@ -292,7 +296,8 @@ def result(identity, revision, axioms, rejected, contracts, directory):
 
 def contract_inventory(directory):
     from caller import caller_contracts
-    return {"inspect": inspection_contracts(load(directory / "inspect.llbc")),
+    return {"event_clone": event_clone_contracts(load(directory / "inspect.llbc")),
+            "inspect": inspection_contracts(load(directory / "inspect.llbc")),
             "caller": caller_contracts((directory / "scheduler.mir").read_text(), load(directory / "record.llbc"), load(directory / "inspect.llbc"))}
 
 
