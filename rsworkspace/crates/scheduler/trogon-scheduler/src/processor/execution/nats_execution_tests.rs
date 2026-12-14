@@ -232,6 +232,12 @@ async fn purge_then_publish_converges_and_state_persists_against_live_nats() {
             .expect("upsert");
     }
 
+    // A redelivery after a successful publish but before checkpoint persistence
+    // repeats the same event id inside JetStream's duplicate window.
+    writer
+        .upsert(&request, &format!("event-{nonce}-3"), &trace)
+        .await
+        .unwrap();
     let last = execution_stream
         .get_last_raw_message_by_subject(subject.as_str())
         .await
