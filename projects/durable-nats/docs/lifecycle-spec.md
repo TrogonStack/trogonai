@@ -638,9 +638,12 @@ expire promises across the origin, so it needs the same clock as a write.
 The [probe loop](../src/clock_sync.rs) writes a reserved key in
 `WORKFLOW_STATE` and reads the timestamp that JetStream assigned to that
 revision. It checks the stream creation time and, on a cluster, the reported
-leader before and after the probe. The deadline estimate adds elapsed
-monotonic milliseconds since receipt to the broker timestamp. Using receipt
-keeps network latency from moving an expiry forward.
+leader before and after the probe. The deadline estimate adds
+`max(0, age_ms - 1)` to the broker timestamp. Age starts at receipt, so
+network latency cannot move an expiry forward. Both monotonic readings
+round down. A tick from 1.9 ms to 2.1 ms would otherwise count as a full
+millisecond. Freshness and uncertainty checks still use the measured age
+and round trip.
 
 The policy allows any constant host wall-clock offset. Host time only helps
 detect a possible suspension. The estimate assumes the broker and monotonic
