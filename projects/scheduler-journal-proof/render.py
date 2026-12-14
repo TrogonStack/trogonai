@@ -223,6 +223,8 @@ def render_partial(crate):
 
 HEADER = """import Std
 
+set_option linter.unusedVariables false
+
 namespace JournalSource
 abbrev Id := Nat
 abbrev Position := Nat

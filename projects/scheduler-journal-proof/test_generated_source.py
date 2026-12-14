@@ -32,7 +32,7 @@ class GeneratedSourceTests(unittest.TestCase):
             (directory / "Properties.lean").write_text("import Source\ndef unused (value : Nat) : Nat := 0\n")
             checked = lean(directory, "Properties.lean")
             self.assertNotEqual(checked.returncode, 0)
-            self.assertIn("unused variable", checked.stdout + checked.stderr)
+            self.assertIn("linter.unusedVariables", checked.stdout + checked.stderr)
 
 
 if __name__ == "__main__":
