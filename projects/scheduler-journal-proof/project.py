@@ -47,6 +47,9 @@ def check_schema(crate):
     variants = guard["kind"]["Enum"]
     if [(v["name"], len(v["fields"])) for v in variants] != [("NoStream", 0), ("At", 1)]:
         raise ValueError("Review changed stored guard variants")
+    expected_guard_types = [[], [RUNTIME + "stream::stream_position::StreamPosition"]]
+    if [[interpreter.type_description(field["ty"]) for field in variant["fields"]] for variant in variants] != expected_guard_types:
+        raise ValueError("Review changed stored guard field type")
     for variant in variants:
         attributes(variant["attr_info"], [])
         for field in variant["fields"]:
