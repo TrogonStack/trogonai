@@ -1,0 +1,31 @@
+"""Negative controls for the source projection, separate from Rust mutations."""
+import os
+from pathlib import Path
+import unittest
+
+from project import check_schema
+from source import RECORD, load, name
+
+
+class SchemaTests(unittest.TestCase):
+    def setUp(self):
+        self.crate = load(Path(os.environ["JOURNAL_RECORD_LLBC"]))
+
+    def stored_event(self):
+        return next(d for d in self.crate.decls if d and name(d) == RECORD + "::StoredEvent")
+
+    def test_schema_is_derived_from_compiler_fields(self):
+        schema = check_schema(self.crate)
+        self.assertEqual(schema.get("StoredEvent"), ["id", "type", "content", "headers"])
+        self.assertEqual(schema.get("StoredWakeup"),
+                         ["version", "command_id", "schedule_id", "guard", "events", "confirmed"])
+
+    def test_skipped_payload_is_rejected(self):
+        field = next(f for f in self.stored_event()["kind"]["Struct"] if f["name"] == "content")
+        field["attr_info"]["attributes"].append({"Unknown": {"path": "serde", "args": "skip"}})
+        with self.assertRaisesRegex(ValueError, "attribute"):
+            check_schema(self.crate)
+
+
+if __name__ == "__main__":
+    unittest.main()
