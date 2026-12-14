@@ -15,11 +15,11 @@ def diagnostic(text):
 
 class AxiomTests(unittest.TestCase):
     def test_only_precisely_allowed_kernel_axioms_are_accepted(self):
-        accepted = diagnostic("'SchedulerJournal.law' depends on axioms: [propext, Quot.sound]")
-        self.assertEqual(audit(accepted, ["law"]), {"law": ["propext", "Quot.sound"]})
+        accepted = diagnostic("'SchedulerJournal.law' depends on axioms: [propext, Classical.choice, Quot.sound]")
+        self.assertEqual(audit(accepted, ["law"]), {"law": ["propext", "Classical.choice", "Quot.sound"]})
 
     def test_sorry_and_domain_axioms_are_rejected(self):
-        for axiom in ["sorryAx", "journalCorrect", "Lean.ofReduceBool"]:
+        for axiom in ["sorryAx", "journalCorrect", "Lean.ofReduceBool", "Classical.otherChoice"]:
             with self.subTest(axiom=axiom), self.assertRaisesRegex(ValueError, "axiom"):
                 audit(diagnostic("'SchedulerJournal.law' depends on axioms: [" + axiom + "]"), ["law"])
 
