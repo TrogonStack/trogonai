@@ -35,6 +35,13 @@ class Predicate:
 
 
 @dataclass(frozen=True)
+class Effect:
+    operation: str
+    arguments: tuple
+    binding: str
+
+
+@dataclass(frozen=True)
 class Choice:
     predicate: Predicate
     no: object
@@ -59,6 +66,7 @@ class Interpreter:
         self.crate = crate
         self.types = {}
         self.controls = {}
+        self.contracts = {}
 
         def collect(value):
             if isinstance(value, dict):
@@ -153,11 +161,40 @@ class Interpreter:
     def call_closure(self, closure, item):
         return self.evaluate(self.closure(closure), closure, Value(0, "Tuple", (item,)))
 
+    def effect(self, effect, successful):
+        if self.choose("effect", effect):
+            return Value(-1, "Ok", (successful,))
+        return Value(-1, "Err", (Value(-1, "Rejected"),))
+
     def call(self, target, arguments):
         if "Fun" not in target["kind"]:
             raise ValueError("Unsupported indirect source call")
         function = self.crate.functions[target["kind"]["Fun"]]
         path = name(function)
+        if path in self.contracts:
+            return self.contracts[path](*arguments)
+        if path == "std::collections::hash::set::new":
+            return Value(-1, "HashSet")
+        if path == "std::collections::hash::set::insert":
+            if arguments[0] != Value(-1, "HashSet"):
+                raise ValueError("Unsupported source set")
+            return self.choose("freshName", arguments[1])
+        if path == "trogon_decider_runtime::headers::header_map::from_entries":
+            return self.effect(Effect("restoreHeaders", (arguments[0],), "_headers"), Atom("_headers"))
+        if path == "core::result::branch":
+            result, = arguments
+            if result.variant == "Ok":
+                return Value(-1, "Continue", result.fields)
+            if result.variant == "Err":
+                return Value(-1, "Break", (result,))
+            raise ValueError("Unsupported source residual")
+        if path == "core::result::from_residual":
+            result, = arguments
+            if result.variant != "Err":
+                raise ValueError("Unsupported source residual conversion")
+            return result
+        if path.startswith("trogon_scheduler::processor::execution::wakeup::journal::record::"):
+            return self.evaluate(function, *arguments)
         if path == "trogon_scheduler_domain::commands::domain::schedule_id::clone":
             return arguments[0]
         if path == "trogon_decider_runtime::command_id::event_id":
@@ -167,11 +204,15 @@ class Interpreter:
             if not isinstance(iterator, Iterator) or iterator.mapper is not None:
                 raise ValueError("Unsupported source enumeration")
             return Iterator(Sequence(iterator.sequence.code, Value(0, "Tuple", (Atom("index"), iterator.sequence.item))))
-        if path == "core::iter::traits::iterator::Iterator::any":
+        if path in {"core::iter::traits::iterator::Iterator::any", "core::slice::iter::any"}:
             iterator, callback = arguments
             if not isinstance(iterator, Iterator) or iterator.mapper is not None:
                 raise ValueError("Unsupported source existential predicate")
             condition = self.explore(self.closure(callback), callback, Value(0, "Tuple", (iterator.sequence.item,)))
+            if isinstance(condition, Choice) and condition.predicate.operation == "freshName":
+                if condition.no is not True or condition.yes is not False or condition.predicate.arguments != (Atom("h.1"),):
+                    raise ValueError("Unsupported duplicate-header source predicate")
+                return self.choose("duplicates", iterator.sequence)
             return self.choose("any", iterator.sequence, condition)
         if path == "alloc::string::to_string":
             return Atom("(renderSchedule " + show(arguments[0]) + ")")
@@ -202,7 +243,7 @@ class Interpreter:
             return arguments[0]
         if path == "trogon_decider_runtime::headers::header_map::iter":
             return Iterator(arguments[0])
-        if path == "core::slice::iter":
+        if path in {"core::slice::iter", "alloc::vec::into_iter"}:
             return Iterator(arguments[0])
         if path == "core::iter::traits::iterator::Iterator::map":
             iterator, mapper = arguments
@@ -213,7 +254,13 @@ class Interpreter:
             iterator, = arguments
             if not isinstance(iterator, Iterator) or iterator.mapper is None:
                 raise ValueError("Expected a compiler-derived map before collect")
-            projected = self.call_closure(iterator.mapper, iterator.sequence.item)
+            projected = self.explore(self.closure(iterator.mapper), iterator.mapper, Value(0, "Tuple", (iterator.sequence.item,)))
+            if isinstance(projected, Choice) or (isinstance(projected, Value) and projected.variant in {"Ok", "Err"}):
+                effect = Effect("mapM", (iterator.sequence, projected), "_decodedEvents")
+                result_event = self.structure("trogon_decider_runtime::event::Event", {
+                    "id": Atom("e.id"), "type": Atom("e.type"), "content": Atom("e.content"), "headers": Atom("e.headers"),
+                })
+                return self.effect(effect, Sequence("_decodedEvents", result_event))
             if isinstance(projected, Value) and projected.variant == "Tuple" and projected.fields == iterator.sequence.item.fields:
                 return iterator.sequence
             return ("map", iterator.sequence, projected)
