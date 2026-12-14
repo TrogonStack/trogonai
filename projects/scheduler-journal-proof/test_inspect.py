@@ -26,7 +26,7 @@ def statements(block):
 
 class InspectProjectionTests(unittest.TestCase):
     def setUp(self):
-        path = os.environ.get("JOURNAL_INSPECT_LLBC", ".trogonai/analysis/journal-source-proof/inspect.llbc")
+        path = os.environ.get("JOURNAL_INSPECT_LLBC", ".trogonai/analysis/journal-source-proof/inspect-final.llbc")
         self.crate = load(Path(path))
 
     def test_actual_source_guards_and_index_are_rendered(self):
@@ -86,6 +86,55 @@ class InspectProjectionTests(unittest.TestCase):
         changed = copy.deepcopy(self.crate)
         body = inspector(changed)["body"]["Structured"]["body"]
         body["statements"].insert(0, {"kind": {"UnknownOperation": None}})
+        with self.assertRaisesRegex(ValueError, "Unsupported"):
+            render_inspection(changed)
+
+    def test_changed_field_type_is_rejected(self):
+        changed = copy.deepcopy(self.crate)
+        declaration = next(d for d in changed.decls if d and name(d).endswith("::Event"))
+        fields = declaration["kind"]["Struct"]
+        fields[0]["ty"] = copy.deepcopy(fields[1]["ty"])
+        with self.assertRaisesRegex(ValueError, "Unsupported"):
+            render_inspection(changed)
+
+    def test_event_equality_body_is_source_bound(self):
+        baseline = render_inspection(self.crate)
+        for field in ("id", "typeName", "content", "headers"):
+            self.assertIn("(left)." + field, baseline)
+        changed = copy.deepcopy(self.crate)
+        function = next(f for f in changed.functions if f and name(f) == "trogon_decider_runtime::event::eq")
+        body = function["body"]["Structured"]["body"]
+        false_assignment = next(s for s in statements(body) if isinstance(s["kind"], dict)
+                                and "Assign" in s["kind"]
+                                and s["kind"]["Assign"][0]["kind"] == {"Local": 0}
+                                and "Use" in s["kind"]["Assign"][1])
+        body["statements"] = [copy.deepcopy(false_assignment), {"kind": "Return"}]
+        self.assertNotEqual(render_inspection(changed), baseline)
+
+    def test_binary_search_key_is_source_bound(self):
+        baseline = render_inspection(self.crate)
+        changed = copy.deepcopy(self.crate)
+        replacements = 0
+        for function in changed.functions:
+            if not function or not name(function).startswith(INSPECT + "::"):
+                continue
+            if not isinstance(function.get("body"), dict) or "Structured" not in function["body"]:
+                continue
+            for statement in statements(function["body"]["Structured"]["body"]):
+                kind = statement["kind"]
+                if not isinstance(kind, dict) or "Assign" not in kind:
+                    continue
+                expression = kind["Assign"][1]
+                if "Use" not in expression:
+                    continue
+                operand = expression["Use"][0]
+                for movement in ("Move", "Copy"):
+                    place = operand.get(movement, {})
+                    projection = place.get("kind", {}).get("Projection")
+                    if projection and projection[1] == {"Field": [None, 2]}:
+                        projection[1] = {"Field": [None, 0]}
+                        replacements += 1
+        self.assertGreater(replacements, 0)
         with self.assertRaisesRegex(ValueError, "Unsupported"):
             render_inspection(changed)
 
