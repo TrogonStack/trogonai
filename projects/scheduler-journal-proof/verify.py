@@ -313,7 +313,7 @@ def rejection(directory, control):
         "zeroRevision": {"entryConstructorRejectsZeroRevision", "entryConstructorRequiresNonzeroRevision", "entryConstructorAcceptsValid"},
         "terminalAtGuard": {"entryConstructorRejectsTerminalBeforeGuard", "entryConstructorRequiresTerminalAfterGuard"},
         "idOnlyEnvelope": {"sourceInspectorSuccessRequiresRetainedEvidence", "sourceEventEqualityIsExact"},
-        "writableConfirmedRoute": {"sourceConfirmedCallerUsesReadOnlyRecovery"},
+        "writableConfirmedRoute": {"sourceRecoverCallerSuccessPreservesOriginal", "sourceConfirmedCallerUsesReadOnlyRecovery"},
         "bypassedPreparedReceipt": {"sourceRecoverCallerSuccessPreservesOriginal"},
     }.get(control, set())
     if not errors or not affected.intersection(expected):
