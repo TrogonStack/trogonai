@@ -1,6 +1,7 @@
 import Std
 import Source
 import Inspect
+import Caller
 
 namespace SchedulerJournal
 
@@ -168,6 +169,17 @@ theorem sourceEventEqualityIsExact (left right : Event)
 theorem sourceEventEqualityIsReflexive (event : Event) : sourceEventEq event event = true := by
   cases event
   simp [sourceEventEq]
+
+theorem sourcePreparedEqualityIsExact (left right : Prepared)
+    (matched : sourcePreparedEq left right = true) : left = right := by
+  cases left
+  cases right
+  simp_all [sourcePreparedEq]
+
+theorem sourcePreparedEqualityIsReflexive (prepared : Prepared) :
+    sourcePreparedEq prepared prepared = true := by
+  cases prepared
+  simp [sourcePreparedEq]
 
 theorem sourceSequenceEqualityIsExact {Value : Type} (compare : Value → Value → Bool)
     (sound : ∀ left right, compare left right = true → left = right)
@@ -512,5 +524,59 @@ theorem sourceInspectorConfirmsExactBatchAtStoredPosition
   | some original =>
     obtain ⟨index, found, suffixEvidence⟩ := afterGuard
     exact ⟨index, finderSound original index found, suffixEvidence⟩
+
+theorem sourceRecoverCallerSuccessPreservesOriginal
+    (storeCommandId scheduleId : Nat) (entry : Entry) (recovered : Nat)
+    (recoveryOk confirmOk : Bool) (confirmed : Entry) (success : CallerSuccess)
+    (accepted : recoverCaller storeCommandId scheduleId entry recovered recoveryOk confirmOk
+      confirmed = .ok success) :
+    entry.prepared.commandId = storeCommandId ∧ entry.prepared.scheduleId = scheduleId ∧
+    recoveryOk = true ∧ confirmOk = true ∧ confirmed.prepared = entry.prepared ∧
+    confirmed.confirmed = some recovered ∧ success.position = recovered ∧
+    success.actions = [.recover entry.confirmed.isSome entry.prepared.scheduleId
+      entry.prepared.guard entry.prepared.events, .confirm entry recovered] ∧
+    (∀ prior, entry.confirmed = some prior → prior = recovered) := by
+  cases recoveryOk <;> cases confirmOk <;> cases receipt : entry.confirmed <;>
+    simp only [recoverCaller, receipt, Option.isSome, Option.any, Bool.false_eq_true,
+      ↓reduceIte] at accepted
+  all_goals
+    repeat (first | split at accepted | contradiction)
+  all_goals
+    cases accepted
+  all_goals
+    have same : confirmed.prepared = entry.prepared :=
+      sourcePreparedEqualityIsExact _ _ (by simp_all)
+    simp_all
+
+theorem sourceConfirmedCallerUsesReadOnlyRecovery
+    (storeCommandId scheduleId : Nat) (entry : Entry) (prior recovered : Nat)
+    (recoveryOk confirmOk : Bool) (confirmed : Entry) (success : CallerSuccess)
+    (receipt : entry.confirmed = some prior)
+    (accepted : recoverCaller storeCommandId scheduleId entry recovered recoveryOk confirmOk
+      confirmed = .ok success) :
+    prior = recovered ∧ success.actions = [.recover true entry.prepared.scheduleId
+      entry.prepared.guard entry.prepared.events, .confirm entry recovered] := by
+  have evidence := sourceRecoverCallerSuccessPreservesOriginal storeCommandId scheduleId
+    entry recovered recoveryOk confirmOk confirmed success accepted
+  exact ⟨evidence.2.2.2.2.2.2.2.2 prior receipt, by simpa [receipt] using evidence.2.2.2.2.2.2.2.1⟩
+
+theorem sourceRecoverCallerAcceptsValid
+    (storeCommandId scheduleId : Nat) (entry : Entry) (recovered : Nat) (confirmed : Entry)
+    (commandIdentity : entry.prepared.commandId = storeCommandId)
+    (scheduleIdentity : entry.prepared.scheduleId = scheduleId)
+    (original : confirmed.prepared = entry.prepared)
+    (receipt : confirmed.confirmed = some recovered)
+    (priorReceipt : entry.confirmed = none ∨ entry.confirmed = some recovered) :
+    recoverCaller storeCommandId scheduleId entry recovered true true confirmed =
+      .ok { position := recovered, actions := [.recover entry.confirmed.isSome
+        entry.prepared.scheduleId entry.prepared.guard entry.prepared.events,
+        .confirm entry recovered] } := by
+  rcases priorReceipt with absent | same
+  all_goals simp_all [recoverCaller, sourcePreparedEqualityIsReflexive]
+
+theorem sourceReadOnlyWrapperNeverAppends :
+    readOnlyAppendResult = (.error () : Except Unit Nat) ∧
+    readOnlyUnderlyingAppendCalls = 0 := by
+  exact ⟨rfl, rfl⟩
 
 end SchedulerJournal
