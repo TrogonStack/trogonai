@@ -33,6 +33,11 @@ Decider and its outgoing protobuf representation.
 mapping and codec branches into `Source.lean`. The persisted field names,
 types and supported Serde attributes are checked against compiler metadata.
 Unsupported fields, attributes, calls and control flow require review.
+The header uniqueness projection requires a fresh set for each decoded
+event and the expected insertion callback; additional set effects are
+rejected. [event_clone.py](event_clone.py) checks the compiled `Event::clone`
+field flow before treating vector cloning as envelope preservation.
+Identifier and header-map clones remain named library contracts.
 
 [history.py](history.py) projects the original pure history inspector into
 `Inspect.lean`. It retains the stream, head, ordering, guard lookup, envelope
@@ -103,8 +108,8 @@ from reviewed sources before relying on a supplied bundle.
 | --- | --- |
 | Rust compilation and projection | The pinned compiler, Charon and Python projection faithfully represent the supported source. This correspondence is trusted, not a machine-checked Rust refinement. |
 | Serde JSON | The serializer and deserializer preserve the supported stored record representation. Their implementation and JSON byte grammar are not proved here. |
-| Identifiers | Wrapper equality and ordering agree with the modeled values. Schedule rendering is faithful. Event-ID derivation is deterministic; unbounded collision freedom is not assumed. |
-| Headers | Runtime maps have unique keys and canonical ordered entries. Header reconstruction preserves those entries when it succeeds. |
+| Identifiers | Opaque wrapper equality, ordering, clones and accessors agree with the modeled values. Schedule rendering is faithful. Event-ID derivation is deterministic; unbounded collision freedom is not assumed. |
+| Headers | Runtime maps have unique keys and canonical ordered entries. Header clones and successful reconstruction preserve those entries. |
 | Collections | Standard iterator, map, set membership and binary-search contracts hold. Any explicit contract parameters remain assumptions of the theorems. |
 | Execution | Normal borrowing, allocation, dropping and compiler semantics hold. Inspector panic and bounds failures are non-success markers; they are not claimed to return a Rust error. |
 | Storage | Reads return retained, consistent histories; guarded appends and journal CAS are atomic. The broker and adapter implementations are not proved here. |
