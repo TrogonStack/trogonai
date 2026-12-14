@@ -42,6 +42,7 @@ use tokio_util::sync::CancellationToken;
 use trogon_nats::jetstream::NatsJetStreamClient;
 use trogon_sandbox_client::SandboxClient;
 use trogon_sandbox_contract::{NetworkPolicy, TenantId};
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 use support::{BoardFixture, board_with_router, expire_claim, ready_task, settings, thread};
 
@@ -51,24 +52,28 @@ mod support;
 const TURN: Duration = Duration::from_secs(600);
 
 fn var(name: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| panic!("set {name}; see this file's docs"))
+    SystemEnv
+        .var(name)
+        .unwrap_or_else(|_| panic!("set {name}; see this file's docs"))
 }
 
 async fn runtime() -> SandboxRuntime {
     let url = var("NATS_URL");
     let nats = async_nats::connect(&url).await.unwrap();
     let sandboxes = SandboxClient::from_client(nats.clone());
-    let sandboxes = match std::env::var("SANDBOX_API_KEY") {
+    let sandboxes = match SystemEnv.var("SANDBOX_API_KEY") {
         Ok(key) => sandboxes.with_api_key(key),
         Err(_) => sandboxes,
     };
-    let network = match std::env::var("BOARD_SANDBOX_LIVE_NETWORK_POLICY") {
+    let network = match SystemEnv.var("BOARD_SANDBOX_LIVE_NETWORK_POLICY") {
         Ok(path) => serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap(),
         Err(_) => NetworkPolicy::DenyAll,
     };
-    let env = std::env::var("BOARD_SANDBOX_LIVE_ENV").unwrap_or_default();
+    let env = SystemEnv.var("BOARD_SANDBOX_LIVE_ENV").unwrap_or_default();
     let env: Vec<String> = env.split_whitespace().map(str::to_owned).collect();
-    let tenant = std::env::var("BOARD_SANDBOX_LIVE_TENANT").unwrap_or_else(|_| "dev".to_owned());
+    let tenant = SystemEnv
+        .var("BOARD_SANDBOX_LIVE_TENANT")
+        .unwrap_or_else(|_| "dev".to_owned());
     let base = "board-live";
     SandboxRuntime {
         sandboxes,
