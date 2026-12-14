@@ -13,7 +13,7 @@ use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 use trogon_nats::jetstream::NatsJetStreamClient;
 use trogon_sandbox_client::SandboxClient;
-use trogon_sandbox_contract::TenantId;
+use trogon_sandbox_contract::{NetworkPolicy, TenantId};
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 use trogon_std::time::SystemClock;
 
@@ -81,6 +81,10 @@ struct SandboxArgs {
     /// Environment for the lease program and the agent, as `KEY=VALUE`. Repeatable.
     #[arg(long = "sandbox-env")]
     sandbox_env: Vec<String>,
+    /// A JSON file with the sandbox's egress policy, in the sandbox
+    /// contract's `NetworkPolicy` form. The network is denied without one.
+    #[arg(long)]
+    sandbox_network_policy: Option<PathBuf>,
     #[arg(long, default_value_t = NonZeroU32::new(3600).unwrap_or(NonZeroU32::MIN))]
     sandbox_cpu_seconds: NonZeroU32,
     #[arg(long, default_value_t = NonZeroU32::new(8192).unwrap_or(NonZeroU32::MIN))]
@@ -235,6 +239,7 @@ fn sandbox_settings(args: &Args, policy: PermissionPolicy) -> Result<SandboxSett
         repo_url,
         default_sha: sandbox.default_sha.clone(),
         env: board_client::label_map(&sandbox.sandbox_env)?,
+        network: network_policy(sandbox.sandbox_network_policy.as_deref())?,
         cpu_seconds: sandbox.sandbox_cpu_seconds,
         memory_mib: sandbox.sandbox_memory_mib,
         ttl: sandbox.sandbox_ttl,
@@ -244,4 +249,13 @@ fn sandbox_settings(args: &Args, policy: PermissionPolicy) -> Result<SandboxSett
         acp_prefix: args.acp_prefix.clone(),
         policy,
     })
+}
+
+/// The policy in `path`, or deny-all without one.
+fn network_policy(path: Option<&std::path::Path>) -> Result<NetworkPolicy> {
+    let Some(path) = path else {
+        return Ok(NetworkPolicy::DenyAll);
+    };
+    let raw = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    serde_json::from_slice(&raw).with_context(|| format!("parse the network policy in {}", path.display()))
 }
