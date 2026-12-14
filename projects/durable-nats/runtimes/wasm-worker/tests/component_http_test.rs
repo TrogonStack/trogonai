@@ -1,0 +1,334 @@
+mod common;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use durable_nats_sdk::codec;
+use durable_nats_sdk::context::DependencyMap;
+use durable_nats_sdk::network::{LocalNetwork, Transport};
+use durable_nats_sdk::promises::{task_release, PromiseClient};
+use durable_nats_sdk::worker::process_task;
+use durable_nats_wasm_worker::{
+    Body, Capture, HttpClient, HttpDenial, HttpError, HttpFailure, HttpOutcome, HttpRequest,
+    HttpResponse, HttpStatus, Outcome, WasmWorker,
+};
+use serde_json::json;
+use tokio::sync::Notify;
+
+// The component returns the HTTP status or -(1 + the error variant index).
+// It checks the response body and interrupted child ID inside the guest.
+const GUEST: &str = r#"
+(component
+  (type $workflow (instance
+    (type $bytes (list u8))
+    (type $response (record (field "status" u16) (field "body" $bytes)))
+    (export "http-response" (type $ok (eq $response)))
+    (type $error (variant (case "transport" string) (case "denied" string)
+                          (case "interrupted" string)))
+    (export "http-error" (type $err (eq $error)))
+    (type $result (result $ok (error $err)))
+    (export "next-provider-key" (func (result string)))
+    (export "http" (func (param "method" string) (param "url" string)
+                         (param "body" $bytes) (result $result)))))
+  (import "durable:nats/workflow@1.0.0" (instance $host (type $workflow)))
+  (alias export $host "http" (func $http))
+  (core module $heap
+    (memory (export "memory") 1)
+    (func (export "realloc") (param i32 i32 i32 i32) (result i32) i32.const 128))
+  (core instance $mem (instantiate $heap))
+  (alias core export $mem "memory" (core memory $memory))
+  (alias core export $mem "realloc" (core func $realloc))
+  (core func $key (canon lower (func $host "next-provider-key")
+    (memory $memory) (realloc $realloc)))
+  (core func $send (canon lower (func $http)
+    (memory $memory) (realloc $realloc)))
+  (core module $guest
+    (import "m" "memory" (memory 1))
+    (import "m" "key" (func $key (param i32)))
+    (import "m" "send" (func $send (param i32 i32 i32 i32 i32 i32 i32)))
+    (data (i32.const 0) "POSThttps://example.test/charge")
+    (func (export "run") (param i64) (result i64)
+      (local $payload i32) (local $len i32) (local $tag i32)
+      (local $first i64)
+      (call $key (i32.const 40))
+      (local.set $first (i64.load offset=4 (i32.load (i32.const 40))))
+      (call $send (i32.const 0) (i32.const 4) (i32.const 4) (i32.const 27)
+                  (i32.load (i32.const 40)) (i32.load (i32.const 44)) (i32.const 64))
+      ;; Both arms put a list or string at offset 8 in the indirect result.
+      (local.set $payload (i32.load (i32.const 72)))
+      (local.set $len (i32.load (i32.const 76)))
+      (if (i32.eqz (local.get $len)) (then unreachable))
+      (if (i32.eqz (i32.load8_u (i32.const 64))) (then
+        (if (i32.ne (local.get $len) (i32.const 4)) (then unreachable))
+        (if (i32.ne (i32.load (local.get $payload)) (i32.const 0x79737562)) (then unreachable)) ;; busy
+        ;; The next child must have a different digest after this dispatch.
+        (call $key (i32.const 40))
+        (if (i64.eq (local.get $first) (i64.load offset=4 (i32.load (i32.const 40)))) (then unreachable))
+        (return (i64.load16_u (i32.const 68)))))
+      (local.set $tag (i32.load8_u (i32.const 68)))
+      (if (i32.eq (local.get $tag) (i32.const 2)) (then
+        (if (i32.ne (local.get $len) (i32.const 5)) (then unreachable))
+        (if (i32.ne (i32.load (local.get $payload)) (i32.const 0x2f6e7572)) (then unreachable)) ;; run/
+        (if (i32.ne (i32.load8_u offset=4 (local.get $payload)) (i32.const 48)) (then unreachable))))
+      (i64.sub (i64.const -1) (i64.extend_i32_u (local.get $tag)))))
+  (core instance $app (instantiate $guest (with "m" (instance
+    (export "memory" (memory $memory))
+    (export "key" (func $key))
+    (export "send" (func $send))))))
+  (alias core export $app "run" (core func $run))
+  (func (export "run") (param "input" s64) (result s64) (canon lift (core func $run))))
+"#;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Case {
+    Response,
+    Transport,
+    Denied,
+    Interrupted,
+}
+
+struct Provider {
+    case: Case,
+    attempts: AtomicUsize,
+    dispatched: Notify,
+}
+
+#[async_trait]
+impl HttpClient for Provider {
+    async fn send(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
+        assert_eq!(request.method.as_str(), "POST");
+        assert_eq!(request.url.as_str(), "https://example.test/charge");
+        let key = durable_nats_sdk::ProviderKey::from_parts("test", "run", "run/0");
+        assert_eq!(request.body.as_bytes(), key.as_str().as_bytes());
+        assert_eq!(
+            self.attempts.fetch_add(1, Ordering::SeqCst),
+            0,
+            "duplicate dispatch"
+        );
+        match self.case {
+            Case::Response => Ok(HttpResponse {
+                status: HttpStatus::new(503),
+                body: Body::new(b"busy".to_vec()),
+            }),
+            Case::Transport => Err(HttpError::Failed(HttpFailure::new("connection lost"))),
+            Case::Denied => unreachable!("the default policy handles denial"),
+            Case::Interrupted => {
+                self.dispatched.notify_one();
+                std::future::pending().await
+            }
+        }
+    }
+}
+
+async fn version(transport: &Transport, id: &str) -> i32 {
+    let task = transport.send("task.get", json!({"id": id})).await.unwrap();
+    task.data["task"]["version"].as_i64().unwrap() as i32
+}
+
+async fn run(worker: &WasmWorker, transport: &Arc<Transport>, id: &str, pid: &str) {
+    process_task(
+        Arc::new(worker.registry("wf")),
+        transport.clone(),
+        id,
+        version(transport, id).await,
+        pid,
+        30_000,
+        Arc::new(DependencyMap::new()),
+    )
+    .await
+    .unwrap();
+}
+
+async fn exercise(case: Case, expected: i64) {
+    let wasm = wat::parse_str(GUEST).unwrap();
+    let transport = Arc::new(Transport::new(Arc::new(LocalNetwork::new()), "test"));
+    let promises = PromiseClient::new(transport.clone());
+    let provider = Arc::new(Provider {
+        case,
+        attempts: AtomicUsize::new(0),
+        dispatched: Notify::new(),
+    });
+    let worker = || {
+        let worker = WasmWorker::new(&wasm, transport.clone()).unwrap();
+        if case == Case::Denied {
+            worker
+        } else {
+            worker.http_client(provider.clone())
+        }
+    };
+
+    let first = worker();
+    first.start("run", "wf", 0).await.unwrap();
+    if case == Case::Interrupted {
+        // Drop the first task while its HTTP call is still awaiting a response.
+        tokio::select! {
+            () = run(&first, &transport, "run", "worker-a") => panic!("task finished before dispatch"),
+            () = provider.dispatched.notified() => (),
+            () = tokio::time::sleep(Duration::from_secs(10)) => panic!("missing dispatch"),
+        }
+        assert!(promises.get("run/0").await.unwrap().is_pending());
+        task_release(&transport, "run", version(&transport, "run").await)
+            .await
+            .unwrap();
+        run(&worker(), &transport, "run", "worker-b").await;
+    } else {
+        run(&first, &transport, "run", "worker-a").await;
+    }
+
+    let root = promises.get("run").await.unwrap();
+    assert!(root.is_resolved(), "{root:?}");
+    assert_eq!(codec::decode::<i64>(&root.value).unwrap(), Some(expected));
+    let child = promises.get("run/0").await.unwrap();
+    if case == Case::Interrupted {
+        assert!(child.is_rejected());
+        assert_eq!(
+            child.value.headers.as_ref().unwrap()["workflow:error"],
+            "interrupted"
+        );
+    } else {
+        assert!(child.is_resolved());
+        let outcome = codec::decode::<HttpOutcome>(&child.value).unwrap().unwrap();
+        match case {
+            Case::Response => {
+                assert!(matches!(outcome, HttpOutcome::Response(r) if r.status.get() == 503))
+            }
+            Case::Transport => assert!(
+                matches!(outcome, HttpOutcome::Failure { message } if message.message() == "connection lost")
+            ),
+            Case::Denied => assert_eq!(
+                outcome,
+                HttpOutcome::Denied {
+                    reason: HttpDenial::HostNotAllowed
+                }
+            ),
+            Case::Interrupted => unreachable!(),
+        }
+    }
+
+    let snapshot = json!({
+        "version": 1, "origin": "test", "revision": 1,
+        "root": root, "children": [child], "references": []
+    });
+    let capture = Capture::parse(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    let replay = capture.replay(&wasm, None).await.original;
+    assert_eq!(replay.outcome, Outcome::Match);
+    assert_eq!((replay.denied_writes, replay.denied_subscriptions), (0, 0));
+    assert_eq!(
+        provider.attempts.load(Ordering::SeqCst),
+        usize::from(case != Case::Denied)
+    );
+}
+
+#[tokio::test]
+async fn http_503_returns_a_typed_response_with_body() {
+    exercise(Case::Response, 503).await;
+}
+
+#[tokio::test]
+async fn transport_failure_is_a_recorded_http_error() {
+    exercise(Case::Transport, -1).await;
+}
+
+#[tokio::test]
+async fn default_policy_denial_is_distinct_from_transport_failure() {
+    exercise(Case::Denied, -2).await;
+}
+
+#[tokio::test]
+async fn interrupted_http_returns_the_original_child_id_without_resending() {
+    exercise(Case::Interrupted, -3).await;
+}
+
+struct Inventory {
+    dispatched: Notify,
+    orders: AtomicUsize,
+    lookups: AtomicUsize,
+    key: String,
+    expired: bool,
+}
+
+#[async_trait]
+impl HttpClient for Inventory {
+    async fn send(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
+        let base = "https://inventory.example.test/reservations";
+        let receipt = format!("{}:42", self.key);
+        match request.method.as_str() {
+            "POST" => {
+                assert_eq!(request.url.as_str(), base);
+                assert_eq!(request.body.as_bytes(), receipt.as_bytes());
+                assert_eq!(self.orders.fetch_add(1, Ordering::SeqCst), 0);
+                self.dispatched.notify_one();
+                std::future::pending().await
+            }
+            "GET" => {
+                assert_eq!(request.url.as_str(), format!("{base}/{}", self.key));
+                assert_eq!(self.orders.load(Ordering::SeqCst), 1);
+                if self.lookups.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return Err(HttpFailure::new("lookup unavailable").into());
+                }
+                Ok(HttpResponse {
+                    status: HttpStatus::new(if self.expired { 410 } else { 200 }),
+                    body: Body::new(receipt.into_bytes()),
+                })
+            }
+            _ => panic!("unexpected method"),
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the compiled WIT guest, Docker and the engine"]
+async fn rust_guest_reconciles_the_same_key_after_worker_replacement() {
+    let wasm = std::fs::read("examples/wit-guest/target/wit-guest.wasm").unwrap();
+    let server = common::LiveServer::start().await;
+    let mut keys = std::collections::HashSet::new();
+    for (path, origin, id, expired) in [
+        (common::Path::Nats, "wit-a", "run", false),
+        (common::Path::Connect, "wit-b", "run", true),
+        (common::Path::Connect, "wit-a", "other", true),
+    ] {
+        let transport = server.transport(path, origin).await;
+        let key =
+            durable_nats_sdk::ProviderKey::from_parts(origin, id, format!("{id}/0")).to_string();
+        assert!(keys.insert(key.clone()));
+        let provider = Arc::new(Inventory {
+            dispatched: Notify::new(),
+            orders: AtomicUsize::new(0),
+            lookups: AtomicUsize::new(0),
+            key,
+            expired,
+        });
+        let worker = || {
+            WasmWorker::new(&wasm, transport.clone())
+                .unwrap()
+                .http_client(provider.clone())
+        };
+        let first = worker();
+        first.start(id, "wf", 42).await.unwrap();
+        tokio::select! {
+            () = run(&first, &transport, id, "worker-a") => panic!("completed before dispatch"),
+            () = provider.dispatched.notified() => (),
+            () = tokio::time::sleep(Duration::from_secs(10)) => panic!("missing dispatch"),
+        }
+        drop(first);
+        task_release(&transport, id, version(&transport, id).await)
+            .await
+            .unwrap();
+        run(&worker(), &transport, id, "worker-b").await;
+        let promises = PromiseClient::new(transport);
+        let root = promises.get(id).await.unwrap();
+        assert!(root.is_resolved(), "{root:?}");
+        assert_eq!(
+            codec::decode::<i64>(&root.value).unwrap(),
+            Some(if expired { -1 } else { 42 })
+        );
+        assert_eq!(provider.orders.load(Ordering::SeqCst), 1);
+        assert_eq!(provider.lookups.load(Ordering::SeqCst), 2);
+        let capture = Capture::parse(&server.capture(origin, id).await).unwrap();
+        let replay = capture.replay(&wasm, None).await.original;
+        assert_eq!(replay.outcome, Outcome::Match);
+        assert_eq!((replay.denied_writes, replay.denied_subscriptions), (0, 0));
+    }
+}

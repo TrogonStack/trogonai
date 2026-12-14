@@ -6,6 +6,8 @@ license = "Apache-2.0"
 description = "Prototype Wasm worker kind for durable-nats: guest host calls are journaled through the SDK context."
 
 [dependencies]
+wat = "1"
+wasmparser = { version = "0.252", default-features = false, features = ["component-model"] }
 futures = "0.3"
 async-trait = "0.1"
 base64 = "0.22"
@@ -16,13 +18,12 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"
 thiserror = "1"
 tokio = { version = "1", features = ["net", "rt", "macros"] }
-wasmtime = { version = "47.0.3", default-features = false, features = ["runtime", "cranelift", "wat", "async"] }
+wasmtime = { version = "47.0.3", default-features = false, features = ["runtime", "cranelift", "wat", "async", "component-model"] }
 
 [dev-dependencies]
 tempfile = "3"
 testcontainers = "0.27"
 tokio = { version = "1", features = ["full"] }
-wat = "1"
 # Ties every test container to the test process, so it goes however the process ends (abort, SIGKILL).
 trogon-nats = { path = "../../../../rsworkspace/crates/platform/trogon-nats", features = ["test-support"] }
 
