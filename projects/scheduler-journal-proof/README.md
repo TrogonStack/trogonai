@@ -93,6 +93,10 @@ The control must reach extraction and then fail its intended projection
 check or Lean obligation. Checker controls separately reject unfinished
 proofs, undeclared axioms, missing obligations and stale artifacts.
 
+`Source.lean` permits unused parameters left by specialization, so a
+constant rejecting mutation reaches its acceptance theorem. Property
+modules retain their unused-variable checks and warnings as errors.
+
 CI requires the journal job through the existing Bazel result on both
 execution paths. Relevant Rust, protobuf, proof, tool and workflow changes
 select verification. Uncertain selection runs the gate. CI retains the
