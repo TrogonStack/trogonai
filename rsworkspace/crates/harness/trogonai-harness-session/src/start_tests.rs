@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use futures_executor::block_on;
 use trogonai_harness_host::memory::{FixedClock, FixedTimer};
+use trogonai_harness_host::private_state::counting::CountingPrivateDir;
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{CancelToken, Clock, Entropy, Timer};
@@ -232,7 +233,6 @@ fn latest(store: &SessionStore, harness: &Harness) -> LoadedWritableSession {
 
 #[test]
 fn a_new_root_session_reopens_without_a_conversation_import() {
-    use trogonai_harness_host::private_state::counting::CountingPrivateDir;
     let counted = CountingPrivateDir::wrap(home());
     let opened = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let sink = opened.clone();
