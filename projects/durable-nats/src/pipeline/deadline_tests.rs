@@ -271,3 +271,48 @@ async fn workflow_deadline_ignores_request_time_for_create_renew_and_fulfill() {
         assert_eq!(state.promises["job"].settled_at, Some(DEADLINE - 300));
     }
 }
+
+#[tokio::test]
+async fn workflow_deadline_stops_on_staleness_or_leader_change_until_reprobed() {
+    use crate::clock::{Authority, ClockFailure, Readiness};
+    use std::sync::{atomic::AtomicI64, Arc};
+
+    for transport in [Transport::Nats, Transport::ConnectRpc] {
+        let local = Arc::new(AtomicI64::new(0));
+        let source = local.clone();
+        let mut f = Fixture::new(0);
+        f.clock = ServerClock::with_local_source(move || source.load(Ordering::SeqCst));
+        let leader = |name: &str| {
+            Some(Authority {
+                stream_created_nanos: 10,
+                leader: Some(name.into()),
+            })
+        };
+        f.clock.observe_authority(leader("A"));
+        f.probe(DEADLINE - 1);
+        f.call(
+            transport,
+            "promise.create",
+            json!({"id":"p","timeoutAt":DEADLINE}),
+            0,
+        )
+        .await
+        .unwrap();
+        let get = || f.call(transport, "promise.get", json!({"id":"p"}), DEADLINE + 1);
+        f.clock.probe_failed(ClockFailure::ProbeTimedOut);
+        assert_eq!(f.clock.deadline_diagnostics().state, Readiness::Degraded);
+        assert_eq!(get().await.unwrap()["promise"]["state"], "pending");
+        local.store(65_001, Ordering::SeqCst);
+        assert!(matches!(get().await, Err(ExecuteError::ClockUnavailable)));
+        assert!(f.state.lock().unwrap().promises["p"].is_pending());
+        f.probe(DEADLINE);
+        f.clock.observe_authority(leader("B"));
+        assert!(matches!(get().await, Err(ExecuteError::ClockUnavailable)));
+        assert!(f.state.lock().unwrap().promises["p"].is_pending());
+        f.probe(DEADLINE + 1);
+        let p = &get().await.unwrap()["promise"];
+        assert_eq!(p["state"], "rejected_timedout");
+        assert_eq!(p["settledAt"], DEADLINE);
+        assert_eq!(p["settlementSeq"], 1);
+    }
+}
