@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 
 from extract import (CONTROLS, HERE, REPO, RUST, SHARED, WORKSPACE, digest, extract, extract_mir,
                      compiler_env, files, mutate, prepare, setup)
@@ -20,6 +21,39 @@ from source import load
 
 OUTPUT = HERE / ".evidence"
 RECEIPT = OUTPUT / "result.json"
+PROOF_DIAGNOSTICS = REPO / ".trogonai/analysis/journal-source-proof/proof-failures"
+
+
+class UnapprovedAxiom(ValueError):
+    def __init__(self, theorem, axioms):
+        self.theorem = theorem
+        self.axioms = sorted(axioms)
+        super().__init__("Unapproved journal theorem axioms for " + theorem + ": " + ", ".join(self.axioms))
+
+
+class RetainedProofFailure(ValueError):
+    pass
+
+
+def retain_proof_failure(directory, stage, detail):
+    destination = PROOF_DIAGNOSTICS / (str(time.time_ns()) + "." + stage)
+    destination.mkdir(parents=True, exist_ok=True)
+    (destination / "reason.internal.trogonai.md").write_text(detail + "\n")
+    names = ["properties.jsonl", "properties.stderr", "axioms.jsonl", "axioms.stderr", "timeout.stdout", "timeout.stderr"]
+    names += [module + suffix for module in ["Source", "Inspect", "Caller"] for suffix in [".stdout", ".stderr"]]
+    limit = 256 * 1024
+    for name in names:
+        source = directory / name
+        if not source.is_file():
+            continue
+        with source.open("rb") as stream:
+            stream.seek(0, 2)
+            size = stream.tell()
+            stream.seek(max(0, size - limit))
+            tail = stream.read()
+        prefix = b"Log tail retained; earlier output was truncated.\n\n" if size > limit else b""
+        (destination / (name + ".internal.trogonai.md")).write_bytes(prefix + tail)
+    raise RetainedProofFailure(detail + "; retained proof diagnostics: " + str(destination)) from None
 ALLOWED_AXIOMS = {"propext", "Quot.sound"}
 REQUIRED_THEOREMS = {
     "encodedEventPreservesFields", "encodedEventsPreserveOrder", "entryConstructorPreservesFields",
@@ -132,7 +166,7 @@ def audit(log, expected):
             raise ValueError("Unexpected or duplicate Lean axiom result")
         axioms = [] if match[3] is None else re.findall(r"[^\s,\[\]]+", match[3])
         if not set(axioms) <= ALLOWED_AXIOMS:
-            raise ValueError("Unapproved journal theorem axiom")
+            raise UnapprovedAxiom("SchedulerJournal." + match[1], set(axioms) - ALLOWED_AXIOMS)
         found[match[1]] = axioms
     if set(found) != set(expected):
         raise ValueError("Missing or unexpected journal theorem axiom inventory")
@@ -156,22 +190,40 @@ def generate(directory, record, inspect, mir):
 def compile_sources(directory):
     for module in ["Source", "Inspect", "Caller"]:
         checked = lean(directory, "-o", module + ".olean", module + ".lean")
+        (directory / (module + ".stdout")).write_text(checked.stdout)
+        (directory / (module + ".stderr")).write_text(checked.stderr)
         if checked.returncode:
-            raise ValueError("Generated " + module + " did not typecheck: " + checked.stdout + checked.stderr)
+            retain_proof_failure(directory, "source-" + module, "Generated " + module + " did not typecheck")
 
 
 def prove(directory):
+    try:
+        return prove_inner(directory)
+    except RetainedProofFailure:
+        raise
+    except subprocess.TimeoutExpired as error:
+        for name, output in [("timeout.stdout", error.stdout), ("timeout.stderr", error.stderr)]:
+            if output is not None:
+                (directory / name).write_bytes(output.encode() if isinstance(output, str) else output)
+        retain_proof_failure(directory, "timeout", "Lean proof process timed out")
+    except ValueError as error:
+        retain_proof_failure(directory, "proof", str(error))
+
+
+def prove_inner(directory):
     compile_sources(directory)
     properties = lean(directory, "--json", "-o", "Properties.olean", "Properties.lean")
     (directory / "properties.jsonl").write_text(properties.stdout)
+    (directory / "properties.stderr").write_text(properties.stderr)
     if properties.returncode:
-        raise ValueError("Journal properties failed: " + properties.stdout + properties.stderr)
+        raise ValueError("Journal properties failed")
     names = theorem_names((directory / "Properties.lean").read_text())
     (directory / "Witness.lean").write_text("import Properties\n" + "\n".join("#print axioms SchedulerJournal." + name for name in names) + "\n")
     witness = lean(directory, "--json", "Witness.lean")
+    (directory / "axioms.jsonl").write_text(witness.stdout)
+    (directory / "axioms.stderr").write_text(witness.stderr)
     if witness.returncode:
         raise ValueError("Journal theorem axiom inspection failed")
-    (directory / "axioms.jsonl").write_text(witness.stdout)
     return audit(witness.stdout, names)
 
 
@@ -183,8 +235,8 @@ def validate_checker_evidence(directory):
         if name == "domainAxiom":
             try:
                 audit(log, ["checkerAxiom"])
-            except ValueError as error:
-                if str(error) != "Unapproved journal theorem axiom":
+            except UnapprovedAxiom as error:
+                if error.theorem != "SchedulerJournal.checkerAxiom" or error.axioms != ["SchedulerJournal.injected"]:
                     raise
             else:
                 raise ValueError("Domain axiom was accepted by journal audit")
