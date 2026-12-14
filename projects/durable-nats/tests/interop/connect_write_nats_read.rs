@@ -455,7 +455,7 @@ async fn unavailable_clock_defers_nats_and_rejects_connect_until_a_probe_arrives
         rx.clone(),
         nc.clone(),
         js.clone(),
-        url,
+        url.clone(),
         TASK_RETRY_TTL,
         1,
         vec![],
@@ -535,5 +535,53 @@ async fn unavailable_clock_defers_nats_and_rejects_connect_until_a_probe_arrives
     stop.send(false)?;
     tokio::time::timeout(limit, server).await???;
     tokio::time::timeout(limit, http).await???;
+
+    // Reattach the consumer to this same retained bucket after a missed stop.
+    check_reattached_watcher(&kv, nc.clone(), js, url).await
+}
+
+async fn check_reattached_watcher(
+    kv: &Store,
+    nc: async_nats::Client,
+    js: async_nats::jetstream::Context,
+    url: String,
+) -> anyhow::Result<()> {
+    use durable_nats::{debug::DebugMode, protocol::TASK_RETRY_TTL, server, stream};
+    use tokio::sync::{oneshot, watch};
+
+    // Recreate the gap between losing a watch and attaching its replacement.
+    // The process remembers debug.start, but debug.stop committed in the gap.
+    let mode = DebugMode::default();
+    kv.put(stream::DEBUG_KEY, "1".into()).await?;
+    mode.set(true);
+    kv.delete(stream::DEBUG_KEY).await?;
+    let (stop, rx) = watch::channel(true);
+    let (ready, started) = oneshot::channel();
+    let serving = tokio::spawn(server::serve_with_debug_flag(
+        rx,
+        nc,
+        js,
+        url,
+        TASK_RETRY_TTL,
+        1,
+        vec![],
+        true,
+        mode.clone(),
+        Some(ready),
+    ));
+    tokio::time::timeout(Duration::from_secs(10), started).await??;
+    let released = tokio::time::timeout(Duration::from_secs(3), async {
+        while mode.is_active() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .is_ok();
+    stop.send(false)?;
+    tokio::time::timeout(Duration::from_secs(10), serving).await???;
+    assert!(
+        released,
+        "missed debug.stop still blocks publication after watch reattachment"
+    );
     Ok(())
 }
