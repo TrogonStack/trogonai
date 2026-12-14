@@ -46,6 +46,9 @@ use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::broker::v1alpha1::{acquisition_purpose, connector_credential_use};
 use trogonai_proto::session::sessions::v1alpha1::SessionId;
 
+mod signed_request_tests;
+mod workload_revalidation_tests;
+
 use super::*;
 use crate::execution::http_admission::WorkloadConfirmationKeyFuture;
 use crate::execution::journaled_http::{AdmittedHttpBinding, HttpRequestFacts};
@@ -182,6 +185,18 @@ fn workload_permit_ref() -> PolicyRuleRef {
 fn workload_terms(grant_ref: &ConnectionGrantRef, key: &AttestedConfirmationKey) -> ConnectionGrantTerms {
     ConnectionGrantTerms {
         resource_parent: grant_ref.resource_parent.clone(),
+        authority_ceiling: MessageField::some(AuthorityCeiling {
+            scopes: vec![ProviderScope {
+                value: "read".to_owned(),
+            }],
+            http_requests: MessageField::some(HttpRequestRestrictions {
+                rules: vec![HttpRequestRule {
+                    host: proxy_binding().upstream,
+                    methods: vec![HttpMethod::Get.into()],
+                    path_prefix: "/issues".to_owned(),
+                }],
+            }),
+        }),
         confirmation_key_thumbprint: MessageField::some(Digest {
             algorithm: "sha256".to_owned(),
             value: URL_SAFE_NO_PAD.decode(key.key_id()).expect("thumbprint"),
@@ -1579,9 +1594,15 @@ async fn admits_a_workload_grant_and_audits_the_signed_file_attribution() {
     };
     let file_import = file_import_id();
     let account = provider_account("T123");
-    let context = context(&binding, &invocation, &binding_ref)
-        .with_file_import_id(&file_import)
-        .with_provider_account(&account);
+    let context = context_with(
+        &binding,
+        &invocation,
+        &binding_ref,
+        "GET",
+        "https://relay.example.invalid/v1/connection-proxy/issues",
+    )
+    .with_file_import_id(&file_import)
+    .with_provider_account(&account);
 
     let admission = adapter.admit(context).await.expect("workload admission");
     let workload = admission.workload_use().expect("workload use");
@@ -1663,9 +1684,15 @@ async fn person_owned_workload_use_requires_an_exact_connection_delegation() {
                 }),
             };
             let file_import_id = file_import_id();
-            let context = context(&binding, &invocation, &binding_ref)
-                .with_file_import_id(&file_import_id)
-                .with_provider_account(&context_account);
+            let context = context_with(
+                &binding,
+                &invocation,
+                &binding_ref,
+                "GET",
+                "https://relay.example.invalid/v1/connection-proxy/issues",
+            )
+            .with_file_import_id(&file_import_id)
+            .with_provider_account(&context_account);
             adapter.admit(context).await
         }
     };
@@ -1759,9 +1786,15 @@ async fn person_owned_workload_use_requires_an_exact_connection_delegation() {
     };
     let file_import_id = file_import_id();
     let provider_account = provider_account("T123");
-    let context = context(&binding, &invocation, &binding_ref)
-        .with_file_import_id(&file_import_id)
-        .with_provider_account(&provider_account);
+    let context = context_with(
+        &binding,
+        &invocation,
+        &binding_ref,
+        "GET",
+        "https://relay.example.invalid/v1/connection-proxy/issues",
+    )
+    .with_file_import_id(&file_import_id)
+    .with_provider_account(&provider_account);
     assert_eq!(
         adapter.admit(context).await.unwrap_err(),
         IngressAdmissionError::NotPermitted
