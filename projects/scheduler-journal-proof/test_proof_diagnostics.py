@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from verify import audit, prove
+from verify import audit, controls, prove, verification_directory
 
 
 class ProofDiagnosticTests(unittest.TestCase):
@@ -46,6 +46,44 @@ class ProofDiagnosticTests(unittest.TestCase):
             self.assertTrue(any("property diagnostic marker" in artifact.read_text() for artifact in artifacts))
             self.assertTrue(any("stderr diagnostic marker" in artifact.read_text() for artifact in artifacts))
             self.assertTrue(all(artifact.stat().st_size < 270_000 for artifact in artifacts))
+
+    def test_gate_failure_retains_selected_artifacts_and_excludes_workspace(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            with patch("verify.OUTPUT", root), patch("verify.PROOF_DIAGNOSTICS", root / "retained"):
+                with self.assertRaisesRegex(ValueError, "retained"):
+                    with verification_directory() as disposable:
+                        (disposable / "Source.lean").write_text("generated source marker")
+                        (disposable / "record.llbc").write_text("compiler artifact marker")
+                        (disposable / "rsworkspace").mkdir()
+                        (disposable / "rsworkspace/private.rs").write_text("workspace marker")
+                        raise ValueError("gate marker")
+            self.assertFalse(disposable.exists())
+            artifacts = list((root / "retained").rglob("*.internal.trogonai.md"))
+            contents = "\n".join(artifact.read_text() for artifact in artifacts)
+            self.assertIn("generated source marker", contents)
+            self.assertIn("compiler artifact marker", contents)
+            self.assertNotIn("workspace marker", contents)
+
+    def test_source_control_failure_retains_diagnostics_and_restores_mutation(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            workspace = root / "rsworkspace"
+            workspace.mkdir()
+            source = workspace / "record.rs"
+            source.write_text("before")
+            for name in ["record.llbc", "inspect.llbc", "scheduler.mir", "Properties.lean"]:
+                (root / name).write_text("baseline marker")
+            entries = {"callback": (Path("record.rs"), "record", "before", "after")}
+            def fail(_tools, _workspace, _lane, output):
+                output.with_suffix(".log").write_text("control compiler marker")
+                raise ValueError("control failure marker")
+            with patch("verify.CONTROLS", entries), patch("extract.CONTROLS", entries), patch("verify.PROOF_DIAGNOSTICS", root / "retained"), patch("verify.extract", side_effect=fail):
+                with self.assertRaisesRegex(ValueError, "retained"):
+                    controls(Path("tools"), workspace, root)
+            self.assertEqual(source.read_text(), "before")
+            contents = "\n".join(path.read_text() for path in (root / "retained").rglob("*.internal.trogonai.md"))
+            self.assertIn("control compiler marker", contents)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 """Check source-derived journal laws and reject stale or incomplete receipts."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -39,21 +40,35 @@ def retain_proof_failure(directory, stage, detail):
     destination = PROOF_DIAGNOSTICS / (str(time.time_ns()) + "." + stage)
     destination.mkdir(parents=True, exist_ok=True)
     (destination / "reason.internal.trogonai.md").write_text(detail + "\n")
-    names = ["properties.jsonl", "properties.stderr", "axioms.jsonl", "axioms.stderr", "timeout.stdout", "timeout.stderr"]
-    names += [module + suffix for module in ["Source", "Inspect", "Caller"] for suffix in [".stdout", ".stderr"]]
-    limit = 256 * 1024
-    for name in names:
-        source = directory / name
-        if not source.is_file():
-            continue
+    files = [path for path in directory.iterdir() if path.is_file() and path.suffix in {
+        ".lean", ".jsonl", ".log", ".llbc", ".mir", ".stdout", ".stderr", ".json"}]
+    files.sort(key=lambda path: (path.suffix in {".llbc", ".mir"}, path.name))
+    remaining = 64 * 1024 * 1024
+    for source in files:
+        limit = min(remaining, 8 * 1024 * 1024 if source.suffix in {".lean", ".llbc", ".mir"} else 256 * 1024)
+        if limit <= 0:
+            break
         with source.open("rb") as stream:
             stream.seek(0, 2)
             size = stream.tell()
             stream.seek(max(0, size - limit))
             tail = stream.read()
-        prefix = b"Log tail retained; earlier output was truncated.\n\n" if size > limit else b""
-        (destination / (name + ".internal.trogonai.md")).write_bytes(prefix + tail)
+        prefix = b"Artifact tail retained; earlier content was truncated.\n\n" if size > limit else b""
+        (destination / (source.name + ".internal.trogonai.md")).write_bytes(prefix + tail)
+        remaining -= len(tail)
     raise RetainedProofFailure(detail + "; retained proof diagnostics: " + str(destination)) from None
+
+@contextmanager
+def verification_directory():
+    with tempfile.TemporaryDirectory(dir=OUTPUT) as scratch:
+        directory = Path(scratch)
+        try:
+            yield directory
+        except RetainedProofFailure:
+            raise
+        except Exception as error:
+            retain_proof_failure(directory, "gate", str(error))
+
 ALLOWED_AXIOMS = {"propext", "Quot.sound"}
 REQUIRED_THEOREMS = {
     "encodedEventPreservesFields", "encodedEventsPreserveOrder", "entryConstructorPreservesFields",
@@ -72,7 +87,7 @@ REQUIRED_THEOREMS = {
 CHECKER_SOURCES = {
     "falseTheorem": "import Std\nnamespace SchedulerJournal\ntheorem checkerFalse : False := by decide\nend SchedulerJournal\n",
     "sorry": "import Std\nnamespace SchedulerJournal\ntheorem checkerSorry : False := by sorry\nend SchedulerJournal\n",
-    "domainAxiom": "import Std\nnamespace SchedulerJournal\naxiom injected : False\ntheorem checkerAxiom : False := injected\n#print axioms checkerAxiom\nend SchedulerJournal\n",
+    "domainAxiom": "import Std\nnamespace SchedulerJournal\naxiom injected : False\ntheorem checkerAxiom : False := injected\nend SchedulerJournal\n#print axioms SchedulerJournal.checkerAxiom\n",
 }
 CHECKER_OUTCOMES = {"falseTheorem": "kernel rejected false proposition", "sorry": "warning-as-error rejected sorry",
                     "domainAxiom": "axiom audit rejected domain assumption"}
@@ -253,9 +268,10 @@ def checker_controls(directory):
         (directory / (name + ".lean")).write_text(source)
         checked = lean(directory, "--json", name + ".lean")
         expected_exit = 0 if name == "domainAxiom" else 1
+        (directory / (name + ".jsonl")).write_text(checked.stdout)
+        (directory / (name + ".stderr")).write_text(checked.stderr)
         if checked.returncode != expected_exit:
             raise ValueError("Unexpected Lean checker control exit: " + name)
-        (directory / (name + ".jsonl")).write_text(checked.stdout)
     return validate_checker_evidence(directory)
 
 
@@ -320,6 +336,10 @@ def controls(tools, workspace, root):
                 load(mutant)
             outcomes[control] = rejection(directory, control)
             outcomes[control]["mutated_compiler_sha256"] = digest(mutant)
+        except RetainedProofFailure:
+            raise
+        except Exception as error:
+            retain_proof_failure(directory, "control-" + control, str(error))
         finally:
             path.write_text(original)
         shutil.copyfile(mutant, directory / "mutant.llbc")
@@ -384,8 +404,7 @@ def main():
     OUTPUT.mkdir(exist_ok=True)
     RECEIPT.unlink(missing_ok=True)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
-    with tempfile.TemporaryDirectory(dir=OUTPUT) as scratch:
-        root = Path(scratch)
+    with verification_directory() as root:
         prepare(root / "rsworkspace")
         shutil.copyfile(HERE / "Properties.lean", root / "Properties.lean")
         if inputs(tools, root / "rsworkspace") != identity:
