@@ -1154,7 +1154,7 @@ message Issue {
   map<string, TenantSelectOptions> tenant_selected_options = 27;
   // Stable workflow step identity. The base status remains in status for
   // compatibility with status-only clients.
-  optional string workflow_step_id = 28;
+  optional string workflow_step_id = 30;
   // First entry into a started base status for the current work period.
   optional uint64 started_at_ms = 29;
 }
