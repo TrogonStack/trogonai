@@ -38,6 +38,12 @@ class CallerTests(unittest.TestCase):
         with self.assertRaisesRegex(UnsupportedCaller, "terminator"):
             functions(MIR.replace("return;", "unknown_control_flow;"))
 
+    def test_array_type_inside_assert_keeps_the_full_terminator(self):
+        text = MIR.replace("switchInt(copy _1) -> [0: bb1, otherwise: bb2];",
+            'assert(copy _1, "aligned", <[u8; 1]>::ALIGN) -> [success: bb1, unwind unreachable];')
+        program, = functions(text)
+        self.assertEqual(program.successors(0), (1,))
+
 
 if __name__ == "__main__":
     unittest.main()
