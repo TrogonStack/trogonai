@@ -106,6 +106,39 @@ class SchemaTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "equality field flow"):
             validate_caller_accessors(self.crate)
 
+    def hash_set_call(self, suffix):
+        def search(block):
+            for offset, statement in enumerate(block["statements"]):
+                kind = statement["kind"]
+                if isinstance(kind, dict) and "Call" in kind:
+                    target = kind["Call"]["call"]["func"].get("Regular", {}).get("kind", {})
+                    if "Fun" in target and name(self.crate.functions[target["Fun"]]) == "std::collections::hash::set::" + suffix:
+                        return block, offset
+                if isinstance(kind, dict) and "Switch" in kind:
+                    for branch in kind["Switch"]["branches"]:
+                        found = search(branch)
+                        if found:
+                            return found
+            return None
+        for function in self.crate.functions:
+            if function and isinstance(function.get("body"), dict) and "Structured" in function["body"]:
+                found = search(function["body"]["Structured"]["body"])
+                if found:
+                    return found
+        self.fail("compiler HashSet call not found: " + suffix)
+
+    def test_extra_ignored_header_set_insertion_is_rejected(self):
+        block, offset = self.hash_set_call("insert")
+        block["statements"].insert(offset, copy.deepcopy(block["statements"][offset]))
+        with self.assertRaisesRegex(ValueError, "Unsupported.*HashSet.*effect"):
+            render_partial(self.crate)
+
+    def test_extra_header_set_construction_is_rejected(self):
+        block, offset = self.hash_set_call("new")
+        block["statements"].insert(offset, copy.deepcopy(block["statements"][offset]))
+        with self.assertRaisesRegex(ValueError, "Unsupported.*HashSet.*effect"):
+            render_partial(self.crate)
+
 
 if __name__ == "__main__":
     unittest.main()
