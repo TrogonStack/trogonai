@@ -8,6 +8,7 @@ mod cloning;
 mod forms;
 mod query;
 mod suggestions;
+mod triage;
 mod work;
 use super::{Gateway, RpcResult, api, invalid, service_error};
 use board_domain::issue::{FieldValue, Issue, IssueChange, IssueStatus, NewIssue};

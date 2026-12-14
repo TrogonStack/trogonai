@@ -22,6 +22,7 @@ mod issue_catalog;
 mod issue_comments;
 mod issue_relationships;
 mod issues;
+mod inbox;
 mod task_lists;
 mod tenant_definitions;
 mod views;
@@ -100,6 +101,22 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 WorkflowError::RevisionConflict | WorkflowError::ReferenceCountMismatch { .. } => ErrorCode::Aborted,
                 WorkflowError::ReplacementRequired { .. } => ErrorCode::FailedPrecondition,
                 _ => ErrorCode::InvalidArgument,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<board_domain::triage::TriageError>() {
+            use board_domain::triage::TriageError;
+            let code = match e {
+                TriageError::Missing => ErrorCode::NotFound,
+                TriageError::RevisionConflict | TriageError::AlreadyDecided => ErrorCode::Aborted,
+                TriageError::Invalid(_) => ErrorCode::InvalidArgument,
+                TriageError::Denied => ErrorCode::PermissionDenied,
+                TriageError::Issue(IssueError::Invalid(_)) => ErrorCode::InvalidArgument,
+                TriageError::Issue(IssueError::Missing) => ErrorCode::NotFound,
+                TriageError::Issue(IssueError::RevisionConflict | IssueError::AdmissionCancelled) => ErrorCode::Aborted,
+                TriageError::Issue(IssueError::KeyConflict) => ErrorCode::AlreadyExists,
+                TriageError::Issue(IssueError::DuplicateCycle) => ErrorCode::FailedPrecondition,
+                TriageError::Issue(IssueError::TransferLocked { .. }) => ErrorCode::NotFound,
             };
             return ConnectError::new(code, e.to_string());
         }
@@ -189,6 +206,15 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 th::ThreadError::RevisionConflict
                 | th::ThreadError::ReplyConflict
                 | th::ThreadError::LabelConflict(_) => ErrorCode::Aborted,
+                _ => ErrorCode::FailedPrecondition,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<board_domain::inbox::InboxError>() {
+            let code = match e {
+                board_domain::inbox::InboxError::Missing => ErrorCode::NotFound,
+                board_domain::inbox::InboxError::RevisionConflict => ErrorCode::Aborted,
+                board_domain::inbox::InboxError::Invalid(_) => ErrorCode::InvalidArgument,
                 _ => ErrorCode::FailedPrecondition,
             };
             return ConnectError::new(code, e.to_string());
@@ -806,6 +832,7 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             revision,
             status_change,
             current_status,
+            ..
         } => {
             out.current_issue_status = current_status.map(status_descriptor).into();
             out.issue_status_change = status_change

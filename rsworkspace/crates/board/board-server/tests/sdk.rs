@@ -35,6 +35,8 @@ mod github_automation_tests;
 mod inspector_task_access_tests;
 #[path = "sdk/inspector.rs"]
 mod inspector_tests;
+#[path = "sdk/inbox.rs"]
+mod inbox_tests;
 #[path = "sdk/issues.rs"]
 mod issue_api_tests;
 #[path = "sdk/message_reactions.rs"]
@@ -53,6 +55,8 @@ mod source_import_tests;
 mod suggestions_tests;
 #[path = "sdk/tenant_definitions.rs"]
 mod tenant_definitions_tests;
+#[path = "sdk/triage.rs"]
+mod triage_tests;
 #[path = "sdk/trogonai_source_backend.rs"]
 mod trogonai_source_backend_tests;
 #[path = "sdk/trogonai_sync_backend.rs"]

@@ -44,6 +44,27 @@ pub struct FeedEvent {
     pub event: FeedPayload,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct IssueFeedFacts {
+    pub assignees: Vec<String>,
+    pub title: String,
+    pub body: String,
+    pub silent_mentions: Vec<String>,
+    pub work: Option<crate::issues::work::LinkedWork>,
+}
+
+impl IssueFeedFacts {
+    fn from_issue(issue: &board_domain::issue::Issue, work: Option<crate::issues::work::LinkedWork>) -> Self {
+        Self {
+            assignees: issue.data.assignees.iter().cloned().collect(),
+            title: issue.data.title.clone(),
+            body: issue.data.body.clone(),
+            silent_mentions: issue.silent_mentions.iter().cloned().collect(),
+            work,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "aggregate", content = "event", rename_all = "snake_case")]
 pub enum FeedPayload {
@@ -78,6 +99,8 @@ pub enum FeedPayload {
         revision: u64,
         channel: board_domain::board::ChannelPath,
         kind: String,
+        #[serde(skip)]
+        facts: IssueFeedFacts,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         status_change: Option<Box<board_domain::issue_status::StatusChange>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -954,6 +977,7 @@ impl Visibility {
                 revision: issue.revision,
                 channel: channel.clone(),
                 kind: event.kind().into(),
+                facts: IssueFeedFacts::from_issue(issue, event.work.as_deref().cloned()),
             }));
         }
         if event_type != "issue.transferred_in" {
@@ -995,6 +1019,7 @@ impl Visibility {
             revision: transfer.receipt.revision,
             channel: transfer.channel.clone(),
             kind: event_type.into(),
+            facts: IssueFeedFacts::from_issue(&issue, None),
         }))
     }
 
@@ -1294,6 +1319,7 @@ impl Visibility {
                     revision: t.receipt.revision,
                     channel: t.channel.clone(),
                     kind: event_type.into(),
+                    facts: IssueFeedFacts::default(),
                 }
             }
             "issue" if matches!(event_type, "issue.suggestion_changed" | "issue.suggestion_transferred") => {
@@ -1395,6 +1421,7 @@ impl Visibility {
                         revision: issue.revision,
                         channel: channel.clone(),
                         kind: event.kind().into(),
+                        facts: IssueFeedFacts::from_issue(issue, event.work.as_deref().cloned()),
                     }
                 }
             }

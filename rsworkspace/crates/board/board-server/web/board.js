@@ -2,7 +2,9 @@ import { mountHierarchy } from "./hierarchy.js";
 import { mountTransfer, replaceIssueLocation } from "./transfer.js";
 import { mountClone } from "./clone.js";
 import { dashboard } from "./dashboard.js";
+import { inbox } from "./inbox.js";
 import { mountIssueForms } from "./forms.js";
+import { mountTriage } from "./triage.js";
 import { mountSuggestions } from "./suggestions.js";
 import { mountArtifacts } from "./artifacts.js";
 import { mountMetadata } from "./issue-metadata.js";
@@ -283,13 +285,17 @@ async function connectBoard(board, token) {
   $("#edit").elements.channel.value = (repo.channels || [])[0] || "";
   await loadWorkflow(api);
   refreshWorkflowControls();
-  await views(); await load(); mountIssueForms(api, load);
+  await views(); await load(); mountIssueForms(api, load); mountTriage(api, load);
   form.elements.token.value = "";
   $("#connect").hidden = true; $("#workspace").hidden = false;
-  $("#inbox").hidden = false; $("#disconnect").hidden = false;
+  $("#attention").hidden = false; $("#inbox").hidden = false; $("#disconnect").hidden = false;
+  openInbox.refreshCount(session.token, session.board).catch(() => {});
 }
 const openDashboard = dashboard(request, async (board, issue, token) => {
   await connectBoard(board, token); await openIssue(issue);
+});
+const openInbox = inbox(request, async (board, issue, token, comment) => {
+  await connectBoard(board, token); await openIssue(issue, undefined, undefined, comment);
 });
 on("#connectInbox","click",async () => {
   const input = $("#credentials").elements.token;
@@ -298,11 +304,12 @@ on("#connectInbox","click",async () => {
   await openDashboard(token);
 });
 on("#inbox","click",() => openDashboard(session.token));
+on("#attention","click",() => openInbox.open(session.token, session.board));
 on("#credentials","submit",async () => {
   const form = $("#credentials"), board = form.elements.board.value.trim();
   await connectBoard(board, form.elements.token.value);
   if (destination.get("board") === board && destination.get("issue"))
-    await openIssue(destination.get("issue"), destination.get("artifact"), destination.get("version"));
+    await openIssue(destination.get("issue"), destination.get("artifact"), destination.get("version"), destination.get("comment"));
 });
 on("#disconnect","click",() => location.reload());
 on("#search","submit",() => load()); on("#more","click",() => load(true)); on("#layout","change",() => load());
@@ -460,7 +467,7 @@ mountWorkflow({
   },
 });
 
-async function discussion() {
+async function discussion(revealComment) {
   const thread = await api("/threads/"+encodeURIComponent(selectedIssue.id));
   $("#workerState").textContent = thread.task?.state || "Available for manual planning";
   $("#enqueue").hidden = Boolean(thread.task);
@@ -468,13 +475,20 @@ async function discussion() {
   target.replaceChildren();
   for (const message of (thread.messages || []).slice(1)) {
     const block = element("article",undefined,"comment");
+    block.id = "comment-" + message.id;
+    block.dataset.messageId = message.id;
     block.append(element("strong",message.author),element("p",message.content?.markdown || ""));
     target.append(block);
   }
   if (!target.children.length) target.append(element("p","No comments yet.","empty"));
+  if (revealComment) {
+    const comment = target.querySelector(`[data-message-id="${CSS.escape(revealComment)}"]`);
+    comment?.scrollIntoView({block:"center"});
+    comment?.classList.add("highlight");
+  }
 }
 let refreshClonePanel;
-async function openIssue(id, revealArtifact, revealVersion) {
+async function openIssue(id, revealArtifact, revealVersion, revealComment) {
   if ($("#deleteIssue")) $("#deleteIssue").hidden = true;
   const at = await api("/issues/"+encodeURIComponent(id)+":location");
   if (at.boardId !== session.board) {
@@ -549,7 +563,7 @@ async function openIssue(id, revealArtifact, revealVersion) {
       await load();
       if ($("#detail").open && selectedIssue === issue) await openIssue(issueId);
     }, error => report(error.message,true));
-  }), discussion(), mountSuggestions($("#suggestions"), selectedIssue, api, async () => {
+  }), discussion(revealComment), mountSuggestions($("#suggestions"), selectedIssue, api, async () => {
     await load();
     if ($("#detail").open && selectedIssue.id === issueId) await openIssue(issueId);
   }), mountArtifacts($("#artifacts"), selectedIssue, api, $("#credentials").elements.board.value.trim(), revealArtifact, revealVersion)]);
