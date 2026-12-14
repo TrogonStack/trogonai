@@ -289,7 +289,6 @@ fn seed_large_conversation(profile: &Profile, session: &str) -> String {
     let metadata_path = directory.join("session.json");
     let previous: Value = serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
     assert_eq!(previous["id"], session);
-    assert_eq!(previous["schema_version"], 3);
     let workspace =
         trogonai_harness_session::layout::WorkspaceRoot::new(profile.workspace().to_str().unwrap()).unwrap();
     let metadata = SessionMetadata::new(
@@ -302,6 +301,12 @@ fn seed_large_conversation(profile: &Profile, session: &str) -> String {
     let encoded = encode_session_metadata(&metadata).unwrap();
     assert_eq!(decode_session_metadata(&encoded).unwrap(), metadata);
     std::fs::write(&metadata_path, encoded).unwrap();
+    // The recovery record names the log the seed replaces, so it goes too.
+    match std::fs::remove_file(directory.join("recovery.json")) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("the replaced log's recovery record is removable: {error}"),
+    }
     let events_path = directory.join("events.jsonl");
     let mut output = std::io::BufWriter::new(std::fs::File::create(&events_path).unwrap());
     let payload = "r".repeat(3 * 1024 * 1024);

@@ -21,6 +21,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing = { workspace = true }
 trogon-std = { workspace = true }
 trogonai-harness-agent-definition = { workspace = true }
 trogonai-harness-contracts = { workspace = true }
@@ -63,6 +64,7 @@ signal-hook = { workspace = true, features = ["iterator"] }
 rcgen = { workspace = true }
 rustls = { workspace = true, features = ["tls12"] }
 tempfile = { workspace = true }
+wat = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt", "time", "io-util"] }
 trogonai-harness-contracts = { workspace = true }
 trogonai-harness-gateway = { workspace = true }

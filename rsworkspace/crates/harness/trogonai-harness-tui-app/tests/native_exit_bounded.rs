@@ -437,14 +437,12 @@ fn a_tui_exit_is_bounded_against_a_provider_stream_held_open() {
 /// "we gave up on this" record, not an actual assistant answer: proves exit
 /// hung up the held stream rather than fabricating or waiting out a reply.
 fn interrupted_turn_was_cancelled(profile: &terminal_acceptance::Profile) -> bool {
-    let path = profile
-        .home()
-        .join(".trogonai-agent/sessions")
-        .join(profile.only_session_id())
-        .join("events.jsonl");
-    let events = std::fs::read_to_string(path).expect("the native event log is readable");
-    events.lines().any(|line| {
-        line.contains("\"kind\":\"history_turn_committed\"") && line.contains("\"terminal_reason\":\"cancelled\"")
+    profile.saved_turns().iter().any(|turn| {
+        matches!(
+            turn,
+            HistoryTurn::Interrupted(turn)
+                if turn.terminal_reason == trogonai_harness_types::InterruptedTerminalReason::Cancelled
+        )
     })
 }
 
@@ -1153,18 +1151,10 @@ fn persisted_shell_process_outcome(
     id: &str,
     master: &rustix::fd::OwnedFd,
 ) -> Option<trogonai_harness_types::CommandProcessOutcome> {
-    let path = profile
-        .home()
-        .join(".trogonai-agent/sessions")
-        .join(profile.only_session_id())
-        .join("events.jsonl");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
-        let frames = std::fs::read_to_string(&path).expect("actual native session events");
-        for line in frames.split_inclusive('\n') {
-            let frame = trogonai_harness_session::event_log::decode_frame(line).expect("native event frame");
-            if let trogonai_harness_session::event_log::Event::HistoryTurnCommitted(payload) = frame.event
-                && let Some(execution) = payload.turn.execution()
+        for turn in profile.saved_turns() {
+            if let Some(execution) = turn.execution()
                 && let Some(result) = execution
                     .tool_steps
                     .iter()
@@ -1271,18 +1261,10 @@ fn interrupted_shell_call(
     profile: &terminal_acceptance::Profile,
     id: &str,
 ) -> trogonai_harness_types::InterruptedHistoryTurn {
-    let path = profile
-        .home()
-        .join(".trogonai-agent/sessions")
-        .join(profile.only_session_id())
-        .join("events.jsonl");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
-        let frames = std::fs::read_to_string(&path).expect("actual native session events");
-        for line in frames.split_inclusive('\n') {
-            let frame = trogonai_harness_session::event_log::decode_frame(line).expect("native event frame");
-            if let trogonai_harness_session::event_log::Event::HistoryTurnCommitted(payload) = frame.event
-                && let trogonai_harness_types::HistoryTurn::Interrupted(turn) = payload.turn
+        for turn in profile.saved_turns() {
+            if let HistoryTurn::Interrupted(turn) = turn
                 && let Some(call) = turn.tool_call.as_ref()
                 && call.id.as_str() == id
             {
@@ -1606,10 +1588,15 @@ fn registered_active_cancellation_with_startup(test: &str, tty: bool, command: &
     let cancelled = pty_harness::tool_result(&provider.request(1), "outcome-cancel");
     assert_eq!(cancelled, trogonai_harness_session::turn::INTERRUPTED_TOOL_OUTPUT);
     assert!(!cancelled.contains("TimeoutExpired"), "{cancelled}");
-    assert!(
-        interrupted_turn_was_cancelled(&profile),
-        "the native turn records cancellation"
-    );
+    // The next turn may still be landing in the saved session.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !interrupted_turn_was_cancelled(&profile) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the native turn records cancellation"
+        );
+        pty_harness::read_master_for(&pty.master, Duration::from_millis(20));
+    }
     assert_eq!(
         provider.request_count(),
         2,

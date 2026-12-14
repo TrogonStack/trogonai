@@ -1143,8 +1143,16 @@ fn a_new_prompt_keeps_the_turn_a_crash_left_behind_and_the_call_it_was_running()
 
     let active = state.active_session.as_ref().expect("the session is open");
     let log = block_on(active.log.lock());
-    let saved = log.as_ref().expect("a writable session log").state();
-    assert!(saved.recovery_checkpoint.is_none());
+    let writable = log.as_ref().expect("a writable session log");
+    assert!(writable.state().recovery_checkpoint.is_none());
+    let saved = block_on(
+        trogonai_harness_session::conversation_storage::load_conversation_state_if_present(
+            writable.store(),
+            writable.active_id(),
+        ),
+    )
+    .expect("a session that reads back")
+    .expect("a session in the conversation format");
     let turns = saved.history.turns();
     assert_eq!(turns.len(), 2, "{turns:#?}");
     assert!(
