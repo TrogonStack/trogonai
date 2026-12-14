@@ -22,7 +22,7 @@ use trogonai_harness_contracts::{PermissionMode, Tool};
 use trogonai_harness_gateway::{ChatUrl, GatewayProvider};
 use trogonai_harness_host::{FileSystem, SecretStore};
 use trogonai_harness_tooling::{Mode, Modes, OutputLimit, ReadOnlyTools, Registry, RegistryError};
-use trogonai_harness_types::{ModeId, ModelId};
+use trogonai_harness_types::{ModeId, ModelId, ReasoningEffort};
 
 use crate::output_shape::OutputShape;
 use crate::session_files::SessionFiles;
@@ -34,6 +34,15 @@ use constants::{
 
 /// Builds the hook a style runs around every model call of a session.
 pub type CallHookFactory = fn(Arc<dyn FileSystem>, SessionFiles) -> Arc<dyn ModelCallHook>;
+
+/// A reasoning level a style names in its own code.
+///
+/// Style names are authored with the binary. A name the type refuses is not
+/// sent, which is the same as asking for the model's own default.
+#[must_use]
+pub fn named_reasoning(name: &str) -> ReasoningEffort {
+    name.parse().unwrap_or(ReasoningEffort::Auto)
+}
 
 /// Everything a style decides about how its agent behaves.
 #[derive(Clone)]
@@ -56,6 +65,10 @@ pub struct Style {
     pub pacing: StepPacing,
     /// The most steps one prompt may take.
     pub steps: MaxAgentSteps,
+    /// How hard the style asks the model to think, when the model offers the
+    /// choice. [`ReasoningEffort::Auto`] leaves the profile's saved choice in
+    /// place.
+    pub effort: ReasoningEffort,
     /// Which calls run without asking.
     pub permission: PermissionMode,
     /// Whether the finish-time notes check runs.
@@ -135,7 +148,7 @@ pub enum ComposeError {
 /// # Errors
 /// Refuses a style whose tools share a name, or whose choices a run setting refuses.
 pub fn compose<T>(style: &Style, inputs: ComposeInputs<T>) -> Result<LaunchConfig<T>, ComposeError> {
-    let mut tools = Registry::new();
+    let mut tools = Registry::in_registration_order();
     for tool in (style.tools)(style.output) {
         tools.register(tool)?;
     }
@@ -170,11 +183,15 @@ pub fn compose<T>(style: &Style, inputs: ComposeInputs<T>) -> Result<LaunchConfi
     .with_workspace_root_override(inputs.workspace)
     .with_tool_registry(tools)
     .with_composed_tools_only(true)
+    .with_inline_tool_results(true)
     .with_allow_acp_mcp(false)
     .with_saved_directories_suppressed(true)
     .with_step_pacing(style.pacing)
     .with_history_strategy(style.history);
     cfg.permission_override = Some(style.permission);
+    if !style.effort.is_default() {
+        cfg.effort_override = Some(style.effort.clone());
+    }
     for assignment in run_settings(style) {
         cfg.run_settings
             .push_assignment(&assignment)

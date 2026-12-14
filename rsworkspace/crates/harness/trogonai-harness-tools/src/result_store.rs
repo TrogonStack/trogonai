@@ -146,7 +146,10 @@ pub fn prepare(
     }
 }
 
-fn externally_backed_inline_result(
+/// Prepares already sanitized text that fits the caller's inline budget.
+/// The handle stays in session memory for replay, outside the model's text.
+#[must_use]
+pub fn externally_backed_inline_result(
     tool_call_id: &str,
     tool_name: &str,
     output_bytes: usize,

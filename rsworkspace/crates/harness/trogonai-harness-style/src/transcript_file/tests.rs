@@ -233,7 +233,11 @@ fn a_refused_edit_puts_the_accepted_transcript_back_and_says_so() {
     let (files, hook) = hook();
     answer(&hook, 1, &first_turn(), "done", false);
     let accepted = read(&files, Path::new(&format!("{SESSION}/transcript.json")));
-    write_transcript(&files, b"[]");
+    let edited = vec![Message::system("prompt"), Message::user("shorter")];
+    write_transcript(&files, &serde_json::to_vec(&edited).unwrap());
+    let mut assembled = first_turn();
+    assembled.extend([final_reply("done"), Message::user("next")]);
+    let _ = block_on(hook.before_call(index(2), &assembled));
 
     let note = block_on(hook.rejected(index(2), &ProviderError::BadRequest("too odd".to_owned()))).unwrap();
 

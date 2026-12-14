@@ -1,7 +1,7 @@
 //! Placing context notes onto the messages a provider is shown.
 
 use crate::chat::Message;
-use crate::context_note::escape_context_tags;
+use crate::context_note::{ContextNoteKind, escape_context_tags};
 
 /// Projects typed notes onto qualifying tool or ordinary-user carriers.
 /// Returns the current user's index after internal notes have been removed.
@@ -24,6 +24,12 @@ pub fn project_context_notes(messages: &[Message], current_user: usize) -> (Vec<
         let Message::ContextNote { note } = message else {
             continue;
         };
+        if matches!(note.kind, ContextNoteKind::StepStatus | ContextNoteKind::AnswerStatus) {
+            let position = origins.partition_point(|origin| *origin < index);
+            projected.insert(position, Message::user(note.render()));
+            origins.insert(position, index);
+            continue;
+        }
         let boundary = messages[..index]
             .iter()
             .rposition(|item| matches!(item, Message::Assistant { .. }));

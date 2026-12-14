@@ -272,13 +272,25 @@ pub enum HistoryStrategy {
     /// tokens of the window free, and drops older turns once when it does not.
     ReserveTokens(u32),
     /// The turn sends the whole conversation and never drops any of it. Once
-    /// a turn has ended, if its last request's input reached the window less
-    /// `reserve` tokens, the session summarizes its older turns the way a
-    /// requested compaction does.
+    /// a request takes more input than the window less `reserve` tokens, the
+    /// session summarizes older turns the way a requested compaction does.
     Summarize {
         /// The tokens of the window the conversation leaves free before it
         /// is summarized.
         reserve: u32,
+        /// Recent tokens kept unsummarized when older history is compacted.
+        keep_recent: u32,
+    },
+    /// The turn sends the whole conversation. When a known window is past
+    /// the reserve mark, older turns are compacted as a fallback even if
+    /// ordinary compaction is off. An eligible overflow compact-and-retries
+    /// once.
+    Fallback {
+        /// The tokens of the window the conversation leaves free before
+        /// fallback compaction runs.
+        reserve: u32,
+        /// Recent tokens kept unsummarized when fallback compaction runs.
+        keep_recent: u32,
     },
 }
 

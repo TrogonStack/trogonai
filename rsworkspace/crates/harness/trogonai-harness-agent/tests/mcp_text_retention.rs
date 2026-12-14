@@ -220,3 +220,30 @@ fn a_complete_skill_keeps_its_whole_body_inline() {
         assert!(execution.tool_result_memory.is_none());
     });
 }
+
+#[test]
+fn inline_display_keeps_a_durable_copy_and_respects_the_byte_limit() {
+    use trogonai_harness_agent::runtime_execution_memory::retain_tool_text_with_display;
+
+    block_on(async {
+        let mut store = SessionChildCapability::init(MemoryPrivateDir::new(), "/session", Mode::Writable)
+            .await
+            .unwrap();
+        let call = ToolCall::local(
+            ToolCallId::new("large").unwrap(),
+            ToolName::new("read").unwrap(),
+            "{}".into(),
+        );
+        let full = "x".repeat(DurableToolText::OUT_OF_LINE_ABOVE_BYTES + 100);
+        for max_bytes in [full.len(), full.len() - 1] {
+            let mut result = ToolExecutionResult::success(full.clone());
+            retain_tool_text_with_display(Some(&mut store), &call, &mut result, OutputLimit { max_bytes }, true).await;
+            let memory = result.tool_result_memory.as_ref().unwrap();
+            let handle = ResultHandle::parse(memory.output().handle().unwrap()).unwrap();
+            assert_eq!(read_for_replay(&mut store, &handle, full.len()).await.unwrap(), full);
+            assert_eq!(result.model_output == full, max_bytes == full.len());
+            assert_eq!(memory.was_truncated(), max_bytes < full.len());
+            assert!(result.model_output.len() <= max_bytes);
+        }
+    });
+}

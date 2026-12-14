@@ -294,6 +294,38 @@ impl<Transport> ParentTurnContext for SharedTurn<Transport> {
     }
 }
 
+#[async_trait(?Send)]
+impl<Transport: HttpTransport + Clone + 'static> trogonai_harness_agent::history_recovery::HistoryRecovery
+    for SharedTurn<Transport>
+{
+    async fn summarize_steps(&self, messages: &[trogonai_harness_types::Message]) -> Option<String> {
+        let handles = self.turn.borrow().handles().clone();
+        crate::prompt::context_compaction::summarize_active_prefix(&handles, messages).await
+    }
+
+    async fn compact_overflow(&self) -> Option<Vec<trogonai_harness_types::Message>> {
+        let handles = {
+            let turn = self.turn.borrow();
+            turn.handles().clone()
+        };
+        crate::prompt::context_compaction::summarize_open_turn(&handles)
+            .await
+            .ok()?;
+        let runtime = handles.session.runtime.borrow();
+        let start = runtime.context_history_start();
+        let history = runtime.snapshot_history();
+        let visible = history.get(start..).unwrap_or_default();
+        let mut messages = Vec::new();
+        trogonai_harness_session::history_messages::append_history_messages_budgeted_with_steering(
+            &mut messages,
+            visible,
+            trogonai_harness_session::history_messages::HistoryBudget::UNLIMITED,
+            trogonai_harness_agent::runtime_execution_memory::restored_steering_message,
+        );
+        Some(messages)
+    }
+}
+
 impl<Transport: HttpTransport + Clone + 'static> TurnProviders for SharedTurn<Transport> {
     /// The provider selected by the embedding host or the native gateway default.
     fn serving(&self) -> Arc<dyn StreamProvider> {
@@ -569,11 +601,13 @@ impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Tra
             begin_tool_call_execution(&mut self.turn.borrow_mut(), &request).with_dynamic_tools(mcp_caller);
         let mut outcome = journal.run_effect(prelude.execute(request)).await;
         if let Ok(result) = &mut outcome {
-            trogonai_harness_agent::runtime_execution_memory::retain_durable_tool_text(
+            let inline = self.turn.borrow().handles().cfg.inline_tool_results;
+            trogonai_harness_agent::runtime_execution_memory::retain_tool_text_with_display(
                 result_writer.as_mut(),
                 prelude.call(),
                 result,
                 limit,
+                inline,
             )
             .await;
         }
@@ -1445,6 +1479,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             adoptions: adopted_transcripts
                 .as_ref()
                 .map(|transcripts| transcripts as &dyn trogonai_harness_agent::model_call_hook::AdoptedTranscripts),
+            history_recovery: Some(&shared),
         };
         let turn_run = TurnRun {
             config: &config,

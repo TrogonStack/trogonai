@@ -57,7 +57,7 @@ impl HistoryStrategy {
     pub fn opening_budget(self, capabilities: &Capabilities) -> HistoryBudget {
         match self {
             Self::Shed => HistoryBudget::of_tokens(history_context_budget_tokens(capabilities)),
-            Self::Whole | Self::Summarize { .. } => HistoryBudget::UNLIMITED,
+            Self::Whole | Self::Summarize { .. } | Self::Fallback { .. } => HistoryBudget::UNLIMITED,
             Self::ReserveTokens(_) => self.high_water_tokens(capabilities).map_or_else(
                 || Self::Shed.opening_budget(capabilities),
                 |tokens| HistoryBudget::of_tokens(tokens.max(1)),
@@ -72,7 +72,7 @@ impl HistoryStrategy {
         let usable = usable_input_tokens(capabilities)?;
         match self {
             Self::Shed => Some(usable * COMPACTION_HIGH_WATER_NUMERATOR / COMPACTION_RATIO_DENOMINATOR),
-            Self::Whole | Self::Summarize { .. } => None,
+            Self::Whole | Self::Summarize { .. } | Self::Fallback { .. } => None,
             Self::ReserveTokens(reserved) => {
                 let window = capabilities.context_window()?.get() as usize;
                 Some(window.saturating_sub(reserved as usize).min(usable))
@@ -83,16 +83,68 @@ impl HistoryStrategy {
     /// Whether the strategy ever drops older history to fit the window.
     #[must_use]
     pub const fn sheds(self) -> bool {
-        !matches!(self, Self::Whole | Self::Summarize { .. })
+        !matches!(self, Self::Whole | Self::Summarize { .. } | Self::Fallback { .. })
     }
 
-    /// The input tokens at which a finished turn has its older history
-    /// summarized, when the strategy summarizes and the model reports a
-    /// window to measure from.
+    /// Recent tokens a summarizing or fallback strategy keeps unsummarized.
+    #[must_use]
+    pub const fn keep_recent_tokens(self) -> u32 {
+        match self {
+            Self::Summarize { keep_recent, .. } | Self::Fallback { keep_recent, .. } => keep_recent,
+            Self::Shed | Self::Whole | Self::ReserveTokens(_) => 0,
+        }
+    }
+
+    /// Fallback can include the opening task in the summary of a long first turn.
+    pub(crate) const fn includes_active_task(self) -> bool {
+        matches!(self, Self::Fallback { .. })
+    }
+
+    /// Input usage excludes the text just produced. Fallback counts that text
+    /// toward its next threshold, even if the reply reports no output usage.
+    pub(crate) fn context_after_reply(self, input: u64, reply: &str) -> u64 {
+        match self {
+            Self::Fallback { .. } => input.saturating_add((reply.chars().count() as u64).div_ceil(4)),
+            _ => input,
+        }
+    }
+
+    /// Only fallback may trade generation space for recent history. A
+    /// request still needs room for a positive reply inside the window.
+    pub(crate) fn reduced_output(self, capabilities: &Capabilities, input: usize) -> Option<u32> {
+        if !matches!(self, Self::Fallback { .. }) {
+            return None;
+        }
+        let available = capabilities
+            .context_window()?
+            .get()
+            .checked_sub(u32::try_from(input).ok()?)?;
+        let cap = crate::request_shape::request_max_output_tokens(capabilities)?.get();
+        (available > 0 && available < cap).then_some(available)
+    }
+
+    /// Whether this strategy compacts older history before a later model
+    /// call of the same turn, once the last request crossed its threshold.
+    #[must_use]
+    pub const fn compact_before_call(self) -> bool {
+        matches!(self, Self::Summarize { .. } | Self::Fallback { .. })
+    }
+
+    /// Whether an eligible overflow is recovered by compacting and asking
+    /// once more, instead of shedding history.
+    #[must_use]
+    pub const fn recovers_overflow_by_compact(self) -> bool {
+        matches!(self, Self::Summarize { .. } | Self::Fallback { .. })
+    }
+
+    /// The input tokens a summarizing or fallback strategy may still send
+    /// without compacting, when the model reports a window to measure from.
+    /// Compaction starts only after a request takes more than this many
+    /// input tokens.
     #[must_use]
     pub fn summary_threshold(self, capabilities: &Capabilities) -> Option<u64> {
         match self {
-            Self::Summarize { reserve } => {
+            Self::Summarize { reserve, .. } | Self::Fallback { reserve, .. } => {
                 let window = u64::from(capabilities.context_window()?.get());
                 Some(window.saturating_sub(u64::from(reserve)))
             }
@@ -100,12 +152,13 @@ impl HistoryStrategy {
         }
     }
 
-    /// Whether a turn whose last request took `input_tokens` of input ends
-    /// with its older history summarized.
+    /// Whether a turn whose last request took `input_tokens` of input has
+    /// its older history summarized. Pi and FreeHand compact only after the
+    /// request is past the window less the reserve, not at that mark.
     #[must_use]
     pub fn summarizes_after(self, capabilities: &Capabilities, input_tokens: u64) -> bool {
         self.summary_threshold(capabilities)
-            .is_some_and(|threshold| input_tokens >= threshold)
+            .is_some_and(|threshold| input_tokens > threshold)
     }
 }
 

@@ -1,6 +1,6 @@
 //! Where a turn asks the provider until it has an answer or has given up.
 
-use std::num::NonZeroU64;
+use std::num::{NonZeroU32, NonZeroU64};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -47,7 +47,7 @@ use crate::loop_state::{
     AbandonedToolStart, CommonStopState, CredentialRefreshPolicy, ParentTurnDeliveryState, SettledAttempt, StepOpening,
     StepRequestInput, TurnLoopState,
 };
-use crate::model_call_hook::{ModelCallReport, ModelCallSeam, TranscriptAdoptionError, refusal_note};
+use crate::model_call_hook::{AnsweredStep, ModelCallReport, ModelCallSeam, TranscriptAdoptionError, refusal_note};
 use crate::network_record::{network_outcome_from_failure, network_outcome_from_settled, push_network_record};
 use crate::prompt_context::{
     CompactionDecision, CompactionPlanInput, CompactionTrigger, ProviderRequestMeasurementInput, RequestCost,
@@ -381,6 +381,8 @@ pub struct AttemptLoopSeams<'a, 'guard, 'trace, 'rows, 'surface, 'acct, 'clock> 
     pub parent_delivery: Option<ParentDelivery<'a>>,
     /// What the host runs around each model call, when it runs anything.
     pub model_call: Option<ModelCallSeam<'a>>,
+    /// What compacts older history after an eligible overflow, when the session can summarize.
+    pub history_recovery: Option<&'a dyn crate::history_recovery::HistoryRecovery>,
 }
 
 /// The child deliveries one step's request carries, and whoever acknowledges them.
@@ -678,7 +680,7 @@ pub async fn run_attempt_loop(
             turn.config.settings.result_limit.max_bytes,
         );
 
-        let sent = request.sent_as(route.model.clone(), turn.images);
+        let mut sent = request.sent_as(route.model.clone(), turn.images);
         let measured_request_cost = measure_request_budget(
             fitted.body(),
             &sent,
@@ -705,7 +707,13 @@ pub async fn run_attempt_loop(
                 reopen_stream = true;
                 continue;
             }
-            if plan
+            if let Some(cap) = turn
+                .config
+                .history
+                .reduced_output(turn.capabilities, cost.estimated_input_tokens)
+            {
+                sent.options.max_output_tokens = Some(cap);
+            } else if plan
                 .usable_input_tokens
                 .is_some_and(|usable| cost.estimated_input_tokens > usable)
             {
@@ -891,7 +899,7 @@ pub async fn run_attempt_loop(
         }
 
         if let Err(failure @ AttemptFailureError::Provider { error, .. }) = &outcome
-            && let Some(hooked) = hooked.as_ref().filter(|hooked| hooked.may_restore)
+            && let Some(hooked) = hooked.as_ref().filter(|hooked| hooked.may_restore && hooked.fresh)
             && let Some(seam) = seams.model_call.as_ref()
             && HttpRefusal::of(failure)
                 .is_some_and(|refusal| !refusal.rejected_the_credential() && !refusal.worth_asking_again())
@@ -922,6 +930,42 @@ pub async fn run_attempt_loop(
                 },
             )
         {
+            size_retry.restart();
+            let update = seams.summary.finish_token_request_without_usage(false);
+            seams
+                .stream
+                .publish_token_progress(update, seams.summary.token_progress())
+                .await;
+            reopen_stream = true;
+            continue;
+        }
+
+        if let Err(AttemptFailureError::Provider { error, .. }) = &outcome
+            && overflow.may_compact(
+                error,
+                OverflowFacts {
+                    history: &turn.job.history,
+                    capabilities: turn.capabilities,
+                    replay_safe: seams.stream.progress().is_attempt_replay_safe(),
+                    cancelled: seams.cancel.is_cancelled(),
+                },
+            )
+            && let Some(recovery) = seams.history_recovery
+            && seams
+                .state
+                .compacted
+                .compact(
+                    recovery,
+                    turn.config.history.keep_recent_tokens(),
+                    seams.suffix.messages(),
+                    turn.listing_in_history,
+                    (turn.config.history.includes_active_task() && turn.durable_history.is_empty())
+                        .then_some(turn.current_user_message),
+                )
+                .await
+        {
+            overflow.compacted();
+            seams.state.invalidate_request_token_calibration();
             size_retry.restart();
             let update = seams.summary.finish_token_request_without_usage(false);
             seams
@@ -1036,6 +1080,13 @@ pub async fn run_attempt_loop(
                 })
                 .await;
             seam.ledger.accepted(hooked.carried, seams.suffix.messages());
+            seam.ledger.remember_answer(AnsweredStep {
+                call: hooked.call,
+                model: route.model.clone(),
+                usage: settled.completion.usage,
+                context_window: turn.capabilities.context_window().map(NonZeroU32::get),
+                started_at: request_started,
+            });
             if let Some(line) = line {
                 seams.recording.notices.push_system(&line).await;
             }

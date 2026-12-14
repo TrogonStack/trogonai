@@ -23,6 +23,7 @@ use constants::{CONTENT_DESCRIPTION, CONTENT_FIELD, DESCRIPTION};
 #[derive(Debug, Clone)]
 pub struct WriteTool {
     spec: ToolSpec,
+    receipt: fn(&str, usize) -> String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +37,7 @@ impl WriteTool {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            receipt: |path, bytes| format!("Wrote {bytes} bytes to {path}."),
             spec: ToolSpec {
                 name: ToolName::from_static(WRITE_TOOL_NAME),
                 description: DESCRIPTION.to_owned(),
@@ -48,6 +50,14 @@ impl WriteTool {
                 permission_category: None,
             },
         }
+    }
+
+    /// Selects the success message using the requested path and the byte count.
+    /// The tool still resolves and records the same touched path.
+    #[must_use]
+    pub fn with_receipt(mut self, receipt: fn(&str, usize) -> String) -> Self {
+        self.receipt = receipt;
+        self
     }
 }
 
@@ -104,7 +114,7 @@ impl Tool for WriteTool {
             .write(&resolved, input.content.as_bytes())
             .await
             .map_err(|error| fs_failure(&input.path, &error))?;
-        Ok(ToolOutcome::text(format!("Wrote {} bytes to {}.", input.content.len(), input.path)).touching(resolved))
+        Ok(ToolOutcome::text((self.receipt)(&input.path, input.content.len())).touching(resolved))
     }
 }
 

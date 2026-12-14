@@ -2,12 +2,10 @@
 
 //! FreeHand: an agent with one `bash` tool and its own conversation on disk.
 //!
-//! The model works through `bash` alone, sees its whole conversation, and may
-//! rewrite the transcript file to drop what it no longer needs; the next
-//! request is built from its edit. Nothing else reaches it: no runtime
-//! context, no pacing, no project notes and no finish review. The workspace's
-//! `AGENTS.md`, or `CLAUDE.md` when there is none, goes in front of the first
-//! prompt.
+//! The model works through Bash and can edit its transcript. Fallback
+//! compaction counts the last input and estimates the new reply before
+//! comparing with the window less [`FREEHAND_SUMMARY_RESERVE`]. The first
+//! prompt includes workspace guidance, skills and the working directory.
 //!
 //! [`freehand`] states the style. [`launch`], [`open`] and [`run`] run it on
 //! the person's existing profile, provider and model; [`reopen`] loads a
@@ -32,12 +30,73 @@ use trogonai_harness_config::MaxAgentSteps;
 use trogonai_harness_contracts::{PermissionMode, Tool};
 use trogonai_harness_host::FileSystem;
 use trogonai_harness_style::{
-    BashTool, ComposeError, ComposeInputs, FREEHAND_INSTRUCTION_FILES, InstructionPlacement, OutputShape, Reply,
-    SessionFiles, Style, StyleSession, StyleSessionError, TranscriptFile, compose,
+    BashPresentation, BashTool, ComposeError, ComposeInputs, FREEHAND_INSTRUCTION_FILES, InstructionDiscovery,
+    InstructionOrigin, InstructionPlacement, InstructionWalk, Opening, OpeningFacts, OpeningKind, OutputShape, Reply,
+    SessionFiles, SkillCollision, SkillRoot, Style, StyleSession, StyleSessionError, TranscriptFile, compose,
+    named_reasoning,
 };
 use trogonai_harness_types::SessionId;
 
-pub use constants::{FREEHAND_STEP_LIMIT, STYLE_NAME};
+pub use constants::{
+    FREEHAND_KEEP_RECENT, FREEHAND_REASONING, FREEHAND_STEP_LIMIT, FREEHAND_SUMMARY_RESERVE, STYLE_NAME,
+};
+
+/// FreeHand guidance with workspace-only access until the host supplies trust,
+/// the repository root and any grants for parent or user files.
+#[must_use]
+pub fn freehand_instructions(workspace: &std::path::Path) -> InstructionDiscovery<'_> {
+    InstructionDiscovery {
+        walk: InstructionWalk::ProjectRootToCwd,
+        cwd: Some(workspace),
+        project_root: Some(workspace),
+        ..InstructionDiscovery::workspace_root(workspace, &FREEHAND_INSTRUCTION_FILES)
+    }
+}
+
+/// Workspace skill directories FreeHand can list with the workspace grant.
+#[must_use]
+pub fn freehand_skill_roots(workspace: &std::path::Path) -> Vec<SkillRoot> {
+    vec![
+        SkillRoot {
+            directory: workspace.join(".agents").join("skills"),
+            origin: InstructionOrigin::Project,
+        },
+        SkillRoot {
+            directory: workspace.join(".freehand").join("skills"),
+            origin: InstructionOrigin::Project,
+        },
+    ]
+}
+
+/// First-user opening FreeHand composes from the workspace and host cwd.
+///
+/// Date, OS, shell, git root, home skills and integration names stay unset
+/// until the host supplies them. The binary does not read process environment
+/// variables or spawn git.
+#[must_use]
+pub fn freehand_opening<'a>(workspace: &'a std::path::Path, skill_roots: &'a [SkillRoot]) -> Opening<'a> {
+    Opening {
+        kind: OpeningKind::FirstUser,
+        collision: SkillCollision::LaterWins,
+        max_instruction_chars: Some(40_000),
+        facts: OpeningFacts {
+            cwd: workspace,
+            date: None,
+            os: None,
+            arch: None,
+            shell: None,
+            git_root: None,
+            model: None,
+            tools: &["bash"],
+            docs: None,
+            integrations: &[],
+            include_environment: true,
+        },
+        skill_roots,
+        replace_candidates: &[],
+        append_candidates: &[],
+    }
+}
 
 /// The FreeHand style.
 #[must_use]
@@ -49,9 +108,13 @@ pub fn freehand() -> Style {
         output: OutputShape::freehand(),
         instruction_files: &FREEHAND_INSTRUCTION_FILES,
         instruction_placement: InstructionPlacement::BeforeFirstPrompt,
-        history: HistoryStrategy::Whole,
+        history: HistoryStrategy::Fallback {
+            reserve: FREEHAND_SUMMARY_RESERVE,
+            keep_recent: FREEHAND_KEEP_RECENT,
+        },
         pacing: StepPacing::Silent,
         steps: MaxAgentSteps::from_count(FREEHAND_STEP_LIMIT),
+        effort: named_reasoning(FREEHAND_REASONING),
         permission: PermissionMode::Yolo,
         notes_review: false,
         call_hook: Some(transcript_hook),
@@ -65,7 +128,7 @@ pub fn system_prompt(paths: &SessionFiles) -> String {
     format!(
         "You are working in a software repository through one tool, `bash`, which runs a command in the repository root and returns its output and exit code. Read, edit, build and test by running commands.\n\
          The whole conversation so far is kept as JSON at {transcript}. You may read it, and you may rewrite it to drop or shorten earlier content you no longer need; the next request is built from your edited copy. If the provider refuses an edited copy, the last accepted one comes back and you are told why.\n\
-         After each model call, a line in {transcript_log} records the call number, context size, tokens used, cost and elapsed time.\n\
+         After each completed step the conversation receives a status note with the step number, context size, tokens, cost and elapsed time. A line in {transcript_log} records the same call for the host.\n\
          When the task is done, reply with a short summary of what you changed and how you checked it, and make no tool call.",
         transcript = paths.transcript().display(),
         transcript_log = paths.log().display(),
@@ -77,7 +140,7 @@ fn definition(paths: &SessionFiles) -> AgentDefinition {
 }
 
 fn bash_only(shape: OutputShape) -> Vec<Arc<dyn Tool>> {
-    vec![Arc::new(BashTool::new(shape))]
+    vec![Arc::new(BashTool::presented(BashPresentation::FreeHand, shape))]
 }
 
 fn transcript_hook(files: Arc<dyn FileSystem>, paths: SessionFiles) -> Arc<dyn ModelCallHook> {
@@ -145,7 +208,12 @@ pub fn open(deps: &EntryDeps, launch: Launch) -> Result<StyleSession<Transport>,
     let opening = deps.open_embedded_session(launch.cfg, launch.credential)?;
     block_on(async {
         let runtime = opening.await?;
-        let session = StyleSession::start(&freehand(), runtime, deps.machine.files.clone(), &launch.workspace).await?;
+        let discovery = freehand_instructions(&launch.workspace);
+        let skills = freehand_skill_roots(&launch.workspace);
+        let opening = freehand_opening(&launch.workspace, &skills);
+        let session =
+            StyleSession::start_with_opening(&freehand(), runtime, deps.machine.files.clone(), &discovery, &opening)
+                .await?;
         Ok(session)
     })
 }
@@ -166,7 +234,12 @@ pub fn reopen(deps: &EntryDeps, launch: Launch, id: &SessionId) -> Result<StyleS
     let loading = deps.reopen_embedded_session(launch.cfg, launch.credential, id)?;
     block_on(async {
         let runtime = loading.await?;
-        let session = StyleSession::resume(&freehand(), runtime, deps.machine.files.clone(), &launch.workspace).await?;
+        let discovery = freehand_instructions(&launch.workspace);
+        let skills = freehand_skill_roots(&launch.workspace);
+        let opening = freehand_opening(&launch.workspace, &skills);
+        let session =
+            StyleSession::resume_with_opening(&freehand(), runtime, deps.machine.files.clone(), &discovery, &opening)
+                .await?;
         Ok(session)
     })
 }

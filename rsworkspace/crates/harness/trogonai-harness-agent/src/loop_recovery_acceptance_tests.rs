@@ -412,6 +412,7 @@ fn run_provider_controls(
                 subagent_status_renderer: None,
                 model_call: None,
                 adoptions: None,
+                history_recovery: None,
             },
             TurnRun {
                 config,

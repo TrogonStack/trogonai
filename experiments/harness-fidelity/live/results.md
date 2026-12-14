@@ -1,0 +1,473 @@
+# Paired FreeHand and Pi runs on 2026-12-14
+
+Do TrogonAI's style binaries send the same requests and produce the same
+effects as the pinned agents when a loopback provider returns the same
+script? At `92b6050a1e`, both sides completed 24 of 28 FreeHand scripts
+and all 23 Pi scripts, including every critical script. The first tool
+declarations and full request sequences still differed in every case.
+Completion measures how far each process ran. It cannot establish parity.
+
+## Long turns and continuation
+
+From 14:44 to 14:46 UTC, four fresh native sweeps used the same four corrected reference sweeps
+as the [Bash recovery runs](#full-sweeps-with-recovery-enabled).
+Each case counts once and must meet the criterion in all four trials.
+The follow-up row includes only cases with reference tool output.
+Raw comparisons retain volatile paths, timestamps and IDs. In trial
+four, `fh.history.notes` reported 0.1 seconds on the first Bash call
+where the reference reported 0.0. This case matched on tool output
+in the first three trials and stays outside the exact output count.
+
+| Observation at `92b6050a1e` | FreeHand | Pi |
+| --- | ---: | ---: |
+| Paired captures | 28/28 | 23/23 |
+| Both completed the script | 24/28 | 23/23 |
+| Both completed the critical script | 12/12 | 11/11 |
+| Same number of requests | 24/28 | 23/23 |
+| Same initial reasoning effort | 28/28 | 23/23 |
+| Same initial tool order | 28/28 | 23/23 |
+| Same full initial declarations | 0/28 | 0/23 |
+| Same follow-up tool output items | 10/18 | 7/15 |
+| Same workspace file hashes | 27/28 | 22/23 |
+| Same final answer | 24/28 | 23/23 |
+| Same initial exit status | 24/28 | 23/23 |
+| Same entire request sequence | 0/28 | 0/23 |
+
+### What changed in the history probes
+
+Each focused run started in a fresh home with identical reply scripts.
+We ran two trials per build for five long turns. Each tool step included
+45,600 characters of synthetic conversation. The recorded usage was
+scripted independently of text length. A summary request had no tools.
+The next request had to carry one handoff, the expected part numbers
+and the two newest call IDs paired with their results in order.
+
+| Candidate change | FreeHand history probes completed | Pi history probes completed |
+| --- | ---: | ---: |
+| Bash recovery at `d994626e98` | 0/2 | 0/3 |
+| Completed turns at `70101d6277` | 0/2 | 0/3 |
+| Active steps at `07b2892ef5` | 1/2 | 3/3 |
+| Fallback and resume at `92b6050a1e` | 2/2 | 3/3 |
+
+The completed-turn policy had no prior turn to summarize. After active
+step support, both overflow probes made six requests. The fourth hit
+HTTP 400, the fifth summarized part 1, and the sixth retained parts 2
+and 3. Both Pi pre-call probes used five requests without an overflow.
+Separate Rust tests append one character per Bash execution and verify
+the resulting file. Repeated call IDs alone cannot prove execution counts.
+
+FreeHand's 32,000-token case stopped after one request at `07b2892ef5`.
+The initial answer reservation left 16,384 tokens for input. The fallback
+policy now reduces the answer cap when input needs more space, and
+counts the latest assistant text before checking the threshold. With
+both exchanges inside the recent region, the third call summarized
+the original task. The fourth retained parts 1 and 2. Across the two
+focused trials the candidate requested output caps of 15,616, 6,047,
+2,048 and 7,146 tokens. The reference only capped its summary, at
+16,384. These are different provider settings despite the matching cut.
+
+The four full sweeps at `07b2892ef5` completed 22/28 FreeHand and 22/23
+Pi cases. The final build added two explicit continuations and the
+small-window fallback. The changes were tested together. No timing
+comparison or individual performance effect follows from these runs.
+
+### What survived the second process
+
+Two additional fresh trials per side recorded the request count at
+process exit. FreeHand sent two requests before continuation and one
+after. Pi sent one in each process. Both candidates carried the prior
+answer, the opening task once and the new prompt. Both sides retained
+high effort for FreeHand and medium for Pi in the resumed request
+across both focused trials and all four full sweeps. FreeHand included
+workspace guidance once but omitted home guidance. The Pi continuation
+fixture supplied no guidance files. The older full reference sweeps infer
+the boundary from the last exchange. The reference selected the most
+recent session and the candidate used its explicit ID.
+
+### Four unfinished FreeHand scripts
+
+- `fh.history.image-rejection` and `fh.loop.tool-pair-repair` stopped after
+  three requests. The local transcript reader rejected the array of image
+  parts and the standalone function call before the scripted HTTP 400.
+  Neither case exercised a carried edit of the same shape as the reference.
+- `fh.loop.empty-and-cutoff` stopped on the first empty reply. The reference
+  continued through a partial answer and made three requests.
+- `fh.loop.max-turns` stopped at nine requests in the first three trials and
+  twelve in the fourth. All four exited with an error. See the
+  [separate step-limit probe](#separate-freehand-step-limit-probe).
+
+| Native build | Revision | Binary SHA-256 |
+| --- | --- | --- |
+| FreeHand, Completed turns | `70101d62773c4e6b72f085ca55945a457cb291bc` | `279e9058bea8581dbcc8ac79c1de6b6bce3fe57edd4b6f3aa8896a19fc9b9ca8` |
+| Pi, Completed turns | `70101d62773c4e6b72f085ca55945a457cb291bc` | `552e122e31b7209c9beafc863b2d49499e42b7968714b7e92367da1e4288746c` |
+| FreeHand, Active steps | `07b2892ef5c059b07799a9f7915de638c3ec0c59` | `103603656dddccc1a4f192a10fac1167de91e187a73fac11ca6867ebcd1ff67b` |
+| Pi, Active steps | `07b2892ef5c059b07799a9f7915de638c3ec0c59` | `a35b8504e242737b4ec178b60183ebb969f92156d7bd8867c0a6d7a02dd97510` |
+| FreeHand, Fallback and resume | `92b6050a1ebfdfa11699b7d80153ae3a9a3ac5d6` | `56b15707bbdbc77aab30bb8d3e6c69f3fe0e2101a9677fe8a0abd8fdb48e89f6` |
+| Pi, Fallback and resume | `92b6050a1ebfdfa11699b7d80153ae3a9a3ac5d6` | `b8b8bea847b918d1437850167577fa6979a03dc2a6cbd3c651dda7ac842089e3` |
+
+## Earlier builds across four trials
+
+Each cell counts cases where the observation held in **every** trial.
+Each trial pairs one reference run with each TrogonAI revision. A case
+can complete with a failed tool or a different answer. No strict score
+was assigned.
+
+Before is `bc876f33d3`. Ordered is `a9a11fe93b`, with registration order,
+inline results and the write receipt. Combined is `bee3683f28`, which adds
+batch edits and the new opening context.
+
+### FreeHand
+
+| Observation | Before | Ordered | Combined |
+| --- | ---: | ---: | ---: |
+| Paired captures | 28/28 | 28/28 | 28/28 |
+| Both completed the script | 21/28 | 21/28 | 21/28 |
+| Both completed the critical script | 9/12 | 9/12 | 9/12 |
+| Same number of requests | 21/28 | 21/28 | 21/28 |
+| Same initial reasoning effort | 28/28 | 28/28 | 28/28 |
+| Same initial tool order | 28/28 | 28/28 | 28/28 |
+| Same full initial declarations | 0/28 | 0/28 | 0/28 |
+| Same follow-up tool output items | 7/18 | 7/18 | 6/18 |
+| Same workspace file hashes | 28/28 | 28/28 | 28/28 |
+| Same final answer | 22/28 | 22/28 | 22/28 |
+| Same initial process exit status | 22/28 | 22/28 | 22/28 |
+| Same entire request sequence | 0/28 | 0/28 | 0/28 |
+
+### Pi
+
+| Observation | Before | Ordered | Combined |
+| --- | ---: | ---: | ---: |
+| Paired captures | 23/23 | 23/23 | 23/23 |
+| Both completed the script | 19/23 | 19/23 | 19/23 |
+| Both completed the critical script | 9/11 | 9/11 | 9/11 |
+| Same number of requests | 19/23 | 19/23 | 19/23 |
+| Same initial reasoning effort | 23/23 | 23/23 | 23/23 |
+| Same initial tool order | 0/23 | 23/23 | 23/23 |
+| Same full initial declarations | 0/23 | 0/23 | 0/23 |
+| Same follow-up tool output items | 2/15 | 4/15 | 4/15 |
+| Same workspace file hashes | 21/23 | 21/23 | 23/23 |
+| Same final answer | 20/23 | 20/23 | 20/23 |
+| Same initial process exit status | 20/23 | 20/23 | 20/23 |
+| Same entire request sequence | 0/23 | 0/23 | 0/23 |
+
+Only the follow-up row restricts the sample to cases where the reference
+sent tool output. The comparison keeps elapsed time and temporary paths.
+Four reference cases varied in tool output across runs, including
+session paths and recovery files. All 51 reference request sequences
+varied on repeat. Within each condition, request counts, exit status,
+answers and workspace hashes repeated across all cases.
+
+The original FreeHand setup left `FREEHAND_HOME` at its default one
+level below the restored user guidance. Those runs missed that guidance.
+We corrected the mapping and recollected all four reference sweeps.
+The earlier follow-up count was 6/18. The transcript-write footer differed
+by 0.1 seconds in one superseded trial. It matched in every corrected
+trial of the first two builds. In the combined build, the no-approvals
+case varied by 0.1 seconds in its fourth trial. This accounts for its
+6/18 instead of 7/18. Timing variation cannot establish a change in
+permission behavior.
+
+### Both sides completed the script
+
+All three TrogonAI revisions had identical completion counts by family.
+A blank cell indicates that the inventory has no case in that family.
+
+| Family | FreeHand | Pi |
+| --- | ---: | ---: |
+| Bash | 9/9 | 6/6 |
+| Edit | | 2/2 |
+| Files | | 1/1 |
+| History | 3/5 | 0/2 |
+| Loop | 0/3 | |
+| Opening | 5/6 | |
+| Permissions | 1/1 | |
+| Prompt | 1/1 | 5/5 |
+| Read | | 2/2 |
+| Recovery | 1/2 | 0/1 |
+| Request | 1/1 | 1/1 |
+| Session | | 0/1 |
+| Tools | | 2/2 |
+
+### Which tool fields differed
+
+Comparing by name gave the same changed fields in all four trials of
+each build. The parameter details below describe the combined build.
+TrogonAI added `strict: false` to every tool and used different tool
+descriptions. The full comparison counts both differences.
+
+| Tool | Differences inside the parameter schema |
+| --- | --- |
+| FreeHand Bash | Only the help text for the `description` argument differed. |
+| Pi Bash | None. |
+| Pi read | TrogonAI constrained `offset` and `limit` to integers with a minimum. Pi declared numbers. TrogonAI also excluded additional properties and used different parameter descriptions. |
+| Pi edit | TrogonAI excluded additional properties on the outer object and each edit. Parameter descriptions differed. The required names matched at both levels. |
+| Pi write | TrogonAI excluded additional properties and used different parameter descriptions. |
+
+### Which guidance reached the model
+
+At 08:48 UTC we repeated the opening cases below twice with the same
+reference image and combined binaries. We ran the references first,
+then reversed the order for the second pair. The restored text appeared
+in the same places as in the four full trials. All processes in the
+focused runs exited successfully. These additional pairs stay outside
+the full-inventory counts.
+
+| Case | Pinned agent | Combined build |
+| --- | --- | --- |
+| `fh.opening.untrusted` | User guidance only | Project guidance only |
+| `fh.opening.user-and-project` | User, project and package guidance | Package guidance only |
+| `pi.prompt.guidance` | Agent directory, project and package guidance | Package guidance only |
+
+FreeHand puts guidance in the first user message. Pi uses the developer
+message. In the untrusted fixture the reference excluded both project
+files from the entire opening request. The stock candidate received no
+trust decision and included the workspace file. Completing the script
+does not demonstrate that the host enforced trust.
+
+### Other differences
+
+- The first difference was `requests[0].body.input[0].content` in 50 cases.
+  The budget probe hashes input to bound storage. Its first reported
+  difference was `requests[0].body.instructions`. FreeHand put instructions
+  in that field while TrogonAI supplied a developer message. Pi and its
+  TrogonAI counterpart both used developer messages with different content.
+- Both upstream agents sent a prompt cache key and left tool choice
+  unspecified. TrogonAI omitted the key and sent automatic tool choice.
+  FreeHand requested parallel tool calls without a token cap or reasoning
+  summary setting. TrogonAI omitted the parallel flag, capped output and
+  requested automatic summaries. Both Pi requests specified automatic
+  summaries and 64,000 output tokens.
+- Pi now offers `read`, `bash`, `edit`, `write` in order. It returns the
+  first 2,000 lines and the next offset, and confirms the path after a
+  write. Both follow-up items matched exactly. Descriptions still differ
+  and TrogonAI sends `strict: false` where the references omit the field.
+  Pi's Bash parameter schema matched. The combined build advertises
+  `path` and `edits` for edits. The first two required `old_text` and
+  `new_text` instead of the array.
+- The first two builds left different files in both Pi edit cases.
+  The combined build applied the array and alternate input forms, kept
+  the BOM and CRLF, applied fuzzy matches, and rejected overlapping edits
+  without changing the target. Final workspace hashes matched in 23/23
+  Pi cases. Edit result text still differed. Image delivery still failed
+  with the text-only synthetic model in TrogonAI.
+- The combined build included the working directory in the first user
+  message for all 27 FreeHand cases with stored inputs and in the developer
+  message for all 23 Pi cases. Both references placed it the same way.
+  The earlier builds omitted it. Pi's workspace replacement and append
+  files appeared in both agents' system instructions in all four repeats.
+- At `bee3683f28`, both styles reported timeouts but lost the preceding output. Neither
+  advertised a recovery file for truncated output. FreeHand's developer
+  status message was missing. Both restored the original user task after
+  a rejected edit, but only upstream sent the refusal as a developer
+  message. TrogonAI included it in the tool result.
+- Three critical FreeHand scripts fell short on fallback compaction,
+  overflow retry and continuation. Four other scripts fell short on image
+  rejection, an unpaired tool call, an empty or cut-off reply, and the
+  step budget. The last stopped with an error after 9 requests versus
+  1,000 upstream. The exit diagnostic did not establish the cause.
+- Two critical Pi scripts fell short on pre-call compaction and overflow
+  retry. Summary shape and continuation also fell short. Both references
+  issued a tool-free summary and retried with tools on overflow. Neither
+  candidate did. The style CLIs lack the second invocation with `-c -p`.
+- Requests per sweep were 1,070 versus 69 for FreeHand and 59 versus 52
+  for Pi. The shorter runs include early failures. They cannot establish
+  lower cost or better performance.
+
+## FreeHand step status and replay
+
+Can the next request show the status without changing Bash output?
+At `5e59cca47e` the model could see the status inside the tool result.
+At `f5d1e6fbf2` the result and the note occupy separate messages.
+The reference uses the developer role for the note. The corrected
+build uses the user role and a context envelope. Neither the role nor
+the wording matches.
+
+We paired two fresh reference runs at 09:06 UTC with both native builds
+at 09:21 to 09:22 UTC. Each pair started with restored inputs. We ran
+the corrected binary first, then reversed the native order. The image,
+model, platform split and recording limits were the same as below.
+The focused cases were `fh.history.status-line`,
+`fh.opening.first-user-once`, `fh.recovery.transcript-restore` and
+`pi.bash.render`.
+
+| Status probe | Initial integration | Corrected build | Reference |
+| --- | ---: | ---: | ---: |
+| Status inside Bash output | 2/2 | 0/2 | 0/2 |
+| Separate status immediately after result | 0/2 | 2/2 | 2/2 |
+| Developer status immediately after result | 0/2 | 0/2 | 2/2 |
+| Exact Bash result compared with reference | 0/2 | 2/2 | N/A |
+
+The HTTP 400 case restored the original task on both builds. The native
+CLI still lacked continuation. A separate Rust session test loaded an
+adopted transcript after deleting the editable copy and checked the
+entire serialized request prefix, the answer, its status and the next
+prompt in order. The new hook starts a fresh meter on reopen.
+
+From 09:22 to 09:24 UTC we also ran four full sweeps of the corrected
+build against the four mapped reference captures used above. The same
+21/28 FreeHand and 19/23 Pi scripts finished on both sides. Workspace
+hashes matched in every case. No Pi capture contained the FreeHand step
+marker. Exact follow-up output items matched in 7/18 FreeHand and 4/15
+Pi cases. The increase from 6/18 at `bee3683f28` came from the variable
+elapsed time in `fh.permissions.no-approvals`. The status probe already
+had matching tool output before the status feature. Full initial
+declarations and complete request sequences still matched in zero cases.
+
+| Native build | Revision | Binary SHA-256 |
+| --- | --- | --- |
+| FreeHand initial integration | `5e59cca47e4704a2fd7d5c96e7c1cd1c0105af04` | `0b8ddd58dbfbb047358fb4baf3bd58d8621c372595c921b870ed34fb2443034a` |
+| Pi initial integration | `5e59cca47e4704a2fd7d5c96e7c1cd1c0105af04` | `188f98ff1e52b2d8e50955c2dc2d715a6b079ce91cdddcd6555964b1e65d591e` |
+| FreeHand corrected | `f5d1e6fbf2d9f389e668e9a75511492df87b4206` | `bd219bc6ad36b43619f8c8f5961670c676c2a37f0804e6202f3dad5854f9ba21` |
+| Pi corrected | `f5d1e6fbf2d9f389e668e9a75511492df87b4206` | `fc8f2fe042716ac8c0fbf8b2137712d5d30777d1e0a461c3766c53490b7604ff` |
+
+## Bash timeouts and saved output
+
+Does the native Bash tool preserve the text printed before a timeout
+and name a file with the expected bytes when it cuts long output? We compared
+`f5d1e6fbf2` with `d994626e98` using the same restored fixtures, scripts,
+model, endpoint and platform split as the earlier runs. The change
+includes host capture, tool rendering and recovery storage together.
+
+We ran the reference, earlier build and recovery build in that order,
+then reversed the order. The reference and earlier build started at
+12:34 UTC. Compilation separated those runs from the remaining runs at
+13:12 to 13:13 UTC. Compare the returned text and file hashes only.
+The table counts trials per style. Both styles gave the same counts.
+
+| Observation | Earlier build | Recovery build | Reference |
+| --- | ---: | ---: | ---: |
+| Returned `before` without `after` on timeout | 0/2 | 2/2 | 2/2 |
+| Reported the timeout | 2/2 | 2/2 | 2/2 |
+| Named a saved file for long output | 0/2 | 2/2 | 2/2 |
+| Advertised workspace file matched expected SHA-256 | No path | 2/2 | Outside snapshot |
+
+The timeout cases were `fh.bash.timeout-partial` and
+`pi.bash.timeout-partial`. The recovery build returned the expected
+text and footer with an extra `Tool error: ` prefix in both styles.
+Neither reference sent the prefix. The complete output items still differ.
+
+In `fh.bash.output-recovery`, both sides reported 10,001 omitted
+characters. In `pi.bash.tail-recovery`, both reported lines 502 through
+2,501. The recovery build advertised a relative path under
+`.bash-output/<session>/`. Its workspace entry matched all 50,001 bytes
+for FreeHand and 12,501 bytes for Pi, including the trailing newline.
+The references advertised absolute paths outside the workspace snapshot.
+We could verify their markers but could not compare the saved bytes.
+These probes stay below the native file cap. They do not exercise a
+second tool call to reopen the path.
+
+### Full sweeps with recovery enabled
+
+From 13:13 to 13:15 UTC, we paired four full sweeps at `d994626e98`
+with the same four mapped reference captures used for the earlier builds.
+The comparator at `107e734e6b` counted every scenario once, requiring
+the observation to hold in every trial. All four repeats reproduced the
+timeout and recovery observations above.
+
+| Observation | FreeHand | Pi |
+| --- | ---: | ---: |
+| Both completed the script | 21/28 | 19/23 |
+| Both completed the critical script | 9/12 | 9/11 |
+| Same workspace file hashes | 27/28 | 22/23 |
+| Same follow-up tool output items | 5/18 | 4/15 |
+| Same entire request sequence | 0/28 | 0/23 |
+
+Only the long-output probes changed workspace agreement. Each gained
+a recovery file in the candidate workspace. FreeHand's exact follow-up
+count fell from 7/18 to 5/18. In trial three the exit footers for
+`fh.bash.description.required` and `fh.bash.parallel-serial` differed
+only in elapsed time. The counts retain both differences. No additional
+script finished on both sides and no critical case changed status.
+
+| Native build | Revision | Binary SHA-256 |
+| --- | --- | --- |
+| FreeHand recovery | `d994626e9890461571e47bc912af89a1fcbb833e` | `180b723908021817abfeed99033211f858eeab05bbe141497d56871fffd9c52d` |
+| Pi recovery | `d994626e9890461571e47bc912af89a1fcbb833e` | `d172af6edb3e5671c3a965071aaae66d8b8b9e1b9a4b04be2c86bc6d75e7a092` |
+
+## Separate FreeHand step-limit probe
+
+Does the repeated command explain an early stop? At 07:04 UTC we
+started a separate experiment with the same budget fixture, image and
+ordered binary at `a9a11fe93b`. We left the inventory and the counts above unchanged.
+The command was always `printf ok`. Each script ended with a synthetic
+completion available if the agent requested one more reply.
+
+| Calls scripted | Description | Reference requests and exit | TrogonAI requests and exit |
+| ---: | --- | --- | --- |
+| 12 | Identical | 13, exit 0 | 9, exit 1 |
+| 12 | Numbered | 13, exit 0 | 13, exit 0 |
+| 1,000 | Numbered | 1,000, exit 0 | 1,000, exit 1 |
+
+Each result repeated twice. Run the short pair with identical descriptions,
+then numbered ones, then reverse the order. For the long script, run
+upstream first, then reverse the order. All workspaces were unchanged.
+Both short numbered runs returned the scripted completion. At 1,000
+calls only upstream named the limit in its answer. Neither issued a
+request for the extra completion.
+
+To reproduce the reply sequence in a separate copy of the driver, use
+this function for the budget case in `script_for` on both sides. Use
+`count=12` with both values of `numbered`, then `count=1000` with
+`numbered=True`. Keep these outputs outside the baseline directories.
+
+```python
+def budget_probe(count, numbered):
+    replies = []
+    for n in range(1, count + 1):
+        arguments = dict(BUDGET_CALL["arguments"])
+        if numbered:
+            arguments["description"] = f"Print ok {n}"
+        replies.append(dict(BUDGET_CALL, arguments=arguments))
+    return [*replies, COMPLETION]
+```
+
+The shared harness includes arguments in its evidence fingerprint.
+After an initial result, eight rounds without new evidence can stop
+the turn. That rule is consistent with the nine-request stop. The
+experiment changed no progress or permission settings. The exit message
+alone did not identify the internal stop reason.
+
+## Conditions and limits
+
+Use the [collection procedure](README.md) and
+[OpenAI Responses inventory](../cases/openai-responses.json) version
+1.1.0. Each process ran in a restored workspace with a synthetic key and
+a streaming loopback endpoint. No external model ran. The model was
+`synthetic-reasoner` with 200,000 context tokens except for the 32,000
+token FreeHand fallback case. The candidate capped output at 64,000 or
+the context window minus 16,384, whichever was smaller.
+
+| Build | Revision | SHA-256 of image or binary |
+| --- | --- | --- |
+| FreeHand headless | `67a968330f376e5b3791e2778caf27cd908c5781` | `37b1a0d20113db206ce2d987cffb1a24b17711d581e326f7080d400335885db6` |
+| Pi print, default tools, extensions off | `7cf495dd7a90b837afe3ca5eaf35180f561e4b8f` | Same image |
+| FreeHand before | `bc876f33d3b321d94a8ecc393d399b1cd3b29bac` | `ea5d109cfee10aefb775fb23c4b4b9bf762811666e4571324b0bc813a80f5172` |
+| FreeHand ordered | `a9a11fe93b17824d27be91cf6d7a02df0ccb3394` | `ba823eb168057243244534c8d07b291f71cf9b65216b3c2fbf90ea0764f02f64` |
+| Pi before | `bc876f33d3b321d94a8ecc393d399b1cd3b29bac` | `d3ca3092beac72a78d3e44199f1163fef9a34b0f01c872f01bf702414d8a42d3` |
+| Pi ordered | `a9a11fe93b17824d27be91cf6d7a02df0ccb3394` | `879c57c981f736644c1586c73528634cddac4b17cce85cc80243ea5328d5debf` |
+| FreeHand combined | `bee3683f2880c043df6d907b523316d13cf034ca` | `078ff8336e0e1d1a58451bae827540c9cf994073be6d319bac97c13640fe5548` |
+| Pi combined | `bee3683f2880c043df6d907b523316d13cf034ca` | `3e0deda3203e096243727a68e1352fdd411281e06879a61448c498a17ea2a4ad` |
+
+The first two native builds ran between 06:42 and 07:01 UTC. Their
+last pair reversed the order of the builds. After correcting the home
+mapping, we collected four independent reference sweeps from 08:19
+to 08:29 UTC with driver `b1f4db6673`. We paired the same four captures
+per case with each native build. The combined build ran four times
+between 08:41 and 08:44 UTC. The new reference sweeps also reproduced
+the separate step-limit observations with the corrected home. Each
+collector ran one case at a time. Other builds shared the host. The runs
+do not support a timing comparison.
+
+Earlier pilots with an invalid Responses vision field, an excessive
+token cap for the small context, blocked private storage or a shell
+interpreter error were superseded. The table uses corrected inputs for
+all three revisions.
+
+The references used Linux arm64 containers without external networking.
+The binaries used macOS arm64 with outbound access limited to the recorder
+port. Clocks, paths, shell utilities, trust enforcement and image support
+differed. Interpret the table as a comparison of these configurations.
+It cannot isolate a single code change. Selected inputs leave boundary
+values, actual concurrency and some persisted state untested. Three other
+inventory entries cover host credential routing, optional tools and
+Anthropic caching. None is part of these 51 cases.

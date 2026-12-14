@@ -16,6 +16,9 @@ in Wasmtime, or [run your first turn](./get-started/harness/first-turn.md) from
 the terminal. The [documentation map](./reference/harness/documentation-map.md)
 links to the other interfaces and their contracts.
 
+[How the harness composes FreeHand and Pi behavior](./architecture/harness/styles.md)
+explains which choices each binary makes and how to compare it with the upstream agent.
+
 ## Credential Broker
 
 [Follow a Linear issue lookup](./product/credential-broker.md) to see how a

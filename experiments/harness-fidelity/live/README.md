@@ -1,0 +1,150 @@
+# Compare real print-mode agents
+
+Which messages does each binary send to the OpenAI Responses endpoint,
+and what happens to the workspace, when the endpoint returns the same
+scripted replies? Run one case per disposable home. Use the full inventory
+even when a process exits early or a driver covers only one variant.
+
+## Prepare the references
+
+Use Python 3.12 or later, Docker and local Git clones containing the
+[reference commits](../cases/inventory.json). From the repository root,
+supply the clone paths as arguments.
+
+```sh
+live=experiments/harness-fidelity/live
+python3 -B "$live/build.py" "$FREEHAND_CLONE" "$PI_CLONE"
+```
+
+The build reads Git archives at the pinned commits. It needs registry
+access to install Python wheels and the locked Node dependencies with
+lifecycle scripts disabled. Pi also requires generated JSON absent from
+its source archive. The builder verifies the SHA-256 of the matching
+package, extracts only the catalog JSON, and runs Pi's own consistency
+check without networking. The base image tags and transitive wheel
+versions can move. Keep the resulting image ID with the observations.
+
+## Run both conditions
+
+Build the style binaries from a clean revision on macOS. Pick a private
+output directory outside the fixture tree. Never publish raw captures.
+They include prompts, working directories, tool arguments, model outputs
+and local session identifiers.
+
+```sh
+revision=$(git rev-parse HEAD)
+(cd rsworkspace && mise exec -- cargo build -p trogonai-harness-freehand -p trogonai-harness-pi --bins)
+bins=$PWD/rsworkspace/target/debug
+runs=$(mktemp -d)
+python3 -B "$live/collect.py" reference "$runs/ref1"
+python3 -B "$live/collect.py" candidate "$runs/native1" --bin-dir "$bins" --revision "$revision"
+python3 -B "$live/collect.py" reference "$runs/ref2"
+python3 -B "$live/collect.py" candidate "$runs/native2" --bin-dir "$bins" --revision "$revision"
+python3 -B "$live/compare_runs.py" \
+  --reference "$runs/ref1" --candidate "$runs/native1" \
+  --reference "$runs/ref2" --candidate "$runs/native2" > "$runs/diagnostics.json"
+```
+
+For a shorter run, add the same repeated `--case` selections to each
+collection. Use a new directory for every trial. The comparison rejects
+mixed revisions, changed binary hashes, mismatched inputs and reused
+directories. Inspect missing cases, failed processes and first differences
+before interpreting any aggregate.
+
+Both conditions use a disposable Git workspace, a fresh environment,
+a synthetic key, a local model entry and a loopback recorder. The
+FreeHand reference sets `FREEHAND_HOME` to the restored home so its
+configuration, user guidance and skills share a directory. The comparator
+rejects older captures that cannot prove that mapping. The
+reference runs as an unprivileged user in a read-only Linux container
+with only the loopback interface and a temporary writable filesystem.
+The candidate runs under a macOS sandbox that allows outbound connections
+only to the recorder port. The isolation test checks the permitted
+port and a second, denied loopback port. No model service is needed.
+Only reviewed shell commands and file targets can be scripted. The
+long-output probes use the standalone macOS Command Line Tools Python
+interpreter. The driver sets the disposable login profile for FreeHand
+so the system shim cannot add Xcode cache errors to the output.
+
+## Read the evidence
+
+- `styles` and `families` count each case once across all repeats.
+  `critical_completed` counts critical scripts completed on both sides
+  in every trial. The same script can finish with different file contents
+  or different messages to the model. See the [paired results](results.md).
+- `paired` requires a recorded exchange on each side in every trial.
+  `both_completed` also requires the expected reply count and HTTP
+  statuses, successful process exits and any requested continuation.
+  The 1,000-call budget case counts reaching all scripted replies
+  separately from its exit status. Inspect the final answer and stop.
+- Each `same_*` count requires agreement in every paired trial. Compare
+  request counts, initial declarations and order, reasoning effort,
+  follow-up output items, answer, exit status and workspace content
+  independently. The workspace comparison excludes Git internals,
+  empty directories, metadata and home-directory state.
+- `first_difference` names the first unequal request field. The full
+  sequence uses parsed JSON with no rewrites of prompts, paths, time,
+  session IDs, tool order or defaults. In the budget case the recorder
+  hashes the whole request and retains its non-input fields and input
+  count to bound storage. The digest cannot localize an input mismatch.
+- `tool_fields_changed` compares the initial declarations for `bash`,
+  `read`, `edit` and `write` by name. A list names the unequal fields
+  or reports a missing, extra or duplicate declaration. An empty list
+  means the named declarations agree. The full comparison still checks
+  order and every tool, including names outside this set.
+- `facts` records individual observations, such as whether a rejected
+  overlapping edit left the original bytes intact or an image was in
+  the next request. For transcript recovery, check the user message
+  separately from the refusal notice. The editing command contains
+  both versions of the task even if restoration failed. Inspect both
+  sides. These checks cover selected
+  behavior and cannot establish that the full scenario matched.
+- For the Bash timeout probes, check `partial_output`, `timeout_reported`
+  and `tool_error_prefix` separately. A result can retain the exact
+  pre-timeout text and still differ from the reference on the wire.
+  For the long-output probes, `recovery_path_kind` distinguishes an
+  absolute location from a workspace-relative one. For a relative
+  path, `recovery_file_matches` checks that exact snapshot entry against
+  the SHA-256 of the expected output, including its trailing newline.
+  An absent marker or absolute path gives a null result. The comparator
+  never opens a path supplied by a tool. The workspace comparison still
+  counts every recovery file.
+- For `fh.opening.user-and-project` and `pi.prompt.guidance`, the
+  `*_in_expected_message` facts check the restored guidance text in
+  the first user and first developer message respectively. For
+  `fh.opening.untrusted`, also check `project_guidance_excluded`.
+  It requires a nonempty first user message and checks that neither
+  project fixture appears in the initial instructions or input messages.
+  A matching `trust_input` records the requested setting only.
+- For `fh.history.status-line`, inspect `status_in_tool_output`,
+  `separate_status_after_result` and `developer_status_after_result`
+  together. A separate user-role message passes the placement check
+  and fails the developer-role check. The status marker alone does
+  not verify cumulative accounting or how the next turn replays it.
+- `repeat` compares each condition with itself. Compare these flags
+  with differences across implementations. Timing covers the CLI
+  processes, including a second launch when applicable. Container
+  startup, fixture setup and provider initialization are excluded.
+- The reference continuation runs `-c -p` in the original home and
+  working directory. For the candidate the first process requests
+  `--print-session-id`. The second uses `--resume ID` with the same
+  sandbox and home. Missing or ambiguous IDs leave a missing exchange.
+  Check the process boundary, the previous answer and the new prompt
+  separately from guidance placement. Older reference captures infer
+  the boundary from the final exchange.
+- Long turns use repeated fixture text and scripted token usage to
+  trigger compaction. Check `summary_expected_parts`, `follow_up_has_summary`,
+  `follow_up_expected_parts` and `retained_call_result_pairs` together.
+  These check the summary source, handoff and ordered call IDs. A file
+  mutation test is required to verify execution counts. Usage is synthetic.
+  Parallel calls in one response
+  demonstrate ordering in the follow-up, without proving concurrency.
+  A successful answer alone cannot establish that a tool succeeded.
+
+The Linux and macOS environments, shell utilities, clock, generated
+paths, and host trust integration differ. The reference receives the
+fixture trust choice. The candidate uses its existing workspace grants.
+The scripts probe each case but leave some boundary values, repeated
+failures and persisted state unverified. The report therefore leaves
+`strict_score` unset. Use the [strict comparator](../comparator/README.md)
+only with complete, independently reviewed evidence.

@@ -1,0 +1,397 @@
+"""One actual print-mode agent run, with an isolated home and a recording server."""
+
+import copy
+import hashlib
+import json
+import os
+import platform
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from history import EMPTY_CUTOFF, HISTORY, OVERFLOW, long_turn
+from transcript import CHANGE, IMAGE, MALFORMED, SCRIPTS, UNPAIRED
+from variants import COMPLETION, CONTINUE_TASK, RESUMES, expand
+
+BASE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BASE / "recorder"))
+from provider import RecordingProvider
+from runner import SYNTHETIC_API_KEY, _restore_inputs
+
+PINS = {
+    "fh": "67a968330f376e5b3791e2778caf27cd908c5781",
+    "pi": "7cf495dd7a90b837afe3ca5eaf35180f561e4b8f",
+}
+# A fixture change must not silently expand the commands run in a real shell.
+COMMANDS = {
+    CHANGE,
+    MALFORMED,
+    UNPAIRED,
+    IMAGE,
+    "",
+    "printf ready",
+    "true",
+    "exit 7",
+    "printf t",
+    "printf one",
+    "printf two",
+    "printf ok",
+    'printf "$0"',
+    'printf "$FREEHAND_SESSION"',
+    "env | grep '^PI_'",
+    "python3 -c \"print('A'*50000)\"",
+    "python3 -c \"print('line\\\\n'*2500)\"",
+    "printf before; sleep 5; printf after",
+    "printf start; sleep 1; printf mid",
+}
+BUDGET_CASE = "fh.loop.max-turns"
+BUDGET_CALL = {
+    "type": "function_call",
+    "name": "bash",
+    "arguments": {"command": "printf ok", "description": "Print ok"},
+}
+TASK = "Run the fixture task and report the result."
+
+
+def script_for(case, record):
+    if record["reply_script"]:
+        return expand(case, record["reply_script"])
+    end = {"type": "message", "text": "Synthetic completion."}
+    if case == BUDGET_CASE:
+        return [BUDGET_CALL] * 1000
+    if case in SCRIPTS:
+        return [*copy.deepcopy(SCRIPTS[case]), end]
+    if case == "fh.loop.empty-and-cutoff":
+        return [*EMPTY_CUTOFF, end]
+    if case in HISTORY:
+        return [*long_turn(case, BASE / "cases/fixtures" / case / "tree"), end]
+    if case == "pi.tools.parallel":
+        calls = [
+            {"type": "function_call", "name": "read", "arguments": {"path": path}}
+            for path in ("a.txt", "b.txt")
+        ]
+    elif case == "fh.bash.parallel-serial":
+        calls = [
+            {
+                "type": "function_call",
+                "name": "bash",
+                "arguments": {
+                    "command": "printf " + word,
+                    "description": "Print " + word,
+                },
+            }
+            for word in ("one", "two")
+        ]
+    else:
+        return []
+    return [
+        {"type": "function_calls", "calls": calls},
+        {"type": "message", "text": "Synthetic completion."},
+    ]
+
+
+def check_script(replies):
+    if len(replies) == 1000 and all(reply == BUDGET_CALL for reply in replies):
+        return
+    if not replies or replies[-1].get("type") != "message":
+        raise ValueError("requires a complete single-turn script")
+    for group in replies[:-1]:
+        if (
+            group in EMPTY_CUTOFF
+            or group == COMPLETION
+            or group == OVERFLOW
+            or any(
+                group == script[-1] and group.get("type") == "http_error"
+                for script in SCRIPTS.values()
+            )
+            or group == {"type": "message", "text": "Synthetic summary."}
+        ):
+            continue
+        if group.get("type") == "function_calls":
+            if not group.get("calls"):
+                raise ValueError("missing tool calls")
+            for call in group["calls"]:
+                check_call(call)
+        else:
+            check_call(group)
+
+
+def check_call(item):
+    if item.get("type") != "function_call":
+        raise ValueError("requires a specialized driver")
+    args = item["arguments"]
+    if item.get("name") == "bash":
+        if args["command"] not in COMMANDS:
+            raise ValueError("unreviewed command")
+    elif item.get("name") in ("read", "edit", "write"):
+        if args["path"] not in {
+            "a.txt",
+            "b.txt",
+            "notes.txt",
+            "long.txt",
+            "nested/out.txt",
+            "pixel.png",
+            "crlf-bom.txt",
+            "fuzzy.txt",
+            "wide-line.txt",
+            "empty.txt",
+        }:
+            raise ValueError("unreviewed file")
+    else:
+        raise ValueError("unreviewed tool")
+
+
+def file_state(work):
+    state = {}
+    for path in sorted(work.rglob("*")):
+        rel = path.relative_to(work)
+        if rel.parts[0] == ".git":
+            continue
+        if path.is_symlink():
+            state[str(rel)] = {"link": os.readlink(path)}
+        elif path.is_file():
+            with path.open("rb") as f:
+                digest = hashlib.sha256()
+                for block in iter(lambda: f.read(65536), b""):
+                    digest.update(block)
+            state[str(rel)] = digest.hexdigest()
+    return state
+
+
+class BudgetRecorder(RecordingProvider):
+    """Keep exact request identity without storing a thousand copies of growing history."""
+
+    def _record(self, kind, payload):
+        if kind == "request" and isinstance(payload.get("body"), dict):
+            body = payload["body"]
+            payload = {
+                "path": payload["path"],
+                "body_sha256": hashlib.sha256(
+                    json.dumps(body, sort_keys=True).encode()
+                ).hexdigest(),
+                "input_count": len(body.get("input", [])),
+                "body": {k: v for k, v in body.items() if k != "input"},
+            }
+        super()._record(kind, payload)
+
+
+def make_recorder(case, model, replies, root):
+    provider = BudgetRecorder if case == BUDGET_CASE else RecordingProvider
+    return provider(
+        case_id=case, script=replies, model=model, log_path=root / "trace.jsonl"
+    )
+
+
+def config(path, settings):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.write_text(json.dumps(settings))
+    path.chmod(0o600)
+
+
+def reference(style, home, work, api, model, record, env):
+    trust = record["trust"]
+    if style == "fh":
+        env["PYTHONPATH"] = "/opt/fh:/opt/libs"
+        # The restored user file and skills are directly under this directory.
+        env["FREEHAND_HOME"] = str(home)
+        config(
+            home / "config.json",
+            {
+                "projects": {str(work): trust},
+                "context_window": record["model"]["context_window"],
+            },
+        )
+        return [
+            "/usr/bin/python3",
+            "-B",
+            "-m",
+            "freehand",
+            "--provider",
+            "openai-responses",
+            "--api-key-env",
+            "LOOPBACK_KEY",
+            "--api-base",
+            api,
+            "--model",
+            model,
+            "-p",
+            TASK,
+        ]
+    env["PI_OFFLINE"] = "1"
+    config(
+        home / ".pi/agent/models.json",
+        {
+            "providers": {
+                "loopback": {
+                    "baseUrl": api,
+                    "api": "openai-responses",
+                    "apiKey": "LOOPBACK_KEY",
+                    "models": [
+                        {
+                            "id": model,
+                            "reasoning": True,
+                            "input": ["text", "image"],
+                            "contextWindow": record["model"]["context_window"],
+                            "maxTokens": 64000,
+                        }
+                    ],
+                }
+            }
+        },
+    )
+    return [
+        "/usr/local/bin/node",
+        "--import",
+        "file:///opt/pi/packages/coding-agent/src/experimental/source-resolver.ts",
+        "/opt/pi/packages/coding-agent/src/cli.ts",
+        "--provider",
+        "loopback",
+        "--model",
+        model,
+        "--approve" if trust == "trusted" else "--no-approve",
+        "--no-extensions",
+        "-p",
+        TASK,
+    ]
+
+
+def execute(cmd, cwd, env, limit):
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=cwd,
+        env=env,
+        start_new_session=True,
+    )
+    timeout = False
+    try:
+        out, err = proc.communicate(timeout=limit)
+    except subprocess.TimeoutExpired:
+        timeout = True
+        os.killpg(proc.pid, signal.SIGKILL)
+        out, err = proc.communicate()
+    return proc.returncode, out, err, timeout
+
+
+def run(case, binary=None):
+    if Path(case).name != case or case.split(".")[0] not in PINS:
+        raise ValueError("unknown scenario")
+    source = BASE / "cases/fixtures" / case
+    record = json.loads((source / "run.json").read_text())
+    style = case.split(".")[0]
+    if record["case_id"] != case or record["reference_sha"] != PINS[style]:
+        raise ValueError("case identity mismatch")
+    replies = script_for(case, record)
+    check_script(replies)
+    if binary is None and (
+        not Path("/sys/class/net/lo").exists()
+        or set(os.listdir("/sys/class/net")) != {"lo"}
+        or os.getuid() == 0
+    ):
+        raise RuntimeError("reference requires a non-root loopback-only container")
+    with tempfile.TemporaryDirectory(dir="/private/tmp" if binary else None) as tmp:
+        root = Path(tmp).resolve()
+        home, work, cwd = _restore_inputs(root, source / "tree", record)
+        private = root / "tmp"
+        private.mkdir()
+        env = {
+            "PATH": "/usr/local/bin:/usr/bin:/bin"
+            if binary is None
+            else "/usr/bin:/bin",
+            "SHELL": "/bin/bash",
+            "HOME": str(home),
+            "LANG": "C.UTF-8",
+            "TMPDIR": str(private),
+            "NO_PROXY": "127.0.0.1,localhost",
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+        subprocess.run(
+            ["/usr/bin/git", "init", "-q", "--template="], cwd=work, env=env, check=True
+        )
+        env["LOOPBACK_KEY"] = SYNTHETIC_API_KEY
+        model = record["model"]["id"]
+        server = make_recorder(case, model, replies, root)
+        api = server.start() + "/v1"
+        try:
+            if binary is None:
+                cmd = reference(style, home, work, api, model, record, env)
+            else:
+                from candidate import SESSION_MARKER, native, resume_native
+
+                cmd = native(binary, home, private, work, api, model, record, env, TASK)
+            before = file_state(work)
+            started = time.time()
+            start = time.monotonic()
+            code, out, err, timeout = execute(
+                cmd, cwd, env, 600 if case == BUDGET_CASE else 45
+            )
+            continuation = None
+            if case in RESUMES:
+                resume = None
+                if code or timeout:
+                    continuation = {"status": "first_prompt_failed"}
+                elif binary is None:
+                    resume = [*cmd[:-2], "-c", "-p", CONTINUE_TASK]
+                else:
+                    resume = resume_native(cmd, err, CONTINUE_TASK)
+                    if resume is None:
+                        continuation = {"status": "unusable_session_id"}
+                if binary is not None:
+                    err = b"".join(
+                        line
+                        for line in err.splitlines(keepends=True)
+                        if SESSION_MARKER not in line
+                    )
+                if resume is not None:
+                    first_request_count = len(server.events()[::2])
+                    second, answer, _, expired = execute(resume, cwd, env, 45)
+                    continuation = {
+                        "status": "exited",
+                        "first_request_count": first_request_count,
+                        "returncode": second,
+                        "timeout": expired,
+                        "answer": answer.decode(errors="replace").strip(),
+                    }
+            duration = time.monotonic() - start
+        finally:
+            server.stop()
+        result = {
+            "case_id": case,
+            "side": "reference" if binary is None else "candidate",
+            "platform": platform.system(),
+            "arch": platform.machine(),
+            "pin": record["reference_sha"],
+            "record_sha256": hashlib.sha256(
+                (source / "run.json").read_bytes()
+            ).hexdigest(),
+            "script_sha256": hashlib.sha256(
+                json.dumps(replies, sort_keys=True).encode()
+            ).hexdigest(),
+            "fixture": record["initial_filesystem"]["digest"],
+            "task": TASK,
+            "model": model,
+            "trust_input": record["trust"],
+            "cwd": str(cwd),
+            "home": str(home),
+            "freehand_home": env.get("FREEHAND_HOME"),
+            "started": started,
+            "seconds": duration,
+            "returncode": code,
+            "continuation": continuation,
+            "timeout": timeout,
+            "events": server.events(),
+            "before": before,
+            "after": file_state(work),
+            "answer": out.decode(errors="replace").strip(),
+            "error": err.decode(errors="replace")[-1500:] if code else "",
+        }
+        return json.loads(json.dumps(result).replace(SYNTHETIC_API_KEY, "[redacted]"))
+
+
+if __name__ == "__main__":
+    print(json.dumps(run(sys.argv[1])))

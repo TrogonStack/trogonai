@@ -1,0 +1,582 @@
+# How the harness composes FreeHand and Pi behavior
+
+Ask an agent to replace two lines in a file. FreeHand gives the model a
+shell, so the model chooses how to inspect and change the file. Pi offers
+an edit tool that can describe both replacements in a single call.
+That distinction affects the first request, the actions the model can take
+and the evidence it sees before deciding whether to stop.
+
+TrogonAI has a separate binary for each style. Both reuse the
+[production harness](/architecture/harness). **The current styles approximate
+their upstream agents.** [Paired runs](#what-the-paired-runs-showed)
+found differences in the requests, tool results and recovery behavior.
+We have no measured fidelity percentage for either style.
+
+## Where configuration lives
+
+The binary chooses the style. For example, in a build that provides the
+style binaries, the same read-only task can start either session.
+
+```sh
+trogonai-freehand "Find where the project defines its test command."
+trogonai-pi "Find where the project defines its test command."
+```
+
+Both styles select automatic permission mode (`Yolo`). A read-only prompt
+does not restrict the commands the model can run. Use an isolated workspace
+with appropriate [host permissions](/architecture/harness/security-boundaries).
+
+The existing profile supplies the provider, model and credentials.
+The style supplies the model instructions, reasoning preference, available
+tools, output limits, history policy, step budget, pacing and optional
+model-call hook. There is no style
+selector in the ordinary CLI and no extra style settings file.
+
+| Stage | What happens |
+| --- | --- |
+| Select | `freehand()` or `pi()` constructs a `Style` in its own Rust crate. |
+| Compose | `trogonai-harness-style` registers the selected tools, builds a `LaunchConfig` and disables unrelated context, project notes, history hints and finish review. |
+| Open | `StyleSession` resolves session paths, reads workspace guidance, builds the prompt and attaches the requested hook. |
+| Call | The production loop assembles messages and tools. The provider adapter serializes them for the selected model. |
+| Act | The host checks the operation and runs the tool. The result becomes part of the next request. History and stopping rules determine what follows. |
+
+The easiest place to see a difference is the request **after** the model
+calls a tool. The names can agree on the first request while the second
+contains different file contents, status information or errors.
+
+### Continue an existing session
+
+Use `--print-session-id` to have the style CLI print a
+`TROGONAI_SESSION_ID` line on standard error. The answer stays on
+standard output. Pass the returned ID to the same binary in the same
+workspace and profile. Use `--` before prompts that begin with options.
+
+```sh
+trogonai-pi --print-session-id -- "Which test covers this behavior?"
+trogonai-pi --resume "$session_id" -- "Which assertion checks it?"
+```
+
+Set `session_id` to the ID from the first invocation. FreeHand accepts
+the same options. Each new CLI session records its style, workspace and
+ID in the private session directory. The CLI checks that record before
+loading. It rejects unmarked sessions, including sessions created by
+older versions. The library caller remains responsible for choosing
+which session to reopen. Neither binary searches for the latest session.
+
+## FreeHand
+
+The reference is [FreeHand at 67a968330f](https://github.com/microsoft/FreeHand/tree/67a968330f376e5b3791e2778caf27cd908c5781)
+in headless mode. Both tables describe the local binaries with default
+settings and a model that supports the requested options. The original
+source audit used TrogonAI revision `aaaec9b770`. The tables include the
+changes made since that audit.
+
+| Behavior | FreeHand reference | TrogonAI FreeHand style |
+| --- | --- | --- |
+| Opening message | Environment, user guidance, eligible skills and integration notes. Trusted projects contribute instructions from the repository root through the working directory. | A custom system prompt names the transcript and log. The first user message includes the working directory, workspace skills and guidance, preferring `AGENTS.md` over `CLAUDE.md`. |
+| Model settings | Prefers high reasoning effort. The headless loop defaults to 1,000 iterations. | Requests high reasoning and sets a 1,000-step limit. |
+| Bash declaration | Only `bash`. Its schema requires `command` and `description`. | Only `bash`. Both fields are required in the schema. The runtime accepts a missing description. |
+| Command timeout | `timeout_s` defaults to 120 seconds and accepts up to 86,400. | Same default and upper bound. |
+| Command output | Keeps the beginning and end at a 40,000-character limit and names a saved output file. A timeout preserves partial output. | Keeps the beginning and end. The native host retains output captured before timeout and saves a bounded copy of long output in the workspace. |
+| After a step | Sends a developer message with context usage and cumulative totals. | Sends a separate status note on the user role. The host still receives its own per-call notice. |
+| Long conversations | The model can edit its transcript. Fallback compaction can still run near a known window limit or after overflow. | The transcript hook imports edits. `HistoryStrategy::Fallback` can summarize older context before another call or retry an eligible overflow once. |
+
+For example, after a long build, the model can ask Bash to search the
+[saved output](#bash-arguments-and-results) for the first compiler error.
+The saved copy has a byte limit, so the model may still need to rerun a
+particularly noisy command with a filter.
+
+### What the model sees after a step
+
+Suppose the first request asks Bash to print `ready`. The next request
+contains the Bash result followed by a status note. The note reports
+the step number, current context usage, cumulative input and output
+tokens and elapsed minutes. It includes the context window, cached tokens
+and cost when available. The model can read the note without opening the
+log. The host receives a separate `[call N]` notice for each answered call.
+
+The two counters have different purposes. An attempted call can fail
+before it produces a usable reply. Retrying that call must leave the
+previous status in place exactly once. A settled answer gets its own
+note after the answer when the session rebuilds history. Appending that
+note to the preceding Bash result would change the request prefix the
+provider had already seen.
+
+The reference sends the status as a developer message. TrogonAI uses
+the conversation's user role with a `step-status` context envelope.
+Reopening a session restores previous notes, but the new hook starts
+its counters from zero.
+
+### When a transcript edit is refused
+
+Suppose the model shortens a transcript and the provider accepts the
+next request. If the provider later refuses a request that simply carries
+that accepted conversation, the local harness leaves the file alone.
+It handles the provider error under its ordinary retry rules.
+
+Two checks protect that distinction. The agent loop compares the outgoing
+messages with the conversation it would have sent. The file hook also
+tracks whether it loaded a new, parseable edit. This matters when a
+session can carry an accepted edit in memory but cannot journal it.
+
+When a new edit causes an eligible refusal and replay is safe, the hook
+tries to put the last accepted bytes back on disk. The next request uses
+the accepted history and includes one explanation of the refusal. That
+edit gets only one restoration attempt. A malformed file produces a
+separate explanation before the request goes out. A retryable provider
+error follows the normal retry policy.
+
+Compare the file bytes, request count and next message in each case.
+The paired HTTP 400 probe showed both agents returning to the original
+user task after a fresh rejected edit. FreeHand put the explanation in
+a developer message. TrogonAI included it in the tool result. The probe
+did not exercise HTTP 422.
+
+## Pi
+
+The reference is [Pi at 7cf495dd7a](https://github.com/badlogic/pi-mono/tree/7cf495dd7a90b837afe3ca5eaf35180f561e4b8f)
+with its default coding tools and no optional extensions. Both implementations
+offer `read`, `bash`, `edit` and `write`.
+
+| Behavior | Pi reference | TrogonAI Pi style |
+| --- | --- | --- |
+| System prompt | Builds sections for tools, rules, documentation, eligible project guidance and skills, model and working directory. Supports replacement and appended instructions. | Builds system sections with tools, rules, workspace guidance, skills and the working directory. Supports workspace replacement and append files. |
+| Guidance discovery | Considers the agent directory and ancestor directories, including `AGENTS.override.md`. | Prefers `AGENTS.override.md` at the workspace root. A host can grant access to the agent directory and ancestors. |
+| Reasoning | Defaults to medium thinking where supported. | Requests medium reasoning where supported. |
+| Bash | Optional `timeout` in seconds with no default. Uses a non-login shell. | Uses a non-login shell and optional `timeout` with no default. |
+| Bash results | Keeps the tail, identifies saved output when truncated and retains partial output on timeout. | Keeps the tail and reports a failed exit as an error. The native host retains partial output on timeout and saves a bounded copy of long output. |
+| Reading | Returns the first part of a long selection and a continuation offset. Can return image content. | Keeps the first part and names the next offset. Supports four image formats with size limits and no resizing. |
+| Editing | Accepts a list of replacements against the original file. Handles line endings and some non-exact matches. | Matches a batch against one snapshot, then writes once. The shared edit tool keeps its single exact replacement. |
+| History | Reserves 16,384 tokens by default, aims to retain 20,000 recent tokens and can compact and retry once on eligible overflow. | `HistoryStrategy::Summarize` uses the same reserve and retention target. The session can summarize during a turn, after success or on the first eligible overflow. |
+
+## How the local settings work
+
+### Reasoning and step limits
+
+| Local style | Preferred effort | Step budget per prompt |
+| --- | --- | --- |
+| FreeHand | `high` | 1,000 |
+| Pi | `medium` | No style limit |
+
+`compose` puts a named effort in `LaunchConfig.effort_override`. A caller
+can replace that override before opening the session. A custom style that
+sets `ReasoningEffort::Auto` leaves the profile's preference in place.
+The model catalog determines whether the gateway request carries the
+requested effort. When the model lacks that level, this path omits the
+field. The ordinary headless harness keeps its own 200-step default.
+
+The scripted session tests serialize the requests with the gateway's
+`request_body` function. With a host-managed catalog offering both
+levels, the first request carries `"reasoning": "high"` for FreeHand and
+`"reasoning": "medium"` for Pi. The tests also check Pi's subsequent
+requests and omission for a FreeHand model without known reasoning
+support. The paired runs also confirmed these efforts in the first
+OpenAI Responses request and after CLI continuation on the same model.
+Other providers and explicit overrides still need verification.
+
+### Keeping context during a long turn
+
+A single prompt can generate enough tool exchanges to fill a window.
+The ordinary harness defaults to `Shed`. Both styles instead reserve
+16,384 tokens and aim to keep the newest 20,000 tokens. With a known
+window, input must exceed the window minus the reserve to trigger a
+summary. Before another call, Pi uses the previous reported input.
+FreeHand adds an estimate of the assistant text just produced. If the
+measured input would crowd out its requested answer, fallback can lower
+the answer cap to the remaining positive space. A full window still
+stops the request.
+
+For example, with three long Bash exchanges, the first can go into a
+tool-free summary. The next request contains the handoff and the last
+two call/result pairs. A shorter first turn can put just the initial
+text task into a fallback summary. The agent counts roughly four
+characters per token for active steps, keeps parallel batches intact
+and declines to cut through steering or incomplete results. A rejected
+request can trigger one safe overflow retry even without a known window.
+
+An active summary changes what the provider sees for the rest of the
+turn. The journal and recovery checkpoint keep the original tool work.
+Completed turns use a separate, word-based estimate and a durable
+summary. The two cuts can differ after reload. A failed or cancelled
+turn skips post-turn compaction.
+
+### Bash arguments and results
+
+The binaries select a `BashPresentation` independently of the
+output limit. The following contracts apply to the native tool.
+
+| Choice | FreeHand | Pi |
+| --- | --- | --- |
+| Advertised fields | Required `command` and `description`, optional `timeout_s` | Required `command`, optional `timeout` |
+| Omitted deadline | 120 seconds | No tool deadline |
+| Explicit deadline | Truncate numeric values to whole seconds, accept digit strings, then require 1 through 86,400 seconds | Positive number of seconds up to 2,147,483.647 |
+| Invocation | Login shell | Non-login shell |
+| Successful `printf ready` | `ready` followed by an exit and elapsed-time line | `ready` alone |
+| Nonzero exit | Return the exit status as text | Append the status and mark the result as an error |
+
+FreeHand's declaration and its argument checks differ. A provider can
+reject a call missing `description` against the advertised schema. If
+`{"command":"printf ready"}` reaches the headless runtime anyway, its
+argument check accepts it. The adapter makes the same distinction.
+The host must still authorize that exact command before it runs.
+
+Both styles ask the native host to return the bytes captured before a
+deadline. The tool includes that text before its timeout notice. A host
+that only reports a timeout cannot supply those bytes. The ordinary
+shared Bash tool retains its original timeout behavior.
+
+When the stock output limit cuts a result, the tool tries to save the
+combined text under `.bash-output/<session>/` in the workspace. FreeHand
+puts the relative path in its middle cut. Pi puts it after the tail, so
+the model can ask `read` for an earlier range. The path appears only
+when the write succeeds. This creates a workspace file that can show up
+in a Git status report.
+
+Each file holds at most the first 4,000,000 bytes of UTF-8 text, ending
+on a character boundary. A marker that says `full output` can therefore
+point to a partial copy. After a write, cleanup tries to keep the eight
+newest recovery files in that session directory. It leaves older flat
+files and other sessions alone. These limits apply per session, so a
+workspace containing many sessions can accumulate more files.
+
+### Guidance and trust
+
+`freehand_instructions` selects a walk from a supplied project root to
+the working directory. `pi_instructions` orders ancestor directories
+root first, strips a leading byte-order mark and looks for
+`AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md` and `CLAUDE.MD`
+in that order. A supplied nested worktree mapping lets the worktree's
+file take precedence over its matching main checkout file.
+
+The stock binaries grant access to the workspace only. Without a trust
+decision they can load guidance there. They do not assume access to a
+home directory or a parent checkout. A host can pass an explicit
+`InstructionDiscovery` and an `Opening` to `StyleSession::start_with_opening`
+or `resume_with_opening`. An untrusted project contributes no project
+guidance or skills. Granted user guidance can still apply.
+
+`compose_opening` places the selected files and host facts in one of two
+locations.
+
+- FreeHand prefixes the first user message with the working directory,
+  instructions and eligible skills. It limits each instruction file to
+  40,000 characters. It checks `.agents/skills` then `.freehand/skills`,
+  preferring the later entry for duplicate names. A resumed session skips
+  the first-user prefix.
+- Pi builds system sections and lists skills from `.pi/skills`. The first
+  skill with a given name wins. A granted `.pi/SYSTEM.md` replaces the
+  default preamble, tool list and rules. Guidance and the working directory
+  still appear. `.pi/APPEND_SYSTEM.md` adds a final section.
+
+The host must supply extra facts such as the date, shell, platform,
+repository root, integration names, model identity and documentation paths.
+The stock binaries leave these unset. The discovery-only constructors
+retain the simpler guidance placement for existing callers.
+
+### Reading a long file
+
+The Pi reader keeps the beginning of the requested range. Bash
+still keeps the end of long command output. For example, a file containing
+2,005 short lines followed by a final newline has 2,006 positions when
+split on newlines. The initial read shows lines 1 through 2,000 and tells
+the model to continue at `offset=2001`. The next read starts there.
+
+The reader stops at 2,000 lines or 50 KiB of text, whichever comes first.
+If the first line alone exceeds the byte budget, it suggests a bounded
+shell read. The host still limits files to 16 MiB. For PNG, JPEG, GIF and
+WebP, the reader can return an image attachment within the encoded image
+budget. It reports omissions for BMP and oversized images. These are
+tool-level behaviors. The local Responses profile in the comparison
+did not deliver the image to the model. The profile format rejects
+`supports_vision` on this protocol, and the synthetic model was treated
+as text-only.
+
+### What a model can ask the edit tool to do
+
+Suppose the original file contains `port=3000` and `debug=true` on separate
+lines. Both Pi implementations advertise a request of this form.
+
+```json
+{
+  "path": "app.conf",
+  "edits": [
+    { "oldText": "port=3000", "newText": "port=4000" },
+    { "oldText": "debug=true", "newText": "debug=false" }
+  ]
+}
+```
+
+The Pi composition root selects
+`EditTool::presented(EditPresentation::Pi)`. The matcher checks each
+replacement against the original file. If the second match is missing,
+ambiguous or overlaps the first, neither change is written. A valid
+batch produces one filesystem write. This guarantee covers validation.
+It does not provide a transaction across files or concurrent writers.
+
+The Pi decoder also accepts a single object, a JSON-encoded array or
+a top-level `oldText` and `newText` pair. It keeps the advertised shape
+narrow. The matcher handles a leading byte order mark, line endings and
+some differences in punctuation, spacing and Unicode normalization.
+
+Callers that use `EditTool::new()` keep the single exact replacement
+contract.
+
+```json
+{
+  "path": "app.conf",
+  "old_text": "port=3000",
+  "new_text": "port=4000"
+}
+```
+
+## How to change one behavior
+
+To keep Pi's tool interfaces and change how Bash trims command output,
+change the output shape at the composition root.
+
+```rust
+use trogonai_harness_pi::pi;
+use trogonai_harness_style::OutputShape;
+
+let mut style = pi();
+style.output = OutputShape::freehand();
+let tools = (style.tools)(style.output);
+```
+
+This constructs the same ordered tools, `read`, `bash`, `edit` and `write`.
+A long command result now keeps both ends. A long file read still starts
+at the requested line. The shell schema, timeout and permission mode have
+not changed. To use a custom style for a session, pass the same value to
+`compose` and `StyleSession::start_with_opening` with compatible opening facts. The stock Pi binary constructs its own style in both places.
+
+To change the shell interface while keeping Pi's trimming, replace the
+Bash entry in the tool factory instead.
+
+```rust
+use std::sync::Arc;
+use trogonai_harness_contracts::Tool;
+use trogonai_harness_pi::pi;
+use trogonai_harness_style::{BashPresentation, BashTool, EditPresentation, EditTool, OutputShape, ReadTool, WriteTool};
+
+fn mixed_tools(shape: OutputShape) -> Vec<Arc<dyn Tool>> {
+    vec![
+        Arc::new(ReadTool::new(shape)),
+        Arc::new(BashTool::presented(BashPresentation::FreeHand, shape)),
+        Arc::new(EditTool::presented(EditPresentation::Pi)),
+        Arc::new(WriteTool::new().with_receipt(|path, _| format!("Successfully wrote to {path}"))),
+    ]
+}
+
+let mut style = pi();
+style.tools = mixed_tools;
+```
+
+The mixed style still offers a single operation named `bash`. It now
+advertises FreeHand's fields and uses a login shell, while the result
+still keeps the tail. `BashTool::new(shape)` retains the original shared
+contract for existing callers.
+
+### Tool order, storage and write confirmations
+
+The ordinary registry sorts by name. A composition root that knows the
+order it wants can use `Registry::in_registration_order()`. In a composed
+session, removing and adding a tool again moves it to the end. A rejected
+duplicate leaves the original order intact.
+
+A second limit matters after a tool formats its result. The ordinary
+harness can show a preview with a handle to retrieve the remaining text.
+These styles do not offer the retrieval tool. The composed launch chooses
+`with_inline_tool_results(true)` to return the bounded text directly
+while retaining the durable copy. A read can then show the next offset
+without making the model look up a handle.
+
+`WriteTool::with_receipt` selects the text returned after a successful
+write. Pi names the path. The shared default also reports the byte count.
+Both use the same write operation and record the same touched path.
+
+## Which choices should remain independent
+
+When adding a style, choose each behavior at the composition root. The
+last column lists what to verify when changing a choice.
+
+| Choice | Example | Invariant |
+| --- | --- | --- |
+| Discover and render context | Place trusted project guidance in the first user message or the system prompt. | Apply the host's trust policy before reading project content. |
+| Present a capability | Give a shell operation a particular schema, decoder, timeout policy and result format. | The same stable operation identity drives authorization, execution and replay. |
+| Select an implementation | Bind file operations to a native implementation or a compatible WebAssembly component. | Every advertised operation has an implementation that preserves its effects, including failure behavior. |
+| Shape each result | Keep the first lines of a file and the last lines of command output. | Indicate what was omitted and how the model can retrieve it. |
+| Manage the next call | Insert a status note, adopt a transcript edit or summarize before retrying. | Never repeat completed mutations during recovery. |
+
+The mixed-tool tests check declarations and permission metadata. Replay,
+component bindings and recovery after a failed call still need separate
+verification.
+
+## What the comparison covers today
+
+The source audit maps 124 findings to scenarios or explicit scope
+decisions. Of 54 scenarios, 51 are provisionally in scope for OpenAI
+Responses. A host constraint, an optional tool set and a provider-specific
+case remain separate. The counts below describe inventory version
+`1.1.0`.
+
+| Style | In scope | Critical | Fixture scripts | Upstream probes run four times | Requests per sweep |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FreeHand | 28 | 12 | 19 | 28 | 1,070 |
+| Pi | 23 | 11 | 19 | 23 | 59 |
+
+The 38 fixture scripts provide initial exchanges. The live driver adds
+13 specialized probes and exercises extra inputs in selected scripts.
+The independent synthetic client still tests the recorder without running
+an agent. The live driver starts the pinned agents themselves.
+
+### What the reference runs established
+
+Four isolated sweeps used the same synthetic reasoning model and a local
+OpenAI Responses endpoint. The agents started with fresh copies of the
+fixtures. Each sweep included a second invocation with `-c -p` for
+FreeHand's first-user guidance case and Pi's print continuation. Both
+agents sent the previous answer and the new user message on continuation.
+
+- FreeHand requested high effort, advertised one Bash tool, and added a
+  developer message containing step and context usage after a tool. Its
+  budget case accounted for 1,000 requests in each sweep. It stopped
+  there. All four runs retained output written before a Bash timeout.
+- Pi requested medium effort and automatic reasoning summaries. It
+  declared `read`, `bash`, `edit`, `write` in that order. An overlapping
+  batch left the target unchanged. A separate batch applied all four
+  fuzzy matches. The image read returned text and image input together.
+- Both agents made a tool-free summary request after a simulated context
+  overflow, then offered the tools again on the next request.
+
+Request counts, exit codes, answers and final workspace file hashes
+repeated for all 51 probes. Four probes had different tool output across
+runs, including recovery file paths and session paths.
+Even the same agent produced different raw requests on repeat. Temporary
+roots, session identifiers and clocks remain visible in these diagnostics.
+
+The instructions in `experiments/harness-fidelity/live/README.md`
+describe how to rebuild the references, collect fresh trials and compare
+the captures. Keep raw traffic private. Refresh one pinned revision at a
+time, rerun both sides against the same inventory, and review the changed
+fields before updating expectations. Count partial variants and missing
+continuations explicitly.
+
+### What the paired runs showed
+
+We ran both TrogonAI binaries against the same scripted endpoint four times
+per case. At revision `92b6050a1e`, every case produced a request on both
+sides. The table counts a result only if it held in all four trials.
+
+| Observation | FreeHand | Pi |
+| --- | ---: | ---: |
+| Paired captures | 28/28 | 23/23 |
+| Both completed the script | 24/28 | 23/23 |
+| Both completed the critical script | 12/12 | 11/11 |
+| Same number of requests | 24/28 | 23/23 |
+| Same initial reasoning effort | 28/28 | 23/23 |
+| Same initial tool order | 28/28 | 23/23 |
+| Same full initial declarations | 0/28 | 0/23 |
+| Same follow-up tool output items | 10/18 | 7/15 |
+| Same workspace file hashes | 27/28 | 22/23 |
+| Same final answer | 24/28 | 23/23 |
+| Same initial exit status | 24/28 | 23/23 |
+| Same entire request sequence | 0/28 | 0/23 |
+
+Completion counts exchanges, including any requested second invocation.
+Both Pi edit scripts also finished before batch support, but the files
+differed. With batches, the files matched in all four trials. The tool output
+row uses only cases with reference tool output. The comparison keeps
+elapsed times, temporary paths and session identifiers.
+
+Only the Bash recovery probes left different workspace files. Both
+styles saved the expected bytes in the workspace and named the relative
+path. The reference paths pointed outside the workspace snapshot.
+Both styles also retained the text printed before timeout. Their
+Responses tool results included an extra `Tool error: ` prefix.
+
+Both TrogonAI styles now put the working directory in the same message
+as the reference in every case with stored input. The FreeHand budget
+case stores a digest instead. The stock binaries still lack the host
+trust decision used by the references. In the untrusted FreeHand case,
+TrogonAI included workspace guidance that the reference excluded.
+
+Before the changes, at `bc876f33d3`, Pi offered its tools alphabetically
+in all 23 cases. Selecting registration order fixed that difference. The
+model now receives the continuation offset after line 2,000 and the same
+path confirmation after a write. Those two cases raised Pi's exact
+follow-up count from 2 to 4. The full tool declarations still differ.
+
+Both TrogonAI styles sent an explicit automatic tool choice and omitted
+the prompt cache key that both references sent. For FreeHand, the
+reference also requested parallel tool calls, omitted an output token
+limit and specified only the reasoning effort. TrogonAI sent a token
+limit and requested automatic reasoning summaries.
+
+Both style binaries continued the requested session with the previous
+answer. FreeHand still omitted home guidance. Both styles summarized
+the oldest step and kept the last two exchanges on the overflow retry.
+The small-window case also completed with different output caps.
+
+Four FreeHand scripts stopped early. The transcript parser rejected
+the image and standalone function call edits before the repair probes
+reached their scripted refusal. The empty-answer case stopped before
+the partial reply. The FreeHand style stopped after
+nine requests in three repeated-command trials and twelve in one
+despite the 1,000-step configuration. In a separate experiment at `a9a11fe93b` with a different
+description on each call, both agents reached 1,000 requests twice. FreeHand reported
+the limit and exited successfully. TrogonAI exited with an error.
+
+The harness also checks for progress. It counts the tool arguments as
+part of the evidence and stops after eight consecutive rounds without
+new evidence. That explains why a repeated command can stop well before
+the configured step limit. A different description can count as new
+evidence even when the command produces the same output.
+
+The reference ran on Linux and the candidate on macOS. The clock,
+temporary paths, trust integration and available image support differed.
+The run record in `experiments/harness-fidelity/live/results.md` gives the
+builds, family counts and outstanding probes. These observations cannot
+establish a strict match rate.
+
+## How to measure fidelity
+
+For a strict comparison, use a recording provider that returns the same
+scripted replies to each agent. Start each run with the same project,
+home directory fixtures, trust state, provider protocol, model capabilities
+and limits. Capture the serialized request before the provider responds,
+then compare the effects and the next request. Include retries, summaries,
+resumed sessions and unexpected extra calls.
+
+Pin the scenario list and expected behavior independently of the TrogonAI
+implementation. Each scenario gets one verdict. Match only when every
+required observation agrees. Normalize volatile values such as temporary
+roots and generated IDs with a consistent mapping that preserves references.
+Compare timing and cost values separately while checking that the status
+fields appear in the right message. Keep prompt wording, message order,
+tool arguments, defaults and missing fields observable.
+
+| Measure | Calculation or observation | Why it matters |
+| --- | --- | --- |
+| Coverage | Cases with a stable paired result divided by all in-scope cases | Shows how much of the claim has evidence. |
+| Strict match rate | Matching cases divided by all in-scope cases, by style and protocol | Missing, unstable and intentionally different cases earn no match. |
+| Prompt and request equality | Compare exact text, roles, ordering, tool schemas, provider settings and number of requests. Report the first different field. | Exposes differences before a tool executes. |
+| Tool behavior | Compare accepted and rejected inputs, result bytes, error flags, output recovery and filesystem changes. | Catches a correct-looking schema with different effects. |
+| Recovery and completion | Compare summaries, retries, transcript state after restart, duplicate actions and stop reasons. | Catches failures that only appear after several calls. |
+| Efficiency | Report input, cached and output tokens, model and tool calls, time to first tool, elapsed time, peak memory and cost when available. | Quantifies the cost of a behavior independently of its fidelity. |
+
+The goal is **100% strict matches for each style and protocol**, with
+complete coverage and every critical case passing. Critical
+cases include required tool fields, instruction placement, permissions,
+file changes, recovery and stopping. Report results by behavior family
+alongside the total. An approved safety difference stays visible and still
+counts as a difference. A missing measurement stays unmeasured.
+
+With this inventory, even one
+miss would leave FreeHand at 27/28 (96.4%) or Pi at 22/23 (95.7%).
+Freeze the case list before collecting results and report each protocol
+separately.
+
+The probes measure scripted behavior. Complete scenario verification and
+controlled performance measurements remain outstanding. A task-success benchmark
+with a live model answers a separate question about how well the agent
+solves tasks.

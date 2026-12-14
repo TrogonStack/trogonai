@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use super::*;
 
@@ -62,4 +62,46 @@ fn dollars_round_to_four_decimals() {
     assert_eq!(dollars(49), "$0.0000");
     assert_eq!(dollars(50), "$0.0001");
     assert_eq!(dollars(1_234_567), "$1.2346");
+}
+
+fn cached_usage(input: u64, output: u64, cached: u64, charged_micros: Option<u64>) -> ProviderUsage {
+    ProviderUsage {
+        input_tokens: Some(input),
+        output_tokens: Some(output),
+        cache_read_tokens: Some(cached),
+        charged_micros,
+        ..ProviderUsage::default()
+    }
+}
+
+#[test]
+fn a_completed_step_names_context_tokens_and_elapsed_minutes() {
+    let mut meter = StepMeter::new();
+    let started = SystemTime::UNIX_EPOCH;
+
+    let line = meter.record(&cached_usage(1_200, 30, 200, Some(1_000)), None, started, started);
+
+    assert_eq!(
+        line.to_string(),
+        "[step 1] context 1200 tokens, in 1200, cached 200, out 30, cost $0.0010, 0.0 min"
+    );
+}
+
+#[test]
+fn step_totals_run_across_completed_steps() {
+    let mut meter = StepMeter::new();
+    let started = SystemTime::UNIX_EPOCH;
+    meter.record(&cached_usage(1_200, 30, 200, None), None, started, started);
+
+    let line = meter.record(
+        &cached_usage(1_200, 30, 200, None),
+        Some(200_000),
+        started,
+        started + Duration::from_secs(90),
+    );
+
+    assert_eq!(
+        line.to_string(),
+        "[step 2] context 1200 of 200000 tokens, in 2400, cached 400, out 60, 1.5 min"
+    );
 }

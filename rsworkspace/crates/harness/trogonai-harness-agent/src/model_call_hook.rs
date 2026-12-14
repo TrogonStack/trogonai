@@ -3,7 +3,8 @@
 //! A turn asks the model once per step, and again whenever an attempt is retried. A host that
 //! keeps its own account of the conversation, or meters what each call costs, needs to see every
 //! one of those calls rather than the turn as a whole, so the hook here is asked around each of
-//! them.
+//! them. A host that wants the model to see a status after a completed step is asked again once
+//! that step's tools have run, or once a final answer has been kept.
 //!
 //! A hook that replaces what a call carries changes what the model was shown, which the turns a
 //! session commits never say. A host that can keep it is handed each replacement the provider
@@ -53,6 +54,26 @@ pub enum CallMessages {
     Replace(Vec<Message>),
 }
 
+/// What a completed step leaves for a host that accounts the conversation.
+///
+/// A step is complete once its call has been answered and, when the reply asked for tools,
+/// those tools have run. A retry of the same call is not a new step.
+#[derive(Debug, Clone, Copy)]
+pub struct ModelStepReport<'a> {
+    /// Which call answered the step.
+    pub call: ModelCallIndex,
+    /// The model it went to.
+    pub model: &'a ModelId,
+    /// What the provider said the call used.
+    pub usage: ProviderUsage,
+    /// The model's context window, when the catalog names one.
+    pub context_window: Option<u32>,
+    /// When the answered request went out.
+    pub started_at: SystemTime,
+    /// When the step completed, on the same host clock.
+    pub completed_at: SystemTime,
+}
+
 /// What one answered call cost, and how long it took.
 #[derive(Debug, Clone, Copy)]
 pub struct ModelCallReport<'a> {
@@ -88,11 +109,12 @@ pub trait ModelCallHook {
         CallMessages::Keep
     }
 
-    /// Hears that the provider refused a call that went out with replaced messages.
+    /// Hears that the provider refused a call that went out with a fresh replacement.
     ///
     /// A note sends the call once more with the last messages the provider accepted, and the
-    /// note is added to what the turn carries forward. Nothing leaves the refusal to be handled
-    /// as it would have been without the hook.
+    /// note is added to what the turn carries forward. A replacement that only carries an
+    /// already accepted transcript is not offered here. Nothing leaves the refusal to be
+    /// handled as it would have been without the hook.
     async fn rejected(&self, call: ModelCallIndex, error: &ProviderError) -> Option<String> {
         let _ = (call, error);
         None
@@ -100,6 +122,17 @@ pub trait ModelCallHook {
 
     /// Hears what an answered call cost, and may give a line for the host to show.
     async fn after_call(&self, report: &ModelCallReport<'_>) -> Option<String> {
+        let _ = report;
+        None
+    }
+
+    /// Hears that a step completed, after its tools when it asked for any.
+    ///
+    /// A note is added to what the turn carries forward, so the next request can show it. The
+    /// default adds nothing, which leaves an ordinary request as it was laid out. A call that
+    /// was retried, refused, or answered with nothing usable does not complete a step and is
+    /// not reported here.
+    async fn after_step(&self, report: &ModelStepReport<'_>) -> Option<String> {
         let _ = report;
         None
     }
@@ -225,6 +258,17 @@ pub struct ModelCallLedger {
     sent: u64,
     last_good: Option<AcceptedReplacement>,
     adopted: Option<AdoptedTranscript>,
+    answered: Option<AnsweredStep>,
+}
+
+/// The call that answered the step now in progress.
+#[derive(Debug, Clone)]
+pub(crate) struct AnsweredStep {
+    pub(crate) call: ModelCallIndex,
+    pub(crate) model: ModelId,
+    pub(crate) usage: ProviderUsage,
+    pub(crate) context_window: Option<u32>,
+    pub(crate) started_at: SystemTime,
 }
 
 /// A request that carried replaced messages and was answered.
@@ -262,6 +306,17 @@ impl ModelCallLedger {
     /// Counts a request that went out.
     pub(crate) const fn sent(&mut self) {
         self.sent = self.sent.saturating_add(1);
+    }
+
+    /// Remembers the call that answered this step, until the step completes.
+    pub(crate) fn remember_answer(&mut self, answered: AnsweredStep) {
+        self.answered = Some(answered);
+    }
+
+    /// Takes the answered call once the step is complete, so a later retry cannot report the
+    /// same step again.
+    pub(crate) fn take_answer(&mut self) -> Option<AnsweredStep> {
+        self.answered.take()
     }
 
     /// Remembers what an answered request carried.
@@ -311,8 +366,9 @@ pub(crate) struct HookedCall {
     pub(crate) carried: Option<GatewayRequestMessages>,
     /// Whether a refusal may still send it back once with the last messages that were accepted.
     pub(crate) may_restore: bool,
-    /// Whether the hook replaced what the call would otherwise have carried, so an answer
-    /// makes it a transcript for the session to adopt.
+    /// Whether the hook replaced what the call would otherwise have carried with different
+    /// messages, so an answer makes it a transcript for the session to adopt and a refusal
+    /// may restore the last accepted messages.
     pub(crate) fresh: bool,
     /// How many replies the turn's own layout held when the call was laid out.
     pub(crate) replies: u64,

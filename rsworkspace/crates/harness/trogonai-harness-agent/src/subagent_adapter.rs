@@ -1027,6 +1027,7 @@ pub async fn run_with_permission_dispatch(
         subagent_status_renderer: None,
         model_call: None,
         adoptions: None,
+        history_recovery: None,
     };
 
     let turn_run = TurnRun {

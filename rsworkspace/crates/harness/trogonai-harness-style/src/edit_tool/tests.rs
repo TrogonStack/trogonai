@@ -159,3 +159,14 @@ fn the_tool_is_named_edit_and_takes_a_path_and_two_texts() {
         json!(["path", "old_text", "new_text"])
     );
 }
+
+#[test]
+fn the_shared_constructor_keeps_the_original_schema_and_identity() {
+    let shared = EditTool::new();
+    let presented = EditTool::presented(EditPresentation::Shared);
+
+    assert_eq!(shared.spec().input_schema, presented.spec().input_schema);
+    assert_eq!(shared.spec().name, presented.spec().name);
+    assert_eq!(shared.spec().permission_target, presented.spec().permission_target);
+    assert_eq!(shared.edit_presentation(), EditPresentation::Shared);
+}
