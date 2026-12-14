@@ -27,6 +27,8 @@ import type {
   TaskCreateData,
   TaskCreateResponse,
 } from "@durable-nats/sdk";
+import { MessageIdConflictError, getPromise, send, slotId } from "./agent-actor-mailbox.ts";
+import type { Inbound } from "./agent-actor-mailbox.ts";
 
 const GROUP = "agents";
 const ACTOR = "support-42";
@@ -40,13 +42,6 @@ type Role = "user" | "assistant";
 interface Message {
   role: Role;
   content: string;
-}
-
-/** What a sender puts in a mailbox slot. */
-interface Inbound {
-  msgId: string;
-  text?: string;
-  stop?: boolean;
 }
 
 /** The whole actor state: passed in, rebuilt by replay, passed forward. */
@@ -64,50 +59,8 @@ interface AgentArgs {
 // The mailbox: one external durable promise per slot.
 // ---------------------------------------------------------------------------
 
-function slotId(actorId: string, n: number): string {
-  return `${actorId}/inbox/${n}`;
-}
-
 function generationId(actorId: string, generation: number): string {
   return `${actorId}/gen/${generation}`;
-}
-
-/**
- * Claim the lowest free mailbox slot for `body`.
- *
- * `WaitNamespace` creates the external promise if needed and settles it
- * idempotently, so two concurrent senders can race for the same slot: whoever
- * settles first owns it, and the loser reads back a value that is not its own
- * and moves to the next slot.
- */
-async function send(
-  waits: WaitNamespace,
-  actorId: string,
-  body: Inbound,
-): Promise<number> {
-  for (let n = 0; n < 1_000; n++) {
-    const id = slotId(actorId, n);
-    const existing = await getPromise(waits, id);
-    if (existing && existing.state !== "pending") continue;
-
-    const settled = await waits.resolve(id, body, {
-      timeoutAt: Date.now() + GENERATION_TTL_MS,
-    });
-    const claimed = defaultCodec.decode(settled.value) as Inbound;
-    if (claimed.msgId === body.msgId) return n;
-  }
-  throw new Error(`mailbox for ${actorId} is full`);
-}
-
-async function getPromise(
-  waits: WaitNamespace,
-  id: string,
-): Promise<DurablePromise | null> {
-  try {
-    return await waits.get(id);
-  } catch {
-    return null;
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -355,6 +308,15 @@ await send(waits, ACTOR, { msgId: "m2", text: "order 991" });
 await waitFor(() => turnsDone.includes(1), "turn 1");
 await waitForPromise(generationId(ACTOR, 0), "generation 0 to settle");
 await sleep(50);
+
+// A retry after a lost reply re-sends m2 unchanged. The mailbox already holds
+// it, so the send returns its original slot and delivers nothing new. The same
+// id with a different payload is refused instead of reporting a win.
+assert.equal(await send(waits, ACTOR, { msgId: "m2", text: "order 991" }), 1);
+await assert.rejects(
+  send(waits, ACTOR, { msgId: "m2", text: "order 992" }),
+  MessageIdConflictError,
+);
 
 // Generation 1 is a different durable execution with the same mailbox.
 await send(waits, ACTOR, { msgId: "m3", stop: true });
