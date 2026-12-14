@@ -139,6 +139,25 @@ class SchemaTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unsupported.*HashSet.*effect"):
             render_partial(self.crate)
 
+    def test_header_set_cannot_be_mutated_before_duplicate_iteration(self):
+        from symbolic import Atom, Interpreter
+        interpreter = Interpreter(self.crate)
+        created, created_offset = self.hash_set_call("new")
+        inserted, inserted_offset = self.hash_set_call("insert")
+        new_target = created["statements"][created_offset]["kind"]["Call"]["call"]["func"]["Regular"]
+        insert_target = inserted["statements"][inserted_offset]["kind"]["Call"]["call"]["func"]["Regular"]
+        names = interpreter.call(new_target, [])
+        with self.assertRaisesRegex(ValueError, "Unsupported HashSet insertion effect outside duplicate predicate"):
+            interpreter.call(insert_target, [names, Atom("constant")])
+
+    def test_header_set_cannot_be_shared_by_the_whole_record_decoder(self):
+        block, offset = self.hash_set_call("new")
+        creation = block["statements"].pop(offset)
+        decoder = next(function for function in self.crate.functions if function and name(function) == RECORD + "::decode")
+        decoder["body"]["Structured"]["body"]["statements"].insert(0, creation)
+        with self.assertRaisesRegex(ValueError, "Unsupported HashSet construction effect outside per-event decoder"):
+            render_partial(self.crate)
+
 
 if __name__ == "__main__":
     unittest.main()

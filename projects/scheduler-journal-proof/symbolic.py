@@ -1,7 +1,7 @@
 """Fail-closed LLBC field-flow evaluation with explicit container contracts."""
 from dataclasses import dataclass
 
-from source import index, name
+from source import RECORD, index, name
 
 
 @dataclass(frozen=True)
@@ -67,6 +67,9 @@ class Interpreter:
         self.types = {}
         self.controls = {}
         self.contracts = {}
+        self.header_insertions = None
+        self.header_insert_function = None
+        self.header_new_function = None
 
         def collect(value):
             if isinstance(value, dict):
@@ -81,6 +84,42 @@ class Interpreter:
                     collect(child)
 
         collect(crate.ir)
+        self.validate_hash_set_effects()
+
+    def validate_hash_set_effects(self):
+        operations = []
+
+        def inspect(block, owner):
+            for statement in block["statements"]:
+                kind = statement["kind"]
+                if isinstance(kind, dict) and "Call" in kind:
+                    target = kind["Call"]["call"]["func"].get("Regular", {}).get("kind", {})
+                    if "Fun" in target:
+                        path = name(self.crate.functions[target["Fun"]])
+                        if path.startswith("std::collections::hash::set::"):
+                            operations.append(path.rsplit("::", 1)[1])
+                            if path.endswith("::insert"):
+                                self.header_insert_function = owner
+                            if path.endswith("::new"):
+                                self.header_new_function = owner
+                if isinstance(kind, dict) and "Switch" in kind:
+                    for branch in kind["Switch"]["branches"]:
+                        inspect(branch, owner)
+
+        functions = [function for function in self.crate.functions if function and name(function).startswith(RECORD + "::")]
+        if not functions:
+            return
+        for function in functions:
+            if isinstance(function.get("body"), dict) and "Structured" in function["body"]:
+                inspect(function["body"]["Structured"]["body"], function)
+        if sorted(operations) != ["insert", "new"]:
+            raise ValueError("Unsupported HashSet source effect inventory: " + repr(operations))
+        signature = self.header_new_function["signature"]
+        expected_result = ("core::result::Result<trogon_decider_runtime::event::Event,"
+                           "trogon_scheduler::processor::execution::wakeup::journal::WakeupJournalError>")
+        if (len(signature["inputs"]) != 2 or self.type_description(signature["inputs"][1]) != "(" + RECORD + "::StoredEvent)"
+                or self.type_description(signature["output"]) != expected_result):
+            raise ValueError("Unsupported HashSet construction effect outside per-event decoder")
 
     def choose(self, operation, *arguments):
         predicate = Predicate(operation, tuple(arguments))
@@ -88,17 +127,25 @@ class Interpreter:
             raise NeedControl(predicate)
         return self.controls[predicate]
 
-    def explore(self, function, *arguments):
+    def explore(self, function, *arguments, header_predicate=False):
         saved = self.controls
 
         def visit(controls):
             self.controls = controls
+            previous_insertions = self.header_insertions
+            if header_predicate:
+                self.header_insertions = []
             try:
-                return self.evaluate(function, *arguments)
+                result = self.evaluate(function, *arguments)
+                if header_predicate and self.header_insertions != [Atom("h.1")]:
+                    raise ValueError("Unsupported HashSet duplicate predicate effect count or key")
+                return result
             except NeedControl as needed:
                 no = visit({**controls, needed.predicate: False})
                 yes = visit({**controls, needed.predicate: True})
                 return no if no == yes else Choice(needed.predicate, no, yes)
+            finally:
+                self.header_insertions = previous_insertions
         try:
             return visit({})
         finally:
@@ -176,10 +223,17 @@ class Interpreter:
         if path == "alloc::vec::new":
             return Atom("[]")
         if path == "std::collections::hash::set::new":
+            if self.header_insertions is not None:
+                raise ValueError("Unsupported HashSet construction effect inside duplicate predicate")
             return Value(-1, "HashSet")
         if path == "std::collections::hash::set::insert":
             if arguments[0] != Value(-1, "HashSet"):
                 raise ValueError("Unsupported source set")
+            if self.header_insertions is None:
+                raise ValueError("Unsupported HashSet insertion effect outside duplicate predicate")
+            self.header_insertions.append(arguments[1])
+            if len(self.header_insertions) != 1:
+                raise ValueError("Unsupported HashSet repeated insertion effect in duplicate predicate")
             return self.choose("freshName", arguments[1])
         if path == "trogon_decider_runtime::headers::header_map::from_entries":
             return self.effect(Effect("restoreHeaders", (arguments[0],), "_headers"), Atom("_headers"))
@@ -210,7 +264,9 @@ class Interpreter:
             iterator, callback = arguments
             if not isinstance(iterator, Iterator) or iterator.mapper is not None:
                 raise ValueError("Unsupported source existential predicate")
-            condition = self.explore(self.closure(callback), callback, Value(0, "Tuple", (iterator.sequence.item,)))
+            body = self.closure(callback)
+            condition = self.explore(body, callback, Value(0, "Tuple", (iterator.sequence.item,)),
+                                     header_predicate=body is self.header_insert_function)
             if isinstance(condition, Choice) and condition.predicate.operation == "freshName":
                 if condition.no is not True or condition.yes is not False or condition.predicate.arguments != (Atom("h.1"),):
                     raise ValueError("Unsupported duplicate-header source predicate")
@@ -259,8 +315,11 @@ class Interpreter:
             iterator, = arguments
             if not isinstance(iterator, Iterator) or iterator.mapper is None:
                 raise ValueError("Expected a compiler-derived map before collect")
-            projected = self.explore(self.closure(iterator.mapper), iterator.mapper, Value(0, "Tuple", (iterator.sequence.item,)))
+            body = self.closure(iterator.mapper)
+            projected = self.explore(body, iterator.mapper, Value(0, "Tuple", (iterator.sequence.item,)))
             if isinstance(projected, Choice) or (isinstance(projected, Value) and projected.variant in {"Ok", "Err"}):
+                if body is not self.header_new_function:
+                    raise ValueError("Unsupported HashSet fresh-set effect outside decoded event mapper")
                 effect = Effect("mapM", (iterator.sequence, projected), "_decodedEvents")
                 result_event = self.structure("trogon_decider_runtime::event::Event", {
                     "id": Atom("e.id"), "type": Atom("e.type"), "content": Atom("e.content"), "headers": Atom("e.headers"),
