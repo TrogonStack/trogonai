@@ -38,6 +38,9 @@ case "$check" in
         # default and runs alone here.
         with_protoc cargo test --locked --test wire_transport_live_test -- \
             --ignored --test-threads=1
+        # A terminated test run must not leave its NATS container running. Also
+        # needs Docker.
+        with_protoc cargo test --locked --test container_watchdog_test -- --ignored
         ;;
     rust_fmt)
         # Each crate is checked even after one fails, so a run reports them all.
