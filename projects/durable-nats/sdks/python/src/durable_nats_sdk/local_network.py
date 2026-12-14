@@ -1298,7 +1298,6 @@ class LocalNetwork(Network):
                 "ttl": ttl,
                 "pid": None,
             }
-            self._tasks[tid] = t
 
         if not self._backing_promise_ok(tid):
             return _error("task.acquire", corr_id, 409, "conflict")
@@ -1347,6 +1346,8 @@ class LocalNetwork(Network):
                         "reason": "version_mismatch",
                     },
                 )
+        # A refused acquire leaves no task behind, as the engine has none.
+        self._tasks[tid] = t
         t["state"] = "acquired"
         t["pid"] = pid
         t["ttl"] = ttl

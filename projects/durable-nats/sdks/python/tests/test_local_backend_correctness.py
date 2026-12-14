@@ -170,6 +170,42 @@ async def test_task_acquire_claims_the_version_the_task_holds():
     assert network._tasks[task_id]["version"] == 2
 
 
+@pytest.mark.parametrize("version", [2, None])
+async def test_refused_acquire_leaves_no_task_for_a_promise_without_one(version):
+    """A refused acquire must not keep the task it would have created."""
+    network = LocalNetwork()
+    task_id = f"taskless-acquire-{version}"
+    _seed_task(network, task_id, publish_subject("taskless-acquire-group"))
+    del network._tasks[task_id]
+    body = {"id": task_id, "pid": "late-worker", "ttl": 30_000}
+    if version is not None:
+        body["version"] = version
+
+    with pytest.raises(ServerError) as exc_info:
+        await network.send(_make_envelope("task.acquire", body))
+
+    assert exc_info.value.status == 409
+    assert task_id not in network._tasks
+
+
+async def test_acquire_creates_the_task_for_a_promise_without_one():
+    network = LocalNetwork()
+    task_id = "taskless-first-acquire"
+    _seed_task(network, task_id, publish_subject("taskless-first-group"))
+    del network._tasks[task_id]
+
+    resp = await network.send(
+        _make_envelope(
+            "task.acquire",
+            {"id": task_id, "version": 0, "pid": "worker", "ttl": 30_000},
+        )
+    )
+
+    assert resp.head.status == 200
+    assert network._tasks[task_id]["state"] == "acquired"
+    assert network._tasks[task_id]["version"] == 1
+
+
 @pytest.mark.parametrize("backing", ["settled", "timed_out"])
 @pytest.mark.parametrize(
     "operation", ["task.release", "task.suspend", "task.fulfill"]
