@@ -183,7 +183,9 @@ def _pid_alive(pid: int) -> bool:
 def _process_command(pid: int) -> str:
     try:
         done = subprocess.run(
-            ["ps", "-p", str(pid), "-o", "command="],
+            # procps cuts the command at 80 columns when it finds no
+            # terminal, which drops the binary path and the marker.
+            ["ps", "-ww", "-p", str(pid), "-o", "command="],
             capture_output=True,
             text=True,
             timeout=5,
