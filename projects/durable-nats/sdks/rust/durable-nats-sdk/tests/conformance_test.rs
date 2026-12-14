@@ -310,22 +310,7 @@ fn http_response_reconstruction() {
         .as_array()
         .expect("responses must be array");
 
-    // These cases have fixture discrepancies: engineResponse does not match what
-    // reconstruct_response actually produces from (httpStatus=200, body).
-    // The fixture engineResponse appears to be copy-pasted from the wire_scenario
-    // error responses rather than the real HTTP success response.
-    // We skip assertion for these cases and document the discrepancy.
-    let known_fixture_discrepancies: std::collections::HashSet<&str> = [
-        "task.acquire success",
-        "task.suspend status 200 (registered callback)",
-        "task.fulfill success",
-    ]
-    .iter()
-    .cloned()
-    .collect();
-
     let mut passed = 0usize;
-    let mut discrepancies = 0usize;
 
     for case in responses {
         let case_name = case["case"].as_str().unwrap_or("");
@@ -334,18 +319,6 @@ fn http_response_reconstruction() {
         let http_status = case["httpStatus"].as_i64().unwrap_or(0) as i32;
         let body = case["body"].clone();
         let engine_response = &case["engineResponse"];
-
-        if known_fixture_discrepancies.contains(case_name) {
-            // Document the discrepancy: the fixture engineResponse is inconsistent
-            // with the provided httpStatus and body. Report what the SDK actually
-            // produces vs. what the fixture claims.
-            let actual = reconstruct_response(kind, corr_id, http_status, body);
-            eprintln!(
-                "FIXTURE DISCREPANCY '{case_name}': httpStatus={http_status}\n  fixture engineResponse: {engine_response}\n  SDK produces:           {actual}"
-            );
-            discrepancies += 1;
-            continue;
-        }
 
         let actual = reconstruct_response(kind, corr_id, http_status, body);
 
@@ -363,7 +336,7 @@ fn http_response_reconstruction() {
     }
 
     eprintln!(
-        "http_response_reconstruction: {passed}/{} cases passed, {discrepancies} fixture discrepancies documented",
+        "http_response_reconstruction: {passed}/{} cases passed",
         responses.len()
     );
 }
