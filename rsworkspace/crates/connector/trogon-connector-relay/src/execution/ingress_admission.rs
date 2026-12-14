@@ -54,7 +54,7 @@ use super::http_ingress::{
     AuthoritativeAdmission, AuthoritativeAttribution, IngressAdmissionContext, IngressAdmissionError,
     IngressAdmissionPort,
 };
-use super::http_transport::{RELAY_PATH_PREFIX, TransportError, enforce_restrictions};
+use super::http_transport::{RELAY_PATH_PREFIX, TransportError, enforce_restrictions, validate_file_import_rules};
 use super::journaled_http::{
     AdmittedHttpBinding, HttpInvocationRevalidator, RevalidatedAuthority, RevalidationRequest,
 };
@@ -453,6 +453,7 @@ where
                 PermitUse::Session
             }
             connection_grant_terms::Holder::Workload(holder) => {
+                require_file_import_rules(&terms, context.binding().binding())?;
                 workload_permit_use(holder, context, context.binding().binding())?
             }
         };
@@ -508,6 +509,18 @@ where
             delegation,
         })
     }
+}
+
+fn require_file_import_rules(
+    terms: &ConnectionGrantTerms,
+    binding: &ProxyBinding,
+) -> Result<(), IngressAdmissionError> {
+    let restrictions = terms
+        .authority_ceiling
+        .as_option()
+        .and_then(|ceiling| ceiling.http_requests.as_option())
+        .ok_or(IngressAdmissionError::NotPermitted)?;
+    validate_file_import_rules(binding, restrictions).map_err(map_restriction_error)
 }
 
 fn workload_permit_use(
@@ -1060,7 +1073,7 @@ where
             .proxy_binding
             .as_option()
             .ok_or(IngressAdmissionError::GrantMismatch)?;
-        let request = match request.request_facts() {
+        let method_and_path = match request.request_facts() {
             Some(facts) => {
                 let upstream = binding.upstream.as_option().ok_or(IngressAdmissionError::Internal)?;
                 let path = provider_path(binding, facts.target_uri())?;
@@ -1069,9 +1082,18 @@ where
             }
             None => None,
         };
-        let permit_use = match terms.holder.as_ref() {
-            Some(connection_grant_terms::Holder::SessionAttempt(_)) => PermitUse::Session,
-            Some(connection_grant_terms::Holder::Workload(holder)) => {
+        let permit_use = match (terms.holder.as_ref(), request.workload_use.as_ref()) {
+            (Some(connection_grant_terms::Holder::SessionAttempt(_)), None) => PermitUse::Session,
+            (Some(connection_grant_terms::Holder::Workload(holder)), Some(admitted)) => {
+                require_file_import_rules(terms, binding)?;
+                if method_and_path.is_none()
+                    || &admitted.grant_ref != request.grant()
+                    || holder.principal.as_option() != Some(&admitted.principal)
+                    || holder.purpose.as_known() != Some(admitted.purpose)
+                    || holder.provider_account.as_option() != admitted.provider_account.as_ref()
+                {
+                    return Err(IngressAdmissionError::NotPermitted);
+                }
                 let principal = holder
                     .principal
                     .as_option()
@@ -1096,14 +1118,14 @@ where
                 }
                 PermitUse::Workload(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT)
             }
-            None => return Err(IngressAdmissionError::GrantMismatch),
+            _ => return Err(IngressAdmissionError::GrantMismatch),
         };
         evaluate_permits(
             &permit_read,
             &connection,
             binding,
             &admitted_permit,
-            request,
+            method_and_path,
             permit_use,
         )?;
         Ok(RevalidatedAuthority::new(connection.authorization_generation))
@@ -1251,6 +1273,7 @@ where
                 if holder.purpose.as_known() != Some(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT) {
                     return Err(HttpGrantError::PurposeMismatch);
                 }
+                require_file_import_rules(terms, binding).map_err(|_| HttpGrantError::BindingMismatch)?;
                 if context
                     .file_import_id
                     .as_option()

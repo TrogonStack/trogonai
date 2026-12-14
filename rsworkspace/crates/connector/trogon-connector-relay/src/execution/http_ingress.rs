@@ -668,20 +668,13 @@ impl AuthoritativeAdmission {
     }
 
     #[must_use]
-    #[allow(clippy::panic)]
-    pub const fn granted_use(&self) -> &GrantedUse {
-        match &self.authorized_use {
-            AuthorizedUse::Session(granted) => granted,
-            AuthorizedUse::Workload(_) => panic!("workload admission has no Session GrantedUse"),
-        }
+    pub const fn granted_use(&self) -> Option<&GrantedUse> {
+        self.authorized_use.granted_use()
     }
 
     #[must_use]
     pub const fn workload_use(&self) -> Option<&WorkloadUse> {
-        match &self.authorized_use {
-            AuthorizedUse::Workload(workload) => Some(workload),
-            AuthorizedUse::Session(_) => None,
-        }
+        self.authorized_use.workload_use()
     }
 
     #[must_use]

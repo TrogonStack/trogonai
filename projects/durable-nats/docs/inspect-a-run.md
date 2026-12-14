@@ -2,6 +2,8 @@
 
 How to inspect a run's recorded summary and list runs of a function before you deploy a change to it. These commands issue `promise.get` and `promise.search` requests in the selected origin. They do not directly replay application functions, but normal engine processing can expire promises, migrate timers, persist state, and publish outboxes whose deliveries cause workers to execute application code. These commands are not a non-mutating store export.
 
+For a read-only snapshot of a Wasm run, use [offline capture and replay](how-to/replay-a-wasm-run.md).
+
 The journal layout they read is defined in [`replay-semantics.md`](./replay-semantics.md).
 
 ## Explain the wait

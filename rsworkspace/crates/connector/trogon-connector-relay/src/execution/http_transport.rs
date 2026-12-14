@@ -20,7 +20,7 @@ use base64::engine::general_purpose::STANDARD;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use sha2::{Digest as _, Sha256};
 use trogonai_proto::connections::catalog::v1alpha1::{
-    ProxyLimits, ProxyProfile, api_destination::Authentication as ApiDestinationAuthentication,
+    ApiDestination, ProxyLimits, ProxyProfile, api_destination::Authentication as ApiDestinationAuthentication,
 };
 use trogonai_proto::connections::types::v1alpha1::{
     HttpMethod, HttpRequestRestrictions, HttpTransportProfile, ProxyBinding,
@@ -504,7 +504,7 @@ impl HttpTransport {
         validate_relay_origin(&proxy.relay_origin, &self.policy)?;
         let upstream = proxy.upstream.as_option().ok_or(TransportError::InvalidDestination)?;
         self.validate_upstream(upstream)?;
-        validate_destination(profile, proxy)?;
+        let destination = validate_destination(profile, proxy)?;
 
         let method = request.method();
         if !is_supported_method(method) {
@@ -523,6 +523,14 @@ impl HttpTransport {
             proxy.credential_role.as_option(),
             request.body(),
         )?;
+        if binding.is_workload() {
+            let rules = destination
+                .file_import_rules
+                .as_option()
+                .ok_or(TransportError::RestrictionDenied)?;
+            validate_file_import_rules(proxy, rules)?;
+            enforce_restrictions(std::slice::from_ref(rules), method, upstream, target.path)?;
+        }
         if let Some(profile_restrictions) = profile.restrictions.as_option() {
             enforce_restrictions(
                 std::slice::from_ref(profile_restrictions),
@@ -1052,7 +1060,25 @@ fn verify_content_digest(raw: &str, body: &[u8]) -> Result<(), TransportError> {
     Ok(())
 }
 
-pub(crate) fn validate_destination(profile: &ProxyProfile, binding: &ProxyBinding) -> Result<(), TransportError> {
+pub(crate) fn validate_file_import_rules(
+    binding: &ProxyBinding,
+    restrictions: &HttpRequestRestrictions,
+) -> Result<(), TransportError> {
+    validate_restrictions(std::slice::from_ref(restrictions))?;
+    for rule in &restrictions.rules {
+        if rule.host.as_option() != binding.upstream.as_option()
+            || !matches!(rule.methods.as_slice(), [method] if method.as_known() == Some(HttpMethod::Get))
+        {
+            return Err(TransportError::InvalidRestrictions);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_destination<'a>(
+    profile: &'a ProxyProfile,
+    binding: &ProxyBinding,
+) -> Result<&'a ApiDestination, TransportError> {
     let destination_id = binding
         .api_destination_id
         .as_option()
@@ -1076,7 +1102,7 @@ pub(crate) fn validate_destination(profile: &ProxyProfile, binding: &ProxyBindin
         return Err(TransportError::DestinationNotAdmitted);
     }
     match destination.authentication.as_ref() {
-        Some(ApiDestinationAuthentication::CredentialRole(candidate)) if candidate.as_ref() == role => Ok(()),
+        Some(ApiDestinationAuthentication::CredentialRole(candidate)) if candidate.as_ref() == role => Ok(destination),
         _ => Err(TransportError::DestinationNotAdmitted),
     }
 }

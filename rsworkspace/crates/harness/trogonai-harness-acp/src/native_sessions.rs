@@ -468,7 +468,7 @@ impl NativeSessionBackend {
         else {
             return internal(state, msg, "Failed to create session");
         };
-        let mut writable = NativeWritableSession::from_event_log(writable);
+        let mut writable = NativeWritableSession::from_conversation(writable);
 
         if let Some(prompt) = &client_system_prompt {
             let persisted = match writable.child_capability() {
@@ -1367,7 +1367,7 @@ async fn session_from_journal(
     )
     .await
     .map_err(|error| JournalRestoreError::Local(error.to_string()))?;
-    Ok(NativeWritableSession::from_event_log(started))
+    Ok(NativeWritableSession::from_conversation(started))
 }
 
 /// Replaces the local record's history with the journal's.

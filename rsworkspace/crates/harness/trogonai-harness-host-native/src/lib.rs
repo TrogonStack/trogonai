@@ -7,7 +7,9 @@
 //! [`private_state`] is Unix-only.
 
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
-#![forbid(unsafe_code)]
+// Only `embedded_component` allows unsafe code: loading precompiled code is
+// an unsafe call in Wasmtime.
+#![deny(unsafe_code)]
 
 pub mod abnormal_exit;
 #[cfg(unix)]
@@ -27,6 +29,7 @@ pub mod definition_files;
 #[cfg(unix)]
 pub mod directory;
 pub mod durable_journal;
+pub mod embedded_component;
 pub mod entropy;
 pub mod env;
 pub mod executable;
@@ -67,6 +70,7 @@ pub mod private_listener;
 #[cfg(unix)]
 pub mod private_state;
 mod scope_admin;
+pub use embedded_component::{ComponentCode, EmbeddedComponent, component_engine_config};
 pub use execution::DirectExecution;
 
 pub mod contract_approver;

@@ -7,7 +7,7 @@ use common::{LiveServer, Path};
 use durable_nats_sdk::codec;
 use durable_nats_sdk::context::{Context, DependencyMap};
 use durable_nats_sdk::durable::{
-    ChildIdSequencer, ChildIdentity, DurableEngine, EffectsCache, ParamHeaders,
+    ChildIdSequencer, ChildIdentity, DurableEngine, EffectsCache, ParamHeaders, ARGS_TAG,
 };
 use durable_nats_sdk::error::ClientError;
 use durable_nats_sdk::network::Transport;
@@ -15,7 +15,9 @@ use durable_nats_sdk::promises::PromiseClient;
 use durable_nats_sdk::recorded::{NOW_FUNCTION, RANDOM_FUNCTION};
 use durable_nats_sdk::wire::{DurablePromise, Value};
 use durable_nats_sdk::worker::{Registry, Worker, WorkerConfig};
-use durable_nats_wasm_worker::{Batch, BatchEntry, WasmWorker, JOURNAL_HEADER};
+use durable_nats_wasm_worker::{
+    Batch, BatchEntry, Capture, CaptureError, Outcome, WasmWorker, JOURNAL_HEADER, MODULE_TAG,
+};
 
 const BATCHED: &str = r#"
 (module
@@ -153,7 +155,11 @@ fn now_and_random(batch: &Batch) -> (i64, f64) {
 
 async fn run_all_scenarios(path: Path) {
     let server = LiveServer::start().await;
-    let transport = server.transport(path, "wasm-live").await;
+    let origin = match path {
+        Path::Nats => "wasm-live-nats",
+        Path::Connect => "wasm-live-connect",
+    };
+    let transport = server.transport(path, origin).await;
     let promises = PromiseClient::new(transport.clone());
 
     let batched = guest(BATCHED, &transport);
@@ -187,11 +193,26 @@ async fn run_all_scenarios(path: Path) {
     server.wait_for_workers("wasm", 1).await;
 
     batched_values_are_stored_on_the_call_child(&promises, &batched).await;
-    divergence_is_detected_against_the_stored_batch(&transport, &promises).await;
+    a_live_worker_cannot_replace_the_pinned_module(&transport, &promises).await;
     a_sleep_suspends_and_resumes_from_the_stored_batch(&promises, &sleeper).await;
     completion_carries_the_tail(&promises, &tailer).await;
 
     worker_loop.abort();
+    let _ = worker_loop.await;
+    let batch = server.capture(origin, "live-batched").await;
+    let tail = server.capture(origin, "live-tailer").await;
+    let sleeper = server.capture(origin, "live-sleeper").await;
+    drop(server);
+
+    compare_against_the_recorded_batch(&batch).await;
+    for (capture, guest) in [(tail, TAILER), (sleeper, SLEEPER)] {
+        let original = wat::parse_str(guest).unwrap();
+        let report = Capture::parse(&capture)
+            .unwrap()
+            .replay(&original, None)
+            .await;
+        assert_eq!(report.original.outcome, Outcome::Match);
+    }
 }
 
 async fn batched_values_are_stored_on_the_call_child(
@@ -217,32 +238,93 @@ async fn batched_values_are_stored_on_the_call_child(
     assert_eq!(int(&root.value), now + 42 + (random * 1000.0) as i64);
 }
 
-async fn divergence_is_detected_against_the_stored_batch(
+async fn a_live_worker_cannot_replace_the_pinned_module(
     transport: &Arc<Transport>,
     promises: &PromiseClient,
 ) {
     let before = promises.get("live-batched/0").await.unwrap();
+    let pin = promises.get("live-batched").await.unwrap().tags[MODULE_TAG].clone();
     let error = guest(RANDOM_FIRST, transport)
-        .patched()
         .execute(context(transport, "live-batched").await, vec![])
         .await
         .unwrap_err();
-    match error {
-        ClientError::Nondeterminism {
-            child_id,
-            expected,
-            found,
-        } => {
-            assert_eq!(child_id, "live-batched/0#journal/0");
-            assert_eq!(expected, ChildIdentity::Function(NOW_FUNCTION.into()));
-            assert_eq!(found, ChildIdentity::Function(RANDOM_FUNCTION.into()));
-        }
-        other => panic!("expected nondeterminism, got {other:?}"),
-    }
+    assert!(matches!(error, ClientError::Transient(_)), "{error:?}");
+    assert!(error.to_string().contains(&pin));
+    assert_eq!(
+        promises.get("live-batched").await.unwrap().tags[MODULE_TAG],
+        pin
+    );
     assert_eq!(
         promises.get("live-batched/0").await.unwrap().param.headers,
         before.param.headers
     );
+}
+
+async fn compare_against_the_recorded_batch(bytes: &[u8]) {
+    let capture = Capture::parse(bytes).unwrap();
+    let original = wat::parse_str(BATCHED).unwrap();
+    let reordered = wat::parse_str(RANDOM_FIRST).unwrap();
+    let report = capture.replay(&original, Some(&reordered)).await;
+    assert_eq!(report.original.outcome, Outcome::Match);
+    assert_eq!(
+        report.patch.unwrap().outcome,
+        Outcome::Diverged {
+            position: "live-batched/0#journal/0".into(),
+            expected: NOW_FUNCTION.into(),
+            observed: RANDOM_FUNCTION.into(),
+        }
+    );
+
+    let changed = wat::parse_str(BATCHED.replace(
+        "(i64.add (local.get $t) (local.get $d))",
+        "(i64.sub (local.get $t) (local.get $d))",
+    ))
+    .unwrap();
+    let report = capture.replay(&original, Some(&changed)).await;
+    assert_eq!(report.original.outcome, Outcome::Match);
+    assert_eq!(report.patch.unwrap().outcome, Outcome::ResultMismatch);
+
+    let diagnostic = BATCHED
+        .replace(
+            "(module",
+            r#"(module (import "durable" "debug" (func $debug (param i32 i32)))"#,
+        )
+        .replace(
+            "(local.set $d",
+            "(call $debug (i32.const 0) (i32.const 6)) (local.set $d",
+        );
+    let patch = wat::parse_str(diagnostic).unwrap();
+    let report = capture.replay(&original, Some(&patch)).await;
+    assert_eq!(report.original.outcome, Outcome::Match);
+    assert!(report.original.debug.is_empty());
+    let patch = report.patch.unwrap();
+    assert_eq!(patch.outcome, Outcome::Match);
+    assert!(patch.debug.contains("double"));
+
+    let mut truncated: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    for (pointer, tag) in [("/root/tags", MODULE_TAG), ("/children/0/tags", ARGS_TAG)] {
+        let mut missing_digest = truncated.clone();
+        missing_digest
+            .pointer_mut(pointer)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(tag)
+            .unwrap();
+        assert!(matches!(
+            Capture::parse(&serde_json::to_vec(&missing_digest).unwrap()),
+            Err(CaptureError::InsufficientHistory)
+        ));
+    }
+    truncated["children"].as_array_mut().unwrap().clear();
+    let truncated = Capture::parse(&serde_json::to_vec(&truncated).unwrap()).unwrap();
+    let report = truncated.replay(&original, Some(&reordered)).await;
+    assert_eq!(report.original.outcome, Outcome::InsufficientHistory);
+    assert!(report.patch.is_none());
+    assert!(matches!(
+        Capture::parse(&bytes[..bytes.len() / 2]),
+        Err(CaptureError::Corrupt)
+    ));
 }
 
 async fn a_sleep_suspends_and_resumes_from_the_stored_batch(

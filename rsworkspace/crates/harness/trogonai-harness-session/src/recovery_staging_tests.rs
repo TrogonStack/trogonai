@@ -12,7 +12,7 @@ use crate::durable_state::DurableSessionPreferences;
 use crate::latest_publish::HeldCommitWait;
 use crate::layout::WorkspaceRoot;
 use crate::migration::MigrationSettings;
-use crate::start::start_writable_session;
+use crate::start::start_event_log_session;
 
 use super::*;
 
@@ -238,7 +238,7 @@ fn a_session_standing_among_the_sessions_is_not_thrown_away_by_the_staging() {
     let harness = Harness::new();
     let store = store_over(&home());
     let staging = staging(&store);
-    let session = block_on(start_writable_session(
+    let session = block_on(start_event_log_session(
         &store,
         state("ordinary1"),
         &Options::default(),
