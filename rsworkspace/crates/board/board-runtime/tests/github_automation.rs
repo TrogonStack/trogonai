@@ -13,16 +13,13 @@ use board_domain::issue::{IssueChange, IssueStatus, NewIssue};
 use board_domain::task::TaskCommand;
 use board_domain::thread::{Content, ThreadAction};
 use board_runtime::feed::{EventFilter, Feed};
-use board_runtime::gateway_ingress::github::{
-    GitHubAutomationInbound, GitHubCommand, GitHubCommandExecutor,
-};
+use board_runtime::gateway_ingress::github::{GitHubAutomationInbound, GitHubCommand, GitHubCommandExecutor};
 use board_runtime::gateway_ingress::{
     GatewayCommandContext, GatewayCommandError, GatewayCommandExecutor as _, GatewayDeliveryId,
 };
 use board_runtime::github_automation::{
-    AutomationRule, AutomationTransition, GitHubAutomationSnapshot, IssueLinkRole, PullRequestNumber,
-    PullRequestObservation, RepositoryId, ReviewObservation, ReviewState, WorkflowTarget,
-    GITHUB_AUTOMATION_RULE_ID,
+    AutomationRule, AutomationTransition, GITHUB_AUTOMATION_RULE_ID, GitHubAutomationSnapshot, IssueLinkRole,
+    PullRequestNumber, PullRequestObservation, RepositoryId, ReviewObservation, ReviewState, WorkflowTarget,
 };
 use board_runtime::issues::work::{LinkRequest, WorkKind, WorkState};
 use board_runtime::test_support::Server;
@@ -372,9 +369,7 @@ async fn disabled_unconfirmed_and_text_only_links_do_not_change_status() -> Resu
     let issue = fixture.issue(IssueStatus::InProgress, Default::default()).await?;
     let rule = fixture.rule(false);
     let saved = fixture.save_rule(rule.clone()).await?;
-    fixture
-        .link(&issue.id, 23, IssueLinkRole::Closing, true)
-        .await?;
+    fixture.link(&issue.id, 23, IssueLinkRole::Closing, true).await?;
 
     execute(
         &fixture,
@@ -395,11 +390,13 @@ async fn disabled_unconfirmed_and_text_only_links_do_not_change_status() -> Resu
     .await?;
     assert_eq!(status(&fixture, &issue.id).await?, IssueStatus::InProgress);
 
-    let enabled = fixture.save_rule(AutomationRule {
-        enabled: true,
-        revision: saved.revision,
-        ..rule
-    }).await?;
+    let enabled = fixture
+        .save_rule(AutomationRule {
+            enabled: true,
+            revision: saved.revision,
+            ..rule
+        })
+        .await?;
     assert_eq!(enabled.revision, 2);
     execute(
         &fixture,
@@ -441,10 +438,7 @@ async fn disabled_unconfirmed_and_text_only_links_do_not_change_status() -> Resu
         3,
     )
     .await?;
-    assert_eq!(
-        status(&fixture, &unconfirmed_issue.id).await?,
-        IssueStatus::InProgress
-    );
+    assert_eq!(status(&fixture, &unconfirmed_issue.id).await?, IssueStatus::InProgress);
 
     let before = issue_revision(&fixture, &issue.id).await?;
     execute(
@@ -477,9 +471,7 @@ async fn merge_waits_for_every_closing_pull_request_and_required_approval() -> R
     let rule = fixture.save_rule(rule).await?;
     fixture.link(&issue.id, 1, IssueLinkRole::Closing, true).await?;
     fixture.link(&issue.id, 2, IssueLinkRole::Closing, true).await?;
-    fixture
-        .link(&issue.id, 3, IssueLinkRole::Informational, true)
-        .await?;
+    fixture.link(&issue.id, 3, IssueLinkRole::Informational, true).await?;
 
     execute(
         &fixture,
@@ -561,7 +553,9 @@ async fn merge_waits_for_every_closing_pull_request_and_required_approval() -> R
     let applied: Vec<_> = snapshot
         .audits
         .iter()
-        .filter(|audit| audit.issue_id == issue.id && audit.outcome == board_runtime::github_automation::AuditOutcome::Applied)
+        .filter(|audit| {
+            audit.issue_id == issue.id && audit.outcome == board_runtime::github_automation::AuditOutcome::Applied
+        })
         .collect();
     assert_eq!(applied.len(), 1);
     let audit = applied[0];
@@ -775,13 +769,7 @@ async fn pending_verification_and_retry_have_one_effect() -> Result<()> {
         40,
     )
     .await?;
-    assert!(
-        !fixture
-            .snapshot()
-            .await?
-            .pending_verifications
-            .is_empty()
-    );
+    assert!(!fixture.snapshot().await?.pending_verifications.is_empty());
     assert_eq!(status(&fixture, &issue.id).await?, IssueStatus::InProgress);
 
     let merged = observation(
@@ -812,13 +800,7 @@ async fn pending_verification_and_retry_have_one_effect() -> Result<()> {
     )
     .await?;
     assert_eq!(issue_revision(&fixture, &issue.id).await?, revision);
-    assert!(
-        fixture
-            .snapshot()
-            .await?
-            .pending_verifications
-            .is_empty()
-    );
+    assert!(fixture.snapshot().await?.pending_verifications.is_empty());
     Ok(())
 }
 
@@ -897,10 +879,7 @@ async fn closed_unmerged_notifies_once_and_reopened_leaves_closed_issues_unchang
         52,
     )
     .await?;
-    assert_eq!(
-        status(&fixture, &issue.id).await?,
-        IssueStatus::NotPlanned
-    );
+    assert_eq!(status(&fixture, &issue.id).await?, IssueStatus::NotPlanned);
     assert_eq!(issue_revision(&fixture, &issue.id).await?, closed_issue.revision);
     Ok(())
 }
@@ -911,9 +890,7 @@ async fn task_completion_and_merge_preserve_one_issue_completion() -> Result<()>
     fixture.save_rule(fixture.rule(true)).await?;
 
     let merge_first = fixture.issue(IssueStatus::InProgress, Default::default()).await?;
-    fixture
-        .link(&merge_first.id, 71, IssueLinkRole::Closing, true)
-        .await?;
+    fixture.link(&merge_first.id, 71, IssueLinkRole::Closing, true).await?;
     create_task(&fixture, "thr-01jd0000000000000000000011").await?;
     link_execution(
         &fixture,
@@ -971,9 +948,7 @@ async fn task_completion_and_merge_preserve_one_issue_completion() -> Result<()>
     assert_eq!(closed_events(&fixture, &merge_first.id).await?, 1);
 
     let task_first = fixture.issue(IssueStatus::InProgress, Default::default()).await?;
-    fixture
-        .link(&task_first.id, 72, IssueLinkRole::Closing, true)
-        .await?;
+    fixture.link(&task_first.id, 72, IssueLinkRole::Closing, true).await?;
     create_task(&fixture, "thr-01jd0000000000000000000012").await?;
     link_execution(
         &fixture,

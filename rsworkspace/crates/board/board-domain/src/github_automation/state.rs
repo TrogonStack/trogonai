@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use trogon_decider::{Evolve, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve};
 use trogon_decider_runtime::EventIdentity;
 
 use super::model::*;
@@ -15,14 +15,18 @@ pub const MAX_NOTIFICATIONS: usize = 1_000;
 pub enum GitHubAutomationEvent {
     RuleSaved(AutomationRule),
     LinkSaved(IssueLink),
-    LinkRevoked { key: String },
+    LinkRevoked {
+        key: String,
+    },
     PullRequestObserved(PullRequestFacts),
     ReviewObserved {
         pull: String,
         review: ReviewFact,
     },
     VerificationPendingRecorded(PendingVerification),
-    VerificationPendingCleared { pull: String },
+    VerificationPendingCleared {
+        pull: String,
+    },
     TransitionPlanned(TransitionOperation),
     TransitionSettled {
         operation_id: String,
@@ -106,9 +110,7 @@ impl GitHubAutomationState {
             .into_iter()
             .flat_map(|reviews| reviews.values())
             .filter(|review| {
-                !review.bot
-                    && review.state == ReviewState::Approved
-                    && review.commit_id.as_deref() == Some(head_sha)
+                !review.bot && review.state == ReviewState::Approved && review.commit_id.as_deref() == Some(head_sha)
             })
             .map(|review| review.reviewer.clone())
             .collect()
@@ -194,6 +196,7 @@ impl Evolve<GitHubAutomationEvent> for GitHubAutomationState {
                     .get_mut(operation_id)
                     .ok_or(GitHubAutomationError::OperationMissing)?;
                 if operation.state == OperationState::Pending {
+                    operation.state = OperationState::Skipped;
                     operation.blocked_reason = Some(*reason);
                 }
             }

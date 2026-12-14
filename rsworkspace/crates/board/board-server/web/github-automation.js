@@ -1,5 +1,5 @@
 export function mountGitHubAutomation({ api, element, report, statuses, selectedIssue }) {
-  const dialog = document.querySelector("#githubAutomation");
+  const dialog = document.querySelector("#githubAutomationDialog");
   const body = document.querySelector("#githubAutomationBody");
   let snapshot;
 
@@ -14,6 +14,7 @@ export function mountGitHubAutomation({ api, element, report, statuses, selected
 
   function field(parent, title, input) {
     const label = element("label", undefined, "github-automation-field");
+    input.setAttribute("aria-label", title);
     label.append(element("span", title), input);
     parent.append(label);
     return input;
@@ -73,7 +74,7 @@ export function mountGitHubAutomation({ api, element, report, statuses, selected
     const repository = input("repository", rule?.repositoryId, "number");
     repository.min = "1";
     repository.required = true;
-    field(form, "Repository ID", repository);
+    field(form, "Rule repository ID", repository);
     const branch = input("branch", rule?.allowedBaseBranch || "main");
     branch.required = true;
     field(form, "Allowed base branch", branch);
@@ -104,8 +105,8 @@ export function mountGitHubAutomation({ api, element, report, statuses, selected
           mergeTarget: merge.read(),
         },
       }).then(async () => {
-        report("GitHub automation rule saved");
         await refresh();
+        report("GitHub automation rule saved");
       }).catch(error => report(error.message, true)).finally(() => { save.disabled = false; });
     };
     settings.append(form);
@@ -119,7 +120,7 @@ export function mountGitHubAutomation({ api, element, report, statuses, selected
     const linkRepository = input("link repository", rule?.repositoryId || "", "number");
     linkRepository.min = "1";
     linkRepository.required = true;
-    field(linkForm, "Repository ID", linkRepository);
+    field(linkForm, "Link repository ID", linkRepository);
     const pull = input("pull", "", "number");
     pull.min = "1";
     pull.required = true;
@@ -147,8 +148,8 @@ export function mountGitHubAutomation({ api, element, report, statuses, selected
         role: role.value,
         confirmed: confirmed.checked,
       }).then(async () => {
-        report("GitHub pull request link saved");
         await refresh();
+        report("GitHub pull request link saved");
       }).catch(error => report(error.message, true)).finally(() => { saveLink.disabled = false; });
     };
     links.append(linkForm);

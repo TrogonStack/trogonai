@@ -6,12 +6,10 @@ mod runtime;
 
 pub use board_domain::github_automation::{
     AuditEntry, AuditOutcome, AutomationAccess, AutomationReason, AutomationRule, AutomationTransition,
-    EvaluationContext,
-    GitHubAutomationError, GitHubAutomationState, IssueAutomationFacts, IssueLink, IssueLinkRole,
-    MaintainerAuthority, NotificationRecord, OperationState, PendingVerification, PullRequestFacts,
-    PullRequestNumber, PullRequestObservation, RepositoryId, ReviewObservation, ReviewState,
-    RuleTargetReference, Settlement, TransitionOperation, WorkflowTarget, WorkflowTargetMapper,
-    BaseStatusTargetMapper, GITHUB_AUTOMATION_RULE_ID,
+    BaseStatusTargetMapper, EvaluationContext, GITHUB_AUTOMATION_RULE_ID, GitHubAutomationError, GitHubAutomationState,
+    IssueAutomationFacts, IssueLink, IssueLinkRole, MaintainerAuthority, NotificationRecord, OperationState,
+    PendingVerification, PullRequestFacts, PullRequestNumber, PullRequestObservation, RepositoryId, ReviewObservation,
+    ReviewState, RuleTargetReference, Settlement, TransitionOperation, WorkflowTarget, WorkflowTargetMapper,
 };
 
 use anyhow::Result;

@@ -11,8 +11,8 @@ use super::types::{
     GitHubActor, GitHubChange, GitHubChangeAction, GitHubCommand, GitHubImport, GitHubTarget, GitHubVersion,
 };
 use crate::github_automation::{
-    AutomationTransition, GitHubAutomationInbound, PendingVerification, PullRequestNumber,
-    PullRequestObservation, RepositoryId, ReviewObservation, ReviewState,
+    AutomationTransition, GitHubAutomationInbound, PendingVerification, PullRequestNumber, PullRequestObservation,
+    RepositoryId, ReviewObservation, ReviewState,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -222,12 +222,7 @@ pub fn translate(
 /// Extracts only the routing identity of a pull request delivery whose full
 /// state could not be established. The resulting command records pending
 /// verification; it never supplies status facts.
-pub fn pending(
-    event: &str,
-    delivery_id: &str,
-    payload: &[u8],
-    reason: &str,
-) -> Option<(u64, GitHubCommand)> {
+pub fn pending(event: &str, delivery_id: &str, payload: &[u8], reason: &str) -> Option<(u64, GitHubCommand)> {
     if !matches!(event, "pull_request" | "pull_request_review") {
         return None;
     }
@@ -369,18 +364,19 @@ fn pull_request(
             pull_content(&event.pull_request),
             links(&scope, body),
         ),
-        "labeled" | "unlabeled" | "closed" | "reopened" | "synchronize" | "ready_for_review"
-        | "converted_to_draft" => vec![change(
-            external_channel,
-            thread,
-            actor,
-            version,
-            GitHubTarget::Root,
-            GitHubChangeAction::Labels {
-                labels,
-                head_change: action == "synchronize",
-            },
-        )],
+        "labeled" | "unlabeled" | "closed" | "reopened" | "synchronize" | "ready_for_review" | "converted_to_draft" => {
+            vec![change(
+                external_channel,
+                thread,
+                actor,
+                version,
+                GitHubTarget::Root,
+                GitHubChangeAction::Labels {
+                    labels,
+                    head_change: action == "synchronize",
+                },
+            )]
+        }
         "deleted" => vec![change(
             external_channel,
             thread,
@@ -637,8 +633,8 @@ fn pull_automation(
         .ok_or_else(|| GitHubPayloadError("repository id must be positive".into()))?;
     let number = PullRequestNumber::new(event.pull_request.number)
         .ok_or_else(|| GitHubPayloadError("pull request number must be positive".into()))?;
-    Ok(Some(GitHubCommand::Automation(
-        GitHubAutomationInbound::PullRequest(PullRequestObservation {
+    Ok(Some(GitHubCommand::Automation(GitHubAutomationInbound::PullRequest(
+        PullRequestObservation {
             repository_id,
             number,
             state: event.pull_request.state.clone(),
@@ -650,8 +646,8 @@ fn pull_automation(
             updated_at: version.updated_at,
             trigger,
             delivery_id: delivery_id.to_owned(),
-        }),
-    )))
+        },
+    ))))
 }
 
 /// An edit rewrites the body, then refreshes what the new body links to.

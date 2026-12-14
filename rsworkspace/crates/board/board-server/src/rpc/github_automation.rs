@@ -1,9 +1,9 @@
 use super::{Gateway, RpcResult, api, invalid, service_error};
 use board_domain::issue::IssueStatus;
 use board_runtime::github_automation::{
-    AuditEntry, AutomationRule, GitHubAutomationSnapshot, IssueLink, NotificationRecord,
-    PendingVerification, PullRequestFacts, RepositoryId, RevokeGitHubAutomationLink,
-    RuleTargetReference, SaveGitHubAutomationLink, WorkflowTarget,
+    AuditEntry, AutomationRule, GitHubAutomationSnapshot, IssueLink, NotificationRecord, PendingVerification,
+    PullRequestFacts, RepositoryId, RevokeGitHubAutomationLink, RuleTargetReference, SaveGitHubAutomationLink,
+    WorkflowTarget,
 };
 use connectrpc::{RequestContext, Response, ServiceRequest, ServiceResult};
 
@@ -105,10 +105,7 @@ fn audit_out(value: &AuditEntry) -> api::GitHubAutomationAudit {
         outcome: value.outcome.as_str().into(),
         reason: value.reason.map_or("", |reason| reason.as_str()).into(),
         previous_status: value.previous_status.as_ref().map(|status| status_out(status).into()),
-        resulting_status: value
-            .resulting_status
-            .as_ref()
-            .map(|status| status_out(status).into()),
+        resulting_status: value.resulting_status.as_ref().map(|status| status_out(status).into()),
         step_id: value.step_id.clone(),
         actor: value.actor.clone(),
         delivery_id: value.delivery_id.clone(),

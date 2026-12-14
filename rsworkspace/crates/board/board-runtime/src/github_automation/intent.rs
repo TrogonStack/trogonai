@@ -51,20 +51,14 @@ pub(super) fn observe_pull_request(
     observation: PullRequestObservation,
     context: EvaluationContext,
 ) -> AutomationIntent {
-    AutomationIntent::ObservePullRequest {
-        observation,
-        context,
-    }
+    AutomationIntent::ObservePullRequest { observation, context }
 }
 
 pub(super) fn observe_review(review: ReviewObservation, context: EvaluationContext) -> AutomationIntent {
     AutomationIntent::ObserveReview { review, context }
 }
 
-pub(super) fn mark_verification_pending(
-    pending: PendingVerification,
-    context: EvaluationContext,
-) -> AutomationIntent {
+pub(super) fn mark_verification_pending(pending: PendingVerification, context: EvaluationContext) -> AutomationIntent {
     AutomationIntent::MarkVerificationPending { pending, context }
 }
 

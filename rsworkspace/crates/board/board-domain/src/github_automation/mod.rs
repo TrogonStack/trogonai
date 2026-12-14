@@ -9,8 +9,7 @@ mod state;
 pub use decider::GitHubAutomationCommand;
 pub use model::*;
 pub use state::{
-    GITHUB_AUTOMATION_EVENT_TYPE, GitHubAutomationEvent, GitHubAutomationState, MAX_AUDIT_ENTRIES,
-    MAX_NOTIFICATIONS,
+    GITHUB_AUTOMATION_EVENT_TYPE, GitHubAutomationEvent, GitHubAutomationState, MAX_AUDIT_ENTRIES, MAX_NOTIFICATIONS,
 };
 
 #[cfg(test)]

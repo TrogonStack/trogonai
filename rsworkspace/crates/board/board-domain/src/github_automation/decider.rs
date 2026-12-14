@@ -40,17 +40,12 @@ impl Decider for GitHubAutomationCommand {
             AutomationIntent::SaveRule(input) => save_rule(state, input)?,
             AutomationIntent::SaveLink(input) => save_link(state, input)?,
             AutomationIntent::RevokeLink(input) => revoke_link(state, input)?,
-            AutomationIntent::ObservePullRequest {
-                observation,
-                context,
-            } => observe_pull_request(state, observation, context)?,
+            AutomationIntent::ObservePullRequest { observation, context } => {
+                observe_pull_request(state, observation, context)?
+            }
             AutomationIntent::ObserveReview { review, context } => observe_review(state, review, context)?,
-            AutomationIntent::MarkVerificationPending { pending, context } => {
-                mark_pending(state, pending, context)
-            }
-            AutomationIntent::Reevaluate { issue_id, context } => {
-                reevaluate(state, issue_id.as_deref(), context)?
-            }
+            AutomationIntent::MarkVerificationPending { pending, context } => mark_pending(state, pending, context),
+            AutomationIntent::Reevaluate { issue_id, context } => reevaluate(state, issue_id.as_deref(), context)?,
             AutomationIntent::SettleTransition {
                 operation_id,
                 outcome,
@@ -227,7 +222,10 @@ fn observe_review(
         .get(&key)
         .and_then(|reviews| reviews.get(&review.reviewer))
         .is_some_and(|current| {
-            current.submitted_at == review.submitted_at && current.review_id == review.review_id
+            current.submitted_at == review.submitted_at
+                && current.review_id == review.review_id
+                && current.state == review.state
+                && current.commit_id == review.commit_id
         })
     {
         return Err(GitHubAutomationError::AlreadyApplied);
@@ -337,13 +335,7 @@ fn reevaluate(
     }
     let mut planner = Planner::new();
     for (link, delivery_id) in pending_audits {
-        planner.pending(
-            &view,
-            &link,
-            &delivery_id,
-            context,
-            timestamp(context.now_ms),
-        );
+        planner.pending(&view, &link, &delivery_id, context, timestamp(context.now_ms));
     }
     for (link, facts) in evaluations {
         evaluate_link(
@@ -548,6 +540,7 @@ impl Planner {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn notification(
         &mut self,
         state: &GitHubAutomationState,
@@ -566,9 +559,9 @@ impl Planner {
         {
             return;
         }
-        self.events.push(GitHubAutomationEvent::NotificationRecorded(
-            NotificationRecord {
-                id: fingerprint(&[dedupe.clone()]),
+        self.events
+            .push(GitHubAutomationEvent::NotificationRecorded(NotificationRecord {
+                id: fingerprint(std::slice::from_ref(&dedupe)),
                 issue_id: link.issue_id.clone(),
                 assignee: assignee.to_owned(),
                 repository_id: link.repository_id,
@@ -577,10 +570,10 @@ impl Planner {
                 dedupe_key: dedupe,
                 sent: false,
                 created_at_ms: context.now_ms.max(observed_at.timestamp_millis().max(0) as u64),
-            },
-        ));
+            }));
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn operation(
         &mut self,
         state: &GitHubAutomationState,
@@ -594,31 +587,32 @@ impl Planner {
         observed_at: DateTime<chrono::Utc>,
         dedupe: String,
     ) {
-        let operation_id = fingerprint(&[dedupe.clone()]);
+        let operation_id = fingerprint(std::slice::from_ref(&dedupe));
         if state.operations.contains_key(&operation_id) || !self.operations.insert(operation_id.clone()) {
             return;
         }
-        self.events.push(GitHubAutomationEvent::TransitionPlanned(TransitionOperation {
-            id: operation_id,
-            issue_id: link.issue_id.clone(),
-            link_key: link.key(),
-            repository_id: link.repository_id,
-            pull_number: link.pull_number,
-            rule_id: rule.id.clone(),
-            rule_version: rule.revision,
-            trigger,
-            expected_issue_revision: issue.revision,
-            previous_status: issue.status.clone(),
-            target,
-            state: OperationState::Pending,
-            blocked_reason: None,
-            resulting_issue_revision: None,
-            actor: context.actor.clone(),
-            delivery_id: delivery_id.to_owned(),
-            observed_at_ms: observed_at.timestamp_millis().max(0) as u64,
-            created_at_ms: context.now_ms,
-            settled_at_ms: None,
-        }));
+        self.events
+            .push(GitHubAutomationEvent::TransitionPlanned(TransitionOperation {
+                id: operation_id,
+                issue_id: link.issue_id.clone(),
+                link_key: link.key(),
+                repository_id: link.repository_id,
+                pull_number: link.pull_number,
+                rule_id: rule.id.clone(),
+                rule_version: rule.revision,
+                trigger,
+                expected_issue_revision: issue.revision,
+                previous_status: issue.status.clone(),
+                target,
+                state: OperationState::Pending,
+                blocked_reason: None,
+                resulting_issue_revision: None,
+                actor: context.actor.clone(),
+                delivery_id: delivery_id.to_owned(),
+                observed_at_ms: observed_at.timestamp_millis().max(0) as u64,
+                created_at_ms: context.now_ms,
+                settled_at_ms: None,
+            }));
     }
 
     fn operation_audit(
@@ -643,8 +637,7 @@ impl Planner {
             outcome,
             reason,
             previous_status: Some(operation.previous_status.clone()),
-            resulting_status: (outcome == AuditOutcome::Applied)
-                .then(|| operation.target.base_status.clone()),
+            resulting_status: (outcome == AuditOutcome::Applied).then(|| operation.target.base_status.clone()),
             step_id: operation.target.step_id.clone(),
             actor: operation.actor.clone(),
             delivery_id: operation.delivery_id.clone(),
@@ -759,12 +752,7 @@ fn evaluate_link(
         );
         return;
     };
-    if !context
-        .maintainer_access
-        .get(&link.key())
-        .copied()
-        .unwrap_or(false)
-    {
+    if !context.maintainer_access.get(&link.key()).copied().unwrap_or(false) {
         planner.audit(
             state,
             link,
@@ -800,21 +788,14 @@ fn evaluate_link(
             context,
             &delivery_id,
             facts.updated_at,
-            &format!(
-                "branch:{}:{}:{}",
-                rule.revision,
-                link.key(),
-                facts.base_branch
-            ),
+            &format!("branch:{}:{}:{}", rule.revision, link.key(), facts.base_branch),
         );
         return;
     }
     let access = context.access.get(&link.issue_id).cloned().unwrap_or_default();
     let action = effective_action(trigger, facts);
     match action {
-        AutomationTransition::Merged => {
-            merge_gate(planner, state, link, &rule, issue, facts, access, context, trigger)
-        }
+        AutomationTransition::Merged => merge_gate(planner, state, link, &rule, issue, facts, access, context, trigger),
         AutomationTransition::ClosedUnmerged => {
             closed_unmerged(planner, state, link, &rule, issue, facts, access, context, trigger)
         }
@@ -849,10 +830,7 @@ fn evaluate_link(
     }
 }
 
-fn effective_action(
-    trigger: AutomationTransition,
-    facts: &PullRequestFacts,
-) -> AutomationTransition {
+fn effective_action(trigger: AutomationTransition, facts: &PullRequestFacts) -> AutomationTransition {
     match trigger {
         AutomationTransition::Reevaluation
         | AutomationTransition::ReviewSubmitted
@@ -871,6 +849,7 @@ fn effective_action(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn require_write_access(
     planner: &mut Planner,
     state: &GitHubAutomationState,
@@ -1369,8 +1348,28 @@ fn plan_transition(
         );
         return;
     };
-    let operation_id = fingerprint(&[dedupe.clone()]);
+    let operation_id = fingerprint(std::slice::from_ref(&dedupe));
     if let Some(existing) = state.operations.get(&operation_id) {
+        if existing.blocked_reason == Some(AutomationReason::PermissionChanged) {
+            let retry = format!("{dedupe}:retry:{}", issue.revision);
+            let retry_id = fingerprint(std::slice::from_ref(&retry));
+            if state.operations.contains_key(&retry_id) {
+                return;
+            }
+            planner.operation(
+                state,
+                link,
+                rule,
+                trigger,
+                issue,
+                target,
+                context,
+                delivery_id,
+                observed_at,
+                retry,
+            );
+            return;
+        }
         let reason = match existing.state {
             OperationState::Applied => AutomationReason::AlreadyApplied,
             OperationState::Skipped => existing.blocked_reason.unwrap_or(AutomationReason::AlreadyApplied),

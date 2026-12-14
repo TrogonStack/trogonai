@@ -8,14 +8,13 @@ use board_domain::thread::{Content, ThreadAction, ThreadCommand};
 
 use super::{
     AutomationAccess, AutomationReason, AutomationRule, EvaluationContext, GitHubAutomationInbound,
-    GitHubAutomationSnapshot, IssueAutomationFacts, IssueLink, IssueLinkRole, MaintainerAuthority,
-    PendingVerification, PullRequestObservation, RepositoryId, RevokeGitHubAutomationLink,
-    SaveGitHubAutomationLink, Settlement,
+    GitHubAutomationSnapshot, IssueAutomationFacts, IssueLink, IssueLinkRole, MaintainerAuthority, PendingVerification,
+    PullRequestObservation, RepositoryId, RevokeGitHubAutomationLink, SaveGitHubAutomationLink, Settlement,
 };
+use crate::Store;
 use crate::access::{AccessError, Caller};
 use crate::clock::clock_ms;
 use crate::gateway_ingress::GatewayCommandContext;
-use crate::Store;
 
 fn require_board_maintainer(board: &Board, caller: &Caller) -> Result<()> {
     ensure!(
@@ -34,7 +33,11 @@ fn require_board_maintainer(board: &Board, caller: &Caller) -> Result<()> {
     Ok(())
 }
 
-fn require_channel_maintainer(board: &Board, caller: &Caller, channel: &board_domain::board::ChannelPath) -> Result<()> {
+fn require_channel_maintainer(
+    board: &Board,
+    caller: &Caller,
+    channel: &board_domain::board::ChannelPath,
+) -> Result<()> {
     require_board_maintainer(board, caller)?;
     ensure!(
         board
@@ -55,11 +58,7 @@ fn parse_pull_number(value: u64) -> Result<super::PullRequestNumber> {
 }
 
 impl Store {
-    pub async fn github_automation_snapshot(
-        &self,
-        board: &str,
-        caller: &Caller,
-    ) -> Result<GitHubAutomationSnapshot> {
+    pub async fn github_automation_snapshot(&self, board: &str, caller: &Caller) -> Result<GitHubAutomationSnapshot> {
         let board_state = self.board_state(board).await?;
         require_board_maintainer(&board_state, caller)?;
         let state = self.github_automation_state(board).await?;
@@ -136,10 +135,7 @@ impl Store {
             ensure!(bound, "GitHub repository is not bound to this Board");
         }
         let state = self
-            .run_github_automation_intent(
-                board,
-                super::intent::save_rule(expected_revision, rule),
-            )
+            .run_github_automation_intent(board, super::intent::save_rule(expected_revision, rule))
             .await?;
         state.rule.context("automation rule was not saved")
     }
@@ -182,11 +178,7 @@ impl Store {
             )
             .await?;
         let key = board_domain::github_automation::link_key(repository_id, pull_number, &request.issue_id);
-        state
-            .links
-            .get(&key)
-            .cloned()
-            .context("automation link was not saved")
+        state.links.get(&key).cloned().context("automation link was not saved")
     }
 
     pub async fn revoke_github_automation_link(
@@ -246,11 +238,8 @@ impl Store {
                 repository_bound,
             )
             .await?;
-        self.run_github_automation_intent(
-            board,
-            super::intent::reevaluate(issue_id.map(str::to_owned), context),
-        )
-        .await?;
+        self.run_github_automation_intent(board, super::intent::reevaluate(issue_id.map(str::to_owned), context))
+            .await?;
         self.settle_github_automation(board, caller).await?;
         self.deliver_github_automation_notifications(board, caller).await?;
         self.github_automation_snapshot(board, caller).await
@@ -324,11 +313,8 @@ impl Store {
                 repository_bound,
             )
             .await?;
-        self.run_github_automation_intent(
-            context.board,
-            super::intent::observe_review(review, evaluation),
-        )
-        .await?;
+        self.run_github_automation_intent(context.board, super::intent::observe_review(review, evaluation))
+            .await?;
         Ok(())
     }
 
@@ -390,9 +376,7 @@ impl Store {
                 maintainer_access.insert(link.key(), false);
                 continue;
             };
-            let rights = board_state
-                .resolve(&caller.access, &issue.data.channel)
-                .permissions;
+            let rights = board_state.resolve(&caller.access, &issue.data.channel).permissions;
             access.insert(
                 issue.id.clone(),
                 AutomationAccess {
@@ -402,7 +386,10 @@ impl Store {
                 },
             );
             let authority = link.confirmed_by.access_context();
-            let maintainer = link.confirmed_by.role_cap.contains(&board_domain::board::Permission::Manage)
+            let maintainer = link
+                .confirmed_by
+                .role_cap
+                .contains(&board_domain::board::Permission::Manage)
                 && board_state
                     .resolve(&authority, &issue.data.channel)
                     .permissions
@@ -436,22 +423,17 @@ impl Store {
             let Some(operation) = state
                 .operations
                 .values()
-                .find(|operation| operation.state == super::OperationState::Pending)
+                .find(|operation| {
+                    operation.state == super::OperationState::Pending && operation.blocked_reason.is_none()
+                })
                 .cloned()
             else {
                 return Ok(());
             };
-            if self
-                .get_issue(board, caller, &operation.issue_id)
-                .await
-                .is_err()
-            {
+            if self.get_issue(board, caller, &operation.issue_id).await.is_err() {
                 return Ok(());
             }
-            match self
-                .apply_github_automation_status(board, caller, &operation)
-                .await
-            {
+            match self.apply_github_automation_status(board, caller, &operation).await {
                 Ok(issue) => {
                     self.run_github_automation_intent(
                         board,
@@ -489,11 +471,7 @@ impl Store {
                 {
                     self.run_github_automation_intent(
                         board,
-                        super::intent::block(
-                            operation.id.clone(),
-                            AutomationReason::PermissionChanged,
-                            clock_ms()?,
-                        ),
+                        super::intent::block(operation.id.clone(), AutomationReason::PermissionChanged, clock_ms()?),
                     )
                     .await?;
                     return Ok(());

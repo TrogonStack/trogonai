@@ -1,7 +1,7 @@
 use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation};
 
 use super::types::{GitHubChangeAction, GitHubTarget};
-use super::{GitHubCommand, GitHubTranslator};
+use super::{GitHubAutomationInbound, GitHubCommand, GitHubTranslator};
 use crate::gateway_ingress::{GatewayDelivery, GatewayDeliveryId, GatewayFailureKind, GatewayTranslator};
 
 fn delivery(event: &str, delivery_id: &str, payload: Vec<u8>) -> GatewayDelivery {
@@ -211,6 +211,16 @@ async fn submitted_review_becomes_a_reply() {
     assert_eq!(import.thread, "github:acme:repository:987654321:pull:23");
     assert_eq!(import.message, "github:acme:review:987654321:777001");
     assert_eq!(import.actor.handle(), "github:user:404");
+    let GitHubCommand::Automation(GitHubAutomationInbound::Review(review)) = &commands[1] else {
+        panic!("expected review automation observation");
+    };
+    assert_eq!(review.review_id, 777001);
+    assert_eq!(review.reviewer, "github:user:404");
+    assert_eq!(review.state, crate::github_automation::ReviewState::Approved);
+    assert_eq!(
+        review.commit_id.as_deref(),
+        Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    );
 }
 
 #[tokio::test]

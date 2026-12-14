@@ -131,15 +131,11 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 board_runtime::github_automation::GitHubAutomationError::RuleMissing
                 | board_runtime::github_automation::GitHubAutomationError::LinkMissing
                 | board_runtime::github_automation::GitHubAutomationError::OperationMissing
-                | board_runtime::github_automation::GitHubAutomationError::NotificationMissing => {
-                    ErrorCode::NotFound
-                }
+                | board_runtime::github_automation::GitHubAutomationError::NotificationMissing => ErrorCode::NotFound,
                 board_runtime::github_automation::GitHubAutomationError::AlreadyApplied => {
                     ErrorCode::FailedPrecondition
                 }
-                board_runtime::github_automation::GitHubAutomationError::Invalid(_) => {
-                    ErrorCode::InvalidArgument
-                }
+                board_runtime::github_automation::GitHubAutomationError::Invalid(_) => ErrorCode::InvalidArgument,
             };
             return ConnectError::new(code, e.to_string());
         }
