@@ -12,6 +12,8 @@ use board_runtime::Store;
 use board_runtime::access::Caller;
 use board_runtime::feed::{EventFilter, Feed, FeedPayload};
 use board_runtime::issue_relationships::BoardCallers;
+#[cfg(feature = "test-support")]
+use board_runtime::issues::transfers::test_hook::{CrashAfter, INTERRUPT};
 
 const A: &str = "brd-01jd0000000000000000000100";
 const B: &str = "brd-01jd0000000000000000000101";
@@ -551,5 +553,104 @@ async fn custom_duplicate_steps_require_a_visible_target() -> Result<()> {
         )
         .await?;
     assert_eq!(legacy.workflow_step_id, Some(step("wfs-duplicate-review")));
+    Ok(())
+}
+
+fn retire_investigating(confirmed_issue_count: u64) -> WorkflowIntent {
+    WorkflowIntent::RetireStep {
+        step_id: step("wfs-investigating"),
+        replacement_id: Some(step("wfs-in-progress")),
+        confirmed_issue_count,
+        confirmed_rule_count: 0,
+    }
+}
+
+#[tokio::test]
+async fn retirement_guard_requires_visibility_of_every_affected_issue() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let who = owner();
+    boards(&store, &who).await?;
+    add_step(&store, &who, A, 0, "wfs-investigating", "Investigating", 3).await?;
+    let editor = caller("editor", [Permission::Manage, Permission::Read]);
+    for (id, pattern, grantee) in [("editor-all", "*", &editor), ("owner-eng", "eng", &who)] {
+        store
+            .mutate_board(
+                A,
+                &who,
+                BoardAction::Grant(board_domain::board::Grant {
+                    id: id.into(),
+                    pattern: pattern.to_owned().try_into()?,
+                    grantee: board_domain::board::Grantee::Individual(grantee.access.principal.clone()),
+                    permissions: grantee.access.role_cap.clone(),
+                }),
+            )
+            .await?;
+    }
+    let issue = store
+        .create_issue_at_step(
+            A,
+            &who,
+            data("Private", IssueStatus::InProgress),
+            step("wfs-investigating"),
+            None,
+        )
+        .await?;
+    assert!(store.can_edit_board_workflow(A, &editor).await?);
+    let (_, visible) = store.board_workflow_with_usage(A, &editor).await?;
+    assert_eq!(visible["wfs-investigating"], 0);
+    for count in [0, 1] {
+        let error = store
+            .change_workflow(A, &editor, 1, retire_investigating(count))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error.downcast_ref::<board_runtime::access::AccessError>(),
+                Some(board_runtime::access::AccessError::Denied)
+            ),
+            "private membership must be checked before reporting or accepting counts: {error:#}"
+        );
+    }
+    assert_eq!(store.board_workflow(A, &who).await?.revision, 1);
+    let unchanged = store.get_issue(A, &who, &issue.id).await?;
+    assert_eq!(unchanged.workflow_step_id, Some(step("wfs-investigating")));
+    store.change_workflow(A, &who, 1, retire_investigating(1)).await?;
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn retirement_guard_preserves_a_transfer_locked_issue_until_recovery() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let who = owner();
+    boards(&store, &who).await?;
+    add_step(&store, &who, A, 0, "wfs-investigating", "Investigating", 3).await?;
+    let issue = store
+        .create_issue_at_step(
+            A,
+            &who,
+            data("Transfer", IssueStatus::InProgress),
+            step("wfs-investigating"),
+            None,
+        )
+        .await?;
+    let callers = Credentials(who.clone(), None);
+    let transfer = || store.transfer_issue(A, &callers, &issue.id, B, None, "retire");
+    let interrupted = INTERRUPT.scope(CrashAfter::SourceLock, transfer()).await.unwrap_err();
+    assert!(interrupted.to_string().contains("simulated transfer interruption"));
+    let error = store
+        .change_workflow(A, &who, 1, retire_investigating(1))
+        .await
+        .expect_err("a retirement must not remap a transfer-locked issue");
+    assert!(matches!(
+        error.downcast_ref::<board_domain::issue::IssueError>(),
+        Some(board_domain::issue::IssueError::TransferLocked { .. })
+    ));
+    assert_eq!(store.board_workflow(A, &who).await?.revision, 1);
+    let receipt = transfer().await?;
+    assert_eq!(receipt.destination.board, B);
+    store.change_workflow(A, &who, 1, retire_investigating(0)).await?;
     Ok(())
 }
