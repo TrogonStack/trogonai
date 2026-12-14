@@ -780,3 +780,94 @@ fn assert_issue_error(error: &anyhow::Error) -> bool {
         .chain()
         .any(|cause| matches!(cause.downcast_ref::<IssueError>(), Some(IssueError::RevisionConflict)))
 }
+
+#[tokio::test]
+async fn triage_submission_retry_survives_reviewer_directory_outage() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    store
+        .mutate_board(
+            BOARD,
+            &owner(),
+            BoardAction::Create {
+                name: "Engineering".into(),
+            },
+        )
+        .await?;
+    store
+        .save_issue_form(
+            BOARD,
+            &owner(),
+            0,
+            form(vec![TriageRoutingRule {
+                id: "billing".into(),
+                label: "Billing".into(),
+                reviewer: "owner".into(),
+            }]),
+        )
+        .await?;
+    let first = intake(&store, &BTreeMap::from([("owner".into(), owner())]), "retry").await?;
+    let retry = store
+        .submit_issue_form_with_triage(
+            BOARD,
+            &owner(),
+            submission(),
+            Some("retry"),
+            |_, _| async { Ok(BTreeSet::new()) },
+            |_, _| async { anyhow::bail!("retry consulted the unavailable directory") },
+        )
+        .await;
+    assert!(
+        retry.is_ok(),
+        "a recorded submission must not resolve the reviewer again"
+    );
+    let retry = retry?;
+    assert_eq!(retry.issue.id, first.issue.id);
+    assert_eq!(retry.triage_entry, first.triage_entry);
+    Ok(())
+}
+
+#[tokio::test]
+async fn triage_submission_keeps_the_queue_private_on_creation_and_retry() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    store
+        .mutate_board(
+            BOARD,
+            &owner(),
+            BoardAction::Create {
+                name: "Engineering".into(),
+            },
+        )
+        .await?;
+    store.save_issue_form(BOARD, &owner(), 0, form(Vec::new())).await?;
+    let reporter = caller("reporter", &[Permission::Read, Permission::Post]);
+    grant(&store, &reporter, "reporter", &[Permission::Read, Permission::Post]).await?;
+    let submit = || {
+        store.submit_issue_form_with_triage(
+            BOARD,
+            &reporter,
+            submission(),
+            Some("private"),
+            |_, _| async { Ok(BTreeSet::new()) },
+            |_, _| async { Ok(None) },
+        )
+    };
+    let first = submit().await?;
+    let entry = store.triage_for_issue(BOARD, &owner(), &first.issue.id).await?.unwrap();
+    store
+        .decline_triage_entry(BOARD, &owner(), &entry.id, entry.revision, "Internal note", None)
+        .await?;
+    let retry = submit().await?;
+    assert_eq!(first.issue.id, retry.issue.id);
+    assert!(
+        retry.triage_entry.is_none(),
+        "private decision returned to the reporter"
+    );
+    assert!(first.triage_entry.is_none(), "queue entry returned to the reporter");
+    assert_eq!(
+        store.list_triage_entries(BOARD, &owner(), TriageView::All).await?.len(),
+        1
+    );
+    Ok(())
+}
