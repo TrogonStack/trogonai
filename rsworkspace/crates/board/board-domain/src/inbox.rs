@@ -272,7 +272,10 @@ impl Evolve<v1::InboxEvent> for InboxState {
                 }
                 if !observed.review_source_id.is_empty() {
                     if observed.review_active {
-                        let current = item.review_revisions.entry(observed.review_source_id.clone()).or_insert(0);
+                        let current = item
+                            .review_revisions
+                            .entry(observed.review_source_id.clone())
+                            .or_insert(0);
                         *current = (*current).max(observed.review_revision);
                     } else if item
                         .review_revisions
@@ -465,8 +468,8 @@ impl Decider for ObserveInbox {
         {
             reasons.push(observed_reason(&review.context, InboxReasonKind::ReviewRequest, 0));
         }
-        let assignees_changed = command.assignees.is_some()
-            && item.is_some_and(|item| Some(&item.assignees) != command.assignees.as_ref());
+        let assignees_changed =
+            command.assignees.is_some() && item.is_some_and(|item| Some(&item.assignees) != command.assignees.as_ref());
         let mention_changed = command.mention_origin.as_ref().is_some_and(|origin| {
             item.and_then(|item| item.mention_observed.get(origin)).copied() != Some(command.mentioned)
         });
@@ -683,7 +686,10 @@ impl Decider for SuppressInboxReminder {
         {
             return Err(InboxError::ReminderMissing);
         }
-        Ok(Decision::event(reminder_suppressed_event(&command.issue_id, &reminder.id)))
+        Ok(Decision::event(reminder_suppressed_event(
+            &command.issue_id,
+            &reminder.id,
+        )))
     }
 }
 
@@ -702,9 +708,10 @@ impl Decider for RetractInboxReview {
         let item = state.items.get(&command.issue_id).ok_or(InboxError::Missing)?;
         let known = match item.review_revisions.get(&command.source_id) {
             Some(revision) => *revision <= command.revision,
-            None => item.reasons.values().any(|reason| {
-                reason.kind == InboxReasonKind::ReviewRequest && reason.source_id == command.source_id
-            }),
+            None => item
+                .reasons
+                .values()
+                .any(|reason| reason.kind == InboxReasonKind::ReviewRequest && reason.source_id == command.source_id),
         };
         if !known {
             return Err(InboxError::NoAttention);
@@ -739,6 +746,10 @@ impl Decider for AdvanceInboxScan {
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the protocol event shape keeps these fields together"
+)]
 pub(crate) fn attention_event(
     issue_id: &str,
     source_key: &str,

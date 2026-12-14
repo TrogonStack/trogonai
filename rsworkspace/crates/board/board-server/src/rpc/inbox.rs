@@ -96,13 +96,7 @@ impl Gateway {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
         self.store
-            .acknowledge_inbox(
-                &p.board_id,
-                &caller,
-                &p.issue_id,
-                p.through_revision,
-                p.if_revision,
-            )
+            .acknowledge_inbox(&p.board_id, &caller, &p.issue_id, p.through_revision, p.if_revision)
             .await
             .map_err(service_error)?;
         self.inbox_response(
@@ -123,7 +117,7 @@ impl Gateway {
         ctx: RequestContext,
         input: ServiceRequest<'_, api::MarkInboxReadRequest>,
     ) -> ServiceResult<api::ReadInboxResponse> {
-        self.handle_mark_inbox_read(ctx, input).await
+        Box::pin(self.handle_mark_inbox_read(ctx, input)).await
     }
 
     pub(super) async fn handle_dismiss_inbox_item(
@@ -134,13 +128,7 @@ impl Gateway {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
         self.store
-            .dismiss_inbox(
-                &p.board_id,
-                &caller,
-                &p.issue_id,
-                p.through_revision,
-                p.if_revision,
-            )
+            .dismiss_inbox(&p.board_id, &caller, &p.issue_id, p.through_revision, p.if_revision)
             .await
             .map_err(service_error)?;
         self.inbox_response(
@@ -195,13 +183,7 @@ impl Gateway {
             .filter(|id| !id.trim().is_empty())
             .unwrap_or_else(|| format!("reminder:{}:{}", p.issue_id, p.remind_at_ms));
         self.store
-            .set_inbox_reminder(
-                &p.board_id,
-                &caller,
-                &p.issue_id,
-                &reminder_id,
-                p.remind_at_ms,
-            )
+            .set_inbox_reminder(&p.board_id, &caller, &p.issue_id, &reminder_id, p.remind_at_ms)
             .await
             .map_err(service_error)?;
         self.inbox_response(

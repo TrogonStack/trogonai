@@ -65,6 +65,10 @@ impl IssueFeedFacts {
     }
 }
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "feed payloads are read in place and only selected variants are retained"
+)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "aggregate", content = "event", rename_all = "snake_case")]
 pub enum FeedPayload {

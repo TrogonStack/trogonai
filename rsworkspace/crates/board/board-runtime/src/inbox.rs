@@ -19,7 +19,7 @@ use board_domain::{
     inbox::{
         AcknowledgeInbox, AdvanceInboxScan, DismissInbox, InboxError, InboxItem, InboxOwner, InboxReasonKind,
         InboxState, ObserveInbox, ReasonContext, RetractInboxReview, ReviewObservation, ScheduleInboxReminder,
-        SnoozeInbox, SurfaceInboxReminder, SuppressInboxReminder,
+        SnoozeInbox, SuppressInboxReminder, SurfaceInboxReminder,
     },
     thread::ThreadChangeCase,
 };
@@ -52,6 +52,10 @@ where
         self.key
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "scoped command dispatch must delegate to the wrapped decider"
+    )]
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match C::decide(state, command.command)? {
             Decision::Events(events) => Ok(Decision::Events(events)),
@@ -160,12 +164,7 @@ impl Store {
 
     async fn run_inbox<C>(&self, board: &str, recipient: &InboxOwner, command: &C) -> Result<Result<(), InboxError>>
     where
-        C: Decider<
-                StreamId = str,
-                State = InboxState,
-                Event = v1::InboxEvent,
-                DecideError = InboxError,
-            > + Sync,
+        C: Decider<StreamId = str, State = InboxState, Event = v1::InboxEvent, DecideError = InboxError> + Sync,
     {
         let key = key_for(board, recipient)?;
         let store = self.inbox.store()?;
@@ -209,7 +208,13 @@ impl Store {
         let now = current_time();
         loop {
             let scanned = Feed::new(self)
-                .scan_page(board, &caller.access, after.as_ref(), &EventFilter::default(), SCAN_PAGE)
+                .scan_page(
+                    board,
+                    &caller.access,
+                    after.as_ref(),
+                    &EventFilter::default(),
+                    SCAN_PAGE,
+                )
                 .await?;
             if scanned.is_empty() {
                 break;
@@ -293,13 +298,7 @@ impl Store {
                         .and_then(|message| message.mentions.as_option())
                         .is_some_and(|mentions| mentions.values.iter().any(|id| id == &recipient.actor));
                 let _ = issue;
-                (
-                    issue_id,
-                    None,
-                    context,
-                    mention_change.then_some(message_id),
-                    mentioned,
-                )
+                (issue_id, None, context, mention_change.then_some(message_id), mentioned)
             }
             FeedPayload::Artifact { issue, .. } => {
                 let Ok(_) = self.get_issue(board, caller, issue).await else {
@@ -467,7 +466,14 @@ impl Store {
             right
                 .revision
                 .cmp(&left.revision)
-                .then_with(|| right.reasons.iter().map(|reason| reason.occurred_at_ms).max().cmp(&left.reasons.iter().map(|reason| reason.occurred_at_ms).max()))
+                .then_with(|| {
+                    right
+                        .reasons
+                        .iter()
+                        .map(|reason| reason.occurred_at_ms)
+                        .max()
+                        .cmp(&left.reasons.iter().map(|reason| reason.occurred_at_ms).max())
+                })
                 .then_with(|| left.issue_id.cmp(&right.issue_id))
         });
         if options.limit > 0 {
@@ -636,7 +642,10 @@ impl Store {
     ) -> Result<InboxState> {
         self.sync_triage_review_requests(board, caller).await?;
         self.get_issue(board, caller, issue_id).await?;
-        ensure!(until_ms == 0 || until_ms > current_time(), crate::InvalidRequest("snooze time is past"));
+        ensure!(
+            until_ms == 0 || until_ms > current_time(),
+            crate::InvalidRequest("snooze time is past")
+        );
         let recipient = owner(caller);
         match self
             .run_inbox(

@@ -29,12 +29,12 @@ mod forms_public_tests;
 mod gateway_ingress_tests;
 #[path = "sdk/generic_sync_records.rs"]
 mod generic_sync_records_tests;
+#[path = "sdk/inbox.rs"]
+mod inbox_tests;
 #[path = "sdk/inspector_task_access.rs"]
 mod inspector_task_access_tests;
 #[path = "sdk/inspector.rs"]
 mod inspector_tests;
-#[path = "sdk/inbox.rs"]
-mod inbox_tests;
 #[path = "sdk/issues.rs"]
 mod issue_api_tests;
 #[path = "sdk/message_reactions.rs"]
