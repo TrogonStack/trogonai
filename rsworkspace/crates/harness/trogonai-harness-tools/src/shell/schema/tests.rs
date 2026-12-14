@@ -77,7 +77,7 @@ fn shell_leaves_the_interactive_fields_to_shell_session() {
 #[test]
 fn shell_session_advertises_only_what_shell_cannot_do() {
     let session = json_names(&session_input_schema().to_json());
-    let mut expected = vec!["action", "command", "cwd", "session_id"];
+    let mut expected = vec!["action", "command", "cwd", "session_id", "yield_time_ms"];
     expected.extend(SESSION_FIELDS);
     let mut sorted = session.clone();
     sorted.sort_unstable();
@@ -124,4 +124,10 @@ fn process_only_schema_omits_explicit_shell_tty_and_interact_chars() {
     for kept in ["action", "command", "session_id", "yield_time_ms", "force"] {
         assert!(advertised.iter().any(|name| name == kept), "{kept}");
     }
+}
+
+#[test]
+fn shell_session_types_the_wait_it_accepts() {
+    let schema = session_input_schema().to_json();
+    assert_eq!(schema["properties"]["yield_time_ms"]["type"], "integer");
 }
