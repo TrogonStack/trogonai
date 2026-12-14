@@ -82,6 +82,8 @@ fn issue() -> v1::Issue {
             ],
         }
         .into(),
+        workflow_step_id: None,
+        started_at_ms: None,
     }
 }
 
@@ -117,6 +119,8 @@ fn mutation() -> v1::IssueMutation {
             .into(),
             previous_state: Some("open".to_owned()),
             previous_state_reason: Some(v1::PreviousReason { from: None }).into(),
+            from_step: Default::default(),
+            to_step: Default::default(),
         }
         .into(),
         work: v1::LinkedWork {
@@ -254,6 +258,7 @@ fn transfer() -> v1::Transfer {
         actor: "user-1".to_owned(),
         key: "transfer-1".to_owned(),
         expected: Some(3),
+        destination_step_id: None,
     }
 }
 
@@ -282,6 +287,7 @@ fn transfer_lock() -> v1::TransferLock {
         home: "board-1".to_owned(),
         home_number: 7,
         deadline_ms: 1_000,
+        destination_step_id: None,
     }
 }
 
@@ -426,6 +432,7 @@ fn full_state() -> state_v1::IssueBookState {
                 applied: applied().into(),
             }],
         }],
+        workflow: Default::default(),
     }
 }
 

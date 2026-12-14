@@ -34,6 +34,8 @@ pub mod thread;
 pub mod view_catalog;
 pub mod watcher;
 pub mod watcher_dead_letter;
+pub mod workflow;
+pub mod workflow_step;
 
 mod assignments;
 pub use assignments::Assignments;

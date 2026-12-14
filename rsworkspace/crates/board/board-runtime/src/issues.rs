@@ -18,6 +18,7 @@ pub mod transfers;
 pub mod work;
 mod work_artifacts;
 mod work_link_reactor;
+pub mod workflow;
 use crate::{
     Family, Store,
     access::{AccessError, Caller},
@@ -579,7 +580,7 @@ impl IssueEvent {
     }
 }
 #[derive(Clone, Default)]
-struct Book {
+pub(crate) struct Book {
     root_attempts: BTreeMap<String, trogonai_proto::issues::state_v1::IssueRootAttemptEntry>,
     deleted: BTreeMap<String, deletion::DeletedIssue>,
     work: BTreeMap<String, BTreeMap<String, work::LinkedWork>>,
@@ -589,6 +590,7 @@ struct Book {
     issues: BTreeMap<String, Issue>,
     numbers: BTreeMap<u64, String>,
     receipts: BTreeMap<String, BTreeMap<String, Applied>>,
+    workflow: board_domain::workflow::Workflow,
     state: trogonai_proto::issues::state_v1::IssueBookState,
 }
 #[derive(Clone)]
@@ -617,6 +619,7 @@ impl Book {
         self.issues.get(id).ok_or(IssueError::Missing)
     }
     fn visible(&self, mut issue: Issue, board: &Board, access: &AccessContext) -> Issue {
+        issue.workflow_step_id = self.workflow.effective_step_id(&issue);
         if let IssueStatus::Duplicate { canonical } = &mut issue.data.status
             && !self
                 .issues
@@ -692,6 +695,10 @@ enum Request {
     CreateAssigned {
         data: NewIssue,
         has_workload: bool,
+    },
+    CreateAtStep {
+        data: NewIssue,
+        step_id: board_domain::workflow_step::WorkflowStepId,
     },
     Update {
         id: String,
@@ -810,7 +817,8 @@ impl Mutation {
             Request::Create(data)
             | Request::Clone { data, .. }
             | Request::CreateForm { data, .. }
-            | Request::CreateAssigned { data, .. } => {
+            | Request::CreateAssigned { data, .. }
+            | Request::CreateAtStep { data, .. } => {
                 let rights = cmd.board.resolve(&cmd.caller.access, &data.channel).permissions;
                 if !rights.contains(&Permission::Post) || !rights.contains(&Permission::Read) {
                     return Err(AccessError::Denied.into());
@@ -832,16 +840,40 @@ impl Mutation {
                 revision: prior.revision,
             });
         }
-        let (mut issue, kind) = match &cmd.request {
+        let (mut issue, mut kind) = match &cmd.request {
             Request::Create(data)
             | Request::Clone { data, .. }
             | Request::CreateForm { data, .. }
-            | Request::CreateAssigned { data, .. } => {
+            | Request::CreateAssigned { data, .. }
+            | Request::CreateAtStep { data, .. } => {
                 let mut data = data.clone();
+                let mut workflow_step_id = None;
+                if let Request::CreateAtStep { step_id, .. } = &cmd.request {
+                    let step = book
+                        .workflow
+                        .resolve_explicit(step_id, None)
+                        .map_err(|_| IssueError::Invalid("workflow step"))?;
+                    if step.base_status == board_domain::workflow_step::WorkflowBaseStatus::Duplicate {
+                        return Err(IssueError::Invalid("a duplicate needs a canonical issue").into());
+                    }
+                    data.status = step
+                        .base_status
+                        .to_issue_status(None)
+                        .map_err(|_| IssueError::Invalid("workflow step"))?;
+                    workflow_step_id = Some(step.id.clone());
+                }
                 if let Request::Clone { assignments, .. } = &cmd.request {
                     assignments.apply(&cmd.board, &mut data)?;
                 } else if let Request::CreateAssigned { has_workload, .. } = &cmd.request {
                     data.status.on_assignment(*has_workload);
+                }
+                if workflow_step_id.is_none() {
+                    let base = board_domain::workflow_step::WorkflowBaseStatus::from_issue_status(&data.status);
+                    workflow_step_id = Some(
+                        book.workflow
+                            .resolve_status(base, None)
+                            .map_err(|_| IssueError::Invalid("workflow step"))?,
+                    );
                 }
                 if book.issues.contains_key(&cmd.create_id) {
                     return Err(IssueError::Invalid("issue identifier collision").into());
@@ -867,6 +899,7 @@ impl Mutation {
                     }
                     _ => (Vec::new(), None),
                 };
+                let started_at_ms = (data.status.category() == "started").then_some(cmd.now);
                 let issue = Issue {
                     silent_mentions: if matches!(&cmd.request, Request::Clone { .. }) {
                         let mut mentioned = board_domain::thread::mentioned_handles(&data.body);
@@ -886,6 +919,8 @@ impl Mutation {
                     created_at_ms: cmd.now,
                     updated_at_ms: cmd.now,
                     data,
+                    workflow_step_id,
+                    started_at_ms,
                 };
                 (issue, Kind::Created)
             }
@@ -894,7 +929,9 @@ impl Mutation {
                 if expected.is_some_and(|r| r != prior.revision) {
                     return Err(IssueError::RevisionConflict.into());
                 }
-                let next = prior.apply(changes, cmd.now)?;
+                let resolved = self::workflow::resolve_transition(book, prior, changes, cmd.now)?;
+                let mut next = prior.apply(&resolved.changes, cmd.now)?;
+                next.workflow_step_id = resolved.step_id;
                 if next.pinned && !prior.pinned && book.issues.values().filter(|i| i.pinned).take(3).count() >= 3 {
                     return Err(IssueError::Invalid("board already has three pinned issues").into());
                 }
@@ -926,8 +963,18 @@ impl Mutation {
         let previous = book.issues.get(&issue.id).and_then(canonical);
         let current = canonical(&issue);
         let duplicate_change = (previous != current).then_some(DuplicateChange { previous, current });
+        let previous_issue = book.issues.get(&issue.id);
+        let status_change = board_domain::issue_status::StatusChange::capture_with_steps(
+            previous_issue,
+            &issue,
+            previous_issue.and_then(|issue| book.issue_step_descriptor(issue)),
+            book.issue_step_descriptor(&issue),
+        );
+        if matches!(kind, Kind::Updated) && status_change.is_some() {
+            kind = Kind::StatusChanged;
+        }
         let event = IssueEvent {
-            status_change: board_domain::issue_status::StatusChange::capture(book.issues.get(&issue.id), &issue),
+            status_change,
             work: None,
             uploads: match &cmd.request {
                 Request::CreateForm { uploads, .. } => uploads.clone(),
@@ -1227,6 +1274,21 @@ impl Store {
         Box::pin(self.mutate_issue(board, caller, Request::CreateAssigned { data, has_workload }, key)).await
     }
 
+    pub async fn create_issue_at_step(
+        &self,
+        board: &str,
+        caller: &Caller,
+        data: NewIssue,
+        step_id: board_domain::workflow_step::WorkflowStepId,
+        key: Option<&str>,
+    ) -> Result<Issue> {
+        ensure!(
+            !key.is_some_and(|k| k.starts_with("board.form.")),
+            IssueError::Invalid("reserved issue idempotency key")
+        );
+        Box::pin(self.mutate_issue(board, caller, Request::CreateAtStep { data, step_id }, key)).await
+    }
+
     pub async fn update_issue(
         &self,
         board: &str,
@@ -1373,7 +1435,7 @@ impl Store {
         }
         let attempt = cmd.root_attempt.clone();
         let adapter = self.aggregate(board, Family::Issues)?;
-        let guarded = matches!(&cmd.request, Request::Update {changes, ..} if changes.iter().any(|change| matches!(change, IssueChange::Status(_))));
+        let guarded = matches!(&cmd.request, Request::Update {changes, ..} if changes.iter().any(|change| matches!(change, IssueChange::Status(_) | IssueChange::WorkflowStep(_))));
         let result: anyhow::Result<Issue> = if guarded {
             Box::pin(self.guarded_status(board, callers, cmd)).await
         } else if matches!(cmd.request, Request::Clone { .. }) || cmd.request.writes_tenant_values() {

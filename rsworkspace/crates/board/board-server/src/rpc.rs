@@ -8,6 +8,7 @@ use board_domain::issue::IssueError;
 use board_domain::schedule::ScheduleError;
 use board_domain::schedule::{ScheduleSpec, ScheduleStatus, ScheduleTarget};
 use board_domain::watcher::{Target, Watcher};
+use board_domain::workflow::WorkflowError;
 use board_runtime::schema::SchemaError;
 use board_runtime::tasks::{PlanNeed, PlanTask};
 use t::TaskCommand as Cmd;
@@ -24,6 +25,7 @@ mod issues;
 mod task_lists;
 mod tenant_definitions;
 mod views;
+mod workflow;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -88,6 +90,16 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 IssueError::RevisionConflict | IssueError::AdmissionCancelled => ErrorCode::Aborted,
                 IssueError::KeyConflict => ErrorCode::AlreadyExists,
                 IssueError::DuplicateCycle => ErrorCode::FailedPrecondition,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<WorkflowError>() {
+            let code = match e {
+                WorkflowError::StepNotFound => ErrorCode::NotFound,
+                WorkflowError::StepExists | WorkflowError::DuplicateName => ErrorCode::AlreadyExists,
+                WorkflowError::RevisionConflict | WorkflowError::ReferenceCountMismatch { .. } => ErrorCode::Aborted,
+                WorkflowError::ReplacementRequired { .. } => ErrorCode::FailedPrecondition,
+                _ => ErrorCode::InvalidArgument,
             };
             return ConnectError::new(code, e.to_string());
         }
@@ -711,6 +723,20 @@ fn status_descriptor(value: board_domain::issue_status::StatusDescriptor) -> api
         ..Default::default()
     }
 }
+
+fn workflow_step_status(value: board_domain::issue_status::StatusStepDescriptor) -> api::WorkflowStepStatus {
+    api::WorkflowStepStatus {
+        id: value.id,
+        name: value.name,
+        base_status: board_domain::workflow_step::WorkflowBaseStatus::from_id(value.base_status)
+            .map(workflow::base_status_out)
+            .unwrap_or(api::IssueStatus::Unspecified)
+            .into(),
+        category: value.category,
+        position: value.position,
+        ..Default::default()
+    }
+}
 fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
     let mut out = api::Event {
         cursor: input.cursor.0,
@@ -794,6 +820,8 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
                             ..Default::default()
                         })
                         .into(),
+                    from_step: change.from_step.map(workflow_step_status).into(),
+                    to_step: change.to_step.map(workflow_step_status).into(),
                     ..Default::default()
                 })
                 .into();

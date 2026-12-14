@@ -2,7 +2,8 @@ use super::*;
 use board_domain::{
     Assignments,
     issue_catalog::FieldRule,
-    issue_status::{PreviousReason, StatusChange, StatusDescriptor},
+    issue_status::{PreviousReason, StatusChange, StatusDescriptor, StatusStepDescriptor},
+    workflow_step::WorkflowStepId,
 };
 use board_v1::__buffa::oneof::principal::Kind as PrincipalKind;
 use buffa::Message;
@@ -29,6 +30,8 @@ pub(crate) enum IssueCodecError {
     Invalid(&'static str),
     #[error(transparent)]
     Event(#[from] trogonai_proto::issues::IssueBookEventPayloadError),
+    #[error(transparent)]
+    Workflow(#[from] board_domain::workflow::WorkflowError),
 }
 
 impl From<IssueCodecError> for IssueError {
@@ -36,6 +39,7 @@ impl From<IssueCodecError> for IssueError {
         match value {
             IssueCodecError::Missing(field) | IssueCodecError::Invalid(field) => IssueError::Invalid(field),
             IssueCodecError::Event(_) => IssueError::Invalid("issue event codec"),
+            IssueCodecError::Workflow(_) => IssueError::Invalid("workflow event codec"),
         }
     }
 }
@@ -248,6 +252,8 @@ pub(crate) fn issue_to_proto(value: &Issue) -> v1::Issue {
         updated_at_ms: value.updated_at_ms,
         reopened_at_ms: value.reopened_at_ms,
         data: issue_data_to_proto(&value.data).into(),
+        workflow_step_id: value.workflow_step_id.as_ref().map(ToString::to_string),
+        started_at_ms: value.started_at_ms,
     }
 }
 
@@ -265,6 +271,12 @@ pub(crate) fn issue_from_proto(value: &v1::Issue) -> Result<Issue, IssueCodecErr
         updated_at_ms: value.updated_at_ms,
         reopened_at_ms: value.reopened_at_ms,
         data: issue_data_from_proto(required(value.data.as_option(), "issue data")?)?,
+        workflow_step_id: value
+            .workflow_step_id
+            .as_ref()
+            .map(|id| WorkflowStepId::parse(id.clone()).map_err(|_| IssueCodecError::Invalid("workflow step id")))
+            .transpose()?,
+        started_at_ms: value.started_at_ms,
     })
 }
 
@@ -288,6 +300,8 @@ fn status_change_to_proto(value: &StatusChange) -> v1::StatusChange {
     v1::StatusChange {
         from: value.from.as_ref().map(status_descriptor_to_proto).into(),
         to: status_descriptor_to_proto(&value.to).into(),
+        from_step: value.from_step.as_ref().map(status_step_to_proto).into(),
+        to_step: value.to_step.as_ref().map(status_step_to_proto).into(),
         previous_state: value.previous_state.clone(),
         previous_state_reason: value
             .previous_state_reason
@@ -299,10 +313,32 @@ fn status_change_to_proto(value: &StatusChange) -> v1::StatusChange {
     }
 }
 
+fn status_step_to_proto(value: &StatusStepDescriptor) -> v1::StatusStepDescriptor {
+    v1::StatusStepDescriptor {
+        id: value.id.clone(),
+        name: value.name.clone(),
+        base_status: value.base_status,
+        category: value.category.clone(),
+        position: value.position,
+    }
+}
+
+fn status_step_from_proto(value: &v1::StatusStepDescriptor) -> StatusStepDescriptor {
+    StatusStepDescriptor {
+        id: value.id.clone(),
+        name: value.name.clone(),
+        base_status: value.base_status,
+        category: value.category.clone(),
+        position: value.position,
+    }
+}
+
 fn status_change_from_proto(value: &v1::StatusChange) -> Result<StatusChange, IssueCodecError> {
     Ok(StatusChange {
         from: value.from.as_option().map(status_descriptor_from_proto),
         to: status_descriptor_from_proto(required(value.to.as_option(), "status change target")?),
+        from_step: value.from_step.as_option().map(status_step_from_proto),
+        to_step: value.to_step.as_option().map(status_step_from_proto),
         previous_state: value.previous_state.clone(),
         previous_state_reason: value.previous_state_reason.as_option().map(|reason| PreviousReason {
             from: reason.from.clone(),
@@ -513,6 +549,7 @@ pub(super) fn transfer_lock_to_proto(value: &TransferLock) -> v1::TransferLock {
         home: value.home.clone(),
         home_number: value.home_number,
         deadline_ms: value.deadline_ms,
+        destination_step_id: value.destination_step_id.clone(),
     }
 }
 
@@ -525,7 +562,9 @@ pub(super) fn transfer_lock_from_proto(value: &v1::TransferLock) -> Result<Trans
         value.home_number,
         value.deadline_ms,
     )
-    .map_err(|_| IssueCodecError::Invalid("transfer lock"))?;
+    .map_err(|_| IssueCodecError::Invalid("transfer lock"))?
+    .with_destination_step(value.destination_step_id.clone())
+    .map_err(|_| IssueCodecError::Invalid("transfer destination step"))?;
     if lock.id != id {
         return Err(IssueCodecError::Invalid("transfer lock id"));
     }
@@ -646,6 +685,7 @@ pub(crate) fn transfer_to_proto(value: &Transfer) -> v1::Transfer {
         actor: value.actor.clone(),
         key: value.key.clone(),
         expected: value.expected,
+        destination_step_id: value.destination_step_id.clone(),
     }
 }
 
@@ -658,6 +698,7 @@ pub(crate) fn transfer_from_proto(value: &v1::Transfer) -> Result<Transfer, Issu
         actor: value.actor.clone(),
         key: value.key.clone(),
         expected: value.expected,
+        destination_step_id: value.destination_step_id.clone(),
     })
 }
 
@@ -1334,6 +1375,12 @@ impl Book {
                 .iter()
                 .map(|entry| (entry.attempt.attempt_id.clone(), entry.clone()))
                 .collect(),
+            workflow: state
+                .workflow
+                .as_option()
+                .map(board_domain::workflow::Workflow::try_from)
+                .transpose()?
+                .unwrap_or_default(),
             state,
         })
     }
@@ -1396,8 +1443,13 @@ impl Book {
                         .collect(),
                 })
                 .collect(),
+            workflow: Some(proto_workflow(&self.workflow)).into(),
         }
     }
+}
+
+fn proto_workflow(workflow: &board_domain::workflow::Workflow) -> v1::Workflow {
+    workflow.into()
 }
 
 fn transfers_from_state(state: Option<&state_v1::TransferState>) -> Result<Transfers, IssueCodecError> {
@@ -1855,6 +1907,9 @@ impl Evolve<LedgerEvent> for Book {
             }
             Some(IssueBookEventCase::RootAttemptFinished(event)) => {
                 self.apply_root_phase(&event.attempt, &[Phase::Created, Phase::Cancelled], Phase::Finished)?;
+            }
+            Some(IssueBookEventCase::WorkflowChanged(event)) => {
+                self.apply_workflow_changed(event)?;
             }
             Some(IssueBookEventCase::Created(event)) => {
                 if let Some(id) = &event.root_attempt_id {

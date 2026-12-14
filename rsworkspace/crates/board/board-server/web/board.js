@@ -9,6 +9,10 @@ import { mountMetadata } from "./issue-metadata.js";
 import { renderTenantFields, tenantFieldControls } from "./tenant-fields.js";
 import { configureSwimlanes, selectedSwimlane, groupSwimlanes } from "./swimlanes.js";
 import { mountGitHubAutomation } from "./github-automation.js";
+import {
+  activeSteps, colorFor, currentStepValue, fillStepSelect, hasCustomSteps, loadWorkflow,
+  mountWorkflow, selectedStepId, stepById, stepForIssue, stepValue, visibleSteps,
+} from "./workflow.js";
 const $ = selector => document.querySelector(selector);
 const statuses = [
   ["BACKLOG", "Backlog", "#808987"], ["TODO", "Todo", "#4b7c88"],
@@ -26,7 +30,7 @@ const githubAutomation = mountGitHubAutomation({
 const destination = new URLSearchParams(location.search);
 $("#credentials").elements.board.value = destination.get("board") || "";
 let session, activeView, nextPage, dragged, duplicate, generation = 0;
-let columns = [], listIssues = [], presentation = {}, selectedIssue;
+let columns = [], workflowColumns = [], listIssues = [], presentation = {}, selectedIssue;
 let fieldDefinitions = {board:[],tenant:[]};
 const selected = new Map();
 function element(tag, value, cls) {
@@ -80,11 +84,10 @@ function card(issue) {
   node.ondragend = () => { dragged = null; };
   const move = element("select");
   move.setAttribute("aria-label", "Change status of issue " + issue.number);
-  for (const st of statuses) move.add(new Option(st.label, st.key));
-  move.value = issue.status;
+  fillStepSelect(move, stepForIssue(issue)?.id);
   move.onchange = () => {
-    const to = move.value;
-    move.value = issue.status;
+    const to = selectedStepId(move);
+    move.value = currentStepValue(issue);
     changeStatus(issue,to).catch(e => report(e.message,true));
   };
   const title = element("button",issue.title,"issue-link");
@@ -121,9 +124,16 @@ function render() {
     report(listIssues.length + (listIssues.length === 1 ? " issue" : " issues") + (nextPage ? " loaded" : ""));
     return;
   }
-  const visible = statuses.filter(st => !presentation.hiddenColumns?.includes(st.key));
-  const visibleColumns = columns.filter(col => visible.some(st => st.key === col.status));
-  const grouping = groupSwimlanes(presentation, visibleColumns.flatMap(c => c.issues || []), fieldDefinitions);
+  const visible = visibleSteps(presentation).map(step => {
+    let data = workflowColumns.find(column => column.step?.id === step.id);
+    if (!data) {
+      const base = columns.find(column => column.status === step.baseStatus) || {};
+      const issues = (base.issues || []).filter(issue => (issue.workflowStepId || stepForIssue(issue)?.id) === step.id);
+      data = {issues, total:issues.length};
+    }
+    return {step, data};
+  });
+  const grouping = groupSwimlanes(presentation, visible.flatMap(column => column.data.issues || []), fieldDefinitions);
   result.className = grouping.rows ? "swimlanes" : "columns";
   if (grouping.rows?.length === 0) result.append(element("p","No issues on this page.","empty"));
   for (const lane of grouping.rows || [null]) {
@@ -134,27 +144,26 @@ function render() {
       row = element("div",undefined,"columns");
       section.append(row); result.append(section);
     }
-    for (const st of visible) {
-      const data = visibleColumns.find(c => c.status === st.key) || {};
+    for (const {step, data} of visible) {
       const issues = (data.issues || []).filter(issue => !lane || lane.issues.has(issue.id));
       const container = element("section",undefined,"column");
       const heading = element("h2"), dot = element("span",undefined,"dot");
-      dot.style.setProperty("--dot",st.color);
-      heading.append(dot,document.createTextNode(st.label),element("span",lane ? issues.length : data.total || "0","count"));
+      dot.style.setProperty("--dot",colorFor(step));
+      heading.append(dot,document.createTextNode(step.name),element("span",lane ? issues.length : data.total || "0","count"));
       container.append(heading);
       const accepts = () => dragged && (!lane || lane.issues.has(dragged.id));
       container.ondragover = e => { if (accepts()) { e.preventDefault(); container.classList.add("over"); } };
       container.ondragleave = () => container.classList.remove("over");
       container.ondrop = e => {
         e.preventDefault(); container.classList.remove("over");
-        if (accepts()) changeStatus(dragged,st.key).catch(err => report(err.message,true));
+        if (accepts()) changeStatus(dragged,step.id).catch(err => report(err.message,true));
       };
       if (!issues.length) container.append(element("p","No issues on this page","empty"));
       for (const issue of issues) container.append(card(issue));
       row.append(container);
     }
   }
-  const total = visibleColumns.reduce((sum,c) => sum + Number(c.total || 0),0);
+  const total = visible.reduce((sum,column) => sum + Number(column.data.total || 0),0);
   report(total + (total === 1 ? " issue" : " issues") + (grouping.unavailable ? ". Saved swimlane field is unavailable." : ""));
 }
 async function readFieldDefinitions(channel) {
@@ -191,23 +200,31 @@ async function load(more = false) {
       if (prev) { prev.issues = [...(prev.issues || []), ...(c.issues || [])]; prev.total = c.total; }
       else columns.push(c);
     }
+    for (const c of result.workflowColumns || []) {
+      const prev = workflowColumns.find(v => v.step?.id === c.step?.id);
+      if (prev) { prev.issues = [...(prev.issues || []), ...(c.issues || [])]; prev.total = c.total; }
+      else workflowColumns.push(c);
+    }
   } else columns = result.columns || [];
+  if (board && !more) workflowColumns = result.workflowColumns || [];
   nextPage = result.nextPageToken;
   render();
 }
-async function changeStatus(issue,status) {
-  if (issue.status === status) return;
-  if (status === statuses[6].key) {
-    duplicate = issue; $("#duplicateForm").reset(); $("#duplicate").showModal(); return;
+async function changeStatus(issue,stepId) {
+  const step = stepById(stepId);
+  if (!step) throw Error("Choose a workflow step.");
+  if (issue.workflowStepId === stepId) return;
+  if (step.baseStatus === "ISSUE_STATUS_DUPLICATE") {
+    duplicate = {issue,stepId}; $("#duplicateForm").reset(); $("#duplicate").showModal(); return;
   }
-  const updated = await api("/issues/" + encodeURIComponent(issue.id),"PATCH",{ifRevision:issue.revision,patch:{status}});
+  const updated = await api("/issues/" + encodeURIComponent(issue.id),"PATCH",{ifRevision:issue.revision,patch:{workflowStepId:stepId}});
   showUpdatedStatus(issue,updated);
   await load();
 }
 function showUpdatedStatus(issue, updated) {
   if (selectedIssue !== issue || !$("#detail").open) return;
   Object.assign(issue,updated);
-  $("#issueForm").elements.issueStatus.value = updated.status;
+  $("#issueForm").elements.issueStatus.value = currentStepValue(updated);
   refreshClonePanel(updated);
 }
 async function views() {
@@ -264,6 +281,8 @@ async function connectBoard(board, token) {
   $("#channelInspector").href = "/board/inspect?" + new URLSearchParams({board});
   $("#channels").replaceChildren(...(repo.channels || []).map(c => new Option(c,c)));
   $("#edit").elements.channel.value = (repo.channels || [])[0] || "";
+  await loadWorkflow(api);
+  refreshWorkflowControls();
   await views(); await load(); mountIssueForms(api, load);
   form.elements.token.value = "";
   $("#connect").hidden = true; $("#workspace").hidden = false;
@@ -290,11 +309,18 @@ on("#search","submit",() => load()); on("#more","click",() => load(true)); on("#
 on("#githubAutomation","click",() => githubAutomation.open());
 const composer = $("#edit");
 const headerStatus = $("#issueForm").elements.issueStatus;
-for (const st of statuses) headerStatus.add(new Option(st.label,st.key));
-for (const st of statuses.slice(0,4)) composer.elements.initialStatus.add(new Option(st.label,st.key));
+function refreshWorkflowControls() {
+  fillStepSelect(headerStatus, stepForIssue(selectedIssue)?.id);
+  const starterSteps = activeSteps().filter(step => [
+    "ISSUE_STATUS_BACKLOG", "ISSUE_STATUS_TODO", "ISSUE_STATUS_IN_PROGRESS", "ISSUE_STATUS_IN_REVIEW",
+  ].includes(step.baseStatus));
+  fillStepSelect(composer.elements.initialStatus, starterSteps[0]?.id, {steps:starterSteps});
+  const bulkSteps = activeSteps().filter(step => step.baseStatus !== "ISSUE_STATUS_DUPLICATE");
+  fillStepSelect($("#bulk").elements.status, bulkSteps[0]?.id, {steps:bulkSteps});
+}
 on("#issueForm select[name=issueStatus]","change", async () => {
-  const next = headerStatus.value;
-  headerStatus.value = selectedIssue.status;
+  const next = selectedStepId(headerStatus);
+  headerStatus.value = currentStepValue(selectedIssue);
   headerStatus.disabled = true;
   try { await changeStatus(selectedIssue,next); } finally { headerStatus.disabled = false; }
 });
@@ -327,19 +353,26 @@ on("#new","click",async () => {
 on("#edit input[name=channel]","change",configureComposerFields);
 on("#edit","submit",async () => {
   const form = $("#edit");
+  const stepId = selectedStepId(form.elements.initialStatus);
   await api("/issues","POST",{title:form.elements.title.value,body:form.elements.body.value,channel:form.elements.channel.value,
-    status:form.elements.initialStatus.value,labels:form.elements.labels.value.split(",").map(v => v.trim()).filter(Boolean),
+    status:stepById(stepId)?.baseStatus || "ISSUE_STATUS_BACKLOG",
+    workflowStepId:stepId,
+    labels:form.elements.labels.value.split(",").map(v => v.trim()).filter(Boolean),
     milestone:form.elements.milestone.value.trim() || undefined,...readComposerFields()});
   form.reset(); $("#editor").close(); await load();
 });
 const optionFields = ["showLabels", "showAssignees", "showMilestone", "showIssueType"];
 const optionForm = $("#optionsForm");
-for (const status of statuses) {
-  const label = element("label");
-  const check = document.createElement("input");
-  check.type = "checkbox"; check.value = status.key; check.name = "column";
-  label.append(check, document.createTextNode(status.label));
-  $("#visibleColumns").append(label);
+function renderWorkflowColumnOptions() {
+  const container = $("#visibleColumns");
+  container.replaceChildren();
+  for (const step of activeSteps()) {
+    const label = element("label");
+    const check = document.createElement("input");
+    check.type = "checkbox"; check.value = step.id; check.name = "column";
+    label.append(check, document.createTextNode(step.name));
+    container.append(label);
+  }
 }
 function querySort(query, replace) {
   let sort = "created-desc";
@@ -358,14 +391,32 @@ on("#configure","click",async () => {
   fieldDefinitions = definitions;
   optionForm.elements.sort.value = querySort($("#search").elements.query.value);
   configureSwimlanes(optionForm.elements.swimlane, presentation, fieldDefinitions);
-  for (const check of optionForm.elements.column) check.checked = !presentation.hiddenColumns?.includes(check.value);
+  renderWorkflowColumnOptions();
+  const hiddenSteps = new Set(presentation.hiddenWorkflowStepIds || []);
+  const hiddenStatuses = new Set(presentation.hiddenColumns || []);
+  for (const check of optionForm.elements.column) {
+    const step = stepById(check.value);
+    check.checked = hiddenSteps.size ? !hiddenSteps.has(check.value) : !hiddenStatuses.has(step?.baseStatus);
+  }
   for (const field of optionFields) optionForm.elements[field].checked = presentation[field] ?? (field === "showLabels");
   $("#viewOptions").showModal();
 });
 on("#optionsForm","submit",async () => {
-  const hiddenColumns = [...optionForm.elements.column].filter(check => !check.checked).map(check => check.value);
-  if (hiddenColumns.length === statuses.length) throw Error("Choose at least one status column.");
-  presentation = {hiddenColumns, ...selectedSwimlane(optionForm.elements.swimlane.value)};
+  const hiddenSteps = [...optionForm.elements.column].filter(check => !check.checked).map(check => check.value);
+  if (hiddenSteps.length === activeSteps().length) throw Error("Choose at least one workflow column.");
+  const hiddenSet = new Set(hiddenSteps);
+  let hiddenColumns, hiddenWorkflowStepIds;
+  if (hasCustomSteps()) {
+    hiddenWorkflowStepIds = hiddenSteps;
+    hiddenColumns = statuses.filter(status => activeSteps()
+      .filter(step => step.baseStatus === status.key)
+      .every(step => hiddenSet.has(step.id)))
+      .map(status => status.key);
+  } else {
+    hiddenWorkflowStepIds = [];
+    hiddenColumns = [...new Set(activeSteps().filter(step => hiddenSet.has(step.id)).map(step => step.baseStatus))];
+  }
+  presentation = {hiddenColumns, hiddenWorkflowStepIds, ...selectedSwimlane(optionForm.elements.swimlane.value)};
   for (const field of optionFields) presentation[field] = optionForm.elements[field].checked;
   const input = $("#search").elements.query;
   if (optionForm.elements.sort.value !== querySort(input.value)) input.value = querySort(input.value, optionForm.elements.sort.value);
@@ -390,13 +441,24 @@ on("#remove","click",async () => {
   activeView=null; presentation={}; $("#search").reset(); await views(); await load();
 });
 on("#duplicateForm","submit",async () => {
-  const issue = duplicate;
+  const {issue,stepId} = duplicate;
   const updated = await api("/issues/"+encodeURIComponent(issue.id)+":close","POST",{
-    reason:"ISSUE_CLOSE_REASON_DUPLICATE", duplicateOf:$("#duplicateForm").elements.canonical.value.trim(),ifRevision:issue.revision});
+    reason:"ISSUE_CLOSE_REASON_DUPLICATE", duplicateOf:$("#duplicateForm").elements.canonical.value.trim(),
+    ifRevision:issue.revision, workflowStepId:stepId});
   showUpdatedStatus(issue,updated);
   $("#duplicate").close(); await load();
 });
 for (const button of document.querySelectorAll("[data-close]")) button.onclick = () => button.closest("dialog").close();
+
+mountWorkflow({
+  api,
+  report,
+  refresh: async () => {
+    await loadWorkflow(api);
+    refreshWorkflowControls();
+    await load();
+  },
+});
 
 async function discussion() {
   const thread = await api("/threads/"+encodeURIComponent(selectedIssue.id));
@@ -429,7 +491,7 @@ async function openIssue(id, revealArtifact, revealVersion) {
   refreshClonePanel = mountClone(selectedIssue, session.board, api, path => request(path, session.token), openDestination, report);
   $("#issueHeading").textContent = "Issue #" + selectedIssue.number;
   const form = $("#issueForm");
-  headerStatus.value = selectedIssue.status;
+  fillStepSelect(headerStatus, selectedIssue.workflowStepId);
   form.elements.milestone.value = selectedIssue.milestone || "";
   form.elements.title.value = selectedIssue.title;
   form.elements.body.value = selectedIssue.body || "";
@@ -553,7 +615,6 @@ function showSelection() {
   $("#bulk").hidden = selected.size === 0;
   $("#selection").textContent = selected.size + " selected";
 }
-for (const st of statuses.slice(0,-1)) $("#bulk").elements.status.add(new Option(st.label,st.key));
 on("#clear","click",() => {selected.clear(); showSelection(); render();});
 const bulkForm = $("#bulk");
 const bulkFields = {addLabel:"Label",removeLabel:"Label",addAssignee:"Assignee",removeAssignee:"Assignee",milestone:"Milestone"};
@@ -585,7 +646,7 @@ async function applyBulkChange(issue, action, value, status, sharedPatch) {
   let patch;
   switch (action) {
     case "sharedFields": patch = sharedPatch; break;
-    case "status": patch = {status}; break;
+    case "status": patch = {workflowStepId:status}; break;
     case "milestone": patch = {milestone:value}; break;
     case "clearMilestone": patch = {clearMilestone:{}}; break;
     case "removeAssignee":
@@ -602,7 +663,7 @@ on("#bulk","submit",async () => {
   const issues = [...selected.values()];
   const action = bulkForm.elements.action.value;
   const value = bulkForm.elements.value.value.trim();
-  const status = bulkForm.elements.status.value;
+  const status = selectedStepId(bulkForm.elements.status);
   if (bulkFields[action] && !value) throw Error("Enter a " + bulkFields[action].toLowerCase() + ".");
   const sharedPatch = action === "sharedFields" ? readBulkFields?.() : undefined;
   if (action === "sharedFields" && !Object.keys(sharedPatch || {}).length) throw Error("Choose a shared type or field to apply.");

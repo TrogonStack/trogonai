@@ -104,6 +104,8 @@ use ulid::Ulid;
 
 #[path = "sdk/thread_search.rs"]
 mod thread_search_tests;
+#[path = "sdk/workflow.rs"]
+mod workflow_tests;
 
 struct TestAuthority {
     owner: String,

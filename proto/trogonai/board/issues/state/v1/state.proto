@@ -16,6 +16,7 @@ message IssueBookState {
   trogonai.board.issues.v1.Catalog catalog = 7;
   repeated ActorReceiptsEntry receipts = 8;
   repeated IssueRootAttemptEntry root_attempts = 9;
+  trogonai.board.issues.v1.Workflow workflow = 11;
 }
 
 message IssueEntry {
