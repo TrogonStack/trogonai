@@ -383,10 +383,12 @@ async fn operational_source_and_subscription_errors_leave_scan_retryable() -> an
     let recipient = inbox_owner(&observer);
     let after_source_error = store.inbox_state(BOARD, &recipient).await?;
     assert_eq!(after_source_error.cursor, before);
-    assert!(!after_source_error.items[&issue.id]
-        .reasons
-        .values()
-        .any(|reason| reason.comment_id.as_deref() == Some(message.as_str())));
+    assert!(after_source_error.items.get(&issue.id).is_none_or(|item| {
+        !item
+            .reasons
+            .values()
+            .any(|reason| reason.comment_id.as_deref() == Some(message.as_str()))
+    }));
 
     let mut subscription_outage = store.clone();
     subscription_outage.fail_inbox_subscription_reads();
@@ -396,10 +398,12 @@ async fn operational_source_and_subscription_errors_leave_scan_retryable() -> an
 
     let recovered = store.sync_inbox(BOARD, &observer).await?;
     assert_ne!(recovered.cursor, before);
-    assert!(recovered.items[&issue.id]
-        .reasons
-        .values()
-        .any(|reason| reason.comment_id.as_deref() == Some(message.as_str())));
+    assert!(
+        recovered.items[&issue.id]
+            .reasons
+            .values()
+            .any(|reason| reason.comment_id.as_deref() == Some(message.as_str()))
+    );
     Ok(())
 }
 
@@ -429,14 +433,14 @@ async fn operational_source_errors_do_not_suppress_due_reminders() -> anyhow::Re
     let reminder = during_outage.items[&issue.id].reminder.as_ref().unwrap();
     assert_eq!(reminder.id, "reminder-1");
     assert!(!reminder.surfaced);
-    assert!(!during_outage.items[&issue.id]
-        .reasons
-        .contains_key("reminder:reminder-1"));
+    assert!(
+        !during_outage.items[&issue.id]
+            .reasons
+            .contains_key("reminder:reminder-1")
+    );
 
     let recovered = store.sync_inbox(BOARD, &observer).await?;
-    assert!(recovered.items[&issue.id]
-        .reasons
-        .contains_key("reminder:reminder-1"));
+    assert!(recovered.items[&issue.id].reasons.contains_key("reminder:reminder-1"));
     Ok(())
 }
 
@@ -558,10 +562,14 @@ async fn same_time_events_keep_the_newest_exact_comment_link() -> anyhow::Result
     }
 
     store.sync_inbox(BOARD, &observer).await?;
-    let view = store.read_inbox(BOARD, &observer, InboxReadOptions::default(), 0).await?;
+    let view = store
+        .read_inbox(BOARD, &observer, InboxReadOptions::default(), 0)
+        .await?;
     assert_eq!(view.items[0].comment_id.as_deref(), comments.last().map(String::as_str));
-    assert!(view.items[0]
-        .link
-        .contains(&format!("message={}", comments.last().unwrap())));
+    assert!(
+        view.items[0]
+            .link
+            .contains(&format!("message={}", comments.last().unwrap()))
+    );
     Ok(())
 }

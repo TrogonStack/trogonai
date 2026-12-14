@@ -298,6 +298,13 @@ impl InboxSyncPause {
     }
 }
 
+#[cfg(feature = "test-support")]
+impl Default for InboxSyncPause {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// The NATS streams, buckets and projections every clone of a [`Store`] shares. Only
 /// [`Store::open`] builds one; its lazily opened buckets are opened once for every clone.
 pub struct StoreHandles {

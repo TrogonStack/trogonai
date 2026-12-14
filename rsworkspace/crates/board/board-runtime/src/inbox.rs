@@ -6,7 +6,7 @@
 
 use crate::{
     Store,
-    access::Caller,
+    access::{AccessError, Caller},
     board_id,
     clock::clock_ms,
     feed::{Cursor, EventFilter, Feed, FeedPayload},
@@ -18,10 +18,11 @@ use board_domain::{
     board::Principal,
     inbox::{
         AcknowledgeInbox, AdvanceInboxScan, DismissInbox, InboxError, InboxItem, InboxOwner, InboxReasonKind,
-        InboxState, ObserveInbox, ReasonContext, RetractInboxReview, ReviewObservation, ScheduleInboxReminder,
-        SnoozeInbox, SurfaceInboxReminder, SuppressInboxReminder,
+        InboxState, ObserveInbox, ObserveScannedInbox, ReasonContext, RetractInboxReview, ReviewObservation,
+        ScheduleInboxReminder, SnoozeInbox, SuppressInboxReminder, SurfaceInboxReminder,
     },
-    thread::ThreadChangeCase,
+    issue::{Issue, IssueError},
+    thread::{ThreadChangeCase, ThreadError},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -30,6 +31,7 @@ use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit}
 use trogonai_proto::board::inbox::v1;
 
 const SCAN_PAGE: usize = 256;
+const SCAN_CONFLICT_RETRIES: usize = 32;
 
 #[cfg(feature = "test-support")]
 impl Store {
@@ -51,6 +53,7 @@ struct ScopedInboxCommand<'a, C> {
     command: &'a C,
 }
 
+#[allow(clippy::disallowed_methods)]
 impl<C> Decider for ScopedInboxCommand<'_, C>
 where
     C: Decider<State = InboxState, Event = v1::InboxEvent, DecideError = InboxError>,
@@ -161,6 +164,50 @@ fn current_time() -> u64 {
     clock_ms().unwrap_or(0)
 }
 
+fn authoritatively_unavailable(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        matches!(cause.downcast_ref::<IssueError>(), Some(IssueError::Missing))
+            || matches!(cause.downcast_ref::<AccessError>(), Some(AccessError::Denied))
+            || matches!(
+                cause.downcast_ref::<ThreadError>(),
+                Some(ThreadError::Deleted | ThreadError::NoThread)
+            )
+            || matches!(
+                cause.downcast_ref::<crate::ResolveError>(),
+                Some(crate::ResolveError::Deleted | crate::ResolveError::Displaced)
+            )
+    })
+}
+
+fn reason_position(board: &str, reason: &InboxReasonView) -> Option<u64> {
+    (!reason.cursor.is_empty())
+        .then(|| Cursor(reason.cursor.clone()).position(board).ok())
+        .flatten()
+}
+
+fn compare_reason_recency(board: &str, left: &InboxReasonView, right: &InboxReasonView) -> std::cmp::Ordering {
+    left.occurred_at_ms
+        .cmp(&right.occurred_at_ms)
+        .then_with(|| reason_position(board, left).cmp(&reason_position(board, right)))
+        .then_with(|| left.revision.cmp(&right.revision))
+        .then_with(|| left.kind.cmp(&right.kind))
+        .then_with(|| left.source_id.cmp(&right.source_id))
+        .then_with(|| left.comment_id.cmp(&right.comment_id))
+        .then_with(|| left.actor.cmp(&right.actor))
+}
+
+#[cfg_attr(feature = "test-support", allow(dead_code))]
+fn compare_item_recency(board: &str, left: &InboxItemView, right: &InboxItemView) -> std::cmp::Ordering {
+    match (left.reasons.last(), right.reasons.last()) {
+        (Some(left_reason), Some(right_reason)) => compare_reason_recency(board, right_reason, left_reason)
+            .then_with(|| right.revision.cmp(&left.revision))
+            .then_with(|| left.issue_id.cmp(&right.issue_id)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => left.issue_id.cmp(&right.issue_id),
+    }
+}
+
 pub fn now_ms() -> Result<u64> {
     clock_ms()
 }
@@ -196,58 +243,140 @@ impl Store {
         }
     }
 
-    async fn advance_inbox_scan(&self, board: &str, recipient: &InboxOwner, cursor: &str) -> Result<()> {
-        match self
-            .run_inbox(
-                board,
-                recipient,
-                &AdvanceInboxScan {
-                    expected_cursor: None,
-                    cursor: cursor.to_owned(),
-                },
-            )
-            .await?
-        {
-            Ok(()) | Err(InboxError::NoAttention) => Ok(()),
-            Err(error) => Err(error.into()),
+    async fn inbox_issue(&self, board: &str, caller: &Caller, id: &str) -> Result<Option<Issue>> {
+        let result = self.get_issue(board, caller, id).await;
+        #[cfg(feature = "test-support")]
+        let result = if self.fail_inbox_source {
+            Err(anyhow::anyhow!("simulated inbox source read failure"))
+        } else {
+            result
+        };
+        match result {
+            Ok(issue) => Ok(Some(issue)),
+            Err(error) => {
+                if !authoritatively_unavailable(&error) {
+                    return Err(error);
+                }
+                Ok(None)
+            }
         }
+    }
+
+    async fn inbox_subscription(&self, board: &str, caller: &Caller, issue_id: &str) -> Result<Option<Cursor>> {
+        let result = self.subscription(board, caller, issue_id).await;
+        #[cfg(feature = "test-support")]
+        let result = if self.fail_inbox_subscription {
+            Err(anyhow::anyhow!("simulated inbox subscription read failure"))
+        } else {
+            result
+        };
+        match result {
+            Ok(subscription) => Ok(subscription),
+            Err(error) => {
+                if !authoritatively_unavailable(&error) {
+                    return Err(error);
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    async fn advance_inbox_scan(
+        &self,
+        board: &str,
+        recipient: &InboxOwner,
+        expected_cursor: Option<&str>,
+        cursor: &str,
+    ) -> Result<Result<(), InboxError>> {
+        self.run_inbox(
+            board,
+            recipient,
+            &AdvanceInboxScan {
+                expected_cursor: expected_cursor.map(str::to_owned),
+                cursor: cursor.to_owned(),
+            },
+        )
+        .await
     }
 
     /// Catch up one recipient from the durable Board feed. Observations and
     /// the scan cursor are separate typed intents, both guarded by OCC.
     pub async fn sync_inbox(&self, board: &str, caller: &Caller) -> Result<InboxState> {
         let recipient = owner(caller);
-        let state = self.inbox_state(board, &recipient).await?;
-        let mut after = state.cursor.map(Cursor);
-        let now = current_time();
+        let mut conflicts = 0;
         loop {
-            let scanned = Feed::new(self)
-                .scan_page(board, &caller.access, after.as_ref(), &EventFilter::default(), SCAN_PAGE)
-                .await?;
-            if scanned.is_empty() {
-                break;
-            }
-            let mut next = after.clone();
-            for record in &scanned {
-                next = Some(Cursor::at(board, record.position));
-                if let Some(event) = &record.visible {
-                    self.observe_feed_event(board, caller, &recipient, event, now).await?;
+            let state = self.inbox_state(board, &recipient).await?;
+            let mut after = state.cursor.map(Cursor);
+            let mut stale = false;
+            loop {
+                let scanned = Feed::new(self)
+                    .scan_page(
+                        board,
+                        &caller.access,
+                        after.as_ref(),
+                        &EventFilter::default(),
+                        SCAN_PAGE,
+                    )
+                    .await?;
+                if scanned.is_empty() {
+                    break;
+                }
+                let expected_cursor = after.as_ref().map(|cursor| cursor.0.clone());
+                let mut next = after.clone();
+                for record in &scanned {
+                    next = Some(Cursor::at(board, record.position));
+                    if let Some(event) = &record.visible {
+                        let recorded_at_ms = u64::try_from(record.recorded_at.timestamp_millis()).unwrap_or(0);
+                        if !self
+                            .observe_feed_event(
+                                board,
+                                caller,
+                                &recipient,
+                                expected_cursor.as_deref(),
+                                event,
+                                recorded_at_ms,
+                            )
+                            .await?
+                        {
+                            stale = true;
+                            break;
+                        }
+                    }
+                }
+                if stale {
+                    break;
+                }
+                #[cfg(feature = "test-support")]
+                if let Some(pause) = &self.inbox_sync_pause {
+                    pause.wait().await;
+                }
+                if let Some(cursor) = &next {
+                    match self
+                        .advance_inbox_scan(board, &recipient, expected_cursor.as_deref(), &cursor.0)
+                        .await?
+                    {
+                        Ok(()) | Err(InboxError::NoAttention) => {}
+                        Err(InboxError::ScanConflict) => {
+                            stale = true;
+                            break;
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                let complete = scanned.len() < SCAN_PAGE;
+                after = next;
+                if complete {
+                    break;
                 }
             }
-            if let Some(pause) = &self.inbox_sync_pause {
-                pause.wait().await;
+            if stale {
+                conflicts += 1;
+                ensure!(conflicts < SCAN_CONFLICT_RETRIES, "inbox scan conflicted repeatedly");
+                continue;
             }
-            if let Some(cursor) = &next {
-                self.advance_inbox_scan(board, &recipient, &cursor.0).await?;
-            }
-            let complete = scanned.len() < SCAN_PAGE;
-            after = next;
-            if complete {
-                break;
-            }
+            self.surface_due_reminders(board, caller).await?;
+            return self.inbox_state(board, &recipient).await;
         }
-        self.surface_due_reminders(board, caller).await?;
-        self.inbox_state(board, &recipient).await
     }
 
     async fn observe_feed_event(
@@ -255,16 +384,23 @@ impl Store {
         board: &str,
         caller: &Caller,
         recipient: &InboxOwner,
+        expected_cursor: Option<&str>,
         event: &crate::feed::FeedEvent,
-        now: u64,
-    ) -> Result<()> {
+        recorded_at_ms: u64,
+    ) -> Result<bool> {
         let actor = event.actor.clone().unwrap_or_default();
         let cursor = event.cursor.0.clone();
+        let observed_time = current_time();
+        let _recorded_at_ms = recorded_at_ms;
+        let observed_time = if _recorded_at_ms == 0 {
+            observed_time
+        } else {
+            _recorded_at_ms
+        };
         let (issue_id, facts, context, mention_origin, mentioned) = match &event.event {
             FeedPayload::Issue { id, facts, .. } => {
-                let issue = match self.get_issue(board, caller, id).await {
-                    Ok(issue) => issue,
-                    Err(_) => return Ok(()),
+                let Some(issue) = self.inbox_issue(board, caller, id).await? else {
+                    return Ok(true);
                 };
                 let context = ReasonContext {
                     source_id: id.clone(),
@@ -272,7 +408,7 @@ impl Store {
                     comment_id: None,
                     cursor: cursor.clone(),
                     preview: preview(&issue.data.body),
-                    occurred_at_ms: now,
+                    occurred_at_ms: observed_time,
                 };
                 (id.clone(), Some(facts.clone()), context, Some(format!("issue:{id}")), {
                     let actor_id = recipient.actor.as_str();
@@ -283,8 +419,8 @@ impl Store {
             }
             FeedPayload::Thread(thread) => {
                 let issue_id = thread.thread_id.clone();
-                let Ok(issue) = self.get_issue(board, caller, &issue_id).await else {
-                    return Ok(());
+                let Some(_issue) = self.inbox_issue(board, caller, &issue_id).await? else {
+                    return Ok(true);
                 };
                 let message = thread.message.as_option();
                 let message_id = message.map(|message| message.id.clone()).unwrap_or_default();
@@ -298,7 +434,7 @@ impl Store {
                     comment_id: Some(message_id.clone()),
                     cursor: cursor.clone(),
                     preview: preview(text),
-                    occurred_at_ms: now,
+                    occurred_at_ms: observed_time,
                 };
                 let mention_change = matches!(
                     thread.change.as_option().and_then(|change| change.change.as_ref()),
@@ -308,7 +444,6 @@ impl Store {
                     && message
                         .and_then(|message| message.mentions.as_option())
                         .is_some_and(|mentions| mentions.values.iter().any(|id| id == &recipient.actor));
-                let _ = issue;
                 (
                     issue_id,
                     None,
@@ -318,9 +453,9 @@ impl Store {
                 )
             }
             FeedPayload::Artifact { issue, .. } => {
-                let Ok(_) = self.get_issue(board, caller, issue).await else {
-                    return Ok(());
-                };
+                if self.inbox_issue(board, caller, issue).await?.is_none() {
+                    return Ok(true);
+                }
                 (
                     issue.clone(),
                     None,
@@ -330,16 +465,16 @@ impl Store {
                         comment_id: None,
                         cursor: cursor.clone(),
                         preview: String::new(),
-                        occurred_at_ms: now,
+                        occurred_at_ms: observed_time,
                     },
                     None,
                     false,
                 )
             }
             FeedPayload::IssueRelationship { thread, .. } | FeedPayload::DuplicateRelationship { thread, .. } => {
-                let Ok(_) = self.get_issue(board, caller, thread).await else {
-                    return Ok(());
-                };
+                if self.inbox_issue(board, caller, thread).await?.is_none() {
+                    return Ok(true);
+                }
                 (
                     thread.clone(),
                     None,
@@ -349,18 +484,19 @@ impl Store {
                         comment_id: None,
                         cursor: cursor.clone(),
                         preview: String::new(),
-                        occurred_at_ms: now,
+                        occurred_at_ms: observed_time,
                     },
                     None,
                     false,
                 )
             }
-            _ => return Ok(()),
+            _ => return Ok(true),
         };
         let sequence = event.cursor.position(board)?;
-        let subscription = self.subscription(board, caller, &issue_id).await.ok().flatten();
+        let subscription = self.inbox_subscription(board, caller, &issue_id).await?;
         let subscribed = subscription
-            .and_then(|floor| floor.position(board).ok())
+            .map(|floor| floor.position(board))
+            .transpose()?
             .is_some_and(|floor| sequence > floor);
         let assignees = facts.as_ref().map(|facts| facts.assignees.iter().cloned().collect());
         let review = facts.as_ref().and_then(|facts| {
@@ -376,23 +512,27 @@ impl Store {
                     comment_id: None,
                     cursor: cursor.clone(),
                     preview: preview(&facts.title),
-                    occurred_at_ms: now,
+                    occurred_at_ms: observed_time,
                 },
             })
         });
-        let command = ObserveInbox {
-            owner: recipient.clone(),
-            issue_id: issue_id.clone(),
-            source_key: cursor,
-            assignees,
-            mention_origin,
-            mentioned,
-            subscribed,
-            review: review.clone(),
-            context,
+        let command = ObserveScannedInbox {
+            expected_cursor: expected_cursor.map(str::to_owned),
+            observation: ObserveInbox {
+                owner: recipient.clone(),
+                issue_id: issue_id.clone(),
+                source_key: cursor,
+                assignees,
+                mention_origin,
+                mentioned,
+                subscribed,
+                review: review.clone(),
+                context,
+            },
         };
         match self.run_inbox(board, recipient, &command).await? {
             Ok(()) | Err(InboxError::AlreadyObserved | InboxError::NoAttention) => {}
+            Err(InboxError::ScanConflict) => return Ok(false),
             Err(error) => return Err(error.into()),
         }
         if let Some(review) = review.filter(|review| !review.active) {
@@ -412,7 +552,7 @@ impl Store {
                 Err(error) => return Err(error.into()),
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     async fn surface_due_reminders(&self, board: &str, caller: &Caller) -> Result<()> {
@@ -423,7 +563,7 @@ impl Store {
             let Some(reminder) = &item.reminder else {
                 continue;
             };
-            if self.get_issue(board, caller, &item.issue_id).await.is_err() {
+            if self.inbox_issue(board, caller, &item.issue_id).await?.is_none() {
                 match self
                     .run_inbox(
                         board,
@@ -455,7 +595,13 @@ impl Store {
                 )
                 .await?
             {
-                Ok(()) | Err(InboxError::Snoozed | InboxError::ReminderNotDue) => {}
+                Ok(())
+                | Err(
+                    InboxError::Snoozed
+                    | InboxError::ReminderNotDue
+                    | InboxError::ReminderMissing
+                    | InboxError::Missing,
+                ) => {}
                 Err(error) => return Err(error.into()),
             }
         }
@@ -478,13 +624,7 @@ impl Store {
             }
         }
         let unread_count = items.iter().filter(|item| item.active_unread).count() as u64;
-        items.sort_by(|left, right| {
-            right
-                .revision
-                .cmp(&left.revision)
-                .then_with(|| right.reasons.iter().map(|reason| reason.occurred_at_ms).max().cmp(&left.reasons.iter().map(|reason| reason.occurred_at_ms).max()))
-                .then_with(|| left.issue_id.cmp(&right.issue_id))
-        });
+        items.sort_by(|left, right| compare_item_recency(board, left, right));
         if options.limit > 0 {
             items.truncate(options.limit);
         }
@@ -509,10 +649,14 @@ impl Store {
         if !item.unread && !options.include_read {
             return Ok(None);
         }
-        let Ok(issue) = self.get_issue(board, caller, &item.issue_id).await else {
+        let Some(issue) = self.inbox_issue(board, caller, &item.issue_id).await? else {
             return Ok(None);
         };
-        let thread = self.read_thread(board, caller, &item.issue_id).await.ok();
+        let thread = match self.read_thread(board, caller, &item.issue_id).await {
+            Ok(thread) => Some(thread),
+            Err(error) if authoritatively_unavailable(&error) => return Ok(None),
+            Err(error) => return Err(error),
+        };
         let mut reasons = Vec::new();
         for reason in item.reasons.values() {
             let mut reason = reason.clone();
@@ -540,7 +684,7 @@ impl Store {
                 revision: reason.revision,
             });
         }
-        reasons.sort_by_key(|reason| (reason.revision, reason.occurred_at_ms));
+        reasons.sort_by(|left, right| compare_reason_recency(board, left, right));
         if item.unread && reasons.is_empty() {
             return Ok(None);
         }

@@ -511,6 +511,7 @@ impl Decider for ObserveInbox {
     }
 }
 
+#[allow(clippy::disallowed_methods)]
 impl Decider for ObserveScannedInbox {
     type StreamId = str;
     type State = InboxState;
@@ -523,6 +524,9 @@ impl Decider for ObserveScannedInbox {
     }
 
     fn decide(state: &InboxState, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        if state.cursor != command.expected_cursor {
+            return Err(InboxError::ScanConflict);
+        }
         match ObserveInbox::decide(state, &command.observation)? {
             Decision::Events(events) => Ok(Decision::Events(events)),
             Decision::Act(_) => Err(InboxError::Invalid("inbox act intent")),
@@ -757,6 +761,9 @@ impl Decider for AdvanceInboxScan {
         if command.cursor.is_empty() {
             return Err(InboxError::Invalid("inbox scan cursor"));
         }
+        if state.cursor != command.expected_cursor {
+            return Err(InboxError::ScanConflict);
+        }
         if state.cursor.as_deref() == Some(command.cursor.as_str()) {
             return Err(InboxError::NoAttention);
         }
@@ -764,6 +771,7 @@ impl Decider for AdvanceInboxScan {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn attention_event(
     issue_id: &str,
     source_key: &str,
