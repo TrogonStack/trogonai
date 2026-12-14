@@ -13,7 +13,6 @@ use trogonai_harness_acp::jsonrpc::{AsyncByteSource, FrameSink};
 use trogonai_harness_agent::builtin_prompt::{FINISH_REVIEW, TURN_GUIDANCE, WORKSPACE_SECTION};
 use trogonai_harness_agent::prompt_context::DEFAULT_HISTORY_CONTEXT_BUDGET_TOKENS;
 use trogonai_harness_cli::entry::{AcpStandardStreams, EntryDeps, Machine, ProfileSeams};
-use trogonai_harness_contracts::Tool;
 use trogonai_harness_contracts::provider::{EventStream, ProviderError, ProviderRequest, StreamEvent, StreamProvider};
 use trogonai_harness_freehand::{launch, open, reopen, system_prompt};
 use trogonai_harness_gateway::model_catalog::{CatalogEntry, CatalogFailureError, CatalogRequest, CatalogSource};
@@ -21,7 +20,7 @@ use trogonai_harness_gateway::{BASE_URL_ENV, request_body};
 use trogonai_harness_host::MapEnvironment;
 use trogonai_harness_host_native::{SystemEntropy, open_profile_parent};
 use trogonai_harness_session::title_generation::INSTRUCTIONS_TEXT as TITLE_INSTRUCTIONS;
-use trogonai_harness_style::{BashPresentation, BashTool, OutputShape, Reply};
+use trogonai_harness_style::Reply;
 use trogonai_harness_types::completion::ProviderCompletion;
 use trogonai_harness_types::service_tier::PremiumLatencyCapability;
 use trogonai_harness_types::{FinishReason, Message, ModelId, Profile, ProviderUsage, ToolCall, ToolCallId, ToolName};
@@ -310,7 +309,11 @@ fn rig(guidance: &[(&str, &str)]) -> Rig {
         std::fs::write(work.join(name), content).unwrap();
     }
     let machine = Machine::over(
-        Arc::new(MapEnvironment::new().with(BASE_URL_ENV, UNREACHABLE_GATEWAY)),
+        Arc::new(
+            MapEnvironment::new()
+                .with(BASE_URL_ENV, UNREACHABLE_GATEWAY)
+                .with("USER", "fixture"),
+        ),
         work.clone(),
         SystemEntropy::open().unwrap(),
         Arc::new(NoStreams),
@@ -562,17 +565,19 @@ fn freehand_session() {
     let seen = provider.seen();
     assert_eq!(seen.len(), 6, "one request per scripted step, and no compaction call");
 
-    let bash = BashTool::presented(BashPresentation::FreeHand, OutputShape::freehand());
+    let bash = &seen[0].request.tools[0];
+    assert_eq!(bash.name.as_str(), "bash");
+    assert!(bash.description.contains("as fixture in the workdir"));
+    assert_eq!(
+        bash.input_schema["required"],
+        serde_json::json!(["command", "description"])
+    );
     let expected_prompt = system_prompt(&paths);
     assert!(expected_prompt.contains(&transcript.display().to_string()));
     assert!(expected_prompt.contains(&log.display().to_string()));
     let workspace = rig.work.display().to_string();
     for (index, Seen { request, .. }) in seen.iter().enumerate() {
-        assert_eq!(
-            request.tools,
-            vec![bash.spec().clone()],
-            "request {index} offers only bash"
-        );
+        assert_eq!(request.tools, vec![bash.clone()], "request {index} offers only bash");
         assert!(
             request.selected_dynamic.is_empty(),
             "request {index} offers no MCP tool"

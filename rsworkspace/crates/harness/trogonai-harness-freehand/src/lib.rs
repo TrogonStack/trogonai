@@ -14,6 +14,7 @@
 mod constants;
 #[cfg(test)]
 mod tests;
+mod wording;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -37,7 +38,7 @@ use trogonai_harness_style::{
     BashPresentation, BashTool, ComposeError, ComposeInputs, FREEHAND_INSTRUCTION_FILES, InstructionDiscovery,
     InstructionOrigin, InstructionPlacement, InstructionWalk, Opening, OpeningFacts, OpeningKind, OutputShape, Reply,
     SessionFiles, SkillCollision, SkillRoot, Style, StyleSession, StyleSessionError, ToolWording, TranscriptFile,
-    compose, named_reasoning,
+    compose_with_tools, named_reasoning,
 };
 use trogonai_harness_types::SessionId;
 
@@ -75,8 +76,7 @@ pub fn freehand_skill_roots(workspace: &std::path::Path) -> Vec<SkillRoot> {
 /// First-user opening FreeHand composes from the workspace and host cwd.
 ///
 /// Date, OS, shell, git root, home skills and integration names stay unset
-/// until the host supplies them. The binary does not read process environment
-/// variables or spawn git.
+/// until the host supplies them. Opening discovery reads no process environment and does not spawn git.
 #[must_use]
 pub fn freehand_opening<'a>(workspace: &'a std::path::Path, skill_roots: &'a [SkillRoot]) -> Opening<'a> {
     Opening {
@@ -170,7 +170,21 @@ fn definition(paths: &SessionFiles) -> AgentDefinition {
 }
 
 fn bash_only(shape: OutputShape) -> Vec<Arc<dyn Tool>> {
-    tools_with_wording(shape, ToolWording::default())
+    bash_for_user(shape, "the current user")
+}
+
+fn bash_for_user(shape: OutputShape, user: &str) -> Vec<Arc<dyn Tool>> {
+    tools_with_wording(shape, wording::bash(&wording::description(user)))
+}
+
+// A display label only. Never use this to authorize an operation or change
+// the account that executes a command.
+fn account_label(environment: &dyn trogonai_harness_host::Environment) -> Option<String> {
+    ["LOGNAME", "USER", "LNAME", "USERNAME"]
+        .into_iter()
+        .filter_map(|name| environment.var(name))
+        .find(|label| !label.is_empty())
+        .filter(|label| label.len() <= 64 && label.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)))
 }
 
 /// Compose the same ordered tools with caller-supplied descriptions.
@@ -217,7 +231,12 @@ pub enum FreeHandError {
 /// # Errors
 /// Fails when the style does not compose.
 pub fn launch(deps: &EntryDeps) -> Result<Launch, FreeHandError> {
-    launch_with_tools(deps, bash_only)
+    let account = account_label(deps.machine.environment.as_ref());
+    launch_with_tools(deps, |shape| {
+        account
+            .as_deref()
+            .map_or_else(|| bash_only(shape), |user| bash_for_user(shape, user))
+    })
 }
 
 /// Launch with a replacement tool factory, preserving the style's other choices.
@@ -226,12 +245,12 @@ pub fn launch(deps: &EntryDeps) -> Result<Launch, FreeHandError> {
 /// Fails when the tools or launch settings cannot be composed.
 pub fn launch_with_tools(
     deps: &EntryDeps,
-    tools: fn(OutputShape) -> Vec<Arc<dyn Tool>>,
+    tools: impl FnOnce(OutputShape) -> Vec<Arc<dyn Tool>>,
 ) -> Result<Launch, FreeHandError> {
     let embedded = deps.embedded_launch();
     let workspace = embedded.workspace.clone();
-    let cfg = compose(
-        &Style { tools, ..freehand() },
+    let cfg = compose_with_tools(
+        &freehand(),
         ComposeInputs {
             default_model: embedded.default_model,
             retry_count: embedded.retry_count,
@@ -241,6 +260,7 @@ pub fn launch_with_tools(
             secrets: embedded.secrets,
             workspace: embedded.workspace,
         },
+        tools,
     )?;
     Ok(Launch {
         cfg,

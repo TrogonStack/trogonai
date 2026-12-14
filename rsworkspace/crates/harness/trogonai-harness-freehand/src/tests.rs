@@ -156,3 +156,37 @@ fn an_explicit_freehand_effort_override_replaces_high() {
         Some("low")
     );
 }
+
+#[test]
+fn stock_wording_uses_the_freehand_account_fallback_and_description_guidance() {
+    let style = freehand();
+    let tools = (style.tools)(style.output);
+    let spec = tools[0].spec();
+    assert!(spec.description.contains("as the current user in the workdir"));
+    assert_eq!(
+        spec.input_schema["properties"]["timeout_s"]["description"],
+        "seconds before the command is killed"
+    );
+    assert!(
+        spec.input_schema["properties"]["description"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("active voice")
+    );
+}
+
+#[test]
+fn account_label_uses_host_precedence_and_rejects_instruction_text() {
+    use trogonai_harness_host::MapEnvironment;
+
+    let env = MapEnvironment::new().with("USER", "dev-1").with("LOGNAME", "");
+    assert_eq!(super::account_label(&env).as_deref(), Some("dev-1"));
+    assert_eq!(
+        super::account_label(&env.clone().with("LOGNAME", "a.b_c")).as_deref(),
+        Some("a.b_c")
+    );
+    for invalid in ["new\nmessage", "extra text", &"x".repeat(65)] {
+        assert_eq!(super::account_label(&env.clone().with("LOGNAME", invalid)), None);
+    }
+    assert_eq!(super::account_label(&MapEnvironment::new()), None);
+}

@@ -150,8 +150,20 @@ pub enum ComposeError {
 /// # Errors
 /// Refuses a style whose tools share a name, or whose choices a run setting refuses.
 pub fn compose<T>(style: &Style, inputs: ComposeInputs<T>) -> Result<LaunchConfig<T>, ComposeError> {
+    compose_with_tools(style, inputs, style.tools)
+}
+
+/// Compose a launch with a factory that can capture host facts for this session.
+///
+/// # Errors
+/// Refuses duplicate tool names or invalid run settings, just like [`compose`].
+pub fn compose_with_tools<T>(
+    style: &Style,
+    inputs: ComposeInputs<T>,
+    factory: impl FnOnce(OutputShape) -> Vec<Arc<dyn Tool>>,
+) -> Result<LaunchConfig<T>, ComposeError> {
     let mut tools = Registry::in_registration_order();
-    for tool in (style.tools)(style.output) {
+    for tool in factory(style.output) {
         tools.register(tool)?;
     }
     let mode = ModeId::from_static(MODE_ID);

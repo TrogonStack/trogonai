@@ -9,7 +9,7 @@ from collections import Counter
 from pathlib import Path
 
 from observations import declaration_paths, facts
-from observe import BASE, BUDGET_CASE, PINS, TASK, script_for
+from observe import BASE, BUDGET_CASE, FIXTURE_USER, PINS, TASK, script_for
 from variants import RESUMES
 
 sys.path.insert(0, str(BASE / "comparator"))
@@ -60,6 +60,8 @@ def expected(case):
 
 def requests(case, row, side):
     keys, script = expected(case)
+    if "fixture_user" in row:
+        keys["fixture_user"] = FIXTURE_USER
     if (
         side == "reference"
         and case.startswith("fh.")
@@ -185,6 +187,8 @@ def completed(case, row):
 def compare(case, ref, candidate):
     left = requests(case, ref, "reference")
     right = requests(case, candidate, "candidate")
+    if ref.get("fixture_user") != candidate.get("fixture_user"):
+        raise ValueError(f"{case}: mismatched fixture user settings")
     if ref["before"] != candidate["before"]:
         raise ValueError(f"{case}: mismatched starting files")
     diff = first_diff(left, right, "requests")
@@ -223,6 +227,8 @@ def provenance(row, side):
         }[field]
         if not re.fullmatch(pattern, row[field]):
             raise ValueError("invalid build identity")
+    if "fixture_user" in row:
+        fields = (*fields, "fixture_user")
     return {k: row[k] for k in (*fields, "platform", "arch")}
 
 
@@ -282,7 +288,9 @@ def report(references, candidates):
                     continue
                 build = provenance(row, side)
                 if builds.setdefault(style, {}).setdefault(side, build) != build:
-                    raise ValueError(f"{case}: mixed builds or platforms")
+                    raise ValueError(
+                        f"{case}: mixed builds, platforms or fixture users"
+                    )
                 calls = requests(case, row, side)
                 trial[side] = {
                     "status": "completed" if completed(case, row) else "observed",

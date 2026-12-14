@@ -10,6 +10,7 @@ repository = "https://github.com/TrogonStack/trogonai"
 [dependencies]
 async-trait = { workspace = true }
 futures-executor = { workspace = true }
+image = { workspace = true, features = ["bmp"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 trogonai-harness-acp = { workspace = true }

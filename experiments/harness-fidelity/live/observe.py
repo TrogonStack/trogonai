@@ -54,6 +54,7 @@ BUDGET_CALL = {
     "arguments": {"command": "printf ok", "description": "Print ok"},
 }
 TASK = "Run the fixture task and report the result."
+FIXTURE_USER = "node"
 
 
 def script_for(case, record):
@@ -293,6 +294,20 @@ def execute(cmd, cwd, env, limit):
     return proc.returncode, out, err, timeout
 
 
+def require_reference_container():
+    import pwd
+
+    if (
+        not Path("/sys/class/net/lo").exists()
+        or set(os.listdir("/sys/class/net")) != {"lo"}
+        or os.getuid() == 0
+        or pwd.getpwuid(os.getuid()).pw_name != FIXTURE_USER
+    ):
+        raise RuntimeError(
+            "reference requires the fixture account in a loopback-only container"
+        )
+
+
 def run(case, binary=None):
     if Path(case).name != case or case.split(".")[0] not in PINS:
         raise ValueError("unknown scenario")
@@ -303,12 +318,8 @@ def run(case, binary=None):
         raise ValueError("case identity mismatch")
     replies = script_for(case, record)
     check_script(replies)
-    if binary is None and (
-        not Path("/sys/class/net/lo").exists()
-        or set(os.listdir("/sys/class/net")) != {"lo"}
-        or os.getuid() == 0
-    ):
-        raise RuntimeError("reference requires a non-root loopback-only container")
+    if binary is None:
+        require_reference_container()
     with tempfile.TemporaryDirectory(dir="/private/tmp" if binary else None) as tmp:
         root = Path(tmp).resolve()
         home, work, cwd = _restore_inputs(root, source / "tree", record)
@@ -319,6 +330,10 @@ def run(case, binary=None):
             if binary is None
             else "/usr/bin:/bin",
             "SHELL": "/bin/bash",
+            # FreeHand uses the login label in the Bash declaration. The native
+            # process keeps its actual OS identity and sandbox privileges.
+            "LOGNAME": FIXTURE_USER,
+            "USER": FIXTURE_USER,
             "HOME": str(home),
             "LANG": "C.UTF-8",
             "TMPDIR": str(private),
@@ -341,6 +356,8 @@ def run(case, binary=None):
                 from candidate import SESSION_MARKER, native, resume_native
 
                 cmd = native(binary, home, private, work, api, model, record, env, TASK)
+            if env.get("LOGNAME") != FIXTURE_USER or env.get("USER") != FIXTURE_USER:
+                raise ValueError("inconsistent fixture user")
             before = file_state(work)
             started = time.time()
             start = time.monotonic()
@@ -393,6 +410,7 @@ def run(case, binary=None):
             "task": TASK,
             "model": model,
             "trust_input": record["trust"],
+            "fixture_user": env["LOGNAME"],
             "cwd": str(cwd),
             "home": str(home),
             "freehand_home": env.get("FREEHAND_HOME"),

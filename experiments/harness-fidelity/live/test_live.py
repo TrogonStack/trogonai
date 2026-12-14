@@ -2,12 +2,43 @@ import json
 import tempfile
 import unittest
 import urllib.request
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import patch
 
 from observe import check_script, file_state, make_recorder
 
 
 class LiveTests(unittest.TestCase):
+    def test_both_launchers_record_only_the_synthetic_user(self):
+        from observe import run
+
+        for case in ("fh.bash.schema", "pi.tools.default-order"):
+            for binary in (None, "fixture"):
+                with (
+                    self.subTest(case=case, binary=binary),
+                    tempfile.TemporaryDirectory() as tmp,
+                    patch(
+                        "observe.tempfile.TemporaryDirectory",
+                        return_value=nullcontext(tmp),
+                    ),
+                    patch("observe.require_reference_container") as check,
+                    patch("candidate.confined", return_value=["fixture"]),
+                    patch(
+                        "observe.execute", return_value=(0, b"", b"", False)
+                    ) as execute,
+                    patch.dict(
+                        "os.environ", LOGNAME="outer", USER="outer", LNAME="outer"
+                    ),
+                ):
+                    row = run(case, binary)
+                    self.assertEqual(check.call_count, int(binary is None))
+                    env = execute.call_args.args[2]
+                    self.assertEqual((env["LOGNAME"], env["USER"]), ("node", "node"))
+                    self.assertNotIn("LNAME", env)
+                    self.assertNotIn("USERNAME", env)
+                    self.assertEqual(row["fixture_user"], "node")
+
     def test_private_recovery_snapshot_skips_links_and_unrelated_files(self):
         import hashlib
 

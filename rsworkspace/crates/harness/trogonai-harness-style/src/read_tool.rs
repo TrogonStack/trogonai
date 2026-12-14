@@ -28,7 +28,7 @@ use render::{OffsetPastEnd, render_text_read};
 pub enum ReadPresentation {
     /// Preserve empty text and report invalid offsets as argument errors.
     Shared,
-    /// Show Pi's empty tool output marker and line count on offset failure.
+    /// Show Pi's empty output marker, report line counts on offset failure and attach BMP files as PNG images.
     Pi,
 }
 
@@ -161,7 +161,7 @@ impl Tool for ReadTool {
         let files = context.host.files();
         let bytes = read_capped(files, &resolved, &input.path).await?;
         if let Some(kind) = detect(&bytes) {
-            let (content, images) = image_outcome(&bytes, kind);
+            let (content, images) = image_outcome(&bytes, kind, self.presentation);
             return Ok(ToolOutcome::text(content).with_images(images));
         }
         let text = String::from_utf8(bytes)

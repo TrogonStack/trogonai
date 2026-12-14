@@ -256,6 +256,35 @@ class CompareTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 compare(CASE, ref, row)
 
+    def test_fixture_user_must_be_pinned_or_absent_on_both_historical_runs(self):
+        ref, row = capture("reference"), capture("candidate")
+        self.assertTrue(compare(CASE, ref, row)["same_requests"])
+        ref["fixture_user"] = "node"
+        with self.assertRaises(ValueError):
+            compare(CASE, ref, row)
+        row["fixture_user"] = "node"
+        self.assertTrue(compare(CASE, ref, row)["same_requests"])
+        for label in ("other", "", None):
+            ref["fixture_user"] = row["fixture_user"] = label
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                compare(CASE, ref, row)
+
+    def test_historical_and_pinned_pairs_cannot_be_pooled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dirs = [Path(tmp) / str(n) for n in range(4)]
+            for n, d in enumerate(dirs):
+                d.mkdir()
+                row = capture("reference" if n < 2 else "candidate")
+                if n % 2:
+                    row["fixture_user"] = "node"
+                (d / (CASE + ".json")).write_text(json.dumps(row))
+            with self.assertRaises(ValueError):
+                report(dirs[:2], dirs[2:])
+            result = report([dirs[1]], [dirs[3]])
+            self.assertEqual(
+                result["builds"]["pi"]["reference"]["fixture_user"], "node"
+            )
+
     def test_reports_exact_differences_without_values(self):
         ref, row = capture("reference"), capture("candidate")
         row["events"][0]["payload"]["body"]["tools"].reverse()

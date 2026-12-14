@@ -52,7 +52,7 @@ pub use read_tool::{READ_TOOL_NAME, ReadPresentation, ReadTool};
 pub use session_files::SessionFiles;
 pub use style::{
     CallHookFactory, ComposeError, ComposeInputs, InstructionPlacement, RAISED_TOOL_RESULT_BYTES, Style, compose,
-    named_reasoning,
+    compose_with_tools, named_reasoning,
 };
 pub use style_session::{Reply, StyleSession, StyleSessionError};
 pub use transcript_file::TranscriptFile;

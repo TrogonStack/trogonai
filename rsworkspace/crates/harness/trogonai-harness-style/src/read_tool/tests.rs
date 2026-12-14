@@ -313,6 +313,56 @@ fn a_malformed_bmp_header_is_refused_as_binary() {
     assert!(matches!(error, ToolError::Failed(_)));
 }
 
+fn read_pi_bmp(bytes: Vec<u8>) -> ToolOutcome {
+    let files = MemoryFileSystem::new().with_bytes("/w/shot.bmp", bytes);
+    block_on(ReadTool::presented(ReadPresentation::Pi).call(json!({"path": "shot.bmp"}), &context(files)))
+        .expect("read")
+}
+
+#[test]
+fn pi_converts_a_bmp_to_an_inline_png_and_preserves_the_pixel() {
+    let mut bytes = bmp_stub();
+    bytes[2..6].copy_from_slice(&30u32.to_le_bytes());
+    bytes[26] = 3;
+    bytes.extend_from_slice(&[2, 1, 0]);
+    let shared = MemoryFileSystem::new().with_bytes("/w/shot.bmp", bytes.clone());
+    assert!(
+        read(shared, json!({"path": "shot.bmp"}))
+            .expect("read")
+            .images
+            .is_empty()
+    );
+
+    let outcome = read_pi_bmp(bytes);
+    assert_eq!(
+        outcome.content,
+        "Read image file [image/png]\n[Image converted from image/bmp to image/png.]"
+    );
+    assert_eq!(outcome.images.len(), 1);
+    assert_eq!(outcome.images[0].mime_type, "image/png");
+    let png = base64::decode(&outcome.images[0].data).expect("image data");
+    let decoded = ::image::load_from_memory_with_format(&png, ::image::ImageFormat::Png).expect("png");
+    assert_eq!(decoded.to_rgb8().as_raw(), &[1, 2, 3]);
+}
+
+#[test]
+fn pi_omits_truncated_bmp_data_and_bitmaps_that_expand_past_the_read_cap() {
+    // A one-bit 4096 x 2048 bitmap occupies 1 MiB on disk and 24 MiB as RGB.
+    let mut large = bmp_stub();
+    let size = 32u32 + 1024 * 1024;
+    large[2..6].copy_from_slice(&size.to_le_bytes());
+    large[10..14].copy_from_slice(&32u32.to_le_bytes());
+    large[18..20].copy_from_slice(&4096u16.to_le_bytes());
+    large[20..22].copy_from_slice(&2048u16.to_le_bytes());
+    large[24..26].copy_from_slice(&1u16.to_le_bytes());
+    large.resize(usize::try_from(size).expect("test bitmap size"), 0);
+    for bytes in [bmp_stub(), large] {
+        let outcome = read_pi_bmp(bytes);
+        assert!(outcome.images.is_empty());
+        assert!(outcome.content.contains("could not be converted"));
+    }
+}
+
 #[test]
 fn a_bmp_is_named_but_not_attached_when_it_cannot_be_converted() {
     let files = MemoryFileSystem::new().with_bytes("/w/shot.bmp", bmp_stub());

@@ -14,6 +14,7 @@
 mod constants;
 #[cfg(test)]
 mod tests;
+mod wording;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -33,7 +34,7 @@ use trogonai_harness_style::{
     BashPresentation, BashTool, ComposeError, ComposeInputs, EditPresentation, EditTool, InstructionDiscovery,
     InstructionOrigin, InstructionPlacement, InstructionWalk, Opening, OpeningFacts, OpeningKind, OutputShape,
     ReadPresentation, ReadTool, Reply, SessionFiles, SessionId, SkillCollision, SkillRoot, Style, StyleSession,
-    StyleSessionError, ToolWording, WritePresentation, WriteTool, compose, named_reasoning,
+    StyleSessionError, ToolWording, WritePresentation, WriteTool, compose_with_tools, named_reasoning,
 };
 
 pub use constants::{
@@ -158,10 +159,10 @@ fn definition(_paths: &SessionFiles) -> AgentDefinition {
 fn four_tools(shape: OutputShape) -> Vec<Arc<dyn Tool>> {
     tools_with_wording(
         shape,
-        ToolWording::default(),
-        ToolWording::default(),
-        ToolWording::default(),
-        ToolWording::default(),
+        wording::read(),
+        wording::bash(),
+        wording::edit(),
+        wording::write(),
     )
 }
 
@@ -227,11 +228,14 @@ pub fn launch(deps: &EntryDeps) -> Result<Launch, PiError> {
 ///
 /// # Errors
 /// Fails when the tools or launch settings cannot be composed.
-pub fn launch_with_tools(deps: &EntryDeps, tools: fn(OutputShape) -> Vec<Arc<dyn Tool>>) -> Result<Launch, PiError> {
+pub fn launch_with_tools(
+    deps: &EntryDeps,
+    tools: impl FnOnce(OutputShape) -> Vec<Arc<dyn Tool>>,
+) -> Result<Launch, PiError> {
     let embedded = deps.embedded_launch();
     let workspace = embedded.workspace.clone();
-    let cfg = compose(
-        &Style { tools, ..pi() },
+    let cfg = compose_with_tools(
+        &pi(),
         ComposeInputs {
             default_model: embedded.default_model,
             retry_count: embedded.retry_count,
@@ -241,6 +245,7 @@ pub fn launch_with_tools(deps: &EntryDeps, tools: fn(OutputShape) -> Vec<Arc<dyn
             secrets: embedded.secrets,
             workspace: embedded.workspace,
         },
+        tools,
     )?;
     Ok(Launch {
         cfg,

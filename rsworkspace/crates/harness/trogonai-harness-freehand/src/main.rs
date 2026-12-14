@@ -9,11 +9,22 @@ use trogonai_harness_freehand::{STYLE_NAME, launch, open, reopen};
 use trogonai_harness_style::PromptCommand;
 
 fn main() -> ExitCode {
+    if std::env::args_os().skip(1).eq(["--licenses"]) {
+        let texts = concat!(
+            include_str!("../../../../../LICENSES/Apache-2.0.txt"),
+            "\n",
+            include_str!("../../../../../LICENSES/MIT.txt"),
+        );
+        return match std::io::stdout().lock().write_all(texts.as_bytes()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
     let mut err = std::io::stderr().lock();
     let Some(command) = PromptCommand::parse(std::env::args().skip(1)) else {
         let _ = writeln!(
             err,
-            "usage: trogonai-freehand [--print-session-id] [--resume ID] [--] PROMPT..."
+            "usage: trogonai-freehand [--print-session-id] [--resume ID] [--] PROMPT... | --licenses"
         );
         return ExitCode::from(2);
     };

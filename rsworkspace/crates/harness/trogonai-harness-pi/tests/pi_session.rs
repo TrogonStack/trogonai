@@ -14,7 +14,6 @@ use tempfile::TempDir;
 use trogonai_harness_acp::jsonrpc::{AsyncByteSource, FrameSink};
 use trogonai_harness_agent::builtin_prompt::{FINISH_REVIEW, TURN_GUIDANCE, WORKSPACE_SECTION};
 use trogonai_harness_cli::entry::{AcpStandardStreams, EntryDeps, Machine, ProfileSeams};
-use trogonai_harness_contracts::Tool;
 use trogonai_harness_contracts::provider::{EventStream, ProviderError, ProviderRequest, StreamEvent, StreamProvider};
 use trogonai_harness_gateway::BASE_URL_ENV;
 use trogonai_harness_gateway::model_catalog::{CatalogEntry, CatalogFailureError, CatalogRequest, CatalogSource};
@@ -22,10 +21,6 @@ use trogonai_harness_host::MapEnvironment;
 use trogonai_harness_host_native::{SystemEntropy, open_profile_parent};
 use trogonai_harness_pi::{PI_SUMMARY_RESERVE, launch, open};
 use trogonai_harness_session::title_generation::INSTRUCTIONS_TEXT as TITLE_INSTRUCTIONS;
-use trogonai_harness_style::{
-    BashPresentation, BashTool, EditPresentation, EditTool, OutputShape, ReadPresentation, ReadTool, WritePresentation,
-    WriteTool,
-};
 use trogonai_harness_types::completion::ProviderCompletion;
 use trogonai_harness_types::service_tier::PremiumLatencyCapability;
 use trogonai_harness_types::{FinishReason, Message, ModelId, Profile, ProviderUsage, ToolCall, ToolCallId, ToolName};
@@ -482,14 +477,11 @@ fn pi_session() {
     assert!(u64::from(WINDOW - PI_SUMMARY_RESERVE) > BELOW && u64::from(WINDOW - PI_SUMMARY_RESERVE) < PAST);
 
     // The model sees the order selected at the composition root.
-    let offered = [
-        ReadTool::presented(ReadPresentation::Pi).spec().clone(),
-        BashTool::presented(BashPresentation::Pi, OutputShape::pi())
-            .spec()
-            .clone(),
-        EditTool::presented(EditPresentation::Pi).spec().clone(),
-        WriteTool::presented(WritePresentation::Pi).spec().clone(),
-    ];
+    let style = trogonai_harness_pi::pi();
+    let offered: Vec<_> = (style.tools)(style.output)
+        .iter()
+        .map(|tool| tool.spec().clone())
+        .collect();
     let names: Vec<&str> = offered.iter().map(|spec| spec.name.as_str()).collect();
     assert_eq!(names, ["read", "bash", "edit", "write"]);
     let required: Vec<&Value> = offered.iter().map(|spec| &spec.input_schema["required"]).collect();

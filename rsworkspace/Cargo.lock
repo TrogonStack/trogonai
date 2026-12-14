@@ -16315,6 +16315,7 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "futures-executor",
+ "image",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",

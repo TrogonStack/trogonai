@@ -159,3 +159,28 @@ fn an_explicit_pi_effort_override_replaces_medium() {
         Some("low")
     );
 }
+
+#[test]
+fn stock_wording_covers_every_pi_tool_and_nested_edit_parameters() {
+    let style = pi();
+    let tools = (style.tools)(style.output);
+    for (tool, phrase) in tools.iter().zip([
+        "Images are sent as attachments.",
+        "last 2000 lines or 50KB",
+        "unique, non-overlapping region",
+        "Automatically creates parent directories.",
+    ]) {
+        assert!(tool.spec().description.contains(phrase));
+    }
+    let fields = &tools[2].spec().input_schema["properties"]["edits"]["items"]["properties"];
+    assert_eq!(
+        fields["newText"]["description"],
+        "Replacement text for this targeted edit."
+    );
+    assert!(
+        fields["oldText"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("unique in the original file")
+    );
+}

@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from observe import BASE, BUDGET_CASE, check_script, run, script_for
+from observe import BASE, BUDGET_CASE, FIXTURE_USER, check_script, run, script_for
 
 IMAGE = "local/harness-fidelity:refs-v1"
 
@@ -31,7 +31,7 @@ def docker_reference(case, image):
         "--network=none",
         "--read-only",
         "--user",
-        "node",
+        FIXTURE_USER,
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
         "--pids-limit=120",
@@ -77,7 +77,11 @@ def collect(side, output, cases, bins, revision):
                 row = run(case, binaries[style].resolve())
                 row["candidate_revision"] = revision
                 row["binary_sha256"] = digests[style]
-            if row["case_id"] != case or row["side"] != side:
+            if (
+                row["case_id"] != case
+                or row["side"] != side
+                or row.get("fixture_user") != FIXTURE_USER
+            ):
                 raise ValueError("inconsistent capture identity")
         except (subprocess.SubprocessError, ValueError, OSError) as error:
             row = {
