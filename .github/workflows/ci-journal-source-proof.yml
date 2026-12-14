@@ -21,12 +21,18 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      - name: Set up mise for proof routing
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          install: false
+          cache: false
+
       - name: Check proof selection and result aggregation
-        run: python3 .config/mise/tasks/github/workflows/ci-journal-source-proof/test_scope.py
+        run: mise run --skip-tools github:workflows:ci-journal-source-proof:test-scope
 
       - name: Select journal proof
         id: scope
-        run: python3 .config/mise/tasks/github/workflows/ci-journal-source-proof/scope
+        run: mise run --skip-tools github:workflows:ci-journal-source-proof:scope
 
       - name: Install verification tools
         if: ${{ steps.scope.outputs.run == 'true' }}

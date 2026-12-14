@@ -14,7 +14,7 @@ ROOT = HERE.parents[5]
 
 
 def load_scope():
-    loader = importlib.machinery.SourceFileLoader("journal_scope", str(HERE / "scope"))
+    loader = importlib.machinery.SourceFileLoader("journal_scope", str(HERE / "scope.py"))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)

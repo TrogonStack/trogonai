@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Check journal proof selection and required result aggregation"
+set -euo pipefail
+
+exec python3 "$(dirname "$0")/test_scope.py"
