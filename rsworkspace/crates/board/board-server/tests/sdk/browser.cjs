@@ -85,6 +85,7 @@ async function verify() {
     await require("./clone.cjs")(page);
     await require("./deletion.cjs")(browser);
     await require("./workflow.cjs")(page);
+    await require("./triage-inbox.cjs")(page);
   } finally {
     await browser.close();
   }

@@ -45,6 +45,8 @@ pub struct PendingReviewRequest {
     pub recipient: String,
     pub triage_entry_id: String,
     pub revision: u64,
+    pub requested_by: String,
+    pub preview: String,
 }
 
 #[derive(Clone, Debug)]
@@ -700,6 +702,8 @@ impl Store {
                 recipient: actor.clone(),
                 triage_entry_id: entry.id.clone(),
                 revision: entry.revision,
+                requested_by: issue.author.clone(),
+                preview: issue.data.body.chars().take(280).collect(),
             });
         }
         requests.sort_by(|a, b| a.triage_entry_id.cmp(&b.triage_entry_id));

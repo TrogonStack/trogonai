@@ -32,6 +32,8 @@ use trogonai_proto::board::inbox::v1;
 
 const SCAN_PAGE: usize = 256;
 
+mod triage;
+
 /// Per-scan lookup cache. Read paths still re-check current visibility; this
 /// only avoids reloading the same issue and subscription for every feed event.
 #[derive(Default)]
@@ -101,6 +103,10 @@ where
         self.key
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "scoped command dispatch must delegate to the wrapped decider"
+    )]
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match C::decide(state, command.command)? {
             Decision::Events(events) => Ok(Decision::Events(events)),
@@ -247,6 +253,7 @@ impl Store {
     /// the scan cursor are separate typed intents, both guarded by OCC.
     pub async fn sync_inbox(&self, board: &str, caller: &Caller) -> Result<InboxState> {
         let recipient = owner(caller);
+        self.sync_triage_review_requests(board, caller).await?;
         let state = self.inbox_state(board, &recipient).await?;
         let mut after = state.cursor.map(Cursor);
         let now = current_time();
@@ -503,6 +510,7 @@ impl Store {
         options: InboxReadOptions,
         now_ms: u64,
     ) -> Result<InboxView> {
+        self.sync_triage_review_requests(board, caller).await?;
         let recipient = owner(caller);
         let state = self.inbox_state(board, &recipient).await?;
         let mut items = Vec::new();
@@ -632,6 +640,7 @@ impl Store {
         through_revision: Option<u64>,
         if_revision: Option<u64>,
     ) -> Result<InboxState> {
+        self.sync_triage_review_requests(board, caller).await?;
         self.get_issue(board, caller, issue_id).await?;
         let recipient = owner(caller);
         match self
@@ -660,6 +669,7 @@ impl Store {
         through_revision: Option<u64>,
         if_revision: Option<u64>,
     ) -> Result<InboxState> {
+        self.sync_triage_review_requests(board, caller).await?;
         self.get_issue(board, caller, issue_id).await?;
         let recipient = owner(caller);
         match self
@@ -688,6 +698,7 @@ impl Store {
         until_ms: u64,
         if_revision: Option<u64>,
     ) -> Result<InboxState> {
+        self.sync_triage_review_requests(board, caller).await?;
         self.get_issue(board, caller, issue_id).await?;
         ensure!(
             until_ms == 0 || until_ms > current_time(),
@@ -720,6 +731,7 @@ impl Store {
         reminder_id: &str,
         remind_at_ms: u64,
     ) -> Result<InboxState> {
+        self.sync_triage_review_requests(board, caller).await?;
         self.get_issue(board, caller, issue_id).await?;
         let recipient = owner(caller);
         match self

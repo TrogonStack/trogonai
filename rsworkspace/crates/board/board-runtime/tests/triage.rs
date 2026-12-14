@@ -5,8 +5,10 @@ mod common;
 use anyhow::Result;
 use board_domain::{
     board::{AccessContext, BoardAction, Grant, Grantee, Permission, Principal},
+    inbox::InboxOwner,
     issue::{IssueError, IssueStatus},
     issue_form::{IssueForm, Submission, TriageRoutingRule, TriageSettings},
+    thread::{Content, ThreadAction},
     triage::TriageState,
     workflow::WorkflowIntent,
     workflow_step::{WorkflowBaseStatus, WorkflowStepId},
@@ -15,6 +17,7 @@ use board_runtime::{
     Store,
     access::Caller,
     feed::{EventFilter, Feed, FeedPayload},
+    inbox::InboxReadOptions,
     issue_relationships::BoardCallers,
     issues::triage::{AcceptTriage, DuplicateTriage, TriageView},
 };
@@ -62,6 +65,14 @@ fn now_ms() -> u64 {
         .as_millis()
         .try_into()
         .unwrap()
+}
+
+fn inbox_owner(caller: &Caller) -> InboxOwner {
+    InboxOwner {
+        principal: caller.access.principal.clone(),
+        profile: caller.profile.clone(),
+        actor: caller.actor(),
+    }
 }
 
 struct Scope(Caller);
@@ -1030,5 +1041,415 @@ async fn triage_workflow_private_decisions_do_not_interrupt_the_issue_feed() -> 
         })
         .collect::<Vec<_>>();
     assert_eq!(ids, [first.issue.id.as_str(), second.issue.id.as_str()]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn triage_review_requests_materialize_once_and_follow_reassignment() -> Result<()> {
+    let broker = common::Server::start_restartable().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    store
+        .mutate_board(
+            BOARD,
+            &owner(),
+            BoardAction::Create {
+                name: "Engineering".into(),
+            },
+        )
+        .await?;
+    let billing = reviewer("billing");
+    let backup = reviewer("backup");
+    grant(&store, &billing, "billing", &[Permission::Read, Permission::Label]).await?;
+    grant(&store, &backup, "backup", &[Permission::Read, Permission::Label]).await?;
+    let reviewers = BTreeMap::from([
+        ("billing".to_owned(), billing.clone()),
+        ("backup".to_owned(), backup.clone()),
+    ]);
+    store
+        .save_issue_form(
+            BOARD,
+            &owner(),
+            0,
+            form(vec![TriageRoutingRule {
+                id: "billing".into(),
+                label: "Billing".into(),
+                reviewer: "billing".into(),
+            }]),
+        )
+        .await?;
+
+    let first = intake(&store, &reviewers, "private-submission").await?;
+    let replay = intake(&store, &reviewers, "private-submission").await?;
+    assert_eq!(first.issue, replay.issue);
+    assert_eq!(first.triage_entry, replay.triage_entry);
+    let entry = first.triage_entry.clone().unwrap();
+    let key = format!("review:triage:{}", entry.id);
+
+    let requests = store.pending_review_requests(BOARD, &billing).await?;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].triage_entry_id, entry.id);
+    assert_eq!(requests[0].recipient, "billing");
+    assert_eq!(requests[0].revision, entry.revision);
+    assert_eq!(requests[0].requested_by, "owner");
+    assert!(store.pending_review_requests(BOARD, &backup).await?.is_empty());
+
+    let view = store
+        .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+        .await?;
+    assert_eq!(view.unread_count, 1);
+    let state = store.inbox_state(BOARD, &inbox_owner(&billing)).await?;
+    let item = &state.items[&first.issue.id];
+    assert!(item.reasons.contains_key(&key));
+    assert_eq!(item.reasons[&key].actor, "owner");
+    assert_eq!(state.unread_count_at(now_ms()), 1);
+    let revision = item.revision;
+    store
+        .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+        .await?;
+    let again = store.inbox_state(BOARD, &inbox_owner(&billing)).await?;
+    assert_eq!(again.items[&first.issue.id].revision, revision);
+
+    store
+        .acknowledge_inbox(BOARD, &billing, &first.issue.id, Some(revision), None)
+        .await?;
+    assert_eq!(
+        store
+            .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+            .await?
+            .unread_count,
+        0
+    );
+
+    let reassigned = store
+        .reassign_triage_entry(BOARD, &owner(), &entry.id, entry.revision, "backup", |_, id| {
+            let reviewers = reviewers.clone();
+            async move { Ok(reviewers.get(&id).cloned()) }
+        })
+        .await?;
+    assert_eq!(reassigned.reviewer.as_deref(), Some("backup"));
+    assert!(
+        store
+            .get_issue(BOARD, &billing, &first.issue.id)
+            .await?
+            .data
+            .assignees
+            .is_empty()
+    );
+    store
+        .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+        .await?;
+    let billing_state = store.inbox_state(BOARD, &inbox_owner(&billing)).await?;
+    assert!(!billing_state.items[&first.issue.id].reasons.contains_key(&key));
+    store
+        .read_inbox(BOARD, &backup, InboxReadOptions::default(), now_ms())
+        .await?;
+    let backup_state = store.inbox_state(BOARD, &inbox_owner(&backup)).await?;
+    assert!(backup_state.items[&first.issue.id].reasons.contains_key(&key));
+
+    let returned = store
+        .reassign_triage_entry(BOARD, &owner(), &entry.id, reassigned.revision, "billing", |_, id| {
+            let reviewers = reviewers.clone();
+            async move { Ok(reviewers.get(&id).cloned()) }
+        })
+        .await?;
+    assert!(returned.revision > reassigned.revision);
+    store
+        .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+        .await?;
+    let billing_state = store.inbox_state(BOARD, &inbox_owner(&billing)).await?;
+    let item = &billing_state.items[&first.issue.id];
+    assert!(item.reasons.contains_key(&key));
+    assert!(item.unread);
+    assert!(item.revision > revision);
+    let view = store
+        .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+        .await?;
+    assert_eq!(view.unread_count, 1);
+    assert_eq!(view.items[0].reasons.len(), 1);
+
+    drop(store);
+    let broker = broker.restart().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let view = store
+        .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+        .await?;
+    assert_eq!(view.unread_count, 1);
+    assert_eq!(view.items[0].reasons[0].kind, "review_request");
+    assert_eq!(view.items[0].reasons[0].actor, "owner");
+    Ok(())
+}
+
+#[tokio::test]
+async fn shared_snooze_and_personal_inbox_stay_separate_through_accept_and_revocation() -> Result<()> {
+    let broker = common::Server::start_restartable().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    store
+        .mutate_board(
+            BOARD,
+            &owner(),
+            BoardAction::Create {
+                name: "Engineering".into(),
+            },
+        )
+        .await?;
+    let billing = reviewer("billing");
+    grant(&store, &billing, "billing", &[Permission::Read, Permission::Label]).await?;
+    let reviewers = BTreeMap::from([("billing".to_owned(), billing.clone())]);
+    store
+        .save_issue_form(
+            BOARD,
+            &owner(),
+            0,
+            form(vec![TriageRoutingRule {
+                id: "billing".into(),
+                label: "Billing".into(),
+                reviewer: "billing".into(),
+            }]),
+        )
+        .await?;
+    let submitted = intake(&store, &reviewers, "private-snooze").await?;
+    let entry = submitted.triage_entry.clone().unwrap();
+    let issue_id = submitted.issue.id.clone();
+    let key = format!("review:triage:{}", entry.id);
+    store
+        .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+        .await?;
+
+    store.snooze_inbox(BOARD, &billing, &issue_id, u64::MAX, None).await?;
+    assert_eq!(
+        store
+            .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+            .await?
+            .unread_count,
+        0
+    );
+    assert_eq!(
+        store.triage_for_issue(BOARD, &billing, &issue_id).await?.unwrap().state,
+        TriageState::Pending
+    );
+
+    let until = now_ms() + 2_000;
+    let snoozed = store
+        .snooze_triage_entry(BOARD, &billing, &entry.id, entry.revision, until)
+        .await?;
+    assert_eq!(snoozed.state, TriageState::Snoozed);
+    store
+        .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+        .await?;
+    let state = store.inbox_state(BOARD, &inbox_owner(&billing)).await?;
+    assert!(!state.items[&issue_id].reasons.contains_key(&key));
+    assert_eq!(state.items[&issue_id].snooze_until_ms, Some(u64::MAX));
+
+    tokio::time::sleep(Duration::from_millis(until.saturating_sub(now_ms()) + 150)).await;
+    store
+        .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+        .await?;
+    let state = store.inbox_state(BOARD, &inbox_owner(&billing)).await?;
+    let item = &state.items[&issue_id];
+    assert!(item.reasons.contains_key(&key));
+    assert_eq!(item.snooze_until_ms, Some(u64::MAX));
+    assert_eq!(
+        store
+            .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+            .await?
+            .unread_count,
+        0
+    );
+
+    store.snooze_inbox(BOARD, &billing, &issue_id, 0, None).await?;
+    let view = store
+        .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+        .await?;
+    assert_eq!(view.unread_count, 1);
+    assert_eq!(view.items[0].reasons[0].kind, "review_request");
+
+    let current = store.triage_for_issue(BOARD, &billing, &issue_id).await?.unwrap();
+    let accepted =
+        store
+            .accept_triage_entry(
+                BOARD,
+                &billing,
+                AcceptTriage {
+                    entry_id: current.id.clone(),
+                    expected: current.revision,
+                    classification: "Bug".into(),
+                    assignee: "owner".into(),
+                    key: Some("accept-private".into()),
+                },
+                |_, id| async move {
+                    Ok((id == "owner").then(|| Principal::Person("owner".to_owned().try_into().unwrap())))
+                },
+            )
+            .await?;
+    assert!(accepted.applied);
+    store
+        .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+        .await?;
+    let state = store.inbox_state(BOARD, &inbox_owner(&billing)).await?;
+    assert!(!state.items[&issue_id].reasons.contains_key(&key));
+    assert_eq!(
+        store
+            .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+            .await?
+            .unread_count,
+        0
+    );
+
+    store
+        .mutate_board(
+            BOARD,
+            &owner(),
+            BoardAction::Revoke {
+                grant_id: "billing".into(),
+            },
+        )
+        .await?;
+    let view = store
+        .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+        .await?;
+    assert_eq!(view.unread_count, 0);
+    assert!(view.items.is_empty());
+    assert!(!serde_json::to_string(&view)?.contains("Duplicate invoice"));
+
+    drop(store);
+    let broker = broker.restart().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let view = store
+        .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+        .await?;
+    assert_eq!(view.unread_count, 0);
+    assert!(view.items.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn triage_queue_events_do_not_block_later_feed_activity() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    store
+        .mutate_board(
+            BOARD,
+            &owner(),
+            BoardAction::Create {
+                name: "Engineering".into(),
+            },
+        )
+        .await?;
+    let billing = reviewer("billing");
+    grant(&store, &billing, "billing", &[Permission::Read, Permission::Label]).await?;
+    let reviewers = BTreeMap::from([("billing".to_owned(), billing.clone())]);
+    store
+        .save_issue_form(
+            BOARD,
+            &owner(),
+            0,
+            form(vec![TriageRoutingRule {
+                id: "billing".into(),
+                label: "Billing".into(),
+                reviewer: "billing".into(),
+            }]),
+        )
+        .await?;
+    let submitted = intake(&store, &reviewers, "triage-feed").await?;
+    let entry = submitted.triage_entry.clone().unwrap();
+    let issue_id = submitted.issue.id.clone();
+    let declined = store
+        .decline_triage_entry(
+            BOARD,
+            &billing,
+            &entry.id,
+            entry.revision,
+            "Not actionable",
+            Some("triage-feed-decline"),
+        )
+        .await?;
+    assert!(declined.applied);
+
+    store
+        .write_message(
+            BOARD,
+            &owner(),
+            &issue_id,
+            Some("after-triage".into()),
+            ThreadAction::Reply {
+                id: String::new(),
+                no_sync: None,
+                reply_to: None,
+                after: None,
+                content: Content {
+                    markdown: "@billing later update".into(),
+                    ..Default::default()
+                },
+                labels: Default::default(),
+            },
+        )
+        .await?;
+
+    let state = store.sync_inbox(BOARD, &billing).await?;
+    assert!(state.cursor.is_some());
+    let item = &state.items[&issue_id];
+    assert!(item.reasons.contains_key("mention"));
+    assert!(!item.reasons.keys().any(|key| key.starts_with("review:triage:")));
+    let view = store
+        .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+        .await?;
+    assert_eq!(view.unread_count, 1);
+    assert_eq!(view.items[0].reasons[0].kind, "mention");
+    Ok(())
+}
+
+#[tokio::test]
+async fn triage_review_request_reminder_and_dismiss_leave_triage_untouched() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    store
+        .mutate_board(
+            BOARD,
+            &owner(),
+            BoardAction::Create {
+                name: "Engineering".into(),
+            },
+        )
+        .await?;
+    let billing = reviewer("billing");
+    grant(&store, &billing, "billing", &[Permission::Read, Permission::Label]).await?;
+    let reviewers = BTreeMap::from([("billing".to_owned(), billing.clone())]);
+    store
+        .save_issue_form(
+            BOARD,
+            &owner(),
+            0,
+            form(vec![TriageRoutingRule {
+                id: "billing".into(),
+                label: "Billing".into(),
+                reviewer: "billing".into(),
+            }]),
+        )
+        .await?;
+    let submitted = intake(&store, &reviewers, "triage-reminder").await?;
+    let entry = submitted.triage_entry.clone().unwrap();
+    let issue_id = submitted.issue.id.clone();
+    let key = format!("review:triage:{}", entry.id);
+    store
+        .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
+        .await?;
+    store
+        .set_inbox_reminder(BOARD, &billing, &issue_id, "triage-reminder", now_ms() + 1)
+        .await?;
+    tokio::time::sleep(Duration::from_millis(5)).await;
+
+    let state = store.sync_inbox(BOARD, &billing).await?;
+    let item = &state.items[&issue_id];
+    assert!(item.reasons.contains_key(&key));
+    assert!(item.reasons.contains_key("reminder:triage-reminder"));
+    let current = store.triage_for_issue(BOARD, &billing, &issue_id).await?.unwrap();
+    assert_eq!(current.state, TriageState::Pending);
+    assert_eq!(current.revision, 1);
+
+    store.dismiss_inbox(BOARD, &billing, &issue_id, None, None).await?;
+    let current = store.triage_for_issue(BOARD, &billing, &issue_id).await?.unwrap();
+    assert_eq!(current.state, TriageState::Pending);
+    assert_eq!(current.revision, 1);
+    assert!(store.pending_review_requests(BOARD, &billing).await?.len() == 1);
     Ok(())
 }

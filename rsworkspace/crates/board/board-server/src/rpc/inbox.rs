@@ -117,7 +117,7 @@ impl Gateway {
         ctx: RequestContext,
         input: ServiceRequest<'_, api::MarkInboxReadRequest>,
     ) -> ServiceResult<api::ReadInboxResponse> {
-        self.handle_mark_inbox_read(ctx, input).await
+        Box::pin(self.handle_mark_inbox_read(ctx, input)).await
     }
 
     pub(super) async fn handle_dismiss_inbox_item(

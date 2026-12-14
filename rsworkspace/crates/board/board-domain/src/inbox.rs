@@ -378,7 +378,11 @@ impl Evolve<v1::InboxEvent> for InboxState {
                     {
                         return Ok(self);
                     }
-                    item.review_revisions.remove(&retracted.source_id);
+                    // Keep the retracted revision as a floor. A delayed
+                    // observation from an older snapshot must not resurrect a
+                    // request that was already retracted.
+                    item.review_revisions
+                        .insert(retracted.source_id.clone(), retracted.revision);
                     item.reasons.retain(|_, reason| {
                         reason.kind != InboxReasonKind::ReviewRequest || reason.source_id != retracted.source_id
                     });
@@ -734,6 +738,10 @@ impl Decider for AdvanceInboxScan {
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the protocol event shape keeps these fields together"
+)]
 pub(crate) fn attention_event(
     command: &ObserveInbox,
     revision: u64,

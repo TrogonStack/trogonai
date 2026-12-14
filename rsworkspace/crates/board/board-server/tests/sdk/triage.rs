@@ -275,3 +275,188 @@ async fn triage_api_routes_deduplicates_decides_and_filters_by_access() -> anyho
     server.abort();
     Ok(())
 }
+
+#[tokio::test]
+async fn triage_review_requests_reach_the_authenticated_inbox_and_retract() -> anyhow::Result<()> {
+    let broker = common::Server::start_restartable().await;
+    let auth = Arc::new(TestAuthority {
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
+    });
+    let store = Store::open(broker.jetstream().await).await?;
+    let handler = Arc::new(Gateway {
+        store,
+        auth: auth.clone(),
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let server = tokio::spawn(async move { axum::serve(listener, handler.router()).await });
+    let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
+    let reviewer = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.observer), None)?;
+    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    owner
+        .mutate_board(api::MutateBoardRequest {
+            board_id: board.clone(),
+            action: Some(api::mutate_board_request::Action::CreateName("Engineering".into())),
+            ..Default::default()
+        })
+        .await?;
+    let form: api::IssueFormDefinition = serde_json::from_value(json!({
+        "id": "intake",
+        "name": "Private intake",
+        "channel": "eng",
+        "defaultTitle": "Private report",
+        "labels": ["Billing"],
+        "elements": [],
+        "triage": {
+            "enabled": true,
+            "rules": [{"id": "billing", "label": "Billing", "reviewer": "observer"}]
+        }
+    }))?;
+    owner
+        .save_issue_form(api::SaveIssueFormRequest {
+            board_id: board.clone(),
+            id: "intake".into(),
+            if_revision: 0,
+            form: form.into(),
+            ..Default::default()
+        })
+        .await?;
+    owner
+        .mutate_board(serde_json::from_value(json!({
+            "boardId": board,
+            "grant": {
+                "id": "reviewer",
+                "pattern": "*",
+                "grantee": {"person": "observer"},
+                "permissions": ["PERMISSION_READ", "PERMISSION_LABEL"]
+            }
+        }))?)
+        .await?;
+
+    let submit: api::SubmitIssueFormRequest = serde_json::from_value(json!({
+        "boardId": board,
+        "id": "intake",
+        "formRevision": 1,
+        "title": "Duplicate invoice",
+        "answers": {},
+        "idempotencyKey": "private-submission"
+    }))?;
+    let first = owner.submit_issue_form(submit.clone()).await?.into_owned();
+    let replay = owner.submit_issue_form(submit).await?.into_owned();
+    assert_eq!(first, replay);
+    let entry = first.triage_entry.as_option().unwrap().clone();
+
+    let inbox = reviewer
+        .read_inbox(api::ReadInboxRequest {
+            board_id: board.clone(),
+            ..Default::default()
+        })
+        .await?
+        .into_owned();
+    assert_eq!(inbox.unread_count, 1);
+    assert_eq!(inbox.items.len(), 1);
+    assert_eq!(inbox.items[0].reasons.len(), 1);
+    assert_eq!(inbox.items[0].reasons[0].kind, "review_request");
+    assert_eq!(inbox.items[0].reasons[0].source_id, format!("triage:{}", entry.id));
+    assert_eq!(inbox.items[0].reasons[0].actor, "owner");
+
+    let acknowledged = reviewer
+        .acknowledge_inbox(api::MarkInboxReadRequest {
+            board_id: board.clone(),
+            issue_id: first.id.clone(),
+            through_revision: Some(inbox.items[0].revision),
+            ..Default::default()
+        })
+        .await?
+        .into_owned();
+    assert_eq!(acknowledged.unread_count, 0);
+
+    let reassigned = owner
+        .reassign_issue_triage(serde_json::from_value(json!({
+            "boardId": board,
+            "entryId": entry.id,
+            "ifRevision": entry.revision,
+            "reviewer": "owner"
+        }))?)
+        .await?
+        .into_owned();
+    assert_eq!(reassigned.reviewer, "owner");
+    let reviewer_inbox = reviewer
+        .read_inbox(api::ReadInboxRequest {
+            board_id: board.clone(),
+            ..Default::default()
+        })
+        .await?
+        .into_owned();
+    assert_eq!(reviewer_inbox.unread_count, 0);
+    let owner_inbox = owner
+        .read_inbox(api::ReadInboxRequest {
+            board_id: board.clone(),
+            ..Default::default()
+        })
+        .await?
+        .into_owned();
+    assert_eq!(owner_inbox.unread_count, 1);
+
+    let returned = owner
+        .reassign_issue_triage(serde_json::from_value(json!({
+            "boardId": board,
+            "entryId": entry.id,
+            "ifRevision": reassigned.revision,
+            "reviewer": "observer"
+        }))?)
+        .await?
+        .into_owned();
+    assert!(returned.revision > reassigned.revision);
+    let reviewer_inbox = reviewer
+        .read_inbox(api::ReadInboxRequest {
+            board_id: board.clone(),
+            ..Default::default()
+        })
+        .await?
+        .into_owned();
+    assert_eq!(reviewer_inbox.unread_count, 1);
+    assert!(reviewer_inbox.items[0].revision > acknowledged.items[0].revision);
+
+    let accepted = reviewer
+        .accept_issue_triage(serde_json::from_value(json!({
+            "boardId": board,
+            "entryId": entry.id,
+            "ifRevision": returned.revision,
+            "classification": "Bug",
+            "assignee": "owner",
+            "idempotencyKey": "private-accept"
+        }))?)
+        .await?
+        .into_owned();
+    assert!(accepted.applied);
+    let reviewer_inbox = reviewer
+        .read_inbox(api::ReadInboxRequest {
+            board_id: board.clone(),
+            ..Default::default()
+        })
+        .await?
+        .into_owned();
+    assert_eq!(reviewer_inbox.unread_count, 0);
+    assert!(reviewer_inbox.items.is_empty());
+
+    owner
+        .mutate_board(serde_json::from_value(json!({
+            "boardId": board,
+            "revokeGrantId": "reviewer"
+        }))?)
+        .await?;
+    let reviewer_inbox = reviewer
+        .read_inbox(api::ReadInboxRequest {
+            board_id: board.clone(),
+            ..Default::default()
+        })
+        .await?
+        .into_owned();
+    assert_eq!(reviewer_inbox.unread_count, 0);
+    assert!(reviewer_inbox.items.is_empty());
+    assert!(!serde_json::to_string(&reviewer_inbox)?.contains("Duplicate invoice"));
+    server.abort();
+    Ok(())
+}
