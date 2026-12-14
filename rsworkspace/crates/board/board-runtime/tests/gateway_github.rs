@@ -12,6 +12,8 @@ use board_domain::board::{
 };
 use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation};
 use board_domain::issue::{IssueStatus, NewIssue};
+use board_domain::workflow::WorkflowIntent;
+use board_domain::workflow_step::{WorkflowBaseStatus, WorkflowStepId};
 use board_runtime::gateway_ingress::github::{
     GitHubChangeAction, GitHubCommand, GitHubCommandExecutor, GitHubTranslator, GitHubVersion,
 };
@@ -631,6 +633,29 @@ async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -
             None,
         )
         .await?;
+    let mut workflow_revision = 0;
+    for (id, name, base_status, position) in [
+        ("implementing", "Implementing", WorkflowBaseStatus::InProgress, 3),
+        ("review", "Review", WorkflowBaseStatus::InReview, 4),
+        ("done", "Done custom", WorkflowBaseStatus::Done, 5),
+    ] {
+        let workflow = fixture
+            .store
+            .change_workflow(
+                BOARD,
+                &fixture.manager,
+                workflow_revision,
+                WorkflowIntent::CreateStep {
+                    step_id: WorkflowStepId::parse(id).unwrap(),
+                    name: name.into(),
+                    base_status,
+                    position: Some(position),
+                    make_default: false,
+                },
+            )
+            .await?;
+        workflow_revision = workflow.revision;
+    }
     fixture
         .store
         .save_github_automation_rule(BOARD, &fixture.manager, 0, automation_rule())
@@ -650,6 +675,11 @@ async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -
             },
         )
         .await?;
+    let started_at = fixture
+        .store
+        .get_issue(BOARD, &fixture.manager, &issue.id)
+        .await?
+        .started_at_ms;
 
     publish(
         &fixture,
@@ -659,6 +689,9 @@ async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -
     )
     .await?;
     wait_for_issue_status(&fixture, &issue.id, IssueStatus::InReview).await?;
+    let reviewed = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
+    assert_eq!(reviewed.workflow_step_id.as_ref().unwrap().as_str(), "review");
+    assert_eq!(reviewed.started_at_ms, started_at);
 
     let mut draft: serde_json::Value = serde_json::from_slice(&payload("pull_request_opened")).unwrap();
     draft["action"] = "converted_to_draft".into();
@@ -672,6 +705,9 @@ async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -
     )
     .await?;
     wait_for_issue_status(&fixture, &issue.id, IssueStatus::InProgress).await?;
+    let drafted = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
+    assert_eq!(drafted.workflow_step_id.as_ref().unwrap().as_str(), "implementing");
+    assert_eq!(drafted.started_at_ms, started_at);
 
     let mut ready: serde_json::Value = serde_json::from_slice(&payload("pull_request_opened")).unwrap();
     ready["action"] = "ready_for_review".into();
@@ -684,15 +720,16 @@ async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -
     )
     .await?;
     wait_for_issue_status(&fixture, &issue.id, IssueStatus::InReview).await?;
+    let reviewed_again = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
+    assert_eq!(reviewed_again.workflow_step_id.as_ref().unwrap().as_str(), "review");
+    assert_eq!(reviewed_again.started_at_ms, started_at);
 
     let merged = payload("pull_request_closed_merged");
     publish(&fixture, "pull_request", "delivery-pr-merged", merged.clone()).await?;
     wait_for_issue_status(&fixture, &issue.id, IssueStatus::Done).await?;
-    let merged_revision = fixture
-        .store
-        .get_issue(BOARD, &fixture.manager, &issue.id)
-        .await?
-        .revision;
+    let merged_issue = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
+    assert_eq!(merged_issue.workflow_step_id.as_ref().unwrap().as_str(), "done");
+    let merged_revision = merged_issue.revision;
     let audits_before_replay = fixture
         .store
         .github_automation_snapshot(BOARD, &fixture.manager)
@@ -736,6 +773,16 @@ async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -
             .count(),
         1
     );
+    let merge_audit = snapshot
+        .audits
+        .iter()
+        .find(|audit| {
+            audit.outcome == AuditOutcome::Applied
+                && audit.trigger == board_runtime::github_automation::AutomationTransition::Merged
+        })
+        .unwrap();
+    assert_eq!(merge_audit.previous_step_id.as_deref(), Some("review"));
+    assert_eq!(merge_audit.resulting_step_id.as_deref(), Some("done"));
     ingress.shutdown().await?;
     Ok(())
 }

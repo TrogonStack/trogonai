@@ -26,6 +26,7 @@ use crate::{
     on_empty::OnEmpty,
 };
 use anyhow::{Context, Result, ensure};
+use board_domain::github_automation::{BoardWorkflowTargetMapper, WorkflowTargetMapper};
 pub use board_domain::issue_book::{
     IssueLocation, Transfer, TransferArrival, TransferCommand, TransferCompletion, TransferDecision, TransferId,
     TransferIdentity, TransferLock, TransferReceipt, TransferRejection, TransferRequestKey, TransferRetry,
@@ -45,6 +46,13 @@ pub(crate) use trogonai_proto::issues::LedgerEvent;
 pub(crate) struct DeletedThread {
     pub(crate) board: String,
     pub(crate) channel: ChannelPath,
+}
+
+pub(crate) struct AppliedAutomationStatus {
+    pub issue: Issue,
+    pub previous_step_id: Option<String>,
+    pub resulting_step_id: Option<String>,
+    pub changed: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1309,25 +1317,51 @@ impl Store {
         board: &str,
         caller: &Caller,
         operation: &crate::github_automation::TransitionOperation,
-    ) -> Result<Issue> {
+    ) -> Result<AppliedAutomationStatus> {
         ensure!(
             !matches!(operation.target.base_status, IssueStatus::Duplicate { .. }),
             IssueError::Invalid("automation cannot mark a duplicate")
         );
+        let current = self.get_issue(board, caller, &operation.issue_id).await?;
+        let workflow = self.board_workflow_snapshot(board).await?;
+        let current_step = workflow.effective_step_id(&current);
+        let previous_step_id = current_step.as_ref().map(ToString::to_string);
+        let mapper = BoardWorkflowTargetMapper { workflow: &workflow };
+        let resolved = mapper
+            .resolve(&operation.target, &current.data.status, current_step.as_ref())
+            .map_err(|_| IssueError::Invalid("automation workflow target"))?;
+        let Some(resolved) = resolved else {
+            return Ok(AppliedAutomationStatus {
+                issue: current,
+                previous_step_id: previous_step_id.clone(),
+                resulting_step_id: previous_step_id,
+                changed: false,
+            });
+        };
+        let changes = match resolved.step_id {
+            Some(step_id) => vec![IssueChange::WorkflowStep(step_id)],
+            None => vec![IssueChange::Status(resolved.status)],
+        };
         let mut actor = caller.clone();
         actor.profile = Some(crate::github_automation::AUTOMATION_PROFILE.into());
         let key = format!("board.github-automation.{}", operation.id);
-        Box::pin(self.mutate_issue(
+        let issue = Box::pin(self.mutate_issue(
             board,
             &actor,
             Request::Update {
                 id: operation.issue_id.clone(),
                 expected: Some(operation.expected_issue_revision),
-                changes: vec![IssueChange::Status(operation.target.base_status.clone())],
+                changes,
             },
             Some(&key),
         ))
-        .await
+        .await?;
+        Ok(AppliedAutomationStatus {
+            resulting_step_id: issue.workflow_step_id.as_ref().map(ToString::to_string),
+            issue,
+            previous_step_id,
+            changed: true,
+        })
     }
 
     pub async fn update_scoped_issue(

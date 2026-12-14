@@ -1,8 +1,17 @@
 use super::{Gateway, RpcResult, api, invalid, service_error};
-use board_domain::workflow::{Workflow, WorkflowIntent};
+use board_domain::workflow::{
+    GITHUB_AUTOMATION_REFERENCE_KIND, Workflow, WorkflowIntent, is_github_automation_reference_id,
+};
 use board_domain::workflow_step::{WorkflowBaseStatus, WorkflowStepId};
 use board_runtime::access::Caller;
 use connectrpc::{RequestContext, Response, ServiceRequest, ServiceResult};
+
+fn ensure_client_reference(reference_id: &str, kind: &str) -> RpcResult<()> {
+    if is_github_automation_reference_id(reference_id) || kind == GITHUB_AUTOMATION_REFERENCE_KIND {
+        return Err(invalid("GitHub automation owns its workflow references"));
+    }
+    Ok(())
+}
 
 pub(super) fn base_status_out(base: WorkflowBaseStatus) -> api::IssueStatus {
     match base {
@@ -189,6 +198,7 @@ impl Gateway {
     ) -> ServiceResult<api::BoardWorkflow> {
         let request = input.to_owned_message();
         let caller = self.caller(&ctx, &request.board_id).await?;
+        ensure_client_reference(&request.reference_id, &request.kind)?;
         self.store
             .set_workflow_reference(
                 &request.board_id,
@@ -210,6 +220,7 @@ impl Gateway {
     ) -> ServiceResult<api::BoardWorkflow> {
         let request = input.to_owned_message();
         let caller = self.caller(&ctx, &request.board_id).await?;
+        ensure_client_reference(&request.reference_id, "")?;
         self.store
             .clear_workflow_reference(&request.board_id, &caller, request.if_revision, request.reference_id)
             .await

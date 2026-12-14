@@ -4,6 +4,7 @@ use crate::{Family, Store};
 use board_domain::board::{Board, Permission};
 use board_domain::issue::{Issue, IssueChange, IssueError, IssueStatus};
 use board_domain::issue_status::StatusStepDescriptor;
+use board_domain::workflow::{GITHUB_AUTOMATION_REFERENCE_KIND, is_github_automation_reference_id};
 use board_domain::workflow::{Workflow, WorkflowError, WorkflowIntent, WorkflowUsage};
 use board_domain::workflow_step::{WorkflowBaseStatus, WorkflowStepId};
 use trogon_decider::{Decider, Decision, WritePrecondition};
@@ -36,6 +37,7 @@ impl WorkflowMutation {
             WorkflowIntent::UpdateStep { step_id, .. } => ("step_updated", Some(step_id.to_string())),
             WorkflowIntent::RetireStep { step_id, .. } => ("step_retired", Some(step_id.to_string())),
             WorkflowIntent::SetReference { reference_id, .. } => ("reference_set", Some(reference_id.clone())),
+            WorkflowIntent::SyncReferences { .. } => ("references_synced", None),
             WorkflowIntent::ClearReference { reference_id } => ("reference_cleared", Some(reference_id.clone())),
         }
     }
@@ -201,6 +203,10 @@ fn workflow_error(error: WorkflowError) -> IssueError {
 }
 
 impl Store {
+    pub(crate) async fn board_workflow_snapshot(&self, board: &str) -> anyhow::Result<Workflow> {
+        Ok(self.issue_book(board).await?.workflow)
+    }
+
     pub async fn board_workflow(&self, board: &str, caller: &Caller) -> anyhow::Result<Workflow> {
         let state = self.board_state(board).await?;
         if !has_board_access(&state, caller) {
@@ -259,6 +265,16 @@ impl Store {
         expected: u64,
         intent: WorkflowIntent,
     ) -> anyhow::Result<Workflow> {
+        let protected = match &intent {
+            WorkflowIntent::SetReference { reference_id, kind, .. } => {
+                is_github_automation_reference_id(reference_id) || kind == GITHUB_AUTOMATION_REFERENCE_KIND
+            }
+            WorkflowIntent::ClearReference { reference_id } => is_github_automation_reference_id(reference_id),
+            _ => false,
+        };
+        if protected {
+            return Err(WorkflowError::InvalidReference.into());
+        }
         let board_state = self.board_state(board).await?;
         let command = WorkflowMutation {
             board_state,
