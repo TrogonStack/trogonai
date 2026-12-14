@@ -7,7 +7,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use buffa::Message as _;
 use trogon_connector_relay::{
     AdmittedHttpBinding, AttestedConfirmationKey, HttpAdmission, HttpAdmissionRequest, RelayConfirmationKey,
-    RelayFetch, RelayFetchClient, RelayFetchResponse, RelayTransport, SignedRelayRequest,
+    RelayFetch, RelayFetchClient, RelayFetchResponse, RelayRequestError, RelayTransport, SignedRelayRequest,
 };
 use trogon_decider_runtime::InMemoryStore;
 use trogonai_proto::connections::types::v1alpha1::{
@@ -81,7 +81,7 @@ async fn signed_client_request_is_admitted_by_the_relay() {
     let key = RelayConfirmationKey::from_seed([7; 32]).unwrap();
     let client = RelayFetchClient::new(RELAY_ORIGIN, key.clone(), UnusedTransport).unwrap();
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
-    let fetch = RelayFetch::get(
+    let mut fetch = RelayFetch::get(
         grant_ref(),
         ProxyBindingId {
             value: "binding-a".to_owned(),
@@ -94,6 +94,7 @@ async fn signed_client_request_is_admitted_by_the_relay() {
         now + 30,
     );
 
+    fetch.headers.push(("x-provider-v2".to_owned(), "files".to_owned()));
     let signed = client.sign(&fetch).unwrap();
 
     assert_eq!(signed.method(), "GET");
@@ -108,6 +109,7 @@ async fn signed_client_request_is_admitted_by_the_relay() {
         "content-type",
         "signature-input",
         "signature",
+        "x-provider-v2",
     ] {
         assert!(signed.headers().iter().any(|(name, _)| name == required));
     }
@@ -131,6 +133,39 @@ async fn signed_client_request_is_admitted_by_the_relay() {
 
     assert_eq!(claimed.invocation_id().value, "invocation-a");
     assert_eq!(claimed.binding_ref().grant_ref.as_option(), Some(&grant_ref()));
+}
+
+#[test]
+fn refuses_header_names_outside_the_signed_component_grammar() {
+    let key = RelayConfirmationKey::from_seed([7; 32]).unwrap();
+    let client = RelayFetchClient::new(RELAY_ORIGIN, key, UnusedTransport).unwrap();
+    let mut fetch = RelayFetch::get(
+        grant_ref(),
+        ProxyBindingId {
+            value: "binding-a".to_owned(),
+        },
+        InvocationId {
+            value: "invocation-a".to_owned(),
+        },
+        "/api/files.info",
+        1_000,
+        1_030,
+    );
+    for name in [
+        "X-Provider",
+        "x_provider",
+        "x.provider",
+        "x+provider",
+        "@method",
+        "Host",
+        "",
+    ] {
+        fetch.headers = vec![(name.to_owned(), "files".to_owned())];
+        assert!(
+            matches!(client.sign(&fetch), Err(RelayRequestError::InvalidHeader(rejected)) if rejected == name),
+            "expected invalid header {name:?}"
+        );
+    }
 }
 
 #[test]

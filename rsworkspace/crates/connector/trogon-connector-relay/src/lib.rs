@@ -74,3 +74,7 @@ pub use linear::{
     LINEAR_IDENTITY_QUERY, LinearIdentity, LinearProviderTransport, LinearReadClient, LinearReadError,
     ProviderHttpResponse,
 };
+
+fn is_signed_header_name_byte(byte: u8) -> bool {
+    byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+}
