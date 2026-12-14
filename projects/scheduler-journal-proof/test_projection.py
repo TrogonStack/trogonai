@@ -5,6 +5,7 @@ import unittest
 
 from project import check_schema, codec_projection
 from source import RECORD, load, name
+from render import render_partial
 
 
 class SchemaTests(unittest.TestCase):
@@ -46,6 +47,15 @@ class SchemaTests(unittest.TestCase):
     def test_encoder_keeps_confirmation_and_uses_the_actual_schema_version(self):
         mapping = codec_projection(self.crate)
         self.assertEqual(mapping.get("encoderFields"), {"version": 1, "confirmed": "entry.confirmed"})
+
+    def test_encoded_dto_is_derived_for_every_runtime_guard(self):
+        lean = render_partial(self.crate)
+        self.assertIn("def toStored ", lean)
+        self.assertIn("entry.prepared.events.map encodeEvent", lean)
+        self.assertIn("version := 1", lean)
+        self.assertIn("confirmed := entry.confirmed", lean)
+        self.assertIn("| .any => .error .invalid", lean)
+        self.assertIn("| .streamExists => .error .invalid", lean)
 
 
 if __name__ == "__main__":
