@@ -323,3 +323,93 @@ fn repeated_review_delivery_and_same_reviewer_count_once() {
             .is_empty()
     );
 }
+
+#[test]
+fn replayed_approval_cannot_restore_a_dismissed_review() {
+    let mut state = observed_state();
+    let approval = review(2, "approval");
+    let mut dismissed = approval.clone();
+    dismissed.state = ReviewState::Dismissed;
+    dismissed.delivery_id = "dismissal".into();
+    for observation in [approval.clone(), dismissed] {
+        (state, _) = run(
+            &state,
+            AutomationIntent::ObserveReview {
+                review: observation,
+                context: context(write_access()),
+            },
+        )
+        .unwrap();
+    }
+    for replay in [review(2, "same-review"), review(1, "older-review-in-same-second")] {
+        let result = run(
+            &state,
+            AutomationIntent::ObserveReview {
+                review: replay,
+                context: context(write_access()),
+            },
+        );
+        assert_eq!(result.err(), Some(GitHubAutomationError::AlreadyApplied));
+    }
+    let (state, _) = run(
+        &state,
+        AutomationIntent::ObserveReview {
+            review: review(3, "fresh-review"),
+            context: context(write_access()),
+        },
+    )
+    .unwrap();
+    assert_eq!(state.approved_reviewers(&approval.key(), "head-1").len(), 1);
+}
+
+#[test]
+fn replay_of_another_closing_pull_preserves_a_manual_reopen() {
+    let mut state = observed_state();
+    let mut other = link();
+    other.pull_number = PullRequestNumber::new(8).unwrap();
+    state = state.evolve(&GitHubAutomationEvent::LinkSaved(other.clone())).unwrap();
+    let mut facts = context(write_access());
+    facts.maintainer_access.insert(other.key(), true);
+    let mut merged = observation(AutomationTransition::Merged);
+    merged.state = "closed".into();
+    merged.merged = true;
+    merged.merge_commit_sha = Some("merge-1".into());
+    for number in [link().pull_number, other.pull_number] {
+        let observation = PullRequestObservation {
+            number,
+            delivery_id: format!("merged-{}", number.get()),
+            ..merged.clone()
+        };
+        (state, _) = run(
+            &state,
+            AutomationIntent::ObservePullRequest {
+                observation,
+                context: facts.clone(),
+            },
+        )
+        .unwrap();
+    }
+    assert_eq!(state.operations.len(), 1);
+    let operation_id = state.operations.keys().next().unwrap().clone();
+    (state, _) = run(
+        &state,
+        AutomationIntent::SettleTransition {
+            operation_id,
+            outcome: Settlement::Applied { issue_revision: 4 },
+            actor: facts.actor.clone(),
+            now_ms: 11,
+        },
+    )
+    .unwrap();
+
+    facts.issues.get_mut("issue-1").unwrap().revision = 5;
+    let (state, _) = run(
+        &state,
+        AutomationIntent::ObservePullRequest {
+            observation: merged,
+            context: facts,
+        },
+    )
+    .unwrap();
+    assert_eq!(state.operations.len(), 1, "replay planned a second issue closure");
+}
