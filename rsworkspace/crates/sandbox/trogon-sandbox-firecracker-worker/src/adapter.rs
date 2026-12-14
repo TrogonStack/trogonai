@@ -255,7 +255,7 @@ impl FirecrackerProvider {
     }
 
     pub fn profile(&self) -> trogon_sandbox_contract::ProviderCapabilityProfile {
-        let mut profile = crate::profile::PROFILE.clone();
+        let mut profile = crate::profile::for_worker(self.config.has_network(), self.snapshots.is_some());
         profile.placement.env_digest = self.config.environment.own.clone();
         crate::profile::with_network(&mut profile, &self.config);
         profile
@@ -1177,18 +1177,11 @@ impl Provider for FirecrackerProvider {
     async fn checkpoint_running(
         &self,
         lease_id: &LeaseId,
-        target: &trogon_sandbox_contract::OciArtifactRef,
+        _target: &trogon_sandbox_contract::OciArtifactRef,
     ) -> Result<trogon_sandbox_contract::SnapshotReceipt, ProviderFailure> {
-        self.checkpoint_to(
-            lease_id,
-            &trogon_sandbox_contract::SnapshotPushTarget {
-                registry: target.registry.clone(),
-                repository: target.repository.clone(),
-                artifact_type: target.artifact_type,
-            },
-        )
-        .await
-        .map_err(|e| ProviderFailure::backend(e.to_string()))
+        self.checkpoint_inner(lease_id)
+            .await
+            .map_err(|e| ProviderFailure::backend(e.to_string()))
     }
 }
 

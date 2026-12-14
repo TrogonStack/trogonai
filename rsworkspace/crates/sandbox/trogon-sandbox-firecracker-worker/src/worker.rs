@@ -458,22 +458,29 @@ pub fn spawn_heartbeat_task(
             let (worker_id, provider) = (worker_id.clone(), provider.clone());
             async move {
                 provider.sweep_warm_pool().await;
-                let mut profile = provider.profile();
-                let warm = &provider.config().warm_pool;
-                let warm_enabled = warm.max_snapshots > 0 && warm.max_bytes > 0;
-                profile.lifecycle.supports_warm_pool = CapabilitySupport::from(warm_enabled);
-                profile.lifecycle.max_warm_pool_size =
-                    warm_enabled.then(|| u32::try_from(warm.max_snapshots).unwrap_or(u32::MAX));
-                build_heartbeat(
-                    &worker_id,
-                    provider.config().max_concurrent_leases,
-                    provider.current_lease_count().await,
-                    profile,
-                    provider.cached_digests().await,
-                )
+                current_heartbeat(&provider, &worker_id).await
             }
         },
     );
+}
+
+/// The heartbeat `provider` publishes now: its configured profile, warm pool and load.
+pub(crate) async fn current_heartbeat(
+    provider: &FirecrackerProvider,
+    worker_id: &WorkerId,
+) -> trogon_sandbox_contract::WorkerHeartbeat {
+    let mut profile = provider.profile();
+    let warm = &provider.config().warm_pool;
+    let warm_enabled = warm.max_snapshots > 0 && warm.max_bytes > 0;
+    profile.lifecycle.supports_warm_pool = CapabilitySupport::from(warm_enabled);
+    profile.lifecycle.max_warm_pool_size = warm_enabled.then(|| u32::try_from(warm.max_snapshots).unwrap_or(u32::MAX));
+    build_heartbeat(
+        worker_id,
+        provider.config().max_concurrent_leases,
+        provider.current_lease_count().await,
+        profile,
+        provider.cached_digests().await,
+    )
 }
 
 pub(crate) fn build_heartbeat(
@@ -972,12 +979,22 @@ async fn handle_snapshot_msg(
         })
     } else {
         let exported = if broadcast {
-            provider.checkpoint_to(&request.lease_id, &request.target).await
+            provider.checkpoint_inner(&request.lease_id).await.map_err(Into::into)
         } else {
             provider.snapshot_to(&request.lease_id, &request.target).await
         };
         match exported {
             Ok(receipt) => SnapshotExportOutcome::Ok(receipt),
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<crate::adapter::CheckpointError>(),
+                    Some(crate::adapter::CheckpointError::Unsupported(_))
+                ) =>
+            {
+                SnapshotExportOutcome::Err(SnapshotExportError::Unsupported {
+                    message: error.to_string(),
+                })
+            }
             Err(error) if error.downcast_ref::<crate::retained::ReleaseExportError>().is_some() => {
                 SnapshotExportOutcome::Err(SnapshotExportError::Permanent {
                     message: error.to_string(),
