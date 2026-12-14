@@ -9,7 +9,7 @@ use crate::commands::domain::ScheduleId;
 mod record;
 pub use record::{PreparedWakeup, WakeupJournalEntry};
 
-pub const WAKEUP_JOURNAL_BUCKET: &str = "SCHEDULER_WAKEUP_JOURNAL_V1";
+pub use crate::constants::WAKEUP_JOURNAL_BUCKET;
 
 #[derive(Debug, thiserror::Error)]
 pub enum WakeupJournalError {

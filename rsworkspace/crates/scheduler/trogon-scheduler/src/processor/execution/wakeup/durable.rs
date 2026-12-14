@@ -188,9 +188,9 @@ where
 }
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod live_tests;
+#[cfg(test)]
+mod tests;
 
 struct ReadOnlyConfirmed<'a, E>(&'a E);
 

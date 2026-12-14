@@ -7,6 +7,7 @@ use trogon_decider_runtime::FrequencySnapshot;
 
 // kv: shared NATS plumbing (event stream and command snapshot bucket).
 pub const EVENTS_STREAM: &str = "SCHEDULER_EVENTS";
+pub const WAKEUP_JOURNAL_BUCKET: &str = "SCHEDULER_WAKEUP_JOURNAL_V1";
 
 /// How long the events stream remembers a `Nats-Msg-Id` it has already accepted.
 ///
