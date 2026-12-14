@@ -521,6 +521,98 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/trogonai.board.v1.UnboundGatewayLocation'
+  /v1/boards/{boardId}/github-automation:
+    get:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: GetGitHubAutomation
+      operationId: trogonai.board.v1.BoardService.GetGitHubAutomation
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.GitHubAutomationSnapshot'
+  /v1/boards/{boardId}/github-automation/rule:
+    put:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: SaveGitHubAutomationRule
+      operationId: trogonai.board.v1.BoardService.SaveGitHubAutomationRule
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ifRevision:
+                  type:
+                    - integer
+                    - string
+                  title: if_revision
+                  format: int64
+                rule:
+                  title: rule
+                  $ref: '#/components/schemas/trogonai.board.v1.GitHubAutomationRule'
+              title: SaveGitHubAutomationRuleRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.GitHubAutomationRule'
+  /v1/boards/{boardId}/github-automation:reevaluate:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: ReevaluateGitHubAutomation
+      operationId: trogonai.board.v1.BoardService.ReevaluateGitHubAutomation
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                issueId:
+                  type:
+                    - string
+                    - "null"
+                  title: issue_id
+              title: ReevaluateGitHubAutomationRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.GitHubAutomationSnapshot'
   /v1/boards/{boardId}/handles:narrow:
     post:
       tags:
@@ -1834,6 +1926,130 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/trogonai.board.v1.IssueDeletion'
+  /v1/boards/{boardId}/issues/{issueId}/github-links/{repositoryId}/{pullNumber}:
+    put:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: SaveGitHubIssueLink
+      operationId: trogonai.board.v1.BoardService.SaveGitHubIssueLink
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: issueId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: issue_id
+        - name: repositoryId
+          in: path
+          required: true
+          schema:
+            type:
+              - integer
+              - string
+            title: repository_id
+            format: int64
+        - name: pullNumber
+          in: path
+          required: true
+          schema:
+            type:
+              - integer
+              - string
+            title: pull_number
+            format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ifRevision:
+                  type:
+                    - integer
+                    - string
+                  title: if_revision
+                  format: int64
+                role:
+                  type: string
+                  title: role
+                confirmed:
+                  type: boolean
+                  title: confirmed
+              title: SaveGitHubIssueLinkRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.GitHubIssueLink'
+  /v1/boards/{boardId}/issues/{issueId}/github-links/{repositoryId}/{pullNumber}:revoke:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: RevokeGitHubIssueLink
+      operationId: trogonai.board.v1.BoardService.RevokeGitHubIssueLink
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: issueId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: issue_id
+        - name: repositoryId
+          in: path
+          required: true
+          schema:
+            type:
+              - integer
+              - string
+            title: repository_id
+            format: int64
+        - name: pullNumber
+          in: path
+          required: true
+          schema:
+            type:
+              - integer
+              - string
+            title: pull_number
+            format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ifRevision:
+                  type:
+                    - integer
+                    - string
+                  title: if_revision
+                  format: int64
+              title: RevokeGitHubIssueLinkRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.GitHubAutomationRevoked'
   /v1/boards/{boardId}/issues/{issueId}/notifications:
     get:
       tags:
@@ -6485,6 +6701,14 @@ components:
           title: include_activity
       title: GetBoardRequest
       additionalProperties: false
+    trogonai.board.v1.GetGitHubAutomationRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+      title: GetGitHubAutomationRequest
+      additionalProperties: false
     trogonai.board.v1.GetIssueArtifactRequest:
       type: object
       properties:
@@ -6651,6 +6875,359 @@ components:
           type: boolean
           title: include_task_access
       title: GetThreadRequest
+      additionalProperties: false
+    trogonai.board.v1.GitHubAutomationAudit:
+      type: object
+      properties:
+        sequence:
+          type:
+            - integer
+            - string
+          title: sequence
+          format: int64
+        issueId:
+          type: string
+          title: issue_id
+        repositoryId:
+          type:
+            - integer
+            - string
+          title: repository_id
+          format: int64
+        pullNumber:
+          type:
+            - integer
+            - string
+          title: pull_number
+          format: int64
+        ruleVersion:
+          type:
+            - integer
+            - string
+          title: rule_version
+          format: int64
+        trigger:
+          type: string
+          title: trigger
+        outcome:
+          type: string
+          title: outcome
+        reason:
+          type: string
+          title: reason
+        previousStatus:
+          oneOf:
+            - $ref: '#/components/schemas/trogonai.board.v1.IssueStatus'
+            - type: "null"
+          title: previous_status
+        resultingStatus:
+          oneOf:
+            - $ref: '#/components/schemas/trogonai.board.v1.IssueStatus'
+            - type: "null"
+          title: resulting_status
+        stepId:
+          type:
+            - string
+            - "null"
+          title: step_id
+        actor:
+          type: string
+          title: actor
+        deliveryId:
+          type: string
+          title: delivery_id
+        observedAtMs:
+          type:
+            - integer
+            - string
+          title: observed_at_ms
+          format: int64
+        recordedAtMs:
+          type:
+            - integer
+            - string
+          title: recorded_at_ms
+          format: int64
+      title: GitHubAutomationAudit
+      additionalProperties: false
+    trogonai.board.v1.GitHubAutomationNotification:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        issueId:
+          type: string
+          title: issue_id
+        assignee:
+          type: string
+          title: assignee
+        repositoryId:
+          type:
+            - integer
+            - string
+          title: repository_id
+          format: int64
+        pullNumber:
+          type:
+            - integer
+            - string
+          title: pull_number
+          format: int64
+        reason:
+          type: string
+          title: reason
+        sent:
+          type: boolean
+          title: sent
+        createdAtMs:
+          type:
+            - integer
+            - string
+          title: created_at_ms
+          format: int64
+      title: GitHubAutomationNotification
+      additionalProperties: false
+    trogonai.board.v1.GitHubAutomationRevoked:
+      type: object
+      title: GitHubAutomationRevoked
+      additionalProperties: false
+    trogonai.board.v1.GitHubAutomationRule:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        enabled:
+          type: boolean
+          title: enabled
+        integrationId:
+          type: string
+          title: integration_id
+        repositoryId:
+          type:
+            - integer
+            - string
+          title: repository_id
+          format: int64
+        allowedBaseBranch:
+          type: string
+          title: allowed_base_branch
+        requiredApprovals:
+          type: integer
+          title: required_approvals
+        draftTarget:
+          title: draft_target
+          $ref: '#/components/schemas/trogonai.board.v1.GitHubWorkflowTarget'
+        reviewTarget:
+          title: review_target
+          $ref: '#/components/schemas/trogonai.board.v1.GitHubWorkflowTarget'
+        mergeTarget:
+          title: merge_target
+          $ref: '#/components/schemas/trogonai.board.v1.GitHubWorkflowTarget'
+        revision:
+          type:
+            - integer
+            - string
+          title: revision
+          format: int64
+      title: GitHubAutomationRule
+      additionalProperties: false
+    trogonai.board.v1.GitHubAutomationRuleTargetReference:
+      type: object
+      properties:
+        ruleId:
+          type: string
+          title: rule_id
+        transition:
+          type: string
+          title: transition
+        baseStatus:
+          title: base_status
+          $ref: '#/components/schemas/trogonai.board.v1.IssueStatus'
+        stepId:
+          type:
+            - string
+            - "null"
+          title: step_id
+      title: GitHubAutomationRuleTargetReference
+      additionalProperties: false
+    trogonai.board.v1.GitHubAutomationSnapshot:
+      type: object
+      properties:
+        rule:
+          title: rule
+          $ref: '#/components/schemas/trogonai.board.v1.GitHubAutomationRule'
+        links:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.GitHubIssueLink'
+          title: links
+        pullRequests:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.GitHubPullRequestObservation'
+          title: pull_requests
+        pendingVerifications:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.GitHubPendingVerification'
+          title: pending_verifications
+        audits:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.GitHubAutomationAudit'
+          title: audits
+        notifications:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.GitHubAutomationNotification'
+          title: notifications
+        targetReferences:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.GitHubAutomationRuleTargetReference'
+          title: target_references
+      title: GitHubAutomationSnapshot
+      additionalProperties: false
+    trogonai.board.v1.GitHubIssueLink:
+      type: object
+      properties:
+        issueId:
+          type: string
+          title: issue_id
+        repositoryId:
+          type:
+            - integer
+            - string
+          title: repository_id
+          format: int64
+        pullNumber:
+          type:
+            - integer
+            - string
+          title: pull_number
+          format: int64
+        role:
+          type: string
+          title: role
+          description: closing or informational. Informational links never close an issue.
+        confirmed:
+          type: boolean
+          title: confirmed
+        confirmedBy:
+          type: string
+          title: confirmed_by
+        confirmedAtMs:
+          type:
+            - integer
+            - string
+          title: confirmed_at_ms
+          format: int64
+        ruleVersion:
+          type:
+            - integer
+            - string
+          title: rule_version
+          format: int64
+        revision:
+          type:
+            - integer
+            - string
+          title: revision
+          format: int64
+      title: GitHubIssueLink
+      additionalProperties: false
+    trogonai.board.v1.GitHubPendingVerification:
+      type: object
+      properties:
+        repositoryId:
+          type:
+            - integer
+            - string
+          title: repository_id
+          format: int64
+        pullNumber:
+          type:
+            - integer
+            - string
+          title: pull_number
+          format: int64
+        reason:
+          type: string
+          title: reason
+        deliveryId:
+          type: string
+          title: delivery_id
+        observedAtMs:
+          type:
+            - integer
+            - string
+          title: observed_at_ms
+          format: int64
+      title: GitHubPendingVerification
+      additionalProperties: false
+    trogonai.board.v1.GitHubPullRequestObservation:
+      type: object
+      properties:
+        repositoryId:
+          type:
+            - integer
+            - string
+          title: repository_id
+          format: int64
+        pullNumber:
+          type:
+            - integer
+            - string
+          title: pull_number
+          format: int64
+        state:
+          type: string
+          title: state
+        draft:
+          type: boolean
+          title: draft
+        merged:
+          type: boolean
+          title: merged
+        baseBranch:
+          type: string
+          title: base_branch
+        headSha:
+          type: string
+          title: head_sha
+        mergeCommitSha:
+          type:
+            - string
+            - "null"
+          title: merge_commit_sha
+        trigger:
+          type: string
+          title: trigger
+        updatedAtMs:
+          type:
+            - integer
+            - string
+          title: updated_at_ms
+          format: int64
+        deliveryId:
+          type: string
+          title: delivery_id
+      title: GitHubPullRequestObservation
+      additionalProperties: false
+    trogonai.board.v1.GitHubWorkflowTarget:
+      type: object
+      properties:
+        baseStatus:
+          title: base_status
+          $ref: '#/components/schemas/trogonai.board.v1.IssueStatus'
+        stepId:
+          type:
+            - string
+            - "null"
+          title: step_id
+      title: GitHubWorkflowTarget
       additionalProperties: false
     trogonai.board.v1.Grant:
       type: object
@@ -9413,6 +9990,19 @@ components:
       title: RecordSession
       additionalProperties: false
       description: Record the session the held task's work runs in (see `Task.session`).
+    trogonai.board.v1.ReevaluateGitHubAutomationRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        issueId:
+          type:
+            - string
+            - "null"
+          title: issue_id
+      title: ReevaluateGitHubAutomationRequest
+      additionalProperties: false
     trogonai.board.v1.RegisterSchemaRequest:
       type: object
       properties:
@@ -9681,6 +10271,87 @@ components:
             - "null"
           title: idempotency_key
       title: ReviewIssueSuggestionRequest
+      additionalProperties: false
+    trogonai.board.v1.RevokeGitHubIssueLinkRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        issueId:
+          type: string
+          title: issue_id
+        repositoryId:
+          type:
+            - integer
+            - string
+          title: repository_id
+          format: int64
+        pullNumber:
+          type:
+            - integer
+            - string
+          title: pull_number
+          format: int64
+        ifRevision:
+          type:
+            - integer
+            - string
+          title: if_revision
+          format: int64
+      title: RevokeGitHubIssueLinkRequest
+      additionalProperties: false
+    trogonai.board.v1.SaveGitHubAutomationRuleRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        ifRevision:
+          type:
+            - integer
+            - string
+          title: if_revision
+          format: int64
+        rule:
+          title: rule
+          $ref: '#/components/schemas/trogonai.board.v1.GitHubAutomationRule'
+      title: SaveGitHubAutomationRuleRequest
+      additionalProperties: false
+    trogonai.board.v1.SaveGitHubIssueLinkRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        issueId:
+          type: string
+          title: issue_id
+        repositoryId:
+          type:
+            - integer
+            - string
+          title: repository_id
+          format: int64
+        pullNumber:
+          type:
+            - integer
+            - string
+          title: pull_number
+          format: int64
+        ifRevision:
+          type:
+            - integer
+            - string
+          title: if_revision
+          format: int64
+        role:
+          type: string
+          title: role
+        confirmed:
+          type: boolean
+          title: confirmed
+      title: SaveGitHubIssueLinkRequest
       additionalProperties: false
     trogonai.board.v1.SaveIssueFormRequest:
       type: object

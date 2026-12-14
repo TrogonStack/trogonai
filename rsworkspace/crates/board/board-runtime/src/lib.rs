@@ -41,6 +41,7 @@ mod connector_lookup;
 mod connector_write;
 pub mod feed;
 mod fences;
+pub mod github_automation;
 pub mod gateway_ingress;
 pub mod handles;
 pub mod issue_relationships;
@@ -275,6 +276,7 @@ pub struct StoreHandles {
     requests: keyed_streams::KeyedStreams,
     views: keyed_streams::KeyedStreams,
     uploads: keyed_streams::KeyedStreams,
+    github_automation: keyed_streams::KeyedStreams,
     subscriptions: keyed_streams::KeyedStreams,
     pub schemas: schema::Schemas,
     pub board_schemas: board_schemas::BoardSchemas,
@@ -355,6 +357,12 @@ impl Store {
                 stream.clone(),
                 snapshots.clone(),
                 constants::UPLOADS_SCOPE,
+            ),
+            github_automation: keyed_streams::KeyedStreams::new(
+                js.clone(),
+                stream.clone(),
+                snapshots.clone(),
+                constants::GITHUB_AUTOMATION_SCOPE,
             ),
             handles: handles::Handles::new(js.clone(), stream.clone(), snapshots.clone()),
             schemas,

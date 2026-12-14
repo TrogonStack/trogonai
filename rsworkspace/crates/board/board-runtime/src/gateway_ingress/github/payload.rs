@@ -10,6 +10,10 @@ use super::ids::{external_channel, issue_thread, pull_thread};
 use super::types::{
     GitHubActor, GitHubChange, GitHubChangeAction, GitHubCommand, GitHubImport, GitHubTarget, GitHubVersion,
 };
+use crate::github_automation::{
+    AutomationTransition, GitHubAutomationInbound, PendingVerification, PullRequestNumber,
+    PullRequestObservation, RepositoryId, ReviewObservation, ReviewState,
+};
 
 #[derive(Debug, thiserror::Error)]
 #[error("invalid GitHub payload: {0}")]
@@ -87,8 +91,11 @@ struct PullRequest {
     draft: bool,
     #[serde(default)]
     merged: bool,
+    #[serde(default)]
+    merge_commit_sha: Option<String>,
     updated_at: String,
     head: Head,
+    base: Base,
     #[serde(default)]
     labels: Vec<Label>,
 }
@@ -96,6 +103,12 @@ struct PullRequest {
 #[derive(Debug, Deserialize)]
 struct Head {
     sha: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Base {
+    #[serde(rename = "ref")]
+    branch: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -133,7 +146,7 @@ struct IssueCommentEvent {
 }
 
 #[derive(Debug, Deserialize)]
-struct PullRequestNumber {
+struct PullRequestRef {
     number: u64,
 }
 
@@ -146,13 +159,22 @@ struct Review {
     #[serde(default)]
     state: String,
     submitted_at: Option<String>,
+    #[serde(default)]
+    commit_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct PullRequestReviewEvent {
     repository: Repository,
-    pull_request: PullRequestNumber,
+    pull_request: PullRequestReviewPullRequest,
     review: Review,
+}
+
+#[derive(Debug, Deserialize)]
+struct PullRequestReviewPullRequest {
+    number: u64,
+    #[serde(default)]
+    updated_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -167,7 +189,7 @@ struct ReviewComment {
 #[derive(Debug, Deserialize)]
 struct PullRequestReviewCommentEvent {
     repository: Repository,
-    pull_request: PullRequestNumber,
+    pull_request: PullRequestRef,
     comment: ReviewComment,
 }
 
@@ -184,16 +206,54 @@ pub fn translate(
     integration_id: &str,
     event: &str,
     action: &str,
+    delivery_id: &str,
     payload: &[u8],
 ) -> Result<Option<ParsedCommands>, GitHubPayloadError> {
     match event {
         "issues" => issue(integration_id, action, payload),
-        "pull_request" => pull_request(integration_id, action, payload),
+        "pull_request" => pull_request(integration_id, action, delivery_id, payload),
         "issue_comment" => issue_comment(integration_id, action, payload),
-        "pull_request_review" => review(integration_id, action, payload),
+        "pull_request_review" => review(integration_id, action, delivery_id, payload),
         "pull_request_review_comment" => review_comment(integration_id, action, payload),
         _ => Ok(None),
     }
+}
+
+/// Extracts only the routing identity of a pull request delivery whose full
+/// state could not be established. The resulting command records pending
+/// verification; it never supplies status facts.
+pub fn pending(
+    event: &str,
+    delivery_id: &str,
+    payload: &[u8],
+    reason: &str,
+) -> Option<(u64, GitHubCommand)> {
+    if !matches!(event, "pull_request" | "pull_request_review") {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_slice(payload).ok()?;
+    let repository_id = value.get("repository")?.get("id")?.as_u64()?;
+    let pull = value.get("pull_request")?;
+    let number = pull.get("number")?.as_u64()?;
+    let repository_id = RepositoryId::new(repository_id)?;
+    let number = PullRequestNumber::new(number)?;
+    let observed_at_ms = pull
+        .get("updated_at")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+        .map(|value| value.timestamp_millis().max(0) as u64)
+        .unwrap_or_else(|| Utc::now().timestamp_millis().max(0) as u64);
+    let reason = reason.chars().take(512).collect();
+    Some((
+        repository_id.get(),
+        GitHubCommand::Automation(GitHubAutomationInbound::VerificationPending(PendingVerification {
+            repository_id,
+            number,
+            reason,
+            delivery_id: delivery_id.to_owned(),
+            observed_at_ms,
+        })),
+    ))
 }
 
 fn issue(integration_id: &str, action: &str, payload: &[u8]) -> Result<Option<ParsedCommands>, GitHubPayloadError> {
@@ -261,11 +321,21 @@ fn issue(integration_id: &str, action: &str, payload: &[u8]) -> Result<Option<Pa
 fn pull_request(
     integration_id: &str,
     action: &str,
+    delivery_id: &str,
     payload: &[u8],
 ) -> Result<Option<ParsedCommands>, GitHubPayloadError> {
     if !matches!(
         action,
-        "opened" | "edited" | "labeled" | "unlabeled" | "closed" | "reopened" | "synchronize" | "deleted"
+        "opened"
+            | "edited"
+            | "labeled"
+            | "unlabeled"
+            | "closed"
+            | "reopened"
+            | "synchronize"
+            | "ready_for_review"
+            | "converted_to_draft"
+            | "deleted"
     ) {
         return Ok(None);
     }
@@ -278,7 +348,8 @@ fn pull_request(
     let labels = pull_labels(&event.pull_request);
     let scope = event.repository.scope(integration_id);
     let body = event.pull_request.body.as_deref().unwrap_or_default();
-    let commands = match action {
+    let automation = pull_automation(action, delivery_id, &event, &version)?;
+    let mut commands = match action {
         "opened" => vec![GitHubCommand::ImportRoot(GitHubImport {
             external_channel,
             thread: thread.clone(),
@@ -298,7 +369,8 @@ fn pull_request(
             pull_content(&event.pull_request),
             links(&scope, body),
         ),
-        "labeled" | "unlabeled" | "closed" | "reopened" | "synchronize" => vec![change(
+        "labeled" | "unlabeled" | "closed" | "reopened" | "synchronize" | "ready_for_review"
+        | "converted_to_draft" => vec![change(
             external_channel,
             thread,
             actor,
@@ -319,6 +391,9 @@ fn pull_request(
         )],
         _ => return Ok(None),
     };
+    if let Some(automation) = automation {
+        commands.push(automation);
+    }
     Ok(Some(ParsedCommands {
         repository_id: event.repository.id,
         commands,
@@ -384,8 +459,13 @@ fn issue_comment(
     }))
 }
 
-fn review(integration_id: &str, action: &str, payload: &[u8]) -> Result<Option<ParsedCommands>, GitHubPayloadError> {
-    if action != "submitted" {
+fn review(
+    integration_id: &str,
+    action: &str,
+    delivery_id: &str,
+    payload: &[u8],
+) -> Result<Option<ParsedCommands>, GitHubPayloadError> {
+    if !matches!(action, "submitted" | "dismissed") {
         return Ok(None);
     }
     let event: PullRequestReviewEvent = serde_json::from_slice(payload)?;
@@ -399,7 +479,9 @@ fn review(integration_id: &str, action: &str, payload: &[u8]) -> Result<Option<P
         .review
         .submitted_at
         .as_deref()
+        .or(event.pull_request.updated_at.as_deref())
         .ok_or_else(|| GitHubPayloadError("review.submitted_at is required".into()))?;
+    let submitted = version(submitted_at, None)?.updated_at;
     let body = event.review.body.as_deref().unwrap_or_default();
     let scope = event.repository.scope(integration_id);
     let content = if body.is_empty() {
@@ -407,18 +489,44 @@ fn review(integration_id: &str, action: &str, payload: &[u8]) -> Result<Option<P
     } else {
         text_content(body)
     };
-    Ok(Some(ParsedCommands {
-        repository_id: event.repository.id,
-        commands: vec![GitHubCommand::ImportReply(GitHubImport {
+    let mut commands = Vec::new();
+    if action == "submitted" {
+        commands.push(GitHubCommand::ImportReply(GitHubImport {
             external_channel: external_channel(integration_id, event.repository.id),
             thread,
             message: message.clone(),
-            actor,
+            actor: actor.clone(),
             content,
             labels: BTreeMap::new(),
             version: version(submitted_at, None)?,
             links: links(&scope, body),
-        })],
+        }));
+    }
+    let state = if action == "dismissed" {
+        ReviewState::Dismissed
+    } else {
+        ReviewState::parse(&event.review.state)
+    };
+    let repository_id = RepositoryId::new(event.repository.id)
+        .ok_or_else(|| GitHubPayloadError("repository id must be positive".into()))?;
+    let number = PullRequestNumber::new(event.pull_request.number)
+        .ok_or_else(|| GitHubPayloadError("pull request number must be positive".into()))?;
+    commands.push(GitHubCommand::Automation(GitHubAutomationInbound::Review(
+        ReviewObservation {
+            repository_id,
+            number,
+            review_id: event.review.id,
+            reviewer: actor.handle(),
+            bot: actor.is_bot(),
+            state,
+            commit_id: event.review.commit_id,
+            submitted_at: submitted,
+            delivery_id: delivery_id.to_owned(),
+        },
+    )));
+    Ok(Some(ParsedCommands {
+        repository_id: event.repository.id,
+        commands,
     }))
 }
 
@@ -506,6 +614,44 @@ fn change(
         version,
         action,
     })
+}
+
+fn pull_automation(
+    action: &str,
+    delivery_id: &str,
+    event: &PullRequestEvent,
+    version: &GitHubVersion,
+) -> Result<Option<GitHubCommand>, GitHubPayloadError> {
+    let trigger = match action {
+        "opened" if event.pull_request.draft => AutomationTransition::DraftOpened,
+        "opened" | "ready_for_review" => AutomationTransition::ReadyForReview,
+        "converted_to_draft" => AutomationTransition::ConvertedToDraft,
+        "closed" if event.pull_request.merged => AutomationTransition::Merged,
+        "closed" => AutomationTransition::ClosedUnmerged,
+        "reopened" => AutomationTransition::Reopened,
+        "synchronize" => AutomationTransition::Synchronize,
+        "edited" => AutomationTransition::Updated,
+        _ => return Ok(None),
+    };
+    let repository_id = RepositoryId::new(event.repository.id)
+        .ok_or_else(|| GitHubPayloadError("repository id must be positive".into()))?;
+    let number = PullRequestNumber::new(event.pull_request.number)
+        .ok_or_else(|| GitHubPayloadError("pull request number must be positive".into()))?;
+    Ok(Some(GitHubCommand::Automation(
+        GitHubAutomationInbound::PullRequest(PullRequestObservation {
+            repository_id,
+            number,
+            state: event.pull_request.state.clone(),
+            draft: event.pull_request.draft,
+            merged: event.pull_request.merged,
+            base_branch: event.pull_request.base.branch.clone(),
+            head_sha: event.pull_request.head.sha.clone(),
+            merge_commit_sha: event.pull_request.merge_commit_sha.clone(),
+            updated_at: version.updated_at,
+            trigger,
+            delivery_id: delivery_id.to_owned(),
+        }),
+    )))
 }
 
 /// An edit rewrites the body, then refreshes what the new body links to.

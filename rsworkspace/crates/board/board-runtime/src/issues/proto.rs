@@ -1730,7 +1730,7 @@ fn apply_issue(book: &mut Book, mutation: &v1::IssueMutation, kind: Kind) -> Res
             .or_default()
             .insert(issue.id.clone(), *work.clone());
     }
-    if !issue.is_open() {
+    if !issue.is_open() && !crate::github_automation::is_automation_actor(&event.actor) {
         for link in book.work.values_mut().filter_map(|links| links.get_mut(&issue.id)) {
             if link.state == WorkState::Active {
                 link.state = WorkState::Superseded;

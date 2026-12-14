@@ -9,7 +9,7 @@
 <button class="primary">Connect</button><button id="connectInbox" type="button">Open my issues</button></form></section>
 <section id="workspace" hidden><div class="heading"><div><p class="eyebrow">Workspace</p><h1>Issues</h1></div><button class="primary" id="new">New issue</button></div>
 <div id="repositoryLayout"><aside id="viewSidebar"><button id="toggleViews" type="button" aria-controls="views" aria-expanded="true">Collapse saved views</button><nav aria-label="Saved issue views" id="views"></nav></aside><div class="repository-content">
-<div class="tools"><form id="search"><input name="query" aria-label="Filter issues" placeholder="Search issues" type="search"><button>Search</button></form><label for="layout">Layout</label><select id="layout"><option value="board">Board</option><option value="list">List</option></select><button id="configure" type="button">View options</button><button id="save">Save view</button><button id="pinView" type="button" hidden>Pin view</button><button id="remove" hidden>Delete view</button></div>
+<div class="tools"><form id="search"><input name="query" aria-label="Filter issues" placeholder="Search issues" type="search"><button>Search</button></form><label for="layout">Layout</label><select id="layout"><option value="board">Board</option><option value="list">List</option></select><button id="configure" type="button">View options</button><button id="githubAutomation" type="button">GitHub automation</button><button id="save">Save view</button><button id="pinView" type="button" hidden>Pin view</button><button id="remove" hidden>Delete view</button></div>
 <form id="bulk" hidden><strong id="selection"></strong>
 <label for="bulk-action">Bulk action</label><select id="bulk-action" name="action">
 <option value="status">Change status</option><option value="addLabel">Add label</option><option value="removeLabel">Remove label</option><option value="addAssignee">Add assignee</option><option value="removeAssignee">Remove assignee</option><option value="milestone">Set milestone</option><option value="clearMilestone">Clear milestone</option><option value="sharedFields">Edit shared type and fields</option></select>
@@ -42,5 +42,10 @@
   <h2 id="deleteHeading">Delete issue?</h2>
   <p id="deleteDescription"></p><p id="deleteError" role="alert"></p>
   <div class="actions"><button id="cancelDelete" type="button" autofocus>Keep issue</button><button id="commitDelete" type="button">Confirm deletion</button></div>
+</dialog>
+<dialog id="githubAutomation" aria-labelledby="githubAutomationTitle">
+  <h2 id="githubAutomationTitle">GitHub automation</h2>
+  <div id="githubAutomationBody"></div>
+  <div class="actions"><button type="button" data-close>Close</button></div>
 </dialog>
 </body></html>

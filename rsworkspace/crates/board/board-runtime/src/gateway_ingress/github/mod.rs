@@ -12,6 +12,7 @@ pub use types::{
     GitHubActor, GitHubChange, GitHubChangeAction, GitHubCommand, GitHubImport, GitHubLink, GitHubLinkTarget,
     GitHubTarget, GitHubVersion,
 };
+pub use crate::github_automation::GitHubAutomationInbound;
 
 #[cfg(test)]
 mod tests;
