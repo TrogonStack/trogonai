@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[5]
 
 
 def load_scope():
@@ -83,6 +84,50 @@ class JournalScopeTests(unittest.TestCase):
             with patch.dict(os.environ, environment, clear=False):
                 self.scope.main()
             self.assertEqual(output.read_text(), "run=true\n")
+
+
+class RequiredProofResultTests(unittest.TestCase):
+    def test_required_result_depends_on_proof_workflow(self):
+        workflow = (ROOT / ".github/workflows/ci-bazel.yml").read_text()
+        self.assertIn("uses: ./.github/workflows/ci-journal-source-proof.yml", workflow)
+        result = workflow.split("\n  result:\n", 1)[1]
+        self.assertRegex(result, r"needs: \[[^\]]*journal-source-proof[^\]]*\]")
+
+    def test_full_and_fast_results_include_proof_result(self):
+        workflow = (ROOT / ".github/workflows/ci-bazel.yml").read_text()
+        result = workflow.split("\n  result:\n", 1)[1]
+        full = result.split("- name: Check Bazel jobs", 1)[1].split("- name: Check Dylint", 1)[0]
+        fast = result.split("- name: Check Dylint", 1)[1]
+        self.assertIn("needs['journal-source-proof'].result", full)
+        self.assertIn("needs['journal-source-proof'].result", fast)
+
+    def test_proof_workflow_runs_verification_only_after_selection(self):
+        path = ROOT / ".github/workflows/ci-journal-source-proof.yml"
+        self.assertTrue(path.is_file(), "required journal proof workflow is missing")
+        workflow = path.read_text()
+        self.assertIn("workflow_call:", workflow)
+        self.assertIn("contents: read", workflow)
+        self.assertIn("runs-on: ubuntu-latest", workflow)
+        self.assertIn("steps.scope.outputs.run == 'true'", workflow)
+        self.assertNotIn("secrets: inherit", workflow)
+
+    def test_result_rejects_a_failed_cancelled_or_skipped_proof(self):
+        result = ROOT / ".config/mise/tasks/github/workflows/ci-bazel/result"
+        for status in ("failure", "cancelled", "skipped"):
+            with self.subTest(status=status):
+                environment = dict(os.environ, MISE_PROJECT_ROOT=str(ROOT), SELECTION_RESULT="success",
+                                   SELECTED="true", JOB_RESULTS="success " + status)
+                process = subprocess.run(["bash", str(result)], env=environment,
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+                self.assertNotEqual(process.returncode, 0)
+
+    def test_result_accepts_successful_proof(self):
+        result = ROOT / ".config/mise/tasks/github/workflows/ci-bazel/result"
+        environment = dict(os.environ, MISE_PROJECT_ROOT=str(ROOT), SELECTION_RESULT="success",
+                           SELECTED="true", JOB_RESULTS="success success")
+        process = subprocess.run(["bash", str(result)], env=environment,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        self.assertEqual(process.returncode, 0)
 
 
 if __name__ == "__main__":
