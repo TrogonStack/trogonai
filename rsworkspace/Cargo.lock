@@ -13097,6 +13097,7 @@ name = "trogon-provider-gateway"
 version = "0.0.1"
 dependencies = [
  "axum",
+ "buffa",
  "clap",
  "futures-util",
  "h2",
@@ -13106,6 +13107,7 @@ dependencies = [
  "pin-project-lite",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -13114,9 +13116,13 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+ "trogon-decider",
+ "trogon-proto-preflight",
  "trogon-semconv",
  "trogon-std",
  "trogon-telemetry",
+ "trogonai-proto",
+ "url",
 ]
 
 [[package]]
