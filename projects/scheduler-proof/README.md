@@ -79,6 +79,11 @@ the sequence from the captured precondition. The runtime, subject resolution
 and transport headers have no Lean proof. Storage acceptance, concurrent
 writers, recovery and durable persistence are outside this check.
 
+The [scheduler append model and live JetStream tests](../../tlaworkspace/README.md#scheduler-removal-racing-a-resume)
+check the race between removal and resume separately. They cover an
+explicit retry from an older snapshot after a conflicting write. The
+bounded model and observed runs do not extend the Lean theorems.
+
 ## Interpret failures and evidence
 
 Each control changes one disposable Rust source while keeping the properties

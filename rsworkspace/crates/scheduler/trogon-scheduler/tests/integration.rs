@@ -17,6 +17,8 @@ use trogon_scheduler::{
 };
 use trogon_std::log_capture::{CapturedLogs, LogLevel};
 
+#[path = "support/append_race_tests.rs"]
+mod append_race_tests;
 #[path = "support/events.rs"]
 mod events;
 #[path = "support/nats.rs"]
