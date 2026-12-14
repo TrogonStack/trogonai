@@ -1,0 +1,96 @@
+"""Extract unchanged Rust and source mutations with the pinned compiler."""
+import importlib.util
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+REPO = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+WORKSPACE = REPO / "rsworkspace"
+SHARED = REPO / "projects/scheduler-proof"
+spec = importlib.util.spec_from_file_location("journal_shared_setup", SHARED / "setup.py")
+setup = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = setup
+spec.loader.exec_module(setup)
+RUST, digest = setup.RUST, setup.digest
+RECORD = "trogon_scheduler::processor::execution::wakeup::journal::record"
+RUNTIME = "trogon_decider_runtime::"
+RECORD_FILE = Path("crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs")
+INSPECT_FILE = Path("crates/decider/trogon-decider-runtime/src/stream/recover_append.rs")
+EXCLUDED = {"target", ".git", "__pycache__", ".trogonai"}
+
+
+def files(root):
+    for directory, names, filenames in os.walk(root):
+        if any((Path(directory) / name).is_symlink() for name in names if name not in EXCLUDED):
+            raise ValueError("Unsupported directory symlink inside extraction inputs")
+        names[:] = sorted(name for name in names if name not in EXCLUDED)
+        for filename in sorted(filenames):
+            path = Path(directory) / filename
+            if path.is_symlink():
+                raise ValueError("Unsupported symlink inside extraction inputs")
+            yield path
+
+
+def prepare(destination):
+    shutil.copytree(WORKSPACE, destination, ignore=shutil.ignore_patterns(*EXCLUDED))
+
+
+def compiler_env():
+    # This assignment happens after mise tool resolution, so its default cannot replace the pin.
+    return dict(os.environ, RUSTUP_TOOLCHAIN=RUST, CARGO_INCREMENTAL="0", CARGO_PROFILE_DEV_DEBUG="0",
+                MBX_SCHEDULER="false", CARGO_BUILD_JOBS="4")
+
+
+def extract(tools, workspace, kind, output):
+    if kind == "record":
+        package, opaque, start = "trogon-scheduler", "trogon_scheduler", RECORD
+        includes = [RECORD, RECORD.rsplit("::", 1)[0] + "::WakeupJournalError"]
+    elif kind == "inspect":
+        package, opaque, start = "trogon-decider-runtime", "trogon_decider_runtime", RUNTIME + "stream::recover_append::inspect"
+        includes = [RUNTIME + "event", start,
+                    RUNTIME + "stream::append_stream::AppendStreamRequest",
+                    RUNTIME + "stream::append_stream::AppendStreamResponse",
+                    RUNTIME + "stream::read_stream::ReadStreamResponse",
+                    RUNTIME + "stream::recover_append::AppendRecoveryError"]
+    else:
+        raise ValueError("Unknown compiler extraction lane")
+    command = [str(tools / "charon"), "cargo", "--preset=aeneas", "--sysroot", "default", "--error-on-warnings",
+               "--opaque", opaque, "--start-from", start, "--dest-file", str(output.resolve())]
+    for declaration in includes:
+        command += ["--include", declaration]
+    command += ["--", "--locked", "--lib", "-p", package]
+    with output.with_suffix(".log").open("w") as log:
+        subprocess.run(command, cwd=workspace, env=compiler_env(), stdout=log, stderr=subprocess.STDOUT,
+                       check=True, timeout=1200)
+
+
+def extract_mir(workspace, output):
+    launcher = ["mbx", "+" + RUST] if shutil.which("mbx") else ["rustup", "run", RUST, "cargo"]
+    command = [*launcher, "rustc", "--locked", "-p", "trogon-scheduler", "--lib", "--", "-Zunpretty=mir"]
+    with output.open("w") as data, output.with_suffix(".log").open("w") as log:
+        subprocess.run(command, cwd=workspace, env=compiler_env(), stdout=data, stderr=log,
+                       check=True, timeout=1200)
+    if output.stat().st_size == 0:
+        raise ValueError("Compiler emitted no MIR")
+
+
+CONTROLS = {
+    "droppedPayload": (RECORD_FILE, "record", "content: event.content.clone(),", "content: Vec::new(),"),
+    "skippedPayload": (RECORD_FILE, "record", "    content: Vec<u8>,", "    #[serde(skip)]\n    content: Vec<u8>,"),
+    "zeroRevision": (RECORD_FILE, "record", "if revision == 0", "if revision == 1"),
+    "terminalAtGuard": (RECORD_FILE, "record", "if position <= guard", "if position < guard"),
+    "idOnlyEnvelope": (INSPECT_FILE, "inspect", ".map(|event| &event.event)\n            .eq(&original.events)",
+                       ".map(|event| event.event.id)\n            .eq(original.events.iter().map(|event| event.id))"),
+}
+
+
+def mutate(path, control):
+    _, _, before, after = CONTROLS[control]
+    original = path.read_text()
+    if original.count(before) != 1:
+        raise ValueError("Source mutation site changed: " + control)
+    path.write_text(original.replace(before, after))
+    return original

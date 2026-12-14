@@ -1,0 +1,245 @@
+"""Check source-derived journal laws and reject stale or incomplete receipts."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from extract import (CONTROLS, HERE, REPO, RUST, SHARED, WORKSPACE, digest, extract, extract_mir,
+                     files, mutate, prepare, setup)
+from history import inspection_contracts, render_inspection
+from render import render_partial
+from source import load
+
+OUTPUT = HERE / ".evidence"
+RECEIPT = OUTPUT / "result.json"
+ALLOWED_AXIOMS = {"propext", "Quot.sound"}
+ASSUMPTIONS = [
+    "Pinned rustc and Charon preserve the supported source semantics; the reviewed partial projectors are trusted translation code.",
+    "Rust unsigned scalars and position wrappers use their mathematical nonnegative value interpretation; exposed operations preserve Eq and Ord.",
+    "Command and event identifiers preserve equality, and deterministic event derivation obeys its supplied function; no injectivity is assumed.",
+    "Schedule Display rendering and UUID Serde use their supplied representation contracts.",
+    "Headers expose the canonical sorted map entries; valid existing entries have distinct names and Headers::from_entries restores that representation.",
+    "Vec, iterators, Result, Option, HashSet and BTreeMap operations obey the explicit finite-container contracts used by the projectors.",
+    "Serde JSON is a fallible typed DTO serializer/parser respecting the compiler-checked schema and attributes; its library implementation is not proved here.",
+    "Cargo.lock registry checksums identify external library and procedural-macro dependencies; the pinned compiler and dependency supply chain are trusted.",
+    "Store retention, atomic conditional append and external transport behavior remain the separate storage contract assumptions; JetStream itself is not proved.",
+]
+
+
+def inputs(tools, workspace=WORKSPACE):
+    selected = [*HERE.glob("*.py"), *HERE.glob("*.lean"), HERE / "README.md",
+                SHARED / "llbc.py", SHARED / "setup.py", SHARED / "toolchain.json",
+                REPO / ".config/mise/config.toml", REPO / ".config/mise/mise.lock",
+                REPO / ".config/mise/tasks/verification/journal-source-proof",
+                REPO / ".github/workflows/ci-journal-source-proof.yml",
+                REPO / ".github/workflows/ci-bazel.yml"]
+    selected += list((REPO / ".config/mise/tasks/github/workflows/ci-journal-source-proof").glob("*"))
+    hashes = {str(path.relative_to(REPO)): digest(path) for path in sorted(selected) if path.is_file()}
+    hashes.update({str(Path("rsworkspace") / path.relative_to(workspace)): digest(path) for path in files(workspace)})
+    return {"files_sha256": hashes,
+            "tools_sha256": {tool: digest(tools / tool) for tool in ["charon", "charon-driver"]}
+                | {"lean": digest(Path(shutil.which("lean")))},
+            "rustc": subprocess.check_output(["rustup", "run", RUST, "rustc", "-Vv"], text=True),
+            "lean": subprocess.check_output(["lean", "--version"], text=True).strip()}
+
+
+def theorem_names(properties):
+    names = re.findall(r"^theorem ([A-Za-z_][A-Za-z0-9_]*)", properties, re.MULTILINE)
+    if not names or len(set(names)) != len(names):
+        raise ValueError("Missing or duplicate journal theorem inventory")
+    return names
+
+
+def audit(log, expected):
+    found = {}
+    for line in log.splitlines():
+        message = json.loads(line)
+        if message.get("severity") != "information":
+            raise ValueError("Unexpected Lean axiom diagnostic")
+        match = re.fullmatch(r"'SchedulerJournal\.([A-Za-z_][A-Za-z0-9_]*)' (does not depend on any axioms|depends on axioms: \[(.*?)\])", message["data"], re.DOTALL)
+        if not match or match[1] in found:
+            raise ValueError("Unexpected or duplicate Lean axiom result")
+        axioms = [] if match[3] is None else re.findall(r"[^\s,\[\]]+", match[3])
+        if not set(axioms) <= ALLOWED_AXIOMS:
+            raise ValueError("Unapproved journal theorem axiom")
+        found[match[1]] = axioms
+    if set(found) != set(expected):
+        raise ValueError("Missing or unexpected journal theorem axiom inventory")
+    return found
+
+
+def lean(directory, *arguments):
+    environment = dict(os.environ, LEAN_PATH=str(directory))
+    return subprocess.run(["lean", "-j", "2", "-M", "6144", "-DwarningAsError=true", *arguments],
+                          cwd=directory, env=environment, text=True, capture_output=True, timeout=600)
+
+
+def generate(directory, record, inspect, mir):
+    from caller import render_caller
+    (directory / "Source.lean").write_text(render_partial(load(record)))
+    (directory / "Inspect.lean").write_text("import Source\nnamespace JournalSource\n" + render_inspection(load(inspect)) + "\nend JournalSource\n")
+    (directory / "Caller.lean").write_text("import Source\nnamespace JournalSource\n" + render_caller(mir.read_text()) + "\nend JournalSource\n")
+
+
+def compile_sources(directory):
+    for module in ["Source", "Inspect", "Caller"]:
+        checked = lean(directory, "-o", module + ".olean", module + ".lean")
+        if checked.returncode:
+            raise ValueError("Generated " + module + " did not typecheck: " + checked.stdout + checked.stderr)
+
+
+def prove(directory):
+    compile_sources(directory)
+    properties = lean(directory, "--json", "-o", "Properties.olean", "Properties.lean")
+    (directory / "properties.jsonl").write_text(properties.stdout)
+    if properties.returncode:
+        raise ValueError("Journal properties failed: " + properties.stdout + properties.stderr)
+    names = theorem_names((directory / "Properties.lean").read_text())
+    (directory / "Witness.lean").write_text("import Properties\n" + "\n".join("#print axioms SchedulerJournal." + name for name in names) + "\n")
+    witness = lean(directory, "--json", "Witness.lean")
+    if witness.returncode:
+        raise ValueError("Journal theorem axiom inspection failed")
+    (directory / "axioms.jsonl").write_text(witness.stdout)
+    return audit(witness.stdout, names)
+
+
+def rejection(directory, control):
+    try:
+        generate(directory, directory / "record.llbc", directory / "inspect.llbc", directory / "scheduler.mir")
+    except ValueError as error:
+        # Only a projection rejection counts. Compiler extraction failures are handled earlier.
+        text = str(error)
+        if not any(token in text for token in ["Unsupported", "unsupported", "Review changed", "Review source", "Review journal", "Expected original"]):
+            raise
+        return {"stage": "projection", "reason": "source change rejected by supported projection"}
+    compile_sources(directory)
+    checked = lean(directory, "--json", "Properties.lean")
+    if checked.returncode == 0:
+        raise ValueError("Source mutation was accepted: " + control)
+    messages = [json.loads(line) for line in checked.stdout.splitlines()]
+    errors = [message for message in messages if message.get("severity") == "error"]
+    lines = (directory / "Properties.lean").read_text().splitlines()
+    affected = set()
+    for error in errors:
+        before = lines[:error["pos"]["line"]]
+        owner = next((line.split()[1] for line in reversed(before) if line.startswith("theorem ")), None)
+        if owner is None:
+            raise ValueError("Unrelated source-control Lean failure")
+        affected.add(owner)
+    expected = {
+        "droppedPayload": {"encodedEventPreservesFields", "sourceEventCodecRoundTrip", "sourceStoredRecordPreservesFields"},
+        "zeroRevision": {"entryConstructorRejectsZeroRevision", "entryConstructorRequiresNonzeroRevision", "entryConstructorAcceptsValid"},
+        "terminalAtGuard": {"entryConstructorRejectsTerminalBeforeGuard", "entryConstructorRequiresTerminalAfterGuard"},
+        "idOnlyEnvelope": {"sourceInspectorSuccessRequiresRetainedEvidence", "sourceEventEqualityIsExact"},
+    }.get(control, set())
+    if not errors or not affected.intersection(expected):
+        raise ValueError("Source control did not fail its intended law: " + control)
+    return {"stage": "kernel", "failed_theorems": sorted(affected)}
+
+
+def controls(tools, workspace, root):
+    outcomes = {}
+    for control, (file, lane, _, _) in CONTROLS.items():
+        directory = root / control
+        directory.mkdir()
+        for artifact in ["record.llbc", "inspect.llbc", "scheduler.mir", "Properties.lean"]:
+            shutil.copyfile(root / artifact, directory / artifact)
+        path = workspace / file
+        original = mutate(path, control)
+        try:
+            extract(tools, workspace, lane, directory / (lane + ".llbc"))
+            load(directory / (lane + ".llbc"))
+            outcomes[control] = rejection(directory, control)
+            outcomes[control]["mutated_compiler_sha256"] = digest(directory / (lane + ".llbc"))
+        finally:
+            path.write_text(original)
+        shutil.copyfile(directory / (lane + ".llbc"), directory / "mutant.llbc")
+        (directory / "control.json").write_text(json.dumps(outcomes[control], sort_keys=True) + "\n")
+        print("Rejected actual Rust source mutation " + control, flush=True)
+    return outcomes
+
+
+GENERATED = ["Source.lean", "Inspect.lean", "Caller.lean", "Properties.lean", "Witness.lean", "record.llbc", "inspect.llbc", "scheduler.mir", "properties.jsonl", "axioms.jsonl"] + [control + "/" + name for control in CONTROLS for name in ["mutant.llbc", "control.json"]]
+
+
+def result(identity, revision, axioms, rejected, contracts, directory):
+    return {"schema": 1, "scope": "scheduler.journal.source", "verified_revision": revision,
+            "inputs": identity, "assumptions": ASSUMPTIONS, "library_contracts": contracts,
+            "theorems": axioms, "rejected_rust_source_mutations": rejected,
+            "generated_sha256": {filename: digest(directory / filename) for filename in GENERATED}}
+
+
+def contract_inventory(directory):
+    from caller import caller_contracts
+    return {"inspect": inspection_contracts(load(directory / "inspect.llbc")),
+            "caller": caller_contracts((directory / "scheduler.mir").read_text())}
+
+
+def validate(identity, directory=OUTPUT):
+    report = json.loads((directory / "result.json").read_text())
+    if report.get("inputs") != identity:
+        raise ValueError("Stale journal proof inputs")
+    names = theorem_names((directory / "Properties.lean").read_text())
+    axioms = audit((directory / "axioms.jsonl").read_text(), names)
+    if set(report.get("rejected_rust_source_mutations", {})) != set(CONTROLS):
+        raise ValueError("Missing journal source mutation controls")
+    rejected = {control: json.loads((directory / control / "control.json").read_text()) for control in CONTROLS}
+    for control, outcome in rejected.items():
+        if outcome.get("mutated_compiler_sha256") != digest(directory / control / "mutant.llbc"):
+            raise ValueError("Inconsistent source mutation artifact: " + control)
+        if outcome.get("stage") not in {"projection", "kernel"}:
+            raise ValueError("Invalid source mutation rejection stage")
+    expected = result(identity, report["verified_revision"], axioms, rejected, contract_inventory(directory), directory)
+    if report != expected:
+        raise ValueError("Missing, stale or inconsistent journal proof artifacts")
+    print("Journal proof evidence matches current source, dependency, tool and projector inputs", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Validate evidence freshness without rerunning the proof")
+    args = parser.parse_args()
+    tools = setup.check()
+    identity = inputs(tools)
+    if args.check:
+        return validate(identity)
+    OUTPUT.mkdir(exist_ok=True)
+    RECEIPT.unlink(missing_ok=True)
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+    with tempfile.TemporaryDirectory(dir=OUTPUT) as scratch:
+        root = Path(scratch)
+        prepare(root / "rsworkspace")
+        shutil.copyfile(HERE / "Properties.lean", root / "Properties.lean")
+        if inputs(tools, root / "rsworkspace") != identity:
+            raise ValueError("Journal proof snapshot differs from checkout inputs")
+        extract(tools, root / "rsworkspace", "record", root / "record.llbc")
+        extract(tools, root / "rsworkspace", "inspect", root / "inspect.llbc")
+        extract_mir(root / "rsworkspace", root / "scheduler.mir")
+        environment = dict(os.environ, JOURNAL_RECORD_LLBC=str(root / "record.llbc"),
+                           JOURNAL_INSPECT_LLBC=str(root / "inspect.llbc"), JOURNAL_CALLER_MIR=str(root / "scheduler.mir"))
+        subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(HERE), "-p", "test_*.py"],
+                       env=environment, check=True, timeout=300)
+        generate(root, root / "record.llbc", root / "inspect.llbc", root / "scheduler.mir")
+        axioms = prove(root)
+        print("Lean accepted " + str(len(axioms)) + " source-derived journal laws", flush=True)
+        rejected = controls(tools, root / "rsworkspace", root)
+        contracts = contract_inventory(root)
+        if inputs(tools, root / "rsworkspace") != identity or inputs(tools) != identity:
+            raise ValueError("Journal source, snapshot, tools or properties changed during verification")
+        report = result(identity, revision, axioms, rejected, contracts, root)
+        for artifact in GENERATED:
+            (OUTPUT / artifact).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(root / artifact, OUTPUT / artifact)
+        pending = root / "result.json"
+        pending.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+        pending.replace(RECEIPT)
+    validate(identity)
+
+
+if __name__ == "__main__":
+    main()

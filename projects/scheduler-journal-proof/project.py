@@ -1,6 +1,8 @@
 """Project the supported journal compiler output, rejecting unsupported changes."""
+from itertools import product
+
 from source import RECORD, name
-from symbolic import Atom, Interpreter, Sequence, Value, show
+from symbolic import Atom, Interpreter, Predicate, Sequence, Value, show
 
 SCHEMA = {
     "PreparedWakeup": ["command_id", "schedule_id", "guard", "events"],
@@ -109,3 +111,48 @@ def codec_projection(crate):
         "newEntry": {"zeroRevision": zero.variant, "keepsPrepared": accepted.fields[0].fields[0] == prepared},
         "encoderFields": {"version": dto_fields["version"], "confirmed": show(dto_fields["confirmed"])},
     }
+
+
+def caller_helper_projection(crate):
+    """Bind the caller's source helper and equality models to actual compiler bodies."""
+    check_schema(crate)
+    interpreter = Interpreter(crate)
+    prepared = interpreter.structure(RECORD + "::PreparedWakeup", {
+        "command_id": Atom("prepared.commandId"), "schedule_id": Atom("prepared.scheduleId"),
+        "guard": Atom("prepared.guard"), "events": Atom("prepared.events"),
+    })
+    entry = interpreter.structure(RECORD + "::WakeupJournalEntry", {
+        "prepared": prepared, "revision": Atom("entry.revision"), "confirmed": Atom("entry.confirmed"),
+    })
+    def invoke(method, argument):
+        function, = (f for f in crate.functions if f and name(f) == RECORD + "::" + method)
+        return interpreter.evaluate(function, argument)
+    expected_request = interpreter.structure("trogon_decider_runtime::stream::append_stream::AppendStreamRequest", {
+        "stream_id": Atom("prepared.scheduleId"), "stream_write_precondition": Atom("prepared.guard"),
+        "events": Atom("prepared.events"),
+    })
+    for method, argument, expected in [
+        ("prepared", entry, prepared), ("confirmed", entry, Atom("entry.confirmed")),
+        ("command_id", prepared, Atom("prepared.commandId")), ("request", prepared, expected_request),
+    ]:
+        if invoke(method, argument) != expected:
+            raise ValueError("Review source caller helper field flow: " + method)
+    prepared_id, _ = interpreter.declaration(RECORD + "::PreparedWakeup")
+    equality, = (f for f in crate.functions if f and name(f) == RECORD + "::eq"
+                  and interpreter.ty(interpreter.ty(f["signature"]["inputs"][0])["Ref"][1])["Adt"]["id"] == prepared_id)
+    left = interpreter.structure(RECORD + "::PreparedWakeup", {
+        key: Atom("left." + value) for key, value in zip(SCHEMA["PreparedWakeup"], ["commandId", "scheduleId", "guard", "events"], strict=True)
+    })
+    right = interpreter.structure(RECORD + "::PreparedWakeup", {
+        key: Atom("right." + value) for key, value in zip(SCHEMA["PreparedWakeup"], ["commandId", "scheduleId", "guard", "events"], strict=True)
+    })
+    for outcomes in product([False, True], repeat=4):
+        interpreter.controls = {Predicate("Eq", (a, b)): truth for a, b, truth in zip(left.fields, right.fields, outcomes, strict=True)}
+        if interpreter.evaluate(equality, left, right) != all(outcomes):
+            raise ValueError("Review source PreparedWakeup equality field flow")
+    interpreter.controls = {}
+    return interpreter.explore(equality, left, right)
+
+
+def validate_caller_accessors(crate):
+    caller_helper_projection(crate)

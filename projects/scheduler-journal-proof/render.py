@@ -1,7 +1,7 @@
 """Emit the symbolic source projection as Lean definitions."""
 import json
 
-from project import check_schema, codec_projection
+from project import caller_helper_projection, check_schema, codec_projection
 from source import RECORD, name
 from symbolic import Atom, Choice, Effect, Interpreter, Predicate, Sequence, Value
 
@@ -216,6 +216,8 @@ def render_partial(crate):
         complete = interpreter.explore(encoder, source_entry)
         guard_pattern = "." + VARIANTS[variant] + (" position" if variant == "At" else "")
         lines.append("  | " + guard_pattern + " => " + expression(crate, complete))
+    equality = caller_helper_projection(crate)
+    lines += ["", "def sourcePreparedEq (left right : Prepared) : Bool :=", "  " + expression(crate, equality)]
     return "\n".join(lines) + "\n\nend JournalSource\n"
 
 

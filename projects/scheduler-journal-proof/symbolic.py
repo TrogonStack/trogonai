@@ -229,6 +229,9 @@ class Interpreter:
             return self.choose("empty", arguments[0])
         if path in {"alloc::string::is_empty", "core::str::is_empty"}:
             return self.choose("emptyString", arguments[0])
+        if path in {"trogon_decider_runtime::command_id::eq", "trogon_scheduler_domain::commands::domain::schedule_id::eq",
+                    "trogon_decider_runtime::stream::append_stream::eq", "alloc::vec::partial_eq::eq"}:
+            return self.comparison("Eq", *arguments)
         if path in {"core::cmp::PartialEq::eq", "core::cmp::PartialEq::ne"}:
             return self.comparison("Eq" if path.endswith("::eq") else "Ne", *arguments)
         if path in {"core::cmp::PartialOrd::le", "core::cmp::PartialOrd::lt"}:
