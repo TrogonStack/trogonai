@@ -1,6 +1,7 @@
 use futures_executor::block_on;
 use trogonai_harness_host::Mode;
 use trogonai_harness_host::memory::{FixedClock, FixedTimer};
+use trogonai_harness_host::private_state::counting::CountingPrivateDir;
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_permissions::session_state::{
     ConfirmedDecision, DisplayIdentity, RuleId, RuleIdentity, RuleKey, RuleKind, SessionPermissions, SessionRule,
@@ -714,7 +715,6 @@ fn commit_target_is_the_id_encoded_in_state() {
 /// staged log many times over; a child made in the current format opens as it is.
 #[test]
 fn new_child_opens_without_a_conversation_import() {
-    use trogonai_harness_host::private_state::counting::CountingPrivateDir;
     let (_, home) = adapter_with_home();
     let counted = CountingPrivateDir::wrap(home);
     let opened = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));

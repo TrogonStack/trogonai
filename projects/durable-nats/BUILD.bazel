@@ -1,0 +1,23 @@
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+
+# The durable-nats checks run on demand, through bazel run or the
+# ci:durable-nats label, never as part of //... . They need Docker, protoc and
+# several Python runtimes, and the project is still settling, so they stay out
+# of the default build until it earns a place there.
+[
+    sh_binary(
+        name = check,
+        srcs = [".config/mise/lib/check"],
+        args = [check],
+        tags = ["manual"],
+    )
+    for check in [
+        "conformance",
+        "rust_fmt",
+        "recovery_quickstart",
+        "python_package",
+        "engine",
+        "wasm_worker",
+        "typescript",
+    ]
+]

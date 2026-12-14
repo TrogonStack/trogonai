@@ -3,6 +3,18 @@ pub(crate) const NAME: &str = "grep_files";
 #[cfg(feature = "glob")]
 pub(crate) const NAME: &str = "glob_files";
 
+/// What a client shows while a call runs, followed by the call's `pattern`.
+#[cfg(not(feature = "glob"))]
+pub(crate) const ACTION_LABEL: &str = "Searching for";
+#[cfg(feature = "glob")]
+pub(crate) const ACTION_LABEL: &str = "Finding";
+
+/// What a client shows once a call is done, followed by the call's `pattern`.
+#[cfg(not(feature = "glob"))]
+pub(crate) const COMPLETED_ACTION_LABEL: &str = "Searched for";
+#[cfg(feature = "glob")]
+pub(crate) const COMPLETED_ACTION_LABEL: &str = "Found";
+
 #[cfg(not(feature = "glob"))]
 pub(crate) const DESCRIPTION: &str = concat!(
     "Search file contents for a regular expression, as rg does (a|b finds either; a pattern that does not compile is searched as the text it spells), or for literal text when regex is false; use it instead of grep or rg in shell. A truncated result returns a cursor for the next page. ",

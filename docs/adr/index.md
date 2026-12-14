@@ -109,3 +109,4 @@ future implementation work.
 - [ADR#0108: A Files Domain Imports and Stores Provider Files Through the Connector Relay, and Board Keeps Only a Provider Reference and Its Availability (Draft)](./0108-files-domain-owns-provider-file-import-and-storage.md)
 - [ADR#0109: A Connection Grant Can Be Held by an Attested Workload for a Declared Purpose, Not Only by a Session Attempt (Draft)](./0109-workload-held-connection-grants.md)
 - [ADR#0110: Provider Files Are Downloaded Through a Bounded Streaming Relay Profile, `BOUNDED_DOWNLOAD_HTTPS_V1`, That Ends in a Verdict (Draft)](./0110-bounded-download-relay-transport-profile.md)
+- [ADR#0111: A Harness Style Is a Separate Binary That Composes the Harness Crates in Code, and Adds No Configuration (Draft)](./0111-harness-styles-are-binaries-composed-in-code.md)

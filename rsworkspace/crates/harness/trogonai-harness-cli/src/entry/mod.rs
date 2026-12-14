@@ -24,6 +24,7 @@
 
 mod constants;
 
+pub mod embedded;
 pub mod gateway_pool;
 #[cfg(unix)]
 mod native_child_output;
@@ -1557,6 +1558,54 @@ impl EntryDeps {
         ))
     }
 
+    /// The host an ACP session runs over: this binary's native seams, the
+    /// profile's home and sign-in ledger, and the search tools sharing
+    /// `credential`.
+    fn server_host(&self, credential: &ResolvedCredential) -> ServerHost {
+        let login_shell = block_on(self.command_shell().command_shell())
+            .configured()
+            .map(Path::to_path_buf);
+        let language = self.acp_language_opener();
+        ServerHost {
+            clock: self.machine.clock.clone(),
+            timer: self.machine.timer.clone(),
+            entropy: self.machine.entropy.clone(),
+            files: self.machine.files.clone(),
+            environment: self.machine.environment.clone(),
+            cancel: CancelToken::new(),
+            tracer: Arc::new(self.machine.tracer()),
+            home: Some(ProfileHome {
+                store: self.profile.store.clone(),
+                path: self.profile.parent.clone(),
+                actual_home: self.profile.actual_home.clone(),
+            }),
+            search: Arc::new(native_web::NativeGatewaySearchProvider::from_seam(
+                Arc::new(credential.clone()),
+                NativeHttpTransport::new(),
+            )),
+            log_options: SessionLogOptions::default(),
+            platform: self.host(),
+            managed_executions: crate::ask::run::new_managed_executions(
+                Some(Arc::new(trogonai_harness_host_native::NativeProcessSpawn::new())),
+                Arc::clone(&self.machine.clock),
+                Arc::clone(&self.machine.timer),
+            ),
+            login_shell,
+            usage_ledger: Some(Arc::new(trogonai_harness_usage_ledger::local::SignInLedger::new(
+                self.profile.store.clone(),
+                Arc::clone(&self.machine.clock),
+                Arc::clone(&self.machine.timer),
+                Arc::clone(&self.machine.entropy),
+            ))),
+            language,
+            contract_checker: crate::contract_checker_selection::available().then(|| {
+                std::rc::Rc::new(crate::contract_checker_selection::checker)
+                    as trogonai_harness_acp::server::ContractCheckerOpener
+            }),
+            telemetry: crate::otlp_export_selection::sink(),
+        }
+    }
+
     fn run_acp_server(&self, options: AcpOptions, modifiers: LaunchModifiers) -> RunResult {
         let reader = match self.machine.streams.acp_reader() {
             Ok(reader) => reader,
@@ -1608,48 +1657,7 @@ impl EntryDeps {
         if let Some(log_file) = options.log_file {
             cfg = cfg.with_log_file(PathBuf::from(log_file));
         }
-        let login_shell = block_on(self.command_shell().command_shell())
-            .configured()
-            .map(Path::to_path_buf);
-        let language = self.acp_language_opener();
-        let host = ServerHost {
-            clock: self.machine.clock.clone(),
-            timer: self.machine.timer.clone(),
-            entropy: self.machine.entropy.clone(),
-            files: self.machine.files.clone(),
-            environment: self.machine.environment.clone(),
-            cancel: CancelToken::new(),
-            tracer: Arc::new(self.machine.tracer()),
-            home: Some(ProfileHome {
-                store: self.profile.store.clone(),
-                path: self.profile.parent.clone(),
-                actual_home: self.profile.actual_home.clone(),
-            }),
-            search: Arc::new(native_web::NativeGatewaySearchProvider::from_seam(
-                Arc::new(credential.clone()),
-                NativeHttpTransport::new(),
-            )),
-            log_options: SessionLogOptions::default(),
-            platform: self.host(),
-            managed_executions: crate::ask::run::new_managed_executions(
-                Some(Arc::new(trogonai_harness_host_native::NativeProcessSpawn::new())),
-                Arc::clone(&self.machine.clock),
-                Arc::clone(&self.machine.timer),
-            ),
-            login_shell,
-            usage_ledger: Some(Arc::new(trogonai_harness_usage_ledger::local::SignInLedger::new(
-                self.profile.store.clone(),
-                Arc::clone(&self.machine.clock),
-                Arc::clone(&self.machine.timer),
-                Arc::clone(&self.machine.entropy),
-            ))),
-            language,
-            contract_checker: crate::contract_checker_selection::available().then(|| {
-                std::rc::Rc::new(crate::contract_checker_selection::checker)
-                    as trogonai_harness_acp::server::ContractCheckerOpener
-            }),
-            telemetry: crate::otlp_export_selection::sink(),
-        };
+        let host = self.server_host(&credential);
         let mut state =
             ServerState::new_with_resolved_credential(cfg, self.machine.streams.acp_writer(), host, credential)
                 .with_libtrogonai_capabilities();

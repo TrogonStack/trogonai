@@ -21,6 +21,8 @@ pub enum ConversationEventKind {
     ReplyUsage,
     /// The task contract the session is held to.
     TaskContract,
+    /// The transcript an accepted model call was sent in place of the assembled one.
+    TranscriptAdopted,
     /// Trusted execution context retained separately from user speech.
     ContextState,
     /// Provenance-bearing external data, separate from trusted context.
@@ -159,6 +161,11 @@ pub(crate) fn parse_event_kind(
         "task_contract" if schema_version >= 2 => {
             crate::task_contract::TaskContractRecord::parse(payload).ok_or(ConversationFrameError::InvalidFrame)?;
             Ok(ConversationEventKind::TaskContract)
+        }
+        "transcript_adopted" if schema_version >= 2 => {
+            crate::adopted_transcript::AdoptedTranscriptRecord::parse(payload)
+                .ok_or(ConversationFrameError::InvalidFrame)?;
+            Ok(ConversationEventKind::TranscriptAdopted)
         }
         "external_observation" if schema_version == 4 => {
             let value: trogonai_harness_types::external_observation::ExternalObservation =

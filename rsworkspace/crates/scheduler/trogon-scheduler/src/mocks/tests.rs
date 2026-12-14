@@ -1,4 +1,7 @@
+use async_nats::header::{NATS_EXPECTED_LAST_SUBJECT_SEQUENCE, NATS_MESSAGE_ID};
+use trogon_decider_nats::{StreamSubject, TROGON_EVENT_TYPE, append_stream};
 use trogon_decider_runtime::{CommandError, CommandExecution, ImmediateSnapshotTaskScheduler, SnapshotTypeName};
+use trogon_nats::jetstream::mocks::MockJetStreamPublishMessage;
 
 use super::*;
 use crate::commands::domain as command_domain;
@@ -682,4 +685,100 @@ async fn resume_without_a_created_schedule_is_rejected() {
             .unwrap()
             .is_none()
     );
+}
+
+#[derive(Default)]
+struct ResumeAppendProbe {
+    store: MockSchedulerStore,
+    requests: Mutex<Vec<(CommandScheduleId, StreamWritePrecondition, Vec<Event>)>>,
+}
+
+impl StreamRead<CommandScheduleId> for ResumeAppendProbe {
+    type Error = SchedulerError;
+
+    async fn read_stream(
+        &self,
+        request: ReadStreamRequest<'_, CommandScheduleId>,
+    ) -> Result<ReadStreamResponse, Self::Error> {
+        self.store.read_stream(request).await
+    }
+}
+
+impl StreamAppend<CommandScheduleId> for ResumeAppendProbe {
+    type Error = SchedulerError;
+
+    async fn append_stream(
+        &self,
+        request: AppendStreamRequest<'_, CommandScheduleId>,
+    ) -> Result<AppendStreamResponse, Self::Error> {
+        self.requests.lock().unwrap().push((
+            request.stream_id.clone(),
+            request.stream_write_precondition,
+            request.events.clone(),
+        ));
+        self.store.append_stream(request).await
+    }
+}
+
+#[tokio::test]
+async fn resume_marshals_one_event_at_the_observed_stream_position() {
+    let probe = ResumeAppendProbe::default();
+    let raw = "0198fa2f6d0a7b1a8cf9f762e73a1c11";
+    let mut create = command_base_schedule(raw);
+    create.status = command_domain::ScheduleEventStatus::Paused;
+    CommandExecution::new(&probe, &create).execute().await.unwrap();
+
+    CommandExecution::new(&probe, &ResumeSchedule::new(create.id.clone()))
+        .execute()
+        .await
+        .unwrap();
+
+    let requests = probe.requests.into_inner().unwrap();
+    assert_eq!(requests.len(), 2);
+    let (id, guard, events) = &requests[1];
+    assert_eq!(id, &create.id);
+    assert_eq!(*guard, StreamWritePrecondition::At(position(1)));
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].r#type, "trogonai.scheduler.schedules.v1.ScheduleResumed");
+    // Compare against the wire contract independently of the production serializer.
+    assert_eq!(events[0].content, [b"\x0a\x20".as_slice(), raw.as_bytes()].concat());
+
+    let publisher = MockJetStreamPublishMessage::new();
+    for (stream_id, precondition, batch) in &requests {
+        let subject = StreamSubject::new(crate::nats::event_subject(stream_id)).unwrap();
+        let expected = match precondition {
+            StreamWritePrecondition::NoStream => 0,
+            StreamWritePrecondition::At(position) => position.as_u64(),
+            other => panic!("unexpected precondition {other:?}"),
+        };
+        append_stream(&publisher, subject, Some(expected), batch).await.unwrap();
+    }
+    let messages = publisher.published_messages();
+    assert_eq!(messages.len(), 2);
+    let message = &messages[1];
+    assert_eq!(message.subject, format!("scheduler.schedules.events.{raw}"));
+    assert_eq!(message.payload.as_ref(), events[0].content.as_slice());
+    let headers = message.headers.as_ref().unwrap();
+    assert_eq!(headers.get(TROGON_EVENT_TYPE).unwrap().as_str(), events[0].r#type);
+    assert_eq!(headers.get(NATS_MESSAGE_ID).unwrap().as_str(), events[0].id.to_string());
+    assert_eq!(headers.get(NATS_EXPECTED_LAST_SUBJECT_SEQUENCE).unwrap().as_str(), "1");
+}
+
+#[tokio::test]
+async fn deleted_resume_never_reaches_the_append_boundary() {
+    let probe = ResumeAppendProbe::default();
+    let create = command_base_schedule("0198fa2f6d0a7b1a8cf9f762e73a1c11");
+    CommandExecution::new(&probe.store, &create).execute().await.unwrap();
+    CommandExecution::new(&probe.store, &RemoveSchedule::new(create.id.clone()))
+        .execute()
+        .await
+        .unwrap();
+
+    let result = CommandExecution::new(&probe, &ResumeSchedule::new(create.id.clone()))
+        .execute()
+        .await;
+    assert!(
+        matches!(result, Err(CommandError::Decide(crate::ResumeScheduleError::ScheduleDeleted { id })) if id == create.id)
+    );
+    assert!(probe.requests.into_inner().unwrap().is_empty());
 }

@@ -1,0 +1,61 @@
+name: CI durable-nats
+
+# durable-nats is still settling, so its checks run only when asked: add the
+# ci:durable-nats label to a pull request, or dispatch this workflow. Pushes
+# while the label stays on run them again. Nothing here runs on main or in the
+# merge queue.
+on:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: durable-nats ${{ matrix.check }}
+    # Adding any other label also sends a labeled event; only this label's
+    # starts the checks.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'ci:durable-nats') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'ci:durable-nats'))
+    # Hosted runners: the checks start NATS in Docker, and a labeled fork pull
+    # request must not run on a runner that holds the private cache.
+    runs-on: ubuntu-latest
+    # The full engine suite compiles every test target and doc-test from cold.
+    timeout-minutes: ${{ matrix.check == 'engine' && 90 || 45 }}
+    # Grouped per job, not per workflow, so a skipped run from another label
+    # does not cancel checks already in flight.
+    concurrency:
+      group: ci-durable-nats-${{ github.event.pull_request.number || github.ref }}-${{ matrix.check }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        check:
+          - conformance
+          - rust_fmt
+          - recovery_quickstart
+          - python_package
+          - engine
+          - wasm_worker
+          - typescript
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Bazel resolves the toolchains the repository registers from these, and
+      # the checks themselves run cargo, pnpm and uv.
+      - name: Install mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          install_args: bazel go node pnpm rust uv
+
+      - name: Run check
+        run: mise run --skip-tools github:workflows:ci-durable-nats:check
+        env:
+          CHECK: ${{ matrix.check }}

@@ -7,6 +7,9 @@ mod hardness_context_acceptance_tests;
 #[path = "loop_recovery_acceptance_tests.rs"]
 mod loop_recovery_acceptance_tests;
 
+#[path = "model_call_hook_acceptance_tests.rs"]
+mod model_call_hook_acceptance_tests;
+
 #[path = "parent_turn_delivery_acceptance_tests.rs"]
 mod parent_turn_delivery_acceptance_tests;
 
@@ -680,6 +683,8 @@ struct Rig {
         crate::session_spend::SessionTokens,
         trogonai_harness_config::MaxSessionTokens,
     )>,
+    model_call: Option<Arc<dyn crate::model_call_hook::ModelCallHook>>,
+    adoptions: Option<Arc<dyn crate::model_call_hook::AdoptedTranscripts>>,
     steering: std::cell::RefCell<Option<Box<dyn SteeringBoundarySource>>>,
     /// Where the turn's accounting places its calls before the loop
     /// places them further, as a subagent's accounting does.
@@ -713,6 +718,8 @@ impl Rig {
             usage: None,
             session_spent: None,
             parent_session: None,
+            model_call: None,
+            adoptions: None,
             steering: std::cell::RefCell::default(),
             origin: std::cell::Cell::default(),
             surface: Surface,
@@ -825,6 +832,8 @@ impl Rig {
                     .as_deref_mut()
                     .map(|steering| steering as &mut dyn SteeringBoundarySource),
                 subagent_status_renderer: None,
+                model_call: self.model_call.as_deref(),
+                adoptions: self.adoptions.as_deref(),
             };
             futures_executor::block_on(run_prompt(
                 seams,
