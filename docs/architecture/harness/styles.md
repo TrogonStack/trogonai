@@ -547,10 +547,10 @@ also varied when we repeated the references alone.
   in all four trials. The reference snapshots did not include those
   external files. The workspace comparison covers every workspace file.
 
-In a separate check, we ran all 33 output cases one at a time for four
-trials. Exact outputs matched on 12/18 FreeHand and 13/15 Pi cases.
-Different commands missed on timing. The table keeps the original
-full sweeps.
+We also ran all 33 output cases one at a time in two separate sets of
+four trials. FreeHand matched 12/18 in the first set and 15/18 in the
+second. Pi matched 13/15 in both. Different commands missed on timing.
+The table keeps the original full sweeps.
 
 FreeHand reached the 1,000-request limit and returned the same
 notice with exit code zero in each run. It continued after an empty

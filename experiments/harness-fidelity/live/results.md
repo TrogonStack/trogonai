@@ -89,6 +89,15 @@ and `fh.history.image-rejection`. Host load varied during both series.
 This check cannot isolate the effect of concurrency, and it does not
 replace any observation in the full sweeps.
 
+From 16:30 to 16:32 UTC we repeated the full 33-case serial check with
+the same binaries and captures after the build queue eased. The host
+remained shared. All 33 scripts again finished with matching workspace
+files. Exact outputs matched on 15/18 FreeHand and 13/15 Pi cases.
+Only `fh.bash.empty-command` differed on elapsed time alone, in trial
+two. The same four session and recovery cases still differed. We keep
+all three series separate because choosing a best trial per case
+would hide the timing differences.
+
 ## Long turns and continuation
 
 From 14:44 to 14:46 UTC, four fresh native sweeps used the same four corrected reference sweeps
