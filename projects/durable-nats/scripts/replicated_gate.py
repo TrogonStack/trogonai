@@ -527,8 +527,24 @@ async def request_failover(nodes, nc, js, fast, slow):
             "revocation advanced version",
         )
     await cluster(js, REQUESTS, healthy=True)
+    # The paused peer also hosted KV and may still be catching up.
+    await cluster(js, STATE, healthy=True)
     await request(nc, origin, "debug.stop", {})
-    msg = json.loads((await notifications.next_msg(timeout=20)).data)
+    # A watch normally drains immediately. Allow one full 60 s recovery
+    # sweep and lease handoff without sending any more requests to the origin.
+    started = time.monotonic()
+    try:
+        notification = await notifications.next_msg(timeout=75)
+    except nats.errors.TimeoutError as exc:
+        state = await stored(js, origin)
+        raise AssertionError(
+            f"no unblock after 75s, retained messages={len(state.get('messages', []))}, "
+            f"settlement counter={state.get('lastSettlementSeq')}"
+        ) from exc
+    print(
+        f"Received recovered unblock in {time.monotonic() - started:.2f}s", flush=True
+    )
+    msg = json.loads(notification.data)
     require(
         msg["kind"] == "unblock" and outcome(msg["data"]["promise"]) == winner,
         "recovery notification differs from settlement",

@@ -332,8 +332,10 @@ use wall offsets of +180 and -180 seconds with monotonic time unchanged.
 - [held_delivery](../tests/fixtures/simulation/pipeline/held_delivery.json)
   maps held publication to the debug barrier, lost reply to an unsubscribed
   inbox and delayed redelivery to old wakes after takeover. Pause the request
-  leader with a queued unblock and an armed lease. Check expiry, drainage,
-  the exact winning notification and the consumer acknowledgement floor.
+  leader with a queued unblock and an armed lease. After both streams regain
+  all replicas, release the barrier and allow 75 seconds for notification,
+  including one 60-second periodic sweep. Check expiry, drainage, the exact
+  winning notification and the consumer acknowledgement floor.
   Simulated partial sends, failed clear and broker acknowledgement loss
   cannot be selected at an exact instruction on this deployment.
 - Pause the KV leader and a follower. A read must fail or time out without
