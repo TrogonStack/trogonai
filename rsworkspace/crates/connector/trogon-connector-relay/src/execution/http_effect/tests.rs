@@ -20,8 +20,9 @@ use trogonai_proto::connections::catalog::v1alpha1::{
     api_destination::Authentication as ApiDestinationAuthentication, credential_injection::Placement,
 };
 use trogonai_proto::connections::types::v1alpha1::{
-    AccessExpiry, ApiDestinationId, ConnectionGrantId, ConnectionGrantRef, CredentialRoleName, HttpTransportProfile,
-    ProjectResourceParent, ProxyBinding, ProxyBindingId, access_expiry::Evidence as AccessExpiryEvidence,
+    AccessExpiry, ApiDestinationId, ConnectionGrantId, ConnectionGrantRef, CredentialRoleName, HttpMethod,
+    HttpRequestRule, HttpTransportProfile, ProjectResourceParent, ProxyBinding, ProxyBindingId,
+    access_expiry::Evidence as AccessExpiryEvidence,
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
@@ -109,15 +110,7 @@ fn profile(port: u16, placement: Placement) -> ProxyProfile {
 }
 
 fn effect(port: u16, placement: Placement) -> HttpEffect {
-    HttpEffect::new(
-        binding(port),
-        profile(port, placement),
-        Vec::new(),
-        EgressPolicy::loopback_fixture(),
-        TransportLimits::platform(),
-        Arc::new(ConcurrencyBudget::default()),
-    )
-    .unwrap()
+    configured_effect(&binding(port), profile(port, placement)).unwrap()
 }
 
 fn credential(material: CredentialMaterial) -> VerifiedCredential {
@@ -251,6 +244,150 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|window| window == needle)
 }
 
+fn anonymous_profile(port: u16) -> (AdmittedHttpBinding, ProxyProfile) {
+    let mut proxy = binding(port).binding().clone();
+    proxy.credential_role = MessageField::none();
+    let rules = HttpRequestRestrictions {
+        rules: vec![HttpRequestRule {
+            host: proxy.upstream.clone(),
+            methods: vec![HttpMethod::Get.into()],
+            path_prefix: "/assets".to_owned(),
+        }],
+    };
+    let binding = AdmittedHttpBinding::new_file_import(proxy, grant_ref(), 1)
+        .unwrap()
+        .with_restrictions(vec![rules.clone()]);
+    let mut profile = profile(port, Placement::Bearer(Box::default()));
+    profile.credential_injections.clear();
+    let destination = &mut profile.api_destinations[0];
+    destination.authentication = Some(ApiDestinationAuthentication::Anonymous(Box::default()));
+    destination.file_import_rules = rules.into();
+    (binding, profile)
+}
+
+fn configured_effect(binding: &AdmittedHttpBinding, profile: ProxyProfile) -> Result<HttpEffect, HttpEffectError> {
+    HttpEffect::new(
+        binding.clone(),
+        profile,
+        Vec::new(),
+        EgressPolicy::loopback_fixture(),
+        TransportLimits::platform(),
+        Arc::new(ConcurrencyBudget::default()),
+    )
+}
+
+#[tokio::test]
+async fn anonymous_download_sends_only_the_approved_request_without_credentials() {
+    let (port, captured, server) = serve_capture(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec());
+    let (binding, profile) = anonymous_profile(port);
+    let effect = configured_effect(&binding, profile).unwrap();
+    let headers = signed_headers(b"", &[]);
+    let response = effect
+        .dispatch(&binding, request("GET", "/assets/file?dl=1", &headers, b""), None)
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.body(), b"ok");
+    let wire = String::from_utf8(captured.recv().unwrap())
+        .unwrap()
+        .to_ascii_lowercase();
+    assert!(wire.starts_with("get /assets/file?dl=1 http/1.1\r\n"));
+    for name in [
+        "authorization",
+        "cookie",
+        "signature",
+        "trogon-connection-context",
+        "content-digest",
+    ] {
+        assert!(!wire.contains(name));
+    }
+    server.join().unwrap();
+}
+
+#[test]
+fn anonymous_destination_requires_explicit_authentication_and_import_rules() {
+    let (anonymous, mut release) = anonymous_profile(9);
+    let credentialed = binding(9);
+    assert!(matches!(
+        configured_effect(&credentialed, release.clone()),
+        Err(HttpEffectError::Transport(TransportError::DestinationNotAdmitted))
+    ));
+    assert!(matches!(
+        configured_effect(&anonymous, profile(9, Placement::Bearer(Box::default()))),
+        Err(HttpEffectError::Transport(TransportError::DestinationNotAdmitted))
+    ));
+    release.api_destinations[0].file_import_rules = MessageField::none();
+    assert!(matches!(
+        configured_effect(&anonymous, release.clone()),
+        Err(HttpEffectError::Transport(TransportError::RestrictionDenied))
+    ));
+    release.api_destinations[0].authentication = None;
+    assert!(matches!(
+        configured_effect(&anonymous, release),
+        Err(HttpEffectError::Transport(TransportError::DestinationNotAdmitted))
+    ));
+}
+
+#[test]
+fn anonymous_requests_reject_other_paths_methods_and_credential_headers() {
+    let (anonymous, mut release) = anonymous_profile(9);
+    release.credential_injections.push(CredentialInjection {
+        role: role().into(),
+        placement: Some(Placement::Header(Box::new(CredentialHeader {
+            name: "x-api-key".to_owned(),
+            prefix: None,
+        }))),
+    });
+    let effect = configured_effect(&anonymous, release).unwrap();
+    let headers = signed_headers(b"", &[]);
+    for (method, path) in [("GET", "/assets-other"), ("POST", "/assets/file")] {
+        assert!(matches!(
+            effect.validate_request(&anonymous, &request(method, path, &headers, b"")),
+            Err(HttpEffectError::Transport(TransportError::RestrictionDenied))
+        ));
+    }
+    for name in ["authorization", "cookie", "X-Api-Key"] {
+        let headers = signed_headers(b"", &[(name, "caller")]);
+        assert!(matches!(
+            effect.validate_request(&anonymous, &request("GET", "/assets/file", &headers, b"")),
+            Err(HttpEffectError::Transport(TransportError::ForbiddenHeader))
+        ));
+    }
+    assert!(matches!(
+        effect.validate_request(&binding(9), &request("GET", "/assets/file", &headers, b"")),
+        Err(HttpEffectError::AuthorityMismatch)
+    ));
+}
+
+#[tokio::test]
+async fn anonymous_dispatch_rejects_expired_grants_and_credential_mode_mismatches() {
+    let (anonymous, release) = anonymous_profile(9);
+    let anonymous_effect = configured_effect(&anonymous, release).unwrap();
+    let headers = signed_headers(b"", &[]);
+    let download = || request("GET", "/assets/file", &headers, b"");
+    let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(
+        b"fixture".to_vec(),
+    )));
+    assert!(matches!(
+        anonymous_effect
+            .dispatch(&anonymous, download(), Some(&credential))
+            .await,
+        Err(HttpEffectError::AuthorityMismatch)
+    ));
+    assert!(matches!(
+        anonymous_effect
+            .dispatch(&anonymous.with_grant_expiry(1), download(), None)
+            .await,
+        Err(HttpEffectError::DeadlineExceeded)
+    ));
+    let credentialed = effect(9, Placement::Bearer(Box::default()));
+    assert!(matches!(
+        credentialed.dispatch(&binding(9), download(), None).await,
+        Err(HttpEffectError::AuthorityMismatch)
+    ));
+}
+
 #[tokio::test]
 async fn bearer_injection_preserves_the_signed_request() {
     let (port, captured, server) = serve_capture(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec());
@@ -262,7 +399,10 @@ async fn bearer_injection_preserves_the_signed_request() {
     let headers = signed_headers(body, &[("x-end-to-end", "kept")]);
     let request = request("POST", "/v1/issues?limit=1", &headers, body);
 
-    let response = effect.dispatch(&binding(port), request, &credential).await.unwrap();
+    let response = effect
+        .dispatch(&binding(port), request, Some(&credential))
+        .await
+        .unwrap();
 
     assert_eq!(response.status(), 200);
     assert_eq!(response.body(), b"ok");
@@ -295,7 +435,10 @@ async fn basic_injection_uses_the_released_pair() {
     let headers = signed_headers(b"", &[]);
     let request = request("GET", "/resource", &headers, b"");
 
-    let response = effect.dispatch(&binding(port), request, &credential).await.unwrap();
+    let response = effect
+        .dispatch(&binding(port), request, Some(&credential))
+        .await
+        .unwrap();
 
     assert_eq!(response.status(), 200);
     let captured = String::from_utf8(captured.recv().unwrap()).unwrap();
@@ -317,7 +460,10 @@ async fn reviewed_header_injection_uses_its_prefix() {
     let headers = signed_headers(b"", &[]);
     let request = request("GET", "/resource", &headers, b"");
 
-    let response = effect.dispatch(&binding(port), request, &credential).await.unwrap();
+    let response = effect
+        .dispatch(&binding(port), request, Some(&credential))
+        .await
+        .unwrap();
 
     assert_eq!(response.status(), 200);
     let captured = String::from_utf8(captured.recv().unwrap()).unwrap();
@@ -554,7 +700,7 @@ async fn pinned_linear_policy_rejects_encoded_echo_in_a_filtered_header() {
 
     let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(material.to_vec())));
     let error = effect
-        .dispatch(&binding, request("POST", "/graphql", &headers, body), &credential)
+        .dispatch(&binding, request("POST", "/graphql", &headers, body), Some(&credential))
         .await
         .unwrap_err();
     let rejection = effect.response_rejection(&error).unwrap();
@@ -615,7 +761,10 @@ async fn credential_echoes_fail_the_effect() {
     let headers = signed_headers(b"", &[]);
     let request = request("GET", "/resource", &headers, b"");
 
-    let error = effect.dispatch(&binding(port), request, &credential).await.unwrap_err();
+    let error = effect
+        .dispatch(&binding(port), request, Some(&credential))
+        .await
+        .unwrap_err();
 
     assert!(matches!(
         error,
@@ -643,7 +792,10 @@ async fn grant_expiry_bounds_dispatch_before_any_network_call() {
     let headers = signed_headers(b"", &[]);
     let request = request("GET", "/resource", &headers, b"");
 
-    let error = effect.dispatch(&binding(port), request, &credential).await.unwrap_err();
+    let error = effect
+        .dispatch(&binding(port), request, Some(&credential))
+        .await
+        .unwrap_err();
 
     assert!(matches!(error, HttpEffectError::DeadlineExceeded));
     drop(server);

@@ -1,4 +1,4 @@
-//! Broker-only provider effect for the Connector relay.
+//! Provider effect for the Connector relay.
 //!
 //! The effect is the only implementation of [`HttpEffectPort`] that touches
 //! the provider network. It binds one admitted binding, one reviewed
@@ -199,6 +199,7 @@ impl HttpEffectBinding {
 
 #[derive(Clone, Debug)]
 struct BindingProfile {
+    binding: ProxyBinding,
     profile: ProxyProfile,
 }
 
@@ -318,13 +319,18 @@ impl HttpEffect {
                 return Err(HttpEffectError::InvalidProfile);
             }
             let destination = http_transport::validate_destination(&entry.profile, &entry.binding)?;
-            let injection = resolve_injection(&entry.profile, entry.binding.credential_role.as_option())?;
+            let injection = entry
+                .binding
+                .credential_role
+                .as_option()
+                .map(|role| resolve_injection(&entry.profile, Some(role)))
+                .transpose()?;
             if entry.profile.transport_profile == HttpTransportProfile::ModelSseHttpsV1
                 && (requires_linear_policy(&entry.binding)
                     || entry.response_policy.is_some()
                     || entry.profile.response_policy.is_set()
                     || destination.file_import_rules.is_set()
-                    || !matches!(injection.placement, InjectionPlacement::Bearer))
+                    || !matches!(injection.map(|value| value.placement), Some(InjectionPlacement::Bearer)))
             {
                 return Err(HttpEffectError::InvalidProfile);
             }
@@ -344,7 +350,13 @@ impl HttpEffect {
                 }
                 (None, None) => {}
             }
-            profiles.insert(binding_id, BindingProfile { profile: entry.profile });
+            profiles.insert(
+                binding_id,
+                BindingProfile {
+                    binding: entry.binding,
+                    profile: entry.profile,
+                },
+            );
         }
         let transport = HttpTransport::new(policy, limits)?.with_response_policies(response_policies);
         Ok(Self {
@@ -400,6 +412,9 @@ impl HttpEffect {
             .profiles
             .get(binding.binding_id().value.as_str())
             .ok_or(HttpEffectError::InvalidProfile)?;
+        if &profile.binding != binding.binding() {
+            return Err(HttpEffectError::AuthorityMismatch);
+        }
         let mut restrictions = Vec::with_capacity(self.restrictions.len() + binding.restrictions().len());
         restrictions.extend(self.restrictions.iter().cloned());
         restrictions.extend(binding.restrictions().iter().cloned());
@@ -482,7 +497,7 @@ impl HttpEffect {
         &self,
         binding: &AdmittedHttpBinding,
         request: HttpAdmissionRequest<'_>,
-        credential: &VerifiedCredential,
+        credential: Option<&VerifiedCredential>,
     ) -> Result<HttpEffectResponse, HttpEffectError> {
         self.dispatch_authorized(binding, request, credential, &InvocationId::default())
             .await
@@ -492,11 +507,15 @@ impl HttpEffect {
         &self,
         binding: &AdmittedHttpBinding,
         request: HttpAdmissionRequest<'_>,
-        credential: &VerifiedCredential,
+        credential: Option<&VerifiedCredential>,
         invocation: &InvocationId,
     ) -> Result<HttpEffectResponse, HttpEffectError> {
         let prepared = self.prepare_request(binding, &request)?;
-        let (prepared, secrets) = self.inject_credential(binding, &prepared, credential)?;
+        let (prepared, secrets) = match (binding.is_anonymous(), credential) {
+            (true, None) => (prepared, InjectedSecret { values: Vec::new() }),
+            (false, Some(credential)) => self.inject_credential(binding, &prepared, credential)?,
+            _ => return Err(HttpEffectError::AuthorityMismatch),
+        };
         let _permit = self
             .concurrency
             .try_acquire(binding.grant_id(), self.transport.limits().max_in_flight_per_grant)?;
@@ -541,7 +560,7 @@ impl HttpEffect {
     fn effective_deadline(
         &self,
         binding: &AdmittedHttpBinding,
-        credential: &VerifiedCredential,
+        credential: Option<&VerifiedCredential>,
         mut deadline: Duration,
     ) -> Result<Duration, HttpEffectError> {
         let now = SystemTime::now();
@@ -566,11 +585,13 @@ impl HttpEffect {
                 .map_err(|_| HttpEffectError::DeadlineExceeded)?;
             deadline = deadline.min(remaining);
         }
-        let credential_remaining = credential
-            .valid_until()
-            .duration_since(now)
-            .map_err(|_| HttpEffectError::CredentialExpired)?;
-        deadline = deadline.min(credential_remaining);
+        if let Some(credential) = credential {
+            let credential_remaining = credential
+                .valid_until()
+                .duration_since(now)
+                .map_err(|_| HttpEffectError::CredentialExpired)?;
+            deadline = deadline.min(credential_remaining);
+        }
         if deadline.is_zero() {
             return Err(HttpEffectError::DeadlineExceeded);
         }
@@ -628,7 +649,7 @@ impl<'request> HttpEffectPort<HttpAdmissionRequest<'request>> for HttpEffect {
         }
         let binding = request.binding().clone();
         let (request, credential) = request.into_parts();
-        self.dispatch_authorized(&binding, request, &credential, authorization.invocation_id())
+        self.dispatch_authorized(&binding, request, credential.as_ref(), authorization.invocation_id())
             .await
     }
 }
