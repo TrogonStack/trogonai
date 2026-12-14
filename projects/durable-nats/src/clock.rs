@@ -267,6 +267,10 @@ impl ServerClock {
         self.samples().wakes
     }
 
+    pub fn deadline_now(&self) -> Option<i64> {
+        Some(self.now())
+    }
+
     pub fn now(&self) -> i64 {
         let (samples, reading) = self.read();
         match samples.estimate_at(reading.monotonic) {
@@ -532,5 +536,40 @@ mod tests {
         assert!(clock.clone().begin_sync().is_none());
         drop(guard);
         assert!(clock.begin_sync().is_some());
+    }
+
+    #[test]
+    fn deadline_clock_uses_only_a_fresh_conservative_probe() {
+        let local = ManualSources::new(700_000, 1_000);
+        let clock = local.clock();
+        clock.observe(900_000);
+        assert_eq!(clock.deadline_now(), None);
+        clock.observe_probe(ClockProbe {
+            sent: MonotonicMillis(0),
+            received: MonotonicMillis(1_000),
+            server_millis: 50_000,
+        });
+        assert_eq!(clock.deadline_now(), Some(50_000));
+        assert_eq!(clock.now(), 900_000);
+        local.step_wall(-400_000);
+        local.advance(65_000);
+        assert_eq!(clock.deadline_now(), Some(115_000));
+        local.advance(1);
+        assert_eq!(clock.deadline_now(), None);
+        clock.observe_probe(probe_at(66_001, 115_100));
+        assert_eq!(clock.deadline_now(), Some(115_100));
+        local.sleep(100_000);
+        assert_eq!(clock.deadline_now(), None);
+    }
+
+    #[test]
+    fn deadline_clock_rejects_uncertain_samples() {
+        let clock = ServerClock::with_local_source(|| 2_000);
+        clock.observe_probe(ClockProbe {
+            sent: MonotonicMillis(999),
+            received: MonotonicMillis(2_000),
+            server_millis: 10_000,
+        });
+        assert_eq!(clock.deadline_now(), None);
     }
 }
