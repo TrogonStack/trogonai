@@ -24,7 +24,10 @@ impl Guest for Inventory {
                 return quantity;
             }
             Err(HttpError::Denied(_)) => return DENIED,
-            _ => {}
+            Ok(_)
+            | Err(
+                HttpError::Transport(_) | HttpError::Interrupted(_) | HttpError::ResponseTooLarge,
+            ) => {}
         }
 
         // The provider may already have committed. Only retry the read-only lookup.

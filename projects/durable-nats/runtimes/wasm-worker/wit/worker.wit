@@ -26,9 +26,12 @@ interface workflow {
 
     variant http-error {
         transport(string),
+        /// Policy prevented dispatch. No request reached the provider.
         denied(string),
         /// The child ID identifies an attempt whose provider outcome is unknown.
         interrupted(string),
+        /// The request reached the provider but its response exceeded the cap.
+        response-too-large,
     }
 
     /// All HTTP statuses, including 4xx and 5xx, are responses.

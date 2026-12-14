@@ -50,7 +50,11 @@ original key in a guest variable and send it in the provider's request body
 or URL. The host does not add a header.
 
 - A response carries a status and body, including for HTTP errors.
-- A transport failure or policy denial carries its own reason.
+- A `denied` error means policy blocked dispatch. A transport failure can
+  leave the provider outcome unknown.
+- A `response-too-large` error means the provider received the request but
+  its reply exceeded the body cap. The inventory guest looks up the original
+  key before reporting whether the reservation exists.
 - An interrupted attempt carries the child ID. The host will not resend that
   request. The guest can reconcile with a new read-only call using the saved key.
 

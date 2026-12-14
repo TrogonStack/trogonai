@@ -206,6 +206,9 @@ impl workflow::Host for HostState {
             Ok(HttpOutcome::Failure { message }) => {
                 Err(workflow::HttpError::Transport(message.message().into()))
             }
+            Ok(HttpOutcome::Denied {
+                reason: crate::HttpDenial::ResponseTooLarge,
+            }) => Err(workflow::HttpError::ResponseTooLarge),
             Ok(HttpOutcome::Denied { reason }) => {
                 Err(workflow::HttpError::Denied(reason.to_string()))
             }

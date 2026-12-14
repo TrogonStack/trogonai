@@ -26,7 +26,7 @@ const GUEST: &str = r#"
     (type $response (record (field "status" u16) (field "body" $bytes)))
     (export "http-response" (type $ok (eq $response)))
     (type $error (variant (case "transport" string) (case "denied" string)
-                          (case "interrupted" string)))
+                          (case "interrupted" string) (case "response-too-large")))
     (export "http-error" (type $err (eq $error)))
     (type $result (result $ok (error $err)))
     (export "next-provider-key" (func (result string)))
@@ -247,6 +247,7 @@ struct Inventory {
     lookups: AtomicUsize,
     key: String,
     expired: bool,
+    oversized_reply: bool,
 }
 
 #[async_trait]
@@ -259,6 +260,10 @@ impl HttpClient for Inventory {
                 assert_eq!(request.url.as_str(), base);
                 assert_eq!(request.body.as_bytes(), receipt.as_bytes());
                 assert_eq!(self.orders.fetch_add(1, Ordering::SeqCst), 0);
+                if self.oversized_reply {
+                    // The provider accepted the order before the client refused its body.
+                    return Err(HttpDenial::ResponseTooLarge.into());
+                }
                 self.dispatched.notify_one();
                 std::future::pending().await
             }
@@ -299,6 +304,7 @@ async fn rust_guest_reconciles_the_same_key_after_worker_replacement() {
             lookups: AtomicUsize::new(0),
             key,
             expired,
+            oversized_reply: false,
         });
         let worker = || {
             WasmWorker::new(&wasm, transport.clone())
@@ -330,5 +336,65 @@ async fn rust_guest_reconciles_the_same_key_after_worker_replacement() {
         let replay = capture.replay(&wasm, None).await.original;
         assert_eq!(replay.outcome, Outcome::Match);
         assert_eq!((replay.denied_writes, replay.denied_subscriptions), (0, 0));
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the compiled WIT guest, Docker and the engine"]
+async fn rust_guest_reconciles_an_oversized_post_response_without_resending() {
+    let wasm = std::fs::read("examples/wit-guest/target/wit-guest.wasm").unwrap();
+    let server = common::LiveServer::start().await;
+    for (path, origin, expired) in [
+        (common::Path::Nats, "large-confirmed", false),
+        (common::Path::Connect, "large-expired", true),
+    ] {
+        let transport = server.transport(path, origin).await;
+        let provider = Arc::new(Inventory {
+            dispatched: Notify::new(),
+            orders: AtomicUsize::new(0),
+            lookups: AtomicUsize::new(0),
+            key: durable_nats_sdk::ProviderKey::from_parts(origin, "run", "run/0").to_string(),
+            expired,
+            oversized_reply: true,
+        });
+        let worker = WasmWorker::new(&wasm, transport.clone())
+            .unwrap()
+            .http_client(provider.clone());
+        worker.start("run", "wf", 42).await.unwrap();
+        run(&worker, &transport, "run", "worker").await;
+        let promises = PromiseClient::new(transport.clone());
+        let root = promises.get("run").await.unwrap();
+        assert!(root.is_resolved());
+        assert_eq!(
+            codec::decode::<i64>(&root.value).unwrap(),
+            Some(if expired { -1 } else { 42 })
+        );
+        let post = promises.get("run/0").await.unwrap();
+        assert_eq!(
+            codec::decode::<HttpOutcome>(&post.value).unwrap(),
+            Some(HttpOutcome::Denied {
+                reason: HttpDenial::ResponseTooLarge
+            })
+        );
+        let capture = Capture::parse(&server.capture(origin, "run").await).unwrap();
+        assert_eq!(
+            capture.replay(&wasm, None).await.original.outcome,
+            Outcome::Match
+        );
+        assert_eq!(provider.orders.load(Ordering::SeqCst), 1);
+        assert_eq!(provider.lookups.load(Ordering::SeqCst), 2);
+
+        let denied = WasmWorker::new(&wasm, transport.clone()).unwrap();
+        denied.start("blocked", "wf", 42).await.unwrap();
+        run(&denied, &transport, "blocked", "worker").await;
+        let blocked = promises.get("blocked").await.unwrap();
+        assert_eq!(codec::decode::<i64>(&blocked.value).unwrap(), Some(-2));
+        let snapshot: serde_json::Value =
+            serde_json::from_slice(&server.capture(origin, "blocked").await).unwrap();
+        assert_eq!(
+            snapshot["children"].as_array().unwrap().len(),
+            1,
+            "denied dispatch must skip lookup"
+        );
     }
 }
