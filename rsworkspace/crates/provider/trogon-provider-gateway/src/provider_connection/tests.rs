@@ -15,6 +15,8 @@ use super::commands::{
     RevokeProviderConnection, RevokeProviderConnectionError, evolve,
 };
 
+mod credential_release;
+
 fn digest_for(bytes: &[u8]) -> Digest {
     Digest {
         algorithm: "sha256".to_owned(),
@@ -91,7 +93,7 @@ fn binding() -> v1alpha1::CredentialBinding {
     }
 }
 
-fn registration() -> v1alpha1::ProviderConnectionRegistration {
+pub(super) fn registration() -> v1alpha1::ProviderConnectionRegistration {
     registration_with_configuration(configuration())
 }
 
@@ -134,7 +136,9 @@ fn connection_id() -> ProviderConnectionId {
     ProviderConnectionId::parse("connection-1").expect("valid connection id")
 }
 
-fn registered_event(registration: &v1alpha1::ProviderConnectionRegistration) -> v1alpha1::ProviderConnectionEvent {
+pub(super) fn registered_event(
+    registration: &v1alpha1::ProviderConnectionRegistration,
+) -> v1alpha1::ProviderConnectionEvent {
     v1alpha1::ProviderConnectionEvent {
         event: Some(v1alpha1::provider_connection_event::Event::Registered(Box::new(
             v1alpha1::ProviderConnectionRegistered {
@@ -144,7 +148,9 @@ fn registered_event(registration: &v1alpha1::ProviderConnectionRegistration) -> 
     }
 }
 
-fn activated_event(registration: &v1alpha1::ProviderConnectionRegistration) -> v1alpha1::ProviderConnectionEvent {
+pub(super) fn activated_event(
+    registration: &v1alpha1::ProviderConnectionRegistration,
+) -> v1alpha1::ProviderConnectionEvent {
     let binding = registration.initial_binding.as_option().expect("registration binding");
     v1alpha1::ProviderConnectionEvent {
         event: Some(v1alpha1::provider_connection_event::Event::Activated(Box::new(
@@ -159,7 +165,9 @@ fn activated_event(registration: &v1alpha1::ProviderConnectionRegistration) -> v
     }
 }
 
-fn revoked_event(registration: &v1alpha1::ProviderConnectionRegistration) -> v1alpha1::ProviderConnectionEvent {
+pub(super) fn revoked_event(
+    registration: &v1alpha1::ProviderConnectionRegistration,
+) -> v1alpha1::ProviderConnectionEvent {
     v1alpha1::ProviderConnectionEvent {
         event: Some(v1alpha1::provider_connection_event::Event::Revoked(Box::new(
             v1alpha1::ProviderConnectionRevoked {
