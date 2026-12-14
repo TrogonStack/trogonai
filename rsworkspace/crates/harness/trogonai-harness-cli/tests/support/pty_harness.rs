@@ -601,10 +601,11 @@ impl AcceptancePty {
             send_ctrl_c(&self.master);
         }
         // A clean exit is checked here; how fast it is, only by the tests
-        // that call `exit_within`.
+        // that call `exit_within`. The old 5 s stays the floor so a scenario
+        // that reaches shutdown near its watchdog still gets time to exit.
         let status = self
             .shepherd
-            .wait_for_exit_while_draining(&self.master, self.remaining());
+            .wait_for_exit_while_draining(&self.master, self.remaining().max(Duration::from_secs(5)));
         if status.is_none() {
             self.shepherd.force_kill();
         }
