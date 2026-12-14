@@ -147,3 +147,14 @@ A user override is a decision, not proof that the action was safe.
 Feedback does not update live grants, reduce thresholds, change models, or start training.
 The broker's review budget is an additional ceiling, so review adapters must also use the parent session's existing model accounting.
 The recording-adapter tests establish this library contract and do not establish desktop safety, browser safety, or native transport authentication.
+
+### Review settings from a local client
+
+A compatible T3 launcher can pass a JSON object in `T3CODE_SANDBOX_REVIEW`.
+The optional fields are `policy`, `decisionModel`, and `reviewModel`.
+The trusted host must deserialize the object as `ReviewSelection` and check
+`matches` against its registered profile, session policy, and grant review plan.
+Reject malformed input and mismatches before starting the session.
+Keep the host defaults for omitted fields.
+Treat these values as IDs only. Never execute a policy ID or open a URL from this object.
+The library reads no environment variables and grants no access from these settings.

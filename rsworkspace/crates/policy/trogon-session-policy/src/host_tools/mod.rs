@@ -6,8 +6,10 @@
 
 mod broker;
 mod reports;
+mod selection;
 mod types;
 
 pub use broker::HostToolBroker;
 pub use reports::*;
+pub use selection::ReviewSelection;
 pub use types::*;

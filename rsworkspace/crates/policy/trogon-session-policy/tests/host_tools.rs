@@ -833,3 +833,30 @@ fn review_storage_and_display_failures_prevent_execution() {
         assert!(state.bindings.is_empty());
     }
 }
+
+#[test]
+fn client_review_selection_cannot_replace_host_routes_or_drop_a_review() {
+    let policy = SessionPolicy::parse(&document().to_string()).expect("policy");
+    let selection: ReviewSelection = serde_json::from_value(json!({
+        "decisionModel": "local-decision",
+        "reviewModel": "local-reasoner",
+        "policy": "files-only"
+    }))
+    .expect("selection");
+    assert!(selection.matches("files-only", &policy, ReviewPlan::Both));
+    assert!(!selection.matches("project", &policy, ReviewPlan::Both));
+    for plan in [
+        ReviewPlan::RulesOnly,
+        ReviewPlan::DecisionModel,
+        ReviewPlan::LanguageModel,
+        ReviewPlan::DecisionThenLanguageModel,
+    ] {
+        assert!(!selection.matches("files-only", &policy, plan));
+    }
+    let unknown: ReviewSelection = serde_json::from_str(r#"{"decisionModel":"unknown"}"#).expect("id");
+    assert!(!unknown.matches("files-only", &policy, ReviewPlan::Both));
+    let default: ReviewSelection = serde_json::from_str("{}").expect("defaults");
+    assert!(default.matches("files-only", &policy, ReviewPlan::Both));
+    assert!(serde_json::from_str::<ReviewSelection>(r#"{"command":"run"}"#).is_err());
+    assert!(serde_json::from_str::<ReviewSelection>(r#"{"policy":null}"#).is_err());
+}
