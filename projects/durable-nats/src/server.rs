@@ -454,11 +454,6 @@ async fn process_message_with_limit(
         return;
     }
 
-    let now = req
-        .head
-        .debug_time
-        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
-
     // Convert msg headers to HashMap for dispatch.
     let headers: Option<HashMap<String, String>> = msg.headers.as_ref().map(|h| {
         h.iter()
@@ -513,9 +508,9 @@ async fn process_message_with_limit(
         &origin,
         &req,
         crate::pipeline::ExecuteOptions {
-            now,
+            now: 0,
             headers,
-            debug,
+            debug: debug && debug_mode_active,
             publish_outbox: !debug_mode_active,
             server_url,
             retry_ttl,

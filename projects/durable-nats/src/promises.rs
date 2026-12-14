@@ -646,7 +646,20 @@ pub fn handle_promise_create(
             );
         }
     }
-    let (promise_id, task_id, created) = apply_promise_create(state, data, now, now);
+    // Retained cron messages carry the occurrence time in the legacy debug field.
+    // Only the creation record is backdated. Expiry and lease decisions use now.
+    let created_at = head
+        .debug_time
+        .filter(|time| (0..=now).contains(time))
+        .filter(|_| {
+            use crate::protocol::{TAG_BRANCH, TAG_PARENT, TAG_PREFIX, TAG_SCHEDULE};
+            data.tags.get(TAG_SCHEDULE).is_some_and(|id| !id.is_empty())
+                && [TAG_BRANCH, TAG_PARENT, TAG_PREFIX]
+                    .iter()
+                    .all(|key| data.tags.get(*key) == Some(&data.id))
+        })
+        .unwrap_or(now);
+    let (promise_id, task_id, created) = apply_promise_create(state, data, created_at, now);
     if created {
         if let Some(ref tid) = task_id {
             if state

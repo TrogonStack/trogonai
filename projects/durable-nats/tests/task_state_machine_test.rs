@@ -1687,3 +1687,58 @@ fn task_get_not_found_returns_404() {
     let v = parse_response(&resp);
     assert_eq!(v["head"]["status"], 404);
 }
+
+#[test]
+fn lease_wakes_around_renewal_and_fulfillment_respect_the_committed_order() {
+    for revoke_first in [false, true] {
+        let mut state = fresh_state();
+        let head = make_head("lease");
+        let raw = make_task_create_data("job", "nats://worker", "owner", 5_000, 30_000);
+        let create = decode_task_create(&raw, &head).unwrap();
+        durable_nats::tasks::handle_task_create(&mut state, &head, &create, 1_000);
+        let mut wake = TaskTimeoutData {
+            id: "job".into(),
+            version: 1,
+            timeout_type: TASK_TIMEOUT_TYPE_LEASE,
+            timeout_at: 6_000,
+        };
+        state.timeouts.clear();
+        handle_task_timeout(&mut state, &head, &wake, 5_999);
+        assert_eq!(state.timeouts.len(), 1);
+        assert_eq!(state.tasks["job"].timeout_at, Some(6_000));
+        let heartbeat = TaskHeartbeatData {
+            pid: "owner".into(),
+            tasks: vec![HeartbeatItem {
+                id: "job".into(),
+                version: 1,
+            }],
+        };
+        handle_task_heartbeat(&mut state, &head, &heartbeat, 6_001);
+        assert_eq!(state.tasks["job"].timeout_at, Some(11_001));
+        let renewed = serde_json::to_value(&state).unwrap();
+        for now in [6_002, 11_002] {
+            handle_task_timeout(&mut state, &head, &wake, now);
+            assert_eq!(serde_json::to_value(&state).unwrap(), renewed);
+        }
+        wake.timeout_at = 11_001;
+        if revoke_first {
+            handle_task_timeout(&mut state, &head, &wake, 11_003);
+            assert_eq!(state.tasks["job"].state, "pending");
+        }
+        let fulfill = make_fulfill_data("job", 1, "resolved");
+        let result = handle_task_fulfill(&mut state, &head, &fulfill, 11_004);
+        assert_eq!(
+            parse_response(&result)["head"]["status"],
+            if revoke_first { 409 } else { 200 }
+        );
+        assert_eq!(
+            state.promises["job"].state,
+            if revoke_first { "pending" } else { "resolved" }
+        );
+        let after = serde_json::to_value(&state).unwrap();
+        for now in [11_005, 11_006] {
+            handle_task_timeout(&mut state, &head, &wake, now);
+            assert_eq!(serde_json::to_value(&state).unwrap(), after);
+        }
+    }
+}
