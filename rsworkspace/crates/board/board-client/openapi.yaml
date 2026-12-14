@@ -1021,6 +1021,11 @@ paths:
                   additionalProperties:
                     title: value
                     $ref: '#/components/schemas/trogonai.board.v1.IssueField'
+                workflowStepId:
+                  type:
+                    - string
+                    - "null"
+                  title: workflow_step_id
               title: CreateIssueRequest
               additionalProperties: false
         required: true
@@ -2515,6 +2520,11 @@ paths:
                     - string
                     - "null"
                   title: idempotency_key
+                workflowStepId:
+                  type:
+                    - string
+                    - "null"
+                  title: workflow_step_id
               title: CloseIssueRequest
               additionalProperties: false
         required: true
@@ -2674,6 +2684,11 @@ paths:
                     - string
                     - "null"
                   title: idempotency_key
+                workflowStepId:
+                  type:
+                    - string
+                    - "null"
+                  title: workflow_step_id
               title: ReopenIssueRequest
               additionalProperties: false
         required: true
@@ -2724,6 +2739,12 @@ paths:
                     - string
                     - "null"
                   title: idempotency_key
+                destinationStepId:
+                  type:
+                    - string
+                    - "null"
+                  title: destination_step_id
+                  description: Required when the destination cannot infer one compatible step.
               title: TransferIssueRequest
               additionalProperties: false
         required: true
@@ -4094,6 +4115,269 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/trogonai.board.v1.ListWatchersResponse'
+  /v1/boards/{boardId}/workflow:
+    get:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: GetBoardWorkflow
+      operationId: trogonai.board.v1.BoardService.GetBoardWorkflow
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.BoardWorkflow'
+  /v1/boards/{boardId}/workflow/references:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: SetBoardWorkflowReference
+      operationId: trogonai.board.v1.BoardService.SetBoardWorkflowReference
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ifRevision:
+                  type:
+                    - integer
+                    - string
+                  title: if_revision
+                  format: int64
+                referenceId:
+                  type: string
+                  title: reference_id
+                kind:
+                  type: string
+                  title: kind
+                stepId:
+                  type: string
+                  title: step_id
+              title: SetBoardWorkflowReferenceRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.BoardWorkflow'
+  /v1/boards/{boardId}/workflow/references/{referenceId}:
+    delete:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: ClearBoardWorkflowReference
+      operationId: trogonai.board.v1.BoardService.ClearBoardWorkflowReference
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: referenceId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: reference_id
+        - name: ifRevision
+          in: query
+          schema:
+            type:
+              - integer
+              - string
+            title: if_revision
+            format: int64
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.BoardWorkflow'
+  /v1/boards/{boardId}/workflow/steps:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: CreateBoardWorkflowStep
+      operationId: trogonai.board.v1.BoardService.CreateBoardWorkflowStep
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ifRevision:
+                  type:
+                    - integer
+                    - string
+                  title: if_revision
+                  format: int64
+                stepId:
+                  type: string
+                  title: step_id
+                  description: Optional client-generated stable ID makes retries idempotent.
+                name:
+                  type: string
+                  title: name
+                baseStatus:
+                  title: base_status
+                  $ref: '#/components/schemas/trogonai.board.v1.IssueStatus'
+                position:
+                  type:
+                    - integer
+                    - "null"
+                  title: position
+                makeDefault:
+                  type: boolean
+                  title: make_default
+              title: CreateBoardWorkflowStepRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.BoardWorkflow'
+  /v1/boards/{boardId}/workflow/steps/{stepId}:
+    patch:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: UpdateBoardWorkflowStep
+      operationId: trogonai.board.v1.BoardService.UpdateBoardWorkflowStep
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: stepId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: step_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ifRevision:
+                  type:
+                    - integer
+                    - string
+                  title: if_revision
+                  format: int64
+                name:
+                  type:
+                    - string
+                    - "null"
+                  title: name
+                position:
+                  type:
+                    - integer
+                    - "null"
+                  title: position
+                makeDefault:
+                  type: boolean
+                  title: make_default
+              title: UpdateBoardWorkflowStepRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.BoardWorkflow'
+  /v1/boards/{boardId}/workflow/steps/{stepId}:retire:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: RetireBoardWorkflowStep
+      operationId: trogonai.board.v1.BoardService.RetireBoardWorkflowStep
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: stepId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: step_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ifRevision:
+                  type:
+                    - integer
+                    - string
+                  title: if_revision
+                  format: int64
+                replacementStepId:
+                  type:
+                    - string
+                    - "null"
+                  title: replacement_step_id
+                confirmedIssueCount:
+                  type:
+                    - integer
+                    - string
+                  title: confirmed_issue_count
+                  format: int64
+                confirmedRuleCount:
+                  type:
+                    - integer
+                    - string
+                  title: confirmed_rule_count
+                  format: int64
+              title: RetireBoardWorkflowStepRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.BoardWorkflow'
   /v1/boards/{boardId}:mutate:
     post:
       tags:
@@ -4989,6 +5273,81 @@ components:
           format: int64
       title: ChannelActivityEntry
       additionalProperties: false
+    trogonai.board.v1.BoardWorkflow:
+      type: object
+      properties:
+        revision:
+          type:
+            - integer
+            - string
+          title: revision
+          format: int64
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.BoardWorkflowStep'
+          title: steps
+        defaults:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.BoardWorkflowDefault'
+          title: defaults
+        canEdit:
+          type: boolean
+          title: can_edit
+      title: BoardWorkflow
+      additionalProperties: false
+    trogonai.board.v1.BoardWorkflowDefault:
+      type: object
+      properties:
+        baseStatus:
+          title: base_status
+          $ref: '#/components/schemas/trogonai.board.v1.IssueStatus'
+        stepId:
+          type: string
+          title: step_id
+      title: BoardWorkflowDefault
+      additionalProperties: false
+    trogonai.board.v1.BoardWorkflowStep:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        name:
+          type: string
+          title: name
+        baseStatus:
+          title: base_status
+          $ref: '#/components/schemas/trogonai.board.v1.IssueStatus'
+        position:
+          type: integer
+          title: position
+        retired:
+          type: boolean
+          title: retired
+        replacementStepId:
+          type:
+            - string
+            - "null"
+          title: replacement_step_id
+        issueCount:
+          type:
+            - integer
+            - string
+          title: issue_count
+          format: int64
+        ruleCount:
+          type:
+            - integer
+            - string
+          title: rule_count
+          format: int64
+        defaultForBase:
+          type: boolean
+          title: default_for_base
+      title: BoardWorkflowStep
+      additionalProperties: false
     trogonai.board.v1.CancelScheduleRequest:
       type: object
       properties:
@@ -5429,6 +5788,23 @@ components:
           $ref: '#/components/schemas/trogonai.board.v1.Lease'
       title: ClaimNextResponse
       additionalProperties: false
+    trogonai.board.v1.ClearBoardWorkflowReferenceRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        referenceId:
+          type: string
+          title: reference_id
+        ifRevision:
+          type:
+            - integer
+            - string
+          title: if_revision
+          format: int64
+      title: ClearBoardWorkflowReferenceRequest
+      additionalProperties: false
     trogonai.board.v1.CloneIssueRequest:
       type: object
       properties:
@@ -5479,6 +5855,11 @@ components:
             - string
             - "null"
           title: idempotency_key
+        workflowStepId:
+          type:
+            - string
+            - "null"
+          title: workflow_step_id
       title: CloseIssueRequest
       additionalProperties: false
     trogonai.board.v1.CompleteTaskWithArtifactsRequest:
@@ -5562,6 +5943,38 @@ components:
           title: attachments
           description: Responses include descriptors for attachments visible to the reader.
       title: Content
+      additionalProperties: false
+    trogonai.board.v1.CreateBoardWorkflowStepRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        ifRevision:
+          type:
+            - integer
+            - string
+          title: if_revision
+          format: int64
+        stepId:
+          type: string
+          title: step_id
+          description: Optional client-generated stable ID makes retries idempotent.
+        name:
+          type: string
+          title: name
+        baseStatus:
+          title: base_status
+          $ref: '#/components/schemas/trogonai.board.v1.IssueStatus'
+        position:
+          type:
+            - integer
+            - "null"
+          title: position
+        makeDefault:
+          type: boolean
+          title: make_default
+      title: CreateBoardWorkflowStepRequest
       additionalProperties: false
     trogonai.board.v1.CreateIssueArtifactRequest:
       type: object
@@ -5653,6 +6066,11 @@ components:
           additionalProperties:
             title: value
             $ref: '#/components/schemas/trogonai.board.v1.IssueField'
+        workflowStepId:
+          type:
+            - string
+            - "null"
+          title: workflow_step_id
       title: CreateIssueRequest
       additionalProperties: false
     trogonai.board.v1.CreateIssueRequest.FieldsEntry:
@@ -6485,6 +6903,14 @@ components:
           title: include_activity
       title: GetBoardRequest
       additionalProperties: false
+    trogonai.board.v1.GetBoardWorkflowRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+      title: GetBoardWorkflowRequest
+      additionalProperties: false
     trogonai.board.v1.GetIssueArtifactRequest:
       type: object
       properties:
@@ -6883,6 +7309,22 @@ components:
             title: value
             $ref: '#/components/schemas/trogonai.board.v1.TenantSelectOptions'
           description: Selected options in catalog display order, including retained retired options.
+        workflowStepId:
+          type:
+            - string
+            - "null"
+          title: workflow_step_id
+          description: |-
+            Stable workflow step identity. The base status remains in status for
+             compatibility with status-only clients.
+        startedAtMs:
+          type:
+            - integer
+            - string
+            - "null"
+          title: started_at_ms
+          format: int64
+          description: First entry into a started base status for the current work period.
       title: Issue
       additionalProperties: false
     trogonai.board.v1.Issue.FieldsEntry:
@@ -7294,6 +7736,14 @@ components:
           additionalProperties:
             title: value
             $ref: '#/components/schemas/trogonai.board.v1.IssueField'
+        workflowStepIds:
+          type: array
+          items:
+            type: string
+          title: workflow_step_ids
+          description: |-
+            Stable workflow step IDs. Retirement redirects may resolve an old ID to
+             its replacement so saved filters keep their meaning.
       title: IssueFilter
       additionalProperties: false
     trogonai.board.v1.IssueFilter.FieldsEntry:
@@ -7840,6 +8290,11 @@ components:
           items:
             type: string
           title: clear_tenant_fields
+        workflowStepId:
+          type:
+            - string
+            - "null"
+          title: workflow_step_id
       title: IssuePatch
       additionalProperties: false
     trogonai.board.v1.IssuePatch.FieldsEntry:
@@ -8030,6 +8485,12 @@ components:
           title: previous_state_reason
           description: A present empty wrapper represents a change from no prior reason.
           $ref: '#/components/schemas/trogonai.board.v1.PreviousIssueStateReason'
+        fromStep:
+          title: from_step
+          $ref: '#/components/schemas/trogonai.board.v1.WorkflowStepStatus'
+        toStep:
+          title: to_step
+          $ref: '#/components/schemas/trogonai.board.v1.WorkflowStepStatus'
       title: IssueStatusChange
       additionalProperties: false
     trogonai.board.v1.IssueStatusDescriptor:
@@ -9473,6 +9934,11 @@ components:
             - string
             - "null"
           title: idempotency_key
+        workflowStepId:
+          type:
+            - string
+            - "null"
+          title: workflow_step_id
       title: ReopenIssueRequest
       additionalProperties: false
     trogonai.board.v1.ReorderChild:
@@ -9577,6 +10043,14 @@ components:
             - string
             - "null"
           title: next_page_token
+        workflowColumns:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.WorkflowColumn'
+          title: workflow_columns
+          description: |-
+            One entry per active workflow step. columns remains aggregated by base
+             status so older clients keep their seven-column view.
       title: RepositoryBoard
       additionalProperties: false
     trogonai.board.v1.RepositoryPresentation:
@@ -9587,6 +10061,11 @@ components:
           items:
             $ref: '#/components/schemas/trogonai.board.v1.IssueStatus'
           title: hidden_columns
+        hiddenWorkflowStepIds:
+          type: array
+          items:
+            type: string
+          title: hidden_workflow_step_ids
         swimlane:
           title: swimlane
           $ref: '#/components/schemas/trogonai.board.v1.RepositorySwimlane'
@@ -9662,6 +10141,40 @@ components:
             - "null"
           title: idempotency_key
       title: RestoreArtifactVersionRequest
+      additionalProperties: false
+    trogonai.board.v1.RetireBoardWorkflowStepRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        stepId:
+          type: string
+          title: step_id
+        ifRevision:
+          type:
+            - integer
+            - string
+          title: if_revision
+          format: int64
+        replacementStepId:
+          type:
+            - string
+            - "null"
+          title: replacement_step_id
+        confirmedIssueCount:
+          type:
+            - integer
+            - string
+          title: confirmed_issue_count
+          format: int64
+        confirmedRuleCount:
+          type:
+            - integer
+            - string
+          title: confirmed_rule_count
+          format: int64
+      title: RetireBoardWorkflowStepRequest
       additionalProperties: false
     trogonai.board.v1.ReviewIssueSuggestionRequest:
       type: object
@@ -9934,6 +10447,29 @@ components:
             - "null"
           title: page_token
       title: SearchIssuesRequest
+      additionalProperties: false
+    trogonai.board.v1.SetBoardWorkflowReferenceRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        ifRevision:
+          type:
+            - integer
+            - string
+          title: if_revision
+          format: int64
+        referenceId:
+          type: string
+          title: reference_id
+        kind:
+          type: string
+          title: kind
+        stepId:
+          type: string
+          title: step_id
+      title: SetBoardWorkflowReferenceRequest
       additionalProperties: false
     trogonai.board.v1.SetConnectorSource:
       type: object
@@ -10476,6 +11012,12 @@ components:
             - string
             - "null"
           title: idempotency_key
+        destinationStepId:
+          type:
+            - string
+            - "null"
+          title: destination_step_id
+          description: Required when the destination cannot infer one compatible step.
       title: TransferIssueRequest
       additionalProperties: false
     trogonai.board.v1.UnbindGatewayLocationRequest:
@@ -10509,6 +11051,36 @@ components:
           title: was_bound
           description: False when the location was not bound.
       title: UnboundGatewayLocation
+      additionalProperties: false
+    trogonai.board.v1.UpdateBoardWorkflowStepRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        stepId:
+          type: string
+          title: step_id
+        ifRevision:
+          type:
+            - integer
+            - string
+          title: if_revision
+          format: int64
+        name:
+          type:
+            - string
+            - "null"
+          title: name
+        position:
+          type:
+            - integer
+            - "null"
+          title: position
+        makeDefault:
+          type: boolean
+          title: make_default
+      title: UpdateBoardWorkflowStepRequest
       additionalProperties: false
     trogonai.board.v1.UpdateIssueArtifactRequest:
       type: object
@@ -10673,6 +11245,46 @@ components:
                 - natsSubject
       title: Watcher
       additionalProperties: false
+    trogonai.board.v1.WorkflowColumn:
+      type: object
+      properties:
+        step:
+          title: step
+          $ref: '#/components/schemas/trogonai.board.v1.BoardWorkflowStep'
+        issues:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.Issue'
+          title: issues
+        total:
+          type:
+            - integer
+            - string
+          title: total
+          format: int64
+      title: WorkflowColumn
+      additionalProperties: false
+    trogonai.board.v1.WorkflowStepStatus:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        name:
+          type: string
+          title: name
+        baseStatus:
+          title: base_status
+          $ref: '#/components/schemas/trogonai.board.v1.IssueStatus'
+        category:
+          type: string
+          title: category
+        position:
+          type: integer
+          title: position
+      title: WorkflowStepStatus
+      additionalProperties: false
+      description: Step identity and the name recorded at a transition.
     trogonai.board.v1.WriteMessageRequest:
       type: object
       allOf:

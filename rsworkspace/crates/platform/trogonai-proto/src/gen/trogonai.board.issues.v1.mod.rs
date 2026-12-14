@@ -42,6 +42,11 @@ pub mod __buffa {
         reg.register_json_any(super::__STATUS_DESCRIPTOR_JSON_ANY);
         reg.register_json_any(super::__PREVIOUS_REASON_JSON_ANY);
         reg.register_json_any(super::__STATUS_CHANGE_JSON_ANY);
+        reg.register_json_any(super::__STATUS_STEP_DESCRIPTOR_JSON_ANY);
+        reg.register_json_any(super::__WORKFLOW_JSON_ANY);
+        reg.register_json_any(super::__WORKFLOW_STEP_JSON_ANY);
+        reg.register_json_any(super::__WORKFLOW_DEFAULT_JSON_ANY);
+        reg.register_json_any(super::__WORKFLOW_REFERENCE_JSON_ANY);
         reg.register_json_any(super::__DUPLICATE_CHANGE_JSON_ANY);
         reg.register_json_any(super::__UPLOAD_JSON_ANY);
         reg.register_json_any(super::__LINKED_WORK_JSON_ANY);
@@ -85,6 +90,7 @@ pub mod __buffa {
         reg.register_json_any(super::__TRANSFERRED_SUGGESTION_JSON_ANY);
         reg.register_json_any(super::__ISSUE_ROOT_ATTEMPT_JSON_ANY);
         reg.register_json_any(super::__ISSUE_BOOK_EVENT_JSON_ANY);
+        reg.register_json_any(super::__WORKFLOW_CHANGED_JSON_ANY);
         reg.register_json_any(super::__ISSUE_MUTATION_JSON_ANY);
         reg.register_json_any(super::__ISSUE_CREATED_JSON_ANY);
         reg.register_json_any(super::__ISSUE_UPDATED_JSON_ANY);

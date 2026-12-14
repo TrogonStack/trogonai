@@ -120,12 +120,17 @@ impl Gateway {
                     }
                 }
                 let mut seen = std::collections::BTreeSet::new();
+                let mut seen_steps = std::collections::BTreeSet::new();
                 if options.swimlane.as_known().is_none()
                     || options.hidden_columns.iter().any(|column| {
                         matches!(column.as_known(), None | Some(api::IssueStatus::Unspecified))
                             || !seen.insert(column.to_i32())
                     })
-                    || seen.len() == 7
+                    || options.hidden_workflow_step_ids.iter().any(|id| {
+                        board_domain::workflow_step::WorkflowStepId::parse(id.clone()).is_err()
+                            || !seen_steps.insert(id.clone())
+                    })
+                    || (seen.len() == 7 && seen_steps.is_empty())
                 {
                     return Err(invalid("invalid swimlane or hidden status columns"));
                 }

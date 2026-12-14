@@ -74,6 +74,15 @@ pub struct IssueBookState {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub root_attempts: ::buffa::alloc::vec::Vec<IssueRootAttemptEntry>,
+    /// Field 10: `workflow`
+    #[serde(
+        rename = "workflow",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub workflow: ::buffa::MessageField<
+        super::super::v1::Workflow,
+        ::buffa::Inline<super::super::v1::Workflow>,
+    >,
 }
 impl ::core::fmt::Debug for IssueBookState {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -87,6 +96,7 @@ impl ::core::fmt::Debug for IssueBookState {
             .field("catalog", &self.catalog)
             .field("receipts", &self.receipts)
             .field("root_attempts", &self.root_attempts)
+            .field("workflow", &self.workflow)
             .finish()
     }
 }
@@ -189,6 +199,14 @@ impl ::buffa::Message for IssueBookState {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.workflow.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.workflow.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -269,6 +287,14 @@ impl ::buffa::Message for IssueBookState {
                 buf,
             );
             v.write_to(__cache, buf);
+        }
+        if self.workflow.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                10u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.workflow.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -387,6 +413,17 @@ impl ::buffa::Message for IssueBookState {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.root_attempts.push(elem);
             }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.workflow.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -403,6 +440,7 @@ impl ::buffa::Message for IssueBookState {
         self.catalog = ::buffa::MessageField::none();
         self.receipts.clear();
         self.root_attempts.clear();
+        self.workflow = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for IssueBookState {
