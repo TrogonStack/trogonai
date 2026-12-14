@@ -1,0 +1,339 @@
+//! Releases a stored API key for a trusted native model invocation.
+
+use std::collections::HashMap;
+use std::num::NonZeroU16;
+
+use std::time::SystemTime;
+
+use axum::http::header::{AUTHORIZATION, HOST};
+use axum::http::{HeaderValue, Request, Uri};
+use trogon_credential_domain::{AuditCorrelationId, CredentialKey, InjectionLocation, ReleaseHost};
+use trogon_nats::RequestClient;
+use trogon_secrets_client::{
+    ReleaseClient, ReleaseDestination, ReleaseError, ReleaseRequest, ReleasedValue, TenantAccount,
+};
+use trogon_std::time::EpochClock;
+use trogonai_proto::agents::agents::v1alpha1::Digest;
+use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
+use trogonai_proto::secrets::v1alpha1::SecretRef;
+
+use super::commands::domain::{CredentialBindingId, ProviderConnectionId, Sha256Digest};
+use super::commands::{ProviderConnectionState, ProviderConnectionValidationError, validate_state};
+
+/// Tenant and exact Provider Connection binding selected by trusted route admission.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ModelCredentialBinding {
+    tenant: TenantAccount,
+    connection_id: ProviderConnectionId,
+    binding_id: CredentialBindingId,
+}
+
+impl ModelCredentialBinding {
+    pub fn new(tenant: TenantAccount, connection_id: ProviderConnectionId, binding_id: CredentialBindingId) -> Self {
+        Self {
+            tenant,
+            connection_id,
+            binding_id,
+        }
+    }
+}
+
+/// Custody-provisioned association to a credential that already exists at the release service.
+///
+/// The address is supplied by the custodian. Neither the reference nor the
+/// connection's hierarchy node can be used to derive its custody owner.
+pub struct ModelCredentialMapping {
+    binding: ModelCredentialBinding,
+    configuration_digest: Sha256Digest,
+    binding_digest: Sha256Digest,
+    secret_ref: SecretRef,
+    credential: CredentialKey,
+}
+
+impl ModelCredentialMapping {
+    pub fn new(
+        binding: ModelCredentialBinding,
+        configuration_digest: Sha256Digest,
+        binding_digest: Sha256Digest,
+        secret_ref: SecretRef,
+        credential: CredentialKey,
+    ) -> Result<Self, ModelCredentialMappingError> {
+        if secret_ref.id.len() != 43
+            || !secret_ref
+                .id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        {
+            return Err(ModelCredentialMappingError::InvalidSecretReference);
+        }
+        Ok(Self {
+            binding,
+            configuration_digest,
+            binding_digest,
+            secret_ref,
+            credential,
+        })
+    }
+}
+
+/// Immutable pilot inventory of custody-approved stored API key associations.
+pub struct ModelCredentialMappings(HashMap<ModelCredentialBinding, ModelCredentialMapping>);
+
+impl ModelCredentialMappings {
+    pub fn new(
+        mappings: impl IntoIterator<Item = ModelCredentialMapping>,
+    ) -> Result<Self, ModelCredentialMappingError> {
+        let mut by_binding = HashMap::new();
+        let mut by_reference = HashMap::new();
+        for mapping in mappings {
+            let reference = (mapping.binding.tenant.clone(), mapping.secret_ref.id.clone());
+            if by_binding.contains_key(&mapping.binding) {
+                return Err(ModelCredentialMappingError::DuplicateBinding);
+            }
+            let credential = by_reference
+                .entry(reference)
+                .or_insert_with(|| mapping.credential.clone());
+            if credential != &mapping.credential {
+                return Err(ModelCredentialMappingError::ConflictingReference);
+            }
+            by_binding.insert(mapping.binding.clone(), mapping);
+        }
+        Ok(Self(by_binding))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ModelCredentialMappingError {
+    #[error("invalid custody secret reference")]
+    InvalidSecretReference,
+    #[error("duplicate model credential binding mapping")]
+    DuplicateBinding,
+    #[error("custody secret reference maps to more than one credential within its tenant")]
+    ConflictingReference,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ModelCredentialReleaseError {
+    #[error("invalid provider connection state")]
+    InvalidState(#[from] ProviderConnectionValidationError),
+    #[error("provider connection or credential binding is not active for this route")]
+    IneligibleBinding,
+    #[error("provider binding does not use a supported stored API key scheme")]
+    UnsupportedAuthentication,
+    #[error("approved destination differs from the provider connection endpoint")]
+    DestinationMismatch,
+    #[error("outbound request already supplies an authorization or host header")]
+    ConflictingRequestHeader,
+    #[error("released credential cannot be used in a bearer authorization header")]
+    InvalidBearerHeader,
+    #[error("released credential expired before provider request send")]
+    RequestExpired,
+    #[error("no credential mapping matches the admitted provider connection and binding")]
+    MissingMapping,
+    #[error("credential custody release failed")]
+    Custody(#[from] ReleaseError),
+}
+
+/// One host-approved outbound request with a bounded credential hold.
+pub struct AuthorizedModelRequest<B> {
+    request: Request<B>,
+    hold_until: SystemTime,
+}
+
+impl<B> AuthorizedModelRequest<B> {
+    pub(super) const fn hold_until(&self) -> SystemTime {
+        self.hold_until
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_request(request: Request<B>, hold_until: SystemTime) -> Self {
+        Self { request, hold_until }
+    }
+
+    /// Consumes the request immediately before sending it with the host transport.
+    pub fn into_request_at(self, now: SystemTime) -> Result<Request<B>, ModelCredentialReleaseError> {
+        if now >= self.hold_until {
+            return Err(ModelCredentialReleaseError::RequestExpired);
+        }
+        Ok(self.request)
+    }
+}
+
+/// Uses the native secret exchange for one freshly admitted model request at a time.
+pub struct ModelCredentialRelease<N, C> {
+    mappings: ModelCredentialMappings,
+    client: ReleaseClient<N, C>,
+}
+
+impl<N, C> ModelCredentialRelease<N, C>
+where
+    N: RequestClient,
+    N::RequestError: 'static,
+    C: EpochClock,
+{
+    pub fn new(mappings: ModelCredentialMappings, client: ReleaseClient<N, C>) -> Self {
+        Self { mappings, client }
+    }
+
+    /// Applies the bound credential to the exact HTTPS request approved by the host.
+    ///
+    /// The host supplies the authenticated tenant and pinned binding, freshly read
+    /// authoritative state, and the egress-approved URI. It owns request authorization,
+    /// send/revocation fencing, and transport without redirect following.
+    pub async fn authorize_request<B>(
+        &self,
+        pinned_binding: &ModelCredentialBinding,
+        state: &ProviderConnectionState,
+        approved_uri: &Uri,
+        correlation_id: AuditCorrelationId,
+        mut request: Request<B>,
+    ) -> Result<AuthorizedModelRequest<B>, ModelCredentialReleaseError> {
+        if request.uri() != approved_uri {
+            return Err(ModelCredentialReleaseError::DestinationMismatch);
+        }
+        let destination = request_destination(approved_uri).ok_or(ModelCredentialReleaseError::DestinationMismatch)?;
+        if request.headers().contains_key(AUTHORIZATION) || request.headers().contains_key(HOST) {
+            return Err(ModelCredentialReleaseError::ConflictingRequestHeader);
+        }
+
+        let value = self
+            .release(pinned_binding, state, &destination, correlation_id)
+            .await?;
+        let mut authorization = HeaderValue::try_from(format!("Bearer {}", value.value().as_str()))
+            .map_err(|_| ModelCredentialReleaseError::InvalidBearerHeader)?;
+        authorization.set_sensitive(true);
+        request.headers_mut().insert(AUTHORIZATION, authorization);
+        Ok(AuthorizedModelRequest {
+            request,
+            hold_until: value.hold_until(),
+        })
+    }
+
+    /// The caller supplies the authenticated tenant, the pinned connection and
+    /// binding, freshly read authoritative state, and the egress-approved
+    /// destination for this request. Request-path authority and send/revocation
+    /// fencing remain the caller's responsibility. Consume the release only
+    /// for that request, within its hold bound.
+    pub(super) async fn release(
+        &self,
+        pinned_binding: &ModelCredentialBinding,
+        state: &ProviderConnectionState,
+        approved_destination: &ReleaseDestination,
+        correlation_id: AuditCorrelationId,
+    ) -> Result<ReleasedValue, ModelCredentialReleaseError> {
+        validate_state(state.as_ref())?;
+        let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
+            return Err(ModelCredentialReleaseError::IneligibleBinding);
+        };
+        if connection.lifecycle.as_known() != Some(v1alpha1::ProviderConnectionLifecycle::Active)
+            || !connection
+                .id
+                .as_option()
+                .is_some_and(|id| id.value == pinned_binding.connection_id.as_str())
+        {
+            return Err(ModelCredentialReleaseError::IneligibleBinding);
+        }
+        let binding = connection
+            .bindings
+            .iter()
+            .filter(|state| state.lifecycle.as_known() == Some(v1alpha1::CredentialBindingLifecycle::Active))
+            .filter_map(|state| state.binding.as_option())
+            .find(|binding| {
+                binding
+                    .id
+                    .as_option()
+                    .is_some_and(|id| id.value == pinned_binding.binding_id.as_str())
+            })
+            .ok_or(ModelCredentialReleaseError::IneligibleBinding)?;
+        let configuration = connection
+            .configuration
+            .as_option()
+            .ok_or(ModelCredentialReleaseError::IneligibleBinding)?;
+        let secret_ref = bearer_secret_ref(configuration, binding)?;
+        if network_destination(configuration).as_ref() != Some(approved_destination) {
+            return Err(ModelCredentialReleaseError::DestinationMismatch);
+        }
+        let mapping = self
+            .mappings
+            .0
+            .get(pinned_binding)
+            .filter(|mapping| {
+                mapping.secret_ref.id == secret_ref.value
+                    && matches_digest(
+                        connection.configuration_digest.as_option(),
+                        &mapping.configuration_digest,
+                    )
+                    && matches_digest(binding.configuration_digest.as_option(), &mapping.binding_digest)
+            })
+            .ok_or(ModelCredentialReleaseError::MissingMapping)?;
+
+        let request = ReleaseRequest::new(
+            pinned_binding.tenant.clone(),
+            mapping.credential.clone(),
+            approved_destination.clone(),
+            InjectionLocation::Header("authorization".to_owned()),
+            correlation_id,
+        );
+        self.client.release(&request).await.map_err(Into::into)
+    }
+}
+
+fn bearer_secret_ref<'a>(
+    configuration: &v1alpha1::ProviderConnectionConfiguration,
+    binding: &'a v1alpha1::CredentialBinding,
+) -> Result<&'a v1alpha1::SecretRef, ModelCredentialReleaseError> {
+    if configuration.access_scope.as_known() != Some(v1alpha1::ProviderAccessScope::Managed) {
+        return Err(ModelCredentialReleaseError::UnsupportedAuthentication);
+    }
+    let Some(v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(authentication)) = binding
+        .configuration
+        .as_option()
+        .and_then(|configuration| configuration.authentication.as_ref())
+    else {
+        return Err(ModelCredentialReleaseError::UnsupportedAuthentication);
+    };
+    if authentication.authorization.as_known() != Some(v1alpha1::AuthorizationScheme::BearerToken) {
+        return Err(ModelCredentialReleaseError::UnsupportedAuthentication);
+    }
+    authentication
+        .secret_ref
+        .as_option()
+        .ok_or(ModelCredentialReleaseError::UnsupportedAuthentication)
+}
+
+fn network_destination(configuration: &v1alpha1::ProviderConnectionConfiguration) -> Option<ReleaseDestination> {
+    let Some(v1alpha1::provider_endpoint::Endpoint::Network(endpoint)) =
+        configuration.endpoint.as_option()?.endpoint.as_ref()
+    else {
+        return None;
+    };
+    https_destination(&endpoint.base_url)
+}
+
+fn request_destination(uri: &Uri) -> Option<ReleaseDestination> {
+    let authority = uri.authority()?;
+    if authority.as_str().contains('@') {
+        return None;
+    }
+    // Compare the URI's own host with the URL parser's interpretation, since
+    // the transport receives the original URI.
+    let host = ReleaseHost::new(authority.host()).ok()?;
+    let destination = https_destination(&uri.to_string())?;
+    (destination.host() == host.as_str()).then_some(destination)
+}
+
+fn https_destination(value: &str) -> Option<ReleaseDestination> {
+    let url = url::Url::parse(value).ok()?;
+    if url.scheme() != "https" {
+        return None;
+    }
+    let host = ReleaseHost::new(url.host_str()?).ok()?;
+    let port = NonZeroU16::new(url.port_or_known_default()?)?;
+    Some(ReleaseDestination::new(&host, port))
+}
+
+fn matches_digest(actual: Option<&Digest>, expected: &Sha256Digest) -> bool {
+    actual
+        .and_then(|digest| Sha256Digest::from_digest(digest).ok())
+        .is_some_and(|digest| &digest == expected)
+}

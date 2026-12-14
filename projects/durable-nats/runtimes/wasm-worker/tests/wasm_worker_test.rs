@@ -9,7 +9,7 @@ use durable_nats_sdk::durable::{
 };
 use durable_nats_sdk::error::ClientError;
 use durable_nats_sdk::network::{LocalNetwork, Transport};
-use durable_nats_sdk::promises::PromiseClient;
+use durable_nats_sdk::promises::{CreateOptions, PromiseClient};
 use durable_nats_sdk::recorded::{EpochMillis, FLUSH_FUNCTION, NOW_FUNCTION, RANDOM_FUNCTION};
 use durable_nats_sdk::wire::Value;
 use durable_nats_sdk::worker::{process_task, Registry};
@@ -88,6 +88,18 @@ impl Harness {
     fn worker(&self, wat: &str) -> WasmWorker {
         let wasm = wat::parse_str(wat).expect("valid wat");
         WasmWorker::new(&wasm, self.transport.clone()).expect("compile")
+    }
+
+    async fn unpinned_root(&self, run_id: &str, input: i64) {
+        self.promises
+            .create(
+                CreateOptions::new(run_id, i64::MAX)
+                    .param(codec::encode(&vec![input]).unwrap())
+                    .tag("workflow:fn", "wf")
+                    .tag("workflow:wasm-journal", "1"),
+            )
+            .await
+            .unwrap();
     }
 
     async fn context(&self, run_id: &str) -> Context {
@@ -491,7 +503,7 @@ async fn replay_yields_identical_values_without_extending_the_journal() {
 async fn a_guest_that_swaps_a_value_kind_inside_a_batch_diverges() {
     let h = Harness::new();
     let worker = h.worker(MAIN);
-    worker.start("run-3", "wf", 21).await.unwrap();
+    h.unpinned_root("run-3", 21).await;
     worker
         .execute(h.context("run-3").await, args(21))
         .await
@@ -499,7 +511,6 @@ async fn a_guest_that_swaps_a_value_kind_inside_a_batch_diverges() {
 
     let error = h
         .worker(RANDOM_FIRST)
-        .patched()
         .execute(h.context("run-3").await, vec![])
         .await
         .unwrap_err();
@@ -522,7 +533,7 @@ async fn a_guest_that_swaps_a_value_kind_inside_a_batch_diverges() {
 async fn a_guest_that_makes_the_coarse_call_after_fewer_values_diverges() {
     let h = Harness::new();
     let worker = h.worker(MAIN);
-    worker.start("run-3f", "wf", 21).await.unwrap();
+    h.unpinned_root("run-3f", 21).await;
     worker
         .execute(h.context("run-3f").await, args(21))
         .await
@@ -530,7 +541,6 @@ async fn a_guest_that_makes_the_coarse_call_after_fewer_values_diverges() {
 
     let error = h
         .worker(NOW_THEN_CALL)
-        .patched()
         .execute(h.context("run-3f").await, args(21))
         .await
         .unwrap_err();
@@ -553,7 +563,7 @@ async fn a_guest_that_makes_the_coarse_call_after_fewer_values_diverges() {
 async fn a_guest_that_asks_for_more_values_than_the_batch_holds_diverges() {
     let h = Harness::new();
     let worker = h.worker(MAIN);
-    worker.start("run-3m", "wf", 21).await.unwrap();
+    h.unpinned_root("run-3m", 21).await;
     worker
         .execute(h.context("run-3m").await, args(21))
         .await
@@ -561,7 +571,6 @@ async fn a_guest_that_asks_for_more_values_than_the_batch_holds_diverges() {
 
     let error = h
         .worker(NOW_RANDOM_NOW_THEN_CALL)
-        .patched()
         .execute(h.context("run-3m").await, args(21))
         .await
         .unwrap_err();
@@ -584,7 +593,7 @@ async fn a_guest_that_asks_for_more_values_than_the_batch_holds_diverges() {
 async fn values_that_were_never_flushed_leave_no_journal_entry_and_are_regenerated() {
     let h = Harness::new();
     let crashing = h.worker(NOW_RANDOM_THEN_TRAP);
-    crashing.start("run-9", "wf", 21).await.unwrap();
+    h.unpinned_root("run-9", 21).await;
 
     let error = crashing
         .execute(h.context("run-9").await, args(21))
@@ -593,7 +602,7 @@ async fn values_that_were_never_flushed_leave_no_journal_entry_and_are_regenerat
     assert!(matches!(error, ClientError::Terminal(_)), "{error:?}");
     assert!(!h.child_exists("run-9/0").await);
 
-    let next = h.worker(MAIN).patched();
+    let next = h.worker(MAIN);
     let execution = next
         .execute(h.context("run-9").await, args(21))
         .await
@@ -611,7 +620,7 @@ async fn a_batch_past_the_cap_is_flushed_as_its_own_child_and_replays() {
         ..Limits::default()
     };
     let worker = h.worker(THREE_NOWS_THEN_CALL).limits(limits);
-    worker.start("run-10", "wf", 5).await.unwrap();
+    h.unpinned_root("run-10", 5).await;
 
     let first = worker
         .execute(h.context("run-10").await, args(5))
@@ -626,6 +635,7 @@ async fn a_batch_past_the_cap_is_flushed_as_its_own_child_and_replays() {
     );
     assert!(flush.is_resolved());
     assert_eq!(batch_of(&flush).len(), 2);
+    assert!(ParamHeaders::of(&flush).get("workflow:wasm-wait").is_none());
     assert_eq!(
         ChildIdentity::of(&call),
         ChildIdentity::Function("double".into())
@@ -642,7 +652,6 @@ async fn a_batch_past_the_cap_is_flushed_as_its_own_child_and_replays() {
     let error = h
         .worker(TWO_NOWS_THEN_CALL)
         .limits(limits)
-        .patched()
         .execute(h.context("run-10").await, args(5))
         .await
         .unwrap_err();
@@ -757,12 +766,12 @@ async fn version_records_the_latest_for_a_new_run_and_replays_it() {
 async fn version_gives_zero_to_a_run_that_went_past_the_change_under_old_code() {
     let h = Harness::new();
     let old = h.worker(PLAIN_CALL);
-    old.start("run-14", "wf", 21).await.unwrap();
+    h.unpinned_root("run-14", 21).await;
     old.execute(h.context("run-14").await, args(21))
         .await
         .unwrap();
 
-    let new = h.worker(VERSIONED_CALL).patched();
+    let new = h.worker(VERSIONED_CALL);
     let execution = new
         .execute(h.context("run-14").await, args(21))
         .await
@@ -829,7 +838,7 @@ async fn http_with_a_different_url_on_replay_diverges_by_args_digest() {
     let worker = h
         .worker(&http_guest("http://example.test/a", false))
         .http_client(client.clone());
-    worker.start("run-17", "wf", 0).await.unwrap();
+    h.unpinned_root("run-17", 0).await;
     worker
         .execute(h.context_with(&worker, "run-17").await, args(0))
         .await
@@ -837,8 +846,7 @@ async fn http_with_a_different_url_on_replay_diverges_by_args_digest() {
 
     let other = h
         .worker(&http_guest("http://example.test/b", false))
-        .http_client(client.clone())
-        .patched();
+        .http_client(client.clone());
     let error = other
         .execute(h.context_with(&other, "run-17").await, args(0))
         .await
@@ -1209,6 +1217,10 @@ async fn root_is_pinned_to_the_module_hash() {
     worker.start("run-5", "wf", 1).await.unwrap();
 
     let root = h.promises.get("run-5").await.unwrap();
+    assert_eq!(
+        root.tags.get("workflow:wasm-journal").map(String::as_str),
+        Some("1")
+    );
     assert_eq!(
         root.tags.get(MODULE_TAG).map(String::as_str),
         Some(worker.module_hash().as_str())

@@ -575,10 +575,8 @@ def _validated_headers(
 ) -> tuple[dict[str, str], str | None, str | None]:
     if isinstance(value, Value):
         headers = value.headers
-        data = value.data
     elif isinstance(value, Mapping):
         headers = value.get("headers")
-        data = value.get("data")
     else:
         raise UnsupportedEnvelope(
             "invalid_value",

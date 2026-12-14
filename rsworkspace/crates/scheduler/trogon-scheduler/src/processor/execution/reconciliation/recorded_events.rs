@@ -245,6 +245,7 @@ pub fn decode_schedule_change(event: &v1::ScheduleEvent) -> Result<ScheduleChang
                 "occurrence_at",
             )?;
             Ok(ScheduleChange::OccurrenceRecorded {
+                expired: recorded.expired.unwrap_or_default(),
                 schedule_id,
                 occurrence_sequence,
                 occurrence_at,

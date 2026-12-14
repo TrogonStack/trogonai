@@ -223,6 +223,7 @@ pub struct RunReport {
 pub struct Failure {
     pub violation: Violation,
     pub config: Box<RunConfig>,
+    pub trace: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -437,8 +438,10 @@ impl<E: Engine> Simulator<E> {
         if let Err(violation) = self.final_checks().await {
             return Err(self.failure(violation));
         }
-        self.trace
-            .push(format!("final {}", durable_view(&self.engine.state())));
+        self.trace.push(format!(
+            "final {}",
+            trace_digest(&[durable_view(&self.engine.state())])
+        ));
         self.trace.push(format!(
             "effects {}",
             serde_json::to_string(&self.effect_counts).unwrap_or_default()
@@ -467,6 +470,7 @@ impl<E: Engine> Simulator<E> {
         Failure {
             violation,
             config: Box::new(self.config.clone()),
+            trace: self.trace.clone(),
         }
     }
 
@@ -611,6 +615,7 @@ impl<E: Engine> Simulator<E> {
                 progressed = true;
             }
             self.engine.recover_outbox().await;
+            self.trace.extend(self.engine.drain_trace());
             self.ingest_published();
             let now = self.engine.now();
             let next_timer = self
@@ -646,6 +651,7 @@ impl<E: Engine> Simulator<E> {
         }
         self.timer_sweep().await?;
         self.engine.recover_outbox().await;
+        self.trace.extend(self.engine.drain_trace());
         self.ingest_published();
         Ok(())
     }
@@ -901,11 +907,10 @@ impl<E: Engine> Simulator<E> {
             .promises
             .values()
             .any(|promise| promise.is_pending() && promise.timeout_at <= now);
-        let reply = self
-            .engine
-            .call(request)
-            .await
-            .map_err(|error| Violation::new("engine_error", format!("{context}: {error}")))?;
+        let reply = self.engine.call(request).await;
+        self.trace.extend(self.engine.drain_trace());
+        let reply =
+            reply.map_err(|error| Violation::new("engine_error", format!("{context}: {error}")))?;
         let after = self.engine.state();
         self.ingest_published();
         let broker_changed = execute_before != self.broker.execute_queue
@@ -1223,6 +1228,7 @@ impl<E: Engine> Simulator<E> {
             Event::RecoverySweep => {
                 self.stats.recovery_sweeps += 1;
                 self.engine.recover_outbox().await;
+                self.trace.extend(self.engine.drain_trace());
                 self.ingest_published();
             }
             Event::SettleExternal => {

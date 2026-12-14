@@ -56,8 +56,6 @@ fn scheduling_support_requires_nats_2_14_or_newer() {
     assert!(verify_message_scheduling_support("2.15.1-beta.2", &stream).is_ok());
     assert!(verify_message_scheduling_support("3.0.0", &stream).is_ok());
 
-    // 2.12/2.13 only deliver `@at` schedules; cron and `@every` would
-    // publish successfully and never fire.
     assert!(matches!(
         verify_message_scheduling_support("2.12.0", &stream),
         Err(SchedulingSupportError::ServerTooOld { version }) if version == "2.12.0"
@@ -113,7 +111,7 @@ fn consumer_config_matches_the_scheduler_contract() {
     assert!(matches!(config.replay_policy, ReplayPolicy::Instant));
     assert_eq!(config.ack_wait, Duration::from_secs(120));
     assert_eq!(config.max_deliver, -1);
-    assert_eq!(config.filter_subject, "scheduler.schedules.events.v1.>");
+    assert_eq!(config.filter_subject, crate::constants::EVENTS_SUBJECT_PATTERN);
     // max_ack_pending bounds concurrency but is intentionally not 1: global
     // serialization is not wanted.
     assert_eq!(config.max_ack_pending, 256);

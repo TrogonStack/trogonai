@@ -9,5 +9,5 @@
 mod get_schedule;
 mod list_schedules;
 
-pub use get_schedule::run as get_schedule;
-pub use list_schedules::run as list_schedules;
+pub use get_schedule::{run as get_schedule, run_for_owner as get_schedule_for_owner};
+pub use list_schedules::{run as list_schedules, run_for_owner as list_schedules_for_owner};

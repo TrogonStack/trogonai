@@ -8,6 +8,10 @@ use trogonai_harness_tooling::tool_args::is_null_placeholder_text;
 
 use super::input::{Action, PUBLIC_FIELD_NAMES};
 
+mod constants;
+
+pub use constants::{INTERACTIVE_FIELDS, SESSION_FIELDS};
+
 /// Which fields one action uses, and which of them it cannot do without.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldContract {
@@ -56,18 +60,6 @@ impl ShellSurface {
     }
 }
 
-/// The fields only `shell_session` takes: a TTY, typed input, and which shell and startup
-/// files a run uses.
-pub const INTERACTIVE_FIELDS: [&str; 5] = ["profile", "shell", "tty", "reload", "chars"];
-
-/// The interactive fields `shell_session` advertises: a TTY for a run, and the characters typed
-/// into it.
-///
-/// The rest of [`INTERACTIVE_FIELDS`] are still read from a `shell_session` call, which decodes
-/// against the whole runtime [`contract`], but no schema advertises them: they cost bytes on every
-/// request a provider cannot defer, for choices a model rarely needs to make.
-pub const SESSION_FIELDS: [&str; 2] = ["tty", "chars"];
-
 /// What one action does with the fields the tool offering `surface` advertises.
 ///
 /// `shell_session` decodes against the whole runtime [`contract`], so a call to it may also send
@@ -77,12 +69,12 @@ pub const fn contract_for(surface: ShellSurface, action: Action) -> FieldContrac
     match surface {
         ShellSurface::Session => match action {
             Action::Run => FieldContract {
-                allowed: &["action", "command", "cwd", "tty"],
+                allowed: &["action", "command", "cwd", "tty", "yield_time_ms"],
                 required: &["action", "command"],
                 conflicts: &[],
             },
             Action::Interact => FieldContract {
-                allowed: &["action", "session_id", "chars"],
+                allowed: &["action", "session_id", "chars", "yield_time_ms"],
                 required: &["action", "session_id"],
                 conflicts: &[],
             },

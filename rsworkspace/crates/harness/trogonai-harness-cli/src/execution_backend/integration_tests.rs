@@ -37,7 +37,7 @@ fn real_headless_dispatch_uses_selected_docker_and_exposes_no_native_tool_routes
                         .names()
                         .map(|name| name.as_str())
                         .collect::<Vec<_>>(),
-                    vec!["shell"]
+                    vec!["shell", "shell_session"]
                 );
                 let command = "printf cli-proof > proof; printf docker-cli";
                 let target = if cfg!(target_os = "macos") {

@@ -15,7 +15,6 @@ import pytest
 from durable_nats_sdk.client import Client
 from durable_nats_sdk.codec import JsonCodec, ProtectedCodec
 from durable_nats_sdk.errors import (
-    AuthenticationFailed,
     KeyNotFound,
     ProtectionDependencyError,
     UnsupportedEnvelope,

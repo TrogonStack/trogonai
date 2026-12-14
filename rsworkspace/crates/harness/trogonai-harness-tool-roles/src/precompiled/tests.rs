@@ -1,6 +1,6 @@
 #![allow(unsafe_code, reason = "the tests vouch for the precompiled bytes they make")]
 
-use wasmtime::{Config, Engine};
+use wasmtime::Engine;
 
 use super::{EmbeddedComponent, load_embedded_component, precompile_component};
 use crate::{engine, engine_config, engine_with_cache};
@@ -49,8 +49,7 @@ fn precompiled_code_loads_on_the_engines_this_crate_builds_without_compiling() {
 
 #[test]
 fn precompiled_code_for_other_engine_settings_falls_back_to_compiling() {
-    let mut other = Config::new();
-    other.wasm_component_model_async(true);
+    let mut other = engine_config();
     // Code compiled without epoch checks would ignore the host's interruption.
     other.epoch_interruption(false);
     let foreign = Engine::new(&other)

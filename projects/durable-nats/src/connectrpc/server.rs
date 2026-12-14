@@ -93,7 +93,7 @@ async fn cas_dispatch(
         origin,
         req,
         crate::pipeline::ExecuteOptions {
-            now: chrono::Utc::now().timestamp_millis(),
+            now: 0,
             headers: None,
             debug: false,
             publish_outbox: !state.debug_mode.is_active(),
@@ -107,7 +107,8 @@ async fn cas_dispatch(
     )
     .await
     .map_err(|e| match e {
-        crate::pipeline::ExecuteError::CasExhausted => {
+        crate::pipeline::ExecuteError::CasExhausted
+        | crate::pipeline::ExecuteError::ClockUnavailable => {
             ConnectError::new(ErrorCode::Unavailable, e.to_string())
         }
         crate::pipeline::ExecuteError::StateTooLarge { .. } => {

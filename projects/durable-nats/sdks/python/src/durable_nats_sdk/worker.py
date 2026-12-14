@@ -20,9 +20,6 @@ deterministic replay.
 """
 
 from __future__ import annotations
-from durable_nats_sdk.context import Context
-from durable_nats_sdk.network import new_corr_id
-import uuid
 
 import asyncio
 import inspect

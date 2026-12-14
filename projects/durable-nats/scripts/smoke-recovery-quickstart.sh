@@ -211,6 +211,11 @@ receipt = {
     "workerId": "worker-a",
     "pid": int(pid),
 }
+if len(entries) == 1:
+    key = entries[0].get("providerKey")
+    if not key or not key.startswith("dn1_"):
+        sys.exit("missing provider key")
+    receipt["providerKey"] = key
 if entries != [receipt]:
     sys.exit(f"expected one reservation from the original worker, found {entries!r}")
 expected = {
@@ -225,3 +230,6 @@ print(f"Ledger record: {json.dumps(receipt)}")
 PYTHON
 
 printf 'PASS: worker-a committed the only reservation; worker-b completed the order after offline approval.\n'
+
+python3 "${SCRIPT_DIR}/recovery_crash.py" \
+    "${EXAMPLE_BIN}" "${TMP_ROOT}" "${NATS_URL}" "http://${HTTP_ADDR}"

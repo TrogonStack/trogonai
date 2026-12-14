@@ -280,6 +280,7 @@ impl Schedules {
             return Ok(());
         }
         let create = CreateSchedule {
+            catchup_window: None,
             id: timer_id.parse()?,
             status: ScheduleEventStatus::Scheduled,
             schedule: Schedule::At { at },

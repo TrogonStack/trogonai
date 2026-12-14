@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import asyncio
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -446,7 +446,6 @@ async def test_connect_network_send_routes_known_kind():
 @pytest.mark.asyncio
 async def test_connect_network_delegates_debug_kind():
     from durable_nats_sdk.connect_network import ConnectNetwork
-    from durable_nats_sdk.network import ServerError
     from durable_nats_sdk.wire import Envelope, Head, ResponseEnvelope, ResponseHead
 
     inner = MagicMock()

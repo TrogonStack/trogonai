@@ -374,10 +374,9 @@ pub(crate) fn resume_catch_up(
     Ok((true, events))
 }
 
-/// Enqueues the templated promise.create for one occurrence of a schedule,
-/// backdated to its cron instant via debug_time so the receiving dispatch
-/// preserves the logical fire time. The occurrence's deadline stays anchored
-/// there; a timeout sweep prevents an expired run from acquiring a task lease.
+/// Enqueues the templated promise.create for one occurrence of a schedule.
+/// The legacy debug_time field records the scheduled creation instant.
+/// Dispatch checks the anchored deadline against the current workflow clock.
 fn fire_occurrence(state: &mut OriginState, schedule_id: &str, fired_at: i64) {
     let ss = match state.schedules.get(schedule_id) {
         Some(ss) => ss,

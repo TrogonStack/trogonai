@@ -64,6 +64,10 @@ impl EventStore {
     pub fn events_stream(&self) -> &jetstream::stream::Stream {
         self.inner.events_stream()
     }
+
+    pub(crate) fn as_jetstream(&self) -> &jetstream::Context {
+        self.inner.as_jetstream()
+    }
 }
 
 impl StreamRead<ScheduleId> for EventStore {

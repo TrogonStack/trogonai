@@ -1,32 +1,19 @@
 use chrono::{DateTime, Utc};
 
 use crate::commands::domain::{
-    Delivery, DeliveryRoute, HeaderName, HeaderValue, SamplingSource, Schedule, ScheduleId, ScheduleMessage,
+    Delivery, DeliveryRoute, HeaderName, HeaderValue, SamplingSource, SamplingSubject, ScheduleId, ScheduleMessage,
     ScheduleOccurrenceSequence,
 };
 
-use super::RRuleExpansionError;
 use super::{GoDurationError, RRuleWakeupPayload, RRuleWakeupPayloadEncodeError, ScheduleSubject, format_go_duration};
 use crate::constants::{
-    CONTENT_TYPE_HEADER, NATS_RESERVED_HEADERS, NATS_SCHEDULE_HEADER, NATS_SCHEDULE_SOURCE_HEADER,
-    NATS_SCHEDULE_TARGET_HEADER, NATS_SCHEDULE_TIME_ZONE_HEADER, NATS_SCHEDULE_TTL_HEADER, TROGON_SCHEDULE_ID_HEADER,
-    TROGON_SCHEDULE_OCCURRENCE_AT_HEADER, TROGON_SCHEDULE_OCCURRENCE_SEQUENCE_HEADER, TROGON_SCHEDULE_RESERVED_PREFIX,
+    CONTENT_TYPE_HEADER, NATS_RESERVED_HEADERS, NATS_SCHEDULE_HEADER, NATS_SCHEDULE_TARGET_HEADER, NATS_TTL_HEADER,
+    TROGON_SCHEDULE_ID_HEADER, TROGON_SCHEDULE_OCCURRENCE_AT_HEADER, TROGON_SCHEDULE_OCCURRENCE_SEQUENCE_HEADER,
+    TROGON_SCHEDULE_RESERVED_PREFIX,
 };
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScheduleRequestError {
-    #[error("schedule kind is not supported by NATS message scheduling")]
-    UnsupportedSchedule,
-    #[error("RRULE schedule expansion failed: {source}")]
-    RRuleExpansion {
-        #[source]
-        source: RRuleExpansionError,
-    },
-    #[error("schedule definition could not be encoded: {source}")]
-    ScheduleEncoding {
-        #[source]
-        source: trogonai_proto::convert::DurationConversionError,
-    },
     #[error("{field} duration is invalid: {source}")]
     GoDuration {
         field: &'static str,
@@ -37,8 +24,8 @@ pub enum ScheduleRequestError {
     ReservedUserHeader { name: String },
     #[error("delivery target '{subject}' is inside a scheduler-owned namespace")]
     TargetIsSchedulerInternal { subject: String },
-    #[error("delivery source sampling is not supported for scheduler-dispatched recurrence")]
-    UnsupportedDispatchSource,
+    #[error("sampling source '{subject}' is inside a scheduler-owned namespace")]
+    SourceIsSchedulerInternal { subject: String },
     #[error("scheduler header '{name}' has a value with characters invalid for NATS headers")]
     InvalidHeaderValue { name: &'static str },
     #[error("scheduler header '{name}' has a name with characters invalid for NATS headers")]
@@ -76,43 +63,13 @@ pub struct ScheduleRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DispatchRequest {
     subject: DeliveryRoute,
+    source: Option<SamplingSource>,
     headers: Vec<ScheduleHeader>,
     payload: Vec<u8>,
 }
 
 impl ScheduleRequest {
-    pub fn build(
-        schedule_id: &ScheduleId,
-        schedule: &Schedule,
-        delivery: &Delivery,
-        message: &ScheduleMessage,
-    ) -> Result<Self, ScheduleRequestError> {
-        let schedule_value = schedule_header_value(schedule)?;
-        let timezone = match schedule {
-            Schedule::Cron {
-                timezone: Some(timezone),
-                ..
-            } => Some(timezone.as_str()),
-            _ => None,
-        };
-
-        Self::build_with_schedule_value(schedule_id, schedule_value, timezone, delivery, message)
-    }
-
-    pub fn build_at(
-        schedule_id: &ScheduleId,
-        at: DateTime<Utc>,
-        delivery: &Delivery,
-        message: &ScheduleMessage,
-    ) -> Result<Self, ScheduleRequestError> {
-        Self::build_with_schedule_value(schedule_id, at_schedule_value(at), None, delivery, message)
-    }
-
-    pub fn build_rrule_wakeup(
-        schedule_id: &ScheduleId,
-        at: DateTime<Utc>,
-        delivery: &Delivery,
-    ) -> Result<Self, ScheduleRequestError> {
+    pub fn build_rrule_wakeup(schedule_id: &ScheduleId, at: DateTime<Utc>) -> Result<Self, ScheduleRequestError> {
         let subject = ScheduleSubject::execution(schedule_id);
         let target = ScheduleSubject::rrule_wakeup(schedule_id);
         let payload = RRuleWakeupPayload::new(schedule_id.clone(), at)
@@ -122,12 +79,6 @@ impl ScheduleRequest {
         let mut headers = Vec::new();
         push_header(&mut headers, NATS_SCHEDULE_HEADER, at_schedule_value(at))?;
         push_header(&mut headers, NATS_SCHEDULE_TARGET_HEADER, target.as_str().to_string())?;
-        let Delivery::NatsEvent { ttl, .. } = delivery;
-        if let Some(ttl) = ttl {
-            let formatted = format_go_duration(ttl.as_duration())
-                .map_err(|source| ScheduleRequestError::GoDuration { field: "ttl", source })?;
-            push_header(&mut headers, NATS_SCHEDULE_TTL_HEADER, formatted)?;
-        }
         push_header(&mut headers, CONTENT_TYPE_HEADER, "application/json")?;
         push_header(&mut headers, TROGON_SCHEDULE_ID_HEADER, schedule_id.to_string())?;
 
@@ -135,58 +86,6 @@ impl ScheduleRequest {
             subject,
             headers,
             payload,
-        })
-    }
-
-    fn build_with_schedule_value(
-        schedule_id: &ScheduleId,
-        schedule_value: String,
-        timezone: Option<&str>,
-        delivery: &Delivery,
-        message: &ScheduleMessage,
-    ) -> Result<Self, ScheduleRequestError> {
-        let subject = ScheduleSubject::execution(schedule_id);
-
-        let Delivery::NatsEvent { route, ttl, source } = delivery;
-        if ScheduleSubject::is_scheduler_internal(route.as_str()) {
-            return Err(ScheduleRequestError::TargetIsSchedulerInternal {
-                subject: route.as_str().to_string(),
-            });
-        }
-
-        let mut headers = Vec::new();
-        push_header(&mut headers, NATS_SCHEDULE_HEADER, schedule_value)?;
-        if let Some(timezone) = timezone {
-            push_header(&mut headers, NATS_SCHEDULE_TIME_ZONE_HEADER, timezone.to_string())?;
-        }
-        push_header(&mut headers, NATS_SCHEDULE_TARGET_HEADER, route.as_str().to_string())?;
-        if let Some(ttl) = ttl {
-            let formatted = format_go_duration(ttl.as_duration())
-                .map_err(|source| ScheduleRequestError::GoDuration { field: "ttl", source })?;
-            push_header(&mut headers, NATS_SCHEDULE_TTL_HEADER, formatted)?;
-        }
-        if let Some(SamplingSource::LatestFromSubject { subject: sampling }) = source {
-            push_header(&mut headers, NATS_SCHEDULE_SOURCE_HEADER, sampling.as_str().to_string())?;
-        }
-        let content_type = message.content.content_type().as_str().to_string();
-        push_header(&mut headers, CONTENT_TYPE_HEADER, content_type)?;
-        push_header(&mut headers, TROGON_SCHEDULE_ID_HEADER, schedule_id.to_string())?;
-
-        for header in message.headers.as_slice() {
-            let name = header.name().as_str();
-            if is_reserved_header(name) {
-                return Err(ScheduleRequestError::ReservedUserHeader { name: name.to_string() });
-            }
-            headers.push(ScheduleHeader {
-                name: header.name().clone(),
-                value: header.value().clone(),
-            });
-        }
-
-        Ok(Self {
-            subject,
-            headers,
-            payload: message.content.as_slice().to_vec(),
         })
     }
 
@@ -204,12 +103,15 @@ impl ScheduleRequest {
 }
 
 impl DispatchRequest {
-    pub fn build(
-        schedule_id: &ScheduleId,
-        delivery: &Delivery,
-        message: &ScheduleMessage,
-    ) -> Result<Self, ScheduleRequestError> {
-        Self::build_with_occurrence(schedule_id, None, delivery, message)
+    pub(super) fn with_expiry(mut self, expired: bool) -> Result<Self, ScheduleRequestError> {
+        if expired {
+            push_header(
+                &mut self.headers,
+                crate::constants::TROGON_SCHEDULE_OCCURRENCE_EXPIRED_HEADER,
+                "true",
+            )?;
+        }
+        Ok(self)
     }
 
     pub fn build_occurrence(
@@ -219,45 +121,27 @@ impl DispatchRequest {
         delivery: &Delivery,
         message: &ScheduleMessage,
     ) -> Result<Self, ScheduleRequestError> {
-        Self::build_with_occurrence(
-            schedule_id,
-            Some((occurrence_sequence, occurrence_at)),
-            delivery,
-            message,
-        )
-    }
-
-    fn build_with_occurrence(
-        schedule_id: &ScheduleId,
-        occurrence: Option<(ScheduleOccurrenceSequence, DateTime<Utc>)>,
-        delivery: &Delivery,
-        message: &ScheduleMessage,
-    ) -> Result<Self, ScheduleRequestError> {
-        let Delivery::NatsEvent { route, source, .. } = delivery;
-        if ScheduleSubject::is_scheduler_internal(route.as_str()) {
-            return Err(ScheduleRequestError::TargetIsSchedulerInternal {
-                subject: route.as_str().to_string(),
-            });
-        }
-        if source.is_some() {
-            return Err(ScheduleRequestError::UnsupportedDispatchSource);
-        }
+        let Delivery::NatsEvent { route, ttl, source } = delivery;
+        ensure_delivery_outside_scheduler(delivery)?;
 
         let mut headers = Vec::new();
         let content_type = message.content.content_type().as_str().to_string();
         push_header(&mut headers, CONTENT_TYPE_HEADER, content_type)?;
         push_header(&mut headers, TROGON_SCHEDULE_ID_HEADER, schedule_id.to_string())?;
-        if let Some((sequence, occurrence_at)) = occurrence {
-            push_header(
-                &mut headers,
-                TROGON_SCHEDULE_OCCURRENCE_SEQUENCE_HEADER,
-                sequence.as_u64().to_string(),
-            )?;
-            push_header(
-                &mut headers,
-                TROGON_SCHEDULE_OCCURRENCE_AT_HEADER,
-                occurrence_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
-            )?;
+        push_header(
+            &mut headers,
+            TROGON_SCHEDULE_OCCURRENCE_SEQUENCE_HEADER,
+            occurrence_sequence.as_u64().to_string(),
+        )?;
+        push_header(
+            &mut headers,
+            TROGON_SCHEDULE_OCCURRENCE_AT_HEADER,
+            occurrence_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
+        )?;
+        if let Some(ttl) = ttl {
+            let formatted = format_go_duration(ttl.as_duration())
+                .map_err(|source| ScheduleRequestError::GoDuration { field: "ttl", source })?;
+            push_header(&mut headers, NATS_TTL_HEADER, formatted)?;
         }
         for header in message.headers.as_slice() {
             let name = header.name().as_str();
@@ -272,9 +156,14 @@ impl DispatchRequest {
 
         Ok(Self {
             subject: route.clone(),
+            source: source.clone(),
             headers,
             payload: message.content.as_slice().to_vec(),
         })
+    }
+
+    pub fn sampling_subject(&self) -> Option<&SamplingSubject> {
+        self.source.as_ref().map(SamplingSource::subject)
     }
 
     pub fn subject(&self) -> &DeliveryRoute {
@@ -290,17 +179,21 @@ impl DispatchRequest {
     }
 }
 
-fn schedule_header_value(schedule: &Schedule) -> Result<String, ScheduleRequestError> {
-    match schedule {
-        Schedule::At { at } => Ok(at_schedule_value(*at)),
-        Schedule::Every { every } => {
-            let formatted = format_go_duration(every.as_duration())
-                .map_err(|source| ScheduleRequestError::GoDuration { field: "every", source })?;
-            Ok(format!("@every {formatted}"))
-        }
-        Schedule::Cron { expr, .. } => Ok(expr.as_str().to_string()),
-        Schedule::RRule { .. } => Err(ScheduleRequestError::UnsupportedSchedule),
+pub(super) fn ensure_delivery_outside_scheduler(delivery: &Delivery) -> Result<(), ScheduleRequestError> {
+    let Delivery::NatsEvent { route, source, .. } = delivery;
+    if let Some(source) = source
+        && ScheduleSubject::is_scheduler_internal(source.subject().as_str())
+    {
+        return Err(ScheduleRequestError::SourceIsSchedulerInternal {
+            subject: source.subject().as_str().to_owned(),
+        });
     }
+    if ScheduleSubject::is_scheduler_internal(route.as_str()) {
+        return Err(ScheduleRequestError::TargetIsSchedulerInternal {
+            subject: route.as_str().to_string(),
+        });
+    }
+    Ok(())
 }
 
 fn at_schedule_value(at: DateTime<Utc>) -> String {
@@ -308,8 +201,8 @@ fn at_schedule_value(at: DateTime<Utc>) -> String {
 }
 
 /// Header names are static scheduler-owned literals; values can derive from
-/// user-supplied data (route, timezone, cron expression, sampling subject), so
-/// value validation failures surface as errors instead of panics.
+/// user-supplied data, so value validation failures surface as errors instead
+/// of panics.
 fn push_header(
     headers: &mut Vec<ScheduleHeader>,
     name: &'static str,

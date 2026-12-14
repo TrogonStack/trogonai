@@ -21,7 +21,7 @@ from durable_nats_sdk.network import Network, network_now_ms
 from durable_nats_sdk.replay import replay
 from durable_nats_sdk.report import Completed, Corrupt
 from durable_nats_sdk.worker import Worker
-from tests.live_harness import _E2E_ENABLED, _SKIP_MSG, live_engine
+from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = pytest.mark.asyncio
 
@@ -73,7 +73,7 @@ async def _recovery_env(backend: str, request: Any) -> AsyncIterator[RecoveryEnv
 
     if not _E2E_ENABLED:
         pytest.skip(_SKIP_MSG)
-    engine = request.getfixturevalue(live_engine.__name__)
+    engine = request.getfixturevalue("live_engine")
     client = await Client.connect(
         engine.nats_url,
         engine.http_url,

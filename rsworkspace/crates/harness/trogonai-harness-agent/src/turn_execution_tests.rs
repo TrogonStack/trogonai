@@ -1,6 +1,7 @@
 use std::num::NonZeroU32;
 
 use super::*;
+use crate::runtime_config::HistoryStrategy;
 
 #[async_trait(?Send)]
 impl crate::runtime_deps::FailedPromptRestorer for Rig {
@@ -233,4 +234,110 @@ fn an_unadvertised_output_limit_is_reserved_before_sending_near_capacity_input()
         ))
     ));
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+}
+
+fn a_job_with_long_history() -> QueuedPrompt {
+    let mut job = a_named_job();
+    job.history = (0..6)
+        .map(|turn| {
+            HistoryTurn::Assistant(Box::new(trogonai_harness_types::history::AssistantHistoryTurn::new(
+                trogonai_harness_types::execution::UserTurn::new(format!("earlier ask {turn}")),
+                format!("earlier answer {turn} {}", "detail ".repeat(1_000)),
+            )))
+        })
+        .collect();
+    job
+}
+
+/// What `job` measures when it goes out whole, with nothing in the way.
+fn measured_whole(job: &QueuedPrompt) -> usize {
+    let probe = Answering::with(vec![answering(Some("measured"), FinishReason::Stop)]);
+    rig_with_capacity(None, Some(400))
+        .run(&a_config(), job, &Serving(probe.clone()))
+        .expect("unknown capacity permits measurement");
+    assert!(sent(&probe.requests()[0]).contains("earlier ask 0"));
+    measured_tokens(&probe.requests()[0])
+}
+
+#[test]
+fn a_turn_opens_on_as_much_history_as_its_strategy_keeps() {
+    let job = a_job_with_long_history();
+    let whole = measured_whole(&job);
+    let window = u32::try_from(2 * whole + 400).unwrap();
+    let opened = |history: HistoryStrategy| {
+        let mut config = a_config();
+        config.history = history;
+        let provider = Answering::with(vec![answering(Some("done"), FinishReason::Stop)]);
+        let rig = rig_with_capacity(Some(window), Some(400));
+        rig.run(&config, &job, &Serving(provider.clone()))
+            .expect("the turn answered");
+        assert_eq!(provider.requests().len(), 1);
+        assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+        sent(&provider.requests()[0])
+    };
+
+    assert_eq!(a_config().history, HistoryStrategy::Shed);
+    let shed = opened(HistoryStrategy::Shed);
+    assert!(!shed.contains("earlier ask 0"));
+    assert!(shed.contains("earlier ask 5"));
+    assert!(opened(HistoryStrategy::Whole).contains("earlier ask 0"));
+    let reserve = u32::try_from(whole / 2).unwrap();
+    assert!(opened(HistoryStrategy::ReserveTokens(reserve)).contains("earlier ask 0"));
+    assert!(opened(HistoryStrategy::Summarize { reserve }).contains("earlier ask 0"));
+}
+
+#[test]
+fn a_turn_keeping_its_whole_history_is_never_sent_on_less_of_it() {
+    for history in [HistoryStrategy::Whole, HistoryStrategy::Summarize { reserve: 16_384 }] {
+        a_turn_under_this_strategy_is_never_sent_on_less_history(history);
+    }
+}
+
+fn a_turn_under_this_strategy_is_never_sent_on_less_history(history: HistoryStrategy) {
+    let mut config = a_config();
+    config.history = history;
+    let job = a_job_with_history();
+    let provider = Answering::scripted(vec![
+        Err(overflowed()),
+        Ok(answering(Some("must not be asked"), FinishReason::Stop)),
+    ]);
+    let rig = Rig::new();
+
+    rig.run(&config, &job, &Serving(provider.clone()))
+        .expect("a refusal is an ending, not a failure");
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1, "the overflow was not answered by shedding history");
+    assert!(sent(&requests[0]).contains("earlier ask 0"));
+    assert_eq!(rig.refusals.shown.lock().expect("nothing else holds this")[..], [400]);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert_eq!(job.history, a_job_with_history().history);
+}
+
+#[test]
+fn a_turn_keeping_its_whole_history_that_cannot_fit_gives_its_prompt_back() {
+    let job = a_job_with_long_history();
+    let window = u32::try_from(measured_whole(&job) - 1 + 400).unwrap();
+    let shed = Answering::with(vec![answering(Some("fits on less history"), FinishReason::Stop)]);
+    rig_with_capacity(Some(window), Some(400))
+        .run(&a_config(), &job, &Serving(shed.clone()))
+        .expect("shedding older history makes the turn fit");
+    assert_eq!(shed.requests().len(), 1);
+
+    let mut config = a_config();
+    config.history = HistoryStrategy::Whole;
+    let rig = rig_with_capacity(Some(window), Some(400));
+    let provider = Answering::with(vec![answering(Some("must not be asked"), FinishReason::Stop)]);
+
+    let result = rig.run(&config, &job, &Serving(provider.clone()));
+
+    assert!(provider.requests().is_empty());
+    assert!(matches!(
+        result,
+        Err(TurnExecutionError::Attempting(
+            AttemptLoopError::ContextCapacityExceeded
+        ))
+    ));
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(rig.restored_prompts.lock().unwrap().as_slice() == [job.prompt.clone()]);
 }

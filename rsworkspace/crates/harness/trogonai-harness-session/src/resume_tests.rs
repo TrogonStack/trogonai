@@ -19,7 +19,7 @@ use crate::log::{Boundary, CrashPoints, InterruptedError, Options};
 use crate::log_markers::{AUTHORITY_INTENT_FILE, AuthorityIntent, AuthorityKind, MANIFEST_FILE, OpenMode};
 use crate::replay::CommitPosition;
 use crate::root::SessionsRoot;
-use crate::start::start_writable_session;
+use crate::start::{start_event_log_session, start_writable_session};
 
 use super::*;
 
@@ -184,6 +184,19 @@ fn store_in(home: &Arc<MemoryPrivateDir>, root: &str) -> SessionStore {
 
 fn started(store: &SessionStore, harness: &Harness, id: &str) {
     let session = block_on(start_writable_session(
+        store,
+        state(id),
+        &Options::default(),
+        harness.wait(),
+        &harness.host(),
+    ))
+    .expect("a fresh session");
+    drop(session);
+}
+
+/// An event-log session, which only sessions an older runtime wrote still use.
+fn started_event_log(store: &SessionStore, harness: &Harness, id: &str) {
+    let session = block_on(start_event_log_session(
         store,
         state(id),
         &Options::default(),
@@ -373,7 +386,7 @@ fn a_session_create_fence_an_older_trogonai_left_standing_is_recognized_and_refu
     let (home, sessions) = home();
     let store = store_in(&home, "/projects/trogonai");
     let harness = Harness::new();
-    started(&store, &harness, "s1");
+    started_event_log(&store, &harness, "s1");
 
     // An older runtime fenced native creation the same way it fenced a
     // migration: this intent, seen once before with a legacy prior, is
@@ -473,7 +486,7 @@ fn a_run_killed_after_a_bookkeeping_commit_is_still_the_one_a_latest_resume_open
     let harness = Harness::new();
     started(&store, &harness, "s1");
     harness.advance(Duration::from_millis(50));
-    let mut session = block_on(start_writable_session(
+    let mut session = block_on(start_event_log_session(
         &store,
         state("s2"),
         &Options::default(),
@@ -585,7 +598,7 @@ fn an_admission_for_another_session_is_not_taken_up_as_the_one_asked_for() {
     let (home, _sessions) = home();
     let store = store_in(&home, "/projects/trogonai");
     let harness = Harness::new();
-    started(&store, &harness, "s1");
+    started_event_log(&store, &harness, "s1");
 
     let admission = block_on(store.admit_resume_view(&ResumeTarget::Last, &harness.host()))
         .expect("the session this project was last in")
@@ -622,7 +635,7 @@ fn an_admitted_session_is_taken_up_where_it_was_left() {
     let (home, _sessions) = home();
     let store = store_in(&home, "/projects/trogonai");
     let harness = Harness::new();
-    started(&store, &harness, "s1");
+    started_event_log(&store, &harness, "s1");
     let id = SessionId::new("s1").expect("a session id");
 
     let admission = block_on(store.admit_resume_view(&ResumeTarget::Id(id.clone()), &harness.host()))

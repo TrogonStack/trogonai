@@ -3,7 +3,7 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,59 +19,20 @@ use agent_client_protocol::v1::schema::{
     RequestPermissionRequest, SessionNotification, SessionUpdate, StopReason, TextContent, ToolCallUpdate,
     ToolCallUpdateFields,
 };
-use board_acp_worker::{PermissionPolicy, TaskClient, Turn, WorkerSettings, run_one};
-use board_client::tasks::{self, RunTarget, create_plan};
+use board_acp_worker::{PermissionPolicy, TaskClient, Turn, run_one};
+use board_client::tasks::{self, RunTarget};
 use board_client::trogonai::board::v1 as api;
-use board_domain::board::{AccessContext, Permission, Principal};
-use board_domain::task::TaskCommand;
-use board_domain::thread::{ThreadAction, ThreadCommand};
-use board_runtime::test_support as board_nats;
-use board_runtime::{Store, access::Caller};
-use board_server::{Gateway, auth::Authority};
-use connectrpc::{ConnectError, ErrorCode};
 use tokio_util::sync::CancellationToken;
 use trogon_nats::jetstream::NatsJetStreamClient;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::time::SystemClock;
 use ulid::Ulid;
 
+use support::{board, board_with_router, expire_claim, ready_task, settings, thread, try_expire_claim};
+
+mod support;
+
 const WAIT: Duration = Duration::from_secs(10);
-
-struct Operator(String);
-
-#[async_trait::async_trait]
-impl Authority for Operator {
-    async fn assignment_ids(&self) -> Result<BTreeSet<String>, ConnectError> {
-        Ok(BTreeSet::new())
-    }
-    async fn assignment_identity(&self, _: &Store, _: &str, _: &str) -> Result<Option<Caller>, ConnectError> {
-        Ok(None)
-    }
-    async fn caller(&self, _: &Store, _: &str, bearer: &str, _: Option<&str>) -> Result<Caller, ConnectError> {
-        if self.0 != bearer {
-            return Err(ConnectError::new(ErrorCode::Unauthenticated, "unrecognized credential"));
-        }
-        Ok(Caller {
-            profile_details: None,
-            credential_until: None,
-            can_create_board: true,
-            profile: None,
-            access: AccessContext {
-                github: None,
-                principal: Principal::Person("operator".to_owned().try_into().unwrap()),
-                groups: BTreeSet::new(),
-                role_cap: BTreeSet::from([
-                    Permission::Read,
-                    Permission::React,
-                    Permission::Post,
-                    Permission::Label,
-                    Permission::Manage,
-                ]),
-                delegated_cap: None,
-            },
-        })
-    }
-}
 
 /// What the fake agent saw.
 #[derive(Default)]
@@ -222,70 +183,6 @@ impl AgentHandler for FakeAgent {
     }
 }
 
-struct BoardFixture {
-    client: board_client::BoardClient,
-    board: String,
-    nats: board_nats::Server,
-    _server: tokio::task::JoinHandle<std::io::Result<()>>,
-}
-
-async fn board() -> BoardFixture {
-    Box::pin(board_with_router(std::convert::identity)).await
-}
-
-async fn board_with_router(wrap: impl FnOnce(axum::Router) -> axum::Router) -> BoardFixture {
-    let nats = board_nats::Server::start().await;
-    let owner = Ulid::generate().to_string();
-    let gateway = Gateway {
-        store: Store::open(nats.jetstream().await).await.unwrap(),
-        auth: Arc::new(Operator(owner.clone())),
-    };
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    let router = wrap(gateway.router());
-    let server = tokio::spawn(async move { axum::serve(listener, router).await });
-    let client = board_client::connect(&endpoint, connectrpc::Protocol::Connect, Some(&owner), None).unwrap();
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
-    client
-        .mutate_board(api::MutateBoardRequest {
-            board_id: board.clone(),
-            action: Some(api::mutate_board_request::Action::CreateName("Agents".into())),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    BoardFixture {
-        client,
-        board,
-        nats,
-        _server: server,
-    }
-}
-
-async fn thread(fixture: &BoardFixture, id: &str) -> api::Thread {
-    fixture
-        .client
-        .get_thread(api::GetThreadRequest {
-            board_id: fixture.board.clone(),
-            thread_id: id.into(),
-            ..Default::default()
-        })
-        .await
-        .unwrap()
-        .into_owned()
-}
-
-fn settings(fixture: &BoardFixture, lease: Duration) -> WorkerSettings {
-    WorkerSettings {
-        board: fixture.board.clone(),
-        channel: "agents".into(),
-        labels: Default::default(),
-        lease,
-        wait: Duration::from_millis(500),
-        cwd: std::env::temp_dir(),
-    }
-}
-
 /// Serve the fake agent on a fresh NATS server and run `body` with a bridge
 /// to it and the worker's client half.
 async fn with_agent<F, Fut>(seen: Arc<Seen>, policy: PermissionPolicy, body: F)
@@ -352,15 +249,6 @@ async fn initialize(bridge: &Bridge<async_nats::Client, SystemClock, NatsJetStre
     }
 }
 
-/// Queue one task on the worker's channel and return its thread id.
-async fn ready_task(fixture: &BoardFixture, text: &str) -> String {
-    let plan = serde_json::to_vec(&serde_json::json!([{ "text": text }])).unwrap();
-    create_plan(&fixture.client, &fixture.board, "agents", "plan", &plan)
-        .await
-        .unwrap()
-        .remove(0)
-}
-
 #[tokio::test]
 async fn a_ready_task_is_answered_by_the_agent_and_completed() {
     let fixture = board().await;
@@ -396,33 +284,6 @@ async fn a_ready_task_is_answered_by_the_agent_and_completed() {
         panic!("a deny policy still picks the reject option")
     };
     assert_eq!(selected.option_id.to_string(), "no");
-}
-
-/// Advance the reactor to the end of the lost worker's lease without sleeping.
-async fn expire_claim(fixture: &BoardFixture, id: &str, lease: &api::Lease) {
-    try_expire_claim(fixture, id, lease).await.unwrap();
-}
-
-/// [`expire_claim`], failing when the lease was renewed after it was read.
-async fn try_expire_claim(fixture: &BoardFixture, id: &str, lease: &api::Lease) -> anyhow::Result<()> {
-    let store = Store::open(fixture.nats.jetstream().await).await?;
-    Box::pin(store.thread(
-        &fixture.board,
-        &ThreadCommand {
-            actor: "board.reactor".into(),
-            actor_profile: None,
-            actor_is_workload: false,
-            can_write_locked: true,
-            thread_id: id.into(),
-            idempotency_key: None,
-            action: ThreadAction::Task {
-                command: TaskCommand::Expire { epoch: lease.epoch },
-                now_ms: lease.expires_at_ms,
-            },
-        },
-    ))
-    .await?;
-    Ok(())
 }
 
 #[tokio::test]

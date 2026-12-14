@@ -34,10 +34,11 @@ use trogonai_harness_types::contract::{
     Baseline, CheckOutcome, CheckReport, ContractVerdict, PathChange, PathChangeKind, TaskContract,
 };
 use trogonai_harness_types::{CheckId, ContentHash};
-use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
-use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
+use wasmtime::component::{HasSelf, Linker, ResourceTable};
+use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 use wasmtime_wasi::clocks::{WasiClocksCtx, WasiClocksCtxView, WasiClocksView};
 
+use crate::embedded_component::{ComponentCode, component_engine_config};
 use crate::language_services::process_host::{self, AllowedCommand, LspProcesses};
 use crate::language_services::workspace_host::{self, LspReads};
 
@@ -75,7 +76,7 @@ pub struct ContractCheckerComponent {
 
 struct Prepared {
     engine: Engine,
-    bytes: Vec<u8>,
+    code: ComponentCode,
     instance: OnceLock<Result<ContractCheckerPre<CheckerState>, String>>,
 }
 
@@ -86,7 +87,7 @@ impl Prepared {
     /// rather than racing it, so a call that arrives before the background
     /// compile started still gets the real component.
     fn instance(&self) -> &Result<ContractCheckerPre<CheckerState>, String> {
-        self.instance.get_or_init(|| compile(&self.engine, &self.bytes))
+        self.instance.get_or_init(|| compile(&self.engine, &self.code))
     }
 }
 
@@ -120,14 +121,12 @@ impl ContractCheckerComponent {
     ///
     /// Returns [`ContractCheckerLoadError::Engine`] when the engine cannot be
     /// configured.
-    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, ContractCheckerLoadError> {
-        let mut config = Config::new();
-        config.wasm_component_model_async(true);
-        config.epoch_interruption(true);
-        let engine = Engine::new(&config).map_err(|error| ContractCheckerLoadError::Engine(error.to_string()))?;
+    pub fn from_bytes(code: impl Into<ComponentCode>) -> Result<Self, ContractCheckerLoadError> {
+        let engine = Engine::new(&component_engine_config())
+            .map_err(|error| ContractCheckerLoadError::Engine(error.to_string()))?;
         let prepared = Arc::new(Prepared {
             engine,
-            bytes,
+            code: code.into(),
             instance: OnceLock::new(),
         });
         // Compiling starts now so the first verdict does not wait for it; a
@@ -169,8 +168,8 @@ impl ContractCheckerComponent {
     }
 }
 
-fn compile(engine: &Engine, bytes: &[u8]) -> Result<ContractCheckerPre<CheckerState>, String> {
-    let component = Component::new(engine, bytes).map_err(|error| error.to_string())?;
+fn compile(engine: &Engine, code: &ComponentCode) -> Result<ContractCheckerPre<CheckerState>, String> {
+    let component = code.load(engine).map_err(|error| error.to_string())?;
     let mut linker = Linker::<CheckerState>::new(engine);
     wasmtime_wasi::p3::clocks::add_to_linker(&mut linker).map_err(|error| error.to_string())?;
     process_host::add_to_linker(&mut linker, |state| &mut state.processes).map_err(|error| error.to_string())?;

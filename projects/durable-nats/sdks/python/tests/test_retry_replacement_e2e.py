@@ -22,7 +22,6 @@ from tests.test_child_suspend_e2e import (
     _client,
     _start,
 )
-from tests.live_harness import live_engine
 
 pytestmark = [
     pytest.mark.asyncio,

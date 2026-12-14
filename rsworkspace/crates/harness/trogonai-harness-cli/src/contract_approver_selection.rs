@@ -19,6 +19,7 @@ use constants::EMBEDDED;
 use constants::{NAMED, SELECTED, VARIABLE};
 use trogonai_harness_host::ContractApprover;
 use trogonai_harness_host::env::Environment;
+use trogonai_harness_host_native::EmbeddedComponent;
 use trogonai_harness_host_native::contract_approver::ContractApproverComponent;
 
 /// Loads the component `environment` selects, or the embedded one.
@@ -40,7 +41,7 @@ fn named(environment: &dyn Environment) -> bool {
 
 fn load_with(
     environment: &dyn Environment,
-    embedded: Option<&[u8]>,
+    embedded: Option<EmbeddedComponent<'static>>,
 ) -> Result<Option<ContractApproverComponent>, String> {
     if let Some(path) = environment.var(VARIABLE).filter(|path| !path.trim().is_empty()) {
         return ContractApproverComponent::from_file(Path::new(path.trim()))
@@ -48,8 +49,8 @@ fn load_with(
             .map_err(|error| format!("{VARIABLE}: {error}"));
     }
     embedded
-        .map(|bytes| {
-            ContractApproverComponent::from_bytes(bytes.to_vec())
+        .map(|component| {
+            ContractApproverComponent::from_bytes(component)
                 .map_err(|error| format!("the embedded contract approver: {error}"))
         })
         .transpose()

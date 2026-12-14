@@ -19,7 +19,7 @@ from durable_nats_sdk.durable import _make_envelope
 from durable_nats_sdk.network import NatsNetwork, ServerError
 from durable_nats_sdk.worker import WorkerSubscription
 
-from tests.live_harness import _E2E_ENABLED, _SKIP_MSG, live_engine
+from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = [
     pytest.mark.asyncio,

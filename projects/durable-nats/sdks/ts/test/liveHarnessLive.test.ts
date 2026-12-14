@@ -18,6 +18,7 @@ import {
   LiveHarness,
   defaultDeps,
   inspectOwnedContainer,
+  waitForJetStream,
   type HarnessEnv,
 } from "./helpers/liveHarness.ts";
 import {
@@ -299,6 +300,8 @@ describe.skipIf(!E2E)("live harness live coverage", () => {
       },
     });
     try {
+      // The fixture returns once the container starts, before NATS listens.
+      await waitForJetStream(broker.url, 60_000, defaultDeps);
       const admin = await natsConnect({ servers: broker.url });
       await admin.request(
         "$JS.API.STREAM.CREATE.FOREIGN_STREAM",
@@ -361,6 +364,7 @@ describe.skipIf(!E2E)("live harness live coverage", () => {
     });
     const recordPath = join(directory, "refusal.json");
     try {
+      await waitForJetStream(broker.url, 60_000, defaultDeps);
       const admin = await natsConnect({ servers: broker.url });
       await admin.request(
         "$JS.API.STREAM.CREATE.WORKFLOW",

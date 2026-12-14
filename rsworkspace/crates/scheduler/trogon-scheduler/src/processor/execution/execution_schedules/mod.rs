@@ -1,21 +1,16 @@
 //! Concrete execution-schedule operations against JetStream.
 //!
-//! NATS does not replace a scheduled message by subject, and `Nats-Msg-Id`
-//! deduplication is only bounded by the stream's duplicate window. So "upsert"
-//! is defined as **purge-then-publish** on the deterministic execution subject:
-//! purge any existing scheduled message for the key, then publish exactly one.
-//! This makes "exactly one execution schedule message exists for this key" the
-//! post-condition independent of the duplicate window, with `Nats-Msg-Id` as a
-//! cheap extra guard inside the window.
-//!
-//! Pause and remove are purge-only on the same deterministic subject, treating
-//! purge of an already-absent subject as success.
+//! Upsert purges the deterministic subject and publishes a replacement.
+//! JetStream remembers message ids after a purge, so each replacement needs
+//! its own publish id. A wakeup's logical identity comes from the schedule
+//! and intended instant. User dispatches retain the recorded event id.
 
 use async_nats::HeaderMap;
 use bytes::Bytes;
 use std::future::IntoFuture;
 use trogon_nats::jetstream::{JetStreamPublisher, JetStreamSubjectPurger, PurgeOutcome};
 
+use crate::commands::domain::SamplingSubject;
 use crate::constants::NATS_MSG_ID_HEADER;
 use crate::processor::execution::reconciliation::{DispatchRequest, ScheduleRequest, ScheduleSubject};
 
@@ -24,6 +19,11 @@ use crate::processor::execution::reconciliation::{DispatchRequest, ScheduleReque
 /// retried.
 #[derive(Debug, thiserror::Error)]
 pub enum ExecutionScheduleWriteError {
+    #[error("could not sample the latest execution stream payload: {source}")]
+    Sample {
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
     /// Purging the execution subject failed.
     #[error("execution subject purge failed: {source}")]
     Purge {
@@ -51,6 +51,26 @@ impl ExecutionScheduleWriteError {
     }
 }
 
+/// Read only the requested payload from the execution stream. A sampled
+/// message cannot supply schedule identity, transport or tracing headers.
+pub trait LatestPayload {
+    fn latest_payload(
+        &self,
+        subject: &SamplingSubject,
+    ) -> impl Future<Output = Result<Bytes, ExecutionScheduleWriteError>> + Send;
+}
+
+impl LatestPayload for async_nats::jetstream::stream::Stream {
+    async fn latest_payload(&self, subject: &SamplingSubject) -> Result<Bytes, ExecutionScheduleWriteError> {
+        self.direct_get_last_for_subject(subject.as_str())
+            .await
+            .map(|message| message.payload)
+            .map_err(|source| ExecutionScheduleWriteError::Sample {
+                source: Box::new(source),
+            })
+    }
+}
+
 /// Writes execution-schedule side effects against a concrete JetStream
 /// publisher and purger.
 #[derive(Debug, Clone)]
@@ -71,7 +91,7 @@ where
 
     /// Purge-then-publish upsert for an enabled execution schedule.
     ///
-    /// `msg_id` becomes the `Nats-Msg-Id` of the published message and
+    /// `msg_id` identifies the event that requested the replacement and
     /// `trace_headers` carries the propagated trace context; scheduler-owned
     /// headers from the request always win over both.
     pub async fn upsert(
@@ -107,9 +127,15 @@ where
         request: &DispatchRequest,
         msg_id: &str,
         trace_headers: &HeaderMap,
-    ) -> Result<(), ExecutionScheduleWriteError> {
+    ) -> Result<(), ExecutionScheduleWriteError>
+    where
+        U: LatestPayload,
+    {
         let headers = build_dispatch_headers(request, msg_id, trace_headers);
-        let payload = Bytes::copy_from_slice(request.payload());
+        let payload = match request.sampling_subject() {
+            Some(subject) => self.purger.latest_payload(subject).await?,
+            None => Bytes::copy_from_slice(request.payload()),
+        };
 
         let ack = self
             .publisher
@@ -160,7 +186,7 @@ fn build_headers(request: &ScheduleRequest, msg_id: &str, trace_headers: &Header
     for header in request.headers() {
         headers.insert(header.name().as_str(), header.value().as_str());
     }
-    headers.insert(NATS_MSG_ID_HEADER, msg_id);
+    headers.insert(NATS_MSG_ID_HEADER, format!("{msg_id}:{}", uuid::Uuid::now_v7()));
     headers
 }
 

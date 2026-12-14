@@ -38,7 +38,6 @@ from durable_nats_sdk.wire import (
     ResponseHead,
     Value,
 )
-from durable_nats_sdk.worker import Worker
 
 pytestmark = pytest.mark.asyncio
 

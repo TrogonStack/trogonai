@@ -131,7 +131,7 @@ class TestReplay:
     async def test_replay_returns_stored_value(self, monkeypatch):
         network = LocalNetwork()
         first_now = await _run(network, _now_wf)
-        monkeypatch.setattr("durable_nats_sdk.durable.time.time", lambda: 1.0)
+        monkeypatch.setattr("time.time", lambda: 1.0)
         assert await _run(network, _now_wf) == first_now
 
     async def test_random_replay_returns_stored_value(self, monkeypatch):

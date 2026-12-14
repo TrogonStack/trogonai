@@ -10,14 +10,12 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-import base64
 
 from typing import Any
 
 import httpx
 import pytest
 
-from durable_nats_sdk.client import Client
 from durable_nats_sdk.codec import JsonCodec
 from durable_nats_sdk.context import Context
 from durable_nats_sdk.durable import _make_envelope, _promise_get
@@ -108,7 +106,6 @@ class TestRetryPolicy:
         assert call_count == 3
 
         # Verify promise is resolved
-        from durable_nats_sdk.network import ServerError
         env = _make_envelope("promise.get", {"id": task_id})
         resp = await network.send(env)
         assert resp.data["promise"]["state"] == "resolved"

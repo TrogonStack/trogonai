@@ -12,6 +12,7 @@ pub mod serve;
 pub mod status;
 pub mod tasks;
 pub mod versions;
+pub mod wasm_capture;
 
 use clap::{Parser, Subcommand};
 
@@ -38,6 +39,7 @@ enum Command {
     Invoke(invoke::Args),
     Versions(versions::Args),
     Status(status::Args),
+    WasmCapture(wasm_capture::Args),
 }
 
 pub async fn execute() -> anyhow::Result<()> {
@@ -55,6 +57,7 @@ pub async fn execute() -> anyhow::Result<()> {
         Command::Invoke(args) => invoke::run(args).await,
         Command::Versions(args) => versions::run(args).await,
         Command::Status(args) => status::run(args).await,
+        Command::WasmCapture(args) => wasm_capture::run(args).await,
     }
 }
 

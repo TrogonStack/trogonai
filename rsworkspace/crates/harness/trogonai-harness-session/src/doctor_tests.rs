@@ -15,7 +15,7 @@ use crate::log::{AuthorityResolutionError, Options};
 use crate::log_markers::AUTHORITY_INTENT_FILE;
 use crate::migration::MigrationSettings;
 use crate::root::SessionsRoot;
-use crate::start::start_writable_session;
+use crate::start::start_event_log_session;
 
 use super::*;
 
@@ -135,7 +135,7 @@ fn report_of(store: &SessionStore, harness: &Harness, limit: Option<usize>) -> D
 }
 
 fn started(store: &SessionStore, harness: &Harness, id: &str) {
-    let session = block_on(start_writable_session(
+    let session = block_on(start_event_log_session(
         store,
         state(id),
         &Options::default(),

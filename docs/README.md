@@ -56,7 +56,8 @@ contract that other systems consume.
 ## Scheduler
 
 Browse the [scheduler product showcase](./product/scheduler.md) for what a
-schedule does and what is built so far.
+schedule does and what is built so far. The [scheduler library contract](./reference/scheduler.md)
+covers ownership, NATS commands, delivery headers and late runs.
 
 ## Development verification
 

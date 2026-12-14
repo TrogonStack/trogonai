@@ -58,7 +58,10 @@ impl TryFrom<&ScheduleEventSchedule> for v1::Schedule {
             }
             .into(),
         };
-        Ok(v1::Schedule { kind: Some(kind) })
+        Ok(v1::Schedule {
+            kind: Some(kind),
+            ..Default::default()
+        })
     }
 }
 

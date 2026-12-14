@@ -114,15 +114,16 @@ async def test_deterministic_child_ids():
     network = LocalNetwork()
     codec = JsonCodec()
     task_id = "det-parent"
-    import time, base64, json as _json
+    import time
+    import base64
+    import json as _json
 
     now = int(time.time() * 1000)
     param = _json.dumps({"func": "workflow", "args": [1], "kwargs": {}}, separators=(",", ":")).encode()
     param_b64 = base64.urlsafe_b64encode(param).rstrip(b"=").decode()
 
     await network.send(_make_envelope("promise.create", {"id": task_id, "timeoutAt": now + 1_000_000, "param": {"data": param_b64}, "tags": {"workflow:target": "workers.test-group"}}))
-    resp = await network.send(_make_envelope("task.create", {"pid": "p", "ttl": 30_000, "action": {"id": task_id, "timeoutAt": now + 1_000_000, "param": {"data": param_b64}, "tags": {"workflow:target": "workers.test-group"}}}))
-    version = resp.data["task"]["version"]
+    await network.send(_make_envelope("task.create", {"pid": "p", "ttl": 30_000, "action": {"id": task_id, "timeoutAt": now + 1_000_000, "param": {"data": param_b64}, "tags": {"workflow:target": "workers.test-group"}}}))
 
     def workflow(ctx: Context, x: int):
         a = yield ctx.lfi.run(_add, x, 1)

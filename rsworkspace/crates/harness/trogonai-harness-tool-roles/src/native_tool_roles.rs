@@ -622,6 +622,12 @@ impl NativeToolRoles {
         // through the host tree, which may block the thread it runs on. This
         // worker serves every call in flight on one thread, so admission runs
         // on the blocking pool and the state comes back with its grants.
+        //
+        // If this call is dropped meanwhile, the state is dropped on the pool
+        // thread, which is fine: `spawn_blocking` makes it `Send`, so it holds
+        // no thread-bound handle; no wasmtime store exists until
+        // `describe_and_call`; and its services' `Drop`s (process kill,
+        // terminal close, invocation cancel) are synchronous and thread-free.
         let workspace = self.authority.workspace.clone();
         let approved_read = request.approved_read.take();
         let (mut state, admitted) = on_blocking_pool(move || {

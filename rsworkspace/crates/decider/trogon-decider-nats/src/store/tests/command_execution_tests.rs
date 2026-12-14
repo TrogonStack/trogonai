@@ -1,21 +1,27 @@
 use std::{
     convert::Infallible,
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
 use async_nats::jetstream::{self, kv};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+use trogon_decider_runtime::store_contract::assert_store_contract;
 use trogon_decider_runtime::{
     CommandError, CommandExecution, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode,
     EventIdentity, EventType, ReadFrom, ReadStreamRequest, ReplayLimit, ReplayLimitExceeded, StreamRead,
     StreamWritePrecondition, WritePrecondition,
 };
 use trogon_nats::test_support::JetStreamTestServer;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 use crate::{
     JetStreamStore, JetStreamStoreError, OptimisticConcurrencyConflictError, StreamStoreError, StreamSubject,
     StreamSubjectResolver, SubjectScope, SubjectState, subject_current_position,
 };
+
+mod recovery_tests;
 
 const CREATED_EVENT_TYPE: &str = "test.command-execution.created.v1";
 
@@ -317,6 +323,25 @@ impl Harness {
             JetStreamStore::builder(js, events_stream, snapshot_bucket).with_subject_resolver(TestSubjectResolver);
 
         Self { _server: server, store }
+    }
+}
+
+#[tokio::test]
+async fn retained_store_contract() {
+    let harness = Harness::start().await;
+    let race = assert_store_contract(&harness.store).await;
+    if let Some(path) = SystemEnv.var_os("TROGONAI_DECIDER_STORE_TRACE") {
+        let replies = if race.first_won {
+            ["committed", "conflict"]
+        } else {
+            ["conflict", "committed"]
+        };
+        let observations = [
+            json!({"state": {"history": &race.history[..1]}}),
+            json!({"state": {"reply": replies, "history": race.history}}),
+            json!({"state": {"reply": replies, "suffix": race.suffix, "readDone": true, "observed": race.history.len()}}),
+        ];
+        std::fs::write(PathBuf::from(path), serde_json::to_vec(&observations).unwrap()).unwrap();
     }
 }
 

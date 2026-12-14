@@ -24,6 +24,7 @@ pub(super) fn status_to_projection(value: v1::ScheduleStatus) -> projections_v1:
 
 pub(super) fn schedule_to_projection(value: v1::Schedule) -> projections_v1::Schedule {
     projections_v1::Schedule {
+        catchup_window: value.catchup_window,
         kind: value.kind.map(|kind| match kind {
             EventScheduleKind::At(at) => ViewScheduleKind::At(Box::new(projections_v1::schedule::At { at: at.at })),
             EventScheduleKind::Every(every) => {
