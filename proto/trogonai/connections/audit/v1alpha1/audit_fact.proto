@@ -132,8 +132,8 @@ message ConnectionAuditFact {
   };
   option (buf.validate.message).cel = {
     id: "connection_audit_fact.proxy_binding"
-    message: "a proxy binding id is present exactly for HTTP_PROXY grant use"
-    expression: "has(this.proxy_binding_id) == ((has(this.granted) || has(this.workload)) && this.mode == 3)"
+    message: "workload use requires HTTP_PROXY and all HTTP_PROXY grants require a proxy binding id"
+    expression: "has(this.workload) ? (this.mode == 3 && has(this.proxy_binding_id)) : (has(this.proxy_binding_id) == (has(this.granted) && this.mode == 3))"
   };
   option (buf.validate.message).cel = {
     id: "connection_audit_fact.mcp_tool_mode"
