@@ -48,6 +48,9 @@ ASSUMPTIONS = [
     "Headers expose the canonical sorted map entries; valid existing entries have distinct names and Headers::from_entries restores that representation.",
     "Vec, iterators, Result, Option, HashSet and BTreeMap operations obey the explicit finite-container contracts used by the projectors.",
     "Serde JSON is a fallible typed DTO serializer/parser respecting the compiler-checked schema and attributes; its library implementation is not proved here.",
+    "External futures have arbitrary successful or error outcomes; pending is stuttering only after validating the saved values, future provenance and normal continuation. No termination or timeout bound is proved.",
+    "Caller properties describe successful finite traces. Error-mapping callback effects, destructors and unwinding are outside that trace model; the read-only append body separately rejects any call.",
+    "The generic recover_append coroutine and journal CAS implementation are not source-refined here. Their external call outcomes are arbitrary; inspector and caller theorems do not constitute full scheduler composition.",
     "Cargo.lock registry checksums identify external library and procedural-macro dependencies; the pinned compiler and dependency supply chain are trusted.",
     "Store retention, atomic conditional append and external transport behavior remain the separate storage contract assumptions; JetStream itself is not proved.",
 ]
@@ -62,7 +65,10 @@ def inputs(tools, workspace=WORKSPACE):
                 REPO / ".github/workflows/ci-bazel.yml"]
     selected += list((REPO / ".config/mise/tasks/github/workflows/ci-journal-source-proof").glob("*"))
     hashes = {str(path.relative_to(REPO)): digest(path) for path in sorted(selected) if path.is_file()}
-    hashes.update({str(Path("rsworkspace") / path.relative_to(workspace)): digest(path) for path in files(workspace)})
+    source_files = list(files(workspace))
+    hashes.update({str(Path("rsworkspace") / path.relative_to(workspace)): digest(path) for path in source_files})
+    links = {str(Path("rsworkspace") / path.relative_to(workspace)): hashlib.sha256(os.readlink(path).encode()).hexdigest()
+             for path in source_files if path.is_symlink()}
     tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "rsworkspace"], cwd=REPO).decode().split("\0")
     if any(path and path not in hashes for path in tracked):
         raise ValueError("Tracked Rust source was omitted from extraction input hashes")
@@ -78,7 +84,7 @@ def inputs(tools, workspace=WORKSPACE):
                           if key in {"RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC_BOOTSTRAP", "RUSTC_WRAPPER",
                                      "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_TARGET"}
                           or (key.startswith("CARGO_TARGET_") and key.endswith("_RUSTFLAGS"))}
-    return {"files_sha256": hashes, "compiler_environment_sha256": compiler_variables,
+    return {"files_sha256": hashes, "source_symlinks_sha256": links, "compiler_environment_sha256": compiler_variables,
             "tools_sha256": tool_hashes,
             "rustc": subprocess.check_output(["rustup", "run", RUST, "rustc", "-Vv"], text=True),
             "lean": subprocess.check_output(["lean", "--version"], text=True).strip()}

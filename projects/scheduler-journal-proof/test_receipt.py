@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from extract import CONTROLS, digest, files
+from extract import CONTROLS, digest, files, prepare
 from verify import CHECKER_SOURCES, GENERATED, audit, result, theorem_names, validate
 
 
@@ -116,6 +116,51 @@ class FreshnessTests(unittest.TestCase):
     def test_deleted_required_theorem_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "required.*obligations"):
             theorem_names("theorem helper : True := by trivial\n")
+
+    def test_relative_internal_source_file_symlink_is_retained(self):
+        target = self.root / "target.rs"
+        target.write_text("source")
+        link = self.root / "linked.rs"
+        link.symlink_to("target.rs")
+        self.assertIn(link, list(files(self.root)))
+        self.assertEqual(digest(link), digest(target))
+
+    def test_external_source_file_symlink_is_rejected(self):
+        (self.root / "external.rs").symlink_to("../outside.rs")
+        with self.assertRaisesRegex(ValueError, "external"):
+            list(files(self.root))
+
+    def test_relative_file_symlink_escape_chain_is_rejected(self):
+        with tempfile.TemporaryDirectory() as outside:
+            target = Path(outside) / "external.rs"
+            target.write_text("external source")
+            import os
+            (self.root / "second.rs").symlink_to(os.path.relpath(target, self.root))
+            (self.root / "first.rs").symlink_to("second.rs")
+            with self.assertRaisesRegex(ValueError, "external"):
+                list(files(self.root))
+
+    def test_snapshot_preserves_relative_file_symlink_identity(self):
+        source = self.root / "source"
+        source.mkdir()
+        (source / "original.rs").write_text("source")
+        (source / "alias.rs").symlink_to("original.rs")
+        destination = self.root / "snapshot"
+        with patch("extract.WORKSPACE", source):
+            prepare(destination)
+        self.assertTrue((destination / "alias.rs").is_symlink())
+        self.assertEqual((destination / "alias.rs").readlink(), Path("original.rs"))
+        self.assertEqual(digest(destination / "alias.rs"), digest(source / "alias.rs"))
+
+    def test_source_module_named_target_is_hashed_and_copied(self):
+        source = self.root / "module-source"
+        (source / "src/target").mkdir(parents=True)
+        module = source / "src/target/constants.rs"
+        module.write_text("const LIMIT: usize = 1;")
+        self.assertIn(module, list(files(source)))
+        with patch("extract.WORKSPACE", source):
+            prepare(self.root / "module-snapshot")
+        self.assertEqual((self.root / "module-snapshot/src/target/constants.rs").read_text(), module.read_text())
 
     def test_source_directory_symlink_is_rejected(self):
         outside = self.root / "outside"

@@ -23,20 +23,32 @@ INSPECT_FILE = Path("crates/decider/trogon-decider-runtime/src/stream/recover_ap
 EXCLUDED = {"target", ".git", "__pycache__", ".trogonai"}
 
 
+def ignored(directory, names):
+    directory = Path(directory)
+    # A source module can legitimately be named target. Only Cargo build roots are excluded.
+    return {name for name in names if name in EXCLUDED and
+            (name != "target" or directory == WORKSPACE or (directory / "Cargo.toml").is_file())}
+
+
 def files(root):
     for directory, names, filenames in os.walk(root):
-        if any((Path(directory) / name).is_symlink() for name in names if name not in EXCLUDED):
+        omitted = ignored(directory, names)
+        if Path(directory) == root:
+            omitted.add("target")
+        if any((Path(directory) / name).is_symlink() for name in names if name not in omitted):
             raise ValueError("Unsupported directory symlink inside extraction inputs")
-        names[:] = sorted(name for name in names if name not in EXCLUDED)
+        names[:] = sorted(name for name in names if name not in omitted)
         for filename in sorted(filenames):
             path = Path(directory) / filename
             if path.is_symlink():
-                raise ValueError("Unsupported symlink inside extraction inputs")
+                target = Path(os.readlink(path))
+                if target.is_absolute() or not path.resolve().is_relative_to(root.resolve()) or not path.resolve().is_file():
+                    raise ValueError("Unsupported external or absolute symlink inside extraction inputs")
             yield path
 
 
 def prepare(destination):
-    shutil.copytree(WORKSPACE, destination, ignore=shutil.ignore_patterns(*EXCLUDED))
+    shutil.copytree(WORKSPACE, destination, symlinks=True, ignore=ignored)
 
 
 def compiler_env():
