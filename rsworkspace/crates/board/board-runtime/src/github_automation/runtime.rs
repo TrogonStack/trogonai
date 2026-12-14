@@ -16,6 +16,10 @@ use crate::access::{AccessError, Caller};
 use crate::clock::clock_ms;
 use crate::gateway_ingress::GatewayCommandContext;
 
+#[cfg(test)]
+#[path = "runtime/recovery_tests.rs"]
+mod recovery_tests;
+
 fn require_board_maintainer(board: &Board, caller: &Caller) -> Result<()> {
     ensure!(
         matches!(caller.access.principal, Principal::Person(_))
