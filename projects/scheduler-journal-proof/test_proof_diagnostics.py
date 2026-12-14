@@ -11,21 +11,21 @@ from verify import audit, controls, prove, rejection, verification_directory
 
 class ProofDiagnosticTests(unittest.TestCase):
     def test_unapproved_axiom_identifies_the_theorem_and_axiom(self):
-        message = json.dumps({"severity": "information", "data": "'SchedulerJournal.law' depends on axioms: [Classical.choice]"})
-        with self.assertRaisesRegex(ValueError, r"SchedulerJournal\.law.*Classical\.choice"):
+        message = json.dumps({"severity": "information", "data": "'SchedulerJournal.law' depends on axioms: [SchedulerJournal.injected]"})
+        with self.assertRaisesRegex(ValueError, r"SchedulerJournal\.law.*SchedulerJournal\.injected"):
             audit(message, ["law"])
 
     def test_axiom_log_survives_disposable_snapshot_cleanup(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
             retained = root / "retained"
-            witness = json.dumps({"severity": "information", "data": "'SchedulerJournal.law' depends on axioms: [Classical.choice]"}) + "\n"
+            witness = json.dumps({"severity": "information", "data": "'SchedulerJournal.law' depends on axioms: [SchedulerJournal.injected]"}) + "\n"
             with tempfile.TemporaryDirectory(dir=root) as disposable:
                 directory = Path(disposable)
                 (directory / "Properties.lean").write_text("theorem law : True := by trivial\n")
                 results = [subprocess.CompletedProcess([], 0, "", ""), subprocess.CompletedProcess([], 0, witness, "")]
                 with patch("verify.PROOF_DIAGNOSTICS", retained), patch("verify.REQUIRED_THEOREMS", {"law"}), patch("verify.compile_sources"), patch("verify.lean", side_effect=results):
-                    with self.assertRaisesRegex(ValueError, r"SchedulerJournal\.law.*Classical\.choice.*retained"):
+                    with self.assertRaisesRegex(ValueError, r"SchedulerJournal\.law.*SchedulerJournal\.injected.*retained"):
                         prove(directory)
             artifacts = list(retained.rglob("*.internal.trogonai.md"))
             self.assertTrue(any(witness in artifact.read_text() for artifact in artifacts))

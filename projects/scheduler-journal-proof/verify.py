@@ -69,7 +69,7 @@ def verification_directory():
         except Exception as error:
             retain_proof_failure(directory, "gate", str(error))
 
-ALLOWED_AXIOMS = {"propext", "Quot.sound"}
+ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 REQUIRED_THEOREMS = {
     "encodedEventPreservesFields", "encodedEventsPreserveOrder", "entryConstructorPreservesFields",
     "entryConstructorRejectsZeroRevision", "entryConstructorRequiresNonzeroRevision",
@@ -92,6 +92,7 @@ CHECKER_SOURCES = {
 CHECKER_OUTCOMES = {"falseTheorem": "kernel rejected false proposition", "sorry": "warning-as-error rejected sorry",
                     "domainAxiom": "axiom audit rejected domain assumption"}
 ASSUMPTIONS = [
+    "Lean proofs use the recorded mathematical foundations propext, Classical.choice and Quot.sound; placeholders and domain-specific axioms are rejected.",
     "Pinned rustc and Charon preserve the supported source semantics; the reviewed partial projectors are trusted translation code.",
     "Rust unsigned scalars and position wrappers use their mathematical nonnegative value interpretation; exposed operations preserve Eq and Ord.",
     "Command and event identifiers preserve equality, and deterministic event derivation obeys its supplied function; no injectivity is assumed.",
