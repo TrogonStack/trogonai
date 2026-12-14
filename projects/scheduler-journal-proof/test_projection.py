@@ -43,6 +43,10 @@ class SchemaTests(unittest.TestCase):
         mapping = codec_projection(self.crate)
         self.assertEqual(mapping.get("newEntry"), {"zeroRevision": "Err", "keepsPrepared": True})
 
+    def test_encoder_keeps_confirmation_and_uses_the_actual_schema_version(self):
+        mapping = codec_projection(self.crate)
+        self.assertEqual(mapping.get("encoderFields"), {"version": 1, "confirmed": "entry.confirmed"})
+
 
 if __name__ == "__main__":
     unittest.main()
