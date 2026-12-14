@@ -1,4 +1,4 @@
-use trogon_decider_runtime::{EventId, Headers, StreamPosition};
+use trogon_decider_runtime::{AppendStreamRequest, Event, EventId, Headers, StreamPosition, StreamWritePrecondition};
 use uuid::Uuid;
 
 use super::*;
