@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from verify import audit, controls, prove, verification_directory
+from verify import audit, controls, prove, rejection, verification_directory
 
 
 class ProofDiagnosticTests(unittest.TestCase):
@@ -64,6 +64,18 @@ class ProofDiagnosticTests(unittest.TestCase):
             self.assertIn("generated source marker", contents)
             self.assertIn("compiler artifact marker", contents)
             self.assertNotIn("workspace marker", contents)
+
+    def test_unexpected_control_lean_failure_writes_its_results_before_rejection(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            directory = Path(scratch)
+            (directory / "Properties.lean").write_text("theorem unrelated : True := by trivial\n")
+            output = json.dumps({"severity": "error", "pos": {"line": 1}, "data": "control counterexample marker"}) + "\n"
+            result = subprocess.CompletedProcess([], 1, output, "control stderr marker")
+            with patch("verify.generate"), patch("verify.compile_sources"), patch("verify.lean", return_value=result):
+                with self.assertRaisesRegex(ValueError, "intended law"):
+                    rejection(directory, "droppedPayload")
+            self.assertEqual((directory / "properties.jsonl").read_text(), output)
+            self.assertEqual((directory / "properties.stderr").read_text(), "control stderr marker")
 
     def test_source_control_failure_retains_diagnostics_and_restores_mutation(self):
         with tempfile.TemporaryDirectory() as scratch:
