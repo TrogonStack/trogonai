@@ -1,0 +1,93 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+use std::time::Duration;
+use tokio::process::{Child, Command};
+use tokio::time::{sleep, timeout};
+use trogon_nats::test_support::JetStreamTestServer;
+
+const LIST: &str = "t3code.scheduler.v1.agent.alice.ScheduleQueryService.ListSchedules";
+const DECIDE: &str = "t3code.scheduler.v1.agent.alice.DeciderService.Decide";
+
+fn launch(server: &JetStreamTestServer) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_t3code-scheduler"))
+        .env_clear()
+        .env("NATS_URL", server.address())
+        .env("NATS_TLS_DISABLED", "true")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap()
+}
+
+async fn ready(server: &JetStreamTestServer) -> Child {
+    let mut service = launch(server);
+    let client = server.client().await;
+    timeout(Duration::from_secs(20), async {
+        loop {
+            if let Some(exit) = service.try_wait().unwrap() {
+                panic!("scheduler stopped before serving owner queries: {exit}");
+            }
+            let mut headers = async_nats::HeaderMap::new();
+            headers.insert("Content-Type", "application/protobuf");
+            if let Ok(reply) = client.request_with_headers(LIST, headers, Default::default()).await {
+                let headers = reply.headers.unwrap();
+                assert!(headers.get("Nats-Service-Error-Code").is_none(), "{headers:?}");
+                assert_eq!(headers.get("Content-Type").unwrap().as_str(), "application/protobuf");
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("scheduler did not serve owner queries");
+    service
+}
+
+#[tokio::test]
+async fn only_one_service_owns_the_store_and_serves_both_endpoints() {
+    let server = JetStreamTestServer::start().await;
+    let mut first = ready(&server).await;
+    let client = server.client().await;
+    let reply = client.request(DECIDE, vec![0xff].into()).await.unwrap();
+    assert_eq!(
+        reply.headers.unwrap().get("Nats-Service-Error-Code").unwrap().as_str(),
+        "3"
+    );
+    let js = server.jetstream().await;
+    let stream = js.get_stream("T3CODE_DUE").await.unwrap();
+    assert_eq!(stream.cached_info().config.subjects, ["t3code.due.v1.*.*.*"]);
+    assert!(stream.cached_info().config.allow_message_ttl);
+    let mut second = launch(&server);
+    let exit = timeout(Duration::from_secs(10), second.wait()).await.unwrap().unwrap();
+    assert!(!exit.success());
+    assert!(first.try_wait().unwrap().is_none());
+
+    let owners = js.get_key_value("T3CODE_SCHEDULER_LEASE").await.unwrap();
+    owners.put("active", "successor".into()).await.unwrap();
+    let lost = timeout(Duration::from_secs(12), first.wait()).await.unwrap().unwrap();
+    assert!(!lost.success());
+    assert_eq!(owners.get("active").await.unwrap().unwrap().as_ref(), b"successor");
+}
+
+#[tokio::test]
+#[ignore = "requires Node and the installed TypeScript workspace"]
+async fn node_client_receives_an_identifiable_delivery() {
+    let server = JetStreamTestServer::start().await;
+    let _service = ready(&server).await;
+    let status = timeout(
+        Duration::from_secs(45),
+        Command::new("node")
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../.."))
+            .arg("tsworkspace/packages/proto/test/scheduler.e2e.mjs")
+            .env("NATS_URL", server.address())
+            .env("SCHEDULER_PREFIX", "t3code.scheduler.v1")
+            .env("SCHEDULER_PRINCIPAL_KIND", "agent")
+            .env("SCHEDULER_PRINCIPAL_ID", "alice")
+            .env("SCHEDULER_TARGET", "t3code.due.v1.agent.alice.task1")
+            .kill_on_drop(true)
+            .status(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(status.success());
+}
