@@ -1,5 +1,45 @@
 # Paired FreeHand and Pi runs on 2026-12-14
 
+## Audited rerun with collector `2fbbe11f14`
+
+From 23:42 to 23:47 UTC, four concurrent collectors per side each ran
+the same 51 cases serially. The question was whether the stock agents
+still matched their references when the reference container received
+one fixture over standard input and both recorders checked full request
+bodies before redaction. The runner removed its staging directory before
+agent launch. An unprivileged child probe confirmed that the old mount,
+staging directory and case records were absent.
+
+All 204 pairs used the same image, stock binaries at `a6f7fc270d`,
+script digests, model settings and starting files as the previous sweep
+below. Linux references and macOS candidates used disposable workspaces
+and a local scripted Responses provider. Each side sent 1,129 requests
+per trial. We verified the [audit counts](README.md#verify-request-coverage)
+against every capture. All 9,032 request bodies passed the checks,
+including the 8,000 whose input arrays were subsequently discarded.
+The checks cover known patterns in decoded JSON. They do not inspect
+HTTP headers or prove the absence of every possible sensitive value.
+
+| Exact comparison across four trials | FreeHand | Pi |
+| --- | ---: | ---: |
+| Both completed the script | 28/28 | 23/23 |
+| Both completed the critical script | 12/12 | 11/11 |
+| Same workspace files, final answer, exit and request count | 28/28 | 23/23 |
+| Same ordered tool declarations on every request | 28/28 | 23/23 |
+| Same follow-up tool output items | 8/18 | 13/15 |
+| Same entire request sequence | 0/28 | 0/23 |
+
+All 4,280 FreeHand and 236 Pi request pairs matched on declarations.
+FreeHand matched 12, 11, 13 and 11 output cases in individual trials.
+Only eight matched in every trial. Eight other cases differed solely
+in the Bash duration. We checked this separately by ignoring just the
+elapsed time in exit footers. The table keeps every mismatch. Pi matched
+the same 13 output cases each time. Each style differed on its session
+and recovery path probes, although all 16 recovery files matched their
+expected hashes. Neither reference reproduced a full request sequence
+across its own repeats. Timing and session data vary between sweeps,
+so the change in raw output counts cannot be attributed to the guard.
+
 ## Stock declarations and recovery at `a6f7fc270d`
 
 All 4,280 FreeHand and 236 Pi requests matched the reference tool

@@ -30,7 +30,11 @@ Each JSONL line is one object:
 - `payload` is JSON. Request payloads carry the path and the request body.
   Response payloads carry HTTP `status`, whether the reply was streamed, and
   the assembled body. Streamed replies also include the SSE `events` list.
-- Secret-bearing body keys such as `api_key` are replaced with `[redacted]`.
+- Standalone synthetic clients redact fields such as `api_key` in the trace.
+  The [live collector](../live/README.md#verify-request-coverage) enables
+  `audit=True` to check the complete JSON body before redaction. A blocked
+  request receives HTTP 400 and produces no trace event. Retries stay
+  blocked until reset. `audit_counts()` returns counts without matches.
 
 A separate comparator can read the JSONL without this provider.
 

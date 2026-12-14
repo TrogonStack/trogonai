@@ -586,8 +586,13 @@ continuations explicitly.
 
 ### What the paired runs showed
 
-At `a6f7fc270d`, the stock binaries matched the ordered declarations on
-all 4,516 requests. The comparison includes descriptions, nested schemas,
+The audited rerun used collector `2fbbe11f14` and stock binaries from
+`a6f7fc270d`. Each reference received one verified fixture without a
+host directory mount. Both recorders checked the full JSON body before
+redaction, including the input arrays later discarded in the budget case.
+All 9,032 bodies passed the configured checks. The stock binaries matched
+the ordered declarations on all 4,516 request pairs. The comparison
+includes descriptions, nested schemas,
 summary calls with no tools and the distinction between an omitted list
 and an empty one. Each case counts once and must match on every repeat.
 
@@ -597,7 +602,7 @@ and an empty one. Each case counts once and must match on every repeat.
 | Both completed the critical script | 12/12 | 11/11 |
 | Same workspace files, final answer, exit and request count | 28/28 | 23/23 |
 | Same ordered tool declarations on every request | 28/28 | 23/23 |
-| Same follow-up tool output items | 5/18 | 13/15 |
+| Same follow-up tool output items | 8/18 | 13/15 |
 | Same entire request sequence | 0/28 | 0/23 |
 
 Both styles saved the expected recovery bytes in all four trials. Absolute

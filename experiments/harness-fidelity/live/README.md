@@ -61,6 +61,12 @@ configuration, user guidance and skills share a directory. The comparator
 rejects older captures that cannot prove that mapping. The
 reference runs as an unprivileged user in a read-only Linux container
 with only the loopback interface and a temporary writable filesystem.
+Docker receives a fixed list of Python modules, one run record and
+the digest-verified fixture over standard input. There is no host
+directory mount. The driver verifies the restored tree again and
+deletes the staging directory before starting the agent. This keeps
+host caches, other fixtures, the run record and future replies out of
+the agent's filesystem.
 The candidate runs under a macOS sandbox that allows outbound connections
 only to the recorder port. The isolation test checks the permitted
 port and a second, denied loopback port. No model service is needed.
@@ -73,8 +79,23 @@ The collector gives both processes the same `LOGNAME` and `USER` label,
 `node`, because FreeHand includes the login name in its Bash declaration.
 It checks the reference container's effective account and records the label
 as `fixture_user` on both sides. The native process keeps its own OS
-identity. Compare captures with matching labels. Older pairs without a
-recorded label remain readable together.
+identity. Compare captures with matching labels.
+
+### Verify request coverage
+
+Both live drivers check each Responses request body in memory before
+redaction or budget truncation. The [guard](../recorder/privacy.py)
+checks decoded JSON for known credential patterns, private paths,
+hidden instructions and benchmark metadata. It also checks the active
+case ID and the synthetic key. It excludes HTTP headers. Encodings
+and identifiers outside the checks can escape detection.
+
+The recorder refuses a flagged request and subsequent retries. The
+collector discards the affected capture. Inspect any `collection_error`
+before using results. For accepted captures, each trial's `audit.checked`
+must equal its request count and `audit.blocked` must be zero. The
+comparator rejects captures without that evidence. Rerun both sides
+when comparing against historical data collected without the guard.
 
 ## Compare descriptions from local source trees
 
@@ -125,7 +146,7 @@ runs separately from stock, with the binary digests in each report.
 - `first_difference` names the first unequal request field. The full
   sequence uses parsed JSON with no rewrites of prompts, paths, time,
   session IDs, tool order or defaults. In the budget case the recorder
-  hashes the whole request and retains its non-input fields and input
+  audits the full input, hashes the request and retains its non-input fields and input
   count to bound storage. The digest cannot localize an input mismatch.
 - `same_declarations` checks the first request. `same_declaration_sequence`
   requires equal request counts and identical ordered tool lists on
