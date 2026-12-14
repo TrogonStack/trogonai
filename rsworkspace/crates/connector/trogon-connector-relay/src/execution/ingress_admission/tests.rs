@@ -667,12 +667,14 @@ async fn admits_live_grant_permit_and_binding() {
     let context = context(&binding, &invocation, &binding_ref_value);
     let admission = valid_adapter().admit(context).await.expect("admit");
 
+    let granted = admission.granted_use().expect("Session use");
+    assert!(admission.workload_use().is_none());
     assert_eq!(
-        admission.granted_use().session_id.as_option(),
+        granted.session_id.as_option(),
         session_holder(&terms()).session_id.as_option()
     );
-    assert_eq!(admission.granted_use().execution_attempt_id, "attempt-1");
-    assert_eq!(admission.granted_use().grant_ref.as_option(), Some(&grant_ref()));
+    assert_eq!(granted.execution_attempt_id, "attempt-1");
+    assert_eq!(granted.grant_ref.as_option(), Some(&grant_ref()));
     let Some(connector_credential_use::Binding::HttpProxy(use_binding)) = admission.credential_use().binding.as_ref()
     else {
         panic!("expected HTTP proxy use");
@@ -1608,10 +1610,8 @@ async fn admits_a_workload_grant_and_audits_the_signed_file_attribution() {
     )
     .expect("acknowledged workload invocation");
     assert_eq!(admitted.workload_use(), Some(workload));
-    let admission_session: Option<&GrantedUse> = admission.granted_use().into();
-    let invocation_session: Option<&GrantedUse> = admitted.granted_use().into();
-    assert_eq!(admission_session, None);
-    assert_eq!(invocation_session, None);
+    assert!(admission.granted_use().is_none());
+    assert!(admitted.granted_use().is_none());
     let facts = audit.facts.lock().unwrap();
     let (key, _, fact) = facts.first().expect("one audit fact");
     assert!(matches!(key.authorization(), AuditAuthorization::Workload(_)));
