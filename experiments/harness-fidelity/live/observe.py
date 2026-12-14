@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import signal
 import subprocess
 import sys
@@ -162,15 +163,21 @@ def file_state(work):
     return state
 
 
-def recovery_files(home):
-    """Snapshot only regular recovery files beneath the disposable home."""
+def recovery_files(root, reference=None):
+    """Hash reviewed recovery locations without following a path from the model."""
+    pattern = {
+        None: r"(?:[^/]+/)*\.bash-output/[^/]+",
+        "fh": r"sessions/[^/]+/log/outputs/t[0-9]+_c[0-9]+\.txt",
+        "pi": r"pi-bash-[^/]+\.log",
+    }[reference]
     files = {}
-    for parent, dirs, names in os.walk(home, followlinks=False):
-        if Path(parent).name != ".bash-output":
-            continue
-        dirs.clear()
+    if root.is_symlink():
+        return files
+    for parent, _, names in os.walk(root, followlinks=False):
         for name in names:
             path = Path(parent) / name
+            if not re.fullmatch(pattern, path.relative_to(root).as_posix()):
+                continue
             if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:
                 continue
             with path.open("rb") as stream:
@@ -425,8 +432,13 @@ def run(case, binary=None):
             "answer": out.decode(errors="replace").strip(),
             "error": err.decode(errors="replace")[-1500:] if code else "",
         }
-        if binary and case in {"fh.bash.output-recovery", "pi.bash.tail-recovery"}:
-            result["session_recovery"] = recovery_files(home)
+        if case in {"fh.bash.output-recovery", "pi.bash.tail-recovery"}:
+            if binary is None:
+                result["session_recovery"] = recovery_files(
+                    private if style == "pi" else home, style
+                )
+            else:
+                result["session_recovery"] = recovery_files(home)
         return json.loads(json.dumps(result).replace(SYNTHETIC_API_KEY, "[redacted]"))
 
 

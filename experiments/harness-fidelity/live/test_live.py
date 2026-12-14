@@ -60,6 +60,34 @@ class LiveTests(unittest.TestCase):
                 {str(output): hashlib.sha256(b"captured").hexdigest()},
             )
 
+    def test_reference_recovery_hashes_only_expected_regular_files(self):
+        import hashlib
+
+        from observe import recovery_files
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for style, relative in (
+                ("fh", "sessions/run/log/outputs/t001_c1.txt"),
+                ("pi", "pi-bash-run.log"),
+            ):
+                directory = root / style
+                output = directory / relative
+                output.parent.mkdir(parents=True)
+                output.write_bytes(b"fixture\n")
+                (output.parent / "other.log").write_bytes(b"ignore")
+                (directory / "nested").symlink_to(root, target_is_directory=True)
+                self.assertEqual(
+                    recovery_files(directory, style),
+                    {str(output): hashlib.sha256(b"fixture\n").hexdigest()},
+                )
+                output.unlink()
+                output.symlink_to(output.parent / "other.log")
+                self.assertEqual(recovery_files(directory, style), {})
+                output.unlink()
+                output.hardlink_to(output.parent / "other.log")
+                self.assertEqual(recovery_files(directory, style), {})
+
     def test_freehand_uses_the_fixture_home_for_config_and_user_guidance(self):
         from observe import reference
 
