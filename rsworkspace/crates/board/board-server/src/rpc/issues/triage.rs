@@ -74,10 +74,14 @@ impl Gateway {
         input: ServiceRequest<'_, api::GetIssueTriageRequest>,
     ) -> ServiceResult<api::IssueTriageEntry> {
         let p = input.to_owned_message();
-        let who = self.caller(&ctx, &p.board_id).await?;
+        self.caller(&ctx, &p.board_id).await?;
         let entry = self
             .store
-            .triage_for_issue(&p.board_id, &who, &p.issue_id)
+            .triage_for_issue_scoped(
+                &p.board_id,
+                &issue_relationships::RequestCallers(self, &ctx),
+                &p.issue_id,
+            )
             .await
             .map_err(service_error)?
             .ok_or_else(|| missing("triage entry not found"))?;
@@ -90,11 +94,11 @@ impl Gateway {
         input: ServiceRequest<'_, api::ListIssueTriageRequest>,
     ) -> ServiceResult<api::IssueTriageEntries> {
         let p = input.to_owned_message();
-        let who = self.caller(&ctx, &p.board_id).await?;
+        self.caller(&ctx, &p.board_id).await?;
         let view = TriageView::parse(&p.view).ok_or_else(|| invalid("triage view"))?;
         let entries = self
             .store
-            .list_triage_entries(&p.board_id, &who, view)
+            .list_triage_entries_scoped(&p.board_id, &issue_relationships::RequestCallers(self, &ctx), view)
             .await
             .map_err(service_error)?
             .into_iter()
@@ -112,11 +116,13 @@ impl Gateway {
         input: ServiceRequest<'_, api::TakeIssueTriageRequest>,
     ) -> ServiceResult<api::IssueTriageEntry> {
         let p = input.to_owned_message();
-        let who = self.caller(&ctx, &p.board_id).await?;
-        let entry = Box::pin(
-            self.store
-                .take_triage_entry(&p.board_id, &who, &p.entry_id, p.if_revision),
-        )
+        self.caller(&ctx, &p.board_id).await?;
+        let entry = Box::pin(self.store.take_triage_entry_scoped(
+            &p.board_id,
+            &issue_relationships::RequestCallers(self, &ctx),
+            &p.entry_id,
+            p.if_revision,
+        ))
         .await
         .map_err(service_error)?;
         Response::ok(triage_entry_out(entry))
@@ -128,11 +134,11 @@ impl Gateway {
         input: ServiceRequest<'_, api::ReassignIssueTriageRequest>,
     ) -> ServiceResult<api::IssueTriageEntry> {
         let p = input.to_owned_message();
-        let who = self.caller(&ctx, &p.board_id).await?;
+        self.caller(&ctx, &p.board_id).await?;
         let board = p.board_id.clone();
-        let entry = Box::pin(self.store.reassign_triage_entry(
+        let entry = Box::pin(self.store.reassign_triage_entry_scoped(
             &p.board_id,
-            &who,
+            &issue_relationships::RequestCallers(self, &ctx),
             &p.entry_id,
             p.if_revision,
             &p.reviewer,
@@ -156,11 +162,11 @@ impl Gateway {
         input: ServiceRequest<'_, api::AcceptIssueTriageRequest>,
     ) -> ServiceResult<api::IssueTriageDecisionResult> {
         let p = input.to_owned_message();
-        let who = self.caller(&ctx, &p.board_id).await?;
+        self.caller(&ctx, &p.board_id).await?;
         let board = p.board_id.clone();
-        let result = Box::pin(self.store.accept_triage_entry(
+        let result = Box::pin(self.store.accept_triage_entry_scoped(
             &p.board_id,
-            &who,
+            &issue_relationships::RequestCallers(self, &ctx),
             AcceptTriage {
                 entry_id: p.entry_id.clone(),
                 expected: p.if_revision,
@@ -189,10 +195,10 @@ impl Gateway {
         input: ServiceRequest<'_, api::DeclineIssueTriageRequest>,
     ) -> ServiceResult<api::IssueTriageDecisionResult> {
         let p = input.to_owned_message();
-        let who = self.caller(&ctx, &p.board_id).await?;
-        let result = Box::pin(self.store.decline_triage_entry(
+        self.caller(&ctx, &p.board_id).await?;
+        let result = Box::pin(self.store.decline_triage_entry_scoped(
             &p.board_id,
-            &who,
+            &issue_relationships::RequestCallers(self, &ctx),
             &p.entry_id,
             p.if_revision,
             &p.reason,
@@ -232,11 +238,14 @@ impl Gateway {
         input: ServiceRequest<'_, api::SnoozeIssueTriageRequest>,
     ) -> ServiceResult<api::IssueTriageEntry> {
         let p = input.to_owned_message();
-        let who = self.caller(&ctx, &p.board_id).await?;
-        let entry = Box::pin(
-            self.store
-                .snooze_triage_entry(&p.board_id, &who, &p.entry_id, p.if_revision, p.until_ms),
-        )
+        self.caller(&ctx, &p.board_id).await?;
+        let entry = Box::pin(self.store.snooze_triage_entry_scoped(
+            &p.board_id,
+            &issue_relationships::RequestCallers(self, &ctx),
+            &p.entry_id,
+            p.if_revision,
+            p.until_ms,
+        ))
         .await
         .map_err(service_error)?;
         Response::ok(triage_entry_out(entry))

@@ -18,9 +18,12 @@ use board_runtime::{
     Store,
     access::Caller,
     issue_relationships::BoardCallers,
-    issues::triage::{
-        AcceptTriage, DuplicateTriage, FormSubmission, TriageView,
-        test_hook::{BEFORE_TRIAGE_COMMIT, CommitGate},
+    issues::{
+        transfers::test_hook::{CrashAfter, INTERRUPT},
+        triage::{
+            AcceptTriage, DuplicateTriage, FormSubmission, TriageView,
+            test_hook::{BEFORE_TRIAGE_COMMIT, CommitGate},
+        },
     },
 };
 
@@ -278,12 +281,13 @@ async fn accept_and_duplicate_are_guarded_by_a_locked_thread() -> Result<()> {
         )
         .await?;
     lock_issue(&store, BOARD, &duplicated.issue.id, "lock-duplicate").await?;
-    let scope = Scope(owner());
+    let billing_scope = Scope(billing.clone());
+    let owner_scope = Scope(owner());
     assert!(
         store
             .duplicate_triage_entry(
                 BOARD,
-                &scope,
+                &billing_scope,
                 &billing,
                 DuplicateTriage {
                     entry_id: duplicate_entry.id.clone(),
@@ -305,7 +309,7 @@ async fn accept_and_duplicate_are_guarded_by_a_locked_thread() -> Result<()> {
     let manager = store
         .duplicate_triage_entry(
             BOARD,
-            &scope,
+            &owner_scope,
             &owner(),
             DuplicateTriage {
                 entry_id: duplicate_entry.id.clone(),
@@ -398,7 +402,7 @@ async fn a_deleted_issue_cannot_leave_a_due_snooze_that_breaks_queue_reads() -> 
     let reviewers = BTreeMap::from([("billing".to_owned(), billing.clone())]);
     let submitted = intake(&store, BOARD, &reviewers, "Orphan snooze", "orphan-snooze").await?;
     let entry = submitted.triage_entry.clone().unwrap();
-    store
+    let snoozed = store
         .snooze_triage_entry(BOARD, &billing, &entry.id, entry.revision, now_ms() + 40)
         .await?;
     let issue = store.get_issue(BOARD, &owner(), &submitted.issue.id).await?;
@@ -419,6 +423,27 @@ async fn a_deleted_issue_cannot_leave_a_due_snooze_that_breaks_queue_reads() -> 
             .await?
             .is_none()
     );
+    let error = store
+        .accept_triage_entry(
+            BOARD,
+            &billing,
+            AcceptTriage {
+                entry_id: entry.id.clone(),
+                expected: snoozed.revision,
+                classification: "Bug".into(),
+                assignee: "owner".into(),
+                key: Some("orphan-accept".into()),
+            },
+            |_, _| async { panic!("a deleted issue must not resolve an assignee") },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .chain()
+            .any(|cause| matches!(cause.downcast_ref::<IssueError>(), Some(IssueError::Missing))),
+        "{error:?}"
+    );
 
     drop(store);
     let broker = broker.restart().await;
@@ -429,6 +454,92 @@ async fn a_deleted_issue_cannot_leave_a_due_snooze_that_breaks_queue_reads() -> 
             .await?
             .is_empty()
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn triage_mutations_refuse_an_issue_locked_for_transfer() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    for board in [BOARD, OTHER] {
+        create_board(&store, board).await?;
+    }
+    let billing = billing();
+    grant(
+        &store,
+        BOARD,
+        &billing,
+        "billing",
+        "*",
+        &[Permission::Read, Permission::Label],
+    )
+    .await?;
+    store.save_issue_form(BOARD, &owner(), 0, form()).await?;
+    let reviewers = BTreeMap::from([("billing".to_owned(), billing.clone())]);
+    let submitted = intake(&store, BOARD, &reviewers, "Transfer lock", "transfer-lock").await?;
+    let entry = submitted.triage_entry.clone().unwrap();
+    let owner_scope = Scope(owner());
+    let interrupted = INTERRUPT
+        .scope(
+            CrashAfter::SourceLock,
+            store.transfer_issue(BOARD, &owner_scope, &submitted.issue.id, OTHER, None, "transfer-lock"),
+        )
+        .await
+        .unwrap_err();
+    assert!(interrupted.to_string().contains("SourceLock"));
+
+    let error = store
+        .accept_triage_entry(
+            BOARD,
+            &billing,
+            AcceptTriage {
+                entry_id: entry.id.clone(),
+                expected: entry.revision,
+                classification: "Bug".into(),
+                assignee: "owner".into(),
+                key: Some("transfer-accept".into()),
+            },
+            |_, _| async { panic!("a transfer-locked issue must not resolve an assignee") },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        error.chain().any(|cause| matches!(
+            cause.downcast_ref::<IssueError>(),
+            Some(IssueError::TransferLocked { .. })
+        )),
+        "{error:?}"
+    );
+
+    let billing_scope = Scope(billing.clone());
+    let error = store
+        .duplicate_triage_entry(
+            BOARD,
+            &billing_scope,
+            &billing,
+            DuplicateTriage {
+                entry_id: entry.id.clone(),
+                expected: entry.revision,
+                target: "unused".into(),
+                key: Some("transfer-duplicate".into()),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        error.chain().any(|cause| matches!(
+            cause.downcast_ref::<IssueError>(),
+            Some(IssueError::TransferLocked { .. })
+        )),
+        "{error:?}"
+    );
+
+    let pending = store
+        .triage_for_issue(BOARD, &billing, &submitted.issue.id)
+        .await?
+        .unwrap();
+    assert_eq!(pending.state, TriageState::Pending);
+    assert!(pending.decision.is_none());
     Ok(())
 }
 
@@ -518,6 +629,80 @@ async fn duplicate_decisions_hide_a_target_the_reviewer_cannot_currently_read() 
     assert_eq!(
         visible_to_owner.decision.unwrap().duplicate_of.as_deref(),
         Some(target.id.as_str())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn cross_board_duplicate_decisions_follow_the_callers_current_target_visibility() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    for board in [BOARD, OTHER] {
+        create_board(&store, board).await?;
+    }
+    let billing = billing();
+    grant(
+        &store,
+        BOARD,
+        &billing,
+        "billing",
+        "*",
+        &[Permission::Read, Permission::Label],
+    )
+    .await?;
+    store.save_issue_form(BOARD, &owner(), 0, form()).await?;
+    let reviewers = BTreeMap::from([("billing".to_owned(), billing.clone())]);
+    let submitted = intake(&store, BOARD, &reviewers, "Cross-board target", "cross-board-target").await?;
+    let entry = submitted.triage_entry.clone().unwrap();
+    let target = store
+        .create_issue(
+            OTHER,
+            &owner(),
+            NewIssue {
+                tenant: Default::default(),
+                channel: "eng".parse().unwrap(),
+                title: "Other board canonical".into(),
+                body: String::new(),
+                status: IssueStatus::Todo,
+                assignees: BTreeSet::new(),
+                labels: BTreeSet::new(),
+                issue_type: None,
+                milestone: None,
+                fields: Default::default(),
+            },
+            None,
+        )
+        .await?;
+    let owner_scope = Scope(owner());
+    let decided = store
+        .duplicate_triage_entry(
+            BOARD,
+            &owner_scope,
+            &owner(),
+            DuplicateTriage {
+                entry_id: entry.id.clone(),
+                expected: entry.revision,
+                target: format!("{OTHER}/{}", target.id),
+                key: Some("cross-board-target-key".into()),
+            },
+        )
+        .await?;
+    assert!(decided.applied);
+
+    let billing_scope = Scope(billing.clone());
+    let hidden = store
+        .triage_for_issue_scoped(BOARD, &billing_scope, &submitted.issue.id)
+        .await?
+        .unwrap();
+    assert_eq!(hidden.decision.unwrap().duplicate_of, None);
+
+    let visible = store
+        .triage_for_issue_scoped(BOARD, &owner_scope, &submitted.issue.id)
+        .await?
+        .unwrap();
+    assert_eq!(
+        visible.decision.unwrap().duplicate_of.as_deref(),
+        Some(format!("{OTHER}/{}", target.id).as_str())
     );
     Ok(())
 }
