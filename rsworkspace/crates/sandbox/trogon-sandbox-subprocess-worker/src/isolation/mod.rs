@@ -2,6 +2,8 @@
 pub mod appcontainer;
 mod constants;
 
+#[cfg(target_os = "linux")]
+mod account_files;
 #[cfg(unix)]
 mod backend;
 #[cfg(target_os = "linux")]

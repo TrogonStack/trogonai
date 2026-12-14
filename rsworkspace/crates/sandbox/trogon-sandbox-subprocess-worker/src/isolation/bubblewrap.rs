@@ -14,6 +14,7 @@ use tokio::process::Command;
 use tokio::sync::Mutex;
 use trogon_sandbox_contract::{DirectoryMarker, FsPathEntry, FsPolicy, LiteralPath, LiteralPathError};
 
+use super::account_files::AccountFiles;
 use super::default_writes::{RUNTIME_MARKER_VALUE, RUNTIME_MARKER_VAR};
 use super::guest_init::InitWiring;
 use super::host_tree::{LinuxHostTree, open_source};
@@ -215,7 +216,7 @@ impl BubblewrapBackend {
     #[cfg(test)]
     fn build_args(spec: &LaunchSpec, seccomp_fds: &[i32]) -> anyhow::Result<Vec<String>> {
         let guard = NamespaceGuard::decide(&spec.platform.linux, true);
-        Self::assemble(spec, seccomp_fds, None, None, None, None, None, &guard)
+        Self::assemble(spec, seccomp_fds, None, None, None, None, None, None, &guard)
     }
 
     /// With `mounts_fd` the filesystem is described by the argument file the
@@ -225,7 +226,8 @@ impl BubblewrapBackend {
     /// `confinement` the payload starts behind the Landlock launcher. With
     /// `observer` it starts behind the filesystem observer, which installs
     /// the seccomp filters itself when `seccomp_fds` is empty and there is no
-    /// relay.
+    /// relay. With `accounts` the payload gets a password database holding
+    /// only its own identity.
     #[expect(
         clippy::too_many_arguments,
         reason = "each argument is a distinct input of the one launch being assembled"
@@ -238,6 +240,7 @@ impl BubblewrapBackend {
         confinement: Option<&Confinement>,
         observer: Option<&ObserverWiring>,
         init: Option<&InitWiring>,
+        accounts: Option<&AccountFiles>,
         guard: &NamespaceGuard,
     ) -> anyhow::Result<Vec<String>> {
         let mut args = vec![
@@ -274,6 +277,9 @@ impl BubblewrapBackend {
                 }
 
                 Self::push_user(&mut args, spec)?;
+                if let Some(accounts) = accounts {
+                    args.extend(accounts.mount_args());
+                }
 
                 if spec.workspace_readonly {
                     args.push("--ro-bind".to_string());
@@ -406,12 +412,17 @@ struct PolicyMounts {
 }
 
 impl PolicyMounts {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is a distinct input of the one launch being assembled"
+    )]
     fn prepare(
         spec: &LaunchSpec,
         policy: &FsPolicy,
         relay: Option<&RelayWiring>,
         observer: Option<&ObserverWiring>,
         init: Option<&InitWiring>,
+        accounts: Option<&AccountFiles>,
         second_layer: &SecondLayer,
         host_view: Option<&HostView>,
     ) -> anyhow::Result<Self> {
@@ -431,7 +442,9 @@ impl PolicyMounts {
         let bind_fds = plan.bind_sources().map(open_source).collect::<Result<Vec<_>, _>>()?;
         let raw: Vec<i32> = bind_fds.iter().map(|fd| fd.as_raw_fd()).collect();
 
-        let mut args = plan.render(&raw)?;
+        // Ahead of the plan, so a lease bind over `/etc` still covers them.
+        let mut args = accounts.map(AccountFiles::mount_args).unwrap_or_default();
+        args.extend(plan.render(&raw)?);
         args.extend(["--dev", "/dev"].map(str::to_string));
         if let Some(relay) = relay {
             args.extend(relay.mount_args());
@@ -488,17 +501,30 @@ impl PolicyMounts {
 }
 
 fn memfd_with_args(args: &[String]) -> anyhow::Result<OwnedFd> {
-    let raw = unsafe { libc::memfd_create(c"bwrap-args".as_ptr(), libc::MFD_CLOEXEC) };
-    if raw < 0 {
-        return Err(std::io::Error::last_os_error()).context("creating the bwrap argument file");
-    }
-    let mut file = File::from(unsafe { OwnedFd::from_raw_fd(raw) });
+    let mut file = memfd(c"bwrap-args")?;
     for arg in args {
         file.write_all(arg.as_bytes())?;
         file.write_all(&[0])?;
     }
     file.rewind()?;
     Ok(file.into())
+}
+
+/// An anonymous file holding `bytes`, read from the start, for bubblewrap to
+/// take through an inherited descriptor.
+pub(super) fn memfd_with_bytes(name: &std::ffi::CStr, bytes: &[u8]) -> anyhow::Result<OwnedFd> {
+    let mut file = memfd(name)?;
+    file.write_all(bytes)?;
+    file.rewind()?;
+    Ok(file.into())
+}
+
+fn memfd(name: &std::ffi::CStr) -> anyhow::Result<File> {
+    let raw = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC) };
+    if raw < 0 {
+        return Err(std::io::Error::last_os_error()).with_context(|| format!("creating {}", name.to_string_lossy()));
+    }
+    Ok(File::from(unsafe { OwnedFd::from_raw_fd(raw) }))
 }
 
 fn guest_path(raw: &str) -> anyhow::Result<LiteralPath> {
@@ -646,6 +672,14 @@ impl BubblewrapBackend {
         };
 
         let init = self.guest_init.as_deref().map(InitWiring::open).transpose()?;
+        // The host view shows the host's own `/etc`, records included.
+        let accounts = match &self.host_view {
+            Some(_) => None,
+            None => {
+                let (uid, gid) = sandbox_identity(spec)?;
+                Some(AccountFiles::open(uid, gid, &spec.workspace_sandbox_path)?)
+            }
+        };
         let mut observer = None;
         if let Some(denials) = &spec.fs_denials {
             let writes = match &fs_policy {
@@ -684,6 +718,7 @@ impl BubblewrapBackend {
                 relay.as_ref(),
                 observer.as_ref(),
                 init.as_ref(),
+                accounts.as_ref(),
                 &self.second_layer,
                 self.host_view.as_ref(),
             )?),
@@ -697,6 +732,7 @@ impl BubblewrapBackend {
             policy_mounts.as_ref().and_then(|m| m.confinement.as_ref()),
             observer.as_ref(),
             init.as_ref(),
+            accounts.as_ref(),
             &guard,
         )?;
         if tty.is_some() {
@@ -737,6 +773,9 @@ impl BubblewrapBackend {
         }
         if let Some(init) = &init {
             inherited_fds.push(init.inherited_fd());
+        }
+        if let Some(accounts) = &accounts {
+            inherited_fds.extend(accounts.inherited_fds());
         }
         unsafe {
             cmd.pre_exec(move || {
@@ -816,6 +855,16 @@ fn sandbox_env(spec: &LaunchSpec, host_view: Option<&HostView>) -> Vec<(String, 
     env.extend(spec.env.iter().cloned());
     env.insert(RUNTIME_MARKER_VAR.to_string(), RUNTIME_MARKER_VALUE.to_string());
     env.into_iter().collect()
+}
+
+/// The uid and gid the payload runs as: the lease's user when it names one,
+/// otherwise the worker's own, which bubblewrap maps into the sandbox unchanged.
+fn sandbox_identity(spec: &LaunchSpec) -> anyhow::Result<(u32, u32)> {
+    let (uid, gid) = match &spec.user {
+        Some(user) => parse_uid_gid(user)?,
+        None => (nix::unistd::getuid().as_raw(), None),
+    };
+    Ok((uid, gid.unwrap_or_else(|| nix::unistd::getgid().as_raw())))
 }
 
 fn parse_uid_gid(user: &str) -> anyhow::Result<(u32, Option<u32>)> {
