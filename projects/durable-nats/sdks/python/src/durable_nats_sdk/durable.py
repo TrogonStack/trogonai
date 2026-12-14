@@ -2150,6 +2150,7 @@ class CoroutineEngine:
                 field="param",
                 promise_id=child_id,
             )
+        self._mark_replay_diverged()
         raise NondeterminismError(child_id, recorded, current, DivergenceKind.ARGS)
 
     def _settled_compensation_outcome(
