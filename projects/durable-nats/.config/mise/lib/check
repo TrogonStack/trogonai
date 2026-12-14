@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Runs one durable-nats check from the project root. Bazel only launches it:
+# durable-nats is its own Cargo and uv project outside rsworkspace, so the
+# checks run with the project's own tools instead of Bazel rules.
+set -euo pipefail
+
+workspace="${BUILD_WORKSPACE_DIRECTORY:-}"
+if [[ -z "$workspace" ]]; then
+    echo "Run a durable-nats check with bazel run //projects/durable-nats:<check>." >&2
+    exit 2
+fi
+check="${1:?usage: check <conformance|rust_fmt|recovery_quickstart|python_package>}"
+cd "$workspace/projects/durable-nats"
+
+# build.rs generates the Connect bindings with protoc, which the repository
+# tools do not pin.
+with_protoc() {
+    mise exec protoc@36.2 -- "$@"
+}
+
+case "$check" in
+    conformance)
+        with_protoc cargo test --locked \
+            --test pipeline_fault_test \
+            --test task_state_machine_test \
+            --test handler_contract_test \
+            --test wire_format_test \
+            --test conformance_fixtures_test \
+            --test wire_vectors_test \
+            --test wire_transport_vectors_test
+        # The live transport test starts NATS in Docker, so it is ignored by
+        # default and runs alone here.
+        with_protoc cargo test --locked --test wire_transport_live_test -- \
+            --ignored --test-threads=1
+        ;;
+    rust_fmt)
+        # Each crate is checked even after one fails, so a run reports them all.
+        status=0
+        for dir in . runtimes/wasm-worker sdks/rust/durable-nats-sdk sdks/rust/durable-nats-macros; do
+            echo "cargo fmt --check in $dir"
+            (cd "$dir" && cargo fmt --check) || status=1
+        done
+        exit "$status"
+        ;;
+    recovery_quickstart)
+        with_protoc cargo test --locked \
+            --manifest-path sdks/rust/durable-nats-sdk/Cargo.toml \
+            --example recovery_quickstart
+        with_protoc ./scripts/smoke-recovery-quickstart.sh
+        ;;
+    python_package)
+        # The receipt explains a failure, so it is printed either way.
+        print_receipts() {
+            local receipt
+            for receipt in target/python-distribution/*/receipt.md; do
+                [[ -f "$receipt" ]] && cat "$receipt"
+            done
+            return 0
+        }
+        trap print_receipts EXIT
+        uv python install 3.11 3.12 3.13
+        uv run --no-project --python 3.12 python \
+            sdks/python/packaging/verify_distribution.py --skip-engine
+        ;;
+    *)
+        echo "Unknown durable-nats check: $check" >&2
+        exit 2
+        ;;
+esac
