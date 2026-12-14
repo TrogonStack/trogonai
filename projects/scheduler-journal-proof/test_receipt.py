@@ -1,0 +1,117 @@
+"""Independent freshness and trust-boundary controls for the receipt gate."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from extract import CONTROLS, digest, files
+from verify import GENERATED, audit, result, validate
+
+
+def diagnostic(text):
+    return json.dumps({"severity": "information", "data": text}) + "\n"
+
+
+class AxiomTests(unittest.TestCase):
+    def test_only_precisely_allowed_kernel_axioms_are_accepted(self):
+        accepted = diagnostic("'SchedulerJournal.law' depends on axioms: [propext, Quot.sound]")
+        self.assertEqual(audit(accepted, ["law"]), {"law": ["propext", "Quot.sound"]})
+
+    def test_sorry_and_domain_axioms_are_rejected(self):
+        for axiom in ["sorryAx", "journalCorrect", "Lean.ofReduceBool"]:
+            with self.subTest(axiom=axiom), self.assertRaisesRegex(ValueError, "axiom"):
+                audit(diagnostic("'SchedulerJournal.law' depends on axioms: [" + axiom + "]"), ["law"])
+
+    def test_missing_duplicate_and_unexpected_theorems_are_rejected(self):
+        message = diagnostic("'SchedulerJournal.law' does not depend on any axioms")
+        for text, expected in [("", ["law"]), (message + message, ["law"]), (message, ["other"])]:
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                audit(text, expected)
+
+
+class FreshnessTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.identity = {"files_sha256": {"source.rs": "source", "project.py": "projector"}}
+        for filename in GENERATED:
+            path = self.root / filename
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("fixture\n")
+        (self.root / "Properties.lean").write_text("theorem law : True := by trivial\n")
+        (self.root / "axioms.jsonl").write_text(diagnostic("'SchedulerJournal.law' does not depend on any axioms"))
+        controls = {}
+        for control in CONTROLS:
+            outcome = {"stage": "projection", "reason": "source change rejected by supported projection",
+                       "mutated_compiler_sha256": digest(self.root / control / "mutant.llbc")}
+            (self.root / control / "control.json").write_text(json.dumps(outcome))
+            controls[control] = outcome
+        self.contracts = {"inspect": ["finite sequences"], "caller": ["external effects"]}
+        report = result(self.identity, "0123456789abcdef", {"law": []}, controls, self.contracts, self.root)
+        self.save(report)
+        self.patcher = patch("verify.contract_inventory", return_value=self.contracts)
+        self.patcher.start()
+        self.addCleanup(self.patcher.stop)
+
+    def save(self, report):
+        (self.root / "result.json").write_text(json.dumps(report))
+
+    def report(self):
+        return json.loads((self.root / "result.json").read_text())
+
+    def test_valid_receipt_retains_actual_verified_revision(self):
+        validate(self.identity, self.root)
+        self.assertEqual(self.report()["verified_revision"], "0123456789abcdef")
+
+    def test_changed_source_and_projector_inputs_are_stale(self):
+        for field in ["source.rs", "project.py"]:
+            changed = json.loads(json.dumps(self.identity))
+            changed["files_sha256"][field] = "changed"
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "Stale"):
+                validate(changed, self.root)
+
+    def test_changed_generated_artifact_is_rejected(self):
+        (self.root / "Source.lean").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            validate(self.identity, self.root)
+
+    def test_changed_mutant_compiler_artifact_is_rejected(self):
+        control = next(iter(CONTROLS))
+        (self.root / control / "mutant.llbc").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "mutation artifact"):
+            validate(self.identity, self.root)
+
+    def test_missing_control_is_rejected(self):
+        report = self.report()
+        del report["rejected_rust_source_mutations"][next(iter(CONTROLS))]
+        self.save(report)
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            validate(self.identity, self.root)
+
+    def test_changed_trust_contract_or_assumptions_are_rejected(self):
+        for field in ["library_contracts", "assumptions"]:
+            original = self.report()
+            changed = json.loads(json.dumps(original))
+            changed[field] = []
+            self.save(changed)
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "inconsistent"):
+                validate(self.identity, self.root)
+            self.save(original)
+
+    def test_missing_axiom_inventory_is_rejected(self):
+        (self.root / "axioms.jsonl").write_text("")
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            validate(self.identity, self.root)
+
+    def test_source_directory_symlink_is_rejected(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        (self.root / "alias").symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "directory symlink"):
+            list(files(self.root))
+
+
+if __name__ == "__main__":
+    unittest.main()

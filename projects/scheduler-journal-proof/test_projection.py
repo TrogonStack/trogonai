@@ -1,9 +1,10 @@
 """Negative controls for the source projection, separate from Rust mutations."""
+import copy
 import os
 from pathlib import Path
 import unittest
 
-from project import check_schema, codec_projection
+from project import check_schema, codec_projection, validate_caller_accessors
 from source import RECORD, load, name
 from render import render_partial
 
@@ -63,6 +64,32 @@ class SchemaTests(unittest.TestCase):
         self.assertIn("confirmed := entry.confirmed", lean)
         self.assertIn("| .any => .error .invalid", lean)
         self.assertIn("| .streamExists => .error .invalid", lean)
+
+    def test_caller_helpers_match_actual_source_fields(self):
+        self.assertIsNone(validate_caller_accessors(self.crate))
+
+    def test_prepared_equality_cannot_ignore_the_event_batch(self):
+        from symbolic import Interpreter
+        interpreter = Interpreter(self.crate)
+        prepared_id, _ = interpreter.declaration(RECORD + "::PreparedWakeup")
+        equality = next(f for f in self.crate.functions if f and name(f) == RECORD + "::eq"
+                        and interpreter.ty(interpreter.ty(f["signature"]["inputs"][0])["Ref"][1])["Adt"]["id"] == prepared_id)
+        def change(block):
+            for statement in block["statements"]:
+                kind = statement["kind"]
+                if isinstance(kind, dict) and "Call" in kind:
+                    call = kind["Call"]["call"]
+                    if name(self.crate.functions[call["func"]["Regular"]["kind"]["Fun"]]) == "alloc::vec::partial_eq::eq":
+                        call["args"][1] = copy.deepcopy(call["args"][0])
+                        return True
+                if isinstance(kind, dict) and "Switch" in kind:
+                    for branch in kind["Switch"]["branches"]:
+                        if change(branch):
+                            return True
+            return False
+        self.assertTrue(change(equality["body"]["Structured"]["body"]))
+        with self.assertRaisesRegex(ValueError, "equality field flow"):
+            validate_caller_accessors(self.crate)
 
 
 if __name__ == "__main__":
