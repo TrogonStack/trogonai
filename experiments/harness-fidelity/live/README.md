@@ -102,6 +102,12 @@ so the system shim cannot add Xcode cache errors to the output.
   both versions of the task even if restoration failed. Inspect both
   sides. These checks cover selected
   behavior and cannot establish that the full scenario matched.
+- For the two shell environment probes, `session_path_under_home` checks
+  the printed path against that run's disposable home. Pi also checks
+  the session ID in the path and the six fixed environment settings.
+  FreeHand checks the exit footer. These facts inspect text only.
+  Paths, IDs, environment order and elapsed times still count in the
+  exact tool output comparison.
 - For the Bash timeout probes, check `partial_output`, `timeout_reported`
   and `tool_error_prefix` separately. A result can retain the exact
   pre-timeout text and still differ from the reference on the wire.

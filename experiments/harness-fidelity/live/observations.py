@@ -196,6 +196,40 @@ def history_facts(row, bodies):
     }
 
 
+def session_facts(row, text):
+    """Check the shell's description of its own session without opening any path."""
+    home = Path(row.get("home") or ".")
+
+    def under_home(value):
+        path = Path(value)
+        return home.is_absolute() and home in path.parents and ".." not in path.parts
+
+    if row["case_id"] == "fh.bash.login-shell":
+        path, _, footer = text.partition("\n")
+        return {
+            "session_path_under_home": under_home(path),
+            "shell_ok": re.fullmatch(r"\[exit 0, [0-9]+\.[0-9]s\]", footer) is not None,
+        }
+
+    lines = text.splitlines()
+    env = dict(line.split("=", 1) for line in lines if "=" in line)
+    session = env.pop("PI_SESSION_ID", "")
+    path = env.pop("PI_SESSION_FILE", "")
+    expected = {
+        "PI_CODING_AGENT": "true",
+        "PI_MODEL": row.get("model"),
+        "PI_PROVIDER": "loopback",
+        "PI_REASONING_LEVEL": "medium",
+        "PI_OFFLINE": "1",
+        "PI_SKIP_VERSION_CHECK": "1",
+    }
+    return {
+        "expected_environment": len(lines) == len(expected) + 2 and env == expected,
+        "session_path_under_home": under_home(path),
+        "session_id_in_path": bool(session) and session in path,
+    }
+
+
 def facts(row, requests):
     case = row["case_id"]
     bodies = [r["body"] for r in requests]
@@ -217,6 +251,8 @@ def facts(row, requests):
         "pi.prompt.guidance",
     }:
         return opening_guidance(case, bodies[0])
+    if case in {"fh.bash.login-shell", "pi.bash.session-env"}:
+        return session_facts(row, text)
     if case in {"fh.bash.timeout-partial", "pi.bash.timeout-partial"}:
         prefix = "Tool error: "
         body = text.removeprefix(prefix)

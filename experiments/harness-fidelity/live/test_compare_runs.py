@@ -306,6 +306,40 @@ class Observations(unittest.TestCase):
                 next_body["input"] = [summary, mid, last, *pairs]
                 self.assertFalse(facts(row, requests)["retained_call_result_pairs"])
 
+    def test_session_facts_validate_each_run_without_exposing_its_paths(self):
+        from observations import facts
+
+        def observe(case, text):
+            row = {"case_id": case, "home": "/fixture", "model": "reasoner"}
+            output = {"type": "function_call_output", "output": text}
+            return facts(row, [{"body": {"input": [output]}}])
+
+        case = "fh.bash.login-shell"
+        text = "/fixture/session/private\n[exit 0, 0.1s]"
+        self.assertTrue(observe(case, text)["session_path_under_home"])
+        for bad in ["/fixture2/x", "/fixture/../x", "x", "/fixture"]:
+            self.assertFalse(
+                observe(case, bad + "\n[exit 0, 0.1s]")["session_path_under_home"]
+            )
+        self.assertFalse(observe(case, text.replace("exit 0", "exit 1"))["shell_ok"])
+        case = "pi.bash.session-env"
+        env = (
+            "PI_CODING_AGENT=true\nPI_PROVIDER=loopback\nPI_MODEL=reasoner\n"
+            "PI_REASONING_LEVEL=medium\nPI_OFFLINE=1\nPI_SKIP_VERSION_CHECK=1\n"
+            "PI_SESSION_ID=private\nPI_SESSION_FILE=/fixture/logs/private/session.log\n"
+        )
+        result = observe(case, env)
+        self.assertTrue(all(result.values()))
+        self.assertNotIn("private", json.dumps(result))
+        for bad in [
+            env + "PI_MODEL=reasoner\n",
+            env + "PI_EXTRA=1\n",
+            env.replace("loopback", "different"),
+            env.replace("ID=private", "ID=wrong"),
+            env.replace("/fixture/", "/other/"),
+        ]:
+            self.assertFalse(all(observe(case, bad).values()))
+
     def test_bash_timeout_separates_partial_bytes_from_tool_error_prefix(self):
         from observations import facts
 
