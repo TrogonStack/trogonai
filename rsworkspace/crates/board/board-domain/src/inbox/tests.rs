@@ -170,6 +170,16 @@ fn retracted_review_revision_cannot_be_resurrected_by_a_stale_observation() {
     assert!(!state.items["thr-1"].reasons.contains_key("review:triage:tre-1"));
     assert_eq!(state.items["thr-1"].review_revisions.get("triage:tre-1"), Some(&4));
 
+    let retry = RetractInboxReview {
+        issue_id: "thr-1".into(),
+        source_id: "triage:tre-1".into(),
+        revision: 4,
+    };
+    assert!(matches!(
+        evaluate_decision(state.clone(), &retry),
+        Err(trogon_decider::DecisionError::Decide(InboxError::NoAttention))
+    ));
+
     let stale = observation("review-4-replay", 4);
     assert!(matches!(
         evaluate_decision(state.clone(), &stale),
@@ -177,6 +187,10 @@ fn retracted_review_revision_cannot_be_resurrected_by_a_stale_observation() {
     ));
 
     state = apply(state, &observation("review-5", 5));
+    assert!(matches!(
+        evaluate_decision(state.clone(), &retry),
+        Err(trogon_decider::DecisionError::Decide(InboxError::NoAttention))
+    ));
     assert!(state.items["thr-1"].reasons.contains_key("review:triage:tre-1"));
     assert_eq!(state.items["thr-1"].review_revisions.get("triage:tre-1"), Some(&5));
 }
