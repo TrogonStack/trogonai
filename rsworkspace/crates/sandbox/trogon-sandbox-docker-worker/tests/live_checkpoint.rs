@@ -4,6 +4,9 @@
 //! ```text
 //! cargo test -p trogon-sandbox-docker-worker --test live_checkpoint -- --ignored --nocapture
 //! ```
+//!
+//! The checkpoint tests need Docker: on an engine with no checkpoint endpoint, such as Podman, they print
+//! `skipped:` and pass without checking anything.
 
 mod docker_support;
 mod zot_support;
@@ -67,6 +70,9 @@ async fn offline_namespace(id: &str) -> TestResult<String> {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires Docker experimental mode, CRIU, and zot; run with --ignored"]
 async fn live_checkpoint_keeps_container_running() -> TestResult {
+    if !docker_support::engine_has_checkpoint_endpoint().await? {
+        return Ok(());
+    }
     let engine = Arc::new(BollardEngine::connect()?);
     if !engine.experimental_enabled().await? {
         return Err("enable the Docker daemon experimental mode to checkpoint a running container".into());
@@ -194,6 +200,9 @@ async fn docker(args: &[&str]) -> TestResult<String> {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires Docker experimental mode, CRIU, and zot; run with --ignored"]
 async fn frozen_lease_checkpoints_and_stays_frozen() -> TestResult {
+    if !docker_support::engine_has_checkpoint_endpoint().await? {
+        return Ok(());
+    }
     let zot = Zot::start().await?;
     let mut worker = build_registry_provider(&zot, Default::default()).await?;
     Arc::get_mut(&mut worker.provider)

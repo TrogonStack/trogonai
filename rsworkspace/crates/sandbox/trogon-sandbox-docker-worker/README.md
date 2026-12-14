@@ -44,6 +44,9 @@ hardening. Ordinary root filesystem snapshots and restores are available indepen
 - The Docker daemon runs with experimental features enabled, so `docker info` shows `Experimental: true`. On Linux that
   means starting `dockerd` with `--experimental` or setting `"experimental": true` in `/etc/docker/daemon.json`.
 - CRIU is installed on the host and `criu check` succeeds.
+- The daemon is Docker. Podman's Docker-compatible API has no checkpoint endpoint (404), so the worker leaves live
+  checkpoint unsupported there, and the `live_checkpoint` and `calc_fork` tests print `skipped:` and pass without
+  checking anything.
 - The worker uses the daemon's Unix socket and can read and write checkpoint files in the same filesystem as the
   daemon, including the target container's checkpoint directory under the Docker data root.
 - The Linux worker can see the daemon’s task PIDs and cgroups and has `nsenter` and `ip` to enable private loopback.

@@ -3,6 +3,10 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+use bollard::container::ListCheckpointsOptions;
+use bollard::models::ContainerCreateBody;
+use bollard::query_parameters::CreateContainerOptions;
 use trogon_sandbox_contract::PollCommandResponse;
 
 use trogon_nats::test_support::JetStreamTestServer;
@@ -12,12 +16,40 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_docker_worker::adapter::{self, DockerWorkerProvider};
 use trogon_sandbox_docker_worker::digest_cache::DigestCache;
-use trogon_sandbox_providers::LocalDockerProvider;
+use trogon_sandbox_providers::{BollardEngine, DockerEngine, LocalDockerProvider};
 use trogon_sandbox_volumes::VolumeRegion;
 
 pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 pub const ALPINE_IMAGE: &str = "alpine:3.20";
+
+/// Whether live checkpoint tests can run here. Podman's Docker-compatible API has no container checkpoint
+/// endpoint, so this reports the skip and returns `false`. An engine that serves the endpoint returns `true`
+/// whatever it answers, so its failures still fail the test.
+pub async fn engine_has_checkpoint_endpoint() -> TestResult<bool> {
+    let engine = BollardEngine::connect()?;
+    engine.ensure_image(ALPINE_IMAGE).await?;
+    // Docker also answers 404 for a container it does not have, so ask about one that exists.
+    let body = ContainerCreateBody {
+        image: Some(ALPINE_IMAGE.to_string()),
+        ..Default::default()
+    };
+    let container = engine
+        .client()
+        .create_container(None::<CreateContainerOptions>, body)
+        .await?
+        .id;
+    let listed = engine
+        .client()
+        .list_checkpoints(&container, None::<ListCheckpointsOptions>)
+        .await;
+    engine.remove(&container).await?;
+    if let Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) = listed {
+        eprintln!("skipped: this engine has no container checkpoint endpoint, as with Podman's Docker-compatible API");
+        return Ok(false);
+    }
+    Ok(true)
+}
 
 /// A fresh identifier in the ULID shape.
 pub fn fresh_id() -> String {
