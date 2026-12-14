@@ -33,6 +33,8 @@ mod generic_sync_records_tests;
 mod inspector_task_access_tests;
 #[path = "sdk/inspector.rs"]
 mod inspector_tests;
+#[path = "sdk/inbox.rs"]
+mod inbox_tests;
 #[path = "sdk/issues.rs"]
 mod issue_api_tests;
 #[path = "sdk/message_reactions.rs"]

@@ -20,6 +20,7 @@ mod issue_catalog;
 mod issue_comments;
 mod issue_relationships;
 mod issues;
+mod inbox;
 mod task_lists;
 mod tenant_definitions;
 mod views;
@@ -177,6 +178,15 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 th::ThreadError::RevisionConflict
                 | th::ThreadError::ReplyConflict
                 | th::ThreadError::LabelConflict(_) => ErrorCode::Aborted,
+                _ => ErrorCode::FailedPrecondition,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<board_domain::inbox::InboxError>() {
+            let code = match e {
+                board_domain::inbox::InboxError::Missing => ErrorCode::NotFound,
+                board_domain::inbox::InboxError::RevisionConflict => ErrorCode::Aborted,
+                board_domain::inbox::InboxError::Invalid(_) => ErrorCode::InvalidArgument,
                 _ => ErrorCode::FailedPrecondition,
             };
             return ConnectError::new(code, e.to_string());
@@ -780,6 +790,7 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             revision,
             status_change,
             current_status,
+            ..
         } => {
             out.current_issue_status = current_status.map(status_descriptor).into();
             out.issue_status_change = status_change
