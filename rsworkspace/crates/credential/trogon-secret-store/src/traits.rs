@@ -5,9 +5,20 @@ use trogon_credential_domain::{AuditCorrelationId, CredentialIdentity, Credentia
 use trogon_std::SecretString;
 
 use super::{
-    SecretDestroyReason, SecretMaterial, TokenSetCreateError, TokenSetCreatePolicy, TokenSetLocator, TokenSetRef,
-    TokenSetStoreError,
+    SecretDestroyReason, SecretMaterial, SecretStoreCreateError, TokenSetCreateError, TokenSetCreatePolicy,
+    TokenSetLocator, TokenSetRef, TokenSetStoreError,
 };
+
+/// Creates the first version only when the credential key has no prior versions.
+/// A conflict does not establish which material the existing version contains.
+pub trait SecretStoreCreate: Send + Sync + Clone + 'static {
+    fn create(
+        &self,
+        identity: CredentialIdentity,
+        value: SecretString,
+        correlation_id: &AuditCorrelationId,
+    ) -> impl Future<Output = Result<CredentialRef, SecretStoreCreateError>> + Send;
+}
 
 pub trait SecretStorePut: Send + Sync + Clone + 'static {
     type Error: Error + Send + Sync;

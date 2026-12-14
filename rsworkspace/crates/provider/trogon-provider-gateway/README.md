@@ -137,10 +137,67 @@ and a send/revocation fence belong to the managed gateway path.
 
 ## Set up a provider connection
 
-The operator workflow uses one managed OpenAI Responses route and a key already
-enrolled in platform custody. The Console can export the connection settings.
-The gateway uses the custody reference in the export to look up the key and
-checks the version that the validator used before sending an inference request.
+The operator workflow uses a managed OpenAI Responses route. The project ID
+must match the hierarchy node selected as the connection parent in Provider
+Settings. Keep the key in custody throughout this workflow.
+
+### Enroll a new OpenAI key
+
+Skip enrollment if a matching key already exists. Run the following commands
+on the custody host as a trusted provisioning operator. Use the tenant's NATS
+account public key for `TENANT_ACCOUNT` and its project ID for `PROJECT_ID`.
+
+Create a fresh non-secret plan. Keep it for recovery. Each new plan generates
+a new opaque reference and addresses a different credential.
+
+```sh
+trogon-secrets-service provider-key plan \
+  --tenant "$TENANT_ACCOUNT" --project "$PROJECT_ID" > provider-key.json
+trogon-secrets-service provider-key policy --plan provider-key.json
+```
+
+Have the custodian review and install the printed TOML entry in the release
+policies file. The tenant owners file must assign this project to the tenant.
+Restart the release service to load the policy. The entry authorizes
+`model-validator` and `model-access` to use the authorization header at
+`api.openai.com`. Enrollment rejects a different release scope.
+
+Use a separate secrets-service configuration for the writer with these settings.
+
+- Configure the same tenant owners, policies and credential history as the
+  release service. Enrollment resolves the service configuration without
+  loading the release sealing key or minting a release token.
+- Use the OpenBao control-plane write AppRole with data creation and metadata
+  access. The writer needs no read permission on credential data.
+- Use authenticated NATS and OpenBao over TLS. Permit the writer to inspect
+  the credential stream, read its messages and append events for the approved
+  project. The stream defaults to `CREDENTIAL_EVENTS` with subject
+  `credentials.events.v1.>`. Apply the history protections described above,
+  including deletion and purge protection.
+
+Pipe a single bearer value directly from the approved secret source. The
+example uses `$KEY_SOURCE` for the executable that supplies that input. The
+command refuses interactive terminal input. Standard output contains only
+the inventory entry after the service confirms activation from history.
+
+```sh
+"$KEY_SOURCE" | trogon-secrets-service --config custody-writer.toml \
+  provider-key enroll --plan provider-key.json > custody-entry.json
+```
+
+The writer reserves the credential in JetStream, creates version one with
+OpenBao compare-and-set, checks its metadata and records activation. A second
+submission cannot replace the key. If the reply was lost, recover the
+inventory entry without resubmitting the value.
+
+```sh
+trogon-secrets-service --config custody-writer.toml \
+  provider-key show --plan provider-key.json > recovered-entry.json
+```
+
+Only a matching active initial version produces an entry. If an interrupted
+write remains pending, keep it out of the inventory. Reconcile the pending
+write and any orphaned material with the custodian before using a fresh plan.
 
 ### Publish the enrolled credential
 
@@ -152,7 +209,8 @@ read access. These workloads must be trusted to read the provisioned stream.
 Keep custody administration credentials separate from the workloads that release
 a key.
 
-As the custodian, describe a key already enrolled in the secrets service. The
+Use the enrollment output as `custody-entry.json`. For a previously enrolled
+key, the custodian can instead prepare the following entry. The
 entry contains identifiers only. The secrets service must also authorize the
 model and validator runtimes for the key, host, and authorization header.
 
@@ -169,7 +227,7 @@ model and validator runtimes for the key, host, and authorization header.
 ```
 
 ```sh
-trogon-provider-gateway publish-provider-credential --entry custody-entry.json
+trogon-provider-gateway publish-provider-credential --entry custody-entry.json > provider-credential.json
 ```
 
 The command registers the reference at
@@ -178,8 +236,9 @@ retry works. To reassign the credential or expand its route scope, provision a
 fresh reference. A settings export can name that reference only within its
 authorized tenant, parent, provider, and base URL.
 
-With the trusted inventory reader's NATS identity, export the reference and its
-scope for Provider Settings.
+On success, `provider-credential.json` is ready to import in Provider Settings.
+Keep `custody-entry.json` on the custody host. To recover the import file later,
+use the trusted inventory reader's NATS identity and the reference from the plan.
 
 ```sh
 trogon-provider-gateway export-provider-credential \

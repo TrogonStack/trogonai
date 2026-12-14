@@ -3,7 +3,7 @@
 //! Secret store ports for credential material, and the OpenBao adapter that
 //! implements them.
 //!
-//! Each operation is its own trait ([`SecretStorePut`], [`SecretStoreGet`],
+//! Each operation is its own trait ([`SecretStoreCreate`], [`SecretStorePut`], [`SecretStoreGet`],
 //! [`SecretStoreRotate`], [`SecretStoreRevoke`], [`SecretStoreMetadata`], and
 //! [`SecretStoreDestroy`]), so a caller depends only on the operations it uses.
 //! ADR 0095 token sets use a separate locator and ports
@@ -56,6 +56,7 @@ mod openbao_token_source;
 mod secret_destroy_reason;
 mod secret_material;
 mod secret_store_cas_error;
+mod secret_store_create_error;
 mod secret_store_error;
 mod secret_verifier;
 mod token_set;
@@ -79,6 +80,7 @@ pub use openbao_token_set_material::{OpenBaoStageDestroyer, OpenBaoTokenSetCreat
 pub use secret_destroy_reason::{SecretDestroyReason, SecretDestroyReasonError};
 pub use secret_material::SecretMaterial;
 pub use secret_store_cas_error::SecretStoreCasError;
+pub use secret_store_create_error::SecretStoreCreateError;
 pub use secret_store_error::SecretStoreError;
 pub use secret_verifier::{SecretVerifier, SecretVerifierError};
 pub use token_set::{
@@ -86,9 +88,10 @@ pub use token_set::{
     TokenSetStoreError,
 };
 pub use traits::{
-    SecretStoreCompareAndSet, SecretStoreCorrelatedGet, SecretStoreCorrelatedStageDestroy, SecretStoreCreateTokenSet,
-    SecretStoreDestroy, SecretStoreGet, SecretStoreMetadata, SecretStorePut, SecretStoreRevoke, SecretStoreRotate,
-    SecretStoreTokenSetCompareAndSet, SecretStoreTokenSetDestroy, SecretStoreTokenSetGet,
+    SecretStoreCompareAndSet, SecretStoreCorrelatedGet, SecretStoreCorrelatedStageDestroy, SecretStoreCreate,
+    SecretStoreCreateTokenSet, SecretStoreDestroy, SecretStoreGet, SecretStoreMetadata, SecretStorePut,
+    SecretStoreRevoke, SecretStoreRotate, SecretStoreTokenSetCompareAndSet, SecretStoreTokenSetDestroy,
+    SecretStoreTokenSetGet,
 };
 
 use openbao_app_role_session::OpenBaoAppRoleSession;

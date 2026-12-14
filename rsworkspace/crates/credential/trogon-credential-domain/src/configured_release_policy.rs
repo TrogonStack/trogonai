@@ -42,6 +42,13 @@ impl TryFrom<RuntimeReleasePolicy> for ConfiguredReleasePolicy {
 }
 
 impl ConfiguredReleasePolicy {
+    /// Compare the complete release scope independently of cache duration.
+    pub fn same_scope(&self, other: &Self) -> bool {
+        self.0.allowed_runtime_services() == other.0.allowed_runtime_services()
+            && self.0.allowed_hosts() == other.0.allowed_hosts()
+            && self.0.injection_locations() == other.0.injection_locations()
+    }
+
     pub fn permits(&self, request: &CompleteReleaseRequest) -> Result<(), RuntimeReleaseDeniedError> {
         let request = RuntimeReleaseRequest::new()
             .by_runtime_service(request.runtime_service())

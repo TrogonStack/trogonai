@@ -8,8 +8,9 @@ use trogon_credential_domain::{
 use trogon_std::SecretString;
 
 use super::{
-    SecretDestroyReason, SecretMaterial, SecretStoreCorrelatedGet, SecretStoreDestroy, SecretStoreError,
-    SecretStoreGet, SecretStoreMetadata, SecretStorePut, SecretStoreRevoke, SecretStoreRotate, fingerprint,
+    SecretDestroyReason, SecretMaterial, SecretStoreCorrelatedGet, SecretStoreCreate, SecretStoreCreateError,
+    SecretStoreDestroy, SecretStoreError, SecretStoreGet, SecretStoreMetadata, SecretStorePut, SecretStoreRevoke,
+    SecretStoreRotate, fingerprint,
 };
 
 #[derive(Clone, Default)]
@@ -24,7 +25,7 @@ struct InMemorySecretStoreState {
 }
 
 impl InMemorySecretStore {
-    /// Every correlation id a correlated read was handed, oldest first.
+    /// Every correlation id a correlated operation was handed, oldest first.
     pub async fn correlation_ids(&self) -> Vec<AuditCorrelationId> {
         self.state.lock().await.correlation_ids.clone()
     }
@@ -50,21 +51,16 @@ impl InMemorySecretStoreState {
 
         CredentialRef::new(identity, version)
     }
-}
 
-impl SecretStorePut for InMemorySecretStore {
-    type Error = SecretStoreError;
-
-    async fn put(&self, identity: CredentialIdentity, value: SecretString) -> Result<CredentialRef, Self::Error> {
-        let mut state = self.state.lock().await;
-        let credential = state.next_credential_ref(identity);
+    fn put(&mut self, identity: CredentialIdentity, value: SecretString) -> Result<CredentialRef, SecretStoreError> {
+        let credential = self.next_credential_ref(identity);
         let active_metadata = metadata(&credential, CredentialStatus::Active)?;
-        for (stored_ref, stored) in &mut state.entries {
+        for (stored_ref, stored) in &mut self.entries {
             if stored_ref.key() == credential.key() && stored.metadata.status() == CredentialStatus::Active {
                 stored.metadata = metadata(stored_ref, CredentialStatus::Previous)?;
             }
         }
-        state.entries.insert(
+        self.entries.insert(
             credential.clone(),
             StoredCredential {
                 material: Some(SecretMaterial::plaintext(value)),
@@ -73,6 +69,33 @@ impl SecretStorePut for InMemorySecretStore {
             },
         );
         Ok(credential)
+    }
+}
+
+impl SecretStoreCreate for InMemorySecretStore {
+    async fn create(
+        &self,
+        identity: CredentialIdentity,
+        value: SecretString,
+        correlation_id: &AuditCorrelationId,
+    ) -> Result<CredentialRef, SecretStoreCreateError> {
+        let mut state = self.state.lock().await;
+        state.correlation_ids.push(correlation_id.clone());
+        let key = identity.key();
+        if state.entries.keys().any(|credential| credential.key() == key) {
+            return Err(SecretStoreCreateError::AlreadyExists);
+        }
+        state
+            .put(identity, value)
+            .map_err(|_| SecretStoreCreateError::Unavailable)
+    }
+}
+
+impl SecretStorePut for InMemorySecretStore {
+    type Error = SecretStoreError;
+
+    async fn put(&self, identity: CredentialIdentity, value: SecretString) -> Result<CredentialRef, Self::Error> {
+        self.state.lock().await.put(identity, value)
     }
 }
 

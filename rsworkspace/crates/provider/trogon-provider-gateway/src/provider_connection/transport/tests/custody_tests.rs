@@ -122,11 +122,15 @@ async fn settings_resolve_custody_and_pin_the_validated_key_until_rotation_or_re
         "credential_owner": key.owner_id().as_str(),
         "credential_id": key.credential_id().to_string(),
     });
-    inventory
+    let published = inventory
         .publish(serde_json::from_value::<CustodyEntry>(entry.clone()).unwrap())
         .await
         .unwrap();
     let metadata = inventory.export_metadata(&tenant, REFERENCE).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(&metadata).unwrap(),
+        serde_json::to_value(&published).unwrap()
+    );
     assert_eq!(
         serde_json::to_value(metadata).unwrap(),
         serde_json::json!({
@@ -137,10 +141,14 @@ async fn settings_resolve_custody_and_pin_the_validated_key_until_rotation_or_re
             "base_url": entry["base_url"],
         }),
     );
-    inventory
+    let repeated = inventory
         .publish(serde_json::from_value::<CustodyEntry>(entry.clone()).unwrap())
         .await
         .unwrap();
+    assert_eq!(
+        serde_json::to_value(repeated).unwrap(),
+        serde_json::to_value(published).unwrap()
+    );
     let mut reassigned = entry;
     reassigned["credential_id"] = serde_json::json!(uuid::Uuid::new_v4().to_string());
     assert!(
@@ -374,7 +382,11 @@ async fn custody_fixture(
 ) {
     let owner = CredentialOwnerId::new("model-provider-test").unwrap();
     let credential = CredentialIdentity::derive(
-        CredentialScope::source(owner.clone(), SourceKind::GitHub),
+        CredentialScope::integration(
+            owner.clone(),
+            SourceKind::OpenAi,
+            trogon_credential_domain::SourceIntegrationId::new(REFERENCE).unwrap(),
+        ),
         CredentialKind::SecretToken,
     );
     let key = credential.key();

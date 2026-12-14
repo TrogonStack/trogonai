@@ -21,10 +21,11 @@ use super::openbao_http::{api_url, send_empty, send_json};
 use super::{
     OpenBaoAppRole, OpenBaoAppRoleSession, OpenBaoAuthResponse, OpenBaoCallError, OpenBaoCaller, OpenBaoChildTokens,
     OpenBaoLoginError, OpenBaoSecretStoreConfigError, OpenBaoTokenSource, SecretDestroyReason, SecretMaterial,
-    SecretStoreCasError, SecretStoreCompareAndSet, SecretStoreCreateTokenSet, SecretStoreDestroy, SecretStoreError,
-    SecretStoreGet, SecretStoreMetadata, SecretStorePut, SecretStoreRevoke, SecretStoreRotate,
-    SecretStoreTokenSetCompareAndSet, SecretStoreTokenSetDestroy, SecretStoreTokenSetGet, TokenSetCreateError,
-    TokenSetCreatePolicy, TokenSetLocator, TokenSetRef, TokenSetStoreError, fingerprint,
+    SecretStoreCasError, SecretStoreCompareAndSet, SecretStoreCreate, SecretStoreCreateError,
+    SecretStoreCreateTokenSet, SecretStoreDestroy, SecretStoreError, SecretStoreGet, SecretStoreMetadata,
+    SecretStorePut, SecretStoreRevoke, SecretStoreRotate, SecretStoreTokenSetCompareAndSet, SecretStoreTokenSetDestroy,
+    SecretStoreTokenSetGet, TokenSetCreateError, TokenSetCreatePolicy, TokenSetLocator, TokenSetRef,
+    TokenSetStoreError, fingerprint,
 };
 
 #[derive(Clone)]
@@ -287,6 +288,37 @@ impl OpenBaoTransport {
         match (self, address.scheme()) {
             (Self::TlsRequired, "http") => Err(OpenBaoSecretStoreConfigError::PlaintextAddress),
             _ => Ok(()),
+        }
+    }
+}
+
+impl SecretStoreCreate for OpenBaoSecretStore {
+    async fn create(
+        &self,
+        identity: CredentialIdentity,
+        value: SecretString,
+        correlation_id: &AuditCorrelationId,
+    ) -> Result<CredentialRef, SecretStoreCreateError> {
+        let token = self.token().await.map_err(|_| SecretStoreCreateError::Unavailable)?;
+        let caller = OpenBaoCaller::correlated(token, correlation_id.clone());
+        let endpoint = self
+            .endpoint(OpenBaoEndpoint::Data, &identity.key())
+            .map_err(|_| SecretStoreCreateError::Unavailable)?;
+        let request = OpenBaoConditionalWrite {
+            options: OpenBaoWriteOptions { cas: 0 },
+            data: OpenBaoWriteRequestData { value: value.as_str() },
+        };
+        match send_json::<OpenBaoWriteResponse>(caller.authorize(self.http.post(endpoint)).json(&request)).await {
+            Ok(response) if response.data.version == 1 => {
+                let credential = CredentialRef::new(identity, CredentialVersion::initial());
+                self.describe_stored(&credential, &caller).await;
+                Ok(credential)
+            }
+            Err(OpenBaoCallError::Status {
+                status: StatusCode::BAD_REQUEST,
+                body,
+            }) if is_cas_mismatch(&body) => Err(SecretStoreCreateError::AlreadyExists),
+            _ => Err(SecretStoreCreateError::Unavailable),
         }
     }
 }

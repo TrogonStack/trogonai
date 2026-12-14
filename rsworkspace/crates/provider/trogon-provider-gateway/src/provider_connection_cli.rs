@@ -106,12 +106,13 @@ pub(crate) async fn publish_credential(path: &Path) -> Result<(), ProviderConnec
     let entry: CustodyEntry = read_control_record(path)?;
     let nats = NatsConfig::from_env(&SystemEnv);
     let jetstream = async_nats::jetstream::new(connect_operator(&nats).await?);
-    tokio::time::timeout(NATS_TIMEOUT, async {
+    let metadata = tokio::time::timeout(NATS_TIMEOUT, async {
         ProviderCustodyInventory::open(&jetstream).await?.publish(entry).await
     })
     .await
     .map_err(|_| ProviderConnectionCliError::Timeout)?
-    .map_err(|_| ProviderConnectionCliError::CustodyPublication)
+    .map_err(|_| ProviderConnectionCliError::CustodyPublication)?;
+    write_result(&metadata).await
 }
 
 pub(crate) async fn export_credential(tenant: &str, reference: &str) -> Result<(), ProviderConnectionCliError> {

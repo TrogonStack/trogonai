@@ -42,6 +42,18 @@ pub struct ProviderCredentialMetadata {
     secret_ref: String,
 }
 
+impl From<CustodyEntry> for ProviderCredentialMetadata {
+    fn from(entry: CustodyEntry) -> Self {
+        Self {
+            schema_version: 1,
+            parent_node_id: entry.parent_node_id,
+            provider_id: entry.provider_id,
+            base_url: entry.base_url,
+            secret_ref: entry.secret_ref,
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CustodyInventoryError {
     #[error("could not access the provider credential custody inventory")]
@@ -82,13 +94,7 @@ impl ProviderCustodyInventory {
         reference: &str,
     ) -> Result<ProviderCredentialMetadata, CustodyInventoryError> {
         let entry = self.read_reference(tenant, reference).await?;
-        Ok(ProviderCredentialMetadata {
-            schema_version: 1,
-            parent_node_id: entry.parent_node_id,
-            provider_id: entry.provider_id,
-            base_url: entry.base_url,
-            secret_ref: entry.secret_ref,
-        })
+        Ok(entry.into())
     }
 
     /// Returns only the mapping for this trusted tenant and exact decoded binding.
@@ -178,7 +184,7 @@ impl ProviderCustodyInventory {
 
     /// A custodian can provision an already enrolled key. An existing reference
     /// can only be retried with identical metadata.
-    pub async fn publish(&self, entry: CustodyEntry) -> Result<(), CustodyInventoryError> {
+    pub async fn publish(&self, entry: CustodyEntry) -> Result<ProviderCredentialMetadata, CustodyInventoryError> {
         let tenant = entry.validate()?;
         let subject = subject(&tenant, &entry.secret_ref)?;
         let body = serde_json::to_vec(&entry).map_err(|_| CustodyInventoryError::InvalidEntry)?;
@@ -195,10 +201,10 @@ impl ProviderCustodyInventory {
             .await
             && ack.await.is_ok()
         {
-            return Ok(());
+            return Ok(entry.into());
         }
         if self.read(&subject).await.is_ok_and(|stored| stored == entry) {
-            return Ok(());
+            return Ok(entry.into());
         }
         Err(CustodyInventoryError::PublishUnconfirmed)
     }

@@ -1,9 +1,9 @@
-use trogon_credential_aggregate::proto::{activated_to_proto, decode_pending_write_state};
 use trogon_credential_domain::{CredentialKey, CredentialMetadata};
 use trogon_decider_runtime::{CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
 use trogonai_proto::gateway::credentials::{CredentialStateSnapshotCase, v1};
 
 use super::state::{CredentialDecideError, ensure_active_metadata, ensure_recorded_identity};
+use crate::proto::{activated_to_proto, decode_pending_write_state};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActivateCredentialWrite {

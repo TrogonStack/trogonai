@@ -495,6 +495,83 @@ async fn address_that_cannot_be_a_base_is_a_backend_outage() {
 }
 
 #[tokio::test]
+async fn credential_create_posts_cas_zero_with_correlation_without_reading_material() {
+    let openbao = FakeOpenBao::start_answering_writes_with(json!({ "version": 1 })).await;
+    let store = openbao.store();
+    let expected = discord_bot_token(CredentialVersion::initial());
+    let audit = AuditCorrelationId::new("fixture-create").unwrap();
+    let created = store
+        .create(
+            expected.identity().clone(),
+            SecretString::new(TEST_INPUT).unwrap(),
+            &audit,
+        )
+        .await
+        .unwrap();
+    assert_eq!(created, expected);
+    let requests = openbao.requests.lock().await;
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|request| request.method == Method::POST
+        && request.headers.get(crate::constants::CORRELATION_ID_HEADER).unwrap() == audit.as_str()));
+    assert_eq!(requests[0].path, format!("/v1/{}", store.data_path(&expected.key())));
+    assert_eq!(requests[0].body["options"]["cas"], 0);
+    assert_eq!(
+        requests[1].path,
+        format!("/v1/{}", store.metadata_path(&expected.key()))
+    );
+}
+
+#[tokio::test]
+async fn credential_create_requires_a_confirmed_first_version() {
+    let expected = discord_bot_token(CredentialVersion::initial());
+    let audit = AuditCorrelationId::new("fixture-create").unwrap();
+    for response in [json!({ "version": 0 }), json!({ "version": 2 }), json!({})] {
+        let openbao = FakeOpenBao::start_answering_writes_with(response).await;
+        let result = openbao
+            .store()
+            .create(
+                expected.identity().clone(),
+                SecretString::new(TEST_INPUT).unwrap(),
+                &audit,
+            )
+            .await;
+        assert_eq!(result, Err(SecretStoreCreateError::Unavailable));
+        assert_eq!(openbao.requests.lock().await.len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn credential_create_distinguishes_cas_conflict_from_other_refusals() {
+    let expected = discord_bot_token(CredentialVersion::initial());
+    let audit = AuditCorrelationId::new("fixture-create").unwrap();
+    for (status, body, error) in [
+        (
+            StatusCode::BAD_REQUEST,
+            r#"{"errors":["check-and-set parameter did not match the current version"]}"#,
+            SecretStoreCreateError::AlreadyExists,
+        ),
+        (
+            StatusCode::BAD_REQUEST,
+            r#"{"errors":["invalid request"]}"#,
+            SecretStoreCreateError::Unavailable,
+        ),
+        (StatusCode::FORBIDDEN, "denied", SecretStoreCreateError::Unavailable),
+    ] {
+        let openbao = FakeOpenBao::start_failing_writes(json!({}), status, body).await;
+        let result = openbao
+            .store()
+            .create(
+                expected.identity().clone(),
+                SecretString::new(TEST_INPUT).unwrap(),
+                &audit,
+            )
+            .await;
+        assert_eq!(result, Err(error));
+        assert_eq!(openbao.requests.lock().await.len(), 1);
+    }
+}
+
+#[tokio::test]
 async fn put_with_an_unparseable_write_response_is_a_backend_outage() {
     let openbao = FakeOpenBao::start(None).await;
     let scope = CredentialScope::source(CredentialOwnerId::new("tenant-1").unwrap(), SourceKind::Discord);
@@ -752,6 +829,32 @@ async fn openbao_testcontainer_roundtrips_precise_value() {
     assert_eq!(
         store.metadata_path(&credential.key()),
         format!("secret/metadata/trogonai/tenant-e2e/credentials/{}", credential.id())
+    );
+}
+
+#[tokio::test]
+async fn credential_create_in_openbao_allows_one_writer_and_preserves_its_material() {
+    let server = OpenBaoServer::start().await;
+    let store = server.store();
+    let expected = discord_bot_token(CredentialVersion::initial());
+    let audit = AuditCorrelationId::new("fixture-create").unwrap();
+    let first = SecretString::new("first").unwrap();
+    let second = SecretString::new("second").unwrap();
+    let results = tokio::join!(
+        store.create(expected.identity().clone(), first.clone(), &audit),
+        store.create(expected.identity().clone(), second.clone(), &audit),
+    );
+    let (created, winner) = match results {
+        (Ok(created), Err(SecretStoreCreateError::AlreadyExists)) => (created, first),
+        (Err(SecretStoreCreateError::AlreadyExists), Ok(created)) => (created, second),
+        _ => panic!("expected exactly one create and one conflict"),
+    };
+    assert_eq!(created, expected);
+    let material = store.get(&created).await.unwrap();
+    assert!(material.as_plaintext().unwrap().as_str() == winner.as_str());
+    assert_eq!(
+        store.metadata(&created).await.unwrap().status(),
+        CredentialStatus::Active
     );
 }
 

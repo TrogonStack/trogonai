@@ -33,7 +33,7 @@ pub(crate) enum Command {
         #[arg(long)]
         settings: PathBuf,
     },
-    /// Publish a scoped reference to an already enrolled key as the custody operator.
+    /// Publish an enrolled key reference and print its Provider Settings metadata.
     PublishProviderCredential {
         /// Non-secret custody entry JSON.
         #[arg(long)]

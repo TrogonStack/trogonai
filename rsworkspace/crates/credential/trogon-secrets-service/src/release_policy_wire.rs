@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use trogon_credential_domain::{
     AllowedHosts, AllowedRuntimeServices, ConfiguredReleasePolicy, CredentialId, CredentialKey, CredentialOwnerId,
     InjectionLocation, InjectionLocations, RuntimeReleasePolicy,
@@ -14,7 +14,7 @@ use super::constants::RELEASE_TTL_BOUND;
 /// Runtime services and hosts have no default, so a policy cannot leave one
 /// out and mean any. The injection locations are listed by kind, and a policy
 /// must name at least one of them.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReleasePolicyWire {
     owner_id: String,
@@ -31,6 +31,19 @@ pub(crate) struct ReleasePolicyWire {
 }
 
 impl ReleasePolicyWire {
+    pub(crate) fn for_openai(key: &CredentialKey) -> Self {
+        Self {
+            owner_id: key.owner_id().as_str().to_owned(),
+            credential_id: key.credential_id().to_string(),
+            runtime_services: vec!["model-access".to_owned(), "model-validator".to_owned()],
+            hosts: vec!["api.openai.com".to_owned()],
+            headers: vec!["authorization".to_owned()],
+            query_parameters: vec![],
+            body_fields: vec![],
+            cache_ttl_secs: None,
+        }
+    }
+
     /// The credential this entry is for, with its policy.
     pub(crate) fn into_policy(self) -> Result<(CredentialKey, ConfiguredReleasePolicy), ReleasePolicyEntryError> {
         let owner = CredentialOwnerId::new(&self.owner_id).map_err(ReleasePolicyEntryError::InvalidOwner)?;

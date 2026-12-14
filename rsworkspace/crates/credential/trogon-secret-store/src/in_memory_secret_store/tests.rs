@@ -3,6 +3,34 @@ use trogon_credential_domain::{CredentialKind, CredentialOwnerId, CredentialScop
 use super::*;
 
 #[tokio::test]
+async fn credential_create_never_overwrites_or_reopens_a_key() {
+    let store = InMemorySecretStore::default();
+    let scope = CredentialScope::source(CredentialOwnerId::new("tenant-1").unwrap(), SourceKind::Discord);
+    let identity = CredentialIdentity::derive(scope, CredentialKind::BotToken);
+    let audit = AuditCorrelationId::new("fixture-create").unwrap();
+    let original = SecretString::new("first").unwrap();
+    let credential = store.create(identity.clone(), original.clone(), &audit).await.unwrap();
+    assert_eq!(credential.version(), CredentialVersion::initial());
+    assert_eq!(store.correlation_ids().await, vec![audit.clone()]);
+
+    let retry = || store.create(identity.clone(), SecretString::new("second").unwrap(), &audit);
+    assert_eq!(retry().await, Err(SecretStoreCreateError::AlreadyExists));
+    let material = store.get(&credential).await.unwrap();
+    assert!(material.as_plaintext().unwrap().as_str() == original.as_str());
+    assert_eq!(
+        store.metadata(&credential).await.unwrap().status(),
+        CredentialStatus::Active
+    );
+    store.revoke(&credential).await.unwrap();
+    assert_eq!(retry().await, Err(SecretStoreCreateError::AlreadyExists));
+    store
+        .destroy(&credential, &SecretDestroyReason::new("cleanup").unwrap())
+        .await
+        .unwrap();
+    assert_eq!(retry().await, Err(SecretStoreCreateError::AlreadyExists));
+}
+
+#[tokio::test]
 async fn put_get_rotate_and_revoke_secret() {
     let store = InMemorySecretStore::default();
     let scope = CredentialScope::source(CredentialOwnerId::new("tenant-1").unwrap(), SourceKind::Discord);

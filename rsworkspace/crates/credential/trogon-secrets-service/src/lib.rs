@@ -148,11 +148,15 @@ mod nats_section_wire;
 pub mod oauth_state;
 mod openbao_address;
 mod openbao_address_error;
+#[cfg(test)]
+#[path = "../tests/support/openbao.rs"]
+mod openbao_fixture;
 mod openbao_section_wire;
 mod owner_holding;
 mod owner_tenants;
 pub mod provider_app_client_authentication;
 pub mod provider_grants;
+pub mod provider_key;
 #[cfg(any(test, feature = "test-support"))]
 mod recording_release_audit;
 mod refusal;

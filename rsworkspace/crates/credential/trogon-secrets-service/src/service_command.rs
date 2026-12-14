@@ -12,6 +12,11 @@ pub enum ServiceCommand {
         #[command(subcommand)]
         command: ConfigCommand,
     },
+    /// Plans and enrolls one project-scoped OpenAI credential.
+    ProviderKey {
+        #[command(subcommand)]
+        command: crate::provider_key::ProviderKeyCommand,
+    },
     /// Issues and withdraws executor registrations with the operator's NATS identity.
     ExecutorRegistration {
         #[command(subcommand)]

@@ -1,6 +1,5 @@
 use std::ops::Deref;
 
-use trogon_credential_aggregate::CredentialProtoDecodeError;
 use trogon_credential_domain::{
     CredentialId, CredentialIdentity, CredentialKey, CredentialMetadata, CredentialRef, CredentialStatus,
     CredentialVersion,
@@ -8,23 +7,23 @@ use trogon_credential_domain::{
 use trogon_decider_runtime::{Evolve, StateSnapshot};
 use trogonai_proto::gateway::credentials::{state_v1, v1};
 
+use crate::CredentialProtoDecodeError;
+
 #[repr(transparent)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct CredentialState(state_v1::CredentialStateSnapshot);
 
 impl Default for CredentialState {
     fn default() -> Self {
-        Self(state_v1::CredentialStateSnapshot {
-            state: Some(state_v1::CredentialMissingState {}.into()),
-        })
+        Self(crate::initial_state())
     }
 }
 
 impl Evolve<v1::CredentialEvent> for CredentialState {
-    type Error = trogon_credential_aggregate::CredentialEvolveError;
+    type Error = crate::CredentialEvolveError;
 
     fn evolve(self, event: &v1::CredentialEvent) -> Result<Self, Self::Error> {
-        trogon_credential_aggregate::evolve(self.0, event).map(Self)
+        crate::evolve(self.0, event).map(Self)
     }
 }
 
@@ -103,7 +102,7 @@ pub enum CredentialDecideError {
     InvalidProto(#[from] CredentialProtoDecodeError),
 }
 
-pub(crate) fn ensure_active_metadata(metadata: &CredentialMetadata) -> Result<(), CredentialDecideError> {
+pub fn ensure_active_metadata(metadata: &CredentialMetadata) -> Result<(), CredentialDecideError> {
     let status = metadata.status();
     if status != CredentialStatus::Active {
         return Err(CredentialDecideError::MetadataNotActive { status });
@@ -112,7 +111,7 @@ pub(crate) fn ensure_active_metadata(metadata: &CredentialMetadata) -> Result<()
 }
 
 /// Holds a command to the identity its stream recorded.
-pub(crate) fn ensure_recorded_identity(
+pub fn ensure_recorded_identity(
     recorded: &CredentialIdentity,
     command: &CredentialIdentity,
 ) -> Result<(), CredentialDecideError> {
@@ -123,10 +122,7 @@ pub(crate) fn ensure_recorded_identity(
 }
 
 /// Holds a command to the identity and version its stream recorded.
-pub(crate) fn ensure_recorded_ref(
-    recorded: &CredentialRef,
-    command: &CredentialRef,
-) -> Result<(), CredentialDecideError> {
+pub fn ensure_recorded_ref(recorded: &CredentialRef, command: &CredentialRef) -> Result<(), CredentialDecideError> {
     ensure_recorded_identity(recorded.identity(), command.identity())?;
     if recorded.version() != command.version() {
         return Err(CredentialDecideError::VersionMismatch {

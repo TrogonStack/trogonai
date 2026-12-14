@@ -12,6 +12,7 @@ pub enum SourceKind {
     LiveKit,
     MicrosoftGraph,
     Notion,
+    OpenAi,
     Plaid,
     Sentry,
     Slack,
@@ -22,7 +23,7 @@ pub enum SourceKind {
 }
 
 impl SourceKind {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Datadog,
         Self::Discord,
         Self::GitHub,
@@ -33,6 +34,7 @@ impl SourceKind {
         Self::LiveKit,
         Self::MicrosoftGraph,
         Self::Notion,
+        Self::OpenAi,
         Self::Plaid,
         Self::Sentry,
         Self::Slack,
@@ -58,6 +60,7 @@ impl SourceKind {
             Self::LiveKit => "livekit",
             Self::MicrosoftGraph => "microsoft_graph",
             Self::Notion => "notion",
+            Self::OpenAi => "openai",
             Self::Plaid => "plaid",
             Self::Sentry => "sentry",
             Self::Slack => "slack",
