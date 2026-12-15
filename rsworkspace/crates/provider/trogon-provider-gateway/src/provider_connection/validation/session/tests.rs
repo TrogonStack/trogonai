@@ -1,3 +1,7 @@
+mod history;
+mod managed;
+mod plan;
+
 use async_nats::jetstream::stream::Config;
 use nkeys::KeyPair;
 use trogon_credential_domain::{CredentialId, CredentialKey, CredentialOwnerId, CredentialVersion};
@@ -16,7 +20,7 @@ use crate::provider_connection::{
 };
 
 #[tokio::test]
-async fn live_route_requires_matching_project_catalog_binding_and_active_credential_receipt() {
+async fn managed_session_requires_signed_ready_and_live_provider_authority() {
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let js = server.jetstream().await;
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
@@ -64,18 +68,6 @@ async fn live_route_requires_matching_project_catalog_binding_and_active_credent
         &credential_digest(&credential),
     )
     .await;
-    let routes = SessionRoutes::new(
-        tenant.clone(),
-        NatsToken::new("workspace").unwrap(),
-        ProviderConnectionHistory::new(js.get_stream(stream).await.unwrap(), prefix).unwrap(),
-        ProviderValidationReceipts::open(&js).await.unwrap(),
-        ProviderCustodyInventory::open(&js).await.unwrap(),
-        EvidenceStore {
-            tenant: tenant.clone(),
-            reply: Reply::Missing,
-        },
-        attestation::tests::NoLaunch,
-    );
     let route: ResolvedModelRoute = serde_json::from_value(serde_json::json!({
         "providerModel":{"value":model},
         "protocol":"PROVIDER_PROTOCOL_OPENAI_RESPONSES",
@@ -86,10 +78,11 @@ async fn live_route_requires_matching_project_catalog_binding_and_active_credent
         "credentialConfigurationDigest":binding.configuration_digest.as_option().unwrap()
     }))
     .unwrap();
-    assert!(matches!(
-        routes.check_binding(project, &route).await,
-        Err(SessionRouteError::Route)
-    ));
+    let provider = ProviderConnectionHistory::new(js.get_stream(stream).await.unwrap(), prefix).unwrap();
+    let (mut session, mut routes) =
+        managed::ManagedSession::start(&js, &tenant, project, route.clone(), provider).await;
+    session.mark_ready(&routes).await;
+    assert!(matches!(session.verify(&routes).await, Err(SessionRouteError::Route)));
     let pending = management.read(&tenant, &connection).await.unwrap();
     let verified = routes
         .receipts
@@ -107,14 +100,15 @@ async fn live_route_requires_matching_project_catalog_binding_and_active_credent
         .await
         .unwrap();
     assert!(matches!(
-        routes.check_binding(project, &route).await,
+        session.verify(&routes).await,
         Err(SessionRouteError::Credential)
     ));
     routes.inventory.publish(serde_json::from_value(serde_json::json!({
         "tenant":tenant.as_str(),"secret_ref":reference,"parent_node_id":project,"provider_id":"openai",
         "base_url":"https://api.openai.com/v1","credential_owner":project,"credential_id":credential.credential_id().to_string()
     })).unwrap()).await.unwrap();
-    assert_eq!(routes.check_binding(project, &route).await.unwrap().version(), version);
+    session.check_authority(&mut routes).await;
+    assert_eq!(session.verify(&routes).await.unwrap().credential().version(), version);
     assert!(matches!(
         routes.check_binding("another", &route).await,
         Err(SessionRouteError::Route)
@@ -152,10 +146,10 @@ async fn live_route_requires_matching_project_catalog_binding_and_active_credent
         )
         .await
         .unwrap();
-    assert!(matches!(
-        routes.check_binding(project, &route).await,
-        Err(SessionRouteError::Route)
-    ));
+    assert!(matches!(session.verify(&routes).await, Err(SessionRouteError::Route)));
+    session.check_changed_evidence(&js, &routes).await;
+    session.history.cancel().await;
+    assert!(matches!(session.verify(&routes).await, Err(SessionRouteError::Attempt)));
 }
 
 enum Reply {

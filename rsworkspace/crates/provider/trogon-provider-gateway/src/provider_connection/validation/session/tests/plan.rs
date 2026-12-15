@@ -1,0 +1,237 @@
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use buffa::{Message, MessageName};
+use serde_json::json;
+use sha2::{Digest as _, Sha256};
+use trogon_identity_types::SubjectPrincipal;
+use trogon_session_plan::{
+    DelegationOwnerContext, ManagedPlanAdmission, ManagedPlanSourceLease, PlanError, PlanOwnerContext, PlanOwners,
+    PlanSourceLease, RegisteredPlanDecoder, RuntimePlanInterpreter,
+    wire::{agent, plan},
+};
+use trogon_session_store::{SessionAdmissionLease, SessionKey, wire};
+
+fn digest(bytes: &[u8]) -> agent::Digest {
+    agent::Digest {
+        algorithm: "sha256".into(),
+        value: Sha256::digest(bytes).to_vec(),
+    }
+}
+
+fn contract(name: &str) -> agent::ConfigurationContractRef {
+    agent::ConfigurationContractRef {
+        message_type: name.into(),
+        version: "1".into(),
+        definition_digest: digest(name.as_bytes()).into(),
+    }
+}
+
+fn native(name: &str, bytes: Vec<u8>) -> agent::NativeConfiguration {
+    agent::NativeConfiguration {
+        contract: contract(name).into(),
+        configuration_digest: digest(&bytes).into(),
+        configuration_bytes: bytes,
+    }
+}
+
+pub(super) fn managed(
+    project: &str,
+    mut route: plan::ResolvedModelRoute,
+) -> (
+    ManagedPlanAdmission<Owners>,
+    wire::CreateSession,
+    plan::SessionExecutionPlan,
+) {
+    let selection = agent::ModelSelection {
+        version_ref: route.catalog_pin.version_ref.clone(),
+        definition_digest: route.catalog_pin.definition_digest.clone(),
+        parameters: native("google.protobuf.Empty", vec![]).into(),
+    };
+    let settings = native(agent::ModelSelection::FULL_NAME, selection.encode_to_vec());
+    route.contract_version = Some(1);
+    route.contract = contract(plan::ResolvedModelRoute::FULL_NAME).into();
+    route.model_selection_digest = settings.configuration_digest.clone();
+    route.driver = plan::ModelDriverRef {
+        driver_id: Some("responses".into()),
+        version: Some("1".into()),
+        definition_digest: digest(b"responses").into(),
+        translation_contract: contract("fixture.Translation").into(),
+    }
+    .into();
+
+    let implementation: agent::AgentImplementation = serde_json::from_value(json!({
+        "registeredExtension":{"extensionId":"runtime","version":"1"},
+        "definitionDigest":digest(b"runtime")
+    }))
+    .unwrap();
+    let mut source = agent::AgentConfiguration {
+        runtime: implementation.clone().into(),
+        contract_version: 1,
+        description: "Managed provider fixture".into(),
+        ..Default::default()
+    };
+    let any = source.settings.get_or_insert_default();
+    any.type_url = agent::ModelSelection::TYPE_URL.into();
+    any.value = settings.configuration_bytes.clone().into();
+    let original = source.encode_to_vec();
+    let configuration = agent::AgentConfigurationRef {
+        configuration_digest: digest(&original).into(),
+    };
+    let revision = agent::AgentRevisionRef {
+        agent_id: "agent".into(),
+        revision_number: 1,
+        configuration: configuration.clone().into(),
+    };
+    let contract_ref = RegisteredPlanDecoder::managed_primary_contract();
+    let plan: plan::SessionExecutionPlan = serde_json::from_value(json!({
+        "contractVersion":1, "contract":contract_ref, "sessionId":"session", "projectId":{"value":project},
+        "agentRevision":revision, "effectiveConfiguration":configuration, "implementation":implementation,
+        "runtimeSettings":settings, "effectiveRuntimeConfiguration":settings,
+        "variables":{"values":{}}, "modelAccess":{"managed":{"primary":{"selection":selection,"route":route}}},
+        "compaction":{"noPlatformCompaction":{}}, "executionContract":settings.contract.as_option().unwrap(),
+        "workingDirectory":{
+            "checkout":{"checkoutId":"checkout","uri":"git+ssh://example.test/project","revision":"revision"},
+            "relativePath":"", "filesystemContract":contract("fixture.Filesystem")
+        }
+    }))
+    .unwrap();
+    let plan_bytes = plan.encode_to_vec();
+    let command = wire::CreateSession {
+        session_id: "session".into(),
+        checkout_ref: plan.working_directory.checkout.clone(),
+        execution_plan: wire::StoredSessionExecutionPlan {
+            plan_digest: wire::Digest {
+                algorithm: "sha256".into(),
+                value: Sha256::digest(&plan_bytes).to_vec(),
+            }
+            .into(),
+            plan_bytes,
+        }
+        .into(),
+        candidate_ref: Default::default(),
+    };
+    let owners = Owners {
+        project: project.into(),
+        revision,
+        original,
+        implementation,
+        settings,
+        route,
+        deadline: Instant::now() + Duration::from_secs(60),
+    };
+    (
+        ManagedPlanAdmission::new(contract_ref, Arc::new(owners)).unwrap(),
+        command,
+        plan,
+    )
+}
+
+// Keep the approved provider route and the original native settings outside the submitted plan.
+#[derive(Clone)]
+pub(super) struct Owners {
+    project: String,
+    revision: agent::AgentRevisionRef,
+    original: Vec<u8>,
+    implementation: agent::AgentImplementation,
+    settings: agent::NativeConfiguration,
+    route: plan::ResolvedModelRoute,
+    deadline: Instant,
+}
+
+impl PlanOwners for Owners {
+    type SourceLease = Self;
+    type PlanLease = Self;
+
+    async fn authorize_source(&self, caller: &SubjectPrincipal, key: &SessionKey) -> Result<Self, PlanError> {
+        if caller != &SubjectPrincipal::from_tokens("person", "fixture").unwrap() || key != &super::session_key() {
+            return Err(PlanError::SourceUnavailable);
+        }
+        self.require_live()?;
+        Ok(self.clone())
+    }
+
+    async fn admit_plan(&self, context: PlanOwnerContext<'_>) -> Result<Self, PlanError> {
+        self.authorize_source(context.caller, context.key).await
+    }
+
+    async fn authorize_delegation(&self, _: DelegationOwnerContext<'_>) -> Result<Self, PlanError> {
+        Err(PlanError::UnsupportedRuntime)
+    }
+}
+
+impl SessionAdmissionLease for Owners {
+    type Error = PlanError;
+
+    fn require_live(&self) -> Result<(), PlanError> {
+        (Instant::now() < self.deadline)
+            .then_some(())
+            .ok_or(PlanError::AuthorityWithdrawn)
+    }
+
+    fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
+    async fn withdrawn(&self) {
+        tokio::time::sleep_until(self.deadline.into()).await;
+    }
+}
+
+impl PlanSourceLease for Owners {
+    fn revision(&self) -> &agent::AgentRevisionRef {
+        &self.revision
+    }
+    fn original_configuration(&self) -> Result<&[u8], PlanError> {
+        self.require_live()?;
+        Ok(&self.original)
+    }
+    fn candidate(&self) -> Option<&wire::CandidateRef> {
+        None
+    }
+    fn project_id(&self) -> &str {
+        &self.project
+    }
+    fn interpreter(&self) -> &dyn RuntimePlanInterpreter {
+        self
+    }
+}
+
+impl RuntimePlanInterpreter for Owners {
+    fn implementation(&self) -> &agent::AgentImplementation {
+        &self.implementation
+    }
+    fn settings_contract(&self) -> &agent::ConfigurationContractRef {
+        &self.settings.contract
+    }
+    fn settings_type_url(&self) -> &str {
+        agent::ModelSelection::TYPE_URL
+    }
+    fn execution_contract(&self) -> &agent::ConfigurationContractRef {
+        self.settings_contract()
+    }
+    fn validate_and_project(
+        &self,
+        original: &agent::AgentConfiguration,
+        _: &plan::SessionExecutionPlan,
+    ) -> Result<agent::NativeConfiguration, PlanError> {
+        if original.settings.value.as_ref() != self.settings.configuration_bytes {
+            return Err(PlanError::OriginalSourceMismatch);
+        }
+        Ok(self.settings.clone())
+    }
+}
+
+impl ManagedPlanSourceLease for Owners {
+    fn primary_model(&self, original: &agent::AgentConfiguration) -> Result<plan::ResolvedModel, PlanError> {
+        self.require_live()?;
+        let selection = agent::ModelSelection::decode_from_slice(original.settings.value.as_ref())
+            .map_err(|_| PlanError::OriginalSourceMismatch)?;
+        Ok(plan::ResolvedModel {
+            selection: selection.into(),
+            route: self.route.clone().into(),
+        })
+    }
+}

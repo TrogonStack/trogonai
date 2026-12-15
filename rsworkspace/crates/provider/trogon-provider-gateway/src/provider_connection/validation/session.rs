@@ -4,9 +4,11 @@
 mod attestation;
 mod constants;
 mod object_store;
+mod supervisor;
 
 pub use attestation::{ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadyLaunchAuthority, ReadySignatures};
 pub use object_store::{JetStreamReadyEvidencePublisher, JetStreamReadyEvidenceReader, ready_evidence_object_name};
+pub use supervisor::{AttemptConfirmationKey, SupervisorReady};
 
 use std::time::Duration;
 

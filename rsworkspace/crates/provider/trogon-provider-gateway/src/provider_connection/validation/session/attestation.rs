@@ -30,6 +30,7 @@ pub trait ReadyLaunchAuthority: Send + Sync {
 
 /// Measured by the supervisor. Independently reconstructed by the gateway
 /// from the authorized launch. All artifact and configuration hashes are SHA-256.
+#[derive(Clone)]
 pub struct ReadyLaunch {
     pub tenant: TenantAccount,
     pub key: SessionKey,

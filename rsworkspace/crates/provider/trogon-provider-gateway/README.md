@@ -702,7 +702,7 @@ from the request or evidence bucket. Return a revocable lease with a bounded
 deadline. Withdrawal or expiry during provider lookup rejects the result.
 
 The gateway calls `SessionRuntime::authorize_ready_evidence` and uses the
-opaque locator from that authorized Session history. The reader must scope the lookup to
+opaque locator from that authorized Session history. Scope the lookup to
 the tenant, Session key and execution attempt and stream the entire object.
 Opening and reading share a five-second deadline. Empty objects and objects
 larger than 64 KiB fail verification.
@@ -720,18 +720,28 @@ identity with the reader permissions plus publication on
 `$O.<bucket>.C.*` and `$O.<bucket>.M.*`. Keep write access off the gateway
 reader.
 
-Use `ReadyLaunch::challenge` with the actual measured launch and
-`ReadyConfiguration`. Include the admitted plan digest, registered extension
-id and version, definition digest, original AgentConfiguration digest and
-effective native configuration digest. Sign `supervisor_message()` with the
-supervisor's Ed25519 key and `confirmation_message()` with the separate
-attempt key. Keep both private keys in the supervisor. Pass the signatures
-to `ReadyChallenge::seal` and call `publish` with the tenant, Session key,
-attempt and exact returned bytes. It chooses a fresh opaque locator, writes the
-object and verifies the stored bytes within five seconds. Put the returned
-claim in `ready_attestation_ref` and reuse it when retrying the Ready
-transition. A failed publication can leave an unreferenced object. Never
-announce readiness without a confirmed claim.
+For each execution attempt, the supervisor performs these steps.
+
+1. Generate an `AttemptConfirmationKey`. Register its `public_key()` with
+   the launch authority through the authenticated launch channel. Keep the
+   private key in the supervisor.
+2. Call `prepare` on the key with the measured `ReadyLaunch`, the
+   `ReadyConfiguration` and the bound publisher. Supply the plan digest,
+   registered extension id and version, definition digest, original
+   AgentConfiguration digest and effective native configuration digest.
+   The key can prepare only one attempt.
+3. Sign `SupervisorReady::supervisor_message()` with the authenticated
+   supervisor's Ed25519 signer. Pass that signature to
+   `SupervisorReady::publish`. It adds the confirmation signature, verifies
+   both signatures and reads back the stored object before returning a claim.
+4. Record that claim in `ready_attestation_ref`. Retain the same
+   `SupervisorReady` handle for the life of the attempt. Concurrent retries
+   reuse the confirmed claim and recheck its bytes. A missing or changed
+   object fails the retry. A failed initial write can leave an unreferenced
+   object. Never announce readiness without a confirmed claim.
+
+If the supervisor exits, end the attempt. A replacement starts with a fresh
+key and a new launch record.
 
 In the gateway, bind `JetStreamReadyEvidenceReader::bind` to the same
 bucket, tenant and Session namespace. Give both the reader and the launch

@@ -190,23 +190,9 @@ async fn signed_object_round_trip_and_integrity_alone_cannot_prove_possession() 
     }
 }
 
-pub(crate) struct NoLaunch;
 pub(crate) struct Lease {
-    live: watch::Receiver<bool>,
-    deadline: Instant,
-}
-
-impl ReadyLaunchAuthority for NoLaunch {
-    type Lease = Lease;
-
-    async fn authorize(
-        &self,
-        _: &TenantAccount,
-        _: &SessionKey,
-        _: &str,
-    ) -> Result<Option<(ReadyLaunch, Lease)>, SessionRouteError> {
-        Ok(None)
-    }
+    pub(crate) live: watch::Receiver<bool>,
+    pub(crate) deadline: Instant,
 }
 
 impl SessionAdmissionLease for Lease {

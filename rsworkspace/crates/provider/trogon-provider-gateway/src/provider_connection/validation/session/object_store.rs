@@ -77,6 +77,24 @@ impl JetStreamReadyEvidencePublisher {
         Ok(Self { store, reader })
     }
 
+    pub(super) async fn confirm(
+        &self,
+        launch: &super::ReadyLaunch,
+        claim: &wire::ClaimCheck,
+    ) -> Result<(), super::SessionRouteError> {
+        super::read_attestation(
+            &self.reader,
+            &launch.tenant,
+            &launch.key,
+            &launch.attempt,
+            &claim.storage_ref,
+            ATTESTATION_TIMEOUT,
+            |stored| claim.digest.algorithm == "sha256" && claim.digest.value == Sha256::digest(stored).as_slice(),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// Use the returned claim as ready_attestation_ref. Retain that exact
     /// claim across retries of the Ready transition.
     pub async fn publish(
