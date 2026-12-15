@@ -1,6 +1,6 @@
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
 import { createConnectTransport } from '@connectrpc/connect-web';
-import { ProviderCredentialService } from '@trogonai/proto';
+import { ProviderCredentialService, ProviderEnrollmentService } from '@trogonai/proto';
 
 import { parseSecretRefId, type SecretRefId } from '@/features/secrets/domain/secret-ref';
 
@@ -9,15 +9,23 @@ export const openAI = { providerId: 'openai', baseUrl: 'https://api.openai.com/v
 const sessionFetch: typeof fetch = (url, init) =>
   fetch(url, { ...init, credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store' });
 
-const directory = createClient(
-  ProviderCredentialService,
-  createConnectTransport({
-    baseUrl: window.location.origin,
-    useBinaryFormat: true,
-    fetch: sessionFetch,
-    defaultTimeoutMs: 15_000,
-  }),
-);
+const transport = createConnectTransport({
+  baseUrl: window.location.origin,
+  useBinaryFormat: true,
+  fetch: sessionFetch,
+  defaultTimeoutMs: 15_000,
+});
+const directory = createClient(ProviderCredentialService, transport);
+const enrollment = createClient(ProviderEnrollmentService, transport);
+
+export async function enrollReference(
+  parentNodeId: string,
+  secretRef: SecretRefId,
+  signal: AbortSignal,
+): Promise<void> {
+  const reply = await enrollment.enrollApprovedCredential({ parentNodeId, secretRef }, { signal, timeoutMs: 45_000 });
+  if (reply.secretRef !== secretRef) throw new ConnectError('Enrollment reference mismatch', Code.DataLoss);
+}
 
 export async function listReferences(parentNodeId: string, signal: AbortSignal): Promise<SecretRefId[]> {
   const { secretRefs } = await directory.listEligibleCredentials({ parentNodeId, ...openAI }, { signal });

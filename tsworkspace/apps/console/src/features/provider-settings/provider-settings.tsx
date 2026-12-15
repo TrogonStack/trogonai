@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import type { SecretRefId } from '@/features/secrets/domain/secret-ref';
 
 import { openAI } from './directory';
@@ -43,10 +44,23 @@ function ReferenceRow({ reference }: { reference: SecretRefId }) {
 }
 
 export default function ProviderSettings() {
-  const { state, project, clear, lookup, logout } = useDirectory();
+  const {
+    state,
+    project,
+    invalidProject,
+    reference,
+    invalidReference,
+    signedOut,
+    canLookup,
+    canEnroll,
+    clear,
+    lookup,
+    editReference,
+    enroll,
+    logout,
+  } = useDirectory();
   const signingOut = state.kind === 'signing-out';
-  const signedOut = state.kind === 'sign-in' || state.kind === 'signed-out';
-  const invalid = new TextEncoder().encode(project.trim()).length > 256;
+  const enrolling = state.kind === 'enrolling';
   return (
     <ThemeProvider>
       <div className="border-sidebar-border bg-sidebar/95 border-b">
@@ -61,7 +75,7 @@ export default function ProviderSettings() {
           {!signingOut ? (
             <form action="/auth/login" method="post" onSubmit={() => clear()}>
               <Button type="submit" variant="outline">
-                {state.kind === 'loaded' ? 'Switch account' : 'Sign in'}
+                {state.kind === 'loaded' || state.kind === 'enrolled' ? 'Switch account' : 'Sign in'}
               </Button>
             </form>
           ) : null}
@@ -76,7 +90,7 @@ export default function ProviderSettings() {
         <PageHeader
           eyebrow="Model access"
           title="Provider settings"
-          description="Find an enrolled OpenAI credential for a project and copy its reference for your provider connection."
+          description="Find OpenAI credentials for a project or enroll an approved reference for your provider connection."
         />
         <Card>
           <CardHeader className="justify-start">
@@ -91,7 +105,7 @@ export default function ProviderSettings() {
               className="flex flex-col gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!invalid) void lookup();
+                void lookup();
               }}
             >
               <Label htmlFor="provider-project">Project ID</Label>
@@ -103,16 +117,16 @@ export default function ProviderSettings() {
                   spellCheck={false}
                   autoCapitalize="none"
                   placeholder="Enter your project ID"
-                  aria-invalid={invalid}
+                  aria-invalid={invalidProject}
                   value={project}
                   disabled={signingOut}
                   onChange={(event) => clear(event.currentTarget.value)}
                 />
-                <Button type="submit" disabled={signingOut || state.kind === 'loading' || !project.trim() || invalid}>
+                <Button type="submit" disabled={!canLookup}>
                   <SearchIcon /> {state.kind === 'loading' ? 'Searching…' : 'Find credentials'}
                 </Button>
               </div>
-              {invalid ? (
+              {invalidProject ? (
                 <p role="alert" className="text-danger-ink text-sm">
                   Project IDs must fit within 256 bytes.
                 </p>
@@ -132,7 +146,7 @@ export default function ProviderSettings() {
           ) : null}
           {signedOut ? (
             <p role="status" className="text-sm">
-              {state.kind === 'signed-out' ? 'Signed out. ' : null}Sign in to view project credentials.
+              {state.kind === 'signed-out' ? 'Signed out. ' : null}Sign in to view or enroll project credentials.
             </p>
           ) : null}
           {state.kind === 'loaded' ? (
@@ -149,13 +163,71 @@ export default function ProviderSettings() {
                 </ul>
               ) : (
                 <CardContent className="text-muted-foreground text-sm">
-                  No OpenAI credentials are available for this project. Check the project ID or ask an operator to
-                  enroll a key.
+                  No OpenAI credentials are available for this project. Check the project ID or enroll an approved
+                  reference below.
                 </CardContent>
               )}
             </Card>
           ) : null}
         </section>
+        {!signedOut && !signingOut ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>Enroll an OpenAI credential</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <form
+                className="flex flex-col gap-2"
+                aria-busy={enrolling}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void enroll();
+                }}
+              >
+                <p id="enrollment-help" className="text-muted-foreground text-sm">
+                  An operator must first place the key in custody. Use the reference from the approved enrollment plan
+                  for the project above. Never paste an API key.
+                </p>
+                <Label htmlFor="approved-reference">Approved custody reference</Label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Textarea
+                    id="approved-reference"
+                    rows={1}
+                    className="min-h-8 flex-1 resize-none py-1 font-mono"
+                    placeholder="43-character reference"
+                    autoComplete="off"
+                    spellCheck={false}
+                    autoCapitalize="none"
+                    required
+                    aria-invalid={invalidReference}
+                    aria-describedby={invalidReference ? 'enrollment-help reference-error' : 'enrollment-help'}
+                    value={reference}
+                    disabled={enrolling || !project.trim()}
+                    onChange={(event) => editReference(event.currentTarget.value)}
+                  />
+                  <Button type="submit" disabled={!canEnroll}>
+                    <KeyRoundIcon /> {enrolling ? 'Enrolling…' : 'Enroll credential'}
+                  </Button>
+                </div>
+                {invalidReference ? (
+                  <p id="reference-error" role="alert" className="text-danger-ink text-sm">
+                    Use exactly 43 letters, digits, underscores or hyphens, with no spaces or line breaks.
+                  </p>
+                ) : null}
+                {state.kind === 'enrollment-failed' ? (
+                  <p role="alert" className="text-danger-ink text-sm">
+                    {state.message}
+                  </p>
+                ) : null}
+                {state.kind === 'enrolled' ? (
+                  <p role="status" className="text-sm">
+                    Enrollment confirmed. Select Find credentials to refresh this project.
+                  </p>
+                ) : null}
+              </form>
+            </CardContent>
+          </Card>
+        ) : null}
       </main>
     </ThemeProvider>
   );

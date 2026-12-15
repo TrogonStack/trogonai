@@ -1,4 +1,4 @@
-//! Single-tenant Console relay. Only the credential directory is browser-facing.
+//! Single-tenant Console relay. The directory and approved enrollment run on separate workloads.
 mod oidc;
 mod relay;
 mod sessions;

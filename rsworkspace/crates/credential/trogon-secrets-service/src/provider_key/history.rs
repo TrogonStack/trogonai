@@ -51,6 +51,19 @@ impl History {
         store: &(impl SecretStoreCreate + SecretStoreMetadata),
         value: SecretString,
     ) -> Result<(), Error> {
+        self.enroll_checked(slot, store, value, || async { Ok(()) }).await
+    }
+
+    pub(super) async fn enroll_checked<F>(
+        &self,
+        slot: &Authorized,
+        store: &(impl SecretStoreCreate + SecretStoreMetadata),
+        value: SecretString,
+        check: impl Fn() -> F + Send,
+    ) -> Result<(), Error>
+    where
+        F: std::future::Future<Output = Result<(), Error>> + Send,
+    {
         let identity = &slot.identity;
         let subject = credential_event_subject(&identity.key()).map_err(|_| Error::Plan)?;
         let command = identity
@@ -64,6 +77,8 @@ impl History {
         let position = self
             .append(subject.clone(), 0, command.event_id(0), events.into_vec())
             .await?;
+        // Withdrawal after reservation leaves a pending slot for the custodian.
+        check().await?;
         let created = store
             .create(identity.clone(), value, &correlation)
             .await
@@ -75,6 +90,7 @@ impl History {
         if metadata.reference() != &created {
             return Err(Error::Unconfirmed);
         }
+        check().await?;
         let activate = ActivateCredentialWrite::new(metadata);
         let (_, events) = evaluate_decision(pending, &activate).map_err(|_| Error::Unconfirmed)?;
         self.append(subject, position.as_u64(), command.event_id(1), events.into_vec())
@@ -107,11 +123,17 @@ impl History {
     }
 
     pub(super) async fn active_entry(&self, slot: &Authorized) -> Result<String, Error> {
-        let state = JetStreamCredentialStates::new(self.stream.clone())
+        self.enrollment(slot).await?.ok_or(Error::Inactive)
+    }
+
+    pub(super) async fn enrollment(&self, slot: &Authorized) -> Result<Option<String>, Error> {
+        let Some(state) = JetStreamCredentialStates::new(self.stream.clone())
             .read(&slot.identity.key())
             .await
             .map_err(|_| Error::History)?
-            .ok_or(Error::Inactive)?;
+        else {
+            return Ok(None);
+        };
         let Some(CredentialStateSnapshotCase::Active(active)) = state.state.as_ref() else {
             return Err(Error::Inactive);
         };
@@ -119,7 +141,7 @@ impl History {
         if stored != CredentialRef::new(slot.identity.clone(), CredentialVersion::initial()) {
             return Err(Error::Inactive);
         }
-        Ok(slot.entry())
+        Ok(Some(slot.entry()))
     }
 }
 

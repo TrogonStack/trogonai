@@ -42,6 +42,7 @@ export * from './gen/trogonai/model_access/provider_management/v1alpha1/configur
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/credential_service_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/discovery_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/endpoint_pb';
+export * from './gen/trogonai/model_access/provider_management/v1alpha1/enrollment_service_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/federation_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/formats_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/management_pb';

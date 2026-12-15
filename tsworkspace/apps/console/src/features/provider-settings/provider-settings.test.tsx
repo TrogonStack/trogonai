@@ -1,7 +1,12 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ListEligibleCredentialsRequestSchema, ListEligibleCredentialsResponseSchema } from '@trogonai/proto';
+import {
+  EnrollApprovedCredentialRequestSchema,
+  EnrollApprovedCredentialResponseSchema,
+  ListEligibleCredentialsRequestSchema,
+  ListEligibleCredentialsResponseSchema,
+} from '@trogonai/proto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ProviderSettings from './provider-settings';
@@ -10,6 +15,16 @@ const first = 'a'.repeat(43);
 const second = 'b'.repeat(43);
 const listPath =
   '/trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService/ListEligibleCredentials';
+const enrollPath =
+  '/trogonai.model_access.provider_management.v1alpha1.ProviderEnrollmentService/EnrollApprovedCredential';
+
+function confirmed(secretRef: string) {
+  const body = toBinary(
+    EnrollApprovedCredentialResponseSchema,
+    create(EnrollApprovedCredentialResponseSchema, { secretRef }),
+  );
+  return new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
+}
 
 function success(...secretRefs: string[]) {
   const body = toBinary(
@@ -37,6 +52,13 @@ function setup() {
   return { user, request, project, search };
 }
 
+function enrollmentForm() {
+  const input = screen.getByRole('textbox', { name: 'Approved custody reference' });
+  const submit = screen.getByRole('button', { name: 'Enroll credential' });
+  const enter = (value: string) => fireEvent.change(input, { target: { value } });
+  return { input, submit, enter };
+}
+
 function pending() {
   let resolve!: (response: Response) => void;
   const response = new Promise<Response>((complete) => {
@@ -52,6 +74,146 @@ afterEach(() => {
 });
 
 describe('authenticated provider settings', () => {
+  it('only enrolls on explicit submission, sending the project and exact reference through Connect', async () => {
+    const { user, request, search } = setup();
+    request
+      .mockResolvedValueOnce(success(second))
+      .mockResolvedValueOnce(confirmed(first))
+      .mockResolvedValueOnce(success(first));
+    await search(' project-a ');
+    await screen.findByText(second);
+    const { input, enter, submit } = enrollmentForm();
+    enter(first);
+    expect(request).toHaveBeenCalledTimes(1);
+    await user.click(submit);
+    expect(await screen.findByText(/Enrollment confirmed/)).toBeInTheDocument();
+    expect(input).toHaveValue('');
+    expect(screen.queryByText(second)).not.toBeInTheDocument();
+    expect(request).toHaveBeenCalledTimes(2);
+    const [url, init] = request.mock.calls[1]!;
+    expect(url).toBe(window.location.origin + enrollPath);
+    expect(init).toMatchObject({
+      method: 'POST',
+      credentials: 'same-origin',
+      mode: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+    });
+    const headers = new Headers(init?.headers);
+    expect(headers.get('content-type')).toBe('application/proto');
+    expect(headers.get('connect-timeout-ms')).toBe('45000');
+    expect(headers.has('authorization')).toBe(false);
+    expect(fromBinary(EnrollApprovedCredentialRequestSchema, init?.body as Uint8Array)).toEqual(
+      create(EnrollApprovedCredentialRequestSchema, { parentNodeId: 'project-a', secretRef: first }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Find credentials' }));
+    expect(await screen.findByText(first)).toBeInTheDocument();
+    expect(request.mock.calls[2]?.[0]).toBe(window.location.origin + listPath);
+  });
+
+  it('rejects malformed references without trimming or truncating and enforces the project byte limit', async () => {
+    const { request, project, user } = setup();
+    await user.type(project, 'project-a');
+    const { input, enter, submit } = enrollmentForm();
+    for (const value of [' ' + first, first + '\n', first + 'a', first.slice(1), '!' + first.slice(1)]) {
+      enter(value);
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      expect(submit).toBeDisabled();
+      fireEvent.submit(input.closest('form')!);
+    }
+    fireEvent.change(project, { target: { value: 'é'.repeat(129) } });
+    enter(first);
+    expect(submit).toBeDisabled();
+    fireEvent.submit(input.closest('form')!);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each(['mismatch', 'network', 'timeout'])(
+    'requires manual retry after %s with the same project and reference',
+    async (reason) => {
+      const { request, project, user } = setup();
+      if (reason === 'network') request.mockRejectedValueOnce(new Error('private upstream detail'));
+      else request.mockResolvedValueOnce(reason === 'timeout' ? failure(504, 'deadline_exceeded') : confirmed(second));
+      request.mockResolvedValueOnce(confirmed(first));
+      await user.type(project, 'project-a');
+      const { input, enter, submit } = enrollmentForm();
+      enter(first);
+      await user.click(submit);
+      expect(await screen.findByRole('alert')).toHaveTextContent('same reference for the same project');
+      expect(screen.queryByText(/private upstream/)).not.toBeInTheDocument();
+      expect(screen.queryByText(second)).not.toBeInTheDocument();
+      expect(input).toHaveValue(first);
+      expect(request).toHaveBeenCalledTimes(1);
+      await user.click(submit);
+      expect(await screen.findByText(/Enrollment confirmed/)).toBeInTheDocument();
+      expect(request.mock.calls[1]?.[1]?.body).toEqual(request.mock.calls[0]?.[1]?.body);
+    },
+  );
+
+  it('distinguishes denied enrollment from expired authentication and clears the form on expiry', async () => {
+    const { request, project, user, search } = setup();
+    request
+      .mockResolvedValueOnce(success())
+      .mockResolvedValueOnce(failure(403, 'permission_denied'))
+      .mockResolvedValueOnce(failure(401, 'unauthenticated'));
+    await search();
+    await screen.findByText(/No OpenAI credentials/);
+    const { enter, submit } = enrollmentForm();
+    enter(first);
+    await user.click(submit);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/permission to enroll/);
+    expect(screen.queryByText(/private upstream/)).not.toBeInTheDocument();
+    await user.click(submit);
+    expect(await screen.findByText(/Sign in to view/)).toBeInTheDocument();
+    expect(screen.queryByDisplayValue(first)).not.toBeInTheDocument();
+    await user.type(project, 'b');
+    expect(screen.queryByRole('button', { name: 'Enroll credential' })).not.toBeInTheDocument();
+  });
+
+  it('checks write permission independently of read permission and clears a rejected plan on edit', async () => {
+    const { request, user, search } = setup();
+    request
+      .mockResolvedValueOnce(failure(403, 'permission_denied'))
+      .mockResolvedValueOnce(failure(400, 'failed_precondition'))
+      .mockResolvedValueOnce(confirmed(second));
+    await search();
+    expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+    const { enter, submit } = enrollmentForm();
+    enter(first);
+    await user.click(submit);
+    expect(await screen.findByRole('alert')).toHaveTextContent('approved enrollment plan');
+    enter(second);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.click(submit);
+    expect(await screen.findByText(/Enrollment confirmed/)).toBeInTheDocument();
+  });
+
+  it.each(['project', 'pagehide', 'account', 'logout'])(
+    'ignores delayed enrollment after %s changes',
+    async (change) => {
+      const { request, project, user } = setup();
+      const previous = pending();
+      request.mockReturnValueOnce(previous.response).mockResolvedValueOnce(new Response(null, { status: 204 }));
+      await user.type(project, 'project-a');
+      const { enter, submit } = enrollmentForm();
+      enter(first);
+      await user.click(submit);
+      expect(submit).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Find credentials' })).toBeDisabled();
+      if (change === 'project') await user.type(project, 'b');
+      if (change === 'pagehide')
+        act(() => {
+          window.dispatchEvent(new PageTransitionEvent('pagehide'));
+        });
+      if (change === 'account') fireEvent.submit(screen.getByRole('button', { name: 'Sign in' }).closest('form')!);
+      if (change === 'logout') await user.click(screen.getByRole('button', { name: 'Sign out' }));
+      expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      await act(async () => previous.resolve(confirmed(first)));
+      expect(screen.queryByDisplayValue(first)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Enrollment confirmed/)).not.toBeInTheDocument();
+    },
+  );
+
   it('uses only the entered project and fixed OpenAI scope in a same-origin binary Connect call', async () => {
     window.history.replaceState(null, '', '/provider-settings?project=other&baseUrl=https://other.test&tenant=other');
     const { request, project, user, search } = setup();
@@ -76,6 +238,7 @@ describe('authenticated provider settings', () => {
     const headers = new Headers(init?.headers);
     expect(headers.get('content-type')).toBe('application/proto');
     expect(headers.get('connect-protocol-version')).toBe('1');
+    expect(headers.get('connect-timeout-ms')).toBe('15000');
     expect(headers.has('authorization')).toBe(false);
     expect(fromBinary(ListEligibleCredentialsRequestSchema, init?.body as Uint8Array)).toEqual(
       create(ListEligibleCredentialsRequestSchema, {

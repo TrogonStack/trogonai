@@ -29,7 +29,7 @@ use trogonai_proto::nats::micro::v1alpha1::{ContentType as WireType, ServiceOpti
 use crate::constants::{MAX_CONTROL_RECORD_BYTES, NATS_TIMEOUT};
 use crate::model_request::connect_operator;
 
-pub(crate) const SERVICE: &str = "ProviderCredentialService";
+const SERVICE: &str = "ProviderCredentialService";
 pub(crate) const METHOD: &str = "ListEligibleCredentials";
 const MAX_ACCESS_BYTES: u64 = 64 * 1024;
 

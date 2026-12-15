@@ -10,6 +10,7 @@ include!("trogonai.model_access.provider_management.v1alpha1.discovery.rs");
 include!("trogonai.model_access.provider_management.v1alpha1.endpoint.rs");
 include!("trogonai.model_access.provider_management.v1alpha1.configuration.rs");
 include!("trogonai.model_access.provider_management.v1alpha1.credential_service.rs");
+include!("trogonai.model_access.provider_management.v1alpha1.enrollment_service.rs");
 include!("trogonai.model_access.provider_management.v1alpha1.presets.rs");
 include!("trogonai.model_access.provider_management.v1alpha1.validation.rs");
 include!("trogonai.model_access.provider_management.v1alpha1.views.rs");
@@ -117,6 +118,8 @@ pub mod __buffa {
         reg.register_json_any(super::__PROVIDER_CONFIGURATION_ARTIFACT_JSON_ANY);
         reg.register_json_any(super::__LIST_ELIGIBLE_CREDENTIALS_REQUEST_JSON_ANY);
         reg.register_json_any(super::__LIST_ELIGIBLE_CREDENTIALS_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__ENROLL_APPROVED_CREDENTIAL_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__ENROLL_APPROVED_CREDENTIAL_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__PROVIDER_PRESET_ID_JSON_ANY);
         reg.register_json_any(super::__PROVIDER_PRESET_AUTHENTICATION_VARIANT_JSON_ANY);
         reg.register_json_any(super::__PROVIDER_PRESET_DEFINITION_JSON_ANY);

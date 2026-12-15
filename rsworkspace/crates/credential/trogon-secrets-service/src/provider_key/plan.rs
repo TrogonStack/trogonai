@@ -27,14 +27,18 @@ pub(super) struct Authorized {
 }
 
 impl Plan {
+    pub(super) fn from_approval(tenant: &str, project: &str, reference: &str) -> Self {
+        Self {
+            tenant: tenant.to_owned(),
+            project: project.to_owned(),
+            secret_ref: reference.to_owned(),
+        }
+    }
+
     pub(super) fn generate(tenant: &str, project: &str) -> Result<String, Error> {
         let mut random = [0_u8; 32];
         SystemRandom::new().fill(&mut random).map_err(|_| Error::Random)?;
-        let plan = Self {
-            tenant: tenant.to_owned(),
-            project: project.to_owned(),
-            secret_ref: URL_SAFE_NO_PAD.encode(random),
-        };
+        let plan = Self::from_approval(tenant, project, &URL_SAFE_NO_PAD.encode(random));
         plan.identity()?;
         serde_json::to_string_pretty(&plan).map_err(|_| Error::Plan)
     }
@@ -44,7 +48,7 @@ impl Plan {
         serde_json::from_slice(&bytes).map_err(|_| Error::Plan)
     }
 
-    fn identity(&self) -> Result<(TenantAccount, CredentialIdentity), Error> {
+    pub(super) fn identity(&self) -> Result<(TenantAccount, CredentialIdentity), Error> {
         let tenant = TenantAccount::parse(&self.tenant).map_err(|_| Error::Plan)?;
         let owner = CredentialOwnerId::new(&self.project).map_err(|_| Error::Plan)?;
         let reference: [u8; 32] = URL_SAFE_NO_PAD

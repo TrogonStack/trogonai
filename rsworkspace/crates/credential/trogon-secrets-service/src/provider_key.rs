@@ -1,5 +1,8 @@
-//! Operator-only enrollment. Only the custody process receives the submitted value.
+//! Only the custody process receives provider key material.
+mod approved;
+mod endpoint;
 mod history;
+mod inventory;
 mod plan;
 #[cfg(test)]
 mod tests;
@@ -23,6 +26,12 @@ use plan::Plan;
 
 #[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
 pub enum ProviderKeyCommand {
+    /// Serve approved enrollment commands using a dedicated custody writer.
+    Serve {
+        /// Operator-managed enrollment grants and mounted key locations.
+        #[arg(long)]
+        access: PathBuf,
+    },
     /// Generate a non-secret plan for one new OpenAI key.
     Plan {
         #[arg(long)]
@@ -78,19 +87,16 @@ use ProviderKeyError as Error;
 impl ProviderKeyCommand {
     pub async fn run(&self, args: &ServiceArgs) -> Result<String, Error> {
         let plan = match self {
+            Self::Serve { access } => {
+                let config = writer_config(args)?;
+                endpoint::run(config, access.clone()).await?;
+                return Ok(String::new());
+            }
             Self::Plan { tenant, project } => return Plan::generate(tenant, project),
             Self::Policy { plan } => return Plan::load(plan)?.policy_document(),
             Self::Enroll { plan } | Self::Show { plan } => Plan::load(plan)?,
         };
-        let config = ServiceConfig::resolve(args, &SystemEnv, &SystemFs).map_err(|_| Error::Configuration)?;
-        let Ok(NatsTls::Enabled { client_cert, .. }) = &config.nats.tls else {
-            return Err(Error::Transport);
-        };
-        if (matches!(config.nats.auth, NatsAuth::None) && client_cert.is_none())
-            || config.openbao_address.transport() != OpenBaoTransport::TlsRequired
-        {
-            return Err(Error::Transport);
-        }
+        let config = writer_config(args)?;
         let owners =
             StaticTenantOwners::load(&config.tenant_owners_file, &SystemFs).map_err(|_| Error::Configuration)?;
         let policies =
@@ -104,25 +110,42 @@ impl ProviderKeyCommand {
             if std::io::stdin().is_terminal() {
                 return Err(Error::Input);
             }
-            let role = OpenBaoAppRole::from_secret_id_file(
-                &config.openbao_role_id,
-                &config.openbao_secret_id_file,
-                Arc::new(SystemFs),
-            )
-            .map_err(|_| Error::Writer)?;
-            let store = OpenBaoSecretStore::login(
-                config.openbao_address.as_str(),
-                OpenBaoTransport::TlsRequired,
-                config.openbao_mount,
-                role,
-            )
-            .await
-            .map_err(|_| Error::Writer)?;
+            let store = login_writer(&config).await?;
             let value = read_key(std::io::stdin().lock())?;
             history.enroll(&authorized, &store, value).await?;
         }
         history.active_entry(&authorized).await
     }
+}
+
+async fn login_writer(config: &ServiceConfig) -> Result<OpenBaoSecretStore, Error> {
+    let role = OpenBaoAppRole::from_secret_id_file(
+        &config.openbao_role_id,
+        &config.openbao_secret_id_file,
+        Arc::new(SystemFs),
+    )
+    .map_err(|_| Error::Writer)?;
+    OpenBaoSecretStore::login(
+        config.openbao_address.as_str(),
+        OpenBaoTransport::TlsRequired,
+        config.openbao_mount.clone(),
+        role,
+    )
+    .await
+    .map_err(|_| Error::Writer)
+}
+
+fn writer_config(args: &ServiceArgs) -> Result<ServiceConfig, Error> {
+    let config = ServiceConfig::resolve(args, &SystemEnv, &SystemFs).map_err(|_| Error::Configuration)?;
+    let Ok(NatsTls::Enabled { client_cert, .. }) = &config.nats.tls else {
+        return Err(Error::Transport);
+    };
+    if (matches!(config.nats.auth, NatsAuth::None) && client_cert.is_none())
+        || config.openbao_address.transport() != OpenBaoTransport::TlsRequired
+    {
+        return Err(Error::Transport);
+    }
+    Ok(config)
 }
 
 fn read_key(input: impl Read) -> Result<SecretString, Error> {

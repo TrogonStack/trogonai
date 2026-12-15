@@ -175,7 +175,11 @@ Use a separate secrets-service configuration for the writer with these settings.
   `credentials.events.v1.>`. Apply the history protections described above,
   including deletion and purge protection.
 
-Pipe a single bearer value directly from the approved secret source. The
+Choose one enrollment path. For signed-in enrollment, keep the plan, provision
+the inventory stream below and skip to [Stage an approved enrollment](#stage-an-approved-enrollment).
+The writer publishes the inventory entry automatically on that path.
+
+For command-line enrollment, pipe one bearer value from the approved source. The
 example uses `$KEY_SOURCE` for the executable that supplies that input. The
 command refuses interactive terminal input. Standard output contains only
 the inventory entry after the service confirms activation from history.
@@ -286,6 +290,40 @@ partial lists when the tenant has more than 256 entries, the inventory contains
 invalid or duplicate records, or the lookup exceeds its deadline. A listed
 reference conveys no permission to release a key.
 
+### Stage an approved enrollment
+
+Use the reviewed OpenAI plan, ownership and exact release policy from
+[Enroll a new OpenAI key](#enroll-a-new-openai-key). Mount the source as a
+read-only file accessible to the custody writer. In `approvals.toml`, copy
+the tenant, project and reference from the plan. Assign each tenant and
+reference pair to one person. Directory read access is a separate grant.
+
+```toml
+[[enrollments]]
+tenant = "<tenant NATS account public key>"
+person = "<person subject token>"
+project = "<credential project ID>"
+secret_ref = "<43-character reference from the plan>"
+key_file = "/run/secrets/approved-openai-key"
+```
+
+Use the dedicated writer configuration above. Allow the writer to read
+stream info and messages for `PROVIDER_CREDENTIAL_CUSTODY` and publish only
+to `model-access.custody.credentials.<tenant account>.*` in that inventory.
+Allow NATS micro discovery, request handling on
+`*.model_access.v1.person.*.ProviderEnrollmentService.EnrollApprovedCredential`
+and bounded replies. The writer checks the reply address against
+`_INBOX.{tenant}.person.{id}.*.*`.
+
+```sh
+trogon-secrets-service --config custody-writer.toml provider-key serve --access approvals.toml
+```
+
+Replace the approvals file atomically to withdraw a grant. The writer
+rechecks approval, ownership and release scope during enrollment. Withdrawal
+does not undo an earlier write or revoke an active credential. If a write
+remains pending, have the custodian reconcile it before proceeding.
+
 ### Connect signed-in Provider Settings
 
 Serve the Console production build at a dedicated HTTPS origin. Serve its
@@ -298,6 +336,10 @@ query strings, cookies and redirect locations from proxy logs.
 - `GET /auth/callback`
 - `POST /auth/logout`
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService/ListEligibleCredentials`
+- `POST /trogonai.model_access.provider_management.v1alpha1.ProviderEnrollmentService/EnrollApprovedCredential` for enrollment
+
+Allow the proxy enough time for enrollment. The browser waits up to 45
+seconds, the relay up to 40 seconds and the custody writer up to 30 seconds.
 
 Register a public OIDC client with the exact callback URI
 `https://console.example/auth/callback`, substituting the deployed origin.
@@ -310,6 +352,8 @@ Run a separate relay process for the tenant. Configure authenticated TLS to
 the platform NATS account with a dedicated relay identity. Grant publish to
 `{tenant}.model_access.v1.person.*.ProviderCredentialService.ListEligibleCredentials`
 and subscribe to `_INBOX.{tenant}.person.*.>`. Pin the tenant in both grants.
+For enrollment, also grant the relay permission to publish to
+`{tenant}.model_access.v1.person.*.ProviderEnrollmentService.EnrollApprovedCredential`.
 Keep custody writes, stream access and secret exchange on separate identities.
 
 ```sh
@@ -319,8 +363,16 @@ trogon-provider-gateway serve-provider-console \
 ```
 
 Open `/provider-settings`, sign in, enter the project ID and select
-**Find credentials**. The page lists eligible OpenAI references. Enrollment
-still uses the custody writer. The demo's connection editor uses local data.
+**Find credentials** to list eligible OpenAI references. To enroll a staged
+key, enter the plan's **Approved custody reference** and select **Enroll
+credential**. Never enter a provider key. After confirmation, select **Find
+credentials** again with a directory read grant for the same project.
+
+If confirmation is lost, retry manually with the same project and reference.
+The writer can recover an active initial version and confirm or publish its
+matching inventory entry without reading the mounted key again. It refuses
+to overwrite a conflicting record. The demo's connection editor still uses
+local data.
 
 Run a single relay instance or keep a browser on the same instance. Login
 state and sessions live in memory and disappear on restart. A login expires

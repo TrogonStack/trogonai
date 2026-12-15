@@ -1,22 +1,27 @@
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::HeaderValue;
 use buffa::Message;
 use connectrpc::{ConnectError, ErrorCode, Limits, RequestContext, Response, Router, ServiceResult, handler_fn};
 use grpc_nats_micro::{ContentType, ReplyError, status_codec::decode_reply};
-use trogon_identity_types::SubjectPrincipal;
+use serde::de::DeserializeOwned;
 use trogon_nats::{DottedNatsToken, NatsConfig, connect_once_with_inbox_prefix};
 use trogon_secrets_client::TenantAccount;
 use trogonai_proto::model_access::provider_management::v1alpha1::{
+    EnrollApprovedCredentialRequest as Enrollment, EnrollApprovedCredentialResponse as Confirmation,
     ListEligibleCredentialsRequest as Lookup, ListEligibleCredentialsResponse as References,
 };
 
 use super::{Sessions, same_origin};
 use crate::constants::{MAX_CONTROL_RECORD_BYTES, NATS_TIMEOUT};
-use crate::credential_directory::{METHOD, SERVICE};
+use crate::credential_directory::METHOD;
 
 const RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService";
+
+const ENROLLMENT_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderEnrollmentService";
+const ENROLL: &str = "EnrollApprovedCredential";
 
 pub(super) struct Relay {
     pub(super) tenant: TenantAccount,
@@ -24,7 +29,7 @@ pub(super) struct Relay {
 }
 
 fn unavailable() -> ConnectError {
-    ConnectError::new(ErrorCode::Unavailable, "credential directory unavailable")
+    ConnectError::new(ErrorCode::Unavailable, "provider settings unavailable")
 }
 
 fn unauthenticated() -> ConnectError {
@@ -39,72 +44,130 @@ fn fault(error: ReplyError) -> ConnectError {
         .ok()
         .and_then(ErrorCode::from_grpc_code)
         .unwrap_or(ErrorCode::Unknown);
-    ConnectError::new(code, "credential lookup failed")
+    ConnectError::new(code, "provider settings request failed")
+}
+
+fn valid_reference(id: &str) -> bool {
+    id.len() == 43
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+struct BrowserRelay {
+    relay: Relay,
+    origin: HeaderValue,
+    sessions: Sessions,
 }
 
 impl Relay {
     pub(super) fn service(self, origin: HeaderValue, sessions: Sessions) -> Router {
-        let relay = Arc::new(self);
-        let handler = handler_fn(move |ctx: RequestContext, query: Lookup| {
-            let relay = relay.clone();
-            let origin = origin.clone();
-            let sessions = sessions.clone();
-            async move { relay.list(ctx, query, &origin, &sessions).await }
+        let browser = Arc::new(BrowserRelay {
+            relay: self,
+            origin,
+            sessions,
         });
-        Router::new().route(RPC, METHOD, handler).with_route_limits(
-            &format!("{RPC}/{METHOD}"),
-            Limits::default()
-                .with_max_request_body_size(MAX_CONTROL_RECORD_BYTES as usize)
-                .with_max_message_size(MAX_CONTROL_RECORD_BYTES as usize),
-        )
+        let reader = browser.clone();
+        let lookup = handler_fn(move |ctx: RequestContext, query: Lookup| {
+            let reader = reader.clone();
+            async move { reader.list(ctx, query).await }
+        });
+        let enroll = handler_fn(move |ctx: RequestContext, request: Enrollment| {
+            let browser = browser.clone();
+            async move { browser.enroll(ctx, request).await }
+        });
+        let limits = Limits::default()
+            .with_max_request_body_size(MAX_CONTROL_RECORD_BYTES as usize)
+            .with_max_message_size(MAX_CONTROL_RECORD_BYTES as usize);
+        Router::new()
+            .route(RPC, METHOD, lookup)
+            .with_route_limits(&format!("{RPC}/{METHOD}"), limits)
+            .route(ENROLLMENT_RPC, ENROLL, enroll)
+            .with_route_limits(&format!("{ENROLLMENT_RPC}/{ENROLL}"), limits)
     }
+}
 
-    async fn list(
+impl BrowserRelay {
+    async fn request<R: Message + DeserializeOwned>(
         &self,
         ctx: RequestContext,
-        query: Lookup,
-        origin: &HeaderValue,
-        sessions: &Sessions,
-    ) -> ServiceResult<References> {
-        if !same_origin(ctx.headers(), origin) {
+        method: &'static str,
+        body: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<R, ConnectError> {
+        if !same_origin(ctx.headers(), &self.origin) {
             return Err(ConnectError::new(ErrorCode::PermissionDenied, "same origin required"));
         }
-        let person = sessions.authenticate(ctx.headers()).ok_or_else(unauthenticated)?;
-        let result = tokio::time::timeout(NATS_TIMEOUT, self.request(&person, query)).await;
-        if sessions.authenticate(ctx.headers()).as_ref() != Some(&person) {
+        let authenticate = || self.sessions.authenticate(ctx.headers()).ok_or_else(unauthenticated);
+        let person = authenticate()?;
+        let nats = &self.relay.nats;
+        let tenant = &self.relay.tenant;
+        let inbox = DottedNatsToken::new(format!("_INBOX.{tenant}.{person}")).map_err(|_| unavailable())?;
+        let request = async {
+            let client = connect_once_with_inbox_prefix(nats, nats.auth.clone(), NATS_TIMEOUT, &inbox)
+                .await
+                .map_err(|_| unavailable())?;
+            // Connecting may have waited for the broker while the user signed out.
+            if authenticate()? != person {
+                return Err(unauthenticated());
+            }
+            let subject = format!("{tenant}.model_access.v1.{person}.{method}");
+            let request = async_nats::Request::new().payload(body.into()).timeout(Some(timeout));
+            let reply = client.send_request(subject, request).await.map_err(|_| unavailable())?;
+            decode_reply(reply.headers.as_ref(), &reply.payload, ContentType::Protobuf).map_err(fault)
+        };
+        let result = tokio::time::timeout(timeout, request).await;
+        if authenticate()? != person {
             return Err(unauthenticated());
         }
-        Response::ok(result.map_err(|_| unavailable())??)
+        result.map_err(|_| unavailable())?
     }
 
-    async fn request(&self, person: &SubjectPrincipal, query: Lookup) -> Result<References, ConnectError> {
-        let tenant = &self.tenant;
-        let inbox = DottedNatsToken::new(format!("_INBOX.{tenant}.{person}")).map_err(|_| unavailable())?;
-        let client = connect_once_with_inbox_prefix(&self.nats, self.nats.auth.clone(), NATS_TIMEOUT, &inbox)
-            .await
-            .map_err(|_| unavailable())?;
-        let subject = format!("{tenant}.model_access.v1.{person}.{SERVICE}.{METHOD}");
-        let reply = client
-            .request(subject, query.encode_to_vec().into())
-            .await
-            .map_err(|_| unavailable())?;
-        let references: References =
-            decode_reply(reply.headers.as_ref(), &reply.payload, ContentType::Protobuf).map_err(fault)?;
+    async fn enroll(&self, ctx: RequestContext, request: Enrollment) -> ServiceResult<Confirmation> {
+        if !(1..=256).contains(&request.parent_node_id.len()) || !valid_reference(&request.secret_ref) {
+            return Err(ConnectError::new(
+                ErrorCode::InvalidArgument,
+                "invalid enrollment request",
+            ));
+        }
+        let confirmation: Confirmation = self
+            .request(
+                ctx,
+                "ProviderEnrollmentService.EnrollApprovedCredential",
+                request.encode_to_vec(),
+                Duration::from_secs(40),
+            )
+            .await?;
+        if confirmation.secret_ref != request.secret_ref {
+            return Err(ConnectError::new(
+                ErrorCode::DataLoss,
+                "unexpected enrollment reference",
+            ));
+        }
+        Response::ok(confirmation)
+    }
+
+    async fn list(&self, ctx: RequestContext, query: Lookup) -> ServiceResult<References> {
+        let references: References = self
+            .request(
+                ctx,
+                "ProviderCredentialService.ListEligibleCredentials",
+                query.encode_to_vec(),
+                NATS_TIMEOUT,
+            )
+            .await?;
         let mut seen = HashSet::new();
         if references.secret_refs.len() > 256
-            || references.secret_refs.iter().any(|id| {
-                id.len() != 43
-                    || !id
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-                    || !seen.insert(id)
-            })
+            || references
+                .secret_refs
+                .iter()
+                .any(|id| !valid_reference(id) || !seen.insert(id))
         {
             return Err(ConnectError::new(
                 ErrorCode::DataLoss,
                 "invalid credential directory response",
             ));
         }
-        Ok(references)
+        Response::ok(references)
     }
 }

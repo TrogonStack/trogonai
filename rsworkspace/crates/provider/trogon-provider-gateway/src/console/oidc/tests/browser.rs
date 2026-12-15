@@ -119,9 +119,10 @@ async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_p
     let operator = KeyPair::new_user();
     let relay = KeyPair::new_user();
     let subject = format!("{tenant}.model_access.v1.person.*.ProviderCredentialService.ListEligibleCredentials");
+    let enrollment = format!("{tenant}.model_access.v1.person.*.ProviderEnrollmentService.EnrollApprovedCredential");
     let users = json!([
         {"nkey":operator.public_key()},
-        {"nkey":relay.public_key(), "permissions":{"publish":[subject],"subscribe":[format!("_INBOX.{tenant}.person.*.>")]}}
+        {"nkey":relay.public_key(), "permissions":{"publish":[subject,enrollment],"subscribe":[format!("_INBOX.{tenant}.person.*.>")]}}
     ]);
     let server = TlsTestServer::start_with_configuration(&format!(
         "jetstream {{store_dir: \"/data\"}}\nauthorization {{users: {users}}}"
@@ -179,6 +180,7 @@ async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_p
     let service = credential_directory::serve(&client, access.path().to_owned())
         .await
         .unwrap();
+    enrollment::check_relay(&app, &client, &active, &tenant, &person, &reference).await;
     let mut foreign = query(&active, "project-a");
     foreign.headers_mut().append(header::ORIGIN, CONSOLE.parse().unwrap());
     send(&app, foreign, StatusCode::FORBIDDEN).await;
@@ -229,3 +231,5 @@ fn only_canonical_https_origins_can_be_configured() {
         assert!(public_origin(invalid).is_err());
     }
 }
+
+mod enrollment;
