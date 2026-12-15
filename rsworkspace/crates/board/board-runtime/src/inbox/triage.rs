@@ -6,12 +6,10 @@
 //! connector owns.
 
 use super::{PendingReviewRequest, owner};
-use crate::{Store, access::Caller};
+use crate::{Store, access::Caller, constants::TRIAGE_REVIEW_SOURCE_PREFIX};
 use anyhow::Result;
 use board_domain::inbox::{InboxReasonKind, InboxState};
 use std::collections::BTreeMap;
-
-const TRIAGE_REVIEW_SOURCE_PREFIX: &str = "triage:";
 
 fn triage_review_source_id(entry_id: &str) -> String {
     format!("{TRIAGE_REVIEW_SOURCE_PREFIX}{entry_id}")

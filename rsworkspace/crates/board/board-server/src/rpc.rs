@@ -7,6 +7,7 @@ use board_domain::gateway_ingress::GatewayIngressError;
 use board_domain::issue::IssueError;
 use board_domain::schedule::ScheduleError;
 use board_domain::schedule::{ScheduleSpec, ScheduleStatus, ScheduleTarget};
+use board_domain::triage::TriageError;
 use board_domain::watcher::{Target, Watcher};
 use board_domain::workflow::WorkflowError;
 use board_runtime::schema::SchemaError;
@@ -105,8 +106,7 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             };
             return ConnectError::new(code, e.to_string());
         }
-        if let Some(e) = cause.downcast_ref::<board_domain::triage::TriageError>() {
-            use board_domain::triage::TriageError;
+        if let Some(e) = cause.downcast_ref::<TriageError>() {
             let code = match e {
                 TriageError::Missing => ErrorCode::NotFound,
                 TriageError::RevisionConflict | TriageError::AlreadyDecided => ErrorCode::Aborted,
