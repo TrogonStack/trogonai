@@ -234,9 +234,11 @@ impl BrokerCore {
     /// Atomically claims `name` for `lease_id`, or resolves the existing
     /// holder by its record:
     ///
-    /// - running, paused or dormant (suspending, suspended, waking): the holder
-    ///   is returned (get-or-create). It keeps its state, and a verb on it
-    ///   wakes a suspended lease or says it is paused.
+    /// - running: the holder is returned (get-or-create).
+    /// - paused or dormant (suspending, suspended, waking): the holder keeps
+    ///   the name and the request gets the answer a verb on it gets: a
+    ///   suspended lease starts waking (`LeaseWaking`), a paused one is
+    ///   `LeaseNotRunning` with its id, so the caller can resume it.
     /// - pending, or no record under a mapping too young to be stale: another
     ///   request is still provisioning it, so the name conflicts and the
     ///   client asks again.
@@ -273,12 +275,9 @@ impl BrokerCore {
                     LeaseStatus::Cancelling | LeaseStatus::Released | LeaseStatus::Failed => {}
                     _ if self.purge_pending(&holder).await => {}
                     LeaseStatus::Pending => return Err(LeaseError::NameConflict { name: name.clone() }),
-                    LeaseStatus::Running
-                    | LeaseStatus::Paused
-                    | LeaseStatus::Suspending
-                    | LeaseStatus::Suspended
-                    | LeaseStatus::Waking => {
-                        return Ok(NameClaimOutcome::Existing(existing_grant(&record)));
+                    LeaseStatus::Running => return Ok(NameClaimOutcome::Existing(existing_grant(&record))),
+                    LeaseStatus::Paused | LeaseStatus::Suspending | LeaseStatus::Suspended | LeaseStatus::Waking => {
+                        return Err(self.named_holder_not_running(&record).await);
                     }
                 },
                 None if pending => {
@@ -298,10 +297,21 @@ impl BrokerCore {
         Err(backend("named lease claim exhausted retries".into()))
     }
 
+    /// What a named request gets for a paused or dormant holder: the answer a
+    /// verb on it gets, which can start a wake. A wake can drive a durable
+    /// operation that comes back into lease requests, so the future is boxed
+    /// as `Send` here to break that cycle in the compiler's `Send` check.
+    pub(super) fn named_holder_not_running<'a>(
+        &'a self,
+        record: &'a LeaseRecord,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = LeaseError> + Send + 'a>> {
+        Box::pin(self.not_running_error(record))
+    }
+
     /// A claim won under a lease id derived from the idempotency key can be a
     /// retry of a request that already provisioned that lease; hand back the
-    /// live lease (running, paused or dormant) instead of provisioning a
-    /// second sandbox under it.
+    /// running lease, or say why a paused or dormant one is not running,
+    /// instead of provisioning a second sandbox under it.
     async fn resolve_own_name_claim(
         &self,
         tenant: &TenantId,
@@ -314,11 +324,10 @@ impl BrokerCore {
             .map_err(|e| LeaseError::Backend { message: e.to_string() })?;
         Ok(match existing {
             Some(record) if record.tenant == *tenant && record.lease_id == *lease_id => match record.status {
-                LeaseStatus::Running
-                | LeaseStatus::Paused
-                | LeaseStatus::Suspending
-                | LeaseStatus::Suspended
-                | LeaseStatus::Waking => NameClaimOutcome::Existing(existing_grant(&record)),
+                LeaseStatus::Running => NameClaimOutcome::Existing(existing_grant(&record)),
+                LeaseStatus::Paused | LeaseStatus::Suspending | LeaseStatus::Suspended | LeaseStatus::Waking => {
+                    return Err(self.named_holder_not_running(&record).await);
+                }
                 LeaseStatus::Pending | LeaseStatus::Cancelling | LeaseStatus::Released | LeaseStatus::Failed => {
                     NameClaimOutcome::Claimed
                 }

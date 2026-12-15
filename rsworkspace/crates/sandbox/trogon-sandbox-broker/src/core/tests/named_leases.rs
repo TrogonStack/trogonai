@@ -243,8 +243,19 @@ async fn a_name_whose_holder_is_still_provisioning_conflicts() -> TestResult {
     Ok(())
 }
 
+/// A paused or dormant lease answers like any verb on it: not running, or
+/// waking for a lease being woken.
+fn says_holder_is_not_running(response: &LeaseResponse, holder: &LeaseId) -> bool {
+    matches!(
+        response,
+        LeaseResponse::Denied(
+            LeaseError::LeaseNotRunning { lease_id } | LeaseError::LeaseWaking { lease_id, .. }
+        ) if lease_id == holder
+    )
+}
+
 #[tokio::test]
-async fn a_name_whose_holder_is_paused_or_dormant_returns_the_holder() -> TestResult {
+async fn a_name_whose_holder_is_paused_or_dormant_keeps_the_holder() -> TestResult {
     for status in [
         LeaseStatus::Paused,
         LeaseStatus::Suspending,
@@ -252,13 +263,16 @@ async fn a_name_whose_holder_is_paused_or_dormant_returns_the_holder() -> TestRe
         LeaseStatus::Waking,
     ] {
         let (core, holder, response) = ask_for_a_name_whose_holder_is(status).await?;
-        match response {
-            LeaseResponse::Granted(g) => {
-                assert_eq!(g.lease_id, holder, "{status:?}");
-                assert_eq!(g.created, LeaseCreation::Existing, "{status:?}");
-            }
-            other => return Err(format!("{status:?}: unexpected {other:?}").into()),
-        }
+        assert!(
+            says_holder_is_not_running(&response, &holder),
+            "{status:?}: {response:?}"
+        );
+        let tenant = make_request(vec![ProviderKind::Mock])?.tenant;
+        assert_eq!(
+            core.named_leases.get(&tenant, "workspace").await?,
+            Some(holder.clone()),
+            "{status:?}"
+        );
         assert_eq!(core.active_leases.all().await?.len(), 1, "{status:?}");
     }
     Ok(())
@@ -283,7 +297,7 @@ async fn a_name_whose_holder_is_ending_or_ended_is_taken_over() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_retry_whose_own_lease_is_paused_or_dormant_returns_it() -> TestResult {
+async fn a_retry_whose_own_lease_is_paused_or_dormant_does_not_provision_over_it() -> TestResult {
     for status in [
         LeaseStatus::Paused,
         LeaseStatus::Suspending,
@@ -309,10 +323,11 @@ async fn a_retry_whose_own_lease_is_paused_or_dormant_returns_it() -> TestResult
         // wins the claim under its own id and finds its lease's record.
         core.idempotency = Arc::new(InMemoryIdempotencyStore::new());
         core.named_leases.clear(&request.tenant, "workspace").await?;
-        match core.handle_lease_request(request).await {
-            LeaseResponse::Granted(g) => assert_eq!(g.lease_id, first.lease_id, "{status:?}"),
-            other => return Err(format!("{status:?}: unexpected {other:?}").into()),
-        }
+        let response = core.handle_lease_request(request).await;
+        assert!(
+            says_holder_is_not_running(&response, &first.lease_id),
+            "{status:?}: {response:?}"
+        );
         let record = core
             .active_leases
             .get(&first.lease_id)

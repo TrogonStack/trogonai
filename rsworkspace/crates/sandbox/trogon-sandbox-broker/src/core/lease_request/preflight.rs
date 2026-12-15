@@ -262,7 +262,7 @@ impl BrokerCore {
 
         // Named-lease reconnect: if `name` already maps to a still-Running
         // lease, hand that lease back instead of creating a new one. A stale
-        // (not-found or not-Running) index entry falls through to normal
+        // (not-found, pending or ending) index entry falls through to normal
         // creation below, where it gets overwritten once the new lease is
         // granted; the snapshot-tag mechanism (not the active-lease store)
         // carries resumability across that gap.
@@ -302,6 +302,19 @@ impl BrokerCore {
                             return Err(LeaseResponse::Denied(e));
                         }
                         return Err(LeaseResponse::Granted(granted));
+                    }
+                    // A paused or dormant holder keeps its name: the request
+                    // gets what a verb on it would, before any quota is taken.
+                    Ok(Some(record))
+                        if matches!(
+                            record.status,
+                            LeaseStatus::Paused
+                                | LeaseStatus::Suspending
+                                | LeaseStatus::Suspended
+                                | LeaseStatus::Waking
+                        ) && !self.purge_pending(&existing_lease_id).await =>
+                    {
+                        return Err(LeaseResponse::Denied(self.named_holder_not_running(&record).await));
                     }
                     Ok(_) => {}
                     Err(e) => {
