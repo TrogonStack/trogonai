@@ -1,3 +1,4 @@
+mod automation;
 mod constants;
 mod content;
 mod executor;
