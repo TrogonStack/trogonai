@@ -1,0 +1,108 @@
+use serde_json::json;
+use trogon_sandbox_contract::{ProviderKind, TenantId};
+
+use super::{build, named_providers};
+use crate::inputs::lease_inputs::LeaseInput;
+use crate::testing::TestResult;
+use crate::tool_error::ToolError;
+
+fn input(value: serde_json::Value) -> Result<LeaseInput, serde_json::Error> {
+    serde_json::from_value(value)
+}
+
+fn request(value: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let tenant: TenantId = "acme".parse()?;
+    Ok(serde_json::to_value(build(
+        input(value)?,
+        &tenant,
+        &[ProviderKind::Mock],
+    )?)?)
+}
+
+#[test]
+fn an_image_alone_is_a_complete_request() -> TestResult {
+    let request = request(json!({"image": "python:3-slim"}))?;
+    assert_eq!(request["tenant"], json!("acme"));
+    assert_eq!(request["provider_pref"], json!(["mock"]));
+    assert_eq!(request["ttl_seconds"], json!(600));
+    assert_eq!(request["spec"]["cpu_seconds"], json!(300));
+    assert_eq!(request["spec"]["memory_mib"], json!(512));
+    assert_eq!(request["spec"]["workspace"], json!({"empty": {}}));
+    assert_eq!(request["spec"]["image"]["kind"], json!("registry"));
+    assert_eq!(request["spec"]["image"]["reference"]["repository"], json!("python"));
+    assert_eq!(request["spec"]["image"]["reference"]["tag"], json!("3-slim"));
+    Ok(())
+}
+
+#[test]
+fn each_call_gets_its_own_idempotency_key_unless_the_caller_names_one() -> TestResult {
+    let first = request(json!({"image": "alpine"}))?;
+    let second = request(json!({"image": "alpine"}))?;
+    assert_ne!(first["idempotency_key"], second["idempotency_key"]);
+    let named = request(json!({"image": "alpine", "idempotency_key": "mine-1"}))?;
+    assert_eq!(named["idempotency_key"], json!("mine-1"));
+    Ok(())
+}
+
+#[test]
+fn the_caller_overrides_the_defaults() -> TestResult {
+    let request = request(json!({
+        "image": "alpine",
+        "ttl_seconds": 60,
+        "cpu_seconds": 10,
+        "memory_mib": 128,
+        "env": {"A": "1"},
+        "tags": {"team": "x"},
+        "spec": {"network_policy": "deny_all", "workspace": {"empty": {}}},
+    }))?;
+    assert_eq!(request["ttl_seconds"], json!(60));
+    assert_eq!(request["spec"]["cpu_seconds"], json!(10));
+    assert_eq!(request["spec"]["memory_mib"], json!(128));
+    assert_eq!(request["spec"]["env"], json!({"A": "1"}));
+    assert_eq!(request["spec"]["network_policy"], json!("deny_all"));
+    assert_eq!(request["tags"], json!({"team": "x"}));
+    Ok(())
+}
+
+#[test]
+fn a_registry_image_can_come_from_spec_alone() -> TestResult {
+    let request = request(json!({
+        "spec": {"image": {"kind": "registry", "reference": {"registry": "", "repository": "ubuntu"}}},
+    }))?;
+    assert_eq!(request["spec"]["image"]["reference"]["repository"], json!("ubuntu"));
+    Ok(())
+}
+
+#[test]
+fn a_missing_image_says_what_to_set() -> TestResult {
+    let tenant: TenantId = "acme".parse()?;
+    let error = build(input(json!({}))?, &tenant, &[]).err().ok_or("accepted")?;
+    assert!(error.to_string().contains("`image`"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn a_field_set_twice_is_refused() -> TestResult {
+    let tenant: TenantId = "acme".parse()?;
+    let both = input(json!({"image": "alpine", "memory_mib": 1, "spec": {"memory_mib": 2}}))?;
+    let error = build(both, &tenant, &[]).err().ok_or("accepted")?;
+    assert!(matches!(error, ToolError::Rejected { field: "spec", .. }), "{error}");
+    Ok(())
+}
+
+#[test]
+fn the_tenant_is_not_an_input() {
+    assert!(input(json!({"image": "alpine", "tenant": "other"})).is_err());
+}
+
+#[test]
+fn provider_names_are_checked_before_anything_is_sent() -> TestResult {
+    let named = input(json!({"provider_pref": ["docker", "mock"]}))?;
+    assert_eq!(
+        named_providers(&named)?,
+        Some(vec![ProviderKind::LocalDocker, ProviderKind::Mock])
+    );
+    assert_eq!(named_providers(&input(json!({}))?)?, None);
+    assert!(named_providers(&input(json!({"provider_pref": ["oci"]}))?).is_err());
+    Ok(())
+}

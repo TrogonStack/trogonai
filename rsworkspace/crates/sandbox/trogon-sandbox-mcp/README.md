@@ -125,22 +125,39 @@ Which tools work on a lease depends on the capabilities of its provider. A tool 
 
 ### Examples
 
-Request a lease. The input is a `LeaseRequest` without the tenant:
+Request a lease. An image is the whole request:
+
+```json
+{
+  "name": "sandbox_lease",
+  "arguments": {"image": "python:3-slim"}
+}
+```
+
+The tenant comes from `--tenant`, so `tenant` is not an input. Whatever the call leaves out is filled in:
+
+| Omitted | Default |
+| --- | --- |
+| `provider_pref` | every provider with a live worker, in the broker's listing order (the call fails when none is live) |
+| `ttl_seconds` | 600 |
+| `cpu_seconds` | 300 |
+| `memory_mib` | 512 |
+| `idempotency_key` | a fresh `mcp-<16 hex digits>` key on every call; pass one to make a retry safe |
+| workspace | empty |
+
+The published input schema lists every field. Anything the shorthand fields do not cover goes in `spec`, which takes the contract's `SandboxSpec` fields (for example `platform`, `network_policy`, `working_dir`, or a full `image` object):
 
 ```json
 {
   "name": "sandbox_lease",
   "arguments": {
     "provider_pref": ["docker"],
-    "spec": {
-      "image": {"kind": "registry", "reference": {"registry": "", "repository": "ubuntu"}},
-      "workspace": {"empty": {}},
-      "cpu_seconds": 60,
-      "memory_mib": 512,
-      "env": {}
-    },
-    "ttl_seconds": 600,
-    "idempotency_key": "demo-1"
+    "image": "ubuntu:24.04",
+    "cpu_seconds": 60,
+    "memory_mib": 1024,
+    "ttl_seconds": 1800,
+    "idempotency_key": "demo-1",
+    "spec": {"network_policy": "deny_all"}
   }
 }
 ```

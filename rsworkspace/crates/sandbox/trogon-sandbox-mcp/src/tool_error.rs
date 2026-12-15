@@ -25,6 +25,9 @@ pub enum ToolError {
         expected: &'static str,
     },
 
+    #[error("invalid {field}: {message}")]
+    Rejected { field: &'static str, message: String },
+
     #[error("{option} requires {requires}")]
     InvalidCombination {
         option: &'static str,

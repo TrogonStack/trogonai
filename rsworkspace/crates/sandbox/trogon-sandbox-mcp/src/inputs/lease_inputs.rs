@@ -3,6 +3,60 @@ use std::time::SystemTime;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+/// The input of `sandbox_lease`. A request with only `image` is complete; everything else has a default. The
+/// tenant is never an input: the server's `--tenant` flag sets it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LeaseInput {
+    /// What to boot, as an OCI image reference such as `python:3-slim` or `ghcr.io/team/app:1.0`. Required unless
+    /// `spec.image` names a non-registry image (a snapshot).
+    pub image: Option<String>,
+    /// Providers to try, most preferred first: `local_docker`, `subprocess`, `k8s_micro_vm`, `docker_sandboxes`,
+    /// `daytona`, `modal`, `hyperlight`, `v8_wasm`, `darwin_vm`, `kubevirt`, `azure_container_apps`, `substrate`,
+    /// `firecracker`, `proxmox`, `fly`, `e2b`, `vercel`, `space`, `agent37`, `instabox`, `celesto`, `wasmcloud` or
+    /// `mock`. Omitted: every provider with a live worker, in the order the broker lists them.
+    pub provider_pref: Option<Vec<String>>,
+    /// How long the lease lives, in wall-clock seconds. Default 600.
+    pub ttl_seconds: Option<u32>,
+    /// CPU-time budget in seconds. Default 300.
+    pub cpu_seconds: Option<u32>,
+    /// Memory limit in MiB. Default 512.
+    pub memory_mib: Option<u32>,
+    /// Environment variables for the sandbox.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// Caller-defined metadata, at most five entries. `sandbox_list_leases` and `sandbox_reap_leases` filter by it.
+    #[serde(default)]
+    pub tags: BTreeMap<String, String>,
+    /// A stable name to reconnect to the lease by later.
+    pub name: Option<String>,
+    /// Whether a named lease resumes from and captures to a snapshot derived from its name. Default true.
+    pub persistent: Option<bool>,
+    /// Makes a retried call return the same lease instead of creating another. Letters, digits, `-` and `_`.
+    /// Default: a fresh key per call, so a retry after a timeout can create a second lease.
+    pub idempotency_key: Option<String>,
+    /// Further `SandboxSpec` fields as a JSON object, merged over the defaults: `workspace` (default
+    /// `{"empty":{}}`), `network_policy`, `platform`, `working_dir`, `user`, `mounts`, `exposed_ports` and the rest of
+    /// `trogon_sandbox_contract::SandboxSpec`. Name `image`, `cpu_seconds`, `memory_mib` and `env` at the top level
+    /// or here, not both.
+    pub spec: Option<Map<String, Value>>,
+    /// The preferred region, in the vendor's own naming.
+    pub region: Option<String>,
+    /// Regions to try, in order, when no worker can serve `region`.
+    pub fallback_regions: Option<Vec<String>>,
+    /// A `trogon_sandbox_contract::IsolationTier` such as `micro_vm`.
+    pub isolation_tier: Option<Value>,
+    /// A list of `trogon_sandbox_contract::HostImport`.
+    pub host_imports: Option<Value>,
+    /// A `trogon_sandbox_contract::CapabilityRequirements` object.
+    pub required_capabilities: Option<Value>,
+    /// Vendor options keyed by provider token, forwarded only to the worker of the provider that serves the lease.
+    pub native: Option<Value>,
+    /// Opts the create into a durable operation the broker records and re-drives.
+    pub operation_id: Option<Value>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct LeaseIdInput {
