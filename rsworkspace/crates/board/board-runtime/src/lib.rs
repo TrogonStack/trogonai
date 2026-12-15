@@ -45,6 +45,7 @@ pub mod gateway_ingress;
 pub mod github_automation;
 pub mod handles;
 pub mod inbox;
+pub mod insights;
 pub mod issue_relationships;
 pub mod issues;
 mod keyed_streams;

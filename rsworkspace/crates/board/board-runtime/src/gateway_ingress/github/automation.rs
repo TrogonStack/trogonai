@@ -10,17 +10,20 @@ use board_domain::workflow::{
     WorkflowReference, github_automation_reference_id,
 };
 use board_domain::workflow_step::{WorkflowBaseStatus, WorkflowStepId};
+use sha2::{Digest, Sha256};
 
-use super::{
-    AutomationAccess, AutomationReason, AutomationRule, EvaluationContext, GitHubAutomationInbound,
-    GitHubAutomationSnapshot, IssueAutomationFacts, IssueLink, IssueLinkRole, MaintainerAuthority, PendingVerification,
-    PullRequestObservation, RepositoryId, RevokeGitHubAutomationLink, SaveGitHubAutomationLink, Settlement,
-};
 use crate::Store;
 use crate::access::{AccessError, Caller};
 use crate::clock::clock_ms;
 use crate::gateway_ingress::GatewayCommandContext;
+use crate::github_automation::{
+    AutomationAccess, AutomationReason, AutomationRule, EvaluationContext, GitHubAutomationInbound,
+    GitHubAutomationSnapshot, GitHubAutomationState, IssueAutomationFacts, IssueLink, IssueLinkRole,
+    MaintainerAuthority, OperationState, PendingVerification, PullRequestNumber, PullRequestObservation, RepositoryId,
+    ReviewObservation, RevokeGitHubAutomationLink, SaveGitHubAutomationLink, Settlement, TransitionOperation,
+};
 
+mod intent;
 mod recovery;
 
 fn validate_rule_targets(workflow: &Workflow, rule: &AutomationRule) -> Result<()> {
@@ -91,8 +94,8 @@ fn parse_repository(value: u64) -> Result<RepositoryId> {
     RepositoryId::new(value).context("repository id must be positive")
 }
 
-fn parse_pull_number(value: u64) -> Result<super::PullRequestNumber> {
-    super::PullRequestNumber::new(value).context("pull request number must be positive")
+fn parse_pull_number(value: u64) -> Result<PullRequestNumber> {
+    PullRequestNumber::new(value).context("pull request number must be positive")
 }
 
 impl Store {
@@ -177,7 +180,7 @@ impl Store {
             ensure!(bound, "GitHub repository is not bound to this Board");
         }
         let state = self
-            .run_github_automation_intent(board, super::intent::save_rule(expected_revision, rule))
+            .run_github_automation_intent(board, intent::save_rule(expected_revision, rule))
             .await?;
         let saved = state.rule.context("automation rule was not saved")?;
         self.sync_github_automation_references(board, caller, &saved).await?;
@@ -263,7 +266,7 @@ impl Store {
         let state = self
             .run_github_automation_intent(
                 board,
-                super::intent::save_link(
+                intent::save_link(
                     request.expected_revision,
                     request.issue_id.clone(),
                     repository_id,
@@ -290,7 +293,7 @@ impl Store {
         require_channel_maintainer(&board_state, caller, &issue.data.channel)?;
         self.run_github_automation_intent(
             board,
-            super::intent::revoke_link(
+            intent::revoke_link(
                 request.issue_id,
                 parse_repository(request.repository_id)?,
                 parse_pull_number(request.pull_number)?,
@@ -336,7 +339,7 @@ impl Store {
                 repository_bound,
             )
             .await?;
-        self.run_github_automation_intent(board, super::intent::reevaluate(issue_id.map(str::to_owned), context))
+        self.run_github_automation_intent(board, intent::reevaluate(issue_id.map(str::to_owned), context))
             .await?;
         let scope = issue_id.map_or_else(recovery::RecoveryScope::all, recovery::RecoveryScope::for_issue);
         self.settle_github_automation_scoped(board, caller, &scope).await?;
@@ -394,18 +397,15 @@ impl Store {
                 repository_bound,
             )
             .await?;
-        self.run_github_automation_intent(
-            context.board,
-            super::intent::observe_pull_request(observation, evaluation),
-        )
-        .await?;
+        self.run_github_automation_intent(context.board, intent::observe_pull_request(observation, evaluation))
+            .await?;
         Ok(())
     }
 
     async fn observe_github_review(
         &self,
         context: &GatewayCommandContext<'_>,
-        review: super::ReviewObservation,
+        review: ReviewObservation,
     ) -> Result<()> {
         let state = self.github_automation_state(context.board).await?;
         let links: Vec<_> = state.links_for_pull(&review.key()).cloned().collect();
@@ -421,7 +421,7 @@ impl Store {
                 repository_bound,
             )
             .await?;
-        self.run_github_automation_intent(context.board, super::intent::observe_review(review, evaluation))
+        self.run_github_automation_intent(context.board, intent::observe_review(review, evaluation))
             .await?;
         Ok(())
     }
@@ -445,11 +445,8 @@ impl Store {
                 repository_bound,
             )
             .await?;
-        self.run_github_automation_intent(
-            context.board,
-            super::intent::mark_verification_pending(pending, evaluation),
-        )
-        .await?;
+        self.run_github_automation_intent(context.board, intent::mark_verification_pending(pending, evaluation))
+            .await?;
         Ok(())
     }
 
@@ -550,7 +547,7 @@ impl Store {
         let operation_ids: Vec<_> = state
             .operations
             .values()
-            .filter(|operation| operation.state == super::OperationState::Pending && operation.blocked_reason.is_none())
+            .filter(|operation| operation.state == OperationState::Pending && operation.blocked_reason.is_none())
             .filter(|operation| scope.includes_issue(&operation.issue_id))
             .filter(|operation| operation.actor == actor)
             .map(|operation| operation.id.clone())
@@ -560,7 +557,7 @@ impl Store {
             let Some(operation) = state.operations.get(&operation_id).cloned() else {
                 continue;
             };
-            if operation.state != super::OperationState::Pending || operation.blocked_reason.is_some() {
+            if operation.state != OperationState::Pending || operation.blocked_reason.is_some() {
                 continue;
             }
             let context = self.recovery_context(board, caller, &actor, &state, &operation).await?;
@@ -576,7 +573,7 @@ impl Store {
             {
                 self.run_github_automation_intent(
                     board,
-                    super::intent::settle(
+                    intent::settle(
                         operation.id,
                         Settlement::Applied {
                             issue_revision,
@@ -595,7 +592,7 @@ impl Store {
                         Ok(issue) => {
                             self.run_github_automation_intent(
                                 board,
-                                super::intent::settle(
+                                intent::settle(
                                     operation.id.clone(),
                                     Settlement::Applied {
                                         issue_revision: issue.revision,
@@ -614,7 +611,7 @@ impl Store {
                         {
                             self.run_github_automation_intent(
                                 board,
-                                super::intent::settle(
+                                intent::settle(
                                     operation.id.clone(),
                                     Settlement::Skipped {
                                         reason: AutomationReason::ManualOverride,
@@ -631,11 +628,7 @@ impl Store {
                         {
                             self.run_github_automation_intent(
                                 board,
-                                super::intent::block(
-                                    operation.id.clone(),
-                                    AutomationReason::PermissionChanged,
-                                    clock_ms()?,
-                                ),
+                                intent::block(operation.id.clone(), AutomationReason::PermissionChanged, clock_ms()?),
                             )
                             .await?;
                         }
@@ -646,7 +639,7 @@ impl Store {
                         {
                             self.run_github_automation_intent(
                                 board,
-                                super::intent::settle(
+                                intent::settle(
                                     operation.id.clone(),
                                     Settlement::Skipped {
                                         reason: AutomationReason::IssueUnavailable,
@@ -662,16 +655,13 @@ impl Store {
                 recovery::RecoveryDecision::Skip(reason) => {
                     self.run_github_automation_intent(
                         board,
-                        super::intent::settle(operation.id.clone(), Settlement::Skipped { reason }, clock_ms()?),
+                        intent::settle(operation.id.clone(), Settlement::Skipped { reason }, clock_ms()?),
                     )
                     .await?;
                 }
                 recovery::RecoveryDecision::Block(reason) => {
-                    self.run_github_automation_intent(
-                        board,
-                        super::intent::block(operation.id.clone(), reason, clock_ms()?),
-                    )
-                    .await?;
+                    self.run_github_automation_intent(board, intent::block(operation.id.clone(), reason, clock_ms()?))
+                        .await?;
                 }
                 recovery::RecoveryDecision::Defer => {}
             }
@@ -684,8 +674,8 @@ impl Store {
         board: &str,
         caller: &Caller,
         caller_actor: &'a str,
-        state: &'a super::GitHubAutomationState,
-        operation: &super::TransitionOperation,
+        state: &'a GitHubAutomationState,
+        operation: &TransitionOperation,
     ) -> Result<recovery::RecoveryContext<'a>> {
         let link = state.links.get(&operation.link_key);
         let workflow = self.board_workflow_snapshot(board).await?;
@@ -769,11 +759,8 @@ impl Store {
                 .as_ref()
                 .is_some_and(|rule| rule.enabled && rule.repository_id == notification.repository_id);
             if !rule_is_current {
-                self.run_github_automation_intent(
-                    board,
-                    super::intent::mark_notification_sent(notification.id.clone()),
-                )
-                .await?;
+                self.run_github_automation_intent(board, intent::mark_notification_sent(notification.id.clone()))
+                    .await?;
                 continue;
             }
             let link_key = board_domain::github_automation::link_key(
@@ -782,11 +769,8 @@ impl Store {
                 &notification.issue_id,
             );
             let Some(link) = state.links.get(&link_key).filter(|link| link.confirmed) else {
-                self.run_github_automation_intent(
-                    board,
-                    super::intent::mark_notification_sent(notification.id.clone()),
-                )
-                .await?;
+                self.run_github_automation_intent(board, intent::mark_notification_sent(notification.id.clone()))
+                    .await?;
                 continue;
             };
             if notification.reason != AutomationReason::PullRequestClosedUnmerged {
@@ -798,11 +782,8 @@ impl Store {
                 continue;
             };
             if facts.state != "closed" || facts.merged {
-                self.run_github_automation_intent(
-                    board,
-                    super::intent::mark_notification_sent(notification.id.clone()),
-                )
-                .await?;
+                self.run_github_automation_intent(board, intent::mark_notification_sent(notification.id.clone()))
+                    .await?;
                 continue;
             }
             let issue = match self.get_issue(board, caller, &notification.issue_id).await {
@@ -811,11 +792,8 @@ impl Store {
                 Err(error) => return Err(error),
             };
             if !issue.is_open() || !issue.data.assignees.contains(&notification.assignee) {
-                self.run_github_automation_intent(
-                    board,
-                    super::intent::mark_notification_sent(notification.id.clone()),
-                )
-                .await?;
+                self.run_github_automation_intent(board, intent::mark_notification_sent(notification.id.clone()))
+                    .await?;
                 continue;
             }
             let board_state = self.board_state(board).await?;
@@ -833,11 +811,8 @@ impl Store {
                     .permissions
                     .contains(&board_domain::board::Permission::Manage);
             if !maintainer {
-                self.run_github_automation_intent(
-                    board,
-                    super::intent::mark_notification_sent(notification.id.clone()),
-                )
-                .await?;
+                self.run_github_automation_intent(board, intent::mark_notification_sent(notification.id.clone()))
+                    .await?;
                 continue;
             }
             let content = Content {
@@ -867,11 +842,8 @@ impl Store {
             };
             match self.thread(board, &command).await {
                 Ok(_) => {
-                    self.run_github_automation_intent(
-                        board,
-                        super::intent::mark_notification_sent(notification.id.clone()),
-                    )
-                    .await?;
+                    self.run_github_automation_intent(board, intent::mark_notification_sent(notification.id.clone()))
+                        .await?;
                 }
                 Err(error)
                     if crate::gateway_ingress::is_duplicate_event_id(&error)
@@ -882,11 +854,8 @@ impl Store {
                             )
                         }) =>
                 {
-                    self.run_github_automation_intent(
-                        board,
-                        super::intent::mark_notification_sent(notification.id.clone()),
-                    )
-                    .await?;
+                    self.run_github_automation_intent(board, intent::mark_notification_sent(notification.id.clone()))
+                        .await?;
                 }
                 Err(error) => {
                     tracing::warn!(%error, notification = notification.id, "GitHub automation notification deferred");
@@ -898,7 +867,6 @@ impl Store {
 }
 
 fn notification_reply_id(notification_id: &str) -> String {
-    use sha2::{Digest, Sha256};
     let digest = Sha256::digest(notification_id.as_bytes());
     let mut bytes = [0_u8; 16];
     bytes.copy_from_slice(&digest[..16]);
@@ -906,5 +874,4 @@ fn notification_reply_id(notification_id: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "runtime/recovery_tests.rs"]
 mod recovery_tests;

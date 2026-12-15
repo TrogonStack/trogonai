@@ -927,6 +927,38 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/trogonai.board.v1.ReadInboxResponse'
+  /v1/boards/{boardId}/insights:
+    get:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: GetBoardInsights
+      operationId: trogonai.board.v1.BoardService.GetBoardInsights
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: startDate
+          in: query
+          description: Inclusive UTC calendar date, formatted as YYYY-MM-DD.
+          schema:
+            type: string
+            title: start_date
+        - name: endDate
+          in: query
+          description: Exclusive UTC calendar date, formatted as YYYY-MM-DD.
+          schema:
+            type: string
+            title: end_date
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.BoardInsights'
   /v1/boards/{boardId}/issue-comments:
     get:
       tags:
@@ -6338,6 +6370,81 @@ components:
           format: int64
       title: ChannelActivityEntry
       additionalProperties: false
+    trogonai.board.v1.BoardInsights:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        startDate:
+          type: string
+          title: start_date
+        endDate:
+          type: string
+          title: end_date
+        startAtMs:
+          type:
+            - integer
+            - string
+          title: start_at_ms
+          format: int64
+        endAtMs:
+          type:
+            - integer
+            - string
+          title: end_at_ms
+          format: int64
+        throughput:
+          type:
+            - integer
+            - string
+          title: throughput
+          format: int64
+        medianCycleTimeMs:
+          type:
+            - integer
+            - string
+            - "null"
+          title: median_cycle_time_ms
+          format: int64
+        eligibleSampleSize:
+          type:
+            - integer
+            - string
+          title: eligible_sample_size
+          format: int64
+        excluded:
+          title: excluded
+          $ref: '#/components/schemas/trogonai.board.v1.InsightExcludedCounts'
+        excludedCount:
+          type:
+            - integer
+            - string
+          title: excluded_count
+          format: int64
+        issues:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.InsightIssue'
+          title: issues
+        lastProcessedEventAtMs:
+          type:
+            - integer
+            - string
+            - "null"
+          title: last_processed_event_at_ms
+          format: int64
+        complete:
+          type: boolean
+          title: complete
+        excludedCompletions:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.InsightIssue'
+          title: excluded_completions
+          description: Issues that left Done before the end of the range.
+      title: BoardInsights
+      additionalProperties: false
     trogonai.board.v1.BoardProject:
       type: object
       properties:
@@ -8215,6 +8322,22 @@ components:
           title: cursor
       title: GetBoardEventRequest
       additionalProperties: false
+    trogonai.board.v1.GetBoardInsightsRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        startDate:
+          type: string
+          title: start_date
+          description: Inclusive UTC calendar date, formatted as YYYY-MM-DD.
+        endDate:
+          type: string
+          title: end_date
+          description: Exclusive UTC calendar date, formatted as YYYY-MM-DD.
+      title: GetBoardInsightsRequest
+      additionalProperties: false
     trogonai.board.v1.GetBoardProjectRequest:
       type: object
       properties:
@@ -8986,6 +9109,81 @@ components:
     trogonai.board.v1.InitializeTenantIssueDefinitionsRequest:
       type: object
       title: InitializeTenantIssueDefinitionsRequest
+      additionalProperties: false
+    trogonai.board.v1.InsightExcludedCounts:
+      type: object
+      properties:
+        missingStart:
+          type:
+            - integer
+            - string
+          title: missing_start
+          format: int64
+        inconsistentTimestamps:
+          type:
+            - integer
+            - string
+          title: inconsistent_timestamps
+          format: int64
+        reopened:
+          type:
+            - integer
+            - string
+          title: reopened
+          format: int64
+        notPlanned:
+          type:
+            - integer
+            - string
+          title: not_planned
+          format: int64
+        duplicate:
+          type:
+            - integer
+            - string
+          title: duplicate
+          format: int64
+      title: InsightExcludedCounts
+      additionalProperties: false
+    trogonai.board.v1.InsightIssue:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        number:
+          type:
+            - integer
+            - string
+          title: number
+          format: int64
+        title:
+          type: string
+          title: title
+        completedAtMs:
+          type:
+            - integer
+            - string
+          title: completed_at_ms
+          format: int64
+        startedAtMs:
+          type:
+            - integer
+            - string
+            - "null"
+          title: started_at_ms
+          format: int64
+        cycleTimeMs:
+          type:
+            - integer
+            - string
+            - "null"
+          title: cycle_time_ms
+          format: int64
+        exclusionReason:
+          type: string
+          title: exclusion_reason
+      title: InsightIssue
       additionalProperties: false
     trogonai.board.v1.Issue:
       type: object

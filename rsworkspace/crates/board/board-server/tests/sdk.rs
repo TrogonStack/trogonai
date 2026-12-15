@@ -33,6 +33,8 @@ mod generic_sync_records_tests;
 mod github_automation_tests;
 #[path = "sdk/inbox.rs"]
 mod inbox_tests;
+#[path = "sdk/insights.rs"]
+mod insights_tests;
 #[path = "sdk/inspector_task_access.rs"]
 mod inspector_task_access_tests;
 #[path = "sdk/inspector.rs"]

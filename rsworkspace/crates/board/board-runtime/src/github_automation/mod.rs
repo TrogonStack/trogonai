@@ -1,8 +1,7 @@
 //! Board-owned GitHub automation: configuration, confirmed issue links,
 //! verified inbound observations, audits, and idempotent transition intents.
 
-mod intent;
-mod runtime;
+mod constants;
 
 pub use board_domain::github_automation::{
     AuditEntry, AuditOutcome, AutomationAccess, AutomationReason, AutomationRule, AutomationTransition,
@@ -18,7 +17,7 @@ use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit}
 
 use crate::Store;
 
-pub(crate) const AUTOMATION_PROFILE: &str = "github-automation";
+pub(crate) use constants::AUTOMATION_PROFILE;
 
 pub(crate) fn is_automation_actor(actor: &str) -> bool {
     actor
