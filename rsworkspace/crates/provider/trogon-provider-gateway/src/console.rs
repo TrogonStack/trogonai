@@ -1,5 +1,6 @@
 //! Single-tenant Console relay. The directory and approved enrollment run on separate workloads.
 mod constants;
+mod oauth;
 mod oidc;
 mod relay;
 mod sessions;
@@ -40,6 +41,7 @@ struct Console {
     origin: HeaderValue,
     oidc: Oidc,
     sessions: Sessions,
+    oauth: Option<oauth::Personal>,
 }
 
 fn public_origin(value: &str) -> Result<HeaderValue, ConsoleError> {
@@ -121,6 +123,11 @@ fn router(app: Console, relay: Relay) -> Router {
         .route("/auth/login", post(login))
         .route("/auth/callback", get(callback))
         .route("/auth/logout", post(logout))
+        .route("/auth/provider/status", post(oauth::status))
+        .route("/auth/provider/connect", post(oauth::connect))
+        .route("/auth/provider/reconnect", post(oauth::reconnect))
+        .route("/auth/provider/disconnect", post(oauth::disconnect))
+        .route("/auth/provider/callback", get(oauth::callback))
         .with_state(Arc::new(app))
         .fallback_service(rpc.into_axum_service())
         .layer(middleware::from_fn(private_response))
@@ -132,6 +139,7 @@ pub(crate) async fn run(
     client_id: &str,
     tenant: &str,
     port: u16,
+    provider_oauth: Option<&std::path::Path>,
 ) -> Result<(), ConsoleError> {
     let public = public_origin(origin)?;
     let tenant = TenantAccount::parse(tenant).map_err(|_| ConsoleError::Configuration)?;
@@ -141,6 +149,10 @@ pub(crate) async fn run(
         .await
         .map_err(|_| ConsoleError::Discovery)?;
     let app = Console {
+        oauth: match provider_oauth {
+            Some(path) => Some(oauth::Personal::load(path, origin, &tenant, &nats).await?),
+            None => None,
+        },
         origin: public,
         oidc,
         sessions: Sessions::default(),

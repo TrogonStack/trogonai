@@ -1,5 +1,5 @@
 mod dispatch;
-mod harness;
+pub(super) mod harness;
 
 use super::*;
 

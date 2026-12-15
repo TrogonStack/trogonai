@@ -198,6 +198,7 @@ async fn browser_fixture() -> BrowserFixture {
     let app = router(
         Console {
             origin: public_origin(CONSOLE).unwrap(),
+            oauth: None,
             oidc,
             sessions: sessions.clone(),
         },
@@ -400,6 +401,7 @@ async fn switching_oidc_accounts_replaces_directory_access_and_discards_the_prev
 
 mod activation;
 mod enrollment;
+mod oauth_tests;
 mod registration_tests;
 mod revocation_tests;
 mod session_tests;

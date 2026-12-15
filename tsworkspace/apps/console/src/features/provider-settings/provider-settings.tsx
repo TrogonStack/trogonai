@@ -15,6 +15,7 @@ import type { SecretRefId } from '@/features/secrets/domain/secret-ref';
 import { ActivationControls } from './activation-controls';
 import { BedrockCredentials } from './bedrock-credentials';
 import { bedrock, openAI } from './directory';
+import { PersonalConnection } from './personal-connection';
 import { RegistrationControls } from './registration-controls';
 import { SessionControls } from './session-controls';
 import { useDirectory } from './use-directory';
@@ -210,25 +211,8 @@ function ConnectionStatusCard({ directory }: { directory: ReturnType<typeof useD
 
 export default function ProviderSettings() {
   const directory = useDirectory();
-  const {
-    state,
-    project,
-    provider,
-    switchProvider,
-    invalidProject,
-    reference,
-    invalidReference,
-    signedOut,
-    canLookup,
-    canEnroll,
-    clear,
-    lookup,
-    editReference,
-    enroll,
-    logout,
-  } = directory;
+  const { state, signedOut, clear, logout, requireSignIn } = directory;
   const signingOut = state.kind === 'signing-out';
-  const enrolling = state.kind === 'enrolling';
   return (
     <ThemeProvider>
       <div className="border-sidebar-border bg-sidebar/95 border-b">
@@ -258,172 +242,215 @@ export default function ProviderSettings() {
         <PageHeader
           eyebrow="Model access"
           title="Provider settings"
-          description="Choose a provider and project to set up a connection, or check an existing connection by ID."
+          description="Connect your own account or use a provider configured for your project."
         />
+        {state.kind === 'personal' ? (
+          <PersonalConnection onBack={() => clear()} requireSignIn={requireSignIn} />
+        ) : (
+          <ProjectConnections directory={directory} />
+        )}
+      </main>
+    </ThemeProvider>
+  );
+}
+
+function ProjectConnections({ directory }: { directory: ReturnType<typeof useDirectory> }) {
+  const {
+    state,
+    project,
+    provider,
+    switchProvider,
+    invalidProject,
+    reference,
+    invalidReference,
+    signedOut,
+    canLookup,
+    canEnroll,
+    clear,
+    lookup,
+    editReference,
+    enroll,
+  } = directory;
+  const signingOut = state.kind === 'signing-out';
+  const enrolling = state.kind === 'enrolling';
+  return (
+    <>
+      {!signedOut && !signingOut ? (
         <Card>
           <CardHeader className="flex-wrap">
-            <Segmented
-              label="Provider"
-              value={provider.providerId}
-              disabled={signingOut}
-              options={[
-                { value: 'bedrock', label: 'Amazon Bedrock' },
-                { value: 'openai', label: 'OpenAI Responses' },
-              ]}
-              onChange={(id) => switchProvider(id === 'openai' ? openAI : bedrock)}
-            />
-            {provider.providerId === 'bedrock' ? (
-              <span className="text-muted-foreground text-sm">
-                AWS region <code>{provider.region}</code>
-              </span>
-            ) : null}
+            <CardTitle>Personal account</CardTitle>
+            <Button type="button" variant="outline" disabled={directory.busy} onClick={directory.openPersonal}>
+              Check personal account
+            </Button>
           </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            <div className="flex min-w-0 items-center gap-2">
-              <ProviderAvatar providerId={provider.providerId} size="sm" />
-              <code className="text-muted-foreground text-xs break-all">{provider.baseUrl}</code>
+          <CardContent className="text-muted-foreground text-sm">
+            Sign in with your provider using OAuth. Only you can use this connection.
+          </CardContent>
+        </Card>
+      ) : null}
+      <Card>
+        <CardHeader className="flex-wrap">
+          <Segmented
+            label="Provider"
+            value={provider.providerId}
+            disabled={signingOut}
+            options={[
+              { value: 'bedrock', label: 'Amazon Bedrock' },
+              { value: 'openai', label: 'OpenAI Responses' },
+            ]}
+            onChange={(id) => switchProvider(id === 'openai' ? openAI : bedrock)}
+          />
+          {provider.providerId === 'bedrock' ? (
+            <span className="text-muted-foreground text-sm">
+              AWS region <code>{provider.region}</code>
+            </span>
+          ) : null}
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <ProviderAvatar providerId={provider.providerId} size="sm" />
+            <code className="text-muted-foreground text-xs break-all">{provider.baseUrl}</code>
+          </div>
+          <form
+            className="flex flex-col gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void lookup();
+            }}
+          >
+            <Label htmlFor="provider-project">Project ID</Label>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Input
+                id="provider-project"
+                required
+                autoComplete="off"
+                spellCheck={false}
+                autoCapitalize="none"
+                placeholder="Enter your project ID"
+                aria-invalid={invalidProject}
+                value={project}
+                disabled={signingOut}
+                onChange={(event) => clear(event.currentTarget.value)}
+              />
+              <Button type="submit" disabled={!canLookup}>
+                <SearchIcon /> {state.kind === 'loading' ? 'Searching…' : 'Find credentials'}
+              </Button>
             </div>
+            {invalidProject ? (
+              <p role="alert" className="text-danger-ink text-sm">
+                Project IDs must be valid UTF-8 and fit within 256 bytes.
+              </p>
+            ) : null}
+          </form>
+        </CardContent>
+        <CardFooter className="text-muted-foreground text-xs">
+          <LockKeyholeIcon className="size-3.5 shrink-0" aria-hidden="true" />
+          API keys stay in custody. Only approved references are used.
+        </CardFooter>
+      </Card>
+      <section aria-live="polite" aria-busy={state.kind === 'loading'}>
+        {state.kind === 'failed' ? (
+          <p role="alert" className="text-danger-ink text-sm">
+            {state.message}
+          </p>
+        ) : null}
+        {signedOut ? (
+          <p role="status" className="text-sm">
+            {state.kind === 'signed-out' ? 'Signed out. ' : null}Sign in to view provider settings for this project.
+          </p>
+        ) : null}
+        {provider.providerId === 'bedrock' ? (
+          <BedrockCredentials directory={directory} />
+        ) : state.kind === 'loaded' ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>Eligible credentials</CardTitle>
+              <span className="text-muted-foreground font-mono text-xs">{state.references.length}</span>
+            </CardHeader>
+            {state.references.length ? (
+              <fieldset>
+                <legend className="text-muted-foreground px-4 text-sm">
+                  Choose a credential to register a connection.
+                </legend>
+                <ul className="divide-border divide-y">
+                  {state.references.map((reference) => (
+                    <ReferenceRow
+                      reference={reference}
+                      key={reference}
+                      selected={state.selected === reference}
+                      onSelect={directory.selectCredential}
+                    />
+                  ))}
+                </ul>
+              </fieldset>
+            ) : (
+              <CardContent className="text-muted-foreground text-sm">
+                No OpenAI credentials are available for this project. Check the project ID or enroll an approved
+                reference below.
+              </CardContent>
+            )}
+          </Card>
+        ) : null}
+      </section>
+      {!signedOut && !signingOut ? <ConnectionStatusCard directory={directory} /> : null}
+      {!signedOut && !signingOut && provider.providerId === 'openai' ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Enroll an OpenAI credential</CardTitle>
+          </CardHeader>
+          <CardContent>
             <form
               className="flex flex-col gap-2"
+              aria-busy={enrolling}
               onSubmit={(event) => {
                 event.preventDefault();
-                void lookup();
+                void enroll();
               }}
             >
-              <Label htmlFor="provider-project">Project ID</Label>
+              <p id="enrollment-help" className="text-muted-foreground text-sm">
+                An operator must first place the key in custody. Use the reference from the approved enrollment plan for
+                the project above. Never paste an API key.
+              </p>
+              <Label htmlFor="approved-reference">Approved custody reference</Label>
               <div className="flex flex-col gap-2 sm:flex-row">
-                <Input
-                  id="provider-project"
-                  required
+                <Textarea
+                  id="approved-reference"
+                  rows={1}
+                  className="min-h-8 flex-1 resize-none py-1 font-mono"
+                  placeholder="43-character reference"
                   autoComplete="off"
                   spellCheck={false}
                   autoCapitalize="none"
-                  placeholder="Enter your project ID"
-                  aria-invalid={invalidProject}
-                  value={project}
-                  disabled={signingOut}
-                  onChange={(event) => clear(event.currentTarget.value)}
+                  required
+                  aria-invalid={invalidReference}
+                  aria-describedby={invalidReference ? 'enrollment-help reference-error' : 'enrollment-help'}
+                  value={reference}
+                  disabled={enrolling || !project.trim()}
+                  onChange={(event) => editReference(event.currentTarget.value)}
                 />
-                <Button type="submit" disabled={!canLookup}>
-                  <SearchIcon /> {state.kind === 'loading' ? 'Searching…' : 'Find credentials'}
+                <Button type="submit" disabled={!canEnroll}>
+                  <KeyRoundIcon /> {enrolling ? 'Enrolling…' : 'Enroll credential'}
                 </Button>
               </div>
-              {invalidProject ? (
+              {invalidReference ? (
+                <p id="reference-error" role="alert" className="text-danger-ink text-sm">
+                  Use exactly 43 letters, digits, underscores or hyphens, with no spaces or line breaks.
+                </p>
+              ) : null}
+              {state.kind === 'enrollment-failed' ? (
                 <p role="alert" className="text-danger-ink text-sm">
-                  Project IDs must be valid UTF-8 and fit within 256 bytes.
+                  {state.message}
+                </p>
+              ) : null}
+              {state.kind === 'enrolled' ? (
+                <p role="status" className="text-sm">
+                  Enrollment confirmed. Select Find credentials to refresh this project.
                 </p>
               ) : null}
             </form>
           </CardContent>
-          <CardFooter className="text-muted-foreground text-xs">
-            <LockKeyholeIcon className="size-3.5 shrink-0" aria-hidden="true" />
-            API keys stay in custody. Only approved references are used.
-          </CardFooter>
         </Card>
-        <section aria-live="polite" aria-busy={state.kind === 'loading'}>
-          {state.kind === 'failed' ? (
-            <p role="alert" className="text-danger-ink text-sm">
-              {state.message}
-            </p>
-          ) : null}
-          {signedOut ? (
-            <p role="status" className="text-sm">
-              {state.kind === 'signed-out' ? 'Signed out. ' : null}Sign in to view provider settings for this project.
-            </p>
-          ) : null}
-          {provider.providerId === 'bedrock' ? (
-            <BedrockCredentials directory={directory} />
-          ) : state.kind === 'loaded' ? (
-            <Card>
-              <CardHeader>
-                <CardTitle>Eligible credentials</CardTitle>
-                <span className="text-muted-foreground font-mono text-xs">{state.references.length}</span>
-              </CardHeader>
-              {state.references.length ? (
-                <fieldset>
-                  <legend className="text-muted-foreground px-4 text-sm">
-                    Choose a credential to register a connection.
-                  </legend>
-                  <ul className="divide-border divide-y">
-                    {state.references.map((reference) => (
-                      <ReferenceRow
-                        reference={reference}
-                        key={reference}
-                        selected={state.selected === reference}
-                        onSelect={directory.selectCredential}
-                      />
-                    ))}
-                  </ul>
-                </fieldset>
-              ) : (
-                <CardContent className="text-muted-foreground text-sm">
-                  No OpenAI credentials are available for this project. Check the project ID or enroll an approved
-                  reference below.
-                </CardContent>
-              )}
-            </Card>
-          ) : null}
-        </section>
-        {!signedOut && !signingOut ? <ConnectionStatusCard directory={directory} /> : null}
-        {!signedOut && !signingOut && provider.providerId === 'openai' ? (
-          <Card>
-            <CardHeader>
-              <CardTitle>Enroll an OpenAI credential</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <form
-                className="flex flex-col gap-2"
-                aria-busy={enrolling}
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void enroll();
-                }}
-              >
-                <p id="enrollment-help" className="text-muted-foreground text-sm">
-                  An operator must first place the key in custody. Use the reference from the approved enrollment plan
-                  for the project above. Never paste an API key.
-                </p>
-                <Label htmlFor="approved-reference">Approved custody reference</Label>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <Textarea
-                    id="approved-reference"
-                    rows={1}
-                    className="min-h-8 flex-1 resize-none py-1 font-mono"
-                    placeholder="43-character reference"
-                    autoComplete="off"
-                    spellCheck={false}
-                    autoCapitalize="none"
-                    required
-                    aria-invalid={invalidReference}
-                    aria-describedby={invalidReference ? 'enrollment-help reference-error' : 'enrollment-help'}
-                    value={reference}
-                    disabled={enrolling || !project.trim()}
-                    onChange={(event) => editReference(event.currentTarget.value)}
-                  />
-                  <Button type="submit" disabled={!canEnroll}>
-                    <KeyRoundIcon /> {enrolling ? 'Enrolling…' : 'Enroll credential'}
-                  </Button>
-                </div>
-                {invalidReference ? (
-                  <p id="reference-error" role="alert" className="text-danger-ink text-sm">
-                    Use exactly 43 letters, digits, underscores or hyphens, with no spaces or line breaks.
-                  </p>
-                ) : null}
-                {state.kind === 'enrollment-failed' ? (
-                  <p role="alert" className="text-danger-ink text-sm">
-                    {state.message}
-                  </p>
-                ) : null}
-                {state.kind === 'enrolled' ? (
-                  <p role="status" className="text-sm">
-                    Enrollment confirmed. Select Find credentials to refresh this project.
-                  </p>
-                ) : null}
-              </form>
-            </CardContent>
-          </Card>
-        ) : null}
-      </main>
-    </ThemeProvider>
+      ) : null}
+    </>
   );
 }

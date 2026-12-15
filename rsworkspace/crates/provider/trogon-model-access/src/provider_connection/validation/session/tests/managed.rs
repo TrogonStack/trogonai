@@ -1,4 +1,5 @@
 mod grants;
+mod personal_tests;
 
 use std::time::Instant;
 
@@ -21,6 +22,7 @@ pub(super) struct ManagedSession {
     pub(super) history: History,
     digest: wire::Digest,
     supervisor: Arc<SupervisorReady>,
+    relay_key: trogon_connector_relay::RelayConfirmationKey,
     signature: ed25519_dalek::Signature,
 }
 
@@ -49,7 +51,7 @@ impl ManagedSession {
             .await
             .unwrap();
         let signer = SigningKey::generate(&mut OsRng);
-        let key = AttemptConfirmationKey::generate().unwrap();
+        let (key, relay_key) = AttemptConfirmationKey::generate_with_relay_key().unwrap();
         let launch = ReadyLaunch {
             tenant: tenant.clone(),
             key: history.key.clone(),
@@ -123,6 +125,7 @@ impl ManagedSession {
         (
             Self {
                 launch_owner,
+                relay_key,
                 guest,
                 js: js.clone(),
                 history,

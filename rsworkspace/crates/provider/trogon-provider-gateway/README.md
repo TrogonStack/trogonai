@@ -714,6 +714,84 @@ The new account needs its own project permissions. Switching accounts or
 signing out cannot undo a committed command. The identity provider controls
 its own sign-in session.
 
+### Enable personal OAuth
+
+Use this path for an approved authorization-code connector with PKCE,
+a user identity probe and a finite HTTPS Responses API. The provider
+must allow this client to make model requests. The webhook ingress
+gateway has no role in this flow. Omit `--provider-oauth` to keep the
+Console limited to administrator-managed connections.
+
+1. Register the exact HTTPS callback `/auth/provider/callback` on the
+   Console origin in the provider app and its trusted metadata. Keep the
+   Console OIDC callback at `/auth/callback`. Route both to the same
+   Console instance as login. Exclude query strings, cookies and
+   redirect headers from proxy logs. Allow top-level form navigation
+   to the approved authorization endpoint.
+1. Provision a private file-backed JetStream KV bucket
+   `MODEL_OAUTH_PERSONAL_LINKS` without expiry or total size or message
+   limits. It holds the original request ID per tenant, person, project
+   and release. Provision `MODEL_OAUTH_BROWSER_PROOFS` with a positive
+   TTL of at most ten minutes. Only the trusted Console may publish
+   these proofs. Permit the Connections resolver to read them. Keep both
+   buckets in the tenant account without mirrors or sources.
+1. Serve the Connections control methods `StartConnect`, `Reconnect`,
+   `GetConnectionStatus` and `Disconnect` on
+   `{tenant}.connections.v1.person.{id}.ConnectionControlService.{method}`.
+   Restrict publishing and reply inboxes to the authenticated Console.
+   Compose `TrustedConsentResolver` with `BrowserConsentTrust` and
+   `ConsentControl` with `OperatorAdmission::personal_consent`. Use the
+   current initiator key ring and state signing version. Bind the
+   attempt directory with `ConsentRuntime::with_callback_directory`.
+   Configure the callback receiver with the Console sender public key,
+   the matching browser binding key and a registered receiver key.
+   Start the protected exchange, account verification and promotion
+   workers before enabling consent.
+1. Pass `--provider-oauth "$PROVIDER_OAUTH_POLICY"` to
+   `serve-provider-console`. The TOML file takes these string fields.
+
+   | Fields | Value |
+   |---|---|
+   | `label`, `project` | Account label and custody project |
+   | `connector_id`, `release_id`, `definition_digest` | Approved release and its hex SHA-256 digest |
+   | `authorization_endpoint` | Exact HTTPS authorization endpoint without query or fragment |
+   | `callback_service` | Registered Console sender service ID |
+   | `sender_public_key`, `receiver_public_key` | Distinct public XKey pins |
+   | `sender_seed_file`, `browser_binding_key_file` | Protected mounted paths for the sender seed and raw 32-byte browser key |
+
+1. In **Provider Settings**, select **Check personal account**, then
+   **Connect with OAuth**. Approve access at the provider. Returning
+   to Console triggers a status read. A redirect alone cannot activate
+   the account. Use **Reconnect with OAuth** when the grant needs
+   renewal. Disconnecting withdraws the account from future use.
+1. For the [Session host](#serve-a-signed-in-session-from-the-host),
+   select the approved dated model, provider app and HTTP proxy binding.
+   Call `PersonalRoute::bind` with the authoritative connection before
+   plan admission. Generate the attempt keys with
+   `AttemptConfirmationKey::generate_with_relay_key`. Have Connections
+   grant the exact Session attempt, agent revision, plan digest, key
+   thumbprint, account authorization generation, role and destination.
+   The HTTP proxy must allow a finite `POST /v1/responses`.
+1. Install the live Connections policy reader with
+   `NativeBroker::with_personal_project_authority` before starting
+   stored OAuth. Configure protected project history. The reader must
+   check the owner against the exact tenant and custody project on each
+   use. The broker denies personal access when the reader is absent.
+1. Supply the same expiry, grant reference and binding ID to
+   `OAuthRelay::new`. Pass the relay, route, Connector runtime and grant
+   reader to `PersonalOAuth::new`. Use `SessionStorage::attach_personal`
+   and run the approved Session worker. Token refresh remains in the
+   broker. The personal worker refuses direct credential dispatch.
+1. Send a prompt and verify one assistant completion in Session history.
+   Repeat the same turn ID through the RPC to check replay without
+   another provider charge. Verify that another person, a stale revision
+   and a disconnected account cannot submit a turn.
+
+Local tests use a loopback issuer, synthetic Connections replies and a
+test relay. Hosted acceptance requires the provider's approved application,
+live project permissions, the credential broker, a working relay and the
+authorized Session host.
+
 ### Register, validate, and activate from the operator CLI
 
 If you registered in signed-in Provider Settings and want to continue

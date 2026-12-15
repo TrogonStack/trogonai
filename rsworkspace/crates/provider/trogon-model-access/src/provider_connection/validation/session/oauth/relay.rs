@@ -1,0 +1,193 @@
+//! Signs a single finite Responses request for the trusted Session relay.
+//! The HTTP_PROXY grant selects the destination and the credential in custody.
+
+mod constants;
+mod response;
+mod transport;
+
+#[cfg(test)]
+mod tests;
+
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use async_trait::async_trait;
+use trogon_connector_relay::{RelayConfirmationKey, RelayFetch, RelayFetchClient, RelayFetchResponse, RelayTransport};
+use trogonai_harness_types::ProviderCompletion;
+use trogonai_proto::connections::types::v1alpha1::{ConnectionGrantRef, InvocationId, ProxyBindingId};
+
+use super::super::{constants::MAX_LIFETIME, invocation::PrimaryInvocation};
+use crate::provider_connection::validation::issuer::is_dated_model;
+use transport::OneShotHttps;
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum RelayError {
+    #[error("invalid model relay configuration")]
+    Configuration,
+    #[error("invalid model relay request")]
+    Request,
+    #[error("model relay grant expired")]
+    Expired,
+    #[error("model relay dispatch outcome is unknown")]
+    OutcomeUnknown,
+    #[error("unconfirmed model relay response")]
+    Response,
+}
+
+#[async_trait]
+trait Fetch: Send + Sync {
+    async fn fetch_once(&self, request: RelayFetch) -> Result<RelayFetchResponse, RelayError>;
+}
+
+#[async_trait]
+impl<T: RelayTransport> Fetch for RelayFetchClient<T> {
+    async fn fetch_once(&self, request: RelayFetch) -> Result<RelayFetchResponse, RelayError> {
+        self.fetch(request).await.map_err(|_| RelayError::OutcomeUnknown)
+    }
+}
+
+/// Constructed by the trusted Session host from one pinned HTTP proxy grant.
+#[derive(Clone)]
+pub struct OAuthRelay {
+    client: Arc<dyn Fetch>,
+    origin: String,
+    grant_ref: ConnectionGrantRef,
+    binding_id: ProxyBindingId,
+    key_id: String,
+    expires_at: SystemTime,
+}
+
+impl OAuthRelay {
+    pub fn new(
+        origin: String,
+        key: RelayConfirmationKey,
+        grant_ref: ConnectionGrantRef,
+        binding_id: ProxyBindingId,
+        expires_at: SystemTime,
+    ) -> Result<Self, RelayError> {
+        Self::build(origin, key, grant_ref, binding_id, expires_at, OneShotHttps::new()?)
+    }
+
+    #[cfg(test)]
+    pub(in crate::provider_connection::validation::session) fn with_transport(
+        origin: String,
+        key: RelayConfirmationKey,
+        grant_ref: ConnectionGrantRef,
+        binding_id: ProxyBindingId,
+        expires_at: SystemTime,
+        transport: impl RelayTransport + 'static,
+    ) -> Result<Self, RelayError> {
+        Self::build(origin, key, grant_ref, binding_id, expires_at, transport)
+    }
+
+    fn build(
+        origin: String,
+        key: RelayConfirmationKey,
+        grant_ref: ConnectionGrantRef,
+        binding_id: ProxyBindingId,
+        expires_at: SystemTime,
+        transport: impl RelayTransport + 'static,
+    ) -> Result<Self, RelayError> {
+        if grant_ref.grant_id.as_option().is_none_or(|id| id.value.is_empty())
+            || grant_ref
+                .resource_parent
+                .as_option()
+                .and_then(|p| p.project_id.as_option())
+                .is_none_or(|id| id.value.is_empty())
+            || !(1..=128).contains(&binding_id.value.len())
+            || !binding_id
+                .value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            || !url::Url::parse(&origin).is_ok_and(|url| url.origin().ascii_serialization() == origin)
+        {
+            return Err(RelayError::Configuration);
+        }
+        proof_window(SystemTime::now(), expires_at)?;
+        let key_id = key.key_id().to_owned();
+        let client = RelayFetchClient::new(origin.clone(), key, transport).map_err(|_| RelayError::Configuration)?;
+        Ok(Self {
+            client: Arc::new(client),
+            origin,
+            grant_ref,
+            binding_id,
+            key_id,
+            expires_at,
+        })
+    }
+
+    pub(super) fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    pub(super) fn grant_ref(&self) -> &ConnectionGrantRef {
+        &self.grant_ref
+    }
+
+    pub(super) fn binding_id(&self) -> &ProxyBindingId {
+        &self.binding_id
+    }
+
+    pub(super) fn key_id(&self) -> &str {
+        &self.key_id
+    }
+
+    pub(super) fn expires_at(&self) -> SystemTime {
+        self.expires_at
+    }
+
+    pub(in crate::provider_connection::validation::session) async fn complete(
+        &self,
+        invocation: &PrimaryInvocation<'_>,
+        model: &str,
+    ) -> Result<ProviderCompletion, RelayError> {
+        if !is_dated_model(model) || model.len() > 512 {
+            return Err(RelayError::Request);
+        }
+        invocation.check_size().map_err(|_| RelayError::Request)?;
+        invocation
+            .check_profile(model, false)
+            .map_err(|_| RelayError::Request)?;
+        let now = SystemTime::now();
+        let (created_at, expires_at) = proof_window(now, self.expires_at)?;
+        let request = RelayFetch {
+            grant_ref: self.grant_ref.clone(),
+            binding_id: self.binding_id.clone(),
+            invocation_id: InvocationId {
+                value: invocation.id.to_string(),
+            },
+            method: "POST".to_owned(),
+            path_and_query: "/v1/responses".to_owned(),
+            content_type: "application/json".to_owned(),
+            headers: vec![("accept".to_owned(), "application/json".to_owned())],
+            body: invocation.body.to_vec(),
+            created_at,
+            expires_at,
+            file_import_id: None,
+            provider_account: None,
+        };
+        let remaining = self.expires_at.duration_since(now).map_err(|_| RelayError::Expired)?;
+        let reply = tokio::time::timeout(remaining.min(MAX_LIFETIME), self.client.fetch_once(request))
+            .await
+            .map_err(|_| RelayError::OutcomeUnknown)??;
+        if SystemTime::now() >= self.expires_at {
+            return Err(RelayError::OutcomeUnknown);
+        }
+        response::assistant_text(reply, model)
+    }
+}
+
+fn proof_window(now: SystemTime, expiry: SystemTime) -> Result<(i64, i64), RelayError> {
+    let seconds = |time: SystemTime| {
+        time.duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_secs()).ok())
+            .ok_or(RelayError::Expired)
+    };
+    let created = seconds(now)?;
+    let expires = seconds(expiry)?.min(created.saturating_add(MAX_LIFETIME.as_secs() as i64));
+    if created >= expires {
+        return Err(RelayError::Expired);
+    }
+    Ok((created, expires))
+}

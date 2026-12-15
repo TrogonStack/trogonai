@@ -2,6 +2,7 @@
 
 An administrator makes a Bedrock connection available to a project. A signed-in
 person can use it from an authorized Session without receiving the API key.
+A deployment can also offer a personal OAuth account through Connections.
 
 ## Ownership
 
@@ -9,6 +10,7 @@ person can use it from an authorized Session without receiving the API key.
 |---|---|
 | Connection configuration, catalog binding, validation, activation, revocation and dispatch | Model Access |
 | Approved key enrollment, protected material, scoped release and audit | Secrets service and its custody adapters |
+| Personal account consent, owner, authorization generation and grant lifecycle | Connections |
 | User identity and the signed-in operation requested | Console relay |
 | Ready attempt, approved plan, host lease and durable conversation | Session owner and Harness host |
 | Receiving webhooks and other inbound source events | [Ingress gateway](../../platform/trogon-gateway/README.md) |
@@ -79,12 +81,51 @@ that records a real Bedrock completion and denies an unauthorized caller.
 
 ## Personal OAuth and credential refresh
 
-Provider Settings currently admits administrator-managed static credentials.
-A personal OAuth grant belongs to Connections. The authoring contract can
-[pin a Connection reference](../../../../proto/trogonai/model_access/provider_management/v1alpha1/authentication.proto).
-That reference identifies a configuration. Using it requires an authorized
-Session grant and a trusted executor with the matching destination and scope.
-The Model Access runtime does not yet admit personal OAuth connections.
+[Enable personal OAuth](../trogon-provider-gateway/README.md#enable-personal-oauth)
+for a reviewed provider that supports the Responses API. The person signs
+in to Console, then authorizes the provider separately. The provider must
+approve API access for this use. A consumer subscription alone grants no
+such access.
+
+```mermaid
+sequenceDiagram
+    actor Person
+    participant Console
+    participant Connections
+    participant Broker
+    participant Session
+    participant Access as Model Access
+    participant Relay as Connector relay
+    participant Provider
+    Person->>Console: Connect with OAuth
+    Console->>Connections: StartConnect for the signed-in owner
+    Connections-->>Console: Pinned authorization URL and state
+    Console-->>Person: Redirect with browser binding
+    Person->>Provider: Approve account access
+    Provider-->>Console: Authorization callback
+    Console->>Connections: Sealed callback and verified person
+    Connections->>Broker: Exchange code and stage credentials
+    Connections->>Connections: Verify account and commit authorization
+    Console->>Connections: GetConnectionStatus
+    Person->>Session: Send prompt via Console
+    Session->>Access: RunSessionTurn with connection and revision
+    Access->>Connections: Check active owner and Session grant
+    Access->>Relay: Signed single-use request
+    Relay->>Broker: Request scoped access credential
+    Relay->>Provider: POST /v1/responses
+    Provider-->>Relay: Complete text response
+    Relay-->>Access: Assistant text and usage
+    Access->>Session: Record sealed completion
+```
+
+The [Connection reference](../../../../proto/trogonai/model_access/provider_management/v1alpha1/authentication.proto)
+identifies a configuration. An active connection by itself cannot start a
+Session or issue a grant. The Session host must already have an authorized
+Ready attempt. The connection's owner must match the signed-in reader.
+The plan pins the account fingerprint, authorization generation, stable
+credential binding and approved destination through a digest. Refreshing
+tokens behind the same reference preserves that digest. Reconnecting
+changes the authorization generation and requires a new plan and grant.
 
 For an admitted stored OAuth grant, the [credential broker](../../credential/trogon-secrets-service/src/broker_material/dispatch/refresh_manager.rs)
 coordinates refreshes inside the secrets service. Suppose two authorized

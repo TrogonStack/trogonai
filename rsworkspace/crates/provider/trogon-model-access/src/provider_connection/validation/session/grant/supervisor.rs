@@ -4,6 +4,8 @@
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair as _};
 use ed25519_dalek::{Signature, VerifyingKey};
 use tokio::sync::Mutex;
+use trogon_connector_relay::RelayConfirmationKey;
+use zeroize::Zeroizing;
 
 use super::super::{
     ATTESTATION_TIMEOUT, JetStreamReadyEvidencePublisher, ReadyConfiguration, ReadyLaunch, ReadySignatures,
@@ -23,6 +25,21 @@ pub struct AttemptConfirmationKey {
 impl AttemptConfirmationKey {
     pub fn generate() -> Result<Self, SessionRouteError> {
         let key = Ed25519KeyPair::generate().map_err(|_| SessionRouteError::Unavailable)?;
+        Self::from_key(key)
+    }
+
+    /// Generate one per-attempt key for both Ready proofs and signed HTTP
+    /// requests. Keep both handles in the trusted host and register only the
+    /// public key. A replacement supervisor must start a new attempt.
+    pub fn generate_with_relay_key() -> Result<(Self, RelayConfirmationKey), SessionRouteError> {
+        let mut seed = Zeroizing::new([0u8; 32]);
+        aws_lc_rs::rand::fill(seed.as_mut_slice()).map_err(|_| SessionRouteError::Unavailable)?;
+        let key = Ed25519KeyPair::from_seed_unchecked(seed.as_slice()).map_err(|_| SessionRouteError::Unavailable)?;
+        let relay = RelayConfirmationKey::from_seed(*seed).map_err(|_| SessionRouteError::Unavailable)?;
+        Ok((Self::from_key(key)?, relay))
+    }
+
+    fn from_key(key: Ed25519KeyPair) -> Result<Self, SessionRouteError> {
         let public = VerifyingKey::try_from(key.public_key().as_ref()).map_err(|_| SessionRouteError::Unavailable)?;
         Ok(Self { key, public })
     }
@@ -119,3 +136,6 @@ impl SupervisorReady {
         Ok(claim)
     }
 }
+
+#[cfg(test)]
+mod tests;

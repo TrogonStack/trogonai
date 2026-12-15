@@ -6,8 +6,10 @@ mod authority;
 mod constants;
 mod execute;
 mod grant;
+mod invocation;
 mod invocations;
 mod journal;
+pub mod oauth;
 mod object_store;
 mod turns;
 
@@ -17,8 +19,9 @@ pub use constants::{PRIMARY_COMPLETIONS_STREAM, PRIMARY_INVOCATIONS_STREAM, PRIM
 pub use execute::{TurnError, TurnHost, TurnReply, TurnRequest};
 pub use grant::{
     AttemptConfirmationKey, DispatchError, PrimaryBackend, PrimaryGrant, PrimaryGrantAuthority, PrimaryGrantTicket,
-    PrimaryHostOperation, PrimaryInvocation, PrimaryProof, PrimaryStream, SupervisorReady,
+    PrimaryHostOperation, PrimaryProof, PrimaryStream, SupervisorReady,
 };
+pub use invocation::PrimaryInvocation;
 pub use invocations::PrimaryInvocationLedger;
 pub use journal::{PrimaryCompletionJournal, primary_completion_subjects};
 pub use object_store::{JetStreamReadyEvidencePublisher, JetStreamReadyEvidenceReader, ready_evidence_object_name};
@@ -79,14 +82,22 @@ pub struct SessionRoutes<E, L> {
     stores: SessionProviderStores,
     evidence: E,
     launches: L,
+    oauth: Option<oauth::PersonalOAuth>,
     #[cfg(test)]
     turn_transport: std::sync::Mutex<Option<crate::provider_connection::transport::ProviderTransport>>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
 enum PrimaryTarget {
+    OAuthResponses,
     Responses,
     Converse(Uri),
+}
+
+#[derive(PartialEq, Eq)]
+enum RouteCredential {
+    Static(ValidatedCredentialPin),
+    OAuth([u8; 32]),
 }
 
 struct LiveBinding {
@@ -103,7 +114,8 @@ pub struct VerifiedReadyRoute {
     target: PrimaryTarget,
     launch: ReadyLaunch,
     identity: ManagedReadyPlanIdentity,
-    credential: ValidatedCredentialPin,
+    credential: RouteCredential,
+    oauth_revision: Option<u64>,
     confirmation_thumbprint: String,
     ready_digest: [u8; 32],
     turns: turns::PrimaryTurns,
@@ -118,8 +130,11 @@ impl VerifiedReadyRoute {
         &self.identity
     }
 
-    pub fn credential(&self) -> &ValidatedCredentialPin {
-        &self.credential
+    pub fn credential(&self) -> Option<&ValidatedCredentialPin> {
+        match &self.credential {
+            RouteCredential::Static(pin) => Some(pin),
+            RouteCredential::OAuth(_) => None,
+        }
     }
 
     /// RFC 7638 SHA-256, unpadded base64url.
@@ -180,9 +195,17 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
             stores,
             evidence,
             launches,
+            oauth: None,
             #[cfg(test)]
             turn_transport: std::sync::Mutex::new(None),
         }
+    }
+
+    /// Bind this worker exclusively to one personal account and relay grant.
+    #[must_use]
+    pub fn with_personal_oauth(mut self, oauth: oauth::PersonalOAuth) -> Self {
+        self.oauth = Some(oauth);
+        self
     }
 
     /// Verify both detached signatures against the independently authorized
@@ -255,9 +278,22 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
         let route = attestation::while_live(&lease, async {
             let challenge = launch.for_attempt(&self.tenant, key, attempt, &observed)?;
             let confirmation_thumbprint = challenge.verify(&attestation)?.to_owned();
-            let binding = self
-                .check_binding(&identity.project_id().value, &identity.primary().route)
-                .await?;
+            let (target, credential, oauth_revision) = if let Some(oauth) = &self.oauth {
+                if !oauth.confirms(&confirmation_thumbprint) {
+                    return Err(SessionRouteError::Attestation);
+                }
+                let (pin, revision) = oauth.verify(&self.tenant, reader, identity, attempt).await?;
+                (
+                    PrimaryTarget::OAuthResponses,
+                    RouteCredential::OAuth(pin),
+                    Some(revision),
+                )
+            } else {
+                let binding = self
+                    .check_binding(&identity.project_id().value, &identity.primary().route)
+                    .await?;
+                (binding.target, RouteCredential::Static(binding.pin), None)
+            };
             let confirmed = current().await?;
             if confirmed.position() != observed.position()
                 || confirmed.locator() != observed.locator()
@@ -269,7 +305,7 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
                 return Err(SessionRouteError::Attempt);
             }
             Ok(VerifiedReadyRoute {
-                target: binding.target,
+                target,
                 launch,
                 turns: turns::PrimaryTurns::from_starts(
                     confirmed.pending_turn_starts(),
@@ -277,7 +313,8 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
                     |turn| confirmed.prompt_digest(turn),
                 ),
                 identity: confirmed.into_identity(),
-                credential: binding.pin,
+                credential,
+                oauth_revision,
                 confirmation_thumbprint,
                 ready_digest: challenge.digest,
             })

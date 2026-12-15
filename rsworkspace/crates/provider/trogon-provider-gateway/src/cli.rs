@@ -39,6 +39,9 @@ pub(crate) enum Command {
         /// Tenant pinned by this relay's NATS grant.
         #[arg(long)]
         tenant: String,
+        /// Optional personal account policy and callback key file references.
+        #[arg(long)]
+        provider_oauth: Option<PathBuf>,
         /// Loopback port for the HTTPS proxy.
         #[arg(long)]
         port: u16,

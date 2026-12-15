@@ -39,7 +39,8 @@ async fn main() -> Result<(), error::Error> {
                 client_id,
                 tenant,
                 port,
-            } => console::run(&origin, &issuer, &client_id, &tenant, port)
+                provider_oauth,
+            } => console::run(&origin, &issuer, &client_id, &tenant, port, provider_oauth.as_deref())
                 .await
                 .map_err(Into::into),
             cli::Command::ServeProviderCredentials { access } => settings_rpc::run(access, credential_directory::serve)

@@ -9,6 +9,7 @@ pub(super) fn message(ticket: &PrimaryGrantTicket, invocation: &PrimaryInvocatio
     let body_digest: [u8; 32] = Sha256::digest(invocation.body).into();
     let profile = match &ticket.target {
         PrimaryTarget::Responses => "OPENAI_RESPONSES\0POST\0/v1/responses\0streaming\0".to_owned(),
+        PrimaryTarget::OAuthResponses => "OPENAI_OAUTH_RESPONSES\0POST\0/v1/responses\0non-streaming\0".to_owned(),
         PrimaryTarget::Converse(uri) => format!("BEDROCK_CONVERSE\0POST\0{uri}\0non-streaming\0"),
     };
     [

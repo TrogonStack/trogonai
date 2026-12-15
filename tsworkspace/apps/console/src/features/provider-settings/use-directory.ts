@@ -45,7 +45,7 @@ type Operation =
   | 'sending';
 
 type State =
-  | { kind: 'idle' | 'enrolled' | 'signing-out' | 'signed-out' | 'sign-in' | Operation }
+  | { kind: 'personal' | 'idle' | 'enrolled' | 'signing-out' | 'signed-out' | 'sign-in' | Operation }
   | UnconfirmedStep
   | { kind: 'validated'; receipt: ValidationReceipt }
   | { kind: 'activated'; revision: bigint }
@@ -135,7 +135,7 @@ function revocationFailed(error: unknown, command: Revocation): State {
   }
 }
 
-function sessionFailed(error: unknown): State {
+export function sessionFailed(error: unknown): { kind: 'sign-in' } | { kind: 'status-failed'; message: string } {
   switch (ConnectError.from(error).code) {
     case Code.Unauthenticated:
       return { kind: 'sign-in' };
@@ -221,7 +221,9 @@ export function useDirectory() {
   const [project, setProject] = useState('');
   const [reference, setReference] = useState('');
   const [connectionId, setConnectionId] = useState('');
-  const [state, setState] = useState<State>({ kind: 'idle' });
+  const [state, setState] = useState<State>(() => ({
+    kind: window.location.search === '?oauth=returned' ? 'personal' : 'idle',
+  }));
   const current = useRef<AbortController | null>(null);
   const channel = useRef<BroadcastChannel | null>(null);
   const parentNodeId = project.trim();
@@ -333,6 +335,17 @@ export function useDirectory() {
     if (next.kind === 'sign-in' || next.kind === 'enrolled') setReference('');
     setState(next);
   };
+
+  const openPersonal = () => {
+    if (busy || signedOut) return;
+    clear();
+    setState({ kind: 'personal' });
+  };
+
+  const requireSignIn = useCallback(() => {
+    clear();
+    setState({ kind: 'sign-in' });
+  }, [clear]);
 
   const switchProvider = (next: ProviderScope) => {
     clear(project);
@@ -597,7 +610,15 @@ export function useDirectory() {
     reference,
     invalidReference: !!reference && !secretRef,
     signedOut,
-    canSwitchAccount: checkedConnection || registration || state.kind === 'loaded' || state.kind === 'enrolled',
+    openPersonal,
+    requireSignIn,
+    busy,
+    canSwitchAccount:
+      state.kind === 'personal' ||
+      checkedConnection ||
+      registration ||
+      state.kind === 'loaded' ||
+      state.kind === 'enrolled',
     canLookup,
     canEnroll,
     clear,

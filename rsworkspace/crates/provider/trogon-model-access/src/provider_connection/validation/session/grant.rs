@@ -30,9 +30,10 @@ use trogonai_harness_gateway::PRIMARY_MAX_OUTPUT_TOKENS;
 use uuid::Uuid;
 
 use super::constants::{MAX_BODY_BYTES, MAX_INVOCATIONS, MAX_LIFETIME};
+use super::invocation::{PrimaryInvocation, TextRequest};
 use super::{
-    GrantError, PrimaryTarget, ReadyChallenge, ReadyEvidenceReader, ReadyLaunchAuthority, SessionRouteError,
-    SessionRoutes, VerifiedReadyRoute,
+    GrantError, PrimaryTarget, ReadyChallenge, ReadyEvidenceReader, ReadyLaunchAuthority, RouteCredential,
+    SessionRouteError, SessionRoutes, VerifiedReadyRoute,
 };
 
 /// Separate from Session read access. The model service must approve this
@@ -47,63 +48,6 @@ pub trait PrimaryGrantAuthority: Send + Sync {
         reader: &SubjectPrincipal,
         route: &VerifiedReadyRoute,
     ) -> impl Future<Output = Result<Option<Self::Lease>, GrantError>> + Send;
-}
-
-/// Recorded assistant message UUID and exact serialized POST body.
-pub struct PrimaryInvocation<'a> {
-    pub id: Uuid,
-    pub body: &'a [u8],
-}
-
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-struct TextRequest<T> {
-    model: T,
-    input: T,
-    stream: bool,
-    store: bool,
-    max_output_tokens: u64,
-}
-
-impl PrimaryInvocation<'_> {
-    fn check_size(&self) -> Result<(), GrantError> {
-        if self.id.is_nil() || !(1..=MAX_BODY_BYTES).contains(&self.body.len()) {
-            return Err(GrantError::Request);
-        }
-        Ok(())
-    }
-
-    fn check_converse(&self) -> Result<[u8; 32], GrantError> {
-        // Bedrock addresses the model in the URI. Only the host's canonical
-        // encoding of a single text prompt is eligible for this grant.
-        let request: serde_json::Value = serde_json::from_slice(self.body).map_err(|_| GrantError::Request)?;
-        let text = request["messages"][0]["content"][0]["text"]
-            .as_str()
-            .ok_or(GrantError::Request)?;
-        let canonical =
-            super::bedrock::request_body(text, PRIMARY_MAX_OUTPUT_TOKENS as u32).map_err(|_| GrantError::Request)?;
-        if text.is_empty() || self.body != canonical {
-            return Err(GrantError::Request);
-        }
-        Ok(Sha256::digest(text.as_bytes()).into())
-    }
-
-    fn check_profile(&self, model: &str) -> Result<[u8; 32], GrantError> {
-        // Serde also accepts positional arrays for structs. Responses requires an object.
-        if self.body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
-            return Err(GrantError::Request);
-        }
-        let request: TextRequest<String> = serde_json::from_slice(self.body).map_err(|_| GrantError::Request)?;
-        if request.model != model
-            || !request.stream
-            || request.store
-            || request.input.is_empty()
-            || request.max_output_tokens != PRIMARY_MAX_OUTPUT_TOKENS
-        {
-            return Err(GrantError::Request);
-        }
-        Ok(Sha256::digest(request.input.as_bytes()).into())
-    }
 }
 
 pub struct PrimaryProof(pub(super) Signature);
@@ -304,6 +248,7 @@ where
             || current.identity.route_digest() != &self.ticket.route_digest
             || current.identity.selection_digest() != &self.ticket.selection_digest
             || current.credential != self.route.credential
+            || current.oauth_revision != self.route.oauth_revision
         {
             self.revoke();
             return Err(GrantError::Denied);
@@ -328,9 +273,10 @@ where
         let launch = &self.route.launch;
         proof::verify(&self.ticket, invocation, &launch.confirmation_key, &proof.0)?;
         let prompt = match self.ticket.target {
-            PrimaryTarget::Responses => {
-                invocation.check_profile(&self.route.identity.primary().route.provider_model.value)?
-            }
+            PrimaryTarget::Responses | PrimaryTarget::OAuthResponses => invocation.check_profile(
+                &self.route.identity.primary().route.provider_model.value,
+                matches!(self.ticket.target, PrimaryTarget::Responses),
+            )?,
             PrimaryTarget::Converse(_) => invocation.check_converse()?,
         };
         self.revalidate_invocation(invocation.id).await?;

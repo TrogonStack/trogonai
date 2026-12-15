@@ -176,6 +176,13 @@ where
         {
             return Err(TurnError::Denied);
         }
+        if let Some(revision) = route.oauth_revision {
+            return if request.revision.as_u64() == revision {
+                Ok(())
+            } else {
+                Err(TurnError::Denied)
+            };
+        }
         let id = ProviderConnectionId::parse(request.connection).map_err(|_| TurnError::Invalid)?;
         let history = &self.stores.history;
         let subject = history.subject(&self.tenant, &id).map_err(|_| TurnError::Denied)?;

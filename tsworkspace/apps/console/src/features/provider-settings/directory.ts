@@ -39,7 +39,7 @@ export type CredentialOption = {
 
 export type CredentialDirectory = { references: SecretRefId[]; options: CredentialOption[] };
 
-const sessionFetch: typeof fetch = (url, init) =>
+export const sessionFetch: typeof fetch = (url, init) =>
   fetch(url, { ...init, credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store' });
 
 const transport = createConnectTransport({
@@ -106,7 +106,7 @@ export async function runSessionTurn(turn: SessionTurn, signal: AbortSignal): Pr
   return { model, text };
 }
 
-function validRevision(revision: bigint) {
+export function validRevision(revision: bigint) {
   return typeof revision === 'bigint' && revision > 0n && revision <= 0xffff_ffff_ffff_ffffn;
 }
 

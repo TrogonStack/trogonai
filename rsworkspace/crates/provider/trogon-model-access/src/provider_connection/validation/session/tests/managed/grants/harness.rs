@@ -1,5 +1,5 @@
 mod host;
-mod turn;
+pub(in crate::provider_connection::validation::session::tests::managed) mod turn;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 

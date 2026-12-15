@@ -211,7 +211,10 @@ async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
     })).unwrap()).await.unwrap();
     session.check_authority(&mut routes).await;
     let routes = Arc::new(routes);
-    assert_eq!(session.verify(&routes).await.unwrap().credential().version(), version);
+    assert_eq!(
+        session.verify(&routes).await.unwrap().credential().unwrap().version(),
+        version
+    );
     assert!(matches!(
         routes.check_binding("another", &route).await,
         Err(SessionRouteError::Route)

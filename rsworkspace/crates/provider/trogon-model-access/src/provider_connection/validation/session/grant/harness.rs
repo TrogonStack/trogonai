@@ -104,13 +104,23 @@ impl<S, A, C, E, L: ReadyLaunchAuthority, P> PrimaryGrant<S, A, C, E, L, P> {
         let grant = self;
         // A replacement grant has a new ticket ID. Bind the stable evidence
         // and both principals, never the ticket ID or an ephemeral lease.
+        // Preserve existing static completion keys. OAuth has no static
+        // credential version, so use a separate label in that field.
+        let version;
+        let (credential, kind): (&[u8], &[u8]) = match &grant.route.credential {
+            RouteCredential::Static(pin) => {
+                version = pin.version().get().to_be_bytes();
+                (pin.credential_digest().as_bytes(), &version)
+            }
+            RouteCredential::OAuth(digest) => (digest, b"oauth-relay.v1"),
+        };
         let mut hash = Sha256::new();
         for part in [
             domain,
             &grant.ticket.ready_digest,
             prompt,
-            grant.route.credential.credential_digest().as_bytes(),
-            &grant.route.credential.version().get().to_be_bytes(),
+            credential,
+            kind,
             &grant.ticket.route_digest,
             &grant.ticket.selection_digest,
             grant.route.identity.plan_digest(),
@@ -180,10 +190,10 @@ fn encode(
     }
     let bytes = match target {
         PrimaryTarget::Converse(_) => bedrock::request_body(content, PRIMARY_MAX_OUTPUT_TOKENS as u32),
-        PrimaryTarget::Responses => serde_json::to_vec(&TextRequest {
+        PrimaryTarget::Responses | PrimaryTarget::OAuthResponses => serde_json::to_vec(&TextRequest {
             model,
             input: content.as_str(),
-            stream: true,
+            stream: matches!(target, PrimaryTarget::Responses),
             store: false,
             max_output_tokens: PRIMARY_MAX_OUTPUT_TOKENS,
         }),
@@ -225,6 +235,12 @@ fn converse_events(mut body: trogonai_harness_host::http::ResponseBody) -> Event
             ..Default::default()
         })
     };
+    finite_events(read)
+}
+
+fn finite_events(
+    read: impl Future<Output = Result<ProviderCompletion, ProviderError>> + Send + 'static,
+) -> EventStream {
     Box::pin(stream::once(read).flat_map(|result| {
         let events = match result {
             Ok(done) => vec![
@@ -311,8 +327,32 @@ where
         // A second host call must not turn a lost response into a new paid operation.
         self.submitted.set(()).map_err(|_| uncertain())?;
         admission.admit().map_err(|_| denied())?;
-        let dispatch = grant.dispatch(&invocation, &proof, op.custody.clone());
-        let response = timeout_at(deadline, dispatch)
+        let dispatch = async {
+            if matches!(grant.ticket.target, PrimaryTarget::OAuthResponses) {
+                let done = grant.dispatch_oauth(&invocation, &proof).await?;
+                return Ok(finite_events(std::future::ready(Ok(done))));
+            }
+            let response = grant.dispatch(&invocation, &proof, op.custody.clone()).await?;
+            let bytes = stream::try_unfold(response, |mut response| async move {
+                response
+                    .chunk()
+                    .await
+                    .map(|chunk| chunk.map(|data| (data, response)))
+                    .map_err(|_| HttpError::Transport {
+                        message: "managed stream interrupted".into(),
+                        possibly_delivered: true,
+                    })
+            });
+            match grant.ticket.target {
+                PrimaryTarget::Responses => Ok(primary_text_stream(
+                    Box::pin(bytes),
+                    &grant.route.identity.primary().route.provider_model.value,
+                )),
+                PrimaryTarget::Converse(_) => Ok(converse_events(Box::pin(bytes))),
+                PrimaryTarget::OAuthResponses => Err(DispatchError::Admission(GrantError::Denied)),
+            }
+        };
+        let events = timeout_at(deadline, dispatch)
             .await
             .map_err(|_| uncertain())?
             .map_err(|error| match error {
@@ -321,23 +361,6 @@ where
                 | DispatchError::Response => uncertain(),
                 _ => denied(),
             })?;
-        let bytes = stream::try_unfold(response, |mut response| async move {
-            response
-                .chunk()
-                .await
-                .map(|chunk| chunk.map(|data| (data, response)))
-                .map_err(|_| HttpError::Transport {
-                    message: "managed stream interrupted".into(),
-                    possibly_delivered: true,
-                })
-        });
-        let events = match grant.ticket.target {
-            PrimaryTarget::Responses => primary_text_stream(
-                Box::pin(bytes),
-                &grant.route.identity.primary().route.provider_model.value,
-            ),
-            PrimaryTarget::Converse(_) => converse_events(Box::pin(bytes)),
-        };
         // The decoder may still hold complete events from an earlier socket read.
         Ok(Box::pin(stream::unfold(
             Some((events, lifetime, completion::Completion::for_backend(self))),

@@ -1492,6 +1492,12 @@ async fn native_connector_authorities_open_protected_histories_and_require_the_i
         ))
     ));
 
+    Box::pin(projects::tests::verify_personal_startup(
+        &history_js,
+        broker_restore.clone(),
+        read_config(document.clone()).unwrap(),
+    ))
+    .await;
     Box::pin(verify_configured_runtime(history_js, broker_restore, epoch, document)).await;
 }
 

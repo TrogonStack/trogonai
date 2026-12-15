@@ -43,6 +43,39 @@ impl SessionStorage {
         ),
         SettingsError,
     > {
+        self.attach_routes(launch, admission, codec, None).await
+    }
+
+    /// Install a single personal relay, with no direct credential fallback.
+    pub async fn attach_personal<A, C: SessionFactCodec>(
+        self,
+        launch: ApprovedLaunch,
+        admission: Arc<A>,
+        codec: Arc<C>,
+        oauth: crate::provider_connection::validation::session::oauth::PersonalOAuth,
+    ) -> Result<
+        (
+            Arc<SessionRoutes<JetStreamReadyEvidenceReader, ApprovedLaunch>>,
+            Arc<SessionRuntime<impl StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static, A, C>>,
+        ),
+        SettingsError,
+    > {
+        self.attach_routes(launch, admission, codec, Some(oauth)).await
+    }
+
+    pub(crate) async fn attach_routes<A, C: SessionFactCodec>(
+        self,
+        launch: ApprovedLaunch,
+        admission: Arc<A>,
+        codec: Arc<C>,
+        oauth: Option<crate::provider_connection::validation::session::oauth::PersonalOAuth>,
+    ) -> Result<
+        (
+            Arc<SessionRoutes<JetStreamReadyEvidenceReader, ApprovedLaunch>>,
+            Arc<SessionRuntime<impl StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static, A, C>>,
+        ),
+        SettingsError,
+    > {
         let tenant = launch.launch.tenant.clone();
         let namespace = launch.launch.key.namespace().clone();
         let store = self
@@ -72,8 +105,12 @@ impl SessionStorage {
                 .await
                 .map_err(|_| SettingsError::History)?,
         };
+        let mut routes = SessionRoutes::new(tenant, namespace, stores, evidence, launch);
+        if let Some(oauth) = oauth {
+            routes = routes.with_personal_oauth(oauth);
+        }
         Ok((
-            Arc::new(SessionRoutes::new(tenant, namespace, stores, evidence, launch)),
+            Arc::new(routes),
             Arc::new(SessionRuntime::new(Arc::new(store), admission, codec)),
         ))
     }

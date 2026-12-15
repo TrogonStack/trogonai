@@ -10,22 +10,32 @@ async fn no_dispatch(_: Arc<dyn HostProviderBackend>, _: String) -> Result<(), T
     panic!("a denied or repeated Session turn reached the host")
 }
 
-pub(super) async fn check(session: &ManagedSession, routes: &Arc<Routes>, access: &Policy, custody: &SessionCustody) {
+pub(in crate::provider_connection::validation::session::tests::managed) async fn check(
+    session: &ManagedSession,
+    routes: &Arc<Routes>,
+    access: &Policy,
+    custody: &SessionCustody,
+) {
     let route = session.verify(routes).await.unwrap();
     let actor = Caller {
         tenant: routes.tenant.clone(),
         person: session.history.caller.clone(),
     };
     let id = &route.identity().primary().route.connection_id.value;
-    let connection = ProviderConnectionId::parse(id).unwrap();
-    let history = &routes.stores.history;
-    let subject = history.subject(&actor.tenant, &connection).unwrap();
-    let revision = history
-        .read_history(&subject, &connection)
-        .await
-        .unwrap()
-        .position()
-        .unwrap();
+    let personal = routes.oauth.is_some();
+    let revision = if let Some(revision) = route.oauth_revision {
+        trogon_decider_runtime::StreamPosition::try_new(revision).unwrap()
+    } else {
+        let connection = ProviderConnectionId::parse(id).unwrap();
+        let history = &routes.stores.history;
+        let subject = history.subject(&actor.tenant, &connection).unwrap();
+        history
+            .read_history(&subject, &connection)
+            .await
+            .unwrap()
+            .position()
+            .unwrap()
+    };
     let request = TurnRequest {
         project: &route.identity().project_id().value,
         connection: id,
@@ -36,7 +46,7 @@ pub(super) async fn check(session: &ManagedSession, routes: &Arc<Routes>, access
     let authority = Arc::new(sealing_authority(&actor.tenant, PRIMARY_COMPLETIONS_STREAM));
     let host = TurnHost {
         outcome_writer: session.history.caller.clone(),
-        installed_driver: plan::driver(bedrock::MODEL),
+        installed_driver: plan::driver(&access.model),
         audience: NatsToken::new("model-access").unwrap(),
         supervisor: session.supervisor.clone(),
         custody: custody.client(),
@@ -63,10 +73,11 @@ pub(super) async fn check(session: &ManagedSession, routes: &Arc<Routes>, access
         evidence: trogon_nats::jetstream::ClaimBucket::new("READY").unwrap(),
     };
     let (routes, runtime) = storage
-        .attach(
+        .attach_routes(
             routes.launches.clone(),
             session.history.admission.clone(),
             session.history.codec.clone(),
+            routes.oauth.clone(),
         )
         .await
         .unwrap();
@@ -138,15 +149,18 @@ pub(super) async fn check(session: &ManagedSession, routes: &Arc<Routes>, access
     assert_eq!(count().await, before);
     assert_eq!(custody.audit.releases().len(), releases);
 
-    let (listener, connector, acceptor) = local_tls_fixture(BEDROCK_HOST).await;
-    *routes.turn_transport.lock().unwrap() = Some(ProviderTransport::for_local_tls_fixture(
-        bedrock::converse_uri(bedrock::base_url("us-east-1").unwrap(), bedrock::MODEL).unwrap(),
-        listener.local_addr().unwrap(),
-        ServerName::try_from(BEDROCK_HOST).unwrap(),
-        connector,
-        Duration::from_secs(10),
-    ));
     let upstream = async {
+        if personal {
+            return;
+        }
+        let (listener, connector, acceptor) = local_tls_fixture(BEDROCK_HOST).await;
+        *routes.turn_transport.lock().unwrap() = Some(ProviderTransport::for_local_tls_fixture(
+            bedrock::converse_uri(bedrock::base_url("us-east-1").unwrap(), bedrock::MODEL).unwrap(),
+            listener.local_addr().unwrap(),
+            ServerName::try_from(BEDROCK_HOST).unwrap(),
+            connector,
+            Duration::from_secs(10),
+        ));
         let (socket, _) = listener.accept().await.unwrap();
         let mut tls = acceptor.accept(socket).await.unwrap();
         let expected = bedrock::request_body(request.text, 4096).unwrap();
@@ -251,5 +265,5 @@ pub(super) async fn check(session: &ManagedSession, routes: &Arc<Routes>, access
         Err(TurnError::Denied)
     ));
     assert_eq!(count().await, before + 3);
-    assert_eq!(custody.audit.releases().len(), releases + 1);
+    assert_eq!(custody.audit.releases().len(), releases + usize::from(!personal));
 }

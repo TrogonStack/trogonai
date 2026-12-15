@@ -6,6 +6,7 @@ use axum::http::{
 use trogon_credential_domain::AuditCorrelationId;
 use trogon_secrets_client::ReleaseClient;
 use trogon_std::time::SystemClock;
+use trogonai_harness_types::ProviderCompletion;
 
 #[cfg(not(test))]
 use super::super::constants::PROVIDER_TIMEOUT;
@@ -31,17 +32,11 @@ pub enum DispatchError {
 }
 
 impl PrimaryTarget {
-    fn uri(&self) -> Uri {
+    pub(super) fn direct_endpoint(&self) -> Result<(Uri, &'static str), GrantError> {
         match self {
-            Self::Responses => Uri::from_static(OPENAI_RESPONSES_URI),
-            Self::Converse(uri) => uri.clone(),
-        }
-    }
-
-    fn accept(&self) -> &'static str {
-        match self {
-            Self::Responses => "text/event-stream",
-            Self::Converse(_) => "application/json",
+            Self::Responses => Ok((Uri::from_static(OPENAI_RESPONSES_URI), "text/event-stream")),
+            Self::Converse(uri) => Ok((uri.clone(), "application/json")),
+            Self::OAuthResponses => Err(GrantError::Denied),
         }
     }
 }
@@ -76,6 +71,33 @@ where
     L::Lease: 'static,
     P: SessionAdmissionLease + 'static,
 {
+    /// Admit the same bytes that the relay will sign and send. The grant
+    /// stays consumed if delivery or the final authority check is uncertain.
+    pub(super) async fn dispatch_oauth(
+        &self,
+        invocation: &PrimaryInvocation<'_>,
+        proof: &PrimaryProof,
+    ) -> Result<ProviderCompletion, DispatchError> {
+        if !matches!(self.ticket.target, PrimaryTarget::OAuthResponses)
+            || !matches!(self.route.credential, RouteCredential::OAuth(_))
+        {
+            return Err(GrantError::Denied.into());
+        }
+        let relay = &self.routes.oauth.as_ref().ok_or(GrantError::Denied)?.relay;
+        let model = &self.route.identity.primary().route.provider_model.value;
+        self.admit(invocation, proof).await?;
+        self.revalidate_invocation(invocation.id).await?;
+        let result = self
+            .lifetime
+            .while_live(relay.complete(invocation, model))
+            .await
+            .map_err(|_| DispatchError::OutcomeUnknown)?;
+        self.revalidate_invocation(invocation.id)
+            .await
+            .map_err(|_| DispatchError::OutcomeUnknown)?;
+        result.map_err(|_| DispatchError::OutcomeUnknown)
+    }
+
     /// Admit and send once using the model service's native release client.
     /// Never call admit separately or retry an uncertain dispatch.
     pub async fn dispatch(
@@ -84,6 +106,8 @@ where
         proof: &PrimaryProof,
         client: ReleaseClient<async_nats::Client, SystemClock>,
     ) -> Result<PrimaryStream<L::Lease, P>, DispatchError> {
+        #[cfg(not(test))]
+        let (uri, _) = self.ticket.target.direct_endpoint()?;
         self.dispatch_using(invocation, proof, client, async {
             #[cfg(test)]
             {
@@ -94,7 +118,7 @@ where
                     .ok_or(ProviderTransportError::ClientInitializationFailed)
             }
             #[cfg(not(test))]
-            ProviderTransport::prepare(&self.ticket.target.uri(), PROVIDER_TIMEOUT).await
+            ProviderTransport::prepare(&uri, PROVIDER_TIMEOUT).await
         })
         .await
     }
@@ -106,6 +130,10 @@ where
         client: ReleaseClient<async_nats::Client, SystemClock>,
         preflight: impl Future<Output = Result<ProviderTransport, ProviderTransportError>>,
     ) -> Result<PrimaryStream<L::Lease, P>, DispatchError> {
+        let (uri, accept) = self.ticket.target.direct_endpoint()?;
+        let RouteCredential::Static(pin) = &self.route.credential else {
+            return Err(GrantError::Denied.into());
+        };
         self.admit(invocation, proof).await?;
         let transport = self
             .lifetime
@@ -121,12 +149,10 @@ where
             )
             .await?
             .map_err(GrantError::Route)?;
-        if binding.pin != self.route.credential || binding.target != self.ticket.target {
+        if &binding.pin != pin || binding.target != self.ticket.target {
             self.revoke();
             return Err(GrantError::Denied.into());
         }
-        let uri = self.ticket.target.uri();
-        let accept = self.ticket.target.accept();
         let request = Request::post(&uri)
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, accept)

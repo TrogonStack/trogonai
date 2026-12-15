@@ -43,7 +43,7 @@ fn primary_text_request_rejects_ambiguous_or_unpinned_provider_options() {
             id: Uuid::new_v4(),
             body,
         }
-        .check_profile("pinned")
+        .check_profile("pinned", true)
     };
     check(br#" {"model":"pinned","stream":true,"store":false,"input":"ok","max_output_tokens":4096}"#).unwrap();
     for invalid in [
@@ -71,4 +71,32 @@ fn primary_text_request_rejects_ambiguous_or_unpinned_provider_options() {
         body: &oversized,
     };
     assert!(matches!(large.check_size(), Err(GrantError::Request)));
+}
+
+#[test]
+fn oauth_admission_requires_a_finite_non_stored_text_request() {
+    let check = |stream, store, input: &str| {
+        let body = serde_json::to_vec(&TextRequest {
+            model: "pinned",
+            input,
+            stream,
+            store,
+            max_output_tokens: PRIMARY_MAX_OUTPUT_TOKENS,
+        })
+        .unwrap();
+        PrimaryInvocation {
+            id: Uuid::from_u128(1),
+            body: &body,
+        }
+        .check_profile("pinned", false)
+    };
+    assert_eq!(
+        check(false, false, "hello").unwrap(),
+        <[u8; 32]>::from(Sha256::digest(b"hello"))
+    );
+    assert!(check(true, false, "hello").is_err());
+    assert!(check(false, true, "hello").is_err());
+    assert!(check(false, false, " ").is_err());
+    assert!(check(false, false, &"x".repeat(3073)).is_err());
+    assert!(PrimaryTarget::OAuthResponses.direct_endpoint().is_err());
 }
