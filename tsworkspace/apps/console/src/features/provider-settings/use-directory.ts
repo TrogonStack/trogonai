@@ -7,12 +7,15 @@ import { parseSecretRefId, type SecretRefId } from '@/features/secrets/domain/se
 import {
   type Activation,
   type ConnectionStatus,
+  type CredentialDirectory,
+  type ProviderScope,
   type Registration,
   type RegistrationReceipt,
   type Revocation,
   type Validation,
   type ValidationReceipt,
   activateConnection,
+  bedrock,
   enrollReference,
   invalidConnectionToken,
   listReferences,
@@ -38,7 +41,7 @@ type State =
   | { kind: 'failed' | 'enrollment-failed' | 'status-failed'; message: string }
   | { kind: 'checked' | 'confirming'; status: ConnectionStatus }
   | { kind: 'unconfirmed'; command: Revocation }
-  | { kind: 'loaded'; references: SecretRefId[]; selected?: SecretRefId; servedModel: string }
+  | (CredentialDirectory & { kind: 'loaded'; selected?: SecretRefId; servedModel: string; notice?: string })
   | { kind: 'registration-unconfirmed'; command: Registration }
   | { kind: 'registered'; receipt: RegistrationReceipt };
 
@@ -176,6 +179,7 @@ function failed(error: unknown): State {
 }
 
 export function useDirectory() {
+  const [provider, setProvider] = useState<ProviderScope>(bedrock);
   const [project, setProject] = useState('');
   const [reference, setReference] = useState('');
   const [connectionId, setConnectionId] = useState('');
@@ -185,7 +189,12 @@ export function useDirectory() {
   const parentNodeId = project.trim();
   const invalidProject = new TextEncoder().encode(parentNodeId).length > 256 || /\p{Cs}/u.test(parentNodeId);
   const invalidConnection = invalidConnectionToken(connectionId);
-  const secretRef = parseSecretRefId(reference);
+  const isBedrock = provider.providerId === 'bedrock';
+  const selectedOption =
+    state.kind === 'loaded' && isBedrock
+      ? state.options.find((option) => option.secretRef === state.selected)
+      : undefined;
+  const secretRef = isBedrock ? selectedOption?.secretRef : parseSecretRefId(reference);
   const signedOut = state.kind === 'sign-in' || state.kind === 'signed-out';
   const checkedConnection =
     state.kind === 'checked' ||
@@ -208,9 +217,17 @@ export function useDirectory() {
     state.kind === 'activating';
   const busy = connectionBusy || state.kind === 'signing-out' || state.kind === 'enrolling' || state.kind === 'loading';
   const canLookup = !!parentNodeId && !invalidProject && !busy;
-  const canEnroll = canLookup && !signedOut && !!secretRef;
+  const canEnroll =
+    canLookup &&
+    !signedOut &&
+    !!secretRef &&
+    (!isBedrock || (state.kind === 'loaded' && !state.references.includes(secretRef)));
   const canCheck = canLookup && !signedOut && !!connectionId && !invalidConnection;
-  const validModel = state.kind === 'loaded' && validDatedModel(state.servedModel);
+  const validModel =
+    state.kind === 'loaded' &&
+    (isBedrock
+      ? selectedOption?.connectionId === connectionId && selectedOption.servedModel === state.servedModel
+      : validDatedModel(state.servedModel));
   const canRegister = canCheck && validModel && !!state.selected && state.references.includes(state.selected);
 
   const clear = useCallback((nextProject = '') => {
@@ -270,16 +287,28 @@ export function useDirectory() {
       next = failure(error);
     }
     if (request.signal.aborted) return;
-    if (next.kind === 'sign-in') setConnectionId('');
+    if (next.kind === 'sign-in' || (isBedrock && kind === 'enrolling' && (next.kind !== 'loaded' || !next.selected))) {
+      setConnectionId('');
+    }
     if (next.kind === 'sign-in' || next.kind === 'enrolled') setReference('');
     setState(next);
   };
 
+  const switchProvider = (next: ProviderScope) => {
+    clear(project);
+    setProvider(next);
+  };
+
   const lookup = () => {
     if (!canLookup) return;
+    if (isBedrock) setConnectionId('');
     return run(
       'loading',
-      async (signal) => ({ kind: 'loaded', references: await listReferences(parentNodeId, signal), servedModel: '' }),
+      async (signal) => ({
+        kind: 'loaded',
+        ...(await listReferences(parentNodeId, provider, signal)),
+        servedModel: '',
+      }),
       failed,
     );
   };
@@ -287,15 +316,24 @@ export function useDirectory() {
   const editConnection = (value: string) => {
     setConnectionId(value);
     if (connectionBusy) current.current?.abort();
+    if (isBedrock && state.kind === 'loaded') {
+      setState({ ...state, selected: undefined, servedModel: '', notice: undefined });
+    }
     if (checkedConnection || registration || state.kind === 'checking' || state.kind === 'status-failed') {
       setState({ kind: 'idle' });
     }
   };
 
   const selectCredential = (selected: SecretRefId) => {
-    setState((previous) =>
-      previous.kind === 'loaded' && previous.references.includes(selected) ? { ...previous, selected } : previous,
-    );
+    if (state.kind !== 'loaded') return;
+    if (isBedrock) {
+      const option = state.options.find((item) => item.secretRef === selected);
+      if (!option) return;
+      setConnectionId(option.connectionId);
+      setState({ ...state, selected, servedModel: option.servedModel, notice: undefined });
+    } else if (state.references.includes(selected)) {
+      setState({ ...state, selected });
+    }
   };
 
   const editModel = (servedModel: string) => {
@@ -418,8 +456,50 @@ export function useDirectory() {
     return run(
       'enrolling',
       async (signal) => {
-        await enrollReference(parentNodeId, secretRef, signal);
-        return { kind: 'enrolled' };
+        try {
+          await enrollReference(parentNodeId, secretRef, signal);
+        } catch (error) {
+          // A lost response can follow a committed enrollment. Reconcile with a read, never a second write.
+          const code = ConnectError.from(error).code;
+          if (
+            !selectedOption ||
+            ![Code.Unknown, Code.Unavailable, Code.DeadlineExceeded, Code.AlreadyExists].includes(code)
+          ) {
+            return enrollmentFailed(error);
+          }
+        }
+        if (!selectedOption) return { kind: 'enrolled' };
+        signal.throwIfAborted();
+        let entries: CredentialDirectory;
+        try {
+          entries = await listReferences(parentNodeId, provider, signal);
+        } catch (error) {
+          return failed(error);
+        }
+        const eligible =
+          entries.references.includes(secretRef) &&
+          entries.options.some(
+            (option) =>
+              option.secretRef === secretRef &&
+              option.connectionId === selectedOption.connectionId &&
+              option.servedModel === selectedOption.servedModel &&
+              option.displayName === selectedOption.displayName,
+          );
+        if (!eligible) {
+          return {
+            kind: 'loaded',
+            ...entries,
+            servedModel: '',
+            notice: 'Enrollment could not be confirmed. Review the latest credentials before continuing.',
+          };
+        }
+        return {
+          kind: 'loaded',
+          ...entries,
+          selected: secretRef,
+          servedModel: selectedOption.servedModel,
+          notice: 'Credential enrolled. You can now register the connection.',
+        };
       },
       enrollmentFailed,
     );
@@ -440,6 +520,9 @@ export function useDirectory() {
 
   return {
     state,
+    provider,
+    switchProvider,
+    selectedOption,
     project,
     invalidProject,
     connectionId,

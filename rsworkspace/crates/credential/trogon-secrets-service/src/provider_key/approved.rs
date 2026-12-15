@@ -16,7 +16,7 @@ use trogon_secret_store::{SecretStoreCreate, SecretStoreMetadata};
 use trogon_std::fs::SystemFs;
 use trogon_std::{ReadFile, SecretString};
 
-use super::{Error, History, Plan, inventory, plan::Authorized, read_key};
+use super::{Error, History, Plan, ProviderEndpoint, inventory, plan::Authorized, read_key};
 use crate::{ServiceConfig, StaticReleasePolicies, StaticTenantOwners, TenantAccount};
 
 const MAX_APPROVAL_BYTES: u64 = 64 * 1024;
@@ -34,12 +34,14 @@ struct Enrollment {
     person: String,
     project: String,
     secret_ref: String,
+    #[serde(default)]
+    endpoint: ProviderEndpoint,
     key_file: PathBuf,
 }
 
 impl Enrollment {
     fn plan(&self) -> Plan {
-        Plan::from_approval(&self.tenant, &self.project, &self.secret_ref)
+        Plan::from_approval(&self.tenant, &self.project, &self.secret_ref, self.endpoint)
     }
 }
 

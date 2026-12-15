@@ -23,17 +23,25 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::for_endpoint(ProviderEndpoint::OpenAi)
+    }
+
+    fn for_endpoint(endpoint: ProviderEndpoint) -> Self {
         let tenant = tenant();
-        let plan = Plan::generate(tenant.as_str(), OWNER).unwrap();
+        let plan = Plan::generate(tenant.as_str(), OWNER, endpoint).unwrap();
         let reference = serde_json::from_str::<serde_json::Value>(&plan).unwrap()["secret_ref"]
             .as_str()
             .unwrap()
             .to_owned();
         let key_path = std::env::temp_dir().join("mounted-provider-file");
         let encoded_path = toml::Value::String(key_path.to_str().unwrap().to_owned());
-        let document = format!(
+        let mut document = format!(
             "[[enrollments]]\ntenant = '{tenant}'\nperson = '{PERSON}'\nproject = '{OWNER}'\nsecret_ref = '{reference}'\nkey_file = {encoded_path}\n"
         );
+        // Existing OpenAI approvals predate the endpoint field.
+        if endpoint != ProviderEndpoint::OpenAi {
+            document.push_str(&format!("endpoint = {}\n", serde_json::to_string(&endpoint).unwrap()));
+        }
         let fs = MemFs::new();
         let config = ServiceConfig::resolve(&ServiceArgs::default(), &complete_env(), &fs).unwrap();
         fs.insert(
@@ -102,6 +110,7 @@ fn approval_file_rejects_unknown_fields_invalid_rows_duplicate_slots_and_oversiz
     for invalid in [
         format!("extra = true\n{document}"),
         format!("{document}extra = true\n"),
+        format!("{document}endpoint = 'bedrock-us-east-2'\n"),
         format!("{document}{document}"),
         format!("{document}{}", document.replace(PERSON, "bob")),
         document.replace(&fixture.request.reference, "invalid"),
@@ -161,9 +170,24 @@ fn authorization_requires_exact_person_tenant_project_reference_owner_and_releas
 
 #[tokio::test]
 async fn approved_key_is_created_once_and_active_retries_skip_the_mount_and_writer() {
+    check_approved_enrollment(Fixture::new()).await;
+}
+
+#[tokio::test]
+async fn approved_bedrock_key_requires_the_planned_region_and_publishes_once() {
+    let mut fixture = Fixture::for_endpoint(ProviderEndpoint::BedrockUsEast1);
+    let approved = fixture.document.clone();
+    fixture.document = approved.replace("bedrock-us-east-1", "bedrock-us-west-2");
+    assert!(matches!(fixture.approve(), Err(Error::Configuration)));
+    fixture.document = approved.replace("bedrock-us-east-1", "openai");
+    assert!(matches!(fixture.approve(), Err(Error::Denied)));
+    fixture.document = approved;
+    check_approved_enrollment(fixture).await;
+}
+
+async fn check_approved_enrollment(fixture: Fixture) {
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let context = server.jetstream().await;
-    let fixture = Fixture::new();
     let mut history = stream(
         &context,
         CREDENTIAL_STREAM,
@@ -334,6 +358,15 @@ async fn matching_inventory_without_credential_history_cannot_initiate_a_new_wri
 
 #[tokio::test]
 async fn writer_endpoint_recovers_a_confirmed_activation_only_for_the_approved_person() {
+    check_writer_endpoint(Fixture::new()).await;
+}
+
+#[tokio::test]
+async fn bedrock_writer_endpoint_rechecks_the_approved_person_on_recovery() {
+    check_writer_endpoint(Fixture::for_endpoint(ProviderEndpoint::BedrockUsEast1)).await;
+}
+
+async fn check_writer_endpoint(fixture: Fixture) {
     use crate::provider_key::endpoint;
     use buffa::Message;
     use grpc_nats_micro::{ContentType, ReplyError, status_codec::decode_reply};
@@ -344,7 +377,6 @@ async fn writer_endpoint_recovers_a_confirmed_activation_only_for_the_approved_p
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let client = server.client().await;
     let context = async_nats::jetstream::new(client.clone());
-    let fixture = Fixture::new();
     stream(
         &context,
         CREDENTIAL_STREAM,

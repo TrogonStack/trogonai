@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/model_access/provider_management/v1alpha1/credential_service.proto.
  */
 export const file_trogonai_model_access_provider_management_v1alpha1_credential_service: GenFile = /*@__PURE__*/
-  fileDesc("Ckt0cm9nb25haS9tb2RlbF9hY2Nlc3MvcHJvdmlkZXJfbWFuYWdlbWVudC92MWFscGhhMS9jcmVkZW50aWFsX3NlcnZpY2UucHJvdG8SMnRyb2dvbmFpLm1vZGVsX2FjY2Vzcy5wcm92aWRlcl9tYW5hZ2VtZW50LnYxYWxwaGExIpIBCh5MaXN0RWxpZ2libGVDcmVkZW50aWFsc1JlcXVlc3QSJwoOcGFyZW50X25vZGVfaWQYASABKAlCD6oBAggDukgHcgUgASiAAhIkCgtwcm92aWRlcl9pZBgCIAEoCUIPqgECCAO6SAdyBSABKIACEiEKCGJhc2VfdXJsGAMgASgJQg+qAQIIA7pIB3IFIAEogBAiWQofTGlzdEVsaWdpYmxlQ3JlZGVudGlhbHNSZXNwb25zZRI2CgtzZWNyZXRfcmVmcxgBIAMoCUIhukgekgEbGAEiF3IVMhNeW0EtWmEtejAtOV8tXXs0M30kMqkCChlQcm92aWRlckNyZWRlbnRpYWxTZXJ2aWNlEsIBChdMaXN0RWxpZ2libGVDcmVkZW50aWFscxJSLnRyb2dvbmFpLm1vZGVsX2FjY2Vzcy5wcm92aWRlcl9tYW5hZ2VtZW50LnYxYWxwaGExLkxpc3RFbGlnaWJsZUNyZWRlbnRpYWxzUmVxdWVzdBpTLnRyb2dvbmFpLm1vZGVsX2FjY2Vzcy5wcm92aWRlcl9tYW5hZ2VtZW50LnYxYWxwaGExLkxpc3RFbGlnaWJsZUNyZWRlbnRpYWxzUmVzcG9uc2UaR/LnqANCGgUwLjEuMCI3TGlzdHMgZWxpZ2libGUgY3VzdG9keSByZWZlcmVuY2VzIGZvciBQcm92aWRlciBTZXR0aW5nczABYghlZGl0aW9uc3DpBw", [file_buf_validate_validate, file_trogon_nats_micro_v1alpha1_options]);
+  fileDesc("Ckt0cm9nb25haS9tb2RlbF9hY2Nlc3MvcHJvdmlkZXJfbWFuYWdlbWVudC92MWFscGhhMS9jcmVkZW50aWFsX3NlcnZpY2UucHJvdG8SMnRyb2dvbmFpLm1vZGVsX2FjY2Vzcy5wcm92aWRlcl9tYW5hZ2VtZW50LnYxYWxwaGExIpIBCh5MaXN0RWxpZ2libGVDcmVkZW50aWFsc1JlcXVlc3QSJwoOcGFyZW50X25vZGVfaWQYASABKAlCD6oBAggDukgHcgUgASiAAhIkCgtwcm92aWRlcl9pZBgCIAEoCUIPqgECCAO6SAdyBSABKIACEiEKCGJhc2VfdXJsGAMgASgJQg+qAQIIA7pIB3IFIAEogBAiuwEKH0xpc3RFbGlnaWJsZUNyZWRlbnRpYWxzUmVzcG9uc2USNgoLc2VjcmV0X3JlZnMYASADKAlCIbpIHpIBGxgBIhdyFTITXltBLVphLXowLTlfLV17NDN9JBJgChJjcmVkZW50aWFsX29wdGlvbnMYAiADKAsyRC50cm9nb25haS5tb2RlbF9hY2Nlc3MucHJvdmlkZXJfbWFuYWdlbWVudC52MWFscGhhMS5DcmVkZW50aWFsT3B0aW9uIr0BChBDcmVkZW50aWFsT3B0aW9uEjMKCnNlY3JldF9yZWYYASABKAlCH6oBAggDukgXchUyE15bQS1aYS16MC05Xy1dezQzfSQSJQoMZGlzcGxheV9uYW1lGAIgASgJQg+qAQIIA7pIB3IFIAEogAISJgoNY29ubmVjdGlvbl9pZBgDIAEoCUIPqgECCAO6SAdyBSABKIACEiUKDHNlcnZlZF9tb2RlbBgEIAEoCUIPqgECCAO6SAdyBSABKIACMqkCChlQcm92aWRlckNyZWRlbnRpYWxTZXJ2aWNlEsIBChdMaXN0RWxpZ2libGVDcmVkZW50aWFscxJSLnRyb2dvbmFpLm1vZGVsX2FjY2Vzcy5wcm92aWRlcl9tYW5hZ2VtZW50LnYxYWxwaGExLkxpc3RFbGlnaWJsZUNyZWRlbnRpYWxzUmVxdWVzdBpTLnRyb2dvbmFpLm1vZGVsX2FjY2Vzcy5wcm92aWRlcl9tYW5hZ2VtZW50LnYxYWxwaGExLkxpc3RFbGlnaWJsZUNyZWRlbnRpYWxzUmVzcG9uc2UaR/LnqANCGgUwLjEuMCI3TGlzdHMgZWxpZ2libGUgY3VzdG9keSByZWZlcmVuY2VzIGZvciBQcm92aWRlciBTZXR0aW5nczABYghlZGl0aW9uc3DpBw", [file_buf_validate_validate, file_trogon_nats_micro_v1alpha1_options]);
 
 /**
  * @generated from message trogonai.model_access.provider_management.v1alpha1.ListEligibleCredentialsRequest
@@ -51,6 +51,13 @@ export type ListEligibleCredentialsResponse = Message<"trogonai.model_access.pro
    * @generated from field: repeated string secret_refs = 1;
    */
   secretRefs: string[];
+
+  /**
+   * Approved slots include credentials that still need enrollment.
+   *
+   * @generated from field: repeated trogonai.model_access.provider_management.v1alpha1.CredentialOption credential_options = 2;
+   */
+  credentialOptions: CredentialOption[];
 };
 
 /**
@@ -59,6 +66,40 @@ export type ListEligibleCredentialsResponse = Message<"trogonai.model_access.pro
  */
 export const ListEligibleCredentialsResponseSchema: GenMessage<ListEligibleCredentialsResponse> = /*@__PURE__*/
   messageDesc(file_trogonai_model_access_provider_management_v1alpha1_credential_service, 1);
+
+/**
+ * A named deployment approval. Only secret_refs confirms enrollment.
+ *
+ * @generated from message trogonai.model_access.provider_management.v1alpha1.CredentialOption
+ */
+export type CredentialOption = Message<"trogonai.model_access.provider_management.v1alpha1.CredentialOption"> & {
+  /**
+   * @generated from field: string secret_ref = 1 [features.field_presence = LEGACY_REQUIRED];
+   */
+  secretRef: string;
+
+  /**
+   * @generated from field: string display_name = 2 [features.field_presence = LEGACY_REQUIRED];
+   */
+  displayName: string;
+
+  /**
+   * @generated from field: string connection_id = 3 [features.field_presence = LEGACY_REQUIRED];
+   */
+  connectionId: string;
+
+  /**
+   * @generated from field: string served_model = 4 [features.field_presence = LEGACY_REQUIRED];
+   */
+  servedModel: string;
+};
+
+/**
+ * Describes the message trogonai.model_access.provider_management.v1alpha1.CredentialOption.
+ * Use `create(CredentialOptionSchema)` to create a new message.
+ */
+export const CredentialOptionSchema: GenMessage<CredentialOption> = /*@__PURE__*/
+  messageDesc(file_trogonai_model_access_provider_management_v1alpha1_credential_service, 2);
 
 /**
  * The authenticated caller determines the tenant. Authorize access to the

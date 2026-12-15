@@ -112,6 +112,7 @@ async fn managed_ready_rechecks_independent_primary_and_retains_authority() {
         command.execution_plan.plan_digest.value.as_slice()
     );
     assert_eq!(identity.primary(), &primary());
+    assert_eq!(identity.primary_model_name(), "openai/gpt-4.1-2025-04-14");
     assert_eq!(
         identity.selection_digest().as_slice(),
         primary().route.model_selection_digest.value.as_slice()
@@ -215,7 +216,7 @@ async fn managed_create_and_ready_reject_tampered_runtime_pins() {
 async fn managed_create_and_ready_refuse_substitutions_even_with_a_fresh_plan_digest() {
     let (source, original, _live) = fixture_material();
     let admission = managed(source);
-    for mutation in 0..9 {
+    for mutation in 0..10 {
         let mut model = primary();
         let route = model.route.get_or_insert_default();
         let error = match mutation {
@@ -255,6 +256,11 @@ async fn managed_create_and_ready_refuse_substitutions_even_with_a_fresh_plan_di
             7 => {
                 route.contract_version = Some(2);
                 PlanError::UnsupportedContract
+            }
+            8 => {
+                use trogonai_proto::session_contracts::trogonai::model_access::provider_connections::v1alpha1::ProviderProtocol;
+                route.protocol = Some(ProviderProtocol::BedrockConverse.into());
+                PlanError::OriginalSourceMismatch
             }
             _ => {
                 model

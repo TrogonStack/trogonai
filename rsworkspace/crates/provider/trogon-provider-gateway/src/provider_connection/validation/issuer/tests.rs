@@ -22,6 +22,7 @@ use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use super::super::PROVIDER_VALIDATION_SUBJECTS;
 use super::*;
+use crate::provider_connection::bedrock;
 use crate::provider_connection::commands::domain::{CredentialBindingId, ProviderConnectionId};
 use crate::provider_connection::credential_release::{ModelCredentialMapping, ModelCredentialMappings};
 use crate::provider_connection::tests::{register_command, registration};
@@ -296,7 +297,13 @@ where
     N::RequestError: 'static,
 {
     let address = listener.local_addr().unwrap();
-    let serve = serve_probe(listener, acceptor, &validator.approved.served_model, matches);
+    let model = &validator.approved.served_model;
+    let host = if model == bedrock::MODEL {
+        BEDROCK_HOST
+    } else {
+        "api.openai.com"
+    };
+    let serve = serve_probe(listener, acceptor, model, matches);
     let checks = std::cell::Cell::new(0);
     let linked = std::cell::OnceCell::new();
     let probe = validator.probe_and_issue(
@@ -315,7 +322,7 @@ where
             Ok(ProviderTransport::for_local_tls_fixture(
                 uri,
                 address,
-                ServerName::try_from("api.openai.com").unwrap(),
+                ServerName::try_from(host).unwrap(),
                 connector,
                 VALIDATION_TIMEOUT,
             ))
@@ -343,7 +350,23 @@ pub(in crate::provider_connection::validation) fn validator_registration(
 ) -> v1alpha1::ProviderConnectionRegistration {
     let mut registration = registration();
     let mut configuration = registration.configuration.as_option().unwrap().clone();
-    configuration.supported_protocols = vec![v1alpha1::ProviderProtocol::OpenaiResponses.into()];
+    if model == bedrock::MODEL {
+        configuration.provider.get_or_insert_default().value = "bedrock".into();
+        configuration.supported_protocols = vec![v1alpha1::ProviderProtocol::BedrockConverse.into()];
+        configuration.endpoint.get_or_insert_default().endpoint = Some(v1alpha1::provider_endpoint::Endpoint::Network(
+            Box::new(v1alpha1::NetworkEndpoint {
+                base_url: bedrock::base_url("us-east-1").unwrap().into(),
+            }),
+        ));
+        configuration.allowed_models[0]
+            .catalog_pin
+            .get_or_insert_default()
+            .version_ref
+            .get_or_insert_default()
+            .model_id = "nova-micro".into();
+    } else {
+        configuration.supported_protocols = vec![v1alpha1::ProviderProtocol::OpenaiResponses.into()];
+    }
     configuration.provider_subject = MessageField::none();
     configuration.allowed_models[0].identifier = MessageField::some(v1alpha1::ProviderModelIdentifier {
         value: model.to_owned(),
@@ -378,8 +401,16 @@ fn digest(bytes: &[u8]) -> Digest {
 
 pub(in crate::provider_connection::validation) async fn local_openai_fixture()
 -> (TcpListener, TlsConnector, TlsAcceptor) {
+    local_tls_fixture("api.openai.com").await
+}
+
+pub(in crate::provider_connection::validation) const BEDROCK_HOST: &str = "bedrock-runtime.us-east-1.amazonaws.com";
+
+pub(in crate::provider_connection::validation) async fn local_tls_fixture(
+    host: &str,
+) -> (TcpListener, TlsConnector, TlsAcceptor) {
     trogon_std::tls::install_default_crypto_provider();
-    let certified = rcgen::generate_simple_self_signed(vec!["api.openai.com".to_owned()]).unwrap();
+    let certified = rcgen::generate_simple_self_signed(vec![host.to_owned()]).unwrap();
     let key = PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der());
     let server = ServerConfig::builder()
         .with_no_client_auth()
@@ -413,7 +444,16 @@ async fn serve_probe(listener: TcpListener, acceptor: TlsAcceptor, model: &str, 
         assert!(received.len() < 4096);
     };
     let headers = std::str::from_utf8(&received[..header_end]).unwrap();
-    assert!(headers.starts_with("POST /v1/responses HTTP/1.1\r\n"));
+    if model == bedrock::MODEL {
+        assert!(headers.starts_with("POST /model/amazon.nova-micro-v1%3A0/converse HTTP/1.1\r\n"));
+        assert!(
+            headers
+                .lines()
+                .any(|line| line.eq_ignore_ascii_case(&format!("host: {BEDROCK_HOST}")))
+        );
+    } else {
+        assert!(headers.starts_with("POST /v1/responses HTTP/1.1\r\n"));
+    }
     let mut authorization = headers.lines().filter_map(|line| {
         let (name, value) = line.split_once(':')?;
         name.eq_ignore_ascii_case("authorization").then_some(value.trim())
@@ -439,12 +479,22 @@ async fn serve_probe(listener: TcpListener, acceptor: TlsAcceptor, model: &str, 
         body.extend(tail);
     }
     let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(body.get("model").and_then(serde_json::Value::as_str), Some(model));
-    assert_eq!(body.get("store").and_then(serde_json::Value::as_bool), Some(false));
-    assert_eq!(body["stream"], false);
-    assert_eq!(body["max_output_tokens"], MAX_OUTPUT_TOKENS);
-
-    let response = serde_json::json!({"status": "completed", "model": model}).to_string();
+    let response = if model == bedrock::MODEL {
+        assert_eq!(body["inferenceConfig"]["maxTokens"], MAX_OUTPUT_TOKENS);
+        assert_eq!(body["messages"][0]["role"], "user");
+        assert_eq!(body["messages"][0]["content"][0]["text"], "Reply with OK.");
+        serde_json::json!({
+            "output":{"message":{"role":"assistant","content":[{"text":"OK"}]}},
+            "stopReason":"end_turn","usage":{"inputTokens":4,"outputTokens":1,"totalTokens":5}
+        })
+    } else {
+        assert_eq!(body.get("model").and_then(serde_json::Value::as_str), Some(model));
+        assert_eq!(body.get("store").and_then(serde_json::Value::as_bool), Some(false));
+        assert_eq!(body["stream"], false);
+        assert_eq!(body["max_output_tokens"], MAX_OUTPUT_TOKENS);
+        serde_json::json!({"status": "completed", "model": model})
+    }
+    .to_string();
     let headers = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         response.len()

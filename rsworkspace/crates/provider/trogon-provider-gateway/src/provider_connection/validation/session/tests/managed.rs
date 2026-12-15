@@ -10,41 +10,13 @@ use tokio::sync::watch;
 use trogon_key_management::test_support::TestAdmission;
 use trogon_nats::jetstream::ClaimBucket;
 
-use super::super::attestation::tests::Lease;
 use super::{history::History, plan, *};
 
-pub(super) struct LaunchOwner {
-    launch: ReadyLaunch,
-    live: watch::Sender<bool>,
-    deadline: Instant,
-}
-
-impl ReadyLaunchAuthority for LaunchOwner {
-    type Lease = Lease;
-
-    async fn authorize(
-        &self,
-        tenant: &TenantAccount,
-        key: &SessionKey,
-        attempt: &str,
-    ) -> Result<Option<(ReadyLaunch, Lease)>, SessionRouteError> {
-        if tenant != &self.launch.tenant || key != &self.launch.key || attempt != self.launch.attempt {
-            return Ok(None);
-        }
-        Ok(Some((
-            self.launch.clone(),
-            Lease {
-                live: self.live.subscribe(),
-                deadline: self.deadline,
-            },
-        )))
-    }
-}
-
-type Routes = SessionRoutes<JetStreamReadyEvidenceReader, LaunchOwner>;
+type Routes = SessionRoutes<JetStreamReadyEvidenceReader, ApprovedLaunch>;
 
 pub(super) struct ManagedSession {
-    guest: Option<ManagedComponent>,
+    launch_owner: watch::Sender<bool>,
+    guest: Option<Arc<ManagedComponent>>,
     js: Context,
     pub(super) history: History,
     digest: wire::Digest,
@@ -59,7 +31,7 @@ impl ManagedSession {
         project: &str,
         route: ResolvedModelRoute,
         provider: ProviderConnectionHistory,
-        guest: Option<ManagedComponent>,
+        guest: Option<Arc<ManagedComponent>>,
     ) -> (Self, Routes) {
         let (admission, command, plan) = plan::managed(project, route);
         let mut history = History::create(js, tenant, admission, &command).await;
@@ -87,7 +59,7 @@ impl ManagedSession {
             host_artifact_digest: Sha256::digest(b"host").into(),
             supervisor_artifact_digest: Sha256::digest(b"supervisor").into(),
             product_artifact_digest: *guest
-                .as_ref()
+                .as_deref()
                 .map_or_else(|| ContentHash::of(b"product"), ManagedComponent::digest)
                 .as_bytes(),
             adapter_artifact_digest: Sha256::digest(b"adapter").into(),
@@ -131,6 +103,7 @@ impl ManagedSession {
             .prepare(launch.clone(), configuration(), writer().await.unwrap())
             .unwrap();
         let signature = signer.sign(&supervisor.supervisor_message());
+        let (launch_owner, live) = watch::channel(true);
         let routes = SessionRoutes::new(
             tenant.clone(),
             namespace,
@@ -141,14 +114,15 @@ impl ManagedSession {
                 invocations: PrimaryInvocationLedger::open(js).await.unwrap(),
             },
             reader,
-            LaunchOwner {
+            ApprovedLaunch {
                 launch,
-                live: watch::channel(true).0,
+                live,
                 deadline: Instant::now() + Duration::from_secs(60),
             },
         );
         (
             Self {
+                launch_owner,
                 guest,
                 js: js.clone(),
                 history,
@@ -231,18 +205,19 @@ impl ManagedSession {
             assert!(matches!(self.verify(routes).await, Err(SessionRouteError::Attestation)));
             routes.launches.launch = expected.clone();
         }
-        routes.launches.live.send_replace(false);
+        self.launch_owner.send_replace(false);
         assert!(matches!(self.verify(routes).await, Err(SessionRouteError::Attestation)));
-        routes.launches.live.send_replace(true);
+        self.launch_owner.send_replace(true);
     }
 
     pub(super) async fn check_grants(
         &self,
         routes: &Arc<Routes>,
         custody: &SessionCustody,
+        model: &str,
         revoke: impl Future<Output = ()>,
     ) {
-        grants::check_grants(self, routes, custody, revoke).await;
+        grants::check_grants(self, routes, custody, model, revoke).await;
     }
 
     pub(super) async fn check_changed_evidence(&self, js: &Context, routes: &Routes) {

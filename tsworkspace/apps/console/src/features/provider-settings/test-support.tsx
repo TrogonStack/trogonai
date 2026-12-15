@@ -1,5 +1,5 @@
 import { create, toBinary } from '@bufbuild/protobuf';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   GetConnectionStatusResponseSchema,
@@ -55,11 +55,12 @@ export function failure(status: number, code: string) {
   return Response.json({ code, message: 'private upstream detail' }, { status });
 }
 
-export function setup() {
+export function setup(provider: 'openai' | 'bedrock' = 'openai') {
   const user = userEvent.setup();
   const request = vi.fn<typeof fetch>();
   vi.stubGlobal('fetch', request);
   render(<ProviderSettings />);
+  if (provider === 'openai') fireEvent.click(screen.getByRole('button', { name: 'OpenAI Responses' }));
   const project = screen.getByRole('textbox', { name: 'Project ID' });
   const search = async (value = 'project-a') => {
     await user.clear(project);

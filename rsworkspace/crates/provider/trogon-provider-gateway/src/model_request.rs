@@ -86,7 +86,7 @@ impl Route {
         pending: &ProviderConnectionState,
         mappings: &ModelCredentialMappings,
     ) -> Result<(), PendingRouteError> {
-        let uri = configured_responses_uri(pending, &self.model)?;
+        let uri = configured_uri(pending, &self.model, true)?;
         mappings
             .verify_pending_binding(&self.binding, pending, &uri)
             .map_err(|_| PendingRouteError::CredentialMappingDenied)
@@ -331,6 +331,12 @@ fn responses_uri(state: &ProviderConnectionState, model: &str) -> Result<Uri, Mo
 }
 
 pub(crate) fn configured_responses_uri(state: &ProviderConnectionState, model: &str) -> Result<Uri, ModelRequestError> {
+    configured_uri(state, model, false)
+}
+
+// The operator streaming command only supports Responses. Management also
+// verifies the exact Converse destination before checking a pending binding.
+fn configured_uri(state: &ProviderConnectionState, model: &str, management: bool) -> Result<Uri, ModelRequestError> {
     let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
         return Err(ModelRequestError::RouteDenied);
     };
@@ -345,10 +351,6 @@ pub(crate) fn configured_responses_uri(state: &ProviderConnectionState, model: &
             .and_then(|policy| policy.eligibility.as_known())
             != Some(v1alpha1::ProviderRoutingEligibility::Enabled)
         || !configuration
-            .supported_protocols
-            .iter()
-            .any(|protocol| protocol.as_known() == Some(v1alpha1::ProviderProtocol::OpenaiResponses))
-        || !configuration
             .allowed_models
             .iter()
             .any(|offering| offering.identifier.as_option().is_some_and(|id| id.value == model))
@@ -362,6 +364,24 @@ pub(crate) fn configured_responses_uri(state: &ProviderConnectionState, model: &
     else {
         return Err(ModelRequestError::RouteDenied);
     };
+    if configuration.provider.value == "bedrock" {
+        if management
+            && configuration.supported_protocols.len() == 1
+            && configuration.supported_protocols[0].as_known() == Some(v1alpha1::ProviderProtocol::BedrockConverse)
+            && configuration.allowed_models.len() == 1
+        {
+            return trogon_provider_gateway::provider_connection::bedrock::converse_uri(&endpoint.base_url, model)
+                .ok_or(ModelRequestError::RouteDenied);
+        }
+        return Err(ModelRequestError::RouteDenied);
+    }
+    if !configuration
+        .supported_protocols
+        .iter()
+        .any(|protocol| protocol.as_known() == Some(v1alpha1::ProviderProtocol::OpenaiResponses))
+    {
+        return Err(ModelRequestError::RouteDenied);
+    }
     let mut url = url::Url::parse(&endpoint.base_url).map_err(|_| ModelRequestError::RouteDenied)?;
     url.path_segments_mut()
         .map_err(|_| ModelRequestError::RouteDenied)?

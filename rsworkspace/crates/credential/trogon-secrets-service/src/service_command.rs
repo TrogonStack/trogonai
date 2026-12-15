@@ -12,7 +12,7 @@ pub enum ServiceCommand {
         #[command(subcommand)]
         command: ConfigCommand,
     },
-    /// Plans and enrolls one project-scoped OpenAI credential.
+    /// Plans and enrolls one project-scoped model provider credential.
     ProviderKey {
         #[command(subcommand)]
         command: crate::provider_key::ProviderKeyCommand,

@@ -179,7 +179,7 @@ impl History {
             session_id: self.key.session_id().into(),
             turn_id: "same-grant".into(),
             message_id: Uuid::new_v4().to_string(),
-            model: format!("openai/{model}"),
+            model: model.to_owned(),
             ..Default::default()
         };
         let mut wrong = self.plan_digest.clone();

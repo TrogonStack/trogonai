@@ -24,6 +24,7 @@ pub(super) async fn check_dispatch(
     session: &ManagedSession,
     routes: &Arc<Routes>,
     policy: &Policy,
+    model_owner: &watch::Sender<bool>,
     custody: &SessionCustody,
 ) {
     use Scenario::*;
@@ -131,12 +132,12 @@ pub(super) async fn check_dispatch(
                 let mut stream = result.unwrap();
                 let withdraw = async {
                     tokio::task::yield_now().await;
-                    policy.live.send_replace(false);
+                    model_owner.send_replace(false);
                 };
                 let (chunk, ()) = timeout(Duration::from_secs(2), async { tokio::join!(stream.chunk(), withdraw) })
                     .await
                     .unwrap();
-                policy.live.send_replace(true);
+                model_owner.send_replace(true);
                 assert!(matches!(chunk, Err(DispatchError::OutcomeUnknown)));
                 assert!(matches!(stream.chunk().await, Err(DispatchError::OutcomeUnknown)));
             }

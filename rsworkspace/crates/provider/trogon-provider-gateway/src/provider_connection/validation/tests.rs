@@ -103,7 +103,7 @@ fn verify_fixture(
 }
 
 #[test]
-fn only_v3_receipts_carry_a_canonical_non_nil_command() {
+fn only_v3_openai_receipts_carry_a_canonical_non_nil_command() {
     let (registration, _) = state_with_subject(None);
     let tenant = tenant();
     let mut record = record_for(&tenant, &registration, revision(5), 100);
@@ -390,4 +390,27 @@ async fn check_active_pin(command_id: Option<CommandId>) {
         .unwrap()
         .unwrap();
     assert_eq!(expired_pin, pin);
+}
+
+#[test]
+fn converse_receipts_require_a_version_pin_and_cannot_activate_responses() {
+    let tenant = tenant();
+    let (registration, pending) = state_with_subject(None);
+    let position = revision(19);
+    let mut record = record_for(&tenant, &registration, position, 1000);
+    record.kind = ValidationKind::BedrockConverseBearerActivationV1;
+    assert!(matches!(record.validated_pin(), Err(Error::Malformed)));
+    record.credential_pin = Some(CredentialPinRecord {
+        version: 1,
+        credential_sha256: hex::encode(Sha256Digest::of(b"custody pin").as_bytes()),
+    });
+    assert!(matches!(
+        verify_fixture(&record, &tenant, &pending, position, 1001),
+        Err(Error::Mismatch)
+    ));
+    record.kind = ValidationKind::BedrockConverseBearerActivationV2;
+    assert!(matches!(
+        verify_fixture(&record, &tenant, &pending, position, 1001),
+        Err(Error::Malformed)
+    ));
 }

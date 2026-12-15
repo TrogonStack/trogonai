@@ -20,6 +20,22 @@ import { parseSecretRefId, type SecretRefId } from '@/features/secrets/domain/se
 
 export const openAI = { providerId: 'openai', baseUrl: 'https://api.openai.com/v1' } as const;
 
+export const bedrock = {
+  providerId: 'bedrock',
+  region: 'us-east-1',
+  baseUrl: 'https://bedrock-runtime.us-east-1.amazonaws.com',
+} as const;
+
+export type ProviderScope = typeof openAI | typeof bedrock;
+export type CredentialOption = {
+  secretRef: SecretRefId;
+  displayName: string;
+  connectionId: string;
+  servedModel: string;
+};
+
+export type CredentialDirectory = { references: SecretRefId[]; options: CredentialOption[] };
+
 const sessionFetch: typeof fetch = (url, init) =>
   fetch(url, { ...init, credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store' });
 
@@ -165,15 +181,44 @@ export async function enrollReference(
   if (reply.secretRef !== secretRef) throw new ConnectError('Enrollment reference mismatch', Code.DataLoss);
 }
 
-export async function listReferences(parentNodeId: string, signal: AbortSignal): Promise<SecretRefId[]> {
-  const { secretRefs } = await directory.listEligibleCredentials({ parentNodeId, ...openAI }, { signal });
+export async function listReferences(
+  parentNodeId: string,
+  { providerId, baseUrl }: ProviderScope,
+  signal: AbortSignal,
+): Promise<CredentialDirectory> {
+  const { secretRefs, credentialOptions } = await directory.listEligibleCredentials(
+    { parentNodeId, providerId, baseUrl },
+    { signal },
+  );
   const references = new Set<SecretRefId>();
   for (const value of secretRefs) {
     const id = parseSecretRefId(value);
     if (!id || references.has(id)) throw new ConnectError('Invalid reference list', Code.DataLoss);
     references.add(id);
   }
-  return Array.from(references);
+  const options: CredentialOption[] = [];
+  const seen = new Set<SecretRefId>();
+  if (providerId === 'bedrock') {
+    for (const option of credentialOptions) {
+      const secretRef = parseSecretRefId(option.secretRef);
+      const { displayName, connectionId, servedModel } = option;
+      if (
+        !secretRef ||
+        seen.has(secretRef) ||
+        !displayName.trim() ||
+        new TextEncoder().encode(displayName).length > 256 ||
+        /[\p{Cc}\p{Cf}]/u.test(displayName) ||
+        !connectionId ||
+        invalidConnectionToken(connectionId) ||
+        !/^[a-zA-Z0-9._:-]{1,256}$/.test(servedModel)
+      ) {
+        throw new ConnectError('Invalid credential option', Code.DataLoss);
+      }
+      seen.add(secretRef);
+      options.push({ secretRef, displayName, connectionId, servedModel });
+    }
+  }
+  return { references: Array.from(references), options };
 }
 
 export async function signOut(): Promise<void> {

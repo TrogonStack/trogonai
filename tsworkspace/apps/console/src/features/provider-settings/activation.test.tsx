@@ -77,7 +77,7 @@ afterEach(() => {
 describe('provider connection validation and activation', () => {
   it('requires separate explicit actions, uses the pending revision and keeps the receipt out of the page', async () => {
     const { request, user, check, submit } = await beforeStep('validation');
-    expect(submit).toHaveAccessibleDescription(/one short request to OpenAI.*may incur a charge/i);
+    expect(submit).toHaveAccessibleDescription(/one short request to the connection’s provider.*may incur a charge/i);
     expect(screen.queryByRole('button', { name: 'Activate connection' })).not.toBeInTheDocument();
     expect(request).toHaveBeenCalledTimes(1);
     request

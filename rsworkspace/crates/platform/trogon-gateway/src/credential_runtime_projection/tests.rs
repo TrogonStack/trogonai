@@ -255,23 +255,25 @@ async fn active_projection_can_be_built_from_credential_ref() {
 
 #[test]
 fn provider_key_is_excluded_from_webhook_projections() {
-    let identity = CredentialIdentity::derive(
-        CredentialScope::integration(owner_id(), SourceKind::OpenAi, integration_id()),
-        CredentialKind::SecretToken,
-    );
-    let active = trogon_credential_aggregate::proto::active_state_to_proto(
-        &CredentialRef::new(identity, trogon_credential_domain::CredentialVersion::initial()),
-        &trogon_credential_domain::CredentialFingerprint::new("fixture").unwrap(),
-        &[],
-    );
-    let state = state_v1::CredentialStateSnapshot {
-        state: Some(active.into()),
-    };
-    assert!(
-        RuntimeIntegrationProjection::from_credential_state(&state, 2)
-            .unwrap()
-            .is_none()
-    );
+    for source in [SourceKind::OpenAi, SourceKind::ModelProvider] {
+        let identity = CredentialIdentity::derive(
+            CredentialScope::integration(owner_id(), source, integration_id()),
+            CredentialKind::SecretToken,
+        );
+        let active = trogon_credential_aggregate::proto::active_state_to_proto(
+            &CredentialRef::new(identity, trogon_credential_domain::CredentialVersion::initial()),
+            &trogon_credential_domain::CredentialFingerprint::new("fixture").unwrap(),
+            &[],
+        );
+        let state = state_v1::CredentialStateSnapshot {
+            state: Some(active.into()),
+        };
+        assert!(
+            RuntimeIntegrationProjection::from_credential_state(&state, 2)
+                .unwrap()
+                .is_none()
+        );
+    }
 }
 
 #[tokio::test]

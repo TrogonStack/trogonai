@@ -10,7 +10,8 @@ export function ActivationControls({ directory }: { directory: ReturnType<typeof
       return (
         <div className="border-border flex flex-col items-start gap-2 border-t pt-3">
           <p id="validation-cost" className="text-sm">
-            Validation sends one short request to OpenAI and may incur a charge. Activation is a separate step.
+            Validation sends one short request to the connection’s provider and may incur a charge. Activation is a
+            separate step.
           </p>
           <Button type="button" aria-describedby="validation-cost" onClick={validate}>
             Validate connection
@@ -45,7 +46,7 @@ export function ActivationControls({ directory }: { directory: ReturnType<typeof
         <div className="flex flex-col items-start gap-2">
           <p role="alert" id="activation-retry" className="text-danger-ink text-sm">
             {validating
-              ? 'Validation could not be confirmed. Retry the same command to avoid a second OpenAI request.'
+              ? 'Validation could not be confirmed. Retry the same command to avoid a second provider request.'
               : 'Activation could not be confirmed. Check the connection or retry the same command.'}
           </p>
           <Button

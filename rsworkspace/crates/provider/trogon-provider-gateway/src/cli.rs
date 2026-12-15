@@ -61,7 +61,7 @@ pub(crate) enum Command {
         #[arg(long)]
         access: PathBuf,
     },
-    /// Register approved OpenAI Responses routes using custody inventory metadata.
+    /// Register approved provider routes using custody inventory metadata.
     ServeProviderRegistrations {
         /// Operator-managed registration grants and catalog pins.
         #[arg(long)]

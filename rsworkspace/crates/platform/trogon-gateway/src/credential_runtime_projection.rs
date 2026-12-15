@@ -249,7 +249,7 @@ impl RuntimeIntegrationProjection {
         // Model keys are released only through the audited secrets exchange.
         if credential_ref
             .as_ref()
-            .is_some_and(|stored| stored.source() == SourceKind::OpenAi)
+            .is_some_and(|stored| stored.source().is_model_provider())
         {
             return Ok(None);
         }

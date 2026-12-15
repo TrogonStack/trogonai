@@ -14,6 +14,7 @@ use trogon_nats::{RequestClient, jetstream::JetStreamPublishMessage};
 use trogon_std::time::EpochClock;
 use uuid::Uuid;
 
+use super::super::bedrock;
 use super::super::credential_release::{
     ModelCredentialBinding, ModelCredentialReleaseError, ModelCredentialValidation,
 };
@@ -30,26 +31,87 @@ use super::{
     ValidationKind, receipt_subject, responses_route, v1alpha1,
 };
 
-/// A dated OpenAI model and its catalog pin from independent validator configuration.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+pub enum Endpoint {
+    #[default]
+    #[serde(rename = "openai")]
+    OpenAi,
+    #[serde(rename = "bedrock-us-east-1")]
+    BedrockEast,
+}
+
+impl Endpoint {
+    pub fn provider_id(self) -> &'static str {
+        match self {
+            Self::OpenAi => "openai",
+            Self::BedrockEast => "bedrock",
+        }
+    }
+
+    pub fn region(self) -> Option<&'static str> {
+        match self {
+            Self::OpenAi => None,
+            Self::BedrockEast => Some("us-east-1"),
+        }
+    }
+
+    pub fn base_url(self) -> &'static str {
+        match self {
+            Self::OpenAi => OPENAI_BASE_URL,
+            Self::BedrockEast => bedrock::BASE_URL,
+        }
+    }
+}
+
+/// An exact endpoint, served model and catalog pin from independent validator configuration.
 #[derive(Debug)]
-pub struct ApprovedOpenAiModel {
+pub struct ApprovedModel {
+    endpoint: Endpoint,
     served_model: String,
     catalog_model_id: String,
     catalog_version: String,
     catalog_digest: Sha256Digest,
 }
 
-impl ApprovedOpenAiModel {
+/// Compatibility name for existing OpenAI callers.
+pub type ApprovedOpenAiModel = ApprovedModel;
+pub type OpenAiResponsesValidator<N, C> = ProviderValidator<N, C>;
+pub type OpenAiValidationError = ProviderProbeError;
+
+impl ApprovedModel {
     pub fn new(
         served_model: String,
         catalog_model_id: String,
         catalog_version: String,
         catalog_digest: Sha256Digest,
-    ) -> Result<Self, OpenAiValidationError> {
+    ) -> Result<Self, ProviderProbeError> {
         if !is_dated_model(&served_model) || catalog_model_id.trim().is_empty() || catalog_version.trim().is_empty() {
-            return Err(OpenAiValidationError::InvalidApproval);
+            return Err(ProviderProbeError::InvalidApproval);
         }
         Ok(Self {
+            endpoint: Endpoint::OpenAi,
+            served_model,
+            catalog_model_id,
+            catalog_version,
+            catalog_digest,
+        })
+    }
+
+    pub fn bedrock(
+        region: &str,
+        served_model: String,
+        catalog_model_id: String,
+        catalog_version: String,
+        catalog_digest: Sha256Digest,
+    ) -> Result<Self, ProviderProbeError> {
+        if Endpoint::BedrockEast.region() != Some(region) {
+            return Err(ProviderProbeError::InvalidApproval);
+        }
+        if served_model != bedrock::MODEL || catalog_model_id.trim().is_empty() || catalog_version.trim().is_empty() {
+            return Err(ProviderProbeError::InvalidApproval);
+        }
+        Ok(Self {
+            endpoint: Endpoint::BedrockEast,
             served_model,
             catalog_model_id,
             catalog_version,
@@ -58,8 +120,8 @@ impl ApprovedOpenAiModel {
     }
 
     pub(super) fn permits(&self, route: &ResponsesRoute<'_>) -> bool {
-        route.provider == "openai"
-            && route.base_url == OPENAI_BASE_URL
+        route.base_url == self.endpoint.base_url()
+            && route.provider == self.endpoint.provider_id()
             && route.served_model == self.served_model
             && route
                 .provider_revision
@@ -72,10 +134,10 @@ impl ApprovedOpenAiModel {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum OpenAiValidationError {
-    #[error("the validator requires an approved catalog pin and a dated OpenAI model")]
+pub enum ProviderProbeError {
+    #[error("the validator requires an approved catalog pin and an exact provider model")]
     InvalidApproval,
-    #[error("the pending connection does not match the independently approved OpenAI route")]
+    #[error("the pending connection does not match the independently approved provider route")]
     RouteMismatch,
     #[error("permission to validate the connection was withdrawn")]
     Denied,
@@ -109,14 +171,14 @@ pub enum OpenAiValidationError {
     UnconfirmedPublish,
 }
 
-pub struct OpenAiResponsesValidator<N, C> {
+pub struct ProviderValidator<N, C> {
     management: ProviderConnectionManagement,
     receipts: ProviderValidationReceipts,
     credentials: ModelCredentialValidation<N, C>,
-    approved: ApprovedOpenAiModel,
+    approved: ApprovedModel,
 }
 
-impl<N, C> OpenAiResponsesValidator<N, C>
+impl<N, C> ProviderValidator<N, C>
 where
     N: RequestClient,
     N::RequestError: 'static,
@@ -128,7 +190,7 @@ where
         management: ProviderConnectionManagement,
         receipts: ProviderValidationReceipts,
         credentials: ModelCredentialValidation<N, C>,
-        approved: ApprovedOpenAiModel,
+        approved: ApprovedModel,
     ) -> Self {
         Self {
             management,
@@ -138,10 +200,7 @@ where
         }
     }
 
-    pub async fn validate(
-        &self,
-        route: &ModelCredentialBinding,
-    ) -> Result<ProviderValidationId, OpenAiValidationError> {
+    pub async fn validate(&self, route: &ModelCredentialBinding) -> Result<ProviderValidationId, ProviderProbeError> {
         self.validate_checked(route, |_| std::future::ready(true)).await
     }
 
@@ -150,7 +209,7 @@ where
         &self,
         route: &ModelCredentialBinding,
         authorize: impl Fn(StreamPosition) -> A,
-    ) -> Result<ProviderValidationId, OpenAiValidationError> {
+    ) -> Result<ProviderValidationId, ProviderProbeError> {
         self.run_probe(route, authorize, None, |_| std::future::ready(true))
             .await
     }
@@ -163,9 +222,9 @@ where
         command: CommandId,
         authorize: impl Fn(StreamPosition) -> A,
         link: impl FnOnce(ProviderValidationId) -> L,
-    ) -> Result<ProviderValidationId, OpenAiValidationError> {
+    ) -> Result<ProviderValidationId, ProviderProbeError> {
         if command.as_uuid().is_nil() {
-            return Err(OpenAiValidationError::InvalidApproval);
+            return Err(ProviderProbeError::InvalidApproval);
         }
         self.run_probe(route, authorize, Some(command), link).await
     }
@@ -176,7 +235,7 @@ where
         authorize: impl Fn(StreamPosition) -> A,
         command: Option<CommandId>,
         link: impl FnOnce(ProviderValidationId) -> L,
-    ) -> Result<ProviderValidationId, OpenAiValidationError> {
+    ) -> Result<ProviderValidationId, ProviderProbeError> {
         tokio::time::timeout(
             VALIDATION_TIMEOUT,
             self.probe_and_issue(route, authorize, command, link, |uri| async move {
@@ -184,7 +243,7 @@ where
             }),
         )
         .await
-        .map_err(|_| OpenAiValidationError::Timeout)?
+        .map_err(|_| ProviderProbeError::Timeout)?
     }
 
     async fn probe_and_issue<F, A: Future<Output = bool>, L: Future<Output = bool>>(
@@ -194,30 +253,36 @@ where
         command: Option<CommandId>,
         link: impl FnOnce(ProviderValidationId) -> L,
         prepare: impl FnOnce(Uri) -> F,
-    ) -> Result<ProviderValidationId, OpenAiValidationError>
+    ) -> Result<ProviderValidationId, ProviderProbeError>
     where
         F: Future<Output = Result<ProviderTransport, ProviderTransportError>>,
     {
         let pending = self.management.read(binding.tenant(), binding.connection_id()).await?;
-        let revision = pending.revision.ok_or(OpenAiValidationError::RouteMismatch)?;
+        let revision = pending.revision.ok_or(ProviderProbeError::RouteMismatch)?;
         let route = responses_route(&pending.state, v1alpha1::ProviderConnectionLifecycle::Pending)
             .filter(|route| {
                 self.approved.permits(route)
                     && route.connection_id == binding.connection_id().as_str()
                     && route.binding_id == binding.binding_id().as_str()
             })
-            .ok_or(OpenAiValidationError::RouteMismatch)?;
+            .ok_or(ProviderProbeError::RouteMismatch)?;
 
         self.receipts.check_stream().await?;
-        let uri: Uri = OPENAI_RESPONSES_URI
-            .parse()
-            .map_err(|_| OpenAiValidationError::Request)?;
-        let request = probe_request(&uri, &self.approved.served_model)?;
+        let converse = route.provider == "bedrock";
+        let (uri, request) = if converse {
+            let uri = bedrock::converse_uri(route.base_url, route.served_model).ok_or(ProviderProbeError::Request)?;
+            let request = json_request(&uri, bedrock::request_body("Reply with OK.", MAX_OUTPUT_TOKENS.into()))?;
+            (uri, request)
+        } else {
+            let uri = OPENAI_RESPONSES_URI.parse().map_err(|_| ProviderProbeError::Request)?;
+            let request = probe_request(&uri, route.served_model)?;
+            (uri, request)
+        };
         let transport = prepare(uri.clone()).await?;
         let correlation =
-            AuditCorrelationId::new(Uuid::new_v4().to_string()).map_err(|_| OpenAiValidationError::Request)?;
+            AuditCorrelationId::new(Uuid::new_v4().to_string()).map_err(|_| ProviderProbeError::Request)?;
         if !authorize(revision).await {
-            return Err(OpenAiValidationError::Denied);
+            return Err(ProviderProbeError::Denied);
         }
         let authorized = self
             .credentials
@@ -226,34 +291,36 @@ where
         let credential_pin = CredentialPinRecord {
             version: authorized
                 .credential_version()
-                .ok_or(OpenAiValidationError::MissingCredentialVersion)?
+                .ok_or(ProviderProbeError::MissingCredentialVersion)?
                 .get(),
             credential_sha256: hex::encode(authorized.credential_digest().as_bytes()),
         };
 
         self.check_unchanged(binding, &pending).await?;
         if !authorize(revision).await {
-            return Err(OpenAiValidationError::Denied);
+            return Err(ProviderProbeError::Denied);
         }
         let response = transport.send(authorized).await?;
-        read_probe(response, &self.approved.served_model).await?;
+        read_probe(response, route.served_model, converse).await?;
         self.receipts.check_stream().await?;
         self.check_unchanged(binding, &pending).await?;
 
         if !authorize(revision).await {
-            return Err(OpenAiValidationError::Denied);
+            return Err(ProviderProbeError::Denied);
         }
         let issued_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_err(|_| OpenAiValidationError::Clock)?
+            .map_err(|_| ProviderProbeError::Clock)?
             .as_secs();
         let expires_at = issued_at
             .checked_add(RECEIPT_LIFETIME.as_secs())
-            .ok_or(OpenAiValidationError::Clock)?;
+            .ok_or(ProviderProbeError::Clock)?;
         let record = ReceiptRecord {
-            kind: match command {
-                Some(_) => ValidationKind::OpenaiResponsesBearerActivationV3,
-                None => ValidationKind::OpenaiResponsesBearerActivationV2,
+            kind: match (converse, command) {
+                (true, Some(_)) => ValidationKind::BedrockConverseBearerActivationV2,
+                (true, None) => ValidationKind::BedrockConverseBearerActivationV1,
+                (false, Some(_)) => ValidationKind::OpenaiResponsesBearerActivationV3,
+                (false, None) => ValidationKind::OpenaiResponsesBearerActivationV2,
             },
             command_id: command,
             tenant: binding.tenant().as_str().to_owned(),
@@ -276,12 +343,12 @@ where
         let (id, payload) = encode_receipt(&record)?;
         if command.is_some() {
             if !link(id.clone()).await {
-                return Err(OpenAiValidationError::UnconfirmedPublish);
+                return Err(ProviderProbeError::UnconfirmedPublish);
             }
             self.receipts.check_stream().await?;
             self.check_unchanged(binding, &pending).await?;
             if !authorize(revision).await {
-                return Err(OpenAiValidationError::Denied);
+                return Err(ProviderProbeError::Denied);
             }
         }
         publish_encoded(&self.receipts, binding.tenant(), id, payload).await
@@ -291,10 +358,10 @@ where
         &self,
         binding: &ModelCredentialBinding,
         pending: &ProviderConnectionSnapshot,
-    ) -> Result<(), OpenAiValidationError> {
+    ) -> Result<(), ProviderProbeError> {
         let current = self.management.read(binding.tenant(), binding.connection_id()).await?;
         if &current != pending {
-            return Err(OpenAiValidationError::ConnectionChanged);
+            return Err(ProviderProbeError::ConnectionChanged);
         }
         Ok(())
     }
@@ -309,7 +376,7 @@ struct ProbeRequest<'a> {
     stream: bool,
 }
 
-fn probe_request(uri: &Uri, model: &str) -> Result<Request<Vec<u8>>, OpenAiValidationError> {
+fn probe_request(uri: &Uri, model: &str) -> Result<Request<Vec<u8>>, ProviderProbeError> {
     let payload = serde_json::to_vec(&ProbeRequest {
         model,
         input: "Reply with OK.",
@@ -317,12 +384,16 @@ fn probe_request(uri: &Uri, model: &str) -> Result<Request<Vec<u8>>, OpenAiValid
         store: false,
         stream: false,
     })
-    .map_err(|_| OpenAiValidationError::Request)?;
+    .map_err(|_| ProviderProbeError::Request)?;
+    json_request(uri, payload)
+}
+
+fn json_request(uri: &Uri, payload: Vec<u8>) -> Result<Request<Vec<u8>>, ProviderProbeError> {
     Request::post(uri.clone())
         .header(ACCEPT, "application/json")
         .header(CONTENT_TYPE, "application/json")
         .body(payload)
-        .map_err(|_| OpenAiValidationError::Request)
+        .map_err(|_| ProviderProbeError::Request)
 }
 
 #[derive(Deserialize)]
@@ -331,33 +402,43 @@ struct ProbeResponse {
     status: String,
 }
 
-async fn read_probe(mut response: ProviderResponse, expected_model: &str) -> Result<(), OpenAiValidationError> {
+async fn read_probe(
+    mut response: ProviderResponse,
+    expected_model: &str,
+    converse: bool,
+) -> Result<(), ProviderProbeError> {
     if response.status() != StatusCode::OK {
-        return Err(OpenAiValidationError::Declined);
+        return Err(ProviderProbeError::Declined);
     }
-    let json = response
-        .headers()
-        .get(CONTENT_TYPE)
+    let mut types = response.headers().get_all(CONTENT_TYPE).iter();
+    let json = types
+        .next()
         .and_then(|value| value.to_str().ok())
         .and_then(|content_type| content_type.split(';').next())
         .is_some_and(|content_type| content_type.trim().eq_ignore_ascii_case("application/json"));
-    if !json {
-        return Err(OpenAiValidationError::Response);
+    if !json || types.next().is_some() {
+        return Err(ProviderProbeError::Response);
     }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         if chunk.len() > MAX_RESPONSE_BYTES.saturating_sub(body.len()) {
-            return Err(OpenAiValidationError::ResponseTooLarge);
+            return Err(ProviderProbeError::ResponseTooLarge);
         }
         body.extend_from_slice(&chunk);
+    }
+    if converse {
+        return bedrock::decode_response(&body)
+            .filter(|reply| reply.output_tokens <= u32::from(MAX_OUTPUT_TOKENS))
+            .map(drop)
+            .ok_or(ProviderProbeError::Response);
     }
     verify_probe(&body, expected_model)
 }
 
-fn verify_probe(body: &[u8], expected_model: &str) -> Result<(), OpenAiValidationError> {
-    let response: ProbeResponse = serde_json::from_slice(body).map_err(|_| OpenAiValidationError::Response)?;
+fn verify_probe(body: &[u8], expected_model: &str) -> Result<(), ProviderProbeError> {
+    let response: ProbeResponse = serde_json::from_slice(body).map_err(|_| ProviderProbeError::Response)?;
     if response.model != expected_model || response.status != "completed" {
-        return Err(OpenAiValidationError::Response);
+        return Err(ProviderProbeError::Response);
     }
     Ok(())
 }
@@ -367,15 +448,15 @@ pub(super) async fn publish_receipt(
     receipts: &ProviderValidationReceipts,
     tenant: &TenantAccount,
     record: &ReceiptRecord,
-) -> Result<ProviderValidationId, OpenAiValidationError> {
+) -> Result<ProviderValidationId, ProviderProbeError> {
     let (id, payload) = encode_receipt(record)?;
     publish_encoded(receipts, tenant, id, payload).await
 }
 
-fn encode_receipt(record: &ReceiptRecord) -> Result<(ProviderValidationId, Vec<u8>), OpenAiValidationError> {
-    let payload = serde_json::to_vec(record).map_err(|_| OpenAiValidationError::UnconfirmedPublish)?;
+fn encode_receipt(record: &ReceiptRecord) -> Result<(ProviderValidationId, Vec<u8>), ProviderProbeError> {
+    let payload = serde_json::to_vec(record).map_err(|_| ProviderProbeError::UnconfirmedPublish)?;
     let id = ProviderValidationId::parse(hex::encode(Sha256Digest::of(&payload).as_bytes()))
-        .map_err(|_| OpenAiValidationError::UnconfirmedPublish)?;
+        .map_err(|_| ProviderProbeError::UnconfirmedPublish)?;
     Ok((id, payload))
 }
 
@@ -384,7 +465,7 @@ async fn publish_encoded(
     tenant: &TenantAccount,
     id: ProviderValidationId,
     payload: Vec<u8>,
-) -> Result<ProviderValidationId, OpenAiValidationError> {
+) -> Result<ProviderValidationId, ProviderProbeError> {
     let subject = receipt_subject(tenant, &id)?;
     let request = PublishMessage::build()
         .payload(payload.into())
@@ -395,11 +476,11 @@ async fn publish_encoded(
         .context
         .publish_message(request)
         .await
-        .map_err(OpenAiValidationError::Publish)?
+        .map_err(ProviderProbeError::Publish)?
         .await
-        .map_err(OpenAiValidationError::Publish)?;
+        .map_err(ProviderProbeError::Publish)?;
     if ack.stream != PROVIDER_VALIDATION_STREAM || ack.sequence == 0 || ack.duplicate {
-        return Err(OpenAiValidationError::UnconfirmedPublish);
+        return Err(ProviderProbeError::UnconfirmedPublish);
     }
     Ok(id)
 }

@@ -28,6 +28,7 @@ fn credential_source_wire_numbers_survive_the_canonical_extraction() {
         (SourceKind::Webhook, 16),
         (SourceKind::LiveKit, 17),
         (SourceKind::OpenAi, 18),
+        (SourceKind::ModelProvider, 19),
     ] {
         let identity = CredentialIdentity::derive(
             CredentialScope::source(CredentialOwnerId::new("project-a").unwrap(), source),
@@ -75,6 +76,7 @@ fn openai_key_identity_round_trips_without_aliasing_a_webhook_slot() {
     };
     let provider = identity(SourceKind::OpenAi);
     assert_ne!(provider.key(), identity(SourceKind::Zoom).key());
+    assert_ne!(provider.key(), identity(SourceKind::ModelProvider).key());
     let wire = identity_to_proto(&provider);
     assert_eq!(wire.scope_key, "openai/model-primary");
     assert_eq!(wire.kind, Some(v1::CredentialKind::CREDENTIAL_KIND_SECRET_TOKEN.into()));

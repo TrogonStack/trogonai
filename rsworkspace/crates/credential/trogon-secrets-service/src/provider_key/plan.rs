@@ -8,7 +8,7 @@ use trogon_credential_domain::{
     CredentialIdentity, CredentialKind, CredentialOwnerId, CredentialScope, SourceIntegrationId, SourceKind,
 };
 
-use super::Error;
+use super::{Error, ProviderEndpoint};
 use crate::release_policies_file_wire::ReleasePoliciesFileWire;
 use crate::release_policy_wire::ReleasePolicyWire;
 use crate::{OwnerHolding, ReleasePolicySource, TenantAccount, TenantOwners};
@@ -19,6 +19,8 @@ pub(super) struct Plan {
     tenant: String,
     project: String,
     secret_ref: String,
+    #[serde(default)]
+    endpoint: ProviderEndpoint,
 }
 
 pub(super) struct Authorized {
@@ -27,18 +29,19 @@ pub(super) struct Authorized {
 }
 
 impl Plan {
-    pub(super) fn from_approval(tenant: &str, project: &str, reference: &str) -> Self {
+    pub(super) fn from_approval(tenant: &str, project: &str, reference: &str, endpoint: ProviderEndpoint) -> Self {
         Self {
             tenant: tenant.to_owned(),
             project: project.to_owned(),
             secret_ref: reference.to_owned(),
+            endpoint,
         }
     }
 
-    pub(super) fn generate(tenant: &str, project: &str) -> Result<String, Error> {
+    pub(super) fn generate(tenant: &str, project: &str, endpoint: ProviderEndpoint) -> Result<String, Error> {
         let mut random = [0_u8; 32];
         SystemRandom::new().fill(&mut random).map_err(|_| Error::Random)?;
-        let plan = Self::from_approval(tenant, project, &URL_SAFE_NO_PAD.encode(random));
+        let plan = Self::from_approval(tenant, project, &URL_SAFE_NO_PAD.encode(random), endpoint);
         plan.identity()?;
         serde_json::to_string_pretty(&plan).map_err(|_| Error::Plan)
     }
@@ -56,20 +59,29 @@ impl Plan {
             .map_err(|_| Error::Plan)?
             .try_into()
             .map_err(|_| Error::Plan)?;
-        // The policy addresses a single tenant and reference even if the project changes hands.
-        let slot = Sha256::new()
-            .chain_update(tenant.as_str())
-            .chain_update(reference)
-            .finalize();
+        // Preserve existing OpenAI slots. New model provider slots also bind the
+        // provider and region so a changed endpoint cannot reuse an approval.
+        let (source, digest) = match self.endpoint {
+            ProviderEndpoint::OpenAi => (SourceKind::OpenAi, Sha256::new()),
+            ProviderEndpoint::BedrockUsEast1 => (
+                SourceKind::ModelProvider,
+                Sha256::new()
+                    .chain_update(self.endpoint.provider_id())
+                    .chain_update([0])
+                    .chain_update(self.endpoint.host())
+                    .chain_update([0]),
+            ),
+        };
+        let slot = digest.chain_update(tenant.as_str()).chain_update(reference).finalize();
         let integration = SourceIntegrationId::new(URL_SAFE_NO_PAD.encode(slot)).map_err(|_| Error::Plan)?;
-        let scope = CredentialScope::integration(owner, SourceKind::OpenAi, integration);
+        let scope = CredentialScope::integration(owner, source, integration);
         Ok((tenant, CredentialIdentity::derive(scope, CredentialKind::SecretToken)))
     }
 
     pub(super) fn policy_document(&self) -> Result<String, Error> {
         let (_, identity) = self.identity()?;
         toml::to_string(&ReleasePoliciesFileWire {
-            policies: vec![ReleasePolicyWire::for_openai(&identity.key())],
+            policies: vec![ReleasePolicyWire::for_provider(&identity.key(), self.endpoint)],
         })
         .map_err(|_| Error::Configuration)
     }
@@ -84,7 +96,7 @@ impl Plan {
             return Err(Error::Denied);
         }
         let configured = policies.policy(&identity.key()).ok_or(Error::Denied)?;
-        let (_, expected) = ReleasePolicyWire::for_openai(&identity.key())
+        let (_, expected) = ReleasePolicyWire::for_provider(&identity.key(), self.endpoint)
             .into_policy()
             .map_err(|_| Error::Configuration)?;
         if !configured.same_scope(&expected) {
@@ -100,8 +112,8 @@ impl Authorized {
             "tenant": self.plan.tenant,
             "secret_ref": self.plan.secret_ref,
             "parent_node_id": self.plan.project,
-            "provider_id": "openai",
-            "base_url": "https://api.openai.com/v1",
+            "provider_id": self.plan.endpoint.provider_id(),
+            "base_url": self.plan.endpoint.base_url(),
             "credential_owner": self.identity.owner_id().as_str(),
             "credential_id": self.identity.id().to_string(),
         })

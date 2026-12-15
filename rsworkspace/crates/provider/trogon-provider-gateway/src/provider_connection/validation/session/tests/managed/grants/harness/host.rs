@@ -30,6 +30,8 @@ pub(super) async fn deliver(
     scenario: &str,
     interrupt: &tokio::sync::Notify,
 ) {
+    let model = backend.managed_registration().unwrap().unwrap().model;
+    let prompt = || prompt(model.clone());
     let scope = StoreScope::isolated(WorkspaceRoot::new("/workspace").unwrap());
     let clock = Arc::new(FixedClock::new());
     let product = guest.map_or_else(|| ContentHash::of(b"product"), ManagedComponent::digest);

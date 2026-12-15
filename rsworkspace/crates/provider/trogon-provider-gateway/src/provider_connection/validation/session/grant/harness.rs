@@ -19,9 +19,11 @@ use trogonai_harness_gateway::{
     HostProviderBackend, ManagedProviderRegistration, PRIMARY_MAX_TEXT_BYTES, primary_text_stream,
 };
 use trogonai_harness_host::http::HttpError;
-use trogonai_harness_types::{ContentHash, HostProviderBinding, Message, ModelId};
+use trogonai_harness_types::{
+    ContentHash, FinishReason, HostProviderBinding, Message, ModelId, ProviderCompletion, ProviderUsage,
+};
 
-use super::super::{PrimaryCompletionJournal, SupervisorReady, journal::Scope};
+use super::super::{PrimaryCompletionJournal, SupervisorReady, bedrock, journal::Scope};
 use super::*;
 
 /// The driver identity and audience must come from the trusted deployment.
@@ -64,7 +66,7 @@ where
         {
             return Err(GrantError::Denied);
         }
-        let model = ModelId::new(format!("openai/{}", route.provider_model.value)).map_err(|_| GrantError::Denied)?;
+        let model = ModelId::new(self.route.identity.primary_model_name()).map_err(|_| GrantError::Denied)?;
         // Session and turn IDs are each at most 128 bytes. Reserve space for
         // both, the message UUID, timestamp, usage and protobuf framing.
         const METADATA_BYTES: usize = 1024;
@@ -123,7 +125,12 @@ fn uncertain() -> ProviderError {
     ProviderError::OutcomeUnknown("managed provider delivery interrupted".into())
 }
 
-fn encode(request: &ProviderRequest, expected: &ModelId, model: &str) -> Result<(Vec<u8>, [u8; 32]), ProviderError> {
+fn encode(
+    request: &ProviderRequest,
+    expected: &ModelId,
+    model: &str,
+    target: &PrimaryTarget,
+) -> Result<(Vec<u8>, [u8; 32]), ProviderError> {
     let unsupported = || ProviderError::BadRequest("expected a single managed text prompt".into());
     let [Message::User { content, images }] = request.messages.as_slice() else {
         return Err(unsupported());
@@ -145,15 +152,62 @@ fn encode(request: &ProviderRequest, expected: &ModelId, model: &str) -> Result<
     {
         return Err(unsupported());
     }
-    let bytes = serde_json::to_vec(&serde_json::json!({
-        "model": model, "input": content, "stream": true, "store": false,
-        "max_output_tokens": PRIMARY_MAX_OUTPUT_TOKENS
-    }))
-    .map_err(|_| unsupported())?;
+    let bytes = match target {
+        PrimaryTarget::Converse(_) => bedrock::request_body(content, PRIMARY_MAX_OUTPUT_TOKENS as u32),
+        PrimaryTarget::Responses => serde_json::to_vec(&serde_json::json!({
+            "model": model, "input": content, "stream": true, "store": false,
+            "max_output_tokens": PRIMARY_MAX_OUTPUT_TOKENS
+        }))
+        .map_err(|_| unsupported())?,
+    };
     if bytes.len() > MAX_BODY_BYTES {
         return Err(unsupported());
     }
     Ok((bytes, Sha256::digest(content.as_bytes()).into()))
+}
+
+const MAX_CONVERSE_JSON_BYTES: usize = 512 * 1024;
+
+fn converse_events(mut body: trogonai_harness_host::http::ResponseBody) -> EventStream {
+    // A non-streaming response must be complete and bounded before we can
+    // expose any text. The caller guards every poll with the live lease.
+    let read = async move {
+        let mut bytes = Vec::new();
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk.map_err(|_| uncertain())?;
+            if chunk.len() > MAX_CONVERSE_JSON_BYTES - bytes.len() {
+                return Err(uncertain());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let reply = bedrock::decode_response(&bytes).ok_or_else(uncertain)?;
+        if reply.text.is_empty()
+            || reply.text.len() > PRIMARY_MAX_TEXT_BYTES
+            || u64::from(reply.output_tokens) > PRIMARY_MAX_OUTPUT_TOKENS
+        {
+            return Err(uncertain());
+        }
+        Ok(ProviderCompletion {
+            content: Some(reply.text),
+            finish_reason: Some(FinishReason::Stop),
+            usage: ProviderUsage {
+                input_tokens: Some(reply.input_tokens.into()),
+                output_tokens: Some(reply.output_tokens.into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    };
+    Box::pin(stream::once(read).flat_map(|result| {
+        let events = match result {
+            Ok(done) => vec![
+                Ok(StreamEvent::Content(done.content.clone().unwrap_or_default())),
+                Ok(StreamEvent::Finished(Box::new(done))),
+            ],
+            Err(error) => vec![Err(error)],
+        };
+        stream::iter(events)
+    }))
 }
 
 #[async_trait]
@@ -200,6 +254,7 @@ where
             &request,
             &self.model,
             &grant.route.identity.primary().route.provider_model.value,
+            &grant.ticket.target,
         )?;
         let op = &self.operation;
         let invocation = PrimaryInvocation {
@@ -249,10 +304,13 @@ where
                     possibly_delivered: true,
                 })
         });
-        let events = primary_text_stream(
-            Box::pin(bytes),
-            &grant.route.identity.primary().route.provider_model.value,
-        );
+        let events = match grant.ticket.target {
+            PrimaryTarget::Responses => primary_text_stream(
+                Box::pin(bytes),
+                &grant.route.identity.primary().route.provider_model.value,
+            ),
+            PrimaryTarget::Converse(_) => converse_events(Box::pin(bytes)),
+        };
         // The decoder may still hold complete events from an earlier socket read.
         Ok(Box::pin(stream::unfold(
             Some((events, lifetime, completion::Completion::for_backend(self))),
@@ -278,5 +336,46 @@ where
                 }
             },
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn converse_events_only_emit_text_for_bounded_complete_replies() {
+        let reply = |tokens: u32| {
+            serde_json::json!({
+                "stopReason":"end_turn",
+                "output":{"message":{"role":"assistant","content":[{"text":"ok"}]}},
+                "usage":{"inputTokens":4,"outputTokens":tokens,"totalTokens":tokens + 4}
+            })
+            .to_string()
+        };
+        let valid = reply(4096);
+        let (first, last) = valid.split_at(valid.len() - 1);
+        let mut stream = converse_events(Box::pin(stream::iter([
+            Ok(first.to_owned().into()),
+            Ok(last.to_owned().into()),
+        ])));
+        assert!(matches!(stream.next().await, Some(Ok(StreamEvent::Content(text))) if text == "ok"));
+        assert!(
+            matches!(stream.next().await, Some(Ok(StreamEvent::Finished(done))) if done.usage.input_tokens == Some(4) && done.usage.output_tokens == Some(4096))
+        );
+        assert!(stream.next().await.is_none());
+
+        for body in [
+            first.to_owned(),
+            reply(4097),
+            format!("{valid}{}", " ".repeat(MAX_CONVERSE_JSON_BYTES)),
+        ] {
+            let mut events = converse_events(Box::pin(stream::iter([Ok(body.into())])));
+            assert!(matches!(
+                events.next().await,
+                Some(Err(ProviderError::OutcomeUnknown(_)))
+            ));
+            assert!(events.next().await.is_none());
+        }
     }
 }

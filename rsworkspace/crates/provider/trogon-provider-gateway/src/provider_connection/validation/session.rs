@@ -2,6 +2,7 @@
 //! Issue and dispatch primary grants under live launch and policy leases.
 
 mod attestation;
+mod authority;
 mod constants;
 mod grant;
 mod invocations;
@@ -11,6 +12,7 @@ mod supervisor;
 mod turns;
 
 pub use attestation::{ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadyLaunchAuthority, ReadySignatures};
+pub use authority::{ApprovalLease, ApprovedLaunch, ApprovedPrimaryAccess};
 pub use grant::{
     DispatchError, GrantError, PrimaryBackend, PrimaryGrant, PrimaryGrantAuthority, PrimaryGrantTicket,
     PrimaryHostOperation, PrimaryInvocation, PrimaryProof, PrimaryStream,
@@ -22,6 +24,7 @@ pub use supervisor::{AttemptConfirmationKey, SupervisorReady};
 
 use std::time::Duration;
 
+use axum::http::Uri;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use trogon_decider_runtime::StreamRead;
 use trogon_identity_types::SubjectPrincipal;
@@ -32,13 +35,14 @@ use trogonai_proto::session_contracts::trogonai::model_access::provider_connecti
 
 use self::constants::{ATTESTATION_TIMEOUT, MAX_ATTESTATION_BYTES};
 use super::super::{
+    bedrock,
     credential_release::{ModelCredentialBinding, ModelCredentialMappings},
     custody_inventory::ProviderCustodyInventory,
     history::ProviderConnectionHistory,
 };
 use super::{
     CredentialBindingId, ProviderConnectionId, ProviderConnectionState, ProviderValidationReceipts, Sha256Digest,
-    TenantAccount, ValidatedCredentialPin, issuer::ApprovedOpenAiModel, responses_route, state_v1, v1alpha1,
+    TenantAccount, ValidatedCredentialPin, issuer::ApprovedModel, responses_route, state_v1, v1alpha1,
 };
 
 /// Deployment-owned access to the original Ready attestation. Resolve the
@@ -76,7 +80,14 @@ pub struct SessionRoutes<E, L> {
     launches: L,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+enum PrimaryTarget {
+    Responses,
+    Converse(Uri),
+}
+
 struct LiveBinding {
+    target: PrimaryTarget,
     key: ModelCredentialBinding,
     state: ProviderConnectionState,
     mappings: ModelCredentialMappings,
@@ -86,6 +97,7 @@ struct LiveBinding {
 /// A verified snapshot for grant admission. Dispatch still needs live Session,
 /// provider and custody checks, plus proof of possession on the request.
 pub struct VerifiedReadyRoute {
+    target: PrimaryTarget,
     launch: ReadyLaunch,
     identity: ManagedReadyPlanIdentity,
     credential: ValidatedCredentialPin,
@@ -228,10 +240,11 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
                 return Err(SessionRouteError::Attempt);
             }
             Ok(VerifiedReadyRoute {
+                target: binding.target,
                 launch,
                 turns: turns::PrimaryTurns::from_starts(
                     confirmed.pending_turn_starts(),
-                    &identity.primary().route.provider_model.value,
+                    identity.primary_model_name(),
                     |turn| confirmed.prompt_digest(turn),
                 ),
                 identity: confirmed.into_identity(),
@@ -257,7 +270,7 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
                 .ok_or(Error::Route)
         };
         let (state, receipt) = current().await?;
-        match_route(project, route, &state)?;
+        let target = match_route(project, route, &state)?;
         let pin = self
             .stores
             .receipts
@@ -280,6 +293,7 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
             return Err(Error::Route);
         }
         Ok(LiveBinding {
+            target,
             key,
             state,
             mappings,
@@ -324,7 +338,7 @@ fn match_route(
     project: &str,
     route: &ResolvedModelRoute,
     state: &ProviderConnectionState,
-) -> Result<(), SessionRouteError> {
+) -> Result<PrimaryTarget, SessionRouteError> {
     use SessionRouteError::Route;
     let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
         return Err(Route);
@@ -338,15 +352,26 @@ fn match_route(
         })
         .map_err(|_| Route)
     };
-    let approved = ApprovedOpenAiModel::new(
-        route.provider_model.value.clone(),
-        catalog.version_ref.model_id.clone(),
-        catalog.version_ref.version.clone(),
-        digest(&catalog.definition_digest)?,
-    )
-    .map_err(|_| Route)?;
-    if route.protocol.and_then(|value| value.as_known()) != Some(ProviderProtocol::OpenaiResponses)
-        || route.provider_subject.is_set()
+    let model = route.provider_model.value.clone();
+    let catalog_id = catalog.version_ref.model_id.clone();
+    let version = catalog.version_ref.version.clone();
+    let definition = digest(&catalog.definition_digest)?;
+    let (target, approved) = match route.protocol.and_then(|value| value.as_known()) {
+        Some(ProviderProtocol::OpenaiResponses) => (
+            PrimaryTarget::Responses,
+            ApprovedModel::new(model, catalog_id, version, definition),
+        ),
+        Some(ProviderProtocol::BedrockConverse) => {
+            let uri = bedrock::converse_uri(active.base_url, &model).ok_or(Route)?;
+            (
+                PrimaryTarget::Converse(uri),
+                ApprovedModel::bedrock("us-east-1", model, catalog_id, version, definition),
+            )
+        }
+        _ => return Err(Route),
+    };
+    let approved = approved.map_err(|_| Route)?;
+    if route.provider_subject.is_set()
         || connection.configuration.parent.value != project
         || connection.routing_policy.eligibility.as_known() != Some(v1alpha1::ProviderRoutingEligibility::Enabled)
         || !approved.permits(&active)
@@ -357,7 +382,7 @@ fn match_route(
     {
         return Err(Route);
     }
-    Ok(())
+    Ok(target)
 }
 
 #[cfg(test)]

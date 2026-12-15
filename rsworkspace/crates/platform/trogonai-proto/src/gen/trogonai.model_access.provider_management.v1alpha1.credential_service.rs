@@ -157,11 +157,22 @@ pub struct ListEligibleCredentialsResponse {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub secret_refs: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Approved slots include credentials that still need enrollment.
+    ///
+    /// Field 2: `credential_options`
+    #[serde(
+        rename = "credentialOptions",
+        alias = "credential_options",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub credential_options: ::buffa::alloc::vec::Vec<CredentialOption>,
 }
 impl ::core::fmt::Debug for ListEligibleCredentialsResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("ListEligibleCredentialsResponse")
             .field("secret_refs", &self.secret_refs)
+            .field("credential_options", &self.credential_options)
             .finish()
     }
 }
@@ -188,24 +199,40 @@ impl ::buffa::Message for ListEligibleCredentialsResponse {
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
     #[allow(clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
         for v in &self.secret_refs {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        for v in &self.credential_options {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         for v in &self.secret_refs {
             ::buffa::types::put_string_field(1u32, v, buf);
+        }
+        for v in &self.credential_options {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -230,6 +257,18 @@ impl ::buffa::Message for ListEligibleCredentialsResponse {
                 )?;
                 self.secret_refs.push(__elem);
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.credential_options.push(elem);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -238,6 +277,7 @@ impl ::buffa::Message for ListEligibleCredentialsResponse {
     }
     fn clear(&mut self) {
         self.secret_refs.clear();
+        self.credential_options.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ListEligibleCredentialsResponse {
@@ -258,5 +298,166 @@ pub const __LIST_ELIGIBLE_CREDENTIALS_RESPONSE_JSON_ANY: ::buffa::type_registry:
     type_url: "type.googleapis.com/trogonai.model_access.provider_management.v1alpha1.ListEligibleCredentialsResponse",
     to_json: ::buffa::type_registry::any_to_json::<ListEligibleCredentialsResponse>,
     from_json: ::buffa::type_registry::any_from_json::<ListEligibleCredentialsResponse>,
+    is_wkt: false,
+};
+/// A named deployment approval. Only secret_refs confirms enrollment.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct CredentialOption {
+    /// Field 1: `secret_ref`
+    #[serde(
+        rename = "secretRef",
+        alias = "secret_ref",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub secret_ref: ::buffa::alloc::string::String,
+    /// Field 2: `display_name`
+    #[serde(
+        rename = "displayName",
+        alias = "display_name",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub display_name: ::buffa::alloc::string::String,
+    /// Field 3: `connection_id`
+    #[serde(
+        rename = "connectionId",
+        alias = "connection_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub connection_id: ::buffa::alloc::string::String,
+    /// Field 4: `served_model`
+    #[serde(
+        rename = "servedModel",
+        alias = "served_model",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub served_model: ::buffa::alloc::string::String,
+}
+impl ::core::fmt::Debug for CredentialOption {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("CredentialOption")
+            .field("secret_ref", &self.secret_ref)
+            .field("display_name", &self.display_name)
+            .field("connection_id", &self.connection_id)
+            .field("served_model", &self.served_model)
+            .finish()
+    }
+}
+impl CredentialOption {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.model_access.provider_management.v1alpha1.CredentialOption";
+}
+::buffa::impl_default_instance!(CredentialOption);
+impl ::buffa::MessageName for CredentialOption {
+    const PACKAGE: &'static str = "trogonai.model_access.provider_management.v1alpha1";
+    const NAME: &'static str = "CredentialOption";
+    const FULL_NAME: &'static str = "trogonai.model_access.provider_management.v1alpha1.CredentialOption";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.model_access.provider_management.v1alpha1.CredentialOption";
+}
+impl ::buffa::Message for CredentialOption {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.secret_ref) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.display_name) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.connection_id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.served_model) as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.secret_ref, buf);
+        ::buffa::types::put_string_field(2u32, &self.display_name, buf);
+        ::buffa::types::put_string_field(3u32, &self.connection_id, buf);
+        ::buffa::types::put_string_field(4u32, &self.served_model, buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.secret_ref, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.display_name, buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.connection_id, buf)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.served_model, buf)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.secret_ref.clear();
+        self.display_name.clear();
+        self.connection_id.clear();
+        self.served_model.clear();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for CredentialOption {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __CREDENTIAL_OPTION_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.model_access.provider_management.v1alpha1.CredentialOption",
+    to_json: ::buffa::type_registry::any_to_json::<CredentialOption>,
+    from_json: ::buffa::type_registry::any_from_json::<CredentialOption>,
     is_wkt: false,
 };

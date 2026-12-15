@@ -11,6 +11,7 @@ pub enum SourceKind {
     Linear,
     LiveKit,
     MicrosoftGraph,
+    ModelProvider,
     Notion,
     OpenAi,
     Plaid,
@@ -23,7 +24,7 @@ pub enum SourceKind {
 }
 
 impl SourceKind {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Datadog,
         Self::Discord,
         Self::GitHub,
@@ -33,6 +34,7 @@ impl SourceKind {
         Self::Linear,
         Self::LiveKit,
         Self::MicrosoftGraph,
+        Self::ModelProvider,
         Self::Notion,
         Self::OpenAi,
         Self::Plaid,
@@ -43,6 +45,11 @@ impl SourceKind {
         Self::Webhook,
         Self::Zoom,
     ];
+
+    /// These sources belong exclusively to provider custody and release.
+    pub const fn is_model_provider(self) -> bool {
+        matches!(self, Self::OpenAi | Self::ModelProvider)
+    }
 
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|source| source.as_str() == value)
@@ -59,6 +66,7 @@ impl SourceKind {
             Self::Linear => "linear",
             Self::LiveKit => "livekit",
             Self::MicrosoftGraph => "microsoft_graph",
+            Self::ModelProvider => "model_provider",
             Self::Notion => "notion",
             Self::OpenAi => "openai",
             Self::Plaid => "plaid",

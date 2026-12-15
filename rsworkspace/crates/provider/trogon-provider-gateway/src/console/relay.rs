@@ -320,11 +320,24 @@ impl BrowserRelay {
             )
             .await?;
         let mut seen = HashSet::new();
-        if references.secret_refs.len() > 256
+        let mut slots = HashSet::new();
+        let mut connections = HashSet::new();
+        let bedrock = query.provider_id == "bedrock";
+        if references.credential_options.len() > 256
+            || references.credential_options.iter().any(|option| {
+                !bedrock
+                    || !crate::connection_approval::valid_reference(&option.secret_ref)
+                    || !crate::connection_approval::valid_name(&option.display_name)
+                    || !connection_status::valid_scope(&query.parent_node_id, &option.connection_id)
+                    || option.served_model != trogon_provider_gateway::provider_connection::bedrock::MODEL
+                    || !slots.insert(&option.secret_ref)
+                    || !connections.insert(&option.connection_id)
+            })
+            || references.secret_refs.len() > 256
             || references
                 .secret_refs
                 .iter()
-                .any(|id| !valid_reference(id) || !seen.insert(id))
+                .any(|id| !valid_reference(id) || !seen.insert(id) || (bedrock && !slots.contains(id)))
         {
             return Err(ConnectError::new(
                 ErrorCode::DataLoss,

@@ -19,6 +19,31 @@ use super::*;
 use crate::console::{Console, Relay, Sessions, public_origin, router};
 use crate::credential_directory;
 
+#[derive(Clone, Copy)]
+struct ProviderFixture {
+    endpoint: &'static str,
+    catalog: &'static str,
+    model: &'static str,
+    url: &'static str,
+    kind: &'static str,
+}
+
+const OPENAI: ProviderFixture = ProviderFixture {
+    endpoint: "openai",
+    catalog: "gpt-4.1",
+    model: "gpt-4.1-2025-04-14",
+    url: "https://api.openai.com/v1",
+    kind: "openai_responses_bearer_activation_v3",
+};
+
+const BEDROCK: ProviderFixture = ProviderFixture {
+    endpoint: "bedrock-us-east-1",
+    catalog: "nova-micro",
+    model: "amazon.nova-micro-v1:0",
+    url: "https://bedrock-runtime.us-east-1.amazonaws.com",
+    kind: "bedrock_converse_bearer_activation_v2",
+};
+
 const METHOD_PATH: &str =
     "/trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService/ListEligibleCredentials";
 
@@ -228,7 +253,7 @@ async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_p
     let service = credential_directory::serve(&client, access.path().to_owned())
         .await
         .unwrap();
-    status::check_history(&app, &client, &active, &tenant, &person, &credential).await;
+    status::check_history(&app, &client, &active, &tenant, &person, &credential, OPENAI).await;
     enrollment::check_relay(&app, &client, &active, &tenant, &person, &reference).await;
     let mut foreign = query(&active, "project-a");
     foreign.headers_mut().append(header::ORIGIN, CONSOLE.parse().unwrap());
@@ -255,6 +280,7 @@ async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_p
                 .unwrap();
             send(&app, post("/auth/logout", &active), StatusCode::NO_CONTENT).await;
             let late = ListEligibleCredentialsResponse {
+                credential_options: vec![],
                 secret_refs: vec![reference],
             };
             client
@@ -358,6 +384,7 @@ async fn switching_oidc_accounts_replaces_directory_access_and_discards_the_prev
             assert!(authenticated(&previous).is_none());
             assert_eq!(authenticated(&current).as_ref(), Some(&second));
             let late = ListEligibleCredentialsResponse {
+                credential_options: vec![],
                 secret_refs: vec![first_ref.clone()],
             };
             client.publish(inbox, late.encode_to_vec().into()).await.unwrap();
@@ -376,3 +403,72 @@ mod enrollment;
 mod registration;
 mod revocation;
 mod status;
+
+#[tokio::test]
+async fn signed_in_bedrock_setup_filters_inventory_and_replays_through_revocation() {
+    let BrowserFixture {
+        _server,
+        issuer,
+        tenant,
+        client,
+        sessions,
+        app,
+        ..
+    } = browser_fixture().await;
+    let active = login(&app, &issuer, "other=1", "person.example").await;
+    let mut headers = HeaderMap::new();
+    headers.insert(header::COOKIE, active.parse().unwrap());
+    let person = sessions.authenticate(&headers).unwrap();
+    let inventory = inventory(&client).await;
+    let reference = "A".repeat(43);
+    let access = tempfile::NamedTempFile::new().unwrap();
+    let grant = registration::grant(&tenant, &person, BEDROCK);
+    std::fs::write(access.path(), &grant).unwrap();
+    let directory = credential_directory::serve(&client, access.path().to_owned())
+        .await
+        .unwrap();
+    let lookup = |url: &str| {
+        let mut request = query(&active, "project-a");
+        *request.body_mut() = Body::from(
+            ListEligibleCredentialsRequest {
+                parent_node_id: "project-a".into(),
+                provider_id: "bedrock".into(),
+                base_url: url.into(),
+            }
+            .encode_to_vec(),
+        );
+        request
+    };
+    let read = async || {
+        let reply = send(&app, lookup(BEDROCK.url), StatusCode::OK).await;
+        let body = to_bytes(reply.into_body(), 1024).await.unwrap();
+        ListEligibleCredentialsResponse::decode_from_slice(&body).unwrap()
+    };
+    send(&app, lookup(OPENAI.url), StatusCode::FORBIDDEN).await;
+    let before = read().await;
+    assert!(before.secret_refs.is_empty());
+    assert_eq!(before.credential_options.len(), 1);
+    let option = &before.credential_options[0];
+    assert_eq!(option.display_name, "Production");
+    assert_eq!(option.connection_id, "connection-1");
+    assert_eq!(option.served_model, BEDROCK.model);
+    assert!(option.secret_ref == reference);
+    let publish = async |id: &str| {
+        let credential = uuid::Uuid::new_v4().to_string();
+        let entry: CustodyEntry = serde_json::from_value(json!({
+            "tenant":tenant.as_str(), "secret_ref":id,"provider_id":"bedrock","parent_node_id":"project-a",
+            "base_url":BEDROCK.url,"credential_owner":"project-a","credential_id":credential
+        }))
+        .unwrap();
+        inventory.publish(entry).await.unwrap();
+        credential
+    };
+    publish(&URL_SAFE_NO_PAD.encode([1u8; 32])).await;
+    assert!(read().await.secret_refs.is_empty());
+    let credential = publish(&reference).await;
+    assert!(read().await.secret_refs == [reference]);
+    std::fs::write(access.path(), grant.replace(person.id().as_str(), "another")).unwrap();
+    send(&app, lookup(BEDROCK.url), StatusCode::FORBIDDEN).await;
+    directory.stop().await.unwrap();
+    status::check_history(&app, &client, &active, &tenant, &person, &credential, BEDROCK).await;
+}

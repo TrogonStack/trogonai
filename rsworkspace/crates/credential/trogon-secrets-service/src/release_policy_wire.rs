@@ -8,6 +8,7 @@ use trogon_credential_domain::{
 
 use super::ReleasePolicyEntryError;
 use super::constants::RELEASE_TTL_BOUND;
+use super::provider_key::ProviderEndpoint;
 
 /// One release policy as written.
 ///
@@ -31,12 +32,12 @@ pub(crate) struct ReleasePolicyWire {
 }
 
 impl ReleasePolicyWire {
-    pub(crate) fn for_openai(key: &CredentialKey) -> Self {
+    pub(crate) fn for_provider(key: &CredentialKey, endpoint: ProviderEndpoint) -> Self {
         Self {
             owner_id: key.owner_id().as_str().to_owned(),
             credential_id: key.credential_id().to_string(),
             runtime_services: vec!["model-access".to_owned(), "model-validator".to_owned()],
-            hosts: vec!["api.openai.com".to_owned()],
+            hosts: vec![endpoint.host().to_owned()],
             headers: vec!["authorization".to_owned()],
             query_parameters: vec![],
             body_fields: vec![],

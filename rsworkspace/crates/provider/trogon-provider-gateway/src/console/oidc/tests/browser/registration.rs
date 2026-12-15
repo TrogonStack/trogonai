@@ -42,15 +42,12 @@ impl Registered {
     }
 }
 
-pub(super) async fn check_register(
-    app: &Router,
-    client: &async_nats::Client,
-    active: &str,
-    tenant: &TenantAccount,
-    person: &SubjectPrincipal,
-) -> Registered {
-    let request = command();
-    let grant = format!(
+pub(super) fn grant(tenant: &TenantAccount, person: &SubjectPrincipal, provider: ProviderFixture) -> String {
+    let request = Command {
+        served_model: provider.model.into(),
+        ..command()
+    };
+    format!(
         r#"
 [[registrations]]
 tenant = '{tenant}'
@@ -60,15 +57,34 @@ connection_id = 'connection-1'
 binding_id = 'binding-1'
 served_model = '{}'
 secret_ref = '{}'
-catalog_model_id = 'gpt-4.1'
+catalog_model_id = '{}'
+endpoint = '{}'
+display_name = 'Production'
 catalog_version = 'v1'
 catalog_definition_sha256 = '{}'
 "#,
         person.id(),
         request.served_model,
         request.secret_ref,
+        provider.catalog,
+        provider.endpoint,
         hex::encode(Sha256::digest(b"catalog"))
-    );
+    )
+}
+
+pub(super) async fn check_register(
+    app: &Router,
+    client: &async_nats::Client,
+    active: &str,
+    tenant: &TenantAccount,
+    person: &SubjectPrincipal,
+    provider: ProviderFixture,
+) -> Registered {
+    let request = Command {
+        served_model: provider.model.into(),
+        ..command()
+    };
+    let grant = grant(tenant, person, provider);
     let access = tempfile::NamedTempFile::new().unwrap();
     let write = |policy: &str| std::fs::write(access.path(), policy).unwrap();
     for invalid in [grant.replace("registrations", "connections"), format!("{grant}{grant}")] {
@@ -98,7 +114,9 @@ catalog_definition_sha256 = '{}'
         grant.replace("connection-1", "other"),
         grant.replace("project-a", "other"),
         grant.replace(&request.secret_ref, &missing),
-        grant.replace(&request.served_model, "another-2026-01-01"),
+        grant
+            .replace(&request.served_model, "another-2026-01-01")
+            .replace(provider.endpoint, "openai"),
     ] {
         write(&denied);
         send(app, register(), StatusCode::FORBIDDEN).await;
@@ -135,7 +153,18 @@ catalog_definition_sha256 = '{}'
     write(&grant.replace("'v1'", "'v2'"));
     send(app, register(), StatusCode::CONFLICT).await;
     write(&grant);
-    send(app, post_register(active, &command()), StatusCode::CONFLICT).await;
+    send(
+        app,
+        post_register(
+            active,
+            &Command {
+                served_model: provider.model.into(),
+                ..command()
+            },
+        ),
+        StatusCode::CONFLICT,
+    )
+    .await;
     let result = Registered {
         worker,
         revision: stored.sequence,

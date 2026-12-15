@@ -6,11 +6,11 @@ import "buf/validate/validate.proto";
 import "trogon/nats/micro/v1alpha1/options.proto";
 
 // Authorize registration for the parent in the authenticated tenant. The
-// server supplies the approved binding, catalog pin and OpenAI Responses route.
+// server supplies the approved binding, catalog pin and provider route.
 service ProviderRegistrationService {
   option (trogon.nats.micro.v1alpha1.service) = {
     version: "0.1.0"
-    description: "Registers pending OpenAI Responses connections"
+    description: "Registers pending provider connections"
     content_type: CONTENT_TYPE_PROTOBUF
   };
 
@@ -54,7 +54,7 @@ message RegisterConnectionRequest {
     (buf.validate.field).string = {
       min_bytes: 1
       max_bytes: 256
-      pattern: "^[A-Za-z0-9._-]+-[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+      pattern: "^(amazon[.]nova-micro-v1:0|[A-Za-z0-9._-]+-[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))$"
     },
     (buf.validate.field).cel = {
       id: "provider_registration.served_model.calendar_date"
@@ -103,7 +103,7 @@ message RegisterConnectionResponse {
     (buf.validate.field).string = {
       min_bytes: 1
       max_bytes: 256
-      pattern: "^[A-Za-z0-9._-]+-[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+      pattern: "^(amazon[.]nova-micro-v1:0|[A-Za-z0-9._-]+-[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))$"
     },
     (buf.validate.field).cel = {
       id: "provider_registration.served_model.calendar_date"

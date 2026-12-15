@@ -129,6 +129,7 @@ pub mod __buffa {
         reg.register_json_any(super::__GET_CONNECTION_STATUS_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__LIST_ELIGIBLE_CREDENTIALS_REQUEST_JSON_ANY);
         reg.register_json_any(super::__LIST_ELIGIBLE_CREDENTIALS_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__CREDENTIAL_OPTION_JSON_ANY);
         reg.register_json_any(super::__ENROLL_APPROVED_CREDENTIAL_REQUEST_JSON_ANY);
         reg.register_json_any(super::__ENROLL_APPROVED_CREDENTIAL_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__PROVIDER_PRESET_ID_JSON_ANY);

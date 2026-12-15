@@ -71,7 +71,7 @@ impl VerifiedValidationReceipt {
     }
 }
 
-/// Exact custody credential checked by OpenAI during validation.
+/// Exact custody credential checked by the provider during validation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValidatedCredentialPin {
     version: CredentialVersion,
@@ -217,6 +217,8 @@ enum ValidationKind {
     OpenaiResponsesBearerActivationV1,
     OpenaiResponsesBearerActivationV2,
     OpenaiResponsesBearerActivationV3,
+    BedrockConverseBearerActivationV1,
+    BedrockConverseBearerActivationV2,
 }
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
@@ -270,7 +272,10 @@ impl ReceiptRecord {
         match (&self.kind, &self.credential_pin) {
             (ValidationKind::OpenaiResponsesBearerActivationV1, None) => Ok(None),
             (
-                ValidationKind::OpenaiResponsesBearerActivationV2 | ValidationKind::OpenaiResponsesBearerActivationV3,
+                ValidationKind::OpenaiResponsesBearerActivationV2
+                | ValidationKind::OpenaiResponsesBearerActivationV3
+                | ValidationKind::BedrockConverseBearerActivationV1
+                | ValidationKind::BedrockConverseBearerActivationV2,
                 Some(pin),
             ) => Ok(Some(ValidatedCredentialPin {
                 version: CredentialVersion::new(pin.version).map_err(|_| Error::Malformed)?,
@@ -303,7 +308,11 @@ fn receipt_record(
     if record.tenant != tenant.as_str() {
         return Err(Error::Mismatch);
     }
-    if matches!(record.kind, ValidationKind::OpenaiResponsesBearerActivationV3) != record.command_id.is_some() {
+    if matches!(
+        record.kind,
+        ValidationKind::OpenaiResponsesBearerActivationV3 | ValidationKind::BedrockConverseBearerActivationV2
+    ) != record.command_id.is_some()
+    {
         return Err(Error::Malformed);
     }
     Ok(record)
@@ -410,7 +419,12 @@ struct ResponsesRoute<'a> {
 
 impl ResponsesRoute<'_> {
     fn matches(&self, record: &ReceiptRecord) -> bool {
-        self.base_url == record.base_url
+        let converse = matches!(
+            record.kind,
+            ValidationKind::BedrockConverseBearerActivationV1 | ValidationKind::BedrockConverseBearerActivationV2
+        );
+        converse == (self.provider == "bedrock")
+            && self.base_url == record.base_url
             && self.served_model == record.served_model
             && self.provider_revision == record.provider_revision.as_deref()
             && self.catalog_model_id == record.catalog_model_id
@@ -458,7 +472,13 @@ fn responses_route(
         return None;
     };
     if configuration.access_scope.as_known() != Some(v1alpha1::ProviderAccessScope::Managed)
-        || protocol.as_known() != Some(v1alpha1::ProviderProtocol::OpenaiResponses)
+        || !match (configuration.provider.as_option()?.value.as_str(), protocol.as_known()?) {
+            ("openai", v1alpha1::ProviderProtocol::OpenaiResponses) => true,
+            ("bedrock", v1alpha1::ProviderProtocol::BedrockConverse) => {
+                super::bedrock::converse_uri(&endpoint.base_url, &offering.identifier.as_option()?.value).is_some()
+            }
+            _ => false,
+        }
         || authentication.authorization.as_known() != Some(v1alpha1::AuthorizationScheme::BearerToken)
     {
         return None;

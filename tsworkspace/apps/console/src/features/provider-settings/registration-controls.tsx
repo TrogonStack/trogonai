@@ -8,6 +8,20 @@ export function RegistrationControls({ directory }: { directory: ReturnType<type
   const { state, editModel, validModel, canRegister, register } = directory;
   switch (state.kind) {
     case 'loaded': {
+      if (directory.provider.providerId === 'bedrock') {
+        if (!directory.selectedOption || !canRegister) return null;
+        return (
+          <div className="border-border flex flex-col items-start gap-2 border-t pt-3">
+            <p className="text-sm" id="bedrock-registration">
+              Use <bdi className="font-medium">{directory.selectedOption.displayName}</bdi> for{' '}
+              <bdi className="font-mono break-all">{state.servedModel}</bdi> in {directory.provider.region}.
+            </p>
+            <Button type="button" aria-describedby="bedrock-registration" onClick={register}>
+              Register connection
+            </Button>
+          </div>
+        );
+      }
       if (!state.references.length) return null;
       const invalid = !!state.servedModel && !validModel;
       return (

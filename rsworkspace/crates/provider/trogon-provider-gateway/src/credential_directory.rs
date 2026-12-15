@@ -12,9 +12,10 @@ use trogon_provider_gateway::provider_connection::custody_inventory::ProviderCus
 use trogon_secrets_client::TenantAccount;
 use trogonai_proto::google::rpc::Code;
 use trogonai_proto::model_access::provider_management::v1alpha1::{
-    ListEligibleCredentialsRequest, ListEligibleCredentialsResponse,
+    CredentialOption, ListEligibleCredentialsRequest, ListEligibleCredentialsResponse,
 };
 
+use crate::connection_approval::{Approval, Endpoint};
 use crate::settings_rpc::{self, Caller, SettingsError, fault, unavailable};
 
 const SERVICE: &str = "ProviderCredentialService";
@@ -23,7 +24,11 @@ pub(crate) const METHOD: &str = "ListEligibleCredentials";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Policy {
+    #[serde(default)]
     readers: Vec<Reader>,
+    // The same registrations file can be mounted read-only by both services.
+    #[serde(default)]
+    registrations: Vec<Approval>,
 }
 
 #[derive(Deserialize)]
@@ -42,17 +47,47 @@ impl Policy {
             SubjectPrincipal::from_tokens("person", &row.person).map_err(|_| SettingsError::Policy)?;
             CredentialOwnerId::new(&row.project).map_err(|_| SettingsError::Policy)?;
         }
+        Approval::validate_all(&policy.registrations)?;
+        let mut slots = std::collections::HashSet::new();
+        for row in &policy.registrations {
+            if row.endpoint != Endpoint::OpenAi
+                && !slots.insert((&row.tenant, &row.person, &row.project, &row.secret_ref))
+            {
+                return Err(SettingsError::Policy);
+            }
+        }
         Ok(policy)
     }
 
-    fn allows(&self, caller: &Caller, scope: &ListEligibleCredentialsRequest) -> bool {
-        scope.provider_id == "openai"
+    fn options(&self, caller: &Caller, scope: &ListEligibleCredentialsRequest) -> Option<Vec<CredentialOption>> {
+        if scope.provider_id == "bedrock" {
+            let options: Vec<_> = self
+                .registrations
+                .iter()
+                .filter(|row| {
+                    row.tenant == caller.tenant.as_str()
+                        && row.person == caller.person.id().as_str()
+                        && row.project == scope.parent_node_id
+                        && row.endpoint != Endpoint::OpenAi
+                        && row.endpoint.base_url() == scope.base_url
+                })
+                .map(|row| CredentialOption {
+                    secret_ref: row.secret_ref.clone(),
+                    display_name: row.display_name.clone().unwrap_or_else(|| row.connection_id.clone()),
+                    connection_id: row.connection_id.clone(),
+                    served_model: row.served_model.clone(),
+                })
+                .collect();
+            return (!options.is_empty()).then_some(options);
+        }
+        (scope.provider_id == "openai"
             && scope.base_url == "https://api.openai.com/v1"
             && self.readers.iter().any(|row| {
                 row.tenant == caller.tenant.as_str()
                     && row.person == caller.person.id().as_str()
                     && row.project == scope.parent_node_id
-            })
+            }))
+        .then(Vec::new)
     }
 }
 
@@ -62,12 +97,15 @@ struct Directory {
 }
 
 impl Directory {
-    async fn authorize(&self, caller: &Caller, request: &ListEligibleCredentialsRequest) -> Result<(), ServiceFault> {
+    async fn authorize(
+        &self,
+        caller: &Caller,
+        request: &ListEligibleCredentialsRequest,
+    ) -> Result<Vec<CredentialOption>, ServiceFault> {
         let policy = Policy::load(&self.access).await.map_err(|_| unavailable())?;
-        if !policy.allows(caller, request) {
-            return Err(fault(Code::PERMISSION_DENIED, "provider credential lookup denied"));
-        }
-        Ok(())
+        policy
+            .options(caller, request)
+            .ok_or_else(|| fault(Code::PERMISSION_DENIED, "provider credential lookup denied"))
     }
 }
 
@@ -86,7 +124,7 @@ impl settings_rpc::Operation for Directory {
             return Err(invalid());
         }
         self.authorize(caller, &request).await?;
-        let secret_refs = self
+        let mut secret_refs = self
             .inventory
             .list_references(
                 &caller.tenant,
@@ -96,9 +134,15 @@ impl settings_rpc::Operation for Directory {
             )
             .await
             .map_err(|_| unavailable())?;
-        self.authorize(caller, &request).await?;
+        let credential_options = self.authorize(caller, &request).await?;
+        if request.provider_id == "bedrock" {
+            secret_refs.retain(|id| credential_options.iter().any(|option| &option.secret_ref == id));
+        }
         encoding
-            .encode(&ListEligibleCredentialsResponse { secret_refs })
+            .encode(&ListEligibleCredentialsResponse {
+                secret_refs,
+                credential_options,
+            })
             .map_err(|_| unavailable())
     }
 }

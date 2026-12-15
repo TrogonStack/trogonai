@@ -1,14 +1,19 @@
 use ed25519_dalek::{Signature, VerifyingKey};
 use sha2::{Digest as _, Sha256};
 
-use super::{GrantError, PrimaryGrantTicket, PrimaryInvocation};
+use super::{GrantError, PrimaryGrantTicket, PrimaryInvocation, PrimaryTarget};
 
 /// The audience is length-prefixed. UUIDs and digests use their fixed-width binary encodings.
 pub(super) fn message(ticket: &PrimaryGrantTicket, invocation: &PrimaryInvocation<'_>) -> Vec<u8> {
     let audience = ticket.audience.as_str().as_bytes();
     let body_digest: [u8; 32] = Sha256::digest(invocation.body).into();
+    let profile = match &ticket.target {
+        PrimaryTarget::Responses => "OPENAI_RESPONSES\0POST\0/v1/responses\0streaming\0".to_owned(),
+        PrimaryTarget::Converse(uri) => format!("BEDROCK_CONVERSE\0POST\0{uri}\0non-streaming\0"),
+    };
     [
-        b"trogonai.model-access.request.v1\0PRIMARY\0OPENAI_RESPONSES\0POST\0/v1/responses\0streaming\0".as_slice(),
+        b"trogonai.model-access.request.v1\0PRIMARY\0".as_slice(),
+        profile.as_bytes(),
         ticket.id.as_bytes(),
         &(audience.len() as u64).to_be_bytes(),
         audience,
@@ -39,11 +44,12 @@ mod tests {
     use trogon_nats::NatsToken;
     use uuid::Uuid;
 
-    use super::{GrantError, PrimaryGrantTicket, PrimaryInvocation, message, verify};
+    use super::{GrantError, PrimaryGrantTicket, PrimaryInvocation, PrimaryTarget, message, verify};
 
     fn fixture() -> (PrimaryGrantTicket, PrimaryInvocation<'static>) {
         (
             PrimaryGrantTicket {
+                target: PrimaryTarget::Responses,
                 id: Uuid::from_bytes([1; 16]),
                 audience: NatsToken::new("gateway").unwrap(),
                 ready_digest: [2; 32],
@@ -67,6 +73,20 @@ mod tests {
     }
 
     #[test]
+    fn converse_proof_binds_the_model_uri_and_non_streaming_profile() {
+        let (mut ticket, invocation) = fixture();
+        ticket.target = PrimaryTarget::Converse(
+            "https://bedrock-runtime.us-east-1.amazonaws.com/model/amazon.nova-micro-v1%3A0/converse"
+                .parse()
+                .unwrap(),
+        );
+        assert_eq!(
+            hex::encode(Sha256::digest(message(&ticket, &invocation))),
+            "f2c5704f54d1f79ea4448f15de98f8c85b4f1e3e09f06d07d2ca98334ccd9361"
+        );
+    }
+
+    #[test]
     fn proof_binds_the_grant_ready_route_invocation_and_exact_request_bytes() {
         let (ticket, invocation) = fixture();
         let signer = SigningKey::generate(&mut OsRng);
@@ -79,7 +99,7 @@ mod tests {
             Err(GrantError::Proof)
         ));
 
-        for change in 0..8 {
+        for change in 0..9 {
             let (mut ticket, mut invocation) = fixture();
             match change {
                 0 => ticket.id = Uuid::from_bytes([6; 16]),
@@ -89,6 +109,13 @@ mod tests {
                 4 => ticket.route_digest[0] ^= 1,
                 5 => invocation.id = Uuid::from_bytes([6; 16]),
                 6 => invocation.body = br#"{"stream":false}"#,
+                7 => {
+                    ticket.target = PrimaryTarget::Converse(
+                        "https://bedrock-runtime.us-east-1.amazonaws.com/model/amazon.nova-micro-v1%3A0/converse"
+                            .parse()
+                            .unwrap(),
+                    )
+                }
                 _ => invocation.body = br#"{"stream": true}"#,
             }
             assert!(

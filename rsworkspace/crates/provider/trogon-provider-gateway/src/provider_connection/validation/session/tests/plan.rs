@@ -38,11 +38,16 @@ fn native(name: &str, bytes: Vec<u8>) -> agent::NativeConfiguration {
     }
 }
 
-pub(super) fn driver() -> plan::ModelDriverRef {
+pub(super) fn driver(model: &str) -> plan::ModelDriverRef {
+    let name = if model == super::bedrock::MODEL {
+        "converse"
+    } else {
+        "responses"
+    };
     plan::ModelDriverRef {
-        driver_id: Some("responses".into()),
+        driver_id: Some(name.into()),
         version: Some("1".into()),
-        definition_digest: digest(b"responses").into(),
+        definition_digest: digest(name.as_bytes()).into(),
         translation_contract: contract("fixture.Translation").into(),
     }
 }
@@ -64,7 +69,7 @@ pub(super) fn managed(
     route.contract_version = Some(1);
     route.contract = contract(plan::ResolvedModelRoute::FULL_NAME).into();
     route.model_selection_digest = settings.configuration_digest.clone();
-    route.driver = driver().into();
+    route.driver = driver(&route.provider_model.value).into();
 
     let implementation: agent::AgentImplementation = serde_json::from_value(json!({
         "registeredExtension":{"extensionId":"runtime","version":"1"},

@@ -10,7 +10,7 @@ import "trogon/nats/micro/v1alpha1/options.proto";
 service ProviderValidationService {
   option (trogon.nats.micro.v1alpha1.service) = {
     version: "0.1.0"
-    description: "Validates a pending OpenAI Responses connection"
+    description: "Validates a pending provider connection"
     content_type: CONTENT_TYPE_PROTOBUF
   };
 

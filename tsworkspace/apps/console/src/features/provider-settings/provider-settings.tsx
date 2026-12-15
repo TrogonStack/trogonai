@@ -8,11 +8,13 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Segmented } from '@/components/ui/segmented';
 import { Textarea } from '@/components/ui/textarea';
 import type { SecretRefId } from '@/features/secrets/domain/secret-ref';
 
 import { ActivationControls } from './activation-controls';
-import { openAI } from './directory';
+import { BedrockCredentials } from './bedrock-credentials';
+import { bedrock, openAI } from './directory';
 import { RegistrationControls } from './registration-controls';
 import { useDirectory } from './use-directory';
 
@@ -151,7 +153,7 @@ function ConnectionStatusCard({ directory }: { directory: ReturnType<typeof useD
               autoComplete="off"
               spellCheck={false}
               autoCapitalize="none"
-              disabled={!project.trim()}
+              disabled={!project.trim() || state.kind === 'enrolling'}
               aria-invalid={invalidConnection}
               aria-describedby={invalidConnection ? 'connection-id-error' : undefined}
               value={connectionId}
@@ -202,6 +204,8 @@ export default function ProviderSettings() {
   const {
     state,
     project,
+    provider,
+    switchProvider,
     invalidProject,
     reference,
     invalidReference,
@@ -245,17 +249,31 @@ export default function ProviderSettings() {
         <PageHeader
           eyebrow="Model access"
           title="Provider settings"
-          description="Find an eligible OpenAI credential to register a connection, or check an existing connection by ID."
+          description="Choose a provider and project to set up a connection, or check an existing connection by ID."
         />
         <Card>
-          <CardHeader className="justify-start">
-            <ProviderAvatar providerId={openAI.providerId} />
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <h2 className="text-sm font-semibold">OpenAI Responses</h2>
-              <code className="text-muted-foreground text-xs break-all">{openAI.baseUrl}</code>
-            </div>
+          <CardHeader className="flex-wrap">
+            <Segmented
+              label="Provider"
+              value={provider.providerId}
+              disabled={signingOut}
+              options={[
+                { value: 'bedrock', label: 'Amazon Bedrock' },
+                { value: 'openai', label: 'OpenAI Responses' },
+              ]}
+              onChange={(id) => switchProvider(id === 'openai' ? openAI : bedrock)}
+            />
+            {provider.providerId === 'bedrock' ? (
+              <span className="text-muted-foreground text-sm">
+                AWS region <code>{provider.region}</code>
+              </span>
+            ) : null}
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex flex-col gap-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <ProviderAvatar providerId={provider.providerId} size="sm" />
+              <code className="text-muted-foreground text-xs break-all">{provider.baseUrl}</code>
+            </div>
             <form
               className="flex flex-col gap-2"
               onSubmit={(event) => {
@@ -290,7 +308,7 @@ export default function ProviderSettings() {
           </CardContent>
           <CardFooter className="text-muted-foreground text-xs">
             <LockKeyholeIcon className="size-3.5 shrink-0" aria-hidden="true" />
-            Only references are shown. API keys stay in custody.
+            API keys stay in custody. Only approved references are used.
           </CardFooter>
         </Card>
         <section aria-live="polite" aria-busy={state.kind === 'loading'}>
@@ -304,7 +322,9 @@ export default function ProviderSettings() {
               {state.kind === 'signed-out' ? 'Signed out. ' : null}Sign in to view provider settings for this project.
             </p>
           ) : null}
-          {state.kind === 'loaded' ? (
+          {provider.providerId === 'bedrock' ? (
+            <BedrockCredentials directory={directory} />
+          ) : state.kind === 'loaded' ? (
             <Card>
               <CardHeader>
                 <CardTitle>Eligible credentials</CardTitle>
@@ -336,7 +356,7 @@ export default function ProviderSettings() {
           ) : null}
         </section>
         {!signedOut && !signingOut ? <ConnectionStatusCard directory={directory} /> : null}
-        {!signedOut && !signingOut ? (
+        {!signedOut && !signingOut && provider.providerId === 'openai' ? (
           <Card>
             <CardHeader>
               <CardTitle>Enroll an OpenAI credential</CardTitle>

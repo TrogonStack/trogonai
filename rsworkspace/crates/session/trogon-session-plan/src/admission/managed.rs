@@ -36,6 +36,7 @@ pub struct ManagedReadyPlanIdentity {
     effective_runtime_digest: [u8; 32],
     configuration_digest: [u8; 32],
     primary: plan::ResolvedModel,
+    primary_model_name: String,
     selection_digest: [u8; 32],
     route_digest: [u8; 32],
 }
@@ -75,6 +76,11 @@ impl ManagedReadyPlanIdentity {
         &self.primary
     }
 
+    /// Provider-qualified model for both the recorded generation and host request.
+    pub fn primary_model_name(&self) -> &str {
+        &self.primary_model_name
+    }
+
     pub fn selection_digest(&self) -> &[u8; 32] {
         &self.selection_digest
     }
@@ -102,7 +108,7 @@ impl<O: PlanOwners<PlanLease: ManagedPlanSourceLease>> ManagedPlanAdmission<O> {
         key: &SessionKey,
         plan: &DecodedPlan,
     ) -> Result<(ManagedReadyPlanIdentity, O::PlanLease), PlanError> {
-        let primary = primary_route(plan.value())?;
+        let (primary, primary_model_name) = primary_route(plan.value())?;
         let (selection_digest, route_digest) = plan.primary_digests()?;
         if primary.route.model_selection_digest.value.as_slice() != selection_digest {
             return Err(PlanError::DigestMismatch);
@@ -132,6 +138,7 @@ impl<O: PlanOwners<PlanLease: ManagedPlanSourceLease>> ManagedPlanAdmission<O> {
             effective_runtime_digest: admitted_digest(&value.effective_runtime_configuration.configuration_digest)?,
             configuration_digest: admitted_digest(&value.effective_configuration.configuration_digest)?,
             primary: expected,
+            primary_model_name,
             selection_digest,
             route_digest,
         };
@@ -218,8 +225,7 @@ impl<O: ManagedAssistantWriter<PlanLease: ManagedPlanSourceLease>> AssistantStar
         &self,
         material: AssistantStartAdmission<'_, Self::PlanIdentity>,
     ) -> Result<Self::Lease, PlanError> {
-        let model = &material.identity.primary().route.provider_model.value;
-        if material.command.model != format!("openai/{model}") || material.command.settings.is_set() {
+        if material.command.model != material.identity.primary_model_name() || material.command.settings.is_set() {
             return Err(PlanError::UnsupportedRuntime);
         }
         self.inner
@@ -244,8 +250,7 @@ impl<O: ManagedOutcomeWriter<PlanLease: ManagedPlanSourceLease>> AssistantOutcom
         &self,
         material: AssistantOutcomeAdmission<'_, Self::PlanIdentity>,
     ) -> Result<Self::Lease, PlanError> {
-        let model = &material.identity.primary().route.provider_model.value;
-        if material.start.model != format!("openai/{model}") || material.start.settings.is_set() {
+        if material.start.model != material.identity.primary_model_name() || material.start.settings.is_set() {
             return Err(PlanError::UnsupportedRuntime);
         }
         self.inner
@@ -256,7 +261,7 @@ impl<O: ManagedOutcomeWriter<PlanLease: ManagedPlanSourceLease>> AssistantOutcom
     }
 }
 
-fn primary_route(plan: &plan::SessionExecutionPlan) -> Result<&plan::ResolvedModel, PlanError> {
+fn primary_route(plan: &plan::SessionExecutionPlan) -> Result<(&plan::ResolvedModel, String), PlanError> {
     let Some(plan::model_access_profile::Profile::Managed(managed)) = plan.model_access.profile.as_ref() else {
         return Err(PlanError::UnsupportedRuntime);
     };
@@ -276,9 +281,12 @@ fn primary_route(plan: &plan::SessionExecutionPlan) -> Result<&plan::ResolvedMod
         return Err(PlanError::UnsupportedContract);
     }
     shape::contract(&route.contract)?;
-    if route.protocol.and_then(|value| value.as_known()) != Some(ProviderProtocol::OpenaiResponses)
-        || route.provider_subject.is_set()
-    {
+    let provider = match route.protocol.and_then(|value| value.as_known()) {
+        Some(ProviderProtocol::OpenaiResponses) => "openai",
+        Some(ProviderProtocol::BedrockConverse) => "bedrock",
+        _ => return Err(PlanError::UnsupportedRuntime),
+    };
+    if route.provider_subject.is_set() {
         return Err(PlanError::UnsupportedRuntime);
     }
     if route.catalog_pin.version_ref != selection.version_ref
@@ -302,5 +310,5 @@ fn primary_route(plan: &plan::SessionExecutionPlan) -> Result<&plan::ResolvedMod
     ] {
         shape::digest(&digest.algorithm, &digest.value)?;
     }
-    Ok(primary)
+    Ok((primary, format!("{provider}/{}", route.provider_model.value)))
 }

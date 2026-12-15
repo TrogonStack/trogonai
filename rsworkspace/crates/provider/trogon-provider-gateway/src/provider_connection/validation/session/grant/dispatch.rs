@@ -27,12 +27,28 @@ pub enum DispatchError {
     Custody,
     #[error("dispatch was interrupted and the provider outcome is unknown")]
     OutcomeUnknown,
-    #[error("the provider did not return a successful event stream")]
+    #[error("the provider did not return the expected response")]
     Response,
 }
 
-/// Raw SSE bytes for the trusted host driver. The host must interpret the
-/// terminal event before reporting completion to the guest.
+impl PrimaryTarget {
+    fn uri(&self) -> Uri {
+        match self {
+            Self::Responses => Uri::from_static(OPENAI_RESPONSES_URI),
+            Self::Converse(uri) => uri.clone(),
+        }
+    }
+
+    fn accept(&self) -> &'static str {
+        match self {
+            Self::Responses => "text/event-stream",
+            Self::Converse(_) => "application/json",
+        }
+    }
+}
+
+/// Raw provider bytes. The trusted host verifies the terminal response
+/// before reporting completion to the guest.
 pub struct PrimaryStream<L, P> {
     lifetime: Arc<GrantLifetime<L, P>>,
     response: Option<ProviderResponse>,
@@ -79,7 +95,7 @@ where
                     .ok_or(ProviderTransportError::ClientInitializationFailed)
             }
             #[cfg(not(test))]
-            ProviderTransport::prepare(&Uri::from_static(OPENAI_RESPONSES_URI), PROVIDER_TIMEOUT).await
+            ProviderTransport::prepare(&self.ticket.target.uri(), PROVIDER_TIMEOUT).await
         })
         .await
     }
@@ -106,14 +122,15 @@ where
             )
             .await?
             .map_err(GrantError::Route)?;
-        if binding.pin != self.route.credential {
+        if binding.pin != self.route.credential || binding.target != self.ticket.target {
             self.revoke();
             return Err(GrantError::Denied.into());
         }
-        let uri = Uri::from_static(OPENAI_RESPONSES_URI);
+        let uri = self.ticket.target.uri();
+        let accept = self.ticket.target.accept();
         let request = Request::post(&uri)
             .header(CONTENT_TYPE, "application/json")
-            .header(ACCEPT, "text/event-stream")
+            .header(ACCEPT, accept)
             .body(invocation.body.to_vec())
             .map_err(|_| GrantError::Request)?;
         let correlation = AuditCorrelationId::new(invocation.id.to_string()).map_err(|_| GrantError::Request)?;
@@ -144,12 +161,12 @@ where
             .map_err(|_| DispatchError::OutcomeUnknown)?
             .map_err(|_| DispatchError::OutcomeUnknown)?;
         let mut types = response.headers().get_all(CONTENT_TYPE).iter();
-        let is_stream = types
+        let expected_media = types
             .next()
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.split(';').next())
-            .is_some_and(|media| media.trim().eq_ignore_ascii_case("text/event-stream"));
-        if response.status() != StatusCode::OK || !is_stream || types.next().is_some() {
+            .is_some_and(|media| media.trim().eq_ignore_ascii_case(accept));
+        if response.status() != StatusCode::OK || !expected_media || types.next().is_some() {
             return Err(DispatchError::Response);
         }
         Ok(PrimaryStream {

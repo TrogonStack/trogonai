@@ -13,7 +13,7 @@ use trogon_provider_gateway::provider_connection::{
     custody_inventory::{CustodyInventoryError, ProviderCustodyInventory},
     management::ProviderConnectionManagement,
     validation::{ProviderValidationReceiptError, ProviderValidationReceipts},
-    validator::{OpenAiResponsesValidator, OpenAiValidationError},
+    validator::{ProviderProbeError, ProviderValidator},
 };
 use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService, ServiceXkey};
 use trogon_std::time::SystemClock;
@@ -173,7 +173,7 @@ impl Validations {
                 let release = ReleaseClient::new(self.client.clone(), SystemClock, config);
                 let credentials =
                     ModelCredentialValidation::new(mappings, release, &model).map_err(|_| ineligible())?;
-                let validator = OpenAiResponsesValidator::new(
+                let validator = ProviderValidator::new(
                     self.management.clone(),
                     self.receipts.clone(),
                     credentials,
@@ -194,13 +194,13 @@ impl Validations {
                     )
                     .await
                     .map_err(|error| match error {
-                        OpenAiValidationError::Denied => denied(),
-                        OpenAiValidationError::ConnectionChanged => conflict(),
-                        OpenAiValidationError::Management(_)
-                        | OpenAiValidationError::Receipts(_)
-                        | OpenAiValidationError::Timeout
-                        | OpenAiValidationError::Publish(_)
-                        | OpenAiValidationError::UnconfirmedPublish => unavailable(),
+                        ProviderProbeError::Denied => denied(),
+                        ProviderProbeError::ConnectionChanged => conflict(),
+                        ProviderProbeError::Management(_)
+                        | ProviderProbeError::Receipts(_)
+                        | ProviderProbeError::Timeout
+                        | ProviderProbeError::Publish(_)
+                        | ProviderProbeError::UnconfirmedPublish => unavailable(),
                         _ => ineligible(),
                     })
             })
@@ -239,7 +239,7 @@ impl Validations {
 impl settings_rpc::Operation for Validations {
     const SERVICE: &'static str = "ProviderValidationService";
     const METHOD: &'static str = METHOD;
-    const DESCRIPTION: &'static str = "Validates a pending OpenAI Responses connection";
+    const DESCRIPTION: &'static str = "Validates a pending provider connection";
     const TIMEOUT: Duration = Duration::from_secs(30);
 
     async fn call(&self, caller: &Caller, bytes: &[u8], encoding: ContentType) -> Result<Vec<u8>, ServiceFault> {

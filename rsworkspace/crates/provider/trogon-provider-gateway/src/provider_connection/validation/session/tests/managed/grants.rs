@@ -3,38 +3,7 @@ mod harness;
 
 use super::*;
 
-struct Policy {
-    audience: NatsToken,
-    reader: SubjectPrincipal,
-    live: watch::Sender<bool>,
-    deadline: Instant,
-}
-
-impl PrimaryGrantAuthority for Policy {
-    type Lease = Lease;
-
-    fn audience(&self) -> &NatsToken {
-        &self.audience
-    }
-
-    async fn authorize(
-        &self,
-        reader: &SubjectPrincipal,
-        route: &VerifiedReadyRoute,
-    ) -> Result<Option<Lease>, GrantError> {
-        if reader != &self.reader
-            || route.launch().key != super::super::session_key()
-            || route.launch().attempt != "attempt"
-            || route.identity().primary().route.provider_model.value != "gpt-4.1-2025-04-14"
-        {
-            return Ok(None);
-        }
-        Ok(Some(Lease {
-            live: self.live.subscribe(),
-            deadline: self.deadline,
-        }))
-    }
-}
+use super::ApprovedPrimaryAccess as Policy;
 
 fn invocation() -> PrimaryInvocation<'static> {
     PrimaryInvocation {
@@ -47,6 +16,7 @@ pub(super) async fn check_grants(
     session: &ManagedSession,
     routes: &Arc<Routes>,
     custody: &SessionCustody,
+    model: &str,
     revoke: impl Future<Output = ()>,
 ) {
     let issue = async |policy: &Policy| {
@@ -61,19 +31,72 @@ pub(super) async fn check_grants(
             )
             .await
     };
+    let (model_owner, live) = watch::channel(true);
     let mut policy = Policy {
+        tenant: routes.tenant.clone(),
+        key: session.history.key.clone(),
+        attempt: "attempt".into(),
+        driver: plan::driver(model),
+        plan_digest: session.digest.value.as_slice().try_into().unwrap(),
+        model: model.to_owned(),
         audience: NatsToken::new("gateway").unwrap(),
         reader: SubjectPrincipal::from_tokens("person", "other").unwrap(),
-        live: watch::channel(true).0,
+        live,
         deadline: Instant::now() + Duration::from_secs(60),
     };
     assert!(matches!(issue(&policy).await, Err(GrantError::Denied)));
     policy.reader = session.history.caller.clone();
+    policy.plan_digest[0] ^= 1;
+    assert!(matches!(issue(&policy).await, Err(GrantError::Denied)));
+    policy.plan_digest[0] ^= 1;
+    policy.driver.version = Some("other".into());
+    assert!(matches!(issue(&policy).await, Err(GrantError::Denied)));
+    policy.driver = plan::driver(model);
     policy.deadline = Instant::now();
     assert!(matches!(issue(&policy).await, Err(GrantError::Expired)));
     policy.deadline = Instant::now() + Duration::from_secs(60);
 
     let grant = issue(&policy).await.unwrap();
+    if policy.model == bedrock::MODEL {
+        let wrong_profile = invocation();
+        let proof = session
+            .supervisor
+            .prove_primary(grant.ticket(), policy.audience(), &wrong_profile)
+            .await
+            .unwrap();
+        assert!(matches!(
+            grant.admit(&wrong_profile, &proof).await,
+            Err(GrantError::Request)
+        ));
+        let id = grant.primary_invocation_id("same-grant").unwrap();
+        let body = bedrock::request_body("different", 4096);
+        let changed = PrimaryInvocation { id, body: &body };
+        let proof = session
+            .supervisor
+            .prove_primary(grant.ticket(), policy.audience(), &changed)
+            .await
+            .unwrap();
+        assert!(matches!(grant.admit(&changed, &proof).await, Err(GrantError::Denied)));
+        custody.assert_only_validation();
+        harness::check_backend(session, routes, &policy, custody).await;
+        let body = bedrock::request_body("test", 4096);
+        let request = PrimaryInvocation { id, body: &body };
+        let proof = session
+            .supervisor
+            .prove_primary(grant.ticket(), policy.audience(), &request)
+            .await
+            .unwrap();
+        revoke.await;
+        assert!(matches!(
+            grant.admit(&request, &proof).await,
+            Err(GrantError::Route(SessionRouteError::Route))
+        ));
+        assert!(matches!(
+            issue(&policy).await,
+            Err(GrantError::Route(SessionRouteError::Route))
+        ));
+        return;
+    }
     let other = issue(&policy).await.unwrap();
     assert!(matches!(
         grant.primary_invocation_id("no-input"),
@@ -239,7 +262,7 @@ pub(super) async fn check_grants(
     ));
 
     // Withdraw each retained lease independently after proof generation.
-    for live in [&policy.live, &routes.launches.live] {
+    for live in [&model_owner, &session.launch_owner] {
         let grant = issue(&policy).await.unwrap();
         let request = invocation();
         let proof = session
@@ -263,7 +286,7 @@ pub(super) async fn check_grants(
         .unwrap();
     custody.assert_only_validation();
     harness::check_backend(session, routes, &policy, custody).await;
-    dispatch::check_dispatch(session, routes, &policy, custody).await;
+    dispatch::check_dispatch(session, routes, &policy, &model_owner, custody).await;
     let releases = custody.audit.releases().len();
     let denials = custody.audit.denials().len();
     revoke.await;

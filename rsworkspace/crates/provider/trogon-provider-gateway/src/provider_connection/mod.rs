@@ -5,6 +5,7 @@
 //! every command after registration. The decider only sees the resulting typed
 //! facts; it performs no provider I/O, secret resolution, or clock reads.
 
+pub mod bedrock;
 pub mod commands;
 mod constants;
 pub mod credential_release;

@@ -65,7 +65,8 @@ pub(crate) fn parse(request: &Request) -> Option<CommandId> {
     if !valid_scope(&request.parent_node_id, &request.connection_id)
         || !valid_reference(&request.secret_ref)
         || request.served_model.len() > 256
-        || !is_dated_model(&request.served_model)
+        || !(is_dated_model(&request.served_model)
+            || request.served_model == trogon_provider_gateway::provider_connection::bedrock::MODEL)
     {
         return None;
     }
@@ -102,7 +103,7 @@ impl Registrations {
 impl settings_rpc::Operation for Registrations {
     const SERVICE: &'static str = "ProviderRegistrationService";
     const METHOD: &'static str = METHOD;
-    const DESCRIPTION: &'static str = "Registers pending OpenAI Responses connections";
+    const DESCRIPTION: &'static str = "Registers pending provider connections";
     const TIMEOUT: Duration = Duration::from_secs(30);
 
     async fn call(&self, caller: &Caller, bytes: &[u8], encoding: ContentType) -> Result<Vec<u8>, ServiceFault> {

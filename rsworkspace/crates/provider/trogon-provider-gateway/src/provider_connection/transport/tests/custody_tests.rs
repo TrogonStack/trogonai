@@ -91,7 +91,14 @@ async fn settings_resolve_custody_and_pin_the_validated_key_until_rotation_or_re
     let pending = management.read(&tenant, &connection).await.unwrap();
     assert_eq!(pending.revision, Some(pending_position));
 
-    let custody = SessionCustody::for_host(client, &tenant, "model-provider-test", PROVIDER_HOST).await;
+    let custody = SessionCustody::for_host(
+        client,
+        &tenant,
+        "model-provider-test",
+        PROVIDER_HOST,
+        SourceKind::OpenAi,
+    )
+    .await;
     let key = &custody.key;
     let audit = &custody.audit;
 
@@ -340,20 +347,18 @@ pub(in crate::provider_connection) struct SessionCustody {
 }
 
 impl SessionCustody {
-    pub(in crate::provider_connection) async fn start(
+    pub(in crate::provider_connection) async fn for_host(
         client: async_nats::Client,
         tenant: &TenantAccount,
         project: &str,
+        host: &str,
+        source: SourceKind,
     ) -> Self {
-        Self::for_host(client, tenant, project, "api.openai.com").await
-    }
-
-    async fn for_host(client: async_nats::Client, tenant: &TenantAccount, project: &str, host: &str) -> Self {
         let owner = CredentialOwnerId::new(project).unwrap();
         let credential = CredentialIdentity::derive(
             CredentialScope::integration(
                 owner.clone(),
-                SourceKind::OpenAi,
+                source,
                 trogon_credential_domain::SourceIntegrationId::new(REFERENCE).unwrap(),
             ),
             CredentialKind::SecretToken,

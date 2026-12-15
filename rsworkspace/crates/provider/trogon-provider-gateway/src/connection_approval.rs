@@ -1,6 +1,8 @@
 //! Turn one deployment approval into the exact registration admitted by the decider.
 
 use crate::model_request::Route;
+pub(super) use trogon_provider_gateway::provider_connection::validator::Endpoint;
+
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use buffa::{Message, MessageField};
 use serde::Deserialize;
@@ -13,7 +15,7 @@ use trogon_provider_gateway::provider_connection::{
 };
 use trogon_provider_gateway::provider_connection::{
     commands::{RegisterProviderConnection, domain::Sha256Digest},
-    validator::ApprovedOpenAiModel,
+    validator::ApprovedModel,
 };
 use trogon_secrets_client::TenantAccount;
 use trogonai_proto::agents::agents::v1alpha1::{Digest, ModelVersionRef};
@@ -32,6 +34,9 @@ pub(super) struct Approval {
     pub(super) binding_id: String,
     pub(super) secret_ref: String,
     pub(super) served_model: String,
+    #[serde(default)]
+    pub(super) endpoint: Endpoint,
+    pub(super) display_name: Option<String>,
     pub(super) catalog_model_id: String,
     pub(super) catalog_version: String,
     pub(super) catalog_definition_sha256: String,
@@ -39,6 +44,10 @@ pub(super) struct Approval {
 
 pub(super) fn valid_reference(reference: &str) -> bool {
     reference.len() == 43 && URL_SAFE_NO_PAD.decode_slice(reference, &mut [0; 32]).ok() == Some(32)
+}
+
+pub(super) fn valid_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.len() <= 256 && !name.chars().any(char::is_control)
 }
 
 impl Approval {
@@ -75,6 +84,7 @@ impl Approval {
         if !valid_scope(&self.project, &self.connection_id)
             || !valid_scope(&self.project, &self.binding_id)
             || !(1..=256).contains(&self.served_model.len())
+            || self.display_name.as_ref().is_some_and(|name| !valid_name(name))
             || !valid_reference(&self.secret_ref)
         {
             return Err(SettingsError::Policy);
@@ -85,14 +95,24 @@ impl Approval {
         Ok(pin)
     }
 
-    pub(super) fn approved_model(&self) -> Result<ApprovedOpenAiModel, SettingsError> {
+    pub(super) fn approved_model(&self) -> Result<ApprovedModel, SettingsError> {
         self.model(
             digest(&self.catalog_definition_sha256, "catalog_definition_sha256").map_err(|_| SettingsError::Policy)?,
         )
     }
 
-    fn model(&self, pin: Sha256Digest) -> Result<ApprovedOpenAiModel, SettingsError> {
-        ApprovedOpenAiModel::new(
+    fn model(&self, pin: Sha256Digest) -> Result<ApprovedModel, SettingsError> {
+        if let Some(region) = self.endpoint.region() {
+            return ApprovedModel::bedrock(
+                region,
+                self.served_model.clone(),
+                self.catalog_model_id.clone(),
+                self.catalog_version.clone(),
+                pin,
+            )
+            .map_err(|_| SettingsError::Policy);
+        }
+        ApprovedModel::new(
             self.served_model.clone(),
             self.catalog_model_id.clone(),
             self.catalog_version.clone(),
@@ -113,7 +133,14 @@ impl Approval {
             configuration_bytes,
             initial_binding: MessageField::some(self.binding()),
             profile: MessageField::some(wire::ProviderConnectionProfile {
-                display_name: Some("OpenAI".into()),
+                display_name: Some(
+                    if self.endpoint == Endpoint::OpenAi {
+                        "OpenAI"
+                    } else {
+                        "Amazon Bedrock"
+                    }
+                    .into(),
+                ),
                 description: None,
             }),
             routing_policy: MessageField::some(wire::ProviderRoutingPolicy {
@@ -145,17 +172,26 @@ impl Approval {
             parent: MessageField::some(NodeId {
                 value: self.project.clone(),
             }),
-            provider: MessageField::some(wire::ProviderId { value: "openai".into() }),
+            provider: MessageField::some(wire::ProviderId {
+                value: self.endpoint.provider_id().into(),
+            }),
             endpoint: MessageField::some(wire::ProviderEndpoint {
                 endpoint: Some(wire::provider_endpoint::Endpoint::Network(Box::new(
                     wire::NetworkEndpoint {
-                        base_url: "https://api.openai.com/v1".into(),
+                        base_url: self.endpoint.base_url().into(),
                     },
                 ))),
             }),
             access_scope: wire::ProviderAccessScope::Managed.into(),
             allowed_models: vec![offering],
-            supported_protocols: vec![wire::ProviderProtocol::OpenaiResponses.into()],
+            supported_protocols: vec![
+                if self.endpoint == Endpoint::OpenAi {
+                    wire::ProviderProtocol::OpenaiResponses
+                } else {
+                    wire::ProviderProtocol::BedrockConverse
+                }
+                .into(),
+            ],
             provider_subject: MessageField::none(),
             open_ai_output_limit_field: None,
             contract_version: "1".into(),

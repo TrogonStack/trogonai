@@ -28,7 +28,8 @@ use trogonai_harness_gateway::PRIMARY_MAX_OUTPUT_TOKENS;
 use uuid::Uuid;
 
 use super::{
-    ReadyChallenge, ReadyEvidenceReader, ReadyLaunchAuthority, SessionRouteError, SessionRoutes, VerifiedReadyRoute,
+    PrimaryTarget, ReadyChallenge, ReadyEvidenceReader, ReadyLaunchAuthority, SessionRouteError, SessionRoutes,
+    VerifiedReadyRoute,
 };
 
 const MAX_LIFETIME: Duration = Duration::from_secs(60);
@@ -47,7 +48,7 @@ pub enum GrantError {
     Revoked,
     #[error("the request proof does not match the primary grant")]
     Proof,
-    #[error("the primary request does not match the admitted Responses profile")]
+    #[error("the primary request does not match the admitted provider profile")]
     Request,
     #[error("this model invocation has already been admitted")]
     Replay,
@@ -87,6 +88,19 @@ impl PrimaryInvocation<'_> {
         Ok(())
     }
 
+    fn check_converse(&self) -> Result<[u8; 32], GrantError> {
+        // Bedrock addresses the model in the URI. Only the host's canonical
+        // encoding of a single text prompt is eligible for this grant.
+        let request: serde_json::Value = serde_json::from_slice(self.body).map_err(|_| GrantError::Request)?;
+        let text = request["messages"][0]["content"][0]["text"]
+            .as_str()
+            .ok_or(GrantError::Request)?;
+        if text.is_empty() || self.body != super::bedrock::request_body(text, PRIMARY_MAX_OUTPUT_TOKENS as u32) {
+            return Err(GrantError::Request);
+        }
+        Ok(Sha256::digest(text.as_bytes()).into())
+    }
+
     fn check_profile(&self, model: &str) -> Result<[u8; 32], GrantError> {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -117,6 +131,7 @@ impl PrimaryInvocation<'_> {
 pub struct PrimaryProof(pub(super) Signature);
 
 pub struct PrimaryGrantTicket {
+    target: PrimaryTarget,
     id: Uuid,
     audience: NatsToken,
     ready_digest: [u8; 32],
@@ -239,6 +254,7 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
             sessions: sessions.clone(),
             reader: reader.clone(),
             ticket: PrimaryGrantTicket {
+                target: route.target.clone(),
                 id: Uuid::new_v4(),
                 audience,
                 ready_digest: route.ready_digest,
@@ -301,7 +317,8 @@ where
                 return Err(error.into());
             }
         };
-        if current.ready_digest != self.ticket.ready_digest
+        if current.target != self.ticket.target
+            || current.ready_digest != self.ticket.ready_digest
             || current.identity.route_digest() != &self.ticket.route_digest
             || current.identity.selection_digest() != &self.ticket.selection_digest
             || current.credential != self.route.credential
@@ -328,7 +345,12 @@ where
         invocation.check_size()?;
         let launch = &self.route.launch;
         proof::verify(&self.ticket, invocation, &launch.confirmation_key, &proof.0)?;
-        let prompt = invocation.check_profile(&self.route.identity.primary().route.provider_model.value)?;
+        let prompt = match self.ticket.target {
+            PrimaryTarget::Responses => {
+                invocation.check_profile(&self.route.identity.primary().route.provider_model.value)?
+            }
+            PrimaryTarget::Converse(_) => invocation.check_converse()?,
+        };
         self.revalidate_invocation(invocation.id).await?;
         if !self.route.turns.matches_prompt(invocation.id, prompt) {
             return Err(GrantError::Denied);
@@ -354,6 +376,42 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn converse_admission_requires_the_exact_single_prompt_and_budget() {
+        let check = |body: &[u8]| {
+            PrimaryInvocation {
+                id: Uuid::new_v4(),
+                body,
+            }
+            .check_converse()
+        };
+        let valid = super::super::bedrock::request_body("hello", 4096);
+        assert_eq!(check(&valid).unwrap(), <[u8; 32]>::from(Sha256::digest(b"hello")));
+        let original: serde_json::Value = serde_json::from_slice(&valid).unwrap();
+        for (path, value) in [
+            ("/inferenceConfig/maxTokens", serde_json::json!(4097)),
+            ("/messages/0/role", serde_json::json!("assistant")),
+            ("/messages/0/content/0/text", serde_json::json!("")),
+            (
+                "/messages/0/content",
+                serde_json::json!([{"text":"hello"},{"text":"extra"}]),
+            ),
+        ] {
+            let mut request = original.clone();
+            *request.pointer_mut(path).unwrap() = value;
+            assert!(matches!(
+                check(&serde_json::to_vec(&request).unwrap()),
+                Err(GrantError::Request)
+            ));
+        }
+        let mut extra = original;
+        extra["tools"] = serde_json::json!([]);
+        assert!(matches!(
+            check(&serde_json::to_vec(&extra).unwrap()),
+            Err(GrantError::Request)
+        ));
+    }
 
     #[test]
     fn primary_text_request_rejects_ambiguous_or_unpinned_provider_options() {

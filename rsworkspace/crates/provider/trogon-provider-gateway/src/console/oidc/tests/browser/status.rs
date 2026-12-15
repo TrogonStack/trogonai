@@ -28,6 +28,7 @@ pub(super) async fn check_history(
     tenant: &TenantAccount,
     person: &SubjectPrincipal,
     credential: &str,
+    provider: ProviderFixture,
 ) {
     let js = jetstream::new(client.clone());
     js.create_stream(jetstream::stream::Config {
@@ -67,7 +68,7 @@ pub(super) async fn check_history(
     send(app, request(active, "project-a", "other"), StatusCode::FORBIDDEN).await;
     send(app, query(), StatusCode::NOT_FOUND).await;
 
-    let registration = super::registration::check_register(app, client, active, tenant, person).await;
+    let registration = super::registration::check_register(app, client, active, tenant, person, provider).await;
     let position = registration.revision;
     let check = async |lifecycle: Lifecycle, revision: u64| {
         let response = send(app, query(), StatusCode::OK).await;
@@ -84,7 +85,8 @@ pub(super) async fn check_history(
     };
     check(Lifecycle::Pending, position).await;
     let activation =
-        super::activation::check_activation(app, client, active, tenant, person, position, credential).await;
+        super::activation::check_activation(app, client, active, tenant, person, position, (credential, provider))
+            .await;
     check(Lifecycle::Active, activation.revision).await;
     std::fs::write(access.path(), grant("project-b")).unwrap();
     send(app, query(), StatusCode::FORBIDDEN).await;

@@ -4,6 +4,7 @@ mod endpoint;
 mod history;
 mod inventory;
 mod plan;
+mod provider_endpoint;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +24,7 @@ use crate::constants::NATS_CONNECT_TIMEOUT;
 use crate::{ServiceArgs, ServiceConfig, StaticReleasePolicies, StaticTenantOwners};
 use history::History;
 use plan::Plan;
+pub use provider_endpoint::ProviderEndpoint;
 
 #[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
 pub enum ProviderKeyCommand {
@@ -32,12 +34,15 @@ pub enum ProviderKeyCommand {
         #[arg(long)]
         access: PathBuf,
     },
-    /// Generate a non-secret plan for one new OpenAI key.
+    /// Generate a non-secret plan for one new provider key.
     Plan {
         #[arg(long)]
         tenant: String,
         #[arg(long)]
         project: String,
+        /// Select the provider and, for Bedrock, its deployment region.
+        #[arg(long, value_enum, default_value = "openai")]
+        endpoint: ProviderEndpoint,
     },
     /// Print the release policy for review before enrollment.
     Policy {
@@ -66,7 +71,7 @@ pub enum ProviderKeyError {
     Transport,
     #[error("could not load the custody configuration")]
     Configuration,
-    #[error("tenant ownership or the exact OpenAI release policy is missing")]
+    #[error("tenant ownership or the exact provider release policy is missing")]
     Denied,
     #[error("supply one bounded bearer value through a pipe")]
     Input,
@@ -92,7 +97,11 @@ impl ProviderKeyCommand {
                 endpoint::run(config, access.clone()).await?;
                 return Ok(String::new());
             }
-            Self::Plan { tenant, project } => return Plan::generate(tenant, project),
+            Self::Plan {
+                tenant,
+                project,
+                endpoint,
+            } => return Plan::generate(tenant, project, *endpoint),
             Self::Policy { plan } => return Plan::load(plan)?.policy_document(),
             Self::Enroll { plan } | Self::Show { plan } => Plan::load(plan)?,
         };

@@ -141,6 +141,74 @@ The operator workflow uses a managed OpenAI Responses route. The project ID
 must match the hierarchy node selected as the connection parent in Provider
 Settings. Keep the key in custody throughout this workflow.
 
+### Set up Amazon Bedrock in Provider Settings
+
+The managed Session route accepts one text prompt for Amazon Nova Micro
+(`amazon.nova-micro-v1:0`) through Converse in `us-east-1`. The
+[AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html)
+distinguishes in-region inference from geographic inference. This route
+does not send requests to a cross-region inference profile.
+
+1. If the project already has an enrolled Bedrock key for this endpoint,
+   reuse its reference. Otherwise run these commands on the custody host.
+
+   ```sh
+   trogon-secrets-service provider-key plan --endpoint bedrock-us-east-1 \
+     --tenant "$TENANT_ACCOUNT" --project "$PROJECT_ID" > provider-key.json
+   trogon-secrets-service provider-key policy --plan provider-key.json
+   ```
+
+1. Apply the [custody permissions](#enroll-a-new-openai-key) using the
+   generated Bedrock policy. It permits bearer authorization only to
+   `bedrock-runtime.us-east-1.amazonaws.com` for `model-validator` and
+   `model-access`. Prepare the [inventory](#publish-the-enrolled-credential).
+   For a new key, [stage the enrollment](#stage-an-approved-enrollment)
+   with `endpoint = "bedrock-us-east-1"` in the enrollment row and set
+   `key_file` to the mounted Bedrock key file. The writer accepts up to
+   4096 printable non-space ASCII bytes with an optional final line ending.
+   The Console sends only the project and opaque reference.
+1. Mount a read-only registration file for both
+   `serve-provider-credentials` and `serve-provider-registrations`. Use the
+   authenticated person's subject token. Each named option has one
+   connection ID and one reference for that person and project.
+
+   ```toml
+   [[registrations]]
+   tenant = "<tenant NATS account public key>"
+   person = "<person subject token>"
+   project = "<credential project ID>"
+   endpoint = "bedrock-us-east-1"
+   display_name = "Project Bedrock"
+   connection_id = "project-bedrock"
+   binding_id = "primary"
+   secret_ref = "<43-character reference from the plan>"
+   served_model = "amazon.nova-micro-v1:0"
+   catalog_model_id = "<approved catalog model ID>"
+   catalog_version = "<approved catalog version>"
+   catalog_definition_sha256 = "<64 hexadecimal digits>"
+   ```
+
+1. Configure [status](#serve-connection-status), [validation and activation](#allow-validation-and-activation)
+   and [revocation](#allow-permanent-revocation) separately. Give the validator
+   an independently approved `[[validations]]` row with the same route,
+   endpoint and catalog fields. Omitting `endpoint` selects the legacy
+   OpenAI route. The display name labels the credential option only.
+1. [Sign in](#connect-signed-in-provider-settings) and choose **Amazon Bedrock**.
+   Enter the project ID, select **Find credentials**, then choose the named
+   credential. If it needs enrollment, select **Enroll credential**. Retry
+   with the same reference if confirmation is lost. Registration failures
+   do not require creating another credential.
+1. Select **Register connection**, check the pending connection, then
+   **Validate connection**. The probe incurs a provider request. The
+   regional URL and model path identify the model because Converse
+   responses omit its ID. Select **Activate connection** within 60 seconds.
+1. Authorize a [managed Session](#ready-session-route-checks) separately.
+   Pin the connection, binding, catalog and approved Converse driver in
+   the plan. A successful turn must record an assistant completion for
+   `bedrock/amazon.nova-micro-v1:0`. Verify a caller without a grant cannot
+   dispatch. The operator's streaming `model-request` command only accepts
+   OpenAI Responses.
+
 ### Enroll a new OpenAI key
 
 Skip enrollment if a matching key already exists. Run the following commands
@@ -259,7 +327,8 @@ Restrict it to NATS micro discovery and request handling, bounded replies,
 and stream info and message reads for `PROVIDER_CREDENTIAL_CUSTODY`. It
 needs no inventory writes, credential release permission or OpenBao access.
 
-Create a read-only access file for the service. Each row authorizes a person
+For [Bedrock](#set-up-amazon-bedrock-in-provider-settings), use the registration file.
+For OpenAI, create a read-only access file. Each row authorizes a person
 to list the project's OpenAI references at `https://api.openai.com/v1`.
 Use the principal token from the authenticated subject, including its digest
 form when applicable. Replace the file atomically to change access.
@@ -292,7 +361,7 @@ reference conveys no permission to release a key.
 
 ### Stage an approved enrollment
 
-Use the reviewed OpenAI plan, ownership and exact release policy from
+Use the reviewed provider plan, ownership and exact release policy. The example follows
 [Enroll a new OpenAI key](#enroll-a-new-openai-key). Mount the source as a
 read-only file accessible to the custody writer. In `approvals.toml`, copy
 the tenant, project and reference from the plan. Assign each tenant and
@@ -388,7 +457,7 @@ catalog_definition_sha256 = "<64 hexadecimal digits>"
 trogon-provider-gateway serve-provider-registrations --access registrations.toml
 ```
 
-The writer fixes the route to managed OpenAI Responses at
+The default approval fixes the route to managed OpenAI Responses at
 `https://api.openai.com/v1`. It checks the reference against the project's
 custody inventory and rechecks the entire approval after replay and before
 replying. Replace the file atomically to change access. Removing an approval
@@ -409,13 +478,13 @@ these streams with the protection settings shown for connection history.
 Grant the validator stream info and message reads on both streams. Allow
 publication only to its tenant's receipt and command subjects. Grant the
 validator its own custody release entitlement for the approved key and
-OpenAI destination. Allow requests on
+provider destination. Allow requests on
 `*.model_access.v1.person.*.ProviderValidationService.ValidateConnection`.
 Keep connection event publishing off this identity.
 
 Use an independently reviewed `validations.toml`. The validator checks
 the pending registration against the entire approved configuration. This
-path accepts the managed OpenAI Responses registration produced by the
+path accepts the managed Bedrock Converse or OpenAI Responses registration produced by the
 signed-in writer. Use the same project, connection, binding, reference
 and model pin. The person must have a validation grant.
 
@@ -559,7 +628,7 @@ trogon-provider-gateway serve-provider-console \
   --client-id "$OIDC_CLIENT_ID" --tenant "$TENANT_ACCOUNT" --port 8081
 ```
 
-Open `/provider-settings`, sign in, enter the project ID and select
+For OpenAI, open `/provider-settings`, sign in, choose OpenAI, enter the project ID and select
 **Find credentials** to list eligible OpenAI references. To enroll a staged
 key, enter the plan's **Approved custody reference** and select **Enroll
 credential**. Never enter a provider key. After confirmation, select **Find
@@ -585,7 +654,7 @@ transition. Check again after an operator changes the connection. An active
 connection still requires separate Session authorization for inference.
 
 For a Pending connection, select **Validate connection** to send one
-short request to OpenAI. This can incur a charge. The connection remains
+short request to the configured provider. This can incur a charge. The connection remains
 Pending. Select **Activate connection** while the receipt is valid, within
 60 seconds of issuance. Check the connection again for its current status.
 
@@ -700,10 +769,20 @@ lifecycle of its committed transition. Use `show` for the latest state.
 
 `SessionRoutes::verify_ready` joins the opt-in managed Session profile to an
 active provider connection in the configured tenant and Session namespace.
-It checks the current attempt and plan digest, project, dated OpenAI model,
+It checks the current attempt and plan digest, project, provider model,
 catalog pin, connection and binding configuration digests, validation receipt
 and custody key identity. It rechecks the provider history and Session head
 before returning a `VerifiedReadyRoute` snapshot.
+
+For an in-process host, supply `ApprovedLaunch` from the authenticated
+execution inventory and `ApprovedPrimaryAccess` from the model owner. Pin
+the tenant, Session, attempt, approved plan digest, reader, model, audience
+and exact driver release independently of the submitted request. Give each
+owner a separate Tokio watch channel and a deadline. The owners retain
+the senders. A false update withdraws access. Any update invalidates
+outstanding leases even if the owner immediately restores access. Dropping
+a sender denies new grants and terminates existing ones. These adapters
+require a host that authenticates those records and publishes changes.
 
 Configure `SessionRoutes` with a trusted `ReadyEvidenceReader` and a separate
 `ReadyLaunchAuthority`. The launch authority must authenticate the execution
@@ -774,9 +853,9 @@ launch and validated credential pin for grant admission.
 
 ## Primary request dispatch
 
-A supervisor can request one streaming text response from the model pinned
+A supervisor can request one text response from the model pinned
 in its Session. This library supports an in-process grant for the primary
-OpenAI Responses route with empty selection parameters. The model service
+Bedrock Converse or OpenAI Responses route with empty selection parameters. The model service
 owns the grant, its replay history and both authority leases. Keep them
 outside the guest.
 
@@ -864,7 +943,10 @@ still apply.
    read permission alone cannot authorize a call. The service rechecks
    the live route after policy lookup.
 1. Resolve the invocation UUID with `grant.primary_invocation_id(turn_id)`.
-   Convert the request once. The body must be a JSON object with exactly
+   Convert the request once. For Bedrock, the host uses the canonical
+   Converse request with a single user text block and
+   `inferenceConfig.maxTokens` set to 4096. The proof includes the exact
+   regional URI, including the model path. For Responses, use exactly
    the pinned `model`, nonempty string `input`, `stream: true`, `store: false`
    and `max_output_tokens: 4096`. The decoded `input` must match the exact
    UTF-8 text of the recorded prompt, including whitespace. The JSON body
@@ -881,8 +963,9 @@ still apply.
    `admit`. Calling it separately consumes the invocation ID. Reuse the
    original ID across redeliveries. Never restart an earlier turn on a
    replacement attempt when the outcome is uncertain.
-1. Pass `PrimaryStream::chunk()` to the trusted Responses driver. The stream
-   exposes event bytes only. Require a successful terminal event before
+1. Pass `PrimaryStream::chunk()` to the approved driver. Converse buffers up
+   to 512 KiB and requires one complete assistant text block, `end_turn`
+   and consistent token usage. Responses requires a successful terminal event before
    reporting completion. Dropping the stream stops the local connection.
    An interrupted send or read can leave the upstream outcome unknown.
    Do not retry automatically or issue a replacement ID for the same call.
@@ -895,14 +978,14 @@ or a new grant cannot reuse the ID. An unconfirmed claim stops dispatch.
 An existing claim cannot tell you whether the provider received the request.
 
 Dispatch checks the current Session, provider and leases, pins public DNS
-results for `https://api.openai.com/v1/responses`, then resolves the active
+results for the approved regional Converse or Responses URL, then resolves the active
 binding again. Custody must release the exact validated key and version with
 the invocation UUID as the audit correlation ID. After release the service
 rechecks the Session and provider before sending the signed bytes. These
 history reads cannot make a network write atomic with revocation. The
 transport checks the credential hold and both leases on outbound writes.
-It rejects redirects. Only HTTP 200 with a single `text/event-stream`
-content type opens a stream.
+It rejects redirects. HTTP 200 must carry one content type matching the route,
+`application/json` for Converse or `text/event-stream` for Responses.
 
 A grant expires at the earliest original lease deadline or after 60 seconds.
 The service can revoke it earlier with `revoke()`. Expiry and withdrawal

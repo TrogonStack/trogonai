@@ -40,6 +40,7 @@ async fn interrupted_publication(
     caller: &Caller,
     request: &Validate,
     credential: &str,
+    provider: ProviderFixture,
 ) -> (String, Vec<u8>) {
     for (name, subject) in [
         (PROVIDER_VALIDATION_STREAM, PROVIDER_VALIDATION_SUBJECTS),
@@ -74,13 +75,13 @@ async fn interrupted_publication(
         .as_secs();
     let key = format!("trogonai:model-access:credential:v1:9:project-a:{credential}");
     let record = json!({
-        "kind":"openai_responses_bearer_activation_v3","tenant":tenant.as_str(),"command_id":request.command_id,
+        "kind":provider.kind,"tenant":tenant.as_str(),"command_id":request.command_id,
         "revision":request.expected_revision,
         "connection_id":request.connection_id,"binding_id":binding.id.value,
         "configuration_sha256":hex::encode(&connection.configuration_digest.value),
         "binding_configuration_sha256":hex::encode(&binding.configuration_digest.value),
-        "base_url":"https://api.openai.com/v1","served_model":"gpt-4.1-2025-04-14",
-        "catalog_model_id":"gpt-4.1","catalog_version":"v1","catalog_definition_sha256":hex::encode(Sha256::digest(b"catalog")),
+        "base_url":provider.url,"served_model":provider.model,
+        "catalog_model_id":provider.catalog,"catalog_version":"v1","catalog_definition_sha256":hex::encode(Sha256::digest(b"catalog")),
         "provider_subject":{"kind":"unavailable"},"issued_at":now,"expires_at":now+60,
         "credential_pin":{"version":1,"credential_sha256":hex::encode(Sha256::digest(key))}
     });
@@ -131,7 +132,7 @@ pub(super) async fn check_activation(
     tenant: &TenantAccount,
     person: &SubjectPrincipal,
     revision: u64,
-    credential: &str,
+    (credential, provider): (&str, ProviderFixture),
 ) -> ActivatedConnection {
     let js = jetstream::new(client.clone());
     let validate_request = Validate {
@@ -144,7 +145,7 @@ pub(super) async fn check_activation(
         tenant: tenant.clone(),
         person: person.clone(),
     };
-    let (id, body) = interrupted_publication(&js, &caller, &validate_request, credential).await;
+    let (id, body) = interrupted_publication(&js, &caller, &validate_request, credential, provider).await;
     let scope = format!(
         "tenant='{tenant}'\nperson='{}'\nproject='project-a'\nconnection_id='connection-1'\n",
         person.id()
@@ -159,13 +160,17 @@ secrets_service_xkey = '{}'
 {scope}
 binding_id='binding-1'
 secret_ref='{}'
-served_model='gpt-4.1-2025-04-14'
-catalog_model_id='gpt-4.1'
+served_model='{}'
+catalog_model_id='{}'
+endpoint='{}'
 catalog_version='v1'
 catalog_definition_sha256='{}'
 "#,
         nkeys::XKey::new().public_key(),
         "A".repeat(43),
+        provider.model,
+        provider.catalog,
+        provider.endpoint,
         hex::encode(Sha256::digest(b"catalog"))
     );
     let access = tempfile::NamedTempFile::new().unwrap();

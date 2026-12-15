@@ -1,4 +1,5 @@
 use nkeys::KeyPair;
+use trogon_provider_gateway::provider_connection::bedrock;
 
 use super::*;
 use crate::test_registration::digest_for;
@@ -157,4 +158,29 @@ fn substitutions_change_the_exact_approval_and_the_corresponding_registration_by
             mutation == 4
         );
     }
+}
+
+#[test]
+fn bedrock_requires_the_exact_approved_region_protocol_and_model() {
+    let row = policy_row().replace("gpt-4.1-2025-04-14", bedrock::MODEL);
+    let parse = |extra: &str| toml::from_str::<Approval>(&format!("{row}{extra}"));
+    assert!(parse("").unwrap().validate().is_err());
+    assert!(parse("endpoint = 'bedrock-us-west-2'").is_err());
+    let mut approval = parse("endpoint = 'bedrock-us-east-1'").unwrap();
+    let command = approval.command().unwrap();
+    let config = &command.registration().configuration;
+    assert_eq!(config.provider.value, "bedrock");
+    assert_eq!(
+        config.supported_protocols[0].as_known(),
+        Some(wire::ProviderProtocol::BedrockConverse)
+    );
+    assert_eq!(config.allowed_models[0].identifier.value, bedrock::MODEL);
+    let Some(wire::provider_endpoint::Endpoint::Network(endpoint)) = config.endpoint.endpoint.as_ref() else {
+        panic!("expected a network endpoint")
+    };
+    assert_eq!(endpoint.base_url, bedrock::BASE_URL);
+    approval.served_model = "us.amazon.nova-micro-v1:0".into();
+    assert!(approval.command().is_err());
+    approval.served_model = "gpt-4.1-2025-04-14".into();
+    assert!(approval.command().is_err());
 }
