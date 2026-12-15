@@ -1,7 +1,8 @@
 //! Turns the plain `sandbox_lease` input into a `LeaseRequest`: fills in the defaults, sets the tenant and lets the
 //! contract check the result. The sandbox contract itself stays strict; the leniency lives here.
 
-use serde_json::{Map, Value, json};
+use serde::Serialize;
+use serde_json::{Map, Value};
 use trogon_sandbox_contract::{LeaseRequest, OciImageRef, ProviderKind, SandboxImage, TenantId, WorkspaceSource};
 use trogon_sandbox_protocol::subjects;
 
@@ -40,25 +41,23 @@ pub(crate) fn named_providers(input: &LeaseInput) -> Result<Option<Vec<ProviderK
 pub(crate) fn build(input: LeaseInput, tenant: &TenantId) -> Result<LeaseRequest, ToolError> {
     let spec = spec(&input)?;
     let mut request = Map::new();
-    request.insert("tenant".into(), json!(tenant));
-    request.insert("provider_pref".into(), json!(Vec::<ProviderKind>::new()));
+    request.insert("tenant".into(), encode(tenant)?);
+    request.insert("provider_pref".into(), Value::Array(Vec::new()));
     request.insert("spec".into(), Value::Object(spec));
     request.insert(
         "ttl_seconds".into(),
-        json!(input.ttl_seconds.unwrap_or(DEFAULT_LEASE_TTL_SECONDS)),
+        Value::from(input.ttl_seconds.unwrap_or(DEFAULT_LEASE_TTL_SECONDS)),
     );
     request.insert(
         "idempotency_key".into(),
-        input
-            .idempotency_key
-            .map_or_else(|| json!(format!("mcp-{}", fresh_hex())), Value::from),
+        Value::from(input.idempotency_key.unwrap_or_else(|| format!("mcp-{}", fresh_hex()))),
     );
-    request.insert("tags".into(), json!(input.tags));
+    request.insert("tags".into(), encode(&input.tags)?);
     let optional = [
         ("name", input.name.map(Value::from)),
         ("persistent", input.persistent.map(Value::from)),
         ("region", input.region.map(Value::from)),
-        ("fallback_regions", input.fallback_regions.map(|regions| json!(regions))),
+        ("fallback_regions", input.fallback_regions.map(encode).transpose()?),
         ("isolation_tier", input.isolation_tier),
         ("host_imports", input.host_imports),
         ("required_capabilities", input.required_capabilities),
@@ -80,7 +79,7 @@ fn spec(input: &LeaseInput) -> Result<Map<String, Value>, ToolError> {
         ("image", input.image.as_deref().map(image).transpose()?),
         ("cpu_seconds", input.cpu_seconds.map(Value::from)),
         ("memory_mib", input.memory_mib.map(Value::from)),
-        ("env", (!input.env.is_empty()).then(|| json!(input.env))),
+        ("env", (!input.env.is_empty()).then(|| encode(&input.env)).transpose()?),
     ];
     for (key, value) in shorthands {
         let Some(value) = value else { continue };
@@ -92,10 +91,10 @@ fn spec(input: &LeaseInput) -> Result<Map<String, Value>, ToolError> {
         }
     }
     let defaults = [
-        ("workspace", json!(WorkspaceSource::empty())),
-        ("cpu_seconds", json!(DEFAULT_LEASE_CPU_SECONDS)),
-        ("memory_mib", json!(DEFAULT_LEASE_MEMORY_MIB)),
-        ("env", json!({})),
+        ("workspace", encode(WorkspaceSource::empty())?),
+        ("cpu_seconds", Value::from(DEFAULT_LEASE_CPU_SECONDS)),
+        ("memory_mib", Value::from(DEFAULT_LEASE_MEMORY_MIB)),
+        ("env", Value::Object(Map::new())),
     ];
     for (key, value) in defaults {
         spec.entry(key).or_insert(value);
@@ -122,7 +121,11 @@ fn image(reference: &str) -> Result<Value, ToolError> {
         reference: OciImageRef::parse_unqualified(reference),
         pull_secret: None,
     };
-    serde_json::to_value(image).map_err(ToolError::Encode)
+    encode(image)
+}
+
+fn encode<T: Serialize>(value: T) -> Result<Value, ToolError> {
+    serde_json::to_value(value).map_err(ToolError::Encode)
 }
 
 #[cfg(test)]

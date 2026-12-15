@@ -75,7 +75,7 @@ fn a_registry_image_can_come_from_spec_alone() -> TestResult {
 fn a_missing_image_says_what_to_set() -> TestResult {
     let tenant: TenantId = "acme".parse()?;
     let error = build(input(json!({}))?, &tenant).err().ok_or("accepted")?;
-    assert!(error.to_string().contains("`image`"), "{error}");
+    assert!(matches!(error, ToolError::Rejected { field: "image", .. }), "{error}");
     Ok(())
 }
 
@@ -100,9 +100,17 @@ fn another_tenant_is_refused_and_named() -> TestResult {
     let tenant: TenantId = "acme".parse()?;
     let other = input(json!({"image": "alpine", "tenant": "other"}))?;
     let error = check_tenant(&other, &tenant).err().ok_or("accepted")?;
-    assert!(matches!(error, ToolError::Rejected { field: "tenant", .. }));
-    let message = error.to_string();
-    assert!(message.contains("acme") && message.contains("other"), "{message}");
+    let ToolError::Rejected {
+        field: "tenant",
+        message,
+    } = error
+    else {
+        return Err("not a tenant refusal".into());
+    };
+    assert_eq!(
+        message,
+        "this server serves tenant `acme`, not `other`; leave `tenant` out"
+    );
     assert!(check_tenant(&input(json!({"image": "alpine", "tenant": "acme"}))?, &tenant).is_ok());
     assert!(check_tenant(&input(json!({"image": "alpine"}))?, &tenant).is_ok());
     Ok(())
