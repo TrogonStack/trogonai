@@ -419,6 +419,11 @@ async fn stdio_discovery_and_authorized_tools_use_real_gateway_and_jetstream() -
         !claimed_error.contains("boardId is required") && !claimed_error.contains("invalid board id"),
         "{claimed}"
     );
+    // An empty board ID still means the caller's own dashboard views, not the default board.
+    let views = defaulted
+        .request(6, "tools/call", json!({"name":"board_list_issue_views","arguments":{}}))
+        .await?;
+    assert_ne!(views["isError"], true, "{views}");
     let no_board = authorized
         .request(
             34,

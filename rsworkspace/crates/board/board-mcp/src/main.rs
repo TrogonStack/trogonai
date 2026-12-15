@@ -26,6 +26,8 @@ struct ToolInvocationFailure {
 struct BoardTools {
     client: BoardClient,
     tools: Vec<Tool>,
+    /// The tools that work on one board and so take the default board.
+    board_tools: BTreeSet<&'static str>,
     default_board: Option<String>,
 }
 include!(concat!(env!("OUT_DIR"), "/methods.rs"));
@@ -55,13 +57,22 @@ fn rewrite_refs(value: &mut Value, refs: &mut BTreeSet<String>) {
 const BOARD_ID_FORMAT: &str =
     "`brd-` followed by 26 lowercase ULID characters, such as `brd-01hzx3k5m7n9p1q3r5s7t9v0w2`";
 
-/// Whether a tool addresses one board: its `boardId` is a plain string, not the optional filter some tools take.
-fn takes_board(schema: &Map<String, Value>) -> bool {
-    schema
+/// Where a tool's plain-string `boardId` input sits in its schema (a JSON pointer), or none for a tool that
+/// does not address one board: some take an optional board filter, whose type is nullable. Requests that
+/// share fields across a oneof nest them under `allOf`.
+fn board_pointer(schema: &Map<String, Value>) -> Option<String> {
+    let is_string = |at: &Value, path: &str| at.pointer(path).is_some_and(|kind| kind == "string");
+    if schema
         .get("properties")
-        .and_then(|properties| properties.get("boardId"))
-        .and_then(|board| board.get("type"))
-        .is_some_and(|kind| kind == "string")
+        .is_some_and(|properties| is_string(properties, "/boardId/type"))
+    {
+        return Some("/properties/boardId".into());
+    }
+    let parts = schema.get("allOf")?.as_array()?;
+    let part = parts
+        .iter()
+        .position(|part| is_string(part, "/properties/boardId/type"))?;
+    Some(format!("/allOf/{part}/properties/boardId"))
 }
 
 fn board_id_help(default_board: Option<&str>) -> String {
@@ -71,13 +82,31 @@ fn board_id_help(default_board: Option<&str>) -> String {
     }
 }
 
+/// The RPCs that also have a route without a board in it: the dashboard views, where an empty `boardId` means
+/// the caller's own views rather than a missing board.
+fn boardless_rpcs(doc: &Value) -> BTreeSet<&str> {
+    let routes = doc.get("paths").and_then(Value::as_object).into_iter().flatten();
+    routes
+        .filter(|(path, _)| !path.contains("{boardId}"))
+        .flat_map(|(_, operations)| operations.as_object().into_iter().flatten())
+        .filter_map(|(_, operation)| operation.get("summary")?.as_str())
+        .collect()
+}
+
+#[cfg(test)]
 fn tools(default_board: Option<&str>) -> Result<Vec<Tool>> {
+    Ok(tools_and_boards(default_board)?.0)
+}
+
+fn tools_and_boards(default_board: Option<&str>) -> Result<(Vec<Tool>, BTreeSet<&'static str>)> {
     let doc: Value = serde_yaml_ng::from_str(include_str!("../../board-client/openapi.yaml"))?;
+    let boardless = boardless_rpcs(&doc);
+    let mut board_tools = BTreeSet::new();
     let schemas = doc
         .pointer("/components/schemas")
         .and_then(Value::as_object)
         .context("OpenAPI schema registry")?;
-    METHODS
+    let tools = METHODS
         .iter()
         .map(|&(name, input, description)| {
             let mut root = schemas.get(input).cloned().context("missing RPC input schema")?;
@@ -96,14 +125,31 @@ fn tools(default_board: Option<&str>) -> Result<Vec<Tool>> {
             if !defs.is_empty() {
                 schema.insert("$defs".into(), serde_json::to_value(defs)?);
             }
-            if takes_board(&schema)
-                && let Some(Value::Object(board)) = schema.get_mut("properties").and_then(|p| p.get_mut("boardId"))
-            {
-                board.insert("description".into(), board_id_help(default_board).into());
+            let rpc = input
+                .trim_start_matches("trogonai.board.v1.")
+                .trim_end_matches("Request");
+            if let Some(at) = board_pointer(&schema) {
+                let mut root = Value::Object(schema);
+                if let Some(Value::Object(board)) = root.pointer_mut(&at) {
+                    if boardless.contains(rpc) {
+                        board.insert(
+                            "description".into(),
+                            "Omit for your own dashboard views, or pass a board ID to use that board's views".into(),
+                        );
+                    } else {
+                        board.insert("description".into(), board_id_help(default_board).into());
+                        board_tools.insert(name);
+                    }
+                }
+                let Value::Object(done) = root else {
+                    unreachable!("built from an object")
+                };
+                schema = done;
             }
             Ok(Tool::new(name, description, schema))
         })
-        .collect()
+        .collect::<Result<_>>()?;
+    Ok((tools, board_tools))
 }
 
 fn instructions(default_board: Option<&str>) -> String {
@@ -125,7 +171,7 @@ fn instructions(default_board: Option<&str>) -> String {
 impl BoardTools {
     /// Fill a missing `boardId` from the default board, or say how to find one.
     fn with_board(&self, tool: &Tool, args: &mut Map<String, Value>) -> Result<()> {
-        if !takes_board(&tool.input_schema)
+        if !self.board_tools.contains(tool.name.as_ref())
             || args
                 .get("boardId")
                 .and_then(Value::as_str)
@@ -194,9 +240,11 @@ async fn main() -> Result<()> {
         SystemEnv.var("BOARD_PROFILE").ok().as_deref(),
     )?;
     let default_board = SystemEnv.var("BOARD_ID").ok().filter(|board| !board.is_empty());
+    let (tools, board_tools) = tools_and_boards(default_board.as_deref())?;
     BoardTools {
         client,
-        tools: tools(default_board.as_deref())?,
+        tools,
+        board_tools,
         default_board,
     }
     .serve(rmcp::transport::stdio())

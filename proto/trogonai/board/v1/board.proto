@@ -322,7 +322,7 @@ service BoardService {
       body: "*"
     };
   }
-  // List the comments on an issue.
+  // List the comments across a board, a page at a time (pass the last page's next cursor as `after`).
   rpc ListIssueComments(ListIssueCommentsRequest) returns (IssueCommentPage) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issue-comments"};
   }
@@ -614,8 +614,8 @@ service BoardService {
       body: "*"
     };
   }
-  // Change a board's structure: rename it, create a channel, add or revoke grants and watchers, or
-  // set connector sync and sources. One mutation per call.
+  // Change a board's structure: create it with a name, create a channel, add or revoke grants and
+  // watchers, or set connector sync and sources. One mutation per call.
   rpc MutateBoard(MutateBoardRequest) returns (MutateBoardResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}:mutate"
@@ -665,7 +665,7 @@ service BoardService {
     option (google.api.http) = {get: "/v1/boards/{board_id}/schedules"};
   }
   // Read a board: its name, its channel list (the channels board_claim_next and board_write_message
-  // take) and the caller's actor ID. includeActivity adds each channel's latest activity position.
+  // take). includeActivity adds each channel's latest activity position and the caller's actor ID.
   rpc GetBoard(GetBoardRequest) returns (Board) {
     option (google.api.http) = {get: "/v1/boards/{board_id}"};
   }

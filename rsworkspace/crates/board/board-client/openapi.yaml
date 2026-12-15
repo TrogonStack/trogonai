@@ -125,7 +125,7 @@ paths:
       summary: GetBoard
       description: |-
         Read a board: its name, its channel list (the channels board_claim_next and board_write_message
-         take) and the caller's actor ID. includeActivity adds each channel's latest activity position.
+         take). includeActivity adds each channel's latest activity position and the caller's actor ID.
       operationId: trogonai.board.v1.BoardService.GetBoard
       parameters:
         - name: boardId
@@ -1000,7 +1000,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListIssueComments
-      description: List the comments on an issue.
+      description: List the comments across a board, a page at a time (pass the last page's next cursor as `after`).
       operationId: trogonai.board.v1.BoardService.ListIssueComments
       parameters:
         - name: boardId
@@ -5623,8 +5623,8 @@ paths:
         - trogonai.board.v1.BoardService
       summary: MutateBoard
       description: |-
-        Change a board's structure: rename it, create a channel, add or revoke grants and watchers, or
-         set connector sync and sources. One mutation per call.
+        Change a board's structure: create it with a name, create a channel, add or revoke grants and
+         watchers, or set connector sync and sources. One mutation per call.
       operationId: trogonai.board.v1.BoardService.MutateBoard
       parameters:
         - name: boardId

@@ -93,12 +93,49 @@ fn the_board_id_input_states_its_format_and_default() {
 }
 
 #[test]
+fn the_dashboard_views_keep_an_empty_board_id_to_mean_the_dashboard() {
+    let (tools, board_tools) = super::tools_and_boards(Some("brd-01hzx3k5m7n9p1q3r5s7t9v0w2")).unwrap();
+    assert!(board_tools.contains("board_claim_next"));
+    for name in [
+        "board_list_issue_views",
+        "board_save_issue_view",
+        "board_delete_issue_view",
+    ] {
+        assert!(!board_tools.contains(name), "{name}");
+        let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+        let help = tool.input_schema["properties"]["boardId"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(help.contains("dashboard"), "{name}: {help}");
+    }
+}
+
+#[test]
 fn an_optional_board_filter_is_not_a_board_the_tool_works_on() {
-    assert!(super::takes_board(&tool(None, "board_claim_next").input_schema));
-    assert!(!super::takes_board(
-        &tool(None, "board_list_tenant_issue_definitions").input_schema
-    ));
-    assert!(!super::takes_board(&tool(None, "board_discover_issues").input_schema));
+    assert!(super::board_pointer(&tool(None, "board_claim_next").input_schema).is_some());
+    assert!(super::board_pointer(&tool(None, "board_list_tenant_issue_definitions").input_schema).is_none());
+    assert!(super::board_pointer(&tool(None, "board_discover_issues").input_schema).is_none());
+}
+
+#[test]
+fn a_board_id_nested_under_all_of_still_takes_the_default_board() {
+    let (tools, board_tools) = super::tools_and_boards(Some("brd-01hzx3k5m7n9p1q3r5s7t9v0w2")).unwrap();
+    for name in ["board_change_task", "board_write_message", "board_mutate_board"] {
+        assert!(board_tools.contains(name), "{name}");
+        let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+        let help = tool
+            .input_schema
+            .get("allOf")
+            .and_then(|parts| parts.as_array())
+            .and_then(|parts| {
+                parts
+                    .iter()
+                    .find_map(|part| part.pointer("/properties/boardId/description"))
+            })
+            .and_then(|help| help.as_str())
+            .unwrap_or_else(|| panic!("{name}: no boardId description under allOf"));
+        assert!(help.contains("defaults to"), "{name}: {help}");
+    }
 }
 
 #[test]
