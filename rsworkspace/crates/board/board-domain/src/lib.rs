@@ -8,6 +8,7 @@ pub mod conversation;
 pub mod emoji;
 pub mod filter;
 pub mod gateway_ingress;
+pub mod github_automation;
 pub mod handle;
 pub mod issue;
 pub mod issue_book;

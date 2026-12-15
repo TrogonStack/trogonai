@@ -44,17 +44,34 @@ impl GatewayTranslator for GitHubTranslator {
             return Ok(Vec::new());
         }
         let action = payload::action(&delivery.payload).map_err(GatewayFailure::poison)?;
-        let Some(parsed) = payload::translate(delivery.integration.integration_id(), event, &action, &delivery.payload)
-            .map_err(GatewayFailure::poison)?
-        else {
-            return Ok(Vec::new());
-        };
-        let location = ProviderLocation::github_repository(parsed.repository_id)
-            .map_err(|error| GatewayFailure::poison(anyhow!(error)))?;
-        Ok(parsed
-            .commands
-            .into_iter()
-            .map(|command| TranslatedCommand::new(location.clone(), command))
-            .collect())
+        match payload::translate(
+            delivery.integration.integration_id(),
+            event,
+            &action,
+            delivery.delivery_id.as_str(),
+            &delivery.payload,
+        ) {
+            Ok(Some(parsed)) => {
+                let location = ProviderLocation::github_repository(parsed.repository_id)
+                    .map_err(|error| GatewayFailure::poison(anyhow!(error)))?;
+                Ok(parsed
+                    .commands
+                    .into_iter()
+                    .map(|command| TranslatedCommand::new(location.clone(), command))
+                    .collect())
+            }
+            Ok(None) => Ok(Vec::new()),
+            Err(error) => {
+                let reason = error.to_string();
+                let Some((repository_id, command)) =
+                    payload::pending(event, delivery.delivery_id.as_str(), &delivery.payload, &reason)
+                else {
+                    return Err(GatewayFailure::poison(error));
+                };
+                let location = ProviderLocation::github_repository(repository_id)
+                    .map_err(|error| GatewayFailure::poison(anyhow!(error)))?;
+                Ok(vec![TranslatedCommand::new(location, command)])
+            }
+        }
     }
 }

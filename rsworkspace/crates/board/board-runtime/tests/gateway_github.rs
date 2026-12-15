@@ -11,6 +11,7 @@ use board_domain::board::{
     ConnectorSourceChange, ConnectorSyncGrant, ExternalChannel, Grant, Grantee, Permission, Principal,
 };
 use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation};
+use board_domain::issue::{IssueStatus, NewIssue};
 use board_runtime::gateway_ingress::github::{
     GitHubChangeAction, GitHubCommand, GitHubCommandExecutor, GitHubTranslator, GitHubVersion,
 };
@@ -21,7 +22,14 @@ use board_runtime::gateway_ingress::{
 };
 use board_runtime::pull_watchers::SyncRegistration;
 use board_runtime::test_support::Server;
-use board_runtime::{Store, access::Caller};
+use board_runtime::{
+    Store,
+    access::Caller,
+    github_automation::{
+        AuditOutcome, AutomationRule, GITHUB_AUTOMATION_RULE_ID, IssueLinkRole, RepositoryId, SaveGitHubAutomationLink,
+        WorkflowTarget,
+    },
+};
 use tokio::time::{sleep, timeout};
 use trogon_decider_runtime::CommandId;
 use uuid::Uuid;
@@ -63,7 +71,7 @@ impl Fixture {
         );
         let connector = caller(
             Principal::Workload("connector".to_owned().try_into()?),
-            &[Permission::Read, Permission::Post],
+            &[Permission::Read, Permission::Post, Permission::Manage],
         );
         let channel: ChannelPath = "github/mirror".parse()?;
         for action in [
@@ -81,7 +89,7 @@ impl Fixture {
                 id: "connector".into(),
                 pattern: ChannelPattern::Exact(channel.clone()),
                 grantee: Grantee::Individual(connector.access.principal.clone()),
-                permissions: BTreeSet::from([Permission::Read, Permission::Post]),
+                permissions: BTreeSet::from([Permission::Read, Permission::Post, Permission::Manage]),
             }),
             BoardAction::SetConnectorSync(ConnectorSyncGrant {
                 channel: channel.clone(),
@@ -202,6 +210,9 @@ fn payload(name: &str) -> Vec<u8> {
         }
         "pull_request_synchronize" => {
             include_bytes!("../src/gateway_ingress/github/fixtures/pull_request_synchronize.json").to_vec()
+        }
+        "pull_request_closed_merged" => {
+            include_bytes!("../src/gateway_ingress/github/fixtures/pull_request_closed_merged.json").to_vec()
         }
         "issue_comment_created" => {
             include_bytes!("../src/gateway_ingress/github/fixtures/issue_comment_created.json").to_vec()
@@ -565,6 +576,167 @@ async fn publish_without_delivery_id(fixture: &Fixture, event: &str, payload: Ve
     js.publish_with_headers(format!("github-acme.{event}"), headers, payload.into())
         .await?
         .await?;
+    Ok(())
+}
+
+async fn wait_for_issue_status(fixture: &Fixture, issue_id: &str, expected: IssueStatus) -> Result<()> {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let issue = fixture.store.get_issue(BOARD, &fixture.manager, issue_id).await?;
+            if issue.data.status == expected {
+                return Ok::<(), anyhow::Error>(());
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?
+}
+
+fn automation_rule() -> AutomationRule {
+    AutomationRule {
+        id: GITHUB_AUTOMATION_RULE_ID.into(),
+        enabled: true,
+        integration_id: "acme".into(),
+        repository_id: RepositoryId::new(987654321).unwrap(),
+        allowed_base_branch: "main".into(),
+        required_approvals: 0,
+        draft_target: WorkflowTarget::new(IssueStatus::InProgress, Some("implementing".into())),
+        review_target: WorkflowTarget::new(IssueStatus::InReview, Some("review".into())),
+        merge_target: WorkflowTarget::new(IssueStatus::Done, Some("done".into())),
+        revision: 0,
+    }
+}
+
+#[tokio::test]
+async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    let ingress = start_ingress(&fixture, 5).await?;
+    let issue = fixture
+        .store
+        .create_issue(
+            BOARD,
+            &fixture.manager,
+            NewIssue {
+                channel: "github/mirror".parse()?,
+                title: "Verified pull request".into(),
+                body: String::new(),
+                status: IssueStatus::InProgress,
+                assignees: Default::default(),
+                labels: Default::default(),
+                fields: Default::default(),
+                issue_type: None,
+                milestone: None,
+                tenant: Default::default(),
+            },
+            None,
+        )
+        .await?;
+    fixture
+        .store
+        .save_github_automation_rule(BOARD, &fixture.manager, 0, automation_rule())
+        .await?;
+    fixture
+        .store
+        .save_github_automation_link(
+            BOARD,
+            &fixture.manager,
+            SaveGitHubAutomationLink {
+                expected_revision: 0,
+                issue_id: issue.id.clone(),
+                repository_id: 987654321,
+                pull_number: 23,
+                role: IssueLinkRole::Closing.as_str().into(),
+                confirmed: true,
+            },
+        )
+        .await?;
+
+    publish(
+        &fixture,
+        "pull_request",
+        "delivery-pr-opened",
+        payload("pull_request_opened"),
+    )
+    .await?;
+    wait_for_issue_status(&fixture, &issue.id, IssueStatus::InReview).await?;
+
+    let mut draft: serde_json::Value = serde_json::from_slice(&payload("pull_request_opened")).unwrap();
+    draft["action"] = "converted_to_draft".into();
+    draft["pull_request"]["draft"] = true.into();
+    draft["pull_request"]["updated_at"] = "2026-12-02T09:01:00Z".into();
+    publish(
+        &fixture,
+        "pull_request",
+        "delivery-pr-draft",
+        serde_json::to_vec(&draft).unwrap(),
+    )
+    .await?;
+    wait_for_issue_status(&fixture, &issue.id, IssueStatus::InProgress).await?;
+
+    let mut ready: serde_json::Value = serde_json::from_slice(&payload("pull_request_opened")).unwrap();
+    ready["action"] = "ready_for_review".into();
+    ready["pull_request"]["updated_at"] = "2026-12-02T09:02:00Z".into();
+    publish(
+        &fixture,
+        "pull_request",
+        "delivery-pr-ready",
+        serde_json::to_vec(&ready).unwrap(),
+    )
+    .await?;
+    wait_for_issue_status(&fixture, &issue.id, IssueStatus::InReview).await?;
+
+    let merged = payload("pull_request_closed_merged");
+    publish(&fixture, "pull_request", "delivery-pr-merged", merged.clone()).await?;
+    wait_for_issue_status(&fixture, &issue.id, IssueStatus::Done).await?;
+    let merged_revision = fixture
+        .store
+        .get_issue(BOARD, &fixture.manager, &issue.id)
+        .await?
+        .revision;
+    let audits_before_replay = fixture
+        .store
+        .github_automation_snapshot(BOARD, &fixture.manager)
+        .await?
+        .audits
+        .len();
+
+    sleep(Duration::from_millis(1200)).await;
+    publish(&fixture, "pull_request", "delivery-pr-merged", merged).await?;
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let audits = fixture
+                .store
+                .github_automation_snapshot(BOARD, &fixture.manager)
+                .await?
+                .audits
+                .len();
+            if audits > audits_before_replay {
+                return Ok::<(), anyhow::Error>(());
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await??;
+
+    let after = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
+    assert_eq!(after.data.status, IssueStatus::Done);
+    assert_eq!(after.revision, merged_revision);
+    let snapshot = fixture
+        .store
+        .github_automation_snapshot(BOARD, &fixture.manager)
+        .await?;
+    assert_eq!(
+        snapshot
+            .audits
+            .iter()
+            .filter(|audit| {
+                audit.outcome == AuditOutcome::Applied
+                    && audit.trigger == board_runtime::github_automation::AutomationTransition::Merged
+            })
+            .count(),
+        1
+    );
+    ingress.shutdown().await?;
     Ok(())
 }
 

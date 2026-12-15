@@ -451,6 +451,17 @@ impl GitHubCommandExecutor {
     }
 }
 
+fn automation_error(error: anyhow::Error) -> GatewayCommandError {
+    if error
+        .chain()
+        .any(|cause| cause.is::<crate::github_automation::GitHubAutomationError>())
+    {
+        GatewayCommandError::poison(error)
+    } else {
+        GatewayCommandError::retry(error)
+    }
+}
+
 #[async_trait::async_trait]
 impl GatewayCommandExecutor<GitHubCommand> for GitHubCommandExecutor {
     async fn execute(
@@ -462,6 +473,11 @@ impl GatewayCommandExecutor<GitHubCommand> for GitHubCommandExecutor {
             GitHubCommand::ImportRoot(import) => self.import_root(import, &context).await,
             GitHubCommand::ImportReply(import) => self.import_reply(import, &context).await,
             GitHubCommand::Change(change) => self.change(change, &context).await,
+            GitHubCommand::Automation(inbound) => context
+                .store
+                .ingest_github_automation(&context, inbound)
+                .await
+                .map_err(automation_error),
         }
     }
 }
