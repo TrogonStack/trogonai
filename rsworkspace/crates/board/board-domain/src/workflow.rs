@@ -1,14 +1,10 @@
+pub use crate::constants::{GITHUB_AUTOMATION_REFERENCE_KIND, GITHUB_AUTOMATION_REFERENCE_PREFIX};
 use crate::issue::{Issue, IssueStatus};
 use crate::issue_status::StatusStepDescriptor;
 use crate::workflow_step::{WorkflowBaseStatus, WorkflowStepId, WorkflowStepIdError};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use trogonai_proto::issues::v1 as proto;
-
-/// Reference ids with this prefix are owned by GitHub automation. The
-/// public workflow API must not let clients clear or replace them.
-pub const GITHUB_AUTOMATION_REFERENCE_PREFIX: &str = "github-automation:";
-pub const GITHUB_AUTOMATION_REFERENCE_KIND: &str = "github_automation";
 
 pub fn github_automation_reference_id(rule_id: &str, transition: &str) -> String {
     format!("{GITHUB_AUTOMATION_REFERENCE_PREFIX}{rule_id}:{transition}")
