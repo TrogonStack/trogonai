@@ -24,7 +24,17 @@ message IssueBookEvent {
     IssueRootAttemptStarted root_attempt_started = 15;
     IssueRootAttemptCancelled root_attempt_cancelled = 16;
     IssueRootAttemptFinished root_attempt_finished = 17;
+    WorkflowChanged workflow_changed = 19;
   }
+}
+
+// One authoritative workflow mutation. The complete resulting workflow makes
+// replay deterministic; operation and subject identify the intent for audits.
+message WorkflowChanged {
+  Workflow workflow = 1 [features.field_presence = LEGACY_REQUIRED];
+  string operation = 2 [features.field_presence = LEGACY_REQUIRED];
+  string subject_id = 3;
+  uint64 at_ms = 4 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message IssueMutation {
