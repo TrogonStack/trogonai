@@ -4,6 +4,7 @@ use board_domain::{
     issue_book::{
         IssueLocation, Transfer, TransferArrival, TransferCommand, TransferLock, TransferReceipt, TransferRejection,
     },
+    workflow_step::{WorkflowBaseStatus, WorkflowStepId},
 };
 use trogon_decider::{Decider, Decision, Events, WritePrecondition};
 
@@ -42,6 +43,7 @@ impl AcceptArrival<'_> {
         } else {
             match self.decide_arrival(destination) {
                 Ok(events) => return Ok(events),
+                Err(IssueError::Invalid("transfer workflow mapping")) => "workflow_mapping_required",
                 Err(_) => "invalid",
             }
         };
@@ -65,6 +67,19 @@ impl AcceptArrival<'_> {
         let identity = &lock.identity;
         let mut issue = lock.issue.clone();
         issue.pinned = false;
+        let base = WorkflowBaseStatus::from_issue_status(&issue.data.status);
+        let explicit = lock
+            .destination_step_id
+            .as_deref()
+            .map(WorkflowStepId::parse)
+            .transpose()
+            .map_err(|_| IssueError::Invalid("transfer destination step"))?;
+        issue.workflow_step_id = Some(
+            destination
+                .workflow
+                .resolve_transfer_step(issue.workflow_step_id.as_ref(), base, explicit.as_ref())
+                .map_err(|_| IssueError::Invalid("transfer workflow mapping"))?,
+        );
         issue.number = destination.next_number()?;
         issue.revision = issue
             .revision

@@ -9,7 +9,7 @@ use std::process::ExitStatus;
 use std::sync::Arc;
 
 use anyhow::Context;
-use docker_support::{TestResult, fresh_id, fresh_lease_id, lease_request_on_image};
+use docker_support::{TestResult, engine_has_checkpoint_endpoint, fresh_id, fresh_lease_id, lease_request_on_image};
 use futures::future::join_all;
 use trogon_sandbox_contract::{
     ArtifactType, BootMode, LeaseRequest, OciArtifactRef, OciImageRef, SandboxSpec, SnapshotPushTarget,
@@ -126,6 +126,9 @@ async fn assert_images_removed(images: &[String]) -> anyhow::Result<()> {
 }
 
 async fn fork_workbook(children: usize, edits: WorkbookEdits) -> TestResult {
+    if !engine_has_checkpoint_endpoint().await? {
+        return Ok(());
+    }
     let registry = Zot::start().await?;
     let mut worker = build_registry_provider(&registry, Default::default()).await?;
     Arc::get_mut(&mut worker.provider)
@@ -221,6 +224,9 @@ async fn sh(container: &str, script: &str) -> anyhow::Result<()> {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires Linux Docker with CRIU and the Calc fixture image"]
 async fn restored_child_checkpoints_again() -> TestResult {
+    if !engine_has_checkpoint_endpoint().await? {
+        return Ok(());
+    }
     let registry = Zot::start().await?;
     let mut worker = build_registry_provider(&registry, Default::default()).await?;
     Arc::get_mut(&mut worker.provider)

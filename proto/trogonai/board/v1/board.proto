@@ -117,6 +117,33 @@ service BoardService {
   rpc ListIssueWork(ListIssueWorkRequest) returns (IssueWorkList) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/work"};
   }
+  rpc GetGitHubAutomation(GetGitHubAutomationRequest) returns (GitHubAutomationSnapshot) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/github-automation"};
+  }
+  rpc SaveGitHubAutomationRule(SaveGitHubAutomationRuleRequest) returns (GitHubAutomationRule) {
+    option (google.api.http) = {
+      put: "/v1/boards/{board_id}/github-automation/rule"
+      body: "*"
+    };
+  }
+  rpc SaveGitHubIssueLink(SaveGitHubIssueLinkRequest) returns (GitHubIssueLink) {
+    option (google.api.http) = {
+      put: "/v1/boards/{board_id}/issues/{issue_id}/github-links/{repository_id}/{pull_number}"
+      body: "*"
+    };
+  }
+  rpc RevokeGitHubIssueLink(RevokeGitHubIssueLinkRequest) returns (GitHubAutomationRevoked) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}/github-links/{repository_id}/{pull_number}:revoke"
+      body: "*"
+    };
+  }
+  rpc ReevaluateGitHubAutomation(ReevaluateGitHubAutomationRequest) returns (GitHubAutomationSnapshot) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/github-automation:reevaluate"
+      body: "*"
+    };
+  }
   rpc ProposeIssueSuggestion(ProposeIssueSuggestionRequest) returns (IssueSuggestion) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/suggestions"
@@ -159,6 +186,66 @@ service BoardService {
   rpc SubmitIssueForm(SubmitIssueFormRequest) returns (Issue) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issue-forms/{id}:submit"
+      body: "*"
+    };
+  }
+  rpc ListBoardProjects(ListBoardProjectsRequest) returns (BoardProjects) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/projects"};
+  }
+  rpc GetBoardProject(GetBoardProjectRequest) returns (BoardProject) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/projects/{project_id}"};
+  }
+  rpc CreateBoardProject(CreateBoardProjectRequest) returns (BoardProject) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/projects"
+      body: "*"
+    };
+  }
+  rpc ChangeBoardProject(ChangeBoardProjectRequest) returns (BoardProject) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/projects/{project_id}"
+      body: "*"
+    };
+  }
+  rpc GetIssueTriage(GetIssueTriageRequest) returns (IssueTriageEntry) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/triage"};
+  }
+  rpc ListIssueTriage(ListIssueTriageRequest) returns (IssueTriageEntries) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/triage"};
+  }
+  rpc TakeIssueTriage(TakeIssueTriageRequest) returns (IssueTriageEntry) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:take"
+      body: "*"
+    };
+  }
+  rpc ReassignIssueTriage(ReassignIssueTriageRequest) returns (IssueTriageEntry) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:reassign"
+      body: "*"
+    };
+  }
+  rpc AcceptIssueTriage(AcceptIssueTriageRequest) returns (IssueTriageDecisionResult) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:accept"
+      body: "*"
+    };
+  }
+  rpc DeclineIssueTriage(DeclineIssueTriageRequest) returns (IssueTriageDecisionResult) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:decline"
+      body: "*"
+    };
+  }
+  rpc DuplicateIssueTriage(DuplicateIssueTriageRequest) returns (IssueTriageDecisionResult) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:duplicate"
+      body: "*"
+    };
+  }
+  rpc SnoozeIssueTriage(SnoozeIssueTriageRequest) returns (IssueTriageEntry) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:snooze"
       body: "*"
     };
   }
@@ -249,6 +336,9 @@ service BoardService {
   rpc ListIssues(ListIssuesRequest) returns (IssuePage) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues"};
   }
+  rpc GetBoardInsights(GetBoardInsightsRequest) returns (BoardInsights) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/insights"};
+  }
   rpc DiscoverIssues(DiscoverIssuesRequest) returns (DiscoveredIssuePage) {
     option (google.api.http) = {
       post: "/v1/issues:search"
@@ -278,6 +368,36 @@ service BoardService {
       post: "/v1/boards/{board_id}/issues:board"
       body: "*"
     };
+  }
+  rpc GetBoardWorkflow(GetBoardWorkflowRequest) returns (BoardWorkflow) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/workflow"};
+  }
+  rpc CreateBoardWorkflowStep(CreateBoardWorkflowStepRequest) returns (BoardWorkflow) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/workflow/steps"
+      body: "*"
+    };
+  }
+  rpc UpdateBoardWorkflowStep(UpdateBoardWorkflowStepRequest) returns (BoardWorkflow) {
+    option (google.api.http) = {
+      patch: "/v1/boards/{board_id}/workflow/steps/{step_id}"
+      body: "*"
+    };
+  }
+  rpc RetireBoardWorkflowStep(RetireBoardWorkflowStepRequest) returns (BoardWorkflow) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/workflow/steps/{step_id}:retire"
+      body: "*"
+    };
+  }
+  rpc SetBoardWorkflowReference(SetBoardWorkflowReferenceRequest) returns (BoardWorkflow) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/workflow/references"
+      body: "*"
+    };
+  }
+  rpc ClearBoardWorkflowReference(ClearBoardWorkflowReferenceRequest) returns (BoardWorkflow) {
+    option (google.api.http) = {delete: "/v1/boards/{board_id}/workflow/references/{reference_id}"};
   }
   rpc GetIssueRelationships(GetIssueRelationshipsRequest) returns (IssueRelationships) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/relationships"};
@@ -345,6 +465,39 @@ service BoardService {
   }
   rpc ReadIssueNotifications(ReadIssueNotificationsRequest) returns (ReadEventsResponse) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/notifications"};
+  }
+  rpc ReadInbox(ReadInboxRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/inbox"};
+  }
+  rpc MarkInboxRead(MarkInboxReadRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/inbox:markRead"
+      body: "*"
+    };
+  }
+  rpc AcknowledgeInbox(MarkInboxReadRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/inbox:acknowledge"
+      body: "*"
+    };
+  }
+  rpc DismissInboxItem(DismissInboxItemRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/inbox:dismiss"
+      body: "*"
+    };
+  }
+  rpc SnoozeInboxItem(SnoozeInboxItemRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/inbox:snooze"
+      body: "*"
+    };
+  }
+  rpc SetInboxReminder(SetInboxReminderRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/inbox:remind"
+      body: "*"
+    };
   }
   rpc NarrowHandle(NarrowHandleRequest) returns (NarrowHandleResponse) {
     option (google.api.http) = {
@@ -855,6 +1008,17 @@ message IssueStatusChange {
   optional string previous_state = 3;
   // A present empty wrapper represents a change from no prior reason.
   PreviousIssueStateReason previous_state_reason = 4;
+  WorkflowStepStatus from_step = 5;
+  WorkflowStepStatus to_step = 6;
+}
+
+// Step identity and the name recorded at a transition.
+message WorkflowStepStatus {
+  string id = 1;
+  string name = 2;
+  IssueStatus base_status = 3;
+  string category = 4;
+  uint32 position = 5;
 }
 message ReadEventsRequest {
   string board_id = 1;
@@ -1111,6 +1275,13 @@ message Issue {
   map<string, string> tenant_option_names = 26;
   // Selected options in catalog display order, including retained retired options.
   map<string, TenantSelectOptions> tenant_selected_options = 27;
+  // Present on the response to an intake form submission.
+  IssueTriageEntry triage_entry = 28;
+  // Stable workflow step identity. The base status remains in status for
+  // compatibility with status-only clients.
+  optional string workflow_step_id = 30;
+  // First entry into a started base status for the current work period.
+  optional uint64 started_at_ms = 29;
 }
 message CreateIssueRequest {
   string board_id = 1;
@@ -1126,6 +1297,7 @@ message CreateIssueRequest {
   optional string idempotency_key = 11;
   optional string tenant_type_id = 12;
   map<string, IssueField> tenant_fields = 13;
+  optional string workflow_step_id = 14;
 }
 message GetIssueRequest {
   string board_id = 1;
@@ -1158,6 +1330,7 @@ message IssuePatch {
   }
   map<string, IssueField> tenant_fields = 15;
   repeated string clear_tenant_fields = 16;
+  optional string workflow_step_id = 17;
 }
 message UpdateIssueRequest {
   string board_id = 1;
@@ -1192,6 +1365,8 @@ message TransferIssueRequest {
   string destination_board_id = 3;
   optional uint64 if_revision = 4;
   optional string idempotency_key = 5;
+  // Required when the destination cannot infer one compatible step.
+  optional string destination_step_id = 6;
 }
 message ResolveIssueLocationRequest {
   string board_id = 1;
@@ -1222,6 +1397,7 @@ message CloseIssueRequest {
   optional string duplicate_of = 4;
   optional uint64 if_revision = 5;
   optional string idempotency_key = 6;
+  optional string workflow_step_id = 7;
 }
 message ReopenIssueRequest {
   string board_id = 1;
@@ -1229,6 +1405,7 @@ message ReopenIssueRequest {
   IssueStatus status = 3;
   optional uint64 if_revision = 4;
   optional string idempotency_key = 5;
+  optional string workflow_step_id = 6;
 }
 message IssueFilter {
   IssueState state = 1;
@@ -1242,6 +1419,9 @@ message IssueFilter {
   map<string, IssueField> fields = 9;
   optional string tenant_type_id = 10;
   map<string, IssueField> tenant_fields = 11;
+  // Stable workflow step IDs. Retirement redirects may resolve an old ID to
+  // its replacement so saved filters keep their meaning.
+  repeated string workflow_step_ids = 12;
 }
 message ListIssuesRequest {
   string board_id = 1;
@@ -1255,6 +1435,46 @@ message ListIssuesRequest {
   optional string channel = 8;
   uint32 page_size = 9;
   optional string page_token = 10;
+}
+message GetBoardInsightsRequest {
+  string board_id = 1;
+  // Inclusive UTC calendar date, formatted as YYYY-MM-DD.
+  string start_date = 2;
+  // Exclusive UTC calendar date, formatted as YYYY-MM-DD.
+  string end_date = 3;
+}
+message InsightExcludedCounts {
+  uint64 missing_start = 1;
+  uint64 inconsistent_timestamps = 2;
+  uint64 reopened = 3;
+  uint64 not_planned = 4;
+  uint64 duplicate = 5;
+}
+message InsightIssue {
+  string id = 1;
+  uint64 number = 2;
+  string title = 3;
+  uint64 completed_at_ms = 4;
+  optional uint64 started_at_ms = 5;
+  optional uint64 cycle_time_ms = 6;
+  string exclusion_reason = 7;
+}
+message BoardInsights {
+  string board_id = 1;
+  string start_date = 2;
+  string end_date = 3;
+  uint64 start_at_ms = 4;
+  uint64 end_at_ms = 5;
+  uint64 throughput = 6;
+  optional uint64 median_cycle_time_ms = 7;
+  uint64 eligible_sample_size = 8;
+  InsightExcludedCounts excluded = 9;
+  uint64 excluded_count = 10;
+  repeated InsightIssue issues = 11;
+  optional uint64 last_processed_event_at_ms = 12;
+  bool complete = 13;
+  // Issues that left Done before the end of the range.
+  repeated InsightIssue excluded_completions = 14;
 }
 message SearchIssuesRequest {
   string board_id = 1;
@@ -1384,6 +1604,86 @@ message IssueColumn {
 message RepositoryBoard {
   repeated IssueColumn columns = 1;
   optional string next_page_token = 2;
+  // One entry per active workflow step. columns remains aggregated by base
+  // status so older clients keep their seven-column view.
+  repeated WorkflowColumn workflow_columns = 3;
+}
+
+message WorkflowColumn {
+  BoardWorkflowStep step = 1;
+  repeated Issue issues = 2;
+  uint64 total = 3;
+}
+
+message GetBoardWorkflowRequest {
+  string board_id = 1;
+}
+
+message BoardWorkflow {
+  uint64 revision = 1;
+  repeated BoardWorkflowStep steps = 2;
+  repeated BoardWorkflowDefault defaults = 3;
+  bool can_edit = 4;
+}
+
+message BoardWorkflowStep {
+  string id = 1;
+  string name = 2;
+  IssueStatus base_status = 3;
+  uint32 position = 4;
+  bool retired = 5;
+  optional string replacement_step_id = 6;
+  uint64 issue_count = 7;
+  uint64 rule_count = 8;
+  bool default_for_base = 9;
+}
+
+message BoardWorkflowDefault {
+  IssueStatus base_status = 1;
+  string step_id = 2;
+}
+
+message CreateBoardWorkflowStepRequest {
+  string board_id = 1;
+  uint64 if_revision = 2;
+  // Optional client-generated stable ID makes retries idempotent.
+  string step_id = 3;
+  string name = 4;
+  IssueStatus base_status = 5;
+  optional uint32 position = 6;
+  bool make_default = 7;
+}
+
+message UpdateBoardWorkflowStepRequest {
+  string board_id = 1;
+  string step_id = 2;
+  uint64 if_revision = 3;
+  optional string name = 4;
+  optional uint32 position = 5;
+  bool make_default = 6;
+}
+
+message RetireBoardWorkflowStepRequest {
+  string board_id = 1;
+  string step_id = 2;
+  uint64 if_revision = 3;
+  optional string replacement_step_id = 4;
+  uint64 confirmed_issue_count = 5;
+  uint64 confirmed_rule_count = 6;
+}
+
+message SetBoardWorkflowReferenceRequest {
+  string board_id = 1;
+  uint64 if_revision = 2;
+  string reference_id = 3;
+  string kind = 4;
+  string step_id = 5;
+}
+
+message ClearBoardWorkflowReferenceRequest {
+  string board_id = 1;
+  string reference_id = 2;
+  uint64 if_revision = 3;
 }
 enum IssueArtifactKind {
   ISSUE_ARTIFACT_KIND_UNSPECIFIED = 0;
@@ -1554,6 +1854,7 @@ message MultiSelectSwimlane {
 }
 message RepositoryPresentation {
   repeated IssueStatus hidden_columns = 1;
+  repeated string hidden_workflow_step_ids = 8;
   RepositorySwimlane swimlane = 2;
   // Omission preserves the default visibility of labels.
   optional bool show_labels = 3;
@@ -1675,6 +1976,78 @@ message ReadIssueNotificationsRequest {
   uint32 limit = 4;
 }
 
+message ReadInboxRequest {
+  string board_id = 1;
+  bool include_read = 2;
+  bool include_snoozed = 3;
+  bool include_dismissed = 4;
+  uint32 limit = 5;
+}
+
+message MarkInboxReadRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  // Acknowledge only attention through this recipient-local revision.
+  optional uint64 through_revision = 3;
+  // Optional optimistic-concurrency guard on the item's current revision.
+  optional uint64 if_revision = 4;
+}
+
+message DismissInboxItemRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  optional uint64 through_revision = 3;
+  optional uint64 if_revision = 4;
+}
+
+message SnoozeInboxItemRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  // Zero clears the snooze.
+  uint64 until_ms = 3;
+  optional uint64 if_revision = 4;
+}
+
+message SetInboxReminderRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  // Stable retry identity. When omitted, the server derives one from the
+  // issue and requested time.
+  optional string reminder_id = 3;
+  uint64 remind_at_ms = 4;
+}
+
+message InboxReason {
+  string kind = 1;
+  string source_id = 2;
+  string actor = 3;
+  optional string comment_id = 4;
+  string cursor = 5;
+  string preview = 6;
+  uint64 occurred_at_ms = 7;
+  uint64 revision = 8;
+}
+
+message InboxItem {
+  string issue_id = 1;
+  uint64 issue_number = 2;
+  string title = 3;
+  uint64 revision = 4;
+  bool unread = 5;
+  bool dismissed = 6;
+  optional uint64 snooze_until_ms = 7;
+  string preview = 8;
+  string link = 9;
+  string thread_id = 10;
+  optional string comment_id = 11;
+  repeated InboxReason reasons = 12;
+}
+
+message ReadInboxResponse {
+  uint64 unread_count = 1;
+  repeated InboxItem items = 2;
+}
+
 enum MetadataKind {
   METADATA_KIND_UNSPECIFIED = 0;
   METADATA_KIND_LABEL = 1;
@@ -1769,6 +2142,128 @@ message ListIssueWorkRequest {
 }
 message IssueWorkList {
   repeated LinkedIssueWork items = 1;
+}
+
+message GitHubWorkflowTarget {
+  IssueStatus base_status = 1;
+  optional string step_id = 2;
+}
+message GitHubAutomationRule {
+  string id = 1;
+  bool enabled = 2;
+  string integration_id = 3;
+  uint64 repository_id = 4;
+  string allowed_base_branch = 5;
+  uint32 required_approvals = 6;
+  GitHubWorkflowTarget draft_target = 7;
+  GitHubWorkflowTarget review_target = 8;
+  GitHubWorkflowTarget merge_target = 9;
+  uint64 revision = 10;
+}
+message GitHubAutomationRuleTargetReference {
+  string rule_id = 1;
+  string transition = 2;
+  IssueStatus base_status = 3;
+  optional string step_id = 4;
+}
+message GitHubIssueLink {
+  string issue_id = 1;
+  uint64 repository_id = 2;
+  uint64 pull_number = 3;
+  // closing or informational. Informational links never close an issue.
+  string role = 4;
+  bool confirmed = 5;
+  string confirmed_by = 6;
+  uint64 confirmed_at_ms = 7;
+  uint64 rule_version = 8;
+  uint64 revision = 9;
+}
+message GitHubPullRequestObservation {
+  uint64 repository_id = 1;
+  uint64 pull_number = 2;
+  string state = 3;
+  bool draft = 4;
+  bool merged = 5;
+  string base_branch = 6;
+  string head_sha = 7;
+  optional string merge_commit_sha = 8;
+  string trigger = 9;
+  uint64 updated_at_ms = 10;
+  string delivery_id = 11;
+}
+message GitHubAutomationAudit {
+  uint64 sequence = 1;
+  string issue_id = 2;
+  uint64 repository_id = 3;
+  uint64 pull_number = 4;
+  uint64 rule_version = 5;
+  string trigger = 6;
+  string outcome = 7;
+  string reason = 8;
+  optional IssueStatus previous_status = 9;
+  optional IssueStatus resulting_status = 10;
+  optional string step_id = 11;
+  string actor = 12;
+  string delivery_id = 13;
+  uint64 observed_at_ms = 14;
+  uint64 recorded_at_ms = 15;
+  optional string previous_step_id = 16;
+  optional string resulting_step_id = 17;
+}
+message GitHubAutomationNotification {
+  string id = 1;
+  string issue_id = 2;
+  string assignee = 3;
+  uint64 repository_id = 4;
+  uint64 pull_number = 5;
+  string reason = 6;
+  bool sent = 7;
+  uint64 created_at_ms = 8;
+}
+message GitHubPendingVerification {
+  uint64 repository_id = 1;
+  uint64 pull_number = 2;
+  string reason = 3;
+  string delivery_id = 4;
+  uint64 observed_at_ms = 5;
+}
+message GitHubAutomationSnapshot {
+  GitHubAutomationRule rule = 1;
+  repeated GitHubIssueLink links = 2;
+  repeated GitHubPullRequestObservation pull_requests = 3;
+  repeated GitHubPendingVerification pending_verifications = 4;
+  repeated GitHubAutomationAudit audits = 5;
+  repeated GitHubAutomationNotification notifications = 6;
+  repeated GitHubAutomationRuleTargetReference target_references = 7;
+}
+message GetGitHubAutomationRequest {
+  string board_id = 1;
+}
+message SaveGitHubAutomationRuleRequest {
+  string board_id = 1;
+  uint64 if_revision = 2;
+  GitHubAutomationRule rule = 3;
+}
+message SaveGitHubIssueLinkRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 repository_id = 3;
+  uint64 pull_number = 4;
+  uint64 if_revision = 5;
+  string role = 6;
+  bool confirmed = 7;
+}
+message RevokeGitHubIssueLinkRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 repository_id = 3;
+  uint64 pull_number = 4;
+  uint64 if_revision = 5;
+}
+message GitHubAutomationRevoked {}
+message ReevaluateGitHubAutomationRequest {
+  string board_id = 1;
+  optional string issue_id = 2;
 }
 
 message SuggestedField {
@@ -2055,6 +2550,18 @@ message IssueFormDefinition {
   optional string issue_type = 10;
   optional string milestone = 11;
   repeated IssueFormElement elements = 12;
+  IssueFormTriage triage = 13;
+}
+
+message IssueFormTriage {
+  bool enabled = 1;
+  repeated IssueFormTriageRule rules = 2;
+}
+
+message IssueFormTriageRule {
+  string id = 1;
+  string label = 2;
+  string reviewer = 3;
 }
 message ListIssueFormsRequest {
   string board_id = 1;
@@ -2088,6 +2595,225 @@ message SubmitIssueFormRequest {
   optional string title = 4;
   map<string, IssueFormAnswer> answers = 5;
   optional string idempotency_key = 6;
+}
+
+message IssueTriageEntry {
+  string id = 1;
+  string issue_id = 2;
+  uint64 revision = 3;
+  string form_id = 4;
+  uint64 form_revision = 5;
+  string submission_id = 6;
+  string rule_id = 7;
+  string requested_reviewer = 8;
+  string reviewer = 9;
+  string state = 10;
+  uint64 snoozed_until_ms = 11;
+  uint64 created_at_ms = 12;
+  uint64 updated_at_ms = 13;
+  IssueTriageDecision decision = 14;
+}
+
+message IssueTriageDecision {
+  string outcome = 1;
+  string classification = 2;
+  string assignee = 3;
+  string reason = 4;
+  string duplicate_of = 5;
+  string decided_by = 6;
+  uint64 decided_at_ms = 7;
+  uint64 issue_revision = 8;
+}
+
+message IssueTriageDecisionResult {
+  IssueTriageEntry entry = 1;
+  IssueTriageDecision decision = 2;
+  bool applied = 3;
+}
+
+message IssueTriageEntries {
+  repeated IssueTriageEntry entries = 1;
+}
+
+message ListBoardProjectsRequest {
+  string board_id = 1;
+}
+
+message GetBoardProjectRequest {
+  string board_id = 1;
+  string project_id = 2;
+}
+
+message CreateBoardProjectRequest {
+  string board_id = 1;
+  // Supply a stable bpr- identifier when retrying a creation.
+  optional string project_id = 2;
+  string name = 3;
+  string outcome = 4;
+  string lead_id = 5;
+  optional string start_date = 6;
+  optional string target_date = 7;
+}
+
+message ChangeBoardProjectRequest {
+  string board_id = 1;
+  string project_id = 2;
+  uint64 if_revision = 3;
+  oneof action {
+    ProjectDetails details = 4;
+    ProjectLinks link = 5;
+    ProjectIssueRef unlink = 6;
+    PostProjectHealth health_update = 7;
+    // active, completed or archived
+    string lifecycle = 8;
+    ProjectMilestone save_milestone = 9;
+    string remove_milestone = 10;
+  }
+}
+
+message ProjectDetails {
+  optional string name = 1;
+  optional string outcome = 2;
+  optional string lead_id = 3;
+  // Omit to keep a date, or send an empty string to clear it.
+  optional string start_date = 4;
+  optional string target_date = 5;
+}
+
+message ProjectLinks {
+  repeated ProjectIssueRef issues = 1;
+}
+
+message ProjectIssueRef {
+  string board_id = 1;
+  string issue_id = 2;
+  optional string planned_start_date = 3;
+  optional string planned_target_date = 4;
+}
+
+message PostProjectHealth {
+  string id = 1;
+  // on_track, at_risk or off_track
+  string health = 2;
+  string explanation = 3;
+  string occurred_on = 4;
+}
+
+message ProjectMilestone {
+  string id = 1;
+  string name = 2;
+  string date = 3;
+  uint32 position = 4;
+}
+
+message BoardProjects {
+  repeated BoardProject projects = 1;
+}
+
+message BoardProject {
+  string id = 1;
+  string home_board_id = 2;
+  uint64 revision = 3;
+  string name = 4;
+  string outcome = 5;
+  string lead_id = 6;
+  optional string start_date = 7;
+  optional string target_date = 8;
+  string lifecycle = 9;
+  bool can_edit = 10;
+  repeated ProjectMilestone milestones = 11;
+  repeated ProjectHealthUpdate health_updates = 12;
+  optional string latest_health_update_id = 13;
+  // Every row and count is scoped to issues the caller can read.
+  repeated ProjectMember members = 14;
+  ProjectProgress progress = 15;
+}
+
+message ProjectHealthUpdate {
+  string id = 1;
+  string author = 2;
+  string health = 3;
+  string explanation = 4;
+  string occurred_on = 5;
+  uint64 created_at_ms = 6;
+}
+
+message ProjectMember {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 number = 3;
+  string title = 4;
+  IssueStatus status = 5;
+  optional string workflow_step_id = 6;
+  optional string planned_start_date = 7;
+  optional string planned_target_date = 8;
+}
+
+message ProjectProgress {
+  string calculation_scope = 1;
+  uint32 visible_members = 2;
+  uint32 eligible_members = 3;
+  uint32 completed_members = 4;
+  optional uint32 percent_completed = 5;
+}
+
+message GetIssueTriageRequest {
+  string board_id = 1;
+  string issue_id = 2;
+}
+
+message ListIssueTriageRequest {
+  string board_id = 1;
+  // active, unassigned, snoozed, or all. Empty means active.
+  string view = 2;
+}
+
+message TakeIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  optional string idempotency_key = 4;
+}
+
+message ReassignIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  string reviewer = 4;
+  optional string idempotency_key = 5;
+}
+
+message AcceptIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  string classification = 4;
+  string assignee = 5;
+  optional string idempotency_key = 6;
+}
+
+message DeclineIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  string reason = 4;
+  optional string idempotency_key = 5;
+}
+
+message DuplicateIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  string target = 4;
+  optional string idempotency_key = 5;
+}
+
+message SnoozeIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  uint64 until_ms = 4;
+  optional string idempotency_key = 5;
 }
 
 message ListArtifactVersionsRequest {

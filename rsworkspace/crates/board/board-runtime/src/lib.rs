@@ -42,12 +42,16 @@ mod connector_write;
 pub mod feed;
 mod fences;
 pub mod gateway_ingress;
+pub mod github_automation;
 pub mod handles;
+pub mod inbox;
+pub mod insights;
 pub mod issue_relationships;
 pub mod issues;
 mod keyed_streams;
 pub mod lookup;
 mod lookup_index;
+pub mod projects;
 pub mod pull_watchers;
 mod reactors;
 mod requests;
@@ -254,8 +258,54 @@ pub struct Store {
     skip_link_reconcile: bool,
     #[cfg(feature = "test-support")]
     fail_deletion_catch_up: bool,
+    #[cfg(feature = "test-support")]
+    fail_inbox_source: bool,
+    #[cfg(feature = "test-support")]
+    fail_inbox_subscription: bool,
+    #[cfg(feature = "test-support")]
+    inbox_sync_pause: Option<std::sync::Arc<InboxSyncPause>>,
     board_stores: Option<std::sync::Arc<board_stores::BoardStores>>,
     shared: std::sync::Arc<StoreHandles>,
+}
+
+#[cfg(feature = "test-support")]
+pub struct InboxSyncPause {
+    arrived: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+    armed: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(feature = "test-support")]
+impl InboxSyncPause {
+    pub fn new() -> Self {
+        Self {
+            arrived: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+            armed: std::sync::atomic::AtomicBool::new(true),
+        }
+    }
+
+    pub async fn arrived(&self) {
+        self.arrived.notified().await;
+    }
+
+    pub fn release(&self) {
+        self.release.notify_one();
+    }
+
+    async fn wait(&self) {
+        if self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.arrived.notify_one();
+            self.release.notified().await;
+        }
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl Default for InboxSyncPause {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// The NATS streams, buckets and projections every clone of a [`Store`] shares. Only
@@ -275,7 +325,10 @@ pub struct StoreHandles {
     requests: keyed_streams::KeyedStreams,
     views: keyed_streams::KeyedStreams,
     uploads: keyed_streams::KeyedStreams,
+    github_automation: keyed_streams::KeyedStreams,
+    projects: keyed_streams::KeyedStreams,
     subscriptions: keyed_streams::KeyedStreams,
+    inbox: keyed_streams::KeyedStreams,
     pub schemas: schema::Schemas,
     pub board_schemas: board_schemas::BoardSchemas,
 }
@@ -344,6 +397,12 @@ impl Store {
                 snapshots.clone(),
                 constants::SUBSCRIPTIONS_SCOPE,
             ),
+            inbox: keyed_streams::KeyedStreams::new(
+                js.clone(),
+                stream.clone(),
+                snapshots.clone(),
+                constants::INBOX_SCOPE,
+            ),
             views: keyed_streams::KeyedStreams::new(
                 js.clone(),
                 stream.clone(),
@@ -355,6 +414,18 @@ impl Store {
                 stream.clone(),
                 snapshots.clone(),
                 constants::UPLOADS_SCOPE,
+            ),
+            github_automation: keyed_streams::KeyedStreams::new(
+                js.clone(),
+                stream.clone(),
+                snapshots.clone(),
+                constants::GITHUB_AUTOMATION_SCOPE,
+            ),
+            projects: keyed_streams::KeyedStreams::new(
+                js.clone(),
+                stream.clone(),
+                snapshots.clone(),
+                constants::PROJECTS_SCOPE,
             ),
             handles: handles::Handles::new(js.clone(), stream.clone(), snapshots.clone()),
             schemas,
@@ -369,6 +440,12 @@ impl Store {
             skip_link_reconcile: false,
             #[cfg(feature = "test-support")]
             fail_deletion_catch_up: false,
+            #[cfg(feature = "test-support")]
+            fail_inbox_source: false,
+            #[cfg(feature = "test-support")]
+            fail_inbox_subscription: false,
+            #[cfg(feature = "test-support")]
+            inbox_sync_pause: None,
             board_stores: None,
             shared: std::sync::Arc::new(shared),
         })

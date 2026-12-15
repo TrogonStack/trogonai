@@ -1,7 +1,7 @@
 use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation};
 
 use super::types::{GitHubChangeAction, GitHubTarget};
-use super::{GitHubCommand, GitHubTranslator};
+use super::{GitHubAutomationInbound, GitHubCommand, GitHubTranslator};
 use crate::gateway_ingress::{GatewayDelivery, GatewayDeliveryId, GatewayFailureKind, GatewayTranslator};
 
 fn delivery(event: &str, delivery_id: &str, payload: Vec<u8>) -> GatewayDelivery {
@@ -211,6 +211,16 @@ async fn submitted_review_becomes_a_reply() {
     assert_eq!(import.thread, "github:acme:repository:987654321:pull:23");
     assert_eq!(import.message, "github:acme:review:987654321:777001");
     assert_eq!(import.actor.handle(), "github:user:404");
+    let GitHubCommand::Automation(GitHubAutomationInbound::Review(review)) = &commands[1] else {
+        panic!("expected review automation observation");
+    };
+    assert_eq!(review.review_id, 777001);
+    assert_eq!(review.reviewer, "github:user:404");
+    assert_eq!(review.state, crate::github_automation::ReviewState::Approved);
+    assert_eq!(
+        review.commit_id.as_deref(),
+        Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    );
 }
 
 #[tokio::test]
@@ -407,7 +417,22 @@ async fn edits_restate_the_links_of_the_new_body() {
         ),
     ] {
         let commands = translate(event, with_body(name, pointer, LINKING_BODY)).await;
-        assert_eq!(commands.len(), 2, "{name}");
+        if event == "pull_request" {
+            let [
+                _,
+                _,
+                GitHubCommand::Automation(GitHubAutomationInbound::PullRequest(observation)),
+            ] = commands.as_slice()
+            else {
+                panic!("expected edit, links and a pull request observation for {name}");
+            };
+            assert_eq!(
+                observation.trigger,
+                board_domain::github_automation::AutomationTransition::Updated
+            );
+        } else {
+            assert_eq!(commands.len(), 2, "{name}");
+        }
         assert!(
             matches!(&change(&commands[0]).action, GitHubChangeAction::Edit { .. }),
             "{name}"

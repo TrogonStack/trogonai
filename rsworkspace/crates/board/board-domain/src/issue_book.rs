@@ -127,6 +127,8 @@ pub struct TransferLock {
     pub home: String,
     pub home_number: u64,
     pub deadline_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_step_id: Option<String>,
 }
 
 impl TransferLock {
@@ -144,9 +146,16 @@ impl TransferLock {
             home: home.into(),
             home_number,
             deadline_ms,
+            destination_step_id: None,
         };
         lock.validate()?;
         Ok(lock)
+    }
+
+    pub fn with_destination_step(mut self, destination_step_id: Option<String>) -> Result<Self, TransferSagaError> {
+        self.destination_step_id = destination_step_id;
+        self.validate()?;
+        Ok(self)
     }
 
     pub fn validate(&self) -> Result<(), TransferSagaError> {
@@ -159,6 +168,13 @@ impl TransferLock {
             || self.deadline_ms == 0
         {
             return Err(TransferSagaError::Invalid("transfer lock"));
+        }
+        if self
+            .destination_step_id
+            .as_deref()
+            .is_some_and(|id| crate::workflow_step::WorkflowStepId::parse(id).is_err())
+        {
+            return Err(TransferSagaError::Invalid("transfer destination step"));
         }
         if self
             .identity
@@ -188,6 +204,8 @@ pub struct Transfer {
     pub actor: String,
     pub key: String,
     pub expected: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_step_id: Option<String>,
 }
 
 impl Transfer {
@@ -200,6 +218,7 @@ impl Transfer {
             actor: lock.identity.actor.clone(),
             key: lock.identity.key.clone(),
             expected: lock.identity.expected,
+            destination_step_id: lock.destination_step_id.clone(),
         };
         transfer.validate()?;
         if transfer.receipt.transfer_id != lock.id

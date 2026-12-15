@@ -123,6 +123,10 @@ async fn a_refused_request_gets_an_error_reply() -> Result<(), Box<dyn Error>> {
     let body: Value = serde_json::from_slice(&reply.payload)?;
     assert_eq!(body["error"], "dispatch_auth");
     assert!(body["message"].as_str().is_some_and(|message| !message.is_empty()));
+    // A sender reads that body back through the shared decoder, not through its own response type.
+    let refusal = trogon_sandbox_protocol::DispatchAuthRefusal::from_reply(&reply.payload).ok_or("not a refusal")?;
+    assert_eq!(refusal.code(), "dispatch_auth");
+    assert_eq!(Some(refusal.message()), body["message"].as_str());
     Ok(())
 }
 

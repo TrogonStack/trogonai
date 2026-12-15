@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::constants::VERSION_CONTEXT_PREFIX;
+use crate::github_automation::GitHubAutomationInbound;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GitHubActor {
@@ -37,6 +38,10 @@ impl GitHubActor {
 
     pub fn handle(&self) -> String {
         format!("github:user:{}", self.id)
+    }
+
+    pub const fn is_bot(&self) -> bool {
+        self.bot
     }
 
     pub fn connector_actor(&self) -> ConnectorActor {
@@ -155,6 +160,7 @@ pub enum GitHubCommand {
     ImportRoot(GitHubImport),
     ImportReply(GitHubImport),
     Change(GitHubChange),
+    Automation(GitHubAutomationInbound),
 }
 
 pub fn labels_from_map(labels: &BTreeMap<String, String>) -> Labels {

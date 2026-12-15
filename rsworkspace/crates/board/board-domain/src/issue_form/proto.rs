@@ -1,5 +1,7 @@
 //! Protobuf conversions for issue form values.
-use super::{Answer, ArtifactReference, FormElement, FormQuestion, Input, IssueForm, Upload};
+use super::{
+    Answer, ArtifactReference, FormElement, FormQuestion, Input, IssueForm, TriageRoutingRule, TriageSettings, Upload,
+};
 use crate::{board::ChannelPath, issue::IssueError};
 use buffa::MessageField;
 use forms_v1::__buffa::oneof::form_answer::Answer as AnswerProto;
@@ -38,6 +40,7 @@ impl From<&IssueForm> for forms_v1::IssueForm {
             issue_type: form.issue_type.clone(),
             milestone: form.milestone.clone(),
             elements: form.elements.iter().map(element_to_proto).collect(),
+            triage: triage_to_proto(&form.triage).into(),
         }
     }
 }
@@ -59,8 +62,44 @@ impl TryFrom<&forms_v1::IssueForm> for IssueForm {
             issue_type: form.issue_type.clone(),
             milestone: form.milestone.clone(),
             elements: form.elements.iter().map(element_from_proto).collect::<Result<_, _>>()?,
+            triage: form
+                .triage
+                .as_option()
+                .map(triage_from_proto)
+                .transpose()?
+                .unwrap_or_default(),
         })
     }
+}
+
+fn triage_to_proto(settings: &TriageSettings) -> forms_v1::TriageSettings {
+    forms_v1::TriageSettings {
+        enabled: settings.enabled,
+        rules: settings
+            .rules
+            .iter()
+            .map(|rule| forms_v1::TriageRoutingRule {
+                id: rule.id.clone(),
+                label: rule.label.clone(),
+                reviewer: rule.reviewer.clone(),
+            })
+            .collect(),
+    }
+}
+
+fn triage_from_proto(settings: &forms_v1::TriageSettings) -> Result<TriageSettings, IssueError> {
+    Ok(TriageSettings {
+        enabled: settings.enabled,
+        rules: settings
+            .rules
+            .iter()
+            .map(|rule| TriageRoutingRule {
+                id: rule.id.clone(),
+                label: rule.label.clone(),
+                reviewer: rule.reviewer.clone(),
+            })
+            .collect(),
+    })
 }
 
 fn element_to_proto(element: &FormElement) -> forms_v1::FormElement {
