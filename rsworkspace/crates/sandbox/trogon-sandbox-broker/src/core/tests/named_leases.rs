@@ -204,3 +204,124 @@ async fn reconciliation_uses_the_journal_deadline_when_a_replica_writes_a_stale_
     assert_eq!(current.deadline, granted.deadline);
     Ok(())
 }
+
+/// Grants a named lease under one key, moves its record to `status`, and asks
+/// for the same name under another key.
+async fn ask_for_a_name_whose_holder_is(
+    status: LeaseStatus,
+) -> Result<(BrokerCore, LeaseId, LeaseResponse), Box<dyn Error>> {
+    let core = make_core(mock_provider_response()?)?;
+    let mut request = make_request(vec![ProviderKind::Mock])?;
+    request.name = Some(LeaseName::new("workspace")?);
+    request.persistent = LeasePersistence::from(false);
+    request.idempotency_key = LeaseRequestKey::new("holder-key")?;
+    let LeaseResponse::Granted(holder) = core.handle_lease_request(request.clone()).await else {
+        return Err("fixture denied".into());
+    };
+    let mut record = core
+        .active_leases
+        .get(&holder.lease_id)
+        .await?
+        .ok_or("the granted lease is missing")?;
+    record.status = status;
+    core.active_leases.put(&record).await?;
+    request.idempotency_key = LeaseRequestKey::new("other-key")?;
+    let response = core.handle_lease_request(request).await;
+    Ok((core, holder.lease_id, response))
+}
+
+#[tokio::test]
+async fn a_name_whose_holder_is_still_provisioning_conflicts() -> TestResult {
+    let (core, holder, response) = ask_for_a_name_whose_holder_is(LeaseStatus::Pending).await?;
+    assert!(
+        matches!(response, LeaseResponse::Denied(LeaseError::NameConflict { .. })),
+        "{response:?}"
+    );
+    let tenant = make_request(vec![ProviderKind::Mock])?.tenant;
+    assert_eq!(core.named_leases.get(&tenant, "workspace").await?, Some(holder));
+    assert_eq!(core.active_leases.all().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_name_whose_holder_is_paused_or_dormant_returns_the_holder() -> TestResult {
+    for status in [
+        LeaseStatus::Paused,
+        LeaseStatus::Suspending,
+        LeaseStatus::Suspended,
+        LeaseStatus::Waking,
+    ] {
+        let (core, holder, response) = ask_for_a_name_whose_holder_is(status).await?;
+        match response {
+            LeaseResponse::Granted(g) => {
+                assert_eq!(g.lease_id, holder, "{status:?}");
+                assert_eq!(g.created, LeaseCreation::Existing, "{status:?}");
+            }
+            other => return Err(format!("{status:?}: unexpected {other:?}").into()),
+        }
+        assert_eq!(core.active_leases.all().await?.len(), 1, "{status:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_name_whose_holder_is_ending_or_ended_is_taken_over() -> TestResult {
+    for status in [LeaseStatus::Cancelling, LeaseStatus::Released, LeaseStatus::Failed] {
+        let (core, holder, response) = ask_for_a_name_whose_holder_is(status).await?;
+        let LeaseResponse::Granted(g) = response else {
+            return Err(format!("{status:?}: unexpected {response:?}").into());
+        };
+        assert_ne!(g.lease_id, holder, "{status:?}");
+        let tenant = make_request(vec![ProviderKind::Mock])?.tenant;
+        assert_eq!(
+            core.named_leases.get(&tenant, "workspace").await?,
+            Some(g.lease_id),
+            "{status:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_retry_whose_own_lease_is_paused_or_dormant_returns_it() -> TestResult {
+    for status in [
+        LeaseStatus::Paused,
+        LeaseStatus::Suspending,
+        LeaseStatus::Suspended,
+        LeaseStatus::Waking,
+    ] {
+        let mut core = make_core(mock_provider_response()?)?;
+        let mut request = make_request(vec![ProviderKind::Mock])?;
+        request.name = Some(LeaseName::new("workspace")?);
+        request.persistent = LeasePersistence::from(false);
+        request.idempotency_key = LeaseRequestKey::new("same-key")?;
+        let LeaseResponse::Granted(first) = core.handle_lease_request(request.clone()).await else {
+            return Err("first create must be granted".into());
+        };
+        let mut record = core
+            .active_leases
+            .get(&first.lease_id)
+            .await?
+            .ok_or("the granted lease is missing")?;
+        record.status = status;
+        core.active_leases.put(&record).await?;
+        // The cached grant expired and the mapping is gone, so the retry
+        // wins the claim under its own id and finds its lease's record.
+        core.idempotency = Arc::new(InMemoryIdempotencyStore::new());
+        core.named_leases.clear(&request.tenant, "workspace").await?;
+        match core.handle_lease_request(request).await {
+            LeaseResponse::Granted(g) => assert_eq!(g.lease_id, first.lease_id, "{status:?}"),
+            other => return Err(format!("{status:?}: unexpected {other:?}").into()),
+        }
+        let record = core
+            .active_leases
+            .get(&first.lease_id)
+            .await?
+            .ok_or("the lease is missing")?;
+        assert_eq!(
+            record.status, status,
+            "{status:?}: the retry must not provision over it"
+        );
+    }
+    Ok(())
+}
