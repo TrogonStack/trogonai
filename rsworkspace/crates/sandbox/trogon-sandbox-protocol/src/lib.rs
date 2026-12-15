@@ -41,6 +41,7 @@ mod deny_reason_lookup;
 mod destination_matching;
 mod detached_exit;
 mod dispatch_auth_error;
+mod dispatch_auth_refusal;
 mod dispatch_decode_error;
 mod dispatch_envelope;
 mod dispatch_fence;
@@ -247,6 +248,7 @@ pub use destination_matching::{
 };
 pub use detached_exit::DetachedExit;
 pub use dispatch_auth_error::DispatchAuthError;
+pub use dispatch_auth_refusal::{DISPATCH_AUTH_REFUSAL, DispatchAuthRefusal};
 pub use dispatch_decode_error::DispatchDecodeError;
 pub use dispatch_fence_location::{register_fence_file, register_state_dir};
 pub use dispatch_global::{announced_dispatch_protocol, check_reassembled, decode_verified, global_verifier};
