@@ -9,8 +9,8 @@ mod supervisor;
 
 pub use attestation::{ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadyLaunchAuthority, ReadySignatures};
 pub use grant::{
-    DispatchError, GrantError, PrimaryGrant, PrimaryGrantAuthority, PrimaryGrantTicket, PrimaryInvocation,
-    PrimaryProof, PrimaryStream,
+    DispatchError, GrantError, PrimaryBackend, PrimaryGrant, PrimaryGrantAuthority, PrimaryGrantTicket,
+    PrimaryHostOperation, PrimaryInvocation, PrimaryProof, PrimaryStream,
 };
 pub use object_store::{JetStreamReadyEvidencePublisher, JetStreamReadyEvidenceReader, ready_evidence_object_name};
 pub use supervisor::{AttemptConfirmationKey, SupervisorReady};

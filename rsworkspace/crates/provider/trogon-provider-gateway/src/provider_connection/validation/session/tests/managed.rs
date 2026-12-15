@@ -45,7 +45,7 @@ type Routes = SessionRoutes<JetStreamReadyEvidenceReader, LaunchOwner>;
 pub(super) struct ManagedSession {
     pub(super) history: History,
     digest: wire::Digest,
-    supervisor: SupervisorReady,
+    supervisor: Arc<SupervisorReady>,
     signature: ed25519_dalek::Signature,
 }
 
@@ -141,7 +141,7 @@ impl ManagedSession {
             Self {
                 history,
                 digest,
-                supervisor,
+                supervisor: Arc::new(supervisor),
                 signature,
             },
             routes,
@@ -221,7 +221,7 @@ impl ManagedSession {
 
     pub(super) async fn check_grants(
         &self,
-        routes: &Routes,
+        routes: &Arc<Routes>,
         custody: &SessionCustody,
         revoke: impl Future<Output = ()>,
     ) {

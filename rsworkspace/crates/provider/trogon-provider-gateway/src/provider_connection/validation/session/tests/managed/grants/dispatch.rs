@@ -22,7 +22,7 @@ enum Scenario {
 
 pub(super) async fn check_dispatch(
     session: &ManagedSession,
-    routes: &Routes,
+    routes: &Arc<Routes>,
     policy: &Policy,
     custody: &SessionCustody,
 ) {

@@ -1,3 +1,4 @@
+use std::sync::Arc;
 mod history;
 mod managed;
 mod plan;
@@ -106,6 +107,7 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
         "base_url":"https://api.openai.com/v1","credential_owner":project,"credential_id":credential.credential_id().to_string()
     })).unwrap()).await.unwrap();
     session.check_authority(&mut routes).await;
+    let routes = Arc::new(routes);
     assert_eq!(session.verify(&routes).await.unwrap().credential().version(), version);
     assert!(matches!(
         routes.check_binding("another", &route).await,

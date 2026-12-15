@@ -766,8 +766,9 @@ OpenAI Responses route with empty selection parameters. The model service
 owns the grant, its replay history and both authority leases. Keep them
 outside the guest.
 
-1. The model service calls `SessionRoutes::issue_primary` with the
-   authenticated principal, Session, attempt, plan digest and a
+1. Keep the routes and Session runtime in `Arc` handles. The model service
+   calls `SessionRoutes::issue_primary` with the runtime, authenticated
+   principal, Session key, attempt, plan digest and a
    deployment-owned `PrimaryGrantAuthority`. The authority must independently
    approve the principal, audience, exact model and driver release. Session
    read permission alone cannot authorize a call. The service rechecks
@@ -805,12 +806,42 @@ also interrupt pending stream reads. A grant retains up to 1,024 admitted IDs
 and refuses further admissions without evicting entries. A new grant needs
 fresh approval. An old proof fails against a new ticket.
 
-Local tests use JetStream, the native release service with in-memory custody,
-a seeded validation receipt and a TLS provider fixture. Hosted delivery still
-needs deployment-backed owners, a supervisor signer, production grant policy
-and a trusted Harness host with the pinned Responses driver. The in-process
-ticket has no remote wire format, renewal service or cross-grant replay
-history. The operator `model-request` command supplies no Session authority.
+### Bind a managed Harness turn
+
+Use `PrimaryGrant::bind_primary` for a Harness turn. The returned backend
+performs conversion, proof and dispatch itself. Keep the grant in an `Arc`
+until the operation ends. Dropping the final grant handle revokes open streams.
+
+1. Assign one invocation UUID in the trusted host. Build a
+   `PrimaryHostOperation` with this ID, the confirmed supervisor, its
+   configured audience, the model service's release client and the installed
+   `ModelDriverRef`. Read that reference from the independently approved
+   driver release. Copying it from the Session would defeat the comparison.
+1. Call `grant.bind_primary(operation)`. It checks the audience and exact driver
+   version, definition digest and translation contract. Supply the result as
+   an `Arc<dyn HostProviderBackend>` to the Wasmtime `HostProviderService`.
+   Keep the host lease, scope and policy checks in place.
+1. Send one user text message to `openai/<dated-model>` through the existing
+   host provider import. The backend refuses other models, instructions,
+   conversation history, images, tools and generation overrides. A request
+   deadline can shorten the grant lifetime for this turn. The host admission
+   hook runs after serialization and before dispatch. A second submission
+   cannot start another provider call through this backend.
+1. Consume text deltas and the final completion. The driver requires a
+   nonempty text delta and a successful `response.completed` event. It
+   validates final text and model identity when supplied. It rejects tool
+   calls, reasoning and partial streams. Dropping the event stream cancels
+   local reads. A disconnect or uncertain outcome must never trigger a
+   transparent retry.
+
+The local backend test uses JetStream, native release with in-memory custody,
+a seeded validation receipt and a TLS provider fixture. It exercises the Rust
+backend contract. Hosted acceptance still requires installing it in the
+deployed Wasmtime host, exercising the guest import and cancellation, and
+verifying deployment-backed owners, signer, driver provenance and policy.
+The in-process ticket has no remote wire format, renewal service or
+cross-grant replay history. The operator `model-request` command supplies no
+Session authority.
 
 ## Telemetry
 

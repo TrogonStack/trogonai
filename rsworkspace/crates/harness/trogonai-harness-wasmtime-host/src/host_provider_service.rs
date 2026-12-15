@@ -5,16 +5,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::task::{Context, Poll};
 
+#[cfg(test)]
 use async_trait::async_trait;
 use futures_util::Stream;
 use trogonai_harness_contracts::provider::{
     EventStream, ProviderAdmission, ProviderAdmissionError, ProviderError, ProviderRequest, RequestData, StreamEvent,
-    StreamProvider,
 };
-use trogonai_harness_gateway::GatewayProvider;
+pub use trogonai_harness_gateway::HostProviderBackend;
 use trogonai_harness_gateway::model_catalog::CatalogEntry;
 use trogonai_harness_host::clock::Clock;
-use trogonai_harness_host::http::HttpTransport;
 use trogonai_harness_types::{HostProviderBinding, ModelId, ProviderId, UnixMillis};
 
 use crate::host_provider_adapter::{HostProviderAdmission, NativeEventProducer};
@@ -257,45 +256,6 @@ impl ProviderAdmission for BoundAdmission<'_> {
             .validate_bound(self.context, self.expected, &self.model)
             .map_err(|error| ProviderAdmissionError::Refused(error.to_string()))?;
         self.admission.admit()
-    }
-}
-
-/// Backend contract whose implementation owns credentials and wire serialization.
-#[async_trait]
-pub trait HostProviderBackend: Send + Sync {
-    /// Models available through this credential-owning backend.
-    async fn models(&self) -> Result<Vec<ModelId>, ProviderError>;
-
-    /// What each of those models can do. A backend without a catalog
-    /// describes none, which leaves guests with only what a model's name says.
-    async fn model_catalog(&self) -> Result<Vec<CatalogEntry>, ProviderError> {
-        Ok(Vec::new())
-    }
-
-    /// Serializes, admits, and starts one turn without exposing credentials.
-    async fn stream_admitted(
-        &self,
-        request: ProviderRequest,
-        admission: &dyn ProviderAdmission,
-    ) -> Result<EventStream, ProviderError>;
-}
-
-#[async_trait]
-impl<T: HttpTransport> HostProviderBackend for GatewayProvider<T> {
-    async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {
-        StreamProvider::models(self).await
-    }
-
-    async fn model_catalog(&self) -> Result<Vec<CatalogEntry>, ProviderError> {
-        GatewayProvider::model_catalog(self).await
-    }
-
-    async fn stream_admitted(
-        &self,
-        request: ProviderRequest,
-        admission: &dyn ProviderAdmission,
-    ) -> Result<EventStream, ProviderError> {
-        GatewayProvider::stream_admitted(self, request, admission).await
     }
 }
 

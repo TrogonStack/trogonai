@@ -13099,6 +13099,7 @@ version = "0.0.1"
 dependencies = [
  "a2a-auth-callout",
  "async-nats",
+ "async-trait",
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
@@ -13153,6 +13154,10 @@ dependencies = [
  "trogon-session-store",
  "trogon-std",
  "trogon-telemetry",
+ "trogonai-harness-contracts",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-types",
  "trogonai-proto",
  "url",
  "uuid",

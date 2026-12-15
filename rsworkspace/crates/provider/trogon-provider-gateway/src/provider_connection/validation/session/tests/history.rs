@@ -20,7 +20,7 @@ use super::plan::Owners;
 type Store = JetStreamStore<SessionSubjectResolver>;
 
 pub(super) struct History {
-    pub(super) runtime: SessionRuntime<Store, ManagedPlanAdmission<Owners>, FixtureCodec>,
+    pub(super) runtime: Arc<SessionRuntime<Store, ManagedPlanAdmission<Owners>, FixtureCodec>>,
     pub(super) key: SessionKey,
     pub(super) caller: SubjectPrincipal,
     store: Arc<Store>,
@@ -71,7 +71,7 @@ impl History {
             .await
             .unwrap();
         Self {
-            runtime,
+            runtime: Arc::new(runtime),
             key,
             caller,
             store,

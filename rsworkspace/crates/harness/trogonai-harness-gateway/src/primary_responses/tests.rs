@@ -1,0 +1,212 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use futures_executor::block_on;
+use futures_util::FutureExt;
+use trogonai_harness_host::http::HttpError;
+
+use super::*;
+
+const DELTA: &str =
+    "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"hello\"}\n\n";
+const COMPLETED: &str = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n";
+
+fn decode(chunks: impl IntoIterator<Item = Bytes>) -> Vec<Result<StreamEvent, ProviderError>> {
+    let chunks: Vec<_> = chunks.into_iter().map(Ok).collect();
+    block_on(primary_text_stream(Box::pin(stream::iter(chunks)), "pinned").collect())
+}
+
+fn assert_unknown(events: &[Result<StreamEvent, ProviderError>]) {
+    let [Err(error @ ProviderError::OutcomeUnknown(message))] = events else {
+        panic!("expected exactly one unknown outcome");
+    };
+    assert_eq!(message, "the managed provider response did not complete");
+    assert!(!error.is_retryable());
+}
+
+#[test]
+fn arbitrary_splits_preserve_utf8_crlf_and_multiline_data() {
+    let wire = format!(
+        "\u{feff}: keepalive\r\n\r\nevent: response.output_text.delta\r\ndata: {{\"type\":\"response.output_text.delta\",\r\ndata: \"delta\":\"héllo\"}}\r\n\r\n{COMPLETED}"
+    );
+    for index in 0..=wire.len() {
+        let chunks = [&wire.as_bytes()[..index], &wire.as_bytes()[index..]].map(Bytes::copy_from_slice);
+        let events = decode(chunks);
+        assert!(
+            matches!(events.as_slice(),
+                [Ok(StreamEvent::Content(text)), Ok(StreamEvent::Finished(done))]
+                    if text == "héllo" && done.content.as_deref() == Some("héllo")
+            ),
+            "split at byte {index}"
+        );
+    }
+}
+
+#[test]
+fn full_lifecycle_only_exposes_text_and_usage() {
+    let wire = [
+        r#"{"type":"response.created","sequence_number":0,"response":{"id":"r","status":"in_progress","output":[]}}"#,
+        r#"{"type":"response.in_progress","sequence_number":1,"response":{"id":"r","status":"in_progress"}}"#,
+        r#"{"type":"response.output_item.added","output_index":0,"item":{"id":"m","type":"message","status":"in_progress","role":"assistant","content":[]}}"#,
+        r#"{"type":"response.content_part.added","item_id":"m","content_index":0,"part":{"type":"output_text","text":""}}"#,
+        r#"{"type":"response.output_text.delta","item_id":"m","delta":"hé"}"#,
+        r#"{"type":"response.output_text.delta","item_id":"m","delta":"llo"}"#,
+        r#"{"type":"response.output_text.done","item_id":"m","text":"héllo"}"#,
+        r#"{"type":"response.content_part.done","item_id":"m","part":{"type":"output_text","text":"héllo"}}"#,
+        r#"{"type":"response.output_item.done","item":{"id":"m","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"héllo"}]}}"#,
+        r#"{"type":"response.completed","response":{"id":"r","status":"completed","output":[{"id":"m","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"héllo"}]}],"usage":{"input_tokens":3,"output_tokens":2}}}"#,
+    ].map(|event| format!("data: {event}\r\r")).concat();
+    let events = decode(wire.as_bytes().chunks(1).map(Bytes::copy_from_slice));
+    let [
+        Ok(StreamEvent::Content(first)),
+        Ok(StreamEvent::Content(second)),
+        Ok(StreamEvent::Finished(done)),
+    ] = events.as_slice()
+    else {
+        panic!("expected two deltas and a confirmed completion");
+    };
+    assert_eq!(first, "hé");
+    assert_eq!(second, "llo");
+    assert_eq!(
+        **done,
+        ProviderCompletion {
+            content: Some("héllo".to_owned()),
+            finish_reason: Some(FinishReason::Stop),
+            usage: ProviderUsage {
+                input_tokens: Some(3),
+                output_tokens: Some(2),
+                ..ProviderUsage::default()
+            },
+            ..ProviderCompletion::default()
+        }
+    );
+}
+
+#[test]
+fn malformed_and_unsupported_events_stop_before_later_success() {
+    for bad in [
+        "[DONE]",
+        "{",
+        r#"{"type":"response.output_text.delta","delta":"x","delta":"y"}"#,
+        r#"{"type":"response.output_text.delta","delta":7}"#,
+        r#"{"type":"response.output_text.delta","output_index":1,"delta":"x"}"#,
+        r#"{"type":"response.output_text.delta","content_index":1,"delta":"x"}"#,
+        r#"{"type":"response.output_item.added","item":{"type":"function_call"}}"#,
+        r#"{"type":"response.content_part.added","part":{"type":"refusal"}}"#,
+        r#"{"type":"response.function_call_arguments.delta","delta":"x"}"#,
+        r#"{"type":"response.reasoning_summary_text.delta","delta":"x"}"#,
+        r#"{"type":"response.refusal.delta","delta":"x"}"#,
+        r#"{"type":"response.failed","response":{"error":{"message":"provider diagnostic"}}}"#,
+        r#"{"type":"response.incomplete"}"#,
+        r#"{"type":"error","message":"provider diagnostic"}"#,
+    ] {
+        assert_unknown(&decode([Bytes::from(format!("data: {bad}\n\n{DELTA}{COMPLETED}"))]));
+    }
+    assert_unknown(&decode([Bytes::from(format!("event: error\n{DELTA}{COMPLETED}"))]));
+    assert_unknown(&decode([Bytes::from_static(b"data: \xff\n\n")]));
+    assert_unknown(&decode([Bytes::from_static(COMPLETED.as_bytes())]));
+}
+
+#[test]
+fn partial_text_never_implies_success() {
+    for tail in [
+        "",
+        "data: [DONE]\n\n",
+        COMPLETED.trim_end(),
+        "data: {\"type\":\"response.completed\",\"response\":{\"model\":\"other\",\"status\":\"completed\"}}\n\n",
+        "data: {\"type\":\"response.completed\",\"response\":{}}\n\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"failed\"}}\n\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"error\":{}}}\n\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"incomplete_details\":{}}}\n\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":-1}}}\n\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"reasoning\"}]}}\n\n",
+        "data: {\"type\":\"response.output_text.done\",\"text\":\"conflicting\"}\n\n",
+    ] {
+        let events = decode([Bytes::from(format!("{DELTA}{tail}"))]);
+        assert!(matches!(events.first(), Some(Ok(StreamEvent::Content(text))) if text == "hello"));
+        assert_unknown(&events[1..]);
+    }
+}
+
+#[test]
+fn transport_errors_are_opaque_even_before_a_delta() {
+    let body = stream::iter([Err(HttpError::Transport {
+        message: "transport diagnostic".to_owned(),
+        possibly_delivered: false,
+    })]);
+    assert_unknown(&block_on(
+        primary_text_stream(Box::pin(body), "pinned").collect::<Vec<_>>(),
+    ));
+}
+
+#[test]
+fn event_and_text_limits_are_independent() {
+    assert_unknown(&decode([Bytes::from(vec![b'x'; MAX_EVENT_BYTES + 1])]));
+    let wire = DELTA.replace("hello", &"x".repeat(MAX_TEXT_BYTES + 1));
+    assert_unknown(&decode([Bytes::from(wire)]));
+}
+
+struct OnDrop(Arc<AtomicBool>);
+
+impl Drop for OnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn pending_read_is_cancelled_by_drop_and_terminal_releases_body_immediately() {
+    for terminal in [false, true] {
+        let released = Arc::new(AtomicBool::new(false));
+        let guard = OnDrop(released.clone());
+        let mut chunks = [DELTA, COMPLETED].into_iter().take(if terminal { 2 } else { 1 });
+        let body = stream::poll_fn(move |_| {
+            let _guard = &guard;
+            match chunks.next() {
+                Some(chunk) => std::task::Poll::Ready(Some(Ok(Bytes::from_static(chunk.as_bytes())))),
+                None if terminal => panic!("read beyond completion"),
+                None => std::task::Poll::Pending,
+            }
+        });
+        let mut events = primary_text_stream(Box::pin(body), "pinned");
+        assert!(matches!(
+            events.next().now_or_never(),
+            Some(Some(Ok(StreamEvent::Content(_))))
+        ));
+        assert!(!released.load(Ordering::SeqCst));
+        if terminal {
+            assert!(matches!(
+                events.next().now_or_never(),
+                Some(Some(Ok(StreamEvent::Finished(_))))
+            ));
+            assert!(released.load(Ordering::SeqCst));
+            assert!(block_on(events.next()).is_none());
+        } else {
+            assert!(events.next().now_or_never().is_none());
+        }
+        drop(events);
+        assert!(released.load(Ordering::SeqCst));
+    }
+}
+
+#[test]
+fn contradicting_identity_sequence_or_finalization_is_rejected() {
+    let first = r#"{"type":"response.output_text.delta","item_id":"a","sequence_number":1,"delta":"hello"}"#;
+    for second in [
+        r#"{"type":"response.output_text.delta","item_id":"b","delta":"x"}"#,
+        r#"{"type":"response.output_text.delta","sequence_number":1,"delta":"x"}"#,
+        r#"{"type":"response.output_text.done","text":"hello"}"#,
+    ] {
+        let wire = format!("data: {first}\n\ndata: {second}\n\n{DELTA}{COMPLETED}");
+        let events = decode([Bytes::from(wire)]);
+        assert!(matches!(events.first(), Some(Ok(StreamEvent::Content(text))) if text == "hello"));
+        assert_unknown(&events[1..]);
+    }
+}
+
+#[test]
+fn empty_transport_reads_are_bounded() {
+    assert_unknown(&decode(
+        std::iter::repeat_n(Bytes::new(), 1025).chain([Bytes::from(format!("{DELTA}{COMPLETED}"))]),
+    ));
+}

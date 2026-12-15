@@ -1,4 +1,5 @@
 mod dispatch;
+mod harness;
 
 use super::*;
 
@@ -44,7 +45,7 @@ fn invocation() -> PrimaryInvocation<'static> {
 
 pub(super) async fn check_grants(
     session: &ManagedSession,
-    routes: &Routes,
+    routes: &Arc<Routes>,
     custody: &SessionCustody,
     revoke: impl Future<Output = ()>,
 ) {
@@ -171,6 +172,7 @@ pub(super) async fn check_grants(
         .unwrap();
     assert!(custody.audit.releases().is_empty());
     assert!(custody.audit.denials().is_empty());
+    harness::check_backend(session, routes, &policy, custody).await;
     dispatch::check_dispatch(session, routes, &policy, custody).await;
     let releases = custody.audit.releases().len();
     let denials = custody.audit.denials().len();

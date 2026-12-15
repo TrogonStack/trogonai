@@ -120,3 +120,46 @@ fn zero_capacity_read_does_not_consume_an_item() {
             if matches!(&*item, Ok(wit::StreamEvent::Content(value)) if value == "one")
     ));
 }
+
+#[test]
+fn managed_text_reaches_wit_only_as_deltas_and_a_confirmed_completion() {
+    use trogonai_harness_gateway::primary_text_stream;
+
+    for complete in [false, true] {
+        let terminal = if complete {
+            r#"{"type":"response.completed","response":{"id":"upstream-only","status":"completed","usage":{"output_tokens":2}}}"#
+        } else {
+            r#"{"type":"response.failed","response":{"error":{"message":"upstream-only"}}}"#
+        };
+        let wire =
+            format!("data: {{\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}}\n\ndata: {terminal}\n\n");
+        let body = Box::pin(stream::iter([Ok(bytes::Bytes::from(wire))]));
+        let mut producer = NativeEventProducer::new(primary_text_stream(body, "pinned"));
+        let mut cx = Context::from_waker(noop_waker_ref());
+        assert!(matches!(
+            producer.poll_step(&mut cx, 1, false),
+            Poll::Ready(ProducerStep::Item(item))
+                if matches!(&*item, Ok(wit::StreamEvent::Content(text)) if text == "hi")
+        ));
+        let Poll::Ready(ProducerStep::Item(item)) = producer.poll_step(&mut cx, 1, false) else {
+            panic!("expected the terminal outcome");
+        };
+        match *item {
+            Ok(wit::StreamEvent::Finished(done)) if complete => {
+                assert_eq!(done.content.as_deref(), Some("hi"));
+                assert_eq!(done.usage.output_tokens, Some(2));
+                assert!(done.tool_calls.is_empty());
+                assert!(done.generation_id.is_none());
+                assert!(done.provider_state_json.is_none());
+            }
+            Err(wit::ProviderError::Malformed(message)) if !complete => {
+                assert!(!message.contains("upstream-only"));
+            }
+            _ => panic!("unexpected managed terminal outcome"),
+        }
+        assert!(matches!(
+            producer.poll_step(&mut cx, 1, false),
+            Poll::Ready(ProducerStep::End)
+        ));
+    }
+}

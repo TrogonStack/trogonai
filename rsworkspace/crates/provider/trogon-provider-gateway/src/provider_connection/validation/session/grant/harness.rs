@@ -1,0 +1,193 @@
+//! Native backend for one host-assigned operation on a managed primary route.
+
+use std::sync::OnceLock;
+
+use async_trait::async_trait;
+use futures_util::{StreamExt, stream};
+use tokio::time::timeout_at;
+use trogon_secrets_client::ReleaseClient;
+use trogon_session_plan::wire::plan::ModelDriverRef;
+use trogon_std::time::SystemClock;
+use trogonai_harness_contracts::provider::{
+    EventStream, ProviderAdmission, ProviderError, ProviderRequest, RequestOptions, StreamEvent, ToolChoice,
+};
+use trogonai_harness_gateway::{HostProviderBackend, primary_text_stream};
+use trogonai_harness_host::http::HttpError;
+use trogonai_harness_types::{Message, ModelId};
+
+use super::super::SupervisorReady;
+use super::*;
+
+/// The driver identity and audience must come from the trusted deployment.
+/// Retain the same invocation ID for the entire operation, including recovery.
+pub struct PrimaryHostOperation {
+    pub invocation_id: Uuid,
+    pub installed_driver: ModelDriverRef,
+    pub supervisor: Arc<SupervisorReady>,
+    pub audience: NatsToken,
+    pub custody: ReleaseClient<async_nats::Client, SystemClock>,
+}
+
+/// Install as the backend of a Harness HostProviderService for one turn.
+pub struct PrimaryBackend<G> {
+    grant: Arc<G>,
+    model: ModelId,
+    operation: PrimaryHostOperation,
+    submitted: OnceLock<()>,
+}
+
+impl<S, A, C, E, L, P> PrimaryGrant<S, A, C, E, L, P>
+where
+    L: ReadyLaunchAuthority,
+    P: SessionAdmissionLease,
+{
+    pub fn bind_primary(self: &Arc<Self>, operation: PrimaryHostOperation) -> Result<PrimaryBackend<Self>, GrantError> {
+        self.lifetime.require_live()?;
+        let route = &self.route.identity.primary().route;
+        if operation.invocation_id.is_nil()
+            || operation.audience != self.ticket.audience
+            || route.driver.as_option() != Some(&operation.installed_driver)
+        {
+            return Err(GrantError::Denied);
+        }
+        let model = ModelId::new(format!("openai/{}", route.provider_model.value)).map_err(|_| GrantError::Denied)?;
+        Ok(PrimaryBackend {
+            grant: self.clone(),
+            model,
+            operation,
+            submitted: OnceLock::new(),
+        })
+    }
+}
+
+fn denied() -> ProviderError {
+    ProviderError::Unauthorized("managed model access denied".into())
+}
+
+fn uncertain() -> ProviderError {
+    ProviderError::OutcomeUnknown("managed provider delivery interrupted".into())
+}
+
+fn encode(request: &ProviderRequest, expected: &ModelId, model: &str) -> Result<Vec<u8>, ProviderError> {
+    let unsupported = || ProviderError::BadRequest("expected a single managed text prompt".into());
+    let [Message::User { content, images }] = request.messages.as_slice() else {
+        return Err(unsupported());
+    };
+    let allowed = RequestOptions {
+        deadline: request.options.deadline,
+        retries: request.options.retries,
+        ..Default::default()
+    };
+    if &request.model != expected
+        || content.is_empty()
+        || content.len() > MAX_BODY_BYTES
+        || !images.is_empty()
+        || !request.images.is_empty()
+        || !request.tools.is_empty()
+        || !request.selected_dynamic.is_empty()
+        || !matches!(request.tool_choice, ToolChoice::Auto | ToolChoice::None)
+        || request.options != allowed
+    {
+        return Err(unsupported());
+    }
+    let bytes = serde_json::to_vec(&serde_json::json!({
+        "model": model, "input": content, "stream": true, "store": false
+    }))
+    .map_err(|_| unsupported())?;
+    if bytes.len() > MAX_BODY_BYTES {
+        return Err(unsupported());
+    }
+    Ok(bytes)
+}
+
+#[async_trait]
+impl<S, A, C, E, L, P> HostProviderBackend for PrimaryBackend<PrimaryGrant<S, A, C, E, L, P>>
+where
+    S: StreamRead<SessionKey>,
+    A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
+    C: SessionFactCodec,
+    E: ReadyEvidenceReader,
+    L: ReadyLaunchAuthority,
+    L::Lease: 'static,
+    P: SessionAdmissionLease + 'static,
+{
+    async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {
+        self.grant.revalidate().await.map_err(|_| denied())?;
+        Ok(vec![self.model.clone()])
+    }
+
+    async fn stream_admitted(
+        &self,
+        request: ProviderRequest,
+        admission: &dyn ProviderAdmission,
+    ) -> Result<EventStream, ProviderError> {
+        let grant = &self.grant;
+        let lifetime = grant.lifetime.clone();
+        let budget = request.options.deadline.unwrap_or(MAX_LIFETIME).min(MAX_LIFETIME);
+        let deadline = tokio::time::Instant::from_std(lifetime.deadline.min(Instant::now() + budget));
+        let body = encode(
+            &request,
+            &self.model,
+            &grant.route.identity.primary().route.provider_model.value,
+        )?;
+        let op = &self.operation;
+        let invocation = PrimaryInvocation {
+            id: op.invocation_id,
+            body: &body,
+        };
+        let proof = timeout_at(
+            deadline,
+            op.supervisor.prove_primary(grant.ticket(), &op.audience, &invocation),
+        )
+        .await
+        .map_err(|_| denied())?
+        .map_err(|_| denied())?;
+        lifetime.require_live().map_err(|_| denied())?;
+        if deadline <= tokio::time::Instant::now() {
+            return Err(denied());
+        }
+        // A second host call must not turn a lost response into a new paid operation.
+        self.submitted.set(()).map_err(|_| uncertain())?;
+        admission.admit().map_err(|_| denied())?;
+        let dispatch = grant.dispatch(&invocation, &proof, op.custody.clone());
+        let response = timeout_at(deadline, dispatch)
+            .await
+            .map_err(|_| uncertain())?
+            .map_err(|error| match error {
+                DispatchError::Admission(GrantError::Replay)
+                | DispatchError::OutcomeUnknown
+                | DispatchError::Response => uncertain(),
+                _ => denied(),
+            })?;
+        let bytes = stream::try_unfold(response, |mut response| async move {
+            response
+                .chunk()
+                .await
+                .map(|chunk| chunk.map(|data| (data, response)))
+                .map_err(|_| HttpError::Transport {
+                    message: "managed stream interrupted".into(),
+                    possibly_delivered: true,
+                })
+        });
+        let events = primary_text_stream(
+            Box::pin(bytes),
+            &grant.route.identity.primary().route.provider_model.value,
+        );
+        // The decoder may still hold complete events from an earlier socket read.
+        Ok(Box::pin(stream::unfold(
+            Some((events, lifetime)),
+            move |state| async move {
+                let (mut events, lifetime) = state?;
+                let result = timeout_at(deadline, lifetime.while_live(events.next())).await;
+                if deadline <= tokio::time::Instant::now() {
+                    return Some((Err(uncertain()), None));
+                }
+                match result {
+                    Ok(Ok(Some(Ok(event @ StreamEvent::Content(_))))) => Some((Ok(event), Some((events, lifetime)))),
+                    Ok(Ok(Some(Ok(event @ StreamEvent::Finished(_))))) => Some((Ok(event), None)),
+                    _ => Some((Err(uncertain()), None)),
+                }
+            },
+        )))
+    }
+}

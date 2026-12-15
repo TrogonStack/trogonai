@@ -14,6 +14,7 @@ use crate::provider_connection::{
     validation::constants::OPENAI_RESPONSES_URI,
 };
 
+#[cfg(not(test))]
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, thiserror::Error)]
@@ -32,12 +33,12 @@ pub enum DispatchError {
 
 /// Raw SSE bytes for the trusted host driver. The host must interpret the
 /// terminal event before reporting completion to the guest.
-pub struct PrimaryStream<'a, L, P> {
-    lifetime: &'a GrantLifetime<L, P>,
+pub struct PrimaryStream<L, P> {
+    lifetime: Arc<GrantLifetime<L, P>>,
     response: Option<ProviderResponse>,
 }
 
-impl<L: SessionAdmissionLease, P: SessionAdmissionLease> PrimaryStream<'_, L, P> {
+impl<L: SessionAdmissionLease, P: SessionAdmissionLease> PrimaryStream<L, P> {
     pub async fn chunk(&mut self) -> Result<Option<Bytes>, DispatchError> {
         let response = self.response.as_mut().ok_or(DispatchError::OutcomeUnknown)?;
         match self.lifetime.while_live(response.chunk()).await {
@@ -50,7 +51,7 @@ impl<L: SessionAdmissionLease, P: SessionAdmissionLease> PrimaryStream<'_, L, P>
     }
 }
 
-impl<S, A, C, E, L, P> PrimaryGrant<'_, S, A, C, E, L, P>
+impl<S, A, C, E, L, P> PrimaryGrant<S, A, C, E, L, P>
 where
     S: StreamRead<SessionKey>,
     A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
@@ -67,8 +68,17 @@ where
         invocation: &PrimaryInvocation<'_>,
         proof: &PrimaryProof,
         client: ReleaseClient<async_nats::Client, SystemClock>,
-    ) -> Result<PrimaryStream<'_, L::Lease, P>, DispatchError> {
+    ) -> Result<PrimaryStream<L::Lease, P>, DispatchError> {
         self.dispatch_using(invocation, proof, client, async {
+            #[cfg(test)]
+            {
+                self.transport
+                    .lock()
+                    .ok()
+                    .and_then(|mut transport| transport.take())
+                    .ok_or(ProviderTransportError::ClientInitializationFailed)
+            }
+            #[cfg(not(test))]
             ProviderTransport::prepare(&Uri::from_static(OPENAI_RESPONSES_URI), PROVIDER_TIMEOUT).await
         })
         .await
@@ -80,7 +90,7 @@ where
         proof: &PrimaryProof,
         client: ReleaseClient<async_nats::Client, SystemClock>,
         preflight: impl Future<Output = Result<ProviderTransport, ProviderTransportError>>,
-    ) -> Result<PrimaryStream<'_, L::Lease, P>, DispatchError> {
+    ) -> Result<PrimaryStream<L::Lease, P>, DispatchError> {
         self.admit(invocation, proof).await?;
         let transport = self
             .lifetime
@@ -143,7 +153,7 @@ where
             return Err(DispatchError::Response);
         }
         Ok(PrimaryStream {
-            lifetime: &self.lifetime,
+            lifetime: self.lifetime.clone(),
             response: Some(response),
         })
     }

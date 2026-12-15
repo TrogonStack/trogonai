@@ -37,6 +37,15 @@ fn native(name: &str, bytes: Vec<u8>) -> agent::NativeConfiguration {
     }
 }
 
+pub(super) fn driver() -> plan::ModelDriverRef {
+    plan::ModelDriverRef {
+        driver_id: Some("responses".into()),
+        version: Some("1".into()),
+        definition_digest: digest(b"responses").into(),
+        translation_contract: contract("fixture.Translation").into(),
+    }
+}
+
 pub(super) fn managed(
     project: &str,
     mut route: plan::ResolvedModelRoute,
@@ -54,13 +63,7 @@ pub(super) fn managed(
     route.contract_version = Some(1);
     route.contract = contract(plan::ResolvedModelRoute::FULL_NAME).into();
     route.model_selection_digest = settings.configuration_digest.clone();
-    route.driver = plan::ModelDriverRef {
-        driver_id: Some("responses".into()),
-        version: Some("1".into()),
-        definition_digest: digest(b"responses").into(),
-        translation_contract: contract("fixture.Translation").into(),
-    }
-    .into();
+    route.driver = driver().into();
 
     let implementation: agent::AgentImplementation = serde_json::from_value(json!({
         "registeredExtension":{"extensionId":"runtime","version":"1"},

@@ -2,9 +2,11 @@
 //! and replay state. Only the opaque ticket goes to the trusted supervisor.
 
 mod dispatch;
+mod harness;
 mod proof;
 
 pub use dispatch::{DispatchError, PrimaryStream};
+pub use harness::{PrimaryBackend, PrimaryHostOperation};
 
 use std::{
     collections::HashSet,
@@ -128,15 +130,24 @@ impl PrimaryGrantTicket {
 }
 
 /// The original owners and authenticated reader are fixed at issuance.
-/// Dropping this handle also drops its leases and invalidates the ticket.
-pub struct PrimaryGrant<'a, S, A, C, E, L: ReadyLaunchAuthority, P> {
-    routes: &'a SessionRoutes<E, L>,
-    sessions: &'a SessionRuntime<S, A, C>,
+/// Dropping this handle withdraws authority from any open stream.
+pub struct PrimaryGrant<S, A, C, E, L: ReadyLaunchAuthority, P> {
+    routes: Arc<SessionRoutes<E, L>>,
+    sessions: Arc<SessionRuntime<S, A, C>>,
     reader: SubjectPrincipal,
     route: VerifiedReadyRoute,
     ticket: PrimaryGrantTicket,
     lifetime: Arc<GrantLifetime<L::Lease, P>>,
     used: Mutex<HashSet<Uuid>>,
+    #[cfg(test)]
+    pub(in crate::provider_connection::validation::session) transport:
+        Mutex<Option<crate::provider_connection::transport::ProviderTransport>>,
+}
+
+impl<S, A, C, E, L: ReadyLaunchAuthority, P> Drop for PrimaryGrant<S, A, C, E, L, P> {
+    fn drop(&mut self) {
+        self.lifetime.revoked.cancel();
+    }
 }
 
 struct GrantLifetime<L, P> {
@@ -176,15 +187,15 @@ impl<L: SessionAdmissionLease, P: SessionAdmissionLease> GrantLifetime<L, P> {
 
 impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
     /// Reopen live Session authority instead of accepting a cached Ready snapshot.
-    pub async fn issue_primary<'a, S, A, C, P>(
-        &'a self,
-        sessions: &'a SessionRuntime<S, A, C>,
+    pub async fn issue_primary<S, A, C, P>(
+        self: &Arc<Self>,
+        sessions: &Arc<SessionRuntime<S, A, C>>,
         reader: &SubjectPrincipal,
         key: &SessionKey,
         attempt: &str,
         digest: &wire::Digest,
         policy: &P,
-    ) -> Result<PrimaryGrant<'a, S, A, C, E, L, P::Lease>, GrantError>
+    ) -> Result<PrimaryGrant<S, A, C, E, L, P::Lease>, GrantError>
     where
         S: StreamRead<SessionKey>,
         A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
@@ -206,8 +217,8 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
         };
         let authority = CombinedLease::new(launch, approval);
         let grant = PrimaryGrant {
-            routes: self,
-            sessions,
+            routes: self.clone(),
+            sessions: sessions.clone(),
             reader: reader.clone(),
             ticket: PrimaryGrantTicket {
                 id: Uuid::new_v4(),
@@ -223,6 +234,8 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
                 revoked: CancellationToken::new(),
             }),
             used: Mutex::new(HashSet::new()),
+            #[cfg(test)]
+            transport: Mutex::new(None),
         };
         // Policy lookup can overlap cancellation, revocation or a new attempt.
         grant.revalidate().await?;
@@ -230,7 +243,7 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
     }
 }
 
-impl<S, A, C, E, L, P> PrimaryGrant<'_, S, A, C, E, L, P>
+impl<S, A, C, E, L, P> PrimaryGrant<S, A, C, E, L, P>
 where
     S: StreamRead<SessionKey>,
     A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
@@ -258,7 +271,7 @@ where
             .lifetime
             .while_live(
                 self.routes
-                    .verify_ready(self.sessions, &self.reader, &launch.key, &launch.attempt, &digest),
+                    .verify_ready(&self.sessions, &self.reader, &launch.key, &launch.attempt, &digest),
             )
             .await?
         {
