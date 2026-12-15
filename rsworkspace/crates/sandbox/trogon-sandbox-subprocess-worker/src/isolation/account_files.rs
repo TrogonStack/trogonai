@@ -13,8 +13,8 @@
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::Path;
 
-use super::bubblewrap::memfd_with_bytes;
 use super::constants::{ACCOUNT_NAME, FALLBACK_HOME, GROUP_PATH, LOGIN_SHELL, PASSWD_PATH, ROOT_ACCOUNT_NAME};
+use super::memfd::memfd_with_bytes;
 
 /// The generated `/etc/passwd` and `/etc/group`, held open until bubblewrap has read them.
 pub(super) struct AccountFiles {

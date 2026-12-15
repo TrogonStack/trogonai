@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{Seek, Write};
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::io::Write;
+use std::os::fd::OwnedFd;
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -21,6 +21,7 @@ use super::host_tree::{LinuxHostTree, open_source};
 use super::host_view::{HostView, host_layout};
 use super::landlock::{Confinement, GUEST_LAUNCHER_BINARY, LandlockSupport, WritePlan};
 use super::limits::ResourceEnforcer;
+use super::memfd::memfd_with_args;
 use super::mount_plan::{GuestLayout, MountAccess, MountPlan, plan_mounts_with};
 use super::nested;
 use super::observer::{ObserverWiring, WriteMap};
@@ -498,33 +499,6 @@ impl PolicyMounts {
             .map(|fd| fd.as_raw_fd())
             .collect()
     }
-}
-
-fn memfd_with_args(args: &[String]) -> anyhow::Result<OwnedFd> {
-    let mut file = memfd(c"bwrap-args")?;
-    for arg in args {
-        file.write_all(arg.as_bytes())?;
-        file.write_all(&[0])?;
-    }
-    file.rewind()?;
-    Ok(file.into())
-}
-
-/// An anonymous file holding `bytes`, read from the start, for bubblewrap to
-/// take through an inherited descriptor.
-pub(super) fn memfd_with_bytes(name: &std::ffi::CStr, bytes: &[u8]) -> anyhow::Result<OwnedFd> {
-    let mut file = memfd(name)?;
-    file.write_all(bytes)?;
-    file.rewind()?;
-    Ok(file.into())
-}
-
-fn memfd(name: &std::ffi::CStr) -> anyhow::Result<File> {
-    let raw = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC) };
-    if raw < 0 {
-        return Err(std::io::Error::last_os_error()).with_context(|| format!("creating {}", name.to_string_lossy()));
-    }
-    Ok(File::from(unsafe { OwnedFd::from_raw_fd(raw) }))
 }
 
 fn guest_path(raw: &str) -> anyhow::Result<LiteralPath> {
