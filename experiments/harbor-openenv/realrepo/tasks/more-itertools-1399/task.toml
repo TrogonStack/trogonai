@@ -1,0 +1,39 @@
+schema_version = "1.1"
+
+[task]
+name = "trogonai/realrepo-more-itertools-1399"
+description = "Fix more-itertools/more-itertools#1396 (upstream PR #1399); graded by the fix's hidden tests."
+keywords = ["realrepo", "bug-fix", "python", "more-itertools"]
+
+[agent]
+timeout_sec = 2400.0
+# A run allowlists its model endpoint (Harbor's extra_allowed_hosts); nothing
+# else, so the agent cannot fetch the upstream fix.
+network_mode = "no-network"
+
+[verifier]
+timeout_sec = 1200.0
+network_mode = "no-network"
+# Grade in a fresh container, so nothing the agent left behind (a conftest.py,
+# a .pth file, a background process) runs with the tests. Only the agent's
+# workspace crosses over, as the artifact below.
+environment_mode = "separate"
+
+[environment]
+workdir = "/workspace"
+build_timeout_sec = 1200.0
+cpus = 3
+memory_mb = 6144
+
+[[artifacts]]
+source = "/workspace"
+exclude = [
+  ".git",
+  "__pycache__",
+  ".pytest_cache",
+  ".venv",
+  ".tox",
+  ".mypy_cache",
+  ".ruff_cache",
+  "node_modules",
+]

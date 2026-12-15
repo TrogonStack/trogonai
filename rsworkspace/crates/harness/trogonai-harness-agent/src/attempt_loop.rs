@@ -47,10 +47,11 @@ use crate::loop_state::{
     AbandonedToolStart, CommonStopState, CredentialRefreshPolicy, ParentTurnDeliveryState, SettledAttempt, StepOpening,
     StepRequestInput, TurnLoopState,
 };
+use crate::model_call_hook::{ModelCallReport, ModelCallSeam, TranscriptAdoptionError, refusal_note};
 use crate::network_record::{network_outcome_from_failure, network_outcome_from_settled, push_network_record};
 use crate::prompt_context::{
     CompactionDecision, CompactionPlanInput, CompactionTrigger, ProviderRequestMeasurementInput, RequestCost,
-    RequestTokenCalibration, StepOverlay, calibrate_provider_request, measure_provider_request, plan_compaction,
+    RequestTokenCalibration, StepOverlay, calibrate_provider_request, measure_provider_request, plan_compaction_under,
 };
 use crate::prompt_queue::QueuedPrompt;
 use crate::prompt_recovery::{clear_recovery_checkpoint_on_user_cancel, restore_prompt_after_terminal_failure};
@@ -309,6 +310,11 @@ impl StreamObserver for ToolAnnouncements<'_, '_> {
 pub struct AttemptLoopSeams<'a, 'guard, 'trace, 'rows, 'surface, 'acct, 'clock> {
     /// Keeps completed replies even when recovery consumes their answers.
     pub usage: Option<&'a dyn crate::runtime_deps::UsageTally>,
+    /// The session's tally, which each accepted reply is added to as well.
+    pub session_spent: Option<&'a crate::session_spend::SessionTokens>,
+    /// The budget of the session that started this one, when it is a child,
+    /// which each accepted reply is charged to as well.
+    pub parent_budget: Option<&'a crate::session_spend::SessionBudget<'a>>,
     /// Numbers each actual reply independently of tool-step retries.
     pub completed_reply_count: &'a mut u64,
     /// Binds each reply receipt to its tool step.
@@ -373,6 +379,8 @@ pub struct AttemptLoopSeams<'a, 'guard, 'trace, 'rows, 'surface, 'acct, 'clock> 
     pub steering: Option<&'a mut dyn SteeringBoundarySource>,
     /// The child deliveries this step's request carries, when the turn has children.
     pub parent_delivery: Option<ParentDelivery<'a>>,
+    /// What the host runs around each model call, when it runs anything.
+    pub model_call: Option<ModelCallSeam<'a>>,
 }
 
 /// The child deliveries one step's request carries, and whoever acknowledges them.
@@ -451,6 +459,9 @@ pub enum AttemptLoopEnd {
     Refused(Box<RefusedAttempt>),
     /// The turn is over, however it ended.
     Over,
+    /// A recovery request was due, but the turn's token budget or the session's
+    /// token ceiling was already used up, so it was not sent.
+    TokenBudgetSpent,
     /// Steering cut the reply short, and the turn goes on with what it said.
     Steered {
         /// What the reply had said before it was cut short.
@@ -555,14 +566,24 @@ pub async fn run_attempt_loop(
     route.authority = Some(seams.credential.authority(turn.job.provider, route.model.clone()));
     let mut credentials = CredentialRefreshPolicy::default();
     let mut reopen_stream = false;
-    let mut overflow = ContextOverflowRetry::keeping(turn.listing_in_history.cloned());
+    let mut overflow = ContextOverflowRetry::keeping(turn.listing_in_history.cloned()).under(turn.config.history);
     let mut size_retry = RequestSizeRetry::default();
     // Which request of this step's one model call goes out next, so a retry
     // reads as the same call asked again rather than as a new one.
     let mut next_attempt = std::num::NonZeroU32::MIN;
+    // Whether the next request goes back to the last messages the provider
+    // accepted, because the hook answered a refusal of the one before it.
+    let mut restoring = false;
 
     loop {
         if std::mem::take(&mut reopen_stream) {
+            // A reply earlier in this step may have used the rest of the
+            // budget; another request would spend past it.
+            let session_allows_more = session_budget(seams.session_spent, seams.parent_budget, turn.config)
+                .is_none_or(|budget| budget.allows_more());
+            if !turn.config.turn_tokens.allows_more(seams.state.reply_tokens_spent) || !session_allows_more {
+                return Ok(AttemptLoopEnd::TokenBudgetSpent);
+            }
             seams.stream.begin_recovery_attempt();
         }
 
@@ -619,6 +640,17 @@ pub async fn run_attempt_loop(
             },
             seams.tracer,
         );
+        let restoring_now = std::mem::take(&mut restoring);
+        let (messages, mut hooked) = match seams.model_call.as_ref() {
+            Some(seam) => {
+                let call = seam.ledger.next_call(turn.turn_id, seams.step_id, next_attempt);
+                let (messages, hooked) = seam
+                    .lay_out(call, messages, restoring_now, seams.suffix.messages())
+                    .await;
+                (messages, Some(hooked))
+            }
+            None => (messages, None),
+        };
         let checkpoint_source = seams
             .stop_state
             .checkpoint_assistant_source(seams.stream.raw_text())
@@ -654,14 +686,17 @@ pub async fn run_attempt_loop(
             seams.state.request_token_calibration_for(&route.model),
         );
         if let Some(cost) = measured_request_cost {
-            let plan = plan_compaction(CompactionPlanInput {
-                trigger: CompactionTrigger::Automatic,
-                capabilities: turn.capabilities.clone(),
-                request_tokens: cost.estimated_input_tokens,
-                source_tokens: cost.estimated_input_tokens,
-                protected_tokens: 0,
-                newest_exchange_tokens: 0,
-            });
+            let plan = plan_compaction_under(
+                CompactionPlanInput {
+                    trigger: CompactionTrigger::Automatic,
+                    capabilities: turn.capabilities.clone(),
+                    request_tokens: cost.estimated_input_tokens,
+                    source_tokens: cost.estimated_input_tokens,
+                    protected_tokens: 0,
+                    newest_exchange_tokens: 0,
+                },
+                turn.config.history,
+            );
             if plan.decision == CompactionDecision::Compact
                 && overflow.shed_for_budget(&turn.job.history, turn.capabilities)
             {
@@ -749,6 +784,9 @@ pub async fn run_attempt_loop(
         // request is still the same attempt number.
         if !matches!(outcome, Err(AttemptFailureError::Cancelled)) {
             next_attempt = next_attempt.saturating_add(1);
+            if let Some(seam) = seams.model_call.as_mut() {
+                seam.ledger.sent();
+            }
         }
         if outcome.is_ok()
             && let Err(lost) = confirm_session_writer(seams.session_writer, seams.tracer).await
@@ -852,6 +890,27 @@ pub async fn run_attempt_loop(
             continue;
         }
 
+        if let Err(failure @ AttemptFailureError::Provider { error, .. }) = &outcome
+            && let Some(hooked) = hooked.as_ref().filter(|hooked| hooked.may_restore)
+            && let Some(seam) = seams.model_call.as_ref()
+            && HttpRefusal::of(failure)
+                .is_some_and(|refusal| !refusal.rejected_the_credential() && !refusal.worth_asking_again())
+            && seams.stream.progress().is_attempt_replay_safe()
+            && !seams.cancel.is_cancelled()
+            && let Some(note) = seam.hook.rejected(hooked.call, error).await
+        {
+            seams.suffix.messages_mut().push(refusal_note(note));
+            restoring = true;
+            size_retry.restart();
+            let update = seams.summary.finish_token_request_without_usage(false);
+            seams
+                .stream
+                .publish_token_progress(update, seams.summary.token_progress())
+                .await;
+            reopen_stream = true;
+            continue;
+        }
+
         if let Err(AttemptFailureError::Provider { error, .. }) = &outcome
             && overflow.shed_for(
                 error,
@@ -910,6 +969,15 @@ pub async fn run_attempt_loop(
                 .checked_add(1)
                 .ok_or(crate::runtime_deps::UsagePersistenceError::Unavailable)?;
             *seams.completed_reply_count = count;
+            let usage = settled.completion.usage;
+            seams.state.reply_tokens_spent = seams
+                .state
+                .reply_tokens_spent
+                .saturating_add(usage.input_tokens.unwrap_or(0))
+                .saturating_add(usage.output_tokens.unwrap_or(0));
+            if let Some(session) = session_budget(seams.session_spent, seams.parent_budget, turn.config) {
+                session.charge(usage);
+            }
             if let Some(tally) = seams.usage {
                 tally
                     .report_reply_usage(
@@ -919,12 +987,57 @@ pub async fn run_attempt_loop(
                             reply: NonZeroU64::new(count)
                                 .ok_or(crate::runtime_deps::UsagePersistenceError::Unavailable)?,
                         },
-                        settled.completion.usage,
+                        usage,
                     )
                     .await?;
                 if let Some(provider) = settled.completion.served_provider.clone() {
                     tally.report_served_provider(provider).await;
                 }
+            }
+        }
+        if let Some(settled) = &settled
+            && let Some(hooked) = hooked.take()
+            && let Some(seam) = seams.model_call.as_mut()
+        {
+            // The replacement is kept before the hook hears the answer, so a session that can
+            // no longer be written stops here rather than after the hook has moved on from it.
+            if let Some(adoptions) = seam.adoptions
+                && let Some(transcript) = hooked.adoption(request.messages(), &settled.completion)
+            {
+                match adoptions.adopt(&transcript).await {
+                    Ok(()) => seam.ledger.adopted(transcript),
+                    Err(TranscriptAdoptionError::WriterLost(lost)) => {
+                        seams.stream.flush().await;
+                        return Err(lost.into());
+                    }
+                    Err(TranscriptAdoptionError::Unsaved(reason)) => {
+                        trace_log!(*seams.tracer, "agent", "adopted transcript not kept err={reason}");
+                        seams
+                            .recording
+                            .notices
+                            .push_system(&format!(
+                                "The replaced conversation this call carried was not kept for the session ({reason}), so a reload starts from the turns as recorded."
+                            ))
+                            .await;
+                    }
+                }
+            }
+            let line = seam
+                .hook
+                .after_call(&ModelCallReport {
+                    call: hooked.call,
+                    model: &route.model,
+                    usage: settled.completion.usage,
+                    started_at: request_started,
+                    elapsed: seams.clock.now().duration_since(request_started).unwrap_or_default(),
+                    replaced: hooked.carried.is_some(),
+                    sent: request.messages(),
+                    reply: &settled.completion,
+                })
+                .await;
+            seam.ledger.accepted(hooked.carried, seams.suffix.messages());
+            if let Some(line) = line {
+                seams.recording.notices.push_system(&line).await;
             }
         }
         let answer = settled.as_ref().map_or(&refused, |settled| &settled.completion);
@@ -1296,6 +1409,16 @@ pub async fn run_attempt_loop(
 }
 
 /// Settles an attempt that left the turn with no answer to use.
+/// The session's budget under its ceiling and the budgets above it, when
+/// anything keeps count of what it spent.
+fn session_budget<'s>(
+    tokens: Option<&'s crate::session_spend::SessionTokens>,
+    parent: Option<&'s crate::session_spend::SessionBudget<'s>>,
+    config: &RuntimeConfig,
+) -> Option<crate::session_spend::SessionBudget<'s>> {
+    tokens.map(|tokens| crate::session_spend::SessionBudget::new(tokens, config.session_tokens, parent))
+}
+
 async fn settle_unanswered(
     seams: &mut AttemptLoopSeams<'_, '_, '_, '_, '_, '_, '_>,
     turn: &AttemptLoopTurn<'_>,

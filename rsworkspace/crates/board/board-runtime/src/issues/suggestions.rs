@@ -183,7 +183,7 @@ impl Store {
             key: k.into(),
             fingerprint,
         });
-        let new_id = ulid::Ulid::new().to_string().to_ascii_lowercase();
+        let new_id = ulid::Ulid::generate().to_string().to_ascii_lowercase();
         for _ in 0..10 {
             let family = self.issue_ledgers_last().await?;
             let head = self.stream.get_info().await?.state.last_sequence;

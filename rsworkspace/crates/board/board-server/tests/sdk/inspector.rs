@@ -42,8 +42,8 @@ async fn inspector_external_delivery_in_chromium() -> anyhow::Result<()> {
 async fn run_inspector_browser(script: &str) -> anyhow::Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -62,7 +62,7 @@ async fn run_inspector_browser(script: &str) -> anyhow::Result<()> {
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
-    let board = format!("brd-{}", Ulid::new().to_string().to_lowercase());
+    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
     let mount = format!("{endpoint}/compat/vercel");
     let router = if script == "inspector-external.cjs" {
         gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?

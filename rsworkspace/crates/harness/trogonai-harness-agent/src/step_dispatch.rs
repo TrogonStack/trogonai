@@ -293,6 +293,12 @@ pub enum StepDispatch {
     Finished(String),
 }
 
+/// Whether `name` is an MCP tool no registered tool answers to: one the model must have
+/// selected, or that dispatch resolves against the catalog on the spot.
+pub(crate) fn names_an_unregistered_mcp_tool(registry: &Registry, name: &ToolName) -> bool {
+    name.as_str().starts_with("mcp_") && registry.get(name).is_none()
+}
+
 /// The calls with each read of saved output named after the call that saved it.
 ///
 /// The newest result still in the conversation wins, and a source that was
@@ -330,8 +336,7 @@ pub async fn dispatch_step_calls(
             break;
         }
         if !matches!(call.provenance, trogonai_harness_types::Provenance::Local)
-            || !call.name.as_str().starts_with("mcp_")
-            || seams.registry.get(&call.name).is_some()
+            || !names_an_unregistered_mcp_tool(seams.registry, &call.name)
             || advertised_names.iter().any(|name| name == call.name.as_str())
         {
             continue;
@@ -814,7 +819,7 @@ async fn dispatch_one_call(
             // reads why instead of losing the turn. Anything else is this host's fault.
             let target_class = match &failure {
                 PermissionRequestFailedError::Target(error) => {
-                    classify_permission_target(&call.name, Err(error), seams.tools.scope.workspace_root)
+                    classify_permission_target(Err(error), seams.tools.scope.workspace_root)
                 }
                 _ => TargetClass::Unknown,
             };
@@ -845,7 +850,7 @@ async fn dispatch_one_call(
         },
     };
 
-    if !defer_visible_lifecycle_until_after_permission(&call.name) {
+    if !defer_visible_lifecycle_until_after_permission(seams.registry, &call.name) {
         start = open_serial_row(seams, state, call)?;
     }
 
@@ -1162,6 +1167,7 @@ async fn run_group(
             tracer: seams.tracer,
             trace_context: seams.trace_context,
             identical_failure_escalation: state.identical_failure_escalation,
+            registry: seams.registry,
         },
         &mut group,
         preparations,

@@ -169,7 +169,7 @@ fn a_turn_reports_the_definition_its_preamble_came_from_at_both_ends() {
     let rig = Rig::new();
     let sink = Arc::new(CapturingTelemetrySink::new());
     let turn = session(&rig, &sink).turn(NonZeroU64::MIN, None);
-    let definition = trogonai_harness_config::PromptPolicy::new("system").digest();
+    let definition = trogonai_harness_config::PromptPolicy::new("system").shared().digest();
     let mut config = a_config();
     config.preamble.definition = Some(definition);
 

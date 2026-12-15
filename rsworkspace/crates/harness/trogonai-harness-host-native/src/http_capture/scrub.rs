@@ -368,7 +368,9 @@ pub fn scrub_recording(reader: impl BufRead, mut writer: impl Write, policy: &Sc
             Event::Request { .. } => policy.scrub_request(&mut record.event)?,
             Event::Response { headers, .. } => scrub_headers(headers, &policy),
             Event::Chunk { payload } => {
-                let bytes = scrubbed.get_mut(&record.request_index).expect("collected response");
+                let bytes = scrubbed
+                    .get_mut(&record.request_index)
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "response chunk without a response"))?;
                 let length = if last_chunks[&record.request_index] == index {
                     bytes.len()
                 } else {

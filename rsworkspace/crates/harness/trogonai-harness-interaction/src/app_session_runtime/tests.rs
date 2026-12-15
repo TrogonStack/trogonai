@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -10,17 +9,13 @@ use trogonai_harness_host::memory::{FixedClock, FixedTimer};
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{CancelToken, Clock, Entropy, Mode, Timer};
-use trogonai_harness_images::snapshot::SnapshotUnavailableError;
 use trogonai_harness_session::layout::WorkspaceRoot;
 use trogonai_harness_session::log::{Boundary, CrashPoints, InterruptedError};
 use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::root::SessionsRoot;
 use trogonai_harness_types::history::{AssistantHistoryTurn, InterruptedHistoryTurn, SnapshotFileHold};
-use trogonai_harness_types::{
-    ConversationLanguage, ImageAttachment, Profile, ToolCall, ToolCallId, ToolName, ToolOutcome, TurnId, UnixMillis,
-    UserTurn,
-};
+use trogonai_harness_types::{ConversationLanguage, ImageAttachment, Profile, UnixMillis, UserTurn};
 
 #[derive(Default)]
 struct MemoryHostSessionStore {
@@ -81,15 +76,6 @@ impl NativeHarness {
             tracer: &self.tracer,
         }
     }
-
-    fn wait(&self) -> HeldCommitWait {
-        HeldCommitWait {
-            within: Duration::from_secs(2),
-            clock: Arc::clone(&self.clock),
-            timer: Arc::clone(&self.timer),
-            cancel: self.cancel.clone(),
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -100,21 +86,6 @@ impl MigrationSettings for NativeSettings {
     async fn for_workspace(&self, _workspace_root: &WorkspaceRoot) -> DurableSessionPreferences {
         preferences("model")
     }
-}
-
-struct NoImageRepair;
-
-#[async_trait::async_trait(?Send)]
-impl LegacyImageRepair for NoImageRepair {
-    async fn capture(
-        &self,
-        _images_dir: &Path,
-        _attachment: &ImageAttachment,
-    ) -> Result<ImageAttachment, SnapshotUnavailableError> {
-        Err(SnapshotUnavailableError)
-    }
-
-    async fn discard(&self, _path: &str) {}
 }
 
 impl HostSessionStore for MemoryHostSessionStore {
@@ -248,30 +219,6 @@ fn user_with_image(id: usize) -> UserTurn {
     UserTurn::new("image").with_images(vec![image(id)])
 }
 
-fn lifecycle_id(turn: u64, call: &str) -> ToolLifecycleId {
-    ToolLifecycleId::new(TurnId::new(turn), ToolCallId::new(call).expect("valid tool call id"))
-}
-
-fn cancelled_terminal(id: ToolLifecycleId) -> FinishedTool {
-    FinishedTool {
-        id,
-        outcome: ToolOutcome::new(ToolOutcomeKind::Cancelled, "Cancelled"),
-        result: None,
-        result_memory: None,
-        command_artifact_handle: Some("command-artifact".to_owned()),
-    }
-}
-
-fn interrupted_command(id: &ToolLifecycleId, name: &str) -> HistoryTurn {
-    let mut interrupted = InterruptedHistoryTurn::cancelled(UserTurn::new("run it"));
-    interrupted.tool_call = Some(ToolCall::local(
-        id.call.clone(),
-        ToolName::new(name).expect("valid tool name"),
-        "{}".to_owned(),
-    ));
-    HistoryTurn::Interrupted(Box::new(interrupted))
-}
-
 #[test]
 fn resumed_image_ids_follow_the_highest_id_across_history_variants() {
     let history = [
@@ -310,81 +257,6 @@ fn a_cached_session_title_freezes_after_the_first_usable_prompt() {
     )))]);
 
     assert_eq!(persistence.cached_session_title(), Some("first title"));
-}
-
-#[test]
-fn cancelled_command_terminal_enriches_only_the_matching_interrupted_turn() {
-    let id = lifecycle_id(7, "call-7");
-    let turn = interrupted_command(&id, "run_command");
-    let mut runtime = CancelledCommandRuntime::default();
-
-    let enriched = futures_executor::block_on(async {
-        runtime
-            .record_applied_output(&id, Stream::Stdout, b"partial\n", None)
-            .await;
-        runtime.record_output_complete(&id).await;
-        runtime.record_terminal(&cancelled_terminal(id.clone()), true).await;
-        runtime.enrich_interrupted_turn(turn).await
-    });
-
-    let HistoryTurn::Interrupted(interrupted) = enriched else {
-        panic!("the interrupted turn remains interrupted");
-    };
-    let presentation = interrupted
-        .cancelled_command
-        .expect("matching cancelled command presentation");
-    assert_eq!(
-        presentation.output_replay,
-        Some(trogonai_harness_types::CommandOutputReplay::Unavailable),
-        "without a spool, retained inline output degrades honestly"
-    );
-    assert_eq!(
-        presentation.command_artifact_handle.as_deref(),
-        Some("command-artifact")
-    );
-}
-
-#[test]
-fn ordinary_terminal_discards_the_cancelled_command_candidate() {
-    let id = lifecycle_id(7, "call-7");
-    let mut runtime = CancelledCommandRuntime::default();
-    let mut terminal = cancelled_terminal(id.clone());
-    terminal.outcome = ToolOutcome::new(ToolOutcomeKind::Completed, "done");
-
-    let result = futures_executor::block_on(async {
-        runtime
-            .record_applied_output(&id, Stream::Stdout, b"partial\n", None)
-            .await;
-        runtime.record_output_complete(&id).await;
-        runtime.record_terminal(&terminal, true).await;
-        runtime
-            .enrich_interrupted_turn(interrupted_command(&id, "run_command"))
-            .await
-    });
-
-    let HistoryTurn::Interrupted(interrupted) = result else {
-        panic!("the interrupted turn remains interrupted");
-    };
-    assert!(interrupted.cancelled_command.is_none());
-}
-
-#[test]
-fn a_non_command_interruption_discards_the_replay_candidate() {
-    let id = lifecycle_id(7, "call-7");
-    let mut runtime = CancelledCommandRuntime::default();
-
-    let result = futures_executor::block_on(async {
-        runtime.record_output_complete(&id).await;
-        runtime.record_terminal(&cancelled_terminal(id.clone()), true).await;
-        runtime
-            .enrich_interrupted_turn(interrupted_command(&id, "read_file"))
-            .await
-    });
-
-    let HistoryTurn::Interrupted(interrupted) = result else {
-        panic!("the interrupted turn remains interrupted");
-    };
-    assert!(interrupted.cancelled_command.is_none());
 }
 
 #[test]
@@ -442,46 +314,11 @@ fn scoped_page_execution_rejects_an_empty_page_limit() {
 }
 
 #[test]
-fn no_request_wins_before_the_missing_writable_session_guard() {
-    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::None, None);
-
-    assert_eq!(state, ResumeHandoffState::NotRequested);
-    assert!(!should_create_resume_handoff(&state));
-}
-
-#[test]
-fn a_requested_handoff_without_a_writable_session_is_suppressed() {
-    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::Requested, None);
-
-    assert_eq!(state, ResumeHandoffState::MissingWritableSession);
-    assert!(!should_create_resume_handoff(&state));
-}
-
-#[test]
 fn ordinary_pristine_suppression_wins_before_degraded_tail_suppression() {
     let id = SessionId::new("session").unwrap();
     let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::Requested, Some((&id, true, true)));
 
     assert_eq!(state, ResumeHandoffState::PristineSession);
-}
-
-#[test]
-fn upgrade_bypasses_pristine_but_not_the_later_degraded_tail_guard() {
-    let id = SessionId::new("session").unwrap();
-    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::UpgradeRequested, Some((&id, true, true)));
-
-    assert_eq!(state, ResumeHandoffState::DegradedSession);
-    assert!(!should_create_resume_handoff(&state));
-}
-
-#[test]
-fn ordinary_handoff_owns_the_exact_non_pristine_session_id() {
-    let id = SessionId::new("session").unwrap();
-    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::Requested, Some((&id, false, false)));
-    assert!(should_create_resume_handoff(&state));
-    let handoff = ResumeHandoff::from_state(state).expect("ready handoff");
-
-    assert_eq!(handoff.session_id().as_str(), id.as_str());
 }
 
 #[test]
@@ -510,10 +347,6 @@ fn runtime_preferences_change_before_workspace_defaults_are_committed() {
     assert_eq!(persistence.session_preferences().unwrap().model.as_str(), "changed");
     assert_eq!(persistence.workspace_preferences().unwrap().model.as_str(), "initial");
     assert_eq!(user_patch.model_preference.unwrap().model.as_str(), "changed");
-    persistence
-        .apply_committed_workspace_preferences(&patch)
-        .expect("workspace preferences");
-    assert_eq!(persistence.workspace_preferences().unwrap().model.as_str(), "changed");
 }
 
 #[test]
@@ -588,18 +421,13 @@ fn a_host_commit_uses_the_loaded_revision_and_installs_the_next_one() {
         revision: b"first".to_vec(),
     };
     let store = Rc::new(MemoryHostSessionStore {
-        loaded: RefCell::new(Some(first)),
         next_revision: RefCell::new(b"second".to_vec()),
         ..MemoryHostSessionStore::default()
     });
     let mut persistence = Persistence::default();
     persistence.install_host_store(store.clone());
+    persistence.install_loaded_host_session(first);
 
-    assert!(
-        persistence
-            .load_host_session(&SessionId::new("host-session").unwrap())
-            .unwrap()
-    );
     persistence.commit_host_session().unwrap();
 
     assert_eq!(*store.committed_revisions.borrow(), vec![Some(b"first".to_vec())]);
@@ -667,92 +495,12 @@ fn a_fresh_host_commit_has_no_expected_revision() {
 }
 
 #[test]
-fn writable_preference_append_changes_the_replayable_session_state() {
-    let harness = NativeHarness::new();
-    let mut persistence = Persistence::default();
-    persistence.install_store(native_store());
-    start_native(&mut persistence, durable_session("preferences"), &harness.host());
-    let patch = SessionPreferencePatch {
-        model: Some(settings_model("changed")),
-        effort: Some("high".parse().unwrap()),
-        fast_mode: Some(true),
-    };
-
-    futures_executor::block_on(persistence.append_writable_preference_event(
-        &patch,
-        UnixMillis::new(2),
-        persistence.writable().unwrap().state().clone(),
-        &SessionLogOptions::default(),
-        &harness.host(),
-    ))
-    .expect("preference event commits");
-
-    let persisted = &persistence.writable().unwrap().state().preferences;
-    assert_eq!(persisted.model.as_str(), "changed");
-    assert_eq!(persisted.effort, "high".parse().unwrap());
-    assert!(persisted.fast_mode);
-}
-
-#[test]
-fn degraded_preference_tail_converges_before_the_next_write() {
-    let harness = NativeHarness::new();
-    let mut persistence = Persistence::default();
-    persistence.install_store(native_store());
-    start_native(&mut persistence, durable_session("degraded"), &harness.host());
-    let stopping = SessionLogOptions {
-        crash_points: Arc::new(StopsAt(Boundary::AfterEventSync)),
-        ..SessionLogOptions::default()
-    };
-    let state = persistence.writable().unwrap().state().clone();
-
-    let refused = futures_executor::block_on(persistence.append_writable_preference_event(
-        &SessionPreferencePatch {
-            fast_mode: Some(true),
-            ..SessionPreferencePatch::default()
-        },
-        UnixMillis::new(2),
-        state,
-        &stopping,
-        &harness.host(),
-    ));
-
-    assert_eq!(refused, Err(PreferenceSessionError::WritableSession));
-    assert!(persistence.writable().unwrap().degraded_tail().is_some());
-    assert!(persistence.degraded_warning_emitted());
-
-    let mut current = persistence.writable().unwrap().state().clone();
-    current.preferences.fast_mode = true;
-    futures_executor::block_on(persistence.converge_degraded_tail(
-        current,
-        &SessionLogOptions::default(),
-        &harness.host(),
-    ))
-    .expect("degraded tail converges");
-
-    assert!(persistence.writable().unwrap().degraded_tail().is_none());
-    assert!(!persistence.degraded_warning_emitted());
-    assert!(persistence.writable().unwrap().state().preferences.fast_mode);
-}
-
-#[test]
-fn native_close_handoff_can_be_resumed_by_the_same_persistence() {
+fn native_close_hands_off_the_session_it_released() {
     let harness = NativeHarness::new();
     let mut persistence = Persistence::default();
     persistence.install_store(native_store());
     start_native(&mut persistence, durable_session("resume-me"), &harness.host());
-    let state = persistence.writable().unwrap().state().clone();
-    futures_executor::block_on(persistence.append_writable_preference_event(
-        &SessionPreferencePatch {
-            fast_mode: Some(true),
-            ..SessionPreferencePatch::default()
-        },
-        UnixMillis::new(2),
-        state,
-        &SessionLogOptions::default(),
-        &harness.host(),
-    ))
-    .unwrap();
-    persistence.request_resume_handoff();
+    persistence.request_upgrade_resume_handoff();
     let state = persistence.writable().unwrap().state().clone();
 
     let closed = futures_executor::block_on(persistence.close_native_session(
@@ -768,20 +516,6 @@ fn native_close_handoff_can_be_resumed_by_the_same_persistence() {
         Some(&SessionId::new("resume-me").unwrap())
     );
     assert!(persistence.writable().is_none());
-
-    futures_executor::block_on(persistence.resume_native_session(
-        &ResumeTarget::Id(SessionId::new("resume-me").unwrap()),
-        &ResumeOptions::default(),
-        &NoImageRepair,
-        &harness.wait(),
-        &harness.host(),
-    ))
-    .expect("closed session resumes");
-    assert_eq!(
-        persistence.active_session_id().map(SessionId::as_str),
-        Some("resume-me")
-    );
-    assert!(persistence.writable().unwrap().state().preferences.fast_mode);
 }
 
 #[test]
@@ -1428,150 +1162,6 @@ fn host_commit_failure_rolls_back_staged_state_and_live_history() {
     assert!(runtime.history().is_empty());
     assert!(persistence.host_session.as_ref().unwrap().state.history.is_empty());
     assert_eq!(persistence.cached_session_title(), None);
-}
-
-#[test]
-fn live_session_transition_defers_only_active_cooperative_requests() {
-    let cases = [
-        (
-            false,
-            true,
-            None,
-            LiveSessionTransitionEvent::Request(BackgroundSessionPolicy::CarryForward),
-            LiveSessionTransitionDecision {
-                pending_policy: None,
-                action: LiveSessionTransitionAction::ApplyNow(BackgroundSessionPolicy::CarryForward),
-            },
-        ),
-        (
-            true,
-            false,
-            None,
-            LiveSessionTransitionEvent::Request(BackgroundSessionPolicy::StopAndForget),
-            LiveSessionTransitionDecision {
-                pending_policy: None,
-                action: LiveSessionTransitionAction::ApplyNow(BackgroundSessionPolicy::StopAndForget),
-            },
-        ),
-        (
-            true,
-            true,
-            None,
-            LiveSessionTransitionEvent::Request(BackgroundSessionPolicy::CarryForward),
-            LiveSessionTransitionDecision {
-                pending_policy: Some(BackgroundSessionPolicy::CarryForward),
-                action: LiveSessionTransitionAction::CancelAndDefer,
-            },
-        ),
-        (
-            true,
-            true,
-            Some(BackgroundSessionPolicy::CarryForward),
-            LiveSessionTransitionEvent::Request(BackgroundSessionPolicy::StopAndForget),
-            LiveSessionTransitionDecision {
-                pending_policy: Some(BackgroundSessionPolicy::StopAndForget),
-                action: LiveSessionTransitionAction::None,
-            },
-        ),
-        (
-            true,
-            true,
-            Some(BackgroundSessionPolicy::StopAndForget),
-            LiveSessionTransitionEvent::Settle,
-            LiveSessionTransitionDecision {
-                pending_policy: Some(BackgroundSessionPolicy::StopAndForget),
-                action: LiveSessionTransitionAction::None,
-            },
-        ),
-        (
-            true,
-            false,
-            Some(BackgroundSessionPolicy::StopAndForget),
-            LiveSessionTransitionEvent::Settle,
-            LiveSessionTransitionDecision {
-                pending_policy: None,
-                action: LiveSessionTransitionAction::ApplyPending(BackgroundSessionPolicy::StopAndForget),
-            },
-        ),
-        (
-            true,
-            false,
-            None,
-            LiveSessionTransitionEvent::Settle,
-            LiveSessionTransitionDecision {
-                pending_policy: None,
-                action: LiveSessionTransitionAction::None,
-            },
-        ),
-    ];
-
-    for (cooperative, processing, pending, event, expected) in cases {
-        assert_eq!(
-            decide_live_session_transition(cooperative, processing, pending, event),
-            expected
-        );
-    }
-
-    let mut persistence = Persistence::default();
-    assert_eq!(
-        persistence.apply_live_session_transition(
-            true,
-            true,
-            LiveSessionTransitionEvent::Request(BackgroundSessionPolicy::CarryForward),
-        ),
-        LiveSessionTransitionAction::CancelAndDefer
-    );
-    assert_eq!(
-        persistence.pending_live_session_policy(),
-        Some(BackgroundSessionPolicy::CarryForward)
-    );
-    assert_eq!(
-        persistence.apply_live_session_transition(true, false, LiveSessionTransitionEvent::Settle),
-        LiveSessionTransitionAction::ApplyPending(BackgroundSessionPolicy::CarryForward)
-    );
-    assert_eq!(persistence.pending_live_session_policy(), None);
-}
-
-#[test]
-fn upgrade_notice_body_identifies_stable_notes_and_dev_changes() {
-    let cases = [
-        (
-            UpgradeNotice {
-                version: "9.9.9".into(),
-                channel: trogonai_harness_types::Channel::Stable,
-                previous_revision: String::new(),
-                revision: String::new(),
-            },
-            "trogonai-agent has been updated to v9.9.9 (\x1b]8;;https://github.com/TrogonStack/trogonai/releases\x1b\\\
-                 \x1b[4mnotes\x1b[24m\x1b]8;;\x1b\\)",
-        ),
-        (
-            UpgradeNotice {
-                version: "9.9.9".into(),
-                channel: trogonai_harness_types::Channel::Dev,
-                previous_revision: "1111111111111111111111111111111111111111".into(),
-                revision: "abcdef0123456789abcdef0123456789abcdef01".into(),
-            },
-            "trogonai-agent has been updated to dev abcdef012345 (v9.9.9) (\x1b]8;;https://github.com/TrogonStack/trogonai/compare/1111111111111111111111111111111111111111...abcdef0123456789abcdef0123456789abcdef01\x1b\\\
-                 \x1b[4mchanges\x1b[24m\x1b]8;;\x1b\\)",
-        ),
-        (
-            UpgradeNotice {
-                version: "9.9.9".into(),
-                channel: trogonai_harness_types::Channel::Dev,
-                previous_revision: String::new(),
-                revision: "abcdef0123456789abcdef0123456789abcdef01".into(),
-            },
-            "trogonai-agent has been updated to dev abcdef012345 (v9.9.9) (\x1b]8;;https://github.com/TrogonStack/trogonai/commit/abcdef0123456789abcdef0123456789abcdef01\x1b\\\
-                 \x1b[4mchanges\x1b[24m\x1b]8;;\x1b\\)",
-        ),
-    ];
-
-    for (upgrade, expected) in cases {
-        let mut body = String::new();
-        write_upgrade_notice_body(&upgrade, &mut body).expect("upgrade notice body");
-        assert_eq!(body, expected);
-    }
 }
 
 #[test]

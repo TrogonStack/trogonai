@@ -3,15 +3,12 @@ pub use board_domain::view_catalog::{Inbox, SavedView, ViewSpec};
 use crate::{
     InvalidRequest, Store,
     access::{AccessError, Caller},
-    constants::LEGACY_VIEWS_BUCKET,
-    legacy_bucket,
 };
 use anyhow::{Result, ensure};
 use board_domain::{
     board::Permission,
     view_catalog::{
-        DuplicateView, ImportViewCatalog, PinTarget, PinView, RemoveView, SaveView, ViewCatalog, ViewCatalogError,
-        ViewCatalogState,
+        DuplicateView, PinTarget, PinView, RemoveView, SaveView, ViewCatalog, ViewCatalogError, ViewCatalogState,
     },
 };
 use sha2::{Digest, Sha256};
@@ -108,33 +105,13 @@ impl Store {
         }
     }
 
-    /// Rebuilds one view catalog, importing its legacy stored catalog once when the stream is empty.
     async fn view_catalog(&self, key: &str) -> Result<ViewCatalog> {
-        let state = self.views.state::<ViewCatalogState, v1::ViewCatalogEvent>(key).await?;
-        if state.initialized() {
-            return Ok(state.catalog().clone());
-        }
-        let Some(kv) = legacy_bucket::open(self.views.js(), LEGACY_VIEWS_BUCKET).await? else {
-            return Ok(state.catalog().clone());
-        };
-        let Some(bytes) = kv.get(key).await? else {
-            return Ok(state.catalog().clone());
-        };
-        let command = ImportViewCatalog {
-            catalog: key.to_owned(),
-            legacy: serde_json::from_slice(&bytes)?,
-        };
-        match self.run_view(&command).await? {
-            Ok(state) => Ok(state.catalog().clone()),
-            // A concurrent import or change already wrote the stream.
-            Err(ViewCatalogError::AlreadyImported) => Ok(self
-                .views
-                .state::<ViewCatalogState, v1::ViewCatalogEvent>(key)
-                .await?
-                .catalog()
-                .clone()),
-            Err(error) => Err(view_error(error)),
-        }
+        Ok(self
+            .views
+            .state::<ViewCatalogState, v1::ViewCatalogEvent>(key)
+            .await?
+            .catalog()
+            .clone())
     }
 
     pub async fn list_views(&self, board: &str, caller: &Caller) -> Result<Vec<SavedView>> {

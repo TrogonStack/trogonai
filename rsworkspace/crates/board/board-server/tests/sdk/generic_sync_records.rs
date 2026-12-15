@@ -35,12 +35,12 @@ struct Connector {
 
 impl Connector {
     async fn start() -> anyhow::Result<Self> {
-        Self::from_fixture(Fixture::start_profiled().await?).await
+        Box::pin(Self::from_fixture(Box::pin(Fixture::start_profiled()).await?)).await
     }
 
     async fn start_with_bindings(bindings: board_server::VercelBindings) -> anyhow::Result<Self> {
-        let fixture = Fixture::start_profiled_with_bindings(bindings).await?;
-        Self::from_fixture(fixture).await
+        let fixture = Box::pin(Fixture::start_profiled_with_bindings(bindings)).await?;
+        Box::pin(Self::from_fixture(fixture)).await
     }
 
     async fn from_fixture(fixture: Fixture) -> anyhow::Result<Self> {

@@ -1072,8 +1072,6 @@ pub mod board_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::board_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::board_event::Event as EventView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

@@ -13,8 +13,8 @@ use trogonai_harness_types::time::UnixMillis;
 use trogonai_harness_types::{GatewayTimestamp, GenerationId, GenerationRecord};
 use trogonai_harness_usage::local::{Completion, Ledger, LedgerUnavailable, LocalKey, LocalRecord, LocalSignIn};
 
+use crate::event::ProfileEvent;
 use crate::profile::store::Store;
-use crate::report::ProfileEvent;
 
 /// A [`Ledger`] kept in the user's home directory.
 ///

@@ -129,6 +129,7 @@ impl InstallSkillTool {
                 .to_value(),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             managed_skills_dir,
             seams,

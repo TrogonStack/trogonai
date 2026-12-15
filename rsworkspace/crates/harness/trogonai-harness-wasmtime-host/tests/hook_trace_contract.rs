@@ -1,5 +1,7 @@
 //! Hook activation, failure isolation, and basic diagnostic contract tests.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use trogonai_harness_wasmtime_host::{
     BOUNDARY_INVENTORY, Boundary, BoundarySupport, ComponentRole, ContractPackage, ContractVersion, HookEvent,
     HookFailure, HookFailureAction, hook_failure_action, validate_role_registration,

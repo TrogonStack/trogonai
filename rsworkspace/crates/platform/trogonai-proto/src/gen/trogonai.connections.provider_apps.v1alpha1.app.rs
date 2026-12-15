@@ -830,8 +830,6 @@ pub mod provider_app_kind {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_app_kind::Kind;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_app_kind::Kind as KindView;
 }
 /// A preregistered confidential client used only at the pinned token endpoint.
 /// Its bindings name the same client-secret or signing-key roles as an OAuth
@@ -1350,8 +1348,6 @@ pub mod grant_client_app {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::grant_client_app::ClientAuthentication;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::grant_client_app::ClientAuthentication as ClientAuthenticationView;
 }
 /// A preregistered OAuth client (ADR#0092 Decision 3). The client secret is
 /// absent for a public client and present for a confidential one; the

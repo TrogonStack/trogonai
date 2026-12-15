@@ -1,4 +1,4 @@
-use buffa::{DecodeError, DecodeOptions, HasMessageView, Message, MessageView};
+use buffa::{DecodeError, DecodeOptions, Message};
 use serde_json::{Value, json};
 
 use super::{assert_json_codec, assert_malformed, assert_wire_codec};
@@ -149,7 +149,7 @@ fn oneof_wire_uses_last_variant_but_merges_repeated_same_variant_messages() {
 }
 
 #[test]
-fn nested_malformed_messages_fail_before_view_conversion() {
+fn nested_malformed_messages_fail_to_decode() {
     assert_malformed::<v1::Schedule>(b"\x1a\x03\x0a\x01\xff", DecodeError::InvalidUtf8);
     assert_malformed::<v1::Schedule>(b"\x1a\x04\x0a\x03x", DecodeError::UnexpectedEof);
     assert_malformed::<Content>(b"\x0a\x01\xff", DecodeError::InvalidUtf8);
@@ -157,22 +157,24 @@ fn nested_malformed_messages_fail_before_view_conversion() {
 }
 
 #[test]
-fn decoding_limits_apply_to_nested_scheduler_views() {
+fn decoding_limits_apply_to_nested_scheduler_messages() {
     let schedule: v1::Schedule = serde_json::from_value(schedules()[0].clone()).expect("schedule");
     let wire = schedule.encode_to_vec();
     let too_small = DecodeOptions::new().with_max_message_size(wire.len() - 1);
     assert_eq!(
-        v1::Schedule::decode_view_with_options(&wire, &too_small).err(),
+        too_small.decode_from_slice::<v1::Schedule>(&wire).err(),
         Some(DecodeError::MessageTooLarge)
     );
     let shallow = DecodeOptions::new().with_recursion_limit(1);
     assert_eq!(
-        v1::Schedule::decode_view_with_options(&wire, &shallow).err(),
+        shallow.decode_from_slice::<v1::Schedule>(&wire).err(),
         Some(DecodeError::RecursionLimitExceeded)
     );
     let enough = DecodeOptions::new().with_recursion_limit(8);
-    let view = v1::Schedule::decode_view_with_options(&wire, &enough).expect("sufficient depth");
-    assert_eq!(view.to_owned_message().expect("view conversion"), schedule);
+    let decoded = enough
+        .decode_from_slice::<v1::Schedule>(&wire)
+        .expect("sufficient depth");
+    assert_eq!(decoded, schedule);
 }
 
 #[test]

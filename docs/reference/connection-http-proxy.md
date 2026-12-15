@@ -1,5 +1,20 @@
 # Connection HTTP Proxy
 
+> **Proposed workload grants:** draft [ADR#0109](../adr/0109-workload-held-connection-grants.md) adds a workload grant holder. For
+> it, the grant binds the attested workload principal and purpose instead of
+> Session, execution attempt, AgentRevision and plan digest; its project is the
+> connection's custody project; the relay checks the release's FILE_IMPORT
+> hosts and the workload role's egress policy instead of Session egress policy;
+> the relay loads each request's grant by the `grant_ref` inside the context's
+> `ProxyBindingRef`, since one binding has a grant per workload replica, and
+> keeps nonce consumption keyed by (grant, invocation id); and the signed
+> `ProxyRequestContext` gains the `file_import_id` for audit and the provider
+> account of the file being fetched, which the relay refuses unless it equals
+> the account the grant records. Draft [ADR#0110](../adr/0110-bounded-download-relay-transport-profile.md) keeps proof validity at most 60 seconds but checks the
+> proof once at admission for its bounded download profile, whose transfer
+> then runs until the earlier of its ceiling and grant expiry. This contract
+> changes when those ADRs are accepted.
+
 This is the v1 contract for ordinary provider HTTP forwarding under draft
 [ADR#0096](../adr/0096-connection-use-by-agents.md). It defines the wire boundary;
 it does not claim an implemented or deployed proxy. Request and response bodies

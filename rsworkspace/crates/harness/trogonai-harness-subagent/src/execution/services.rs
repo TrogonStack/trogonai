@@ -55,6 +55,10 @@ pub enum ServiceError {
     /// The turn spent every step its budget allows without finishing.
     #[error("that turn reached its step limit before finishing")]
     StepLimitReached,
+    /// The turn's replies used every token its budget, its session's ceiling
+    /// or a ceiling above it allows.
+    #[error("that turn reached its token limit before finishing")]
+    TokenLimitReached,
     /// The report the delegating agent was waiting on fell due before the turn finished.
     #[error("that turn's report fell due before it finished")]
     ReportDue,
@@ -128,6 +132,7 @@ pub fn service_failure_reason(error: ServiceError) -> &'static str {
         ServiceError::Cancelled => "cancelled",
         ServiceError::ToolProgressStalled => "tool_progress_stalled",
         ServiceError::StepLimitReached => "step_limit_reached",
+        ServiceError::TokenLimitReached => "token_limit",
         ServiceError::ReportDue => "report_due",
     }
 }

@@ -1,5 +1,5 @@
 //! Request-body encoding and streamed Chat Completions reduction.
-#![allow(missing_docs)]
+#![allow(missing_docs, clippy::expect_used)]
 
 use std::hint::black_box;
 use std::time::Duration;

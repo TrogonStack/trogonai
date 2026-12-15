@@ -23,6 +23,7 @@ pub mod mutation;
 pub mod pattern;
 pub mod permission;
 mod permission_mode;
+mod permission_name;
 pub mod presentation;
 pub mod provider;
 pub mod read_tool_result;
@@ -74,13 +75,13 @@ pub use mutation::{
     FileMutationTargets, FileTargetDisposition, MAX_EXTERNAL_SCOPE_TAIL_BYTES, MAX_FILE_TARGET_COMPONENTS,
     MAX_FILE_TARGET_PROOF_BYTES, MutationApprover, MutationInput, MutationKind, MutationOperation, PathSpan,
     PermissionTargetKind, PermissionTargetShape, PolicyEvaluatedFileTargets, Preimage, ProofError, ResolutionError,
-    ResolutionFailure, ResolvedFileMutationTargets, ResolvedPermissionTarget, TraversalAnchor, TraversalDirectory,
-    TraversalScope, TraversalState, is_mutation_tool, proof_charge, result_is_noop,
+    ResolutionFailure, ResolvedFileMutationTargets, ResolvedPermissionTarget, TextReplacement, TraversalAnchor,
+    TraversalDirectory, TraversalScope, TraversalState, is_mutation_tool, proof_charge, result_is_noop,
 };
 pub use pattern::{DirectoryTreePattern, GlobPattern};
 pub use permission::{
     AllowAll, DenialReason, DenyingRule, PermissionAction, PermissionDecision, PermissionGate, PermissionMode,
-    RuleDecision, SessionGrant, ToolAdvertisement,
+    PermissionName, PermissionSubject, RuleDecision, SessionGrant, ToolAdvertisement,
 };
 pub use presentation::{CallPresentation, LabelArgKind};
 pub use provider::{

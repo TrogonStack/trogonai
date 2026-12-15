@@ -505,8 +505,6 @@ pub mod schedule_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::schedule_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::schedule_event::Event as EventView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

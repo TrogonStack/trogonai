@@ -203,7 +203,8 @@ fn native_registry_adds_subagent_without_dropping_existing_tools() {
     let before = handles.cfg.active_tools().tools().count();
     let provider = Arc::clone(&handles.subagent_provider);
     let active = ActiveToolSet::for_turn(&handles, Some(&provider)).expect("active tools");
-    assert_eq!(active.registry.tools().count(), before + 2);
+    // shell, shell_session and subagent.
+    assert_eq!(active.registry.tools().count(), before + 3);
     assert!(
         active
             .registry
@@ -220,6 +221,47 @@ fn native_registry_adds_shell_when_native_tools_are_allowed() {
         active.registry.tools().any(|tool| tool.spec().name.as_str() == "shell"),
         "a native turn registers shell alongside the launch's other native tools"
     );
+    assert!(
+        active
+            .registry
+            .tools()
+            .any(|tool| tool.spec().name.as_str() == "shell_session"),
+        "shell_session is registered wherever shell is"
+    );
+}
+
+#[test]
+fn a_launch_of_composed_tools_only_offers_nothing_beside_them() {
+    let mut state = crate::fixture::server_state_over(OfflineTransport, Collected::default());
+    std::rc::Rc::get_mut(&mut state.cfg)
+        .expect("the launch is not shared yet")
+        .composed_tools_only = true;
+    state.active_session = Some(active_session());
+    let clock: Arc<dyn trogonai_harness_host::Clock> = Arc::new(trogonai_harness_host::memory::FixedClock::new());
+    let timer: Arc<dyn trogonai_harness_host::Timer> = Arc::new(trogonai_harness_host::memory::FixedTimer::on(
+        trogonai_harness_host::memory::FixedClock::new(),
+    ));
+    state.connection.borrow_mut().subagent_store = Some(
+        crate::prompt::subagent_test_support::test_subagent_session_store(&clock, &timer),
+    );
+    let handles = state.prompt_handles().expect("a session to run in");
+    let provider = Arc::clone(&handles.subagent_provider);
+    let composed: Vec<String> = handles
+        .cfg
+        .active_tools()
+        .tools()
+        .map(|tool| tool.spec().name.as_str().to_owned())
+        .collect();
+
+    let active = ActiveToolSet::for_turn(&handles, Some(&provider)).expect("active tools");
+
+    let offered: Vec<String> = active
+        .registry
+        .tools()
+        .map(|tool| tool.spec().name.as_str().to_owned())
+        .collect();
+    assert_eq!(composed, offered);
+    assert!(active.native_mcp.is_none());
 }
 
 #[test]

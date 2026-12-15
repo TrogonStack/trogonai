@@ -1,4 +1,6 @@
 //! Visual layout of a long transcript in the composer width.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![allow(missing_docs)]
 
 use std::hint::black_box;

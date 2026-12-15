@@ -1,6 +1,8 @@
 //! Guest-driven coverage for the active `http-tool` role against a loopback
 //! server, so nothing here reaches the internet.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::io;

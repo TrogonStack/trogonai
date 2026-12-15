@@ -1,0 +1,77 @@
+diff --git a/tests/dialects/test_postgres.py b/tests/dialects/test_postgres.py
+index 9d54c03eed8256817ed178ac7abd334e572be053..158b6cd4b1a7618527d03e593f04011dac4e0b5e 100644
+--- a/tests/dialects/test_postgres.py
++++ b/tests/dialects/test_postgres.py
+@@ -2987,11 +2987,11 @@ CROSS JOIN JSON_ARRAY_ELEMENTS(CAST(JSON_EXTRACT_PATH(tbox, 'boxes') AS JSON)) A
+                 )
+ 
+         expression = annotate_types(
+-            self.parse_one("SELECT t.i + DATE '2024-01-01' + INTERVAL '1 day' FROM t AS t"),
++            self.parse_one("SELECT t.i + DATE '2024-01-30' + INTERVAL '1 day' FROM t AS t"),
+             schema={"t": {"i": "INTERVAL"}},
+             dialect="postgres",
+         )
+         self.assertEqual(
+             simplify(expression, dialect="postgres").sql("postgres"),
+-            "SELECT t.i + CAST('2024-01-02' AS TIMESTAMP) FROM t AS t",
++            "SELECT t.i + CAST('2024-01-30' AS DATE) + INTERVAL '1 DAY' FROM t AS t",
+         )
+diff --git a/tests/fixtures/optimizer/simplify.sql b/tests/fixtures/optimizer/simplify.sql
+index 687d196cb9bb6fffe54734fb0fbbdb7d2317d724..d0e72740621c72493935678fcfb5c457007eb086 100644
+--- a/tests/fixtures/optimizer/simplify.sql
++++ b/tests/fixtures/optimizer/simplify.sql
+@@ -433,6 +433,9 @@ x + 3;
+ x + (1 + 2);
+ x + 3;
+ 
++SELECT x.a + (x.b + x.a) FROM x;
++SELECT x.a + x.b + x.a FROM x;
++
+ (x * 2) * 4 + (1 + 3) + 5;
+ x * 8 + 9;
+ 
+@@ -899,6 +902,26 @@ CAST('1999-01-01' AS DATE);
+ interval '1' year + date '1998-01-01' + 3 * 7 * 4;
+ CAST('1999-01-01' AS DATE) + 84;
+ 
++# dialect: duckdb
++# execute: true
++DATE '2024-01-31' + (INTERVAL 1 MONTH + INTERVAL 1 MONTH);
++CAST('2024-01-31' AS DATE) + (INTERVAL '1' MONTH + INTERVAL '1' MONTH);
++
++# dialect: duckdb
++# execute: true
++INTERVAL 1 MONTH + INTERVAL 1 MONTH + DATE '2024-01-31';
++INTERVAL '1' MONTH + INTERVAL '1' MONTH + CAST('2024-01-31' AS DATE);
++
++# dialect: duckdb
++# execute: true
++TIMESTAMP '2024-01-31' + INTERVAL 1 MONTH + INTERVAL 1 MONTH;
++CAST('2024-03-29 00:00:00' AS TIMESTAMP);
++
++# dialect: duckdb
++# execute: true
++TIMESTAMP '2024-04-01' - DATE '2024-03-31' - INTERVAL 1 MONTH;
++CAST('2024-04-01' AS TIMESTAMP) - CAST('2024-03-31' AS DATE) - INTERVAL '1' MONTH;
++
+ date '1998-12-01' - interval '90' foo;
+ CAST('1998-12-01' AS DATE) - INTERVAL '90' FOO;
+ 
+diff --git a/tests/test_optimizer.py b/tests/test_optimizer.py
+index 8db05f2ae37ca4710174418bd8599c5975d68c62..d3c884f318cfb14f0d782fa06e83fc69ccf68e19 100644
+--- a/tests/test_optimizer.py
++++ b/tests/test_optimizer.py
+@@ -2338,6 +2338,13 @@ SELECT :with_,WITH :expressions,CTE :this,UNION :this,SELECT :expressions,1,:exp
+         self.assertEqual(connection.execute(sql).fetchone(), (0,))
+         self.assertEqual(connection.execute(optimized).fetchone(), (0,))
+ 
++    def test_simplify_interval_addition_without_types(self):
++        sql = "SELECT d + (i + i) FROM (VALUES (DATE '2024-01-31', INTERVAL 1 MONTH)) AS t(d, i)"
++        simplified = optimizer.simplify.simplify(parse_one(sql, read="duckdb")).sql("duckdb")
++        self.assertEqual(
++            self.conn.execute(simplified).fetchall(), self.conn.execute(sql).fetchall()
++        )
++
+     def test_simplify_temporal_comparison_without_types(self):
+         expr = parse_one("TO_DATE('2024-02-01') < TO_DATE('2024-02-02')", read="databricks")
+         self.assertEqual(optimizer.simplify.simplify(expr.copy(), dialect="databricks"), expr)

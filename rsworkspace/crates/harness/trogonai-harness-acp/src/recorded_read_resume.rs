@@ -57,6 +57,7 @@ fn same_settings(a: &SessionSettings, b: &SessionSettings) -> bool {
         && a.credential_refresh_after_ms == b.credential_refresh_after_ms
         && a.account_id == b.account_id
         && a.agent_step_limit == b.agent_step_limit
+        && a.turn_tokens == b.turn_tokens
         && a.max_tool_result_bytes == b.max_tool_result_bytes
         && a.fast_mode == b.fast_mode
         && a.service_tier == b.service_tier

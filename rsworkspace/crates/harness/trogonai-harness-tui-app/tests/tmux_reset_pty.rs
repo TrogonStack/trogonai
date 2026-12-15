@@ -1,5 +1,7 @@
 //! The interactive binary resizing inside a real tmux server on its own
 //! socket, with tmux as the terminal. Skips when tmux is not installed.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 use std::path::PathBuf;

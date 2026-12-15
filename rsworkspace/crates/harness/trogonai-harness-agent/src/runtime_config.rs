@@ -38,6 +38,9 @@ pub struct SystemPreamble {
     pub custom_tool_guidance: String,
     /// The skills the agent may reach for, described once.
     pub skills_section: String,
+    /// Whether `skills_section` left skills out for size, so the model can only find them by
+    /// searching.
+    pub skills_omitted: bool,
     /// Full named-skill instructions bound to the originating user turn.
     pub explicit_skills_section: String,
     /// Guidance attached once to each user turn as a context note, which a
@@ -116,10 +119,25 @@ pub enum StepLimitPolicy {
     /// the end of it fails with the budget's notice.
     #[default]
     Fail,
-    /// The last step offers no tools and asks the model for a summary, and the
+    /// The last step lets the model call no tool and asks it for a summary, and the
     /// turn completes on that summary, marked as cut short. The step is one of
     /// the budget's, not one beyond it.
     WrapUp,
+}
+
+/// Whether the model is told how many of its steps are left.
+///
+/// A bounded turn is paced by default: it hears its limit at the start, again
+/// halfway, and on every step of the last quarter. An agent that is meant to
+/// see only its own conversation stops at the limit all the same, but is never
+/// told about it beforehand.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StepPacing {
+    /// The model is told its remaining steps as the turn goes.
+    #[default]
+    Announced,
+    /// The model is told nothing about its remaining steps.
+    Silent,
 }
 
 /// How far a turn may go on its own, and what to say when it stops.
@@ -131,6 +149,8 @@ pub struct StepBudget {
     pub notice: String,
     /// What the turn does with its last step.
     pub on_limit: StepLimitPolicy,
+    /// Whether the model hears how many steps are left before it gets there.
+    pub pacing: StepPacing,
 }
 
 impl Default for StepBudget {
@@ -139,6 +159,7 @@ impl Default for StepBudget {
             limit: MaxAgentSteps::default(),
             notice: DEFAULT_STEP_LIMIT_NOTICE.to_owned(),
             on_limit: StepLimitPolicy::default(),
+            pacing: StepPacing::default(),
         }
     }
 }
@@ -160,6 +181,12 @@ impl StepBudget {
             on_limit: StepLimitPolicy::WrapUp,
             ..self
         }
+    }
+
+    /// The same budget, paced as `pacing` says.
+    #[must_use]
+    pub fn paced(self, pacing: StepPacing) -> Self {
+        Self { pacing, ..self }
     }
 
     /// Whether step `step`, counting from zero, is the one spent wrapping up.
@@ -228,6 +255,33 @@ impl RootAuthority {
     }
 }
 
+/// How a turn keeps its conversation inside the model's context window.
+///
+/// Every strategy still refuses a request that cannot fit at all: the turn
+/// fails before it is sent and the person gets their prompt back.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HistoryStrategy {
+    /// The turn opens with as much of the conversation as a quarter of the
+    /// model's usable input holds, and drops older turns once when a request
+    /// reaches four fifths of it or the provider refuses one as too long.
+    #[default]
+    Shed,
+    /// The turn sends the whole conversation and never drops any of it.
+    Whole,
+    /// The turn sends the conversation while the request leaves this many
+    /// tokens of the window free, and drops older turns once when it does not.
+    ReserveTokens(u32),
+    /// The turn sends the whole conversation and never drops any of it. Once
+    /// a turn has ended, if its last request's input reached the window less
+    /// `reserve` tokens, the session summarizes its older turns the way a
+    /// requested compaction does.
+    Summarize {
+        /// The tokens of the window the conversation leaves free before it
+        /// is summarized.
+        reserve: u32,
+    },
+}
+
 /// Everything one agent runtime was configured with.
 ///
 /// Here that convention is the type: a caller cannot reach a chat URL without the retry budget
@@ -238,10 +292,15 @@ pub struct RuntimeConfig {
     pub preamble: SystemPreamble,
     /// Where its requests go and what they may spend.
     pub gateway: GatewayTarget,
-    /// The tool schemas the model is shown, already serialized.
-    pub advertised_tools_json: String,
     /// How far the turn may go on its own.
     pub steps: StepBudget,
+    /// How many tokens the turn's accepted replies may use before it stops.
+    pub turn_tokens: trogonai_harness_config::MaxTurnTokens,
+    /// How many tokens the whole session may spend, counted in the tally
+    /// [`crate::turn_execution::TurnRunSeams::session_spent`] holds.
+    pub session_tokens: trogonai_harness_config::MaxSessionTokens,
+    /// How the turn keeps its conversation inside the model's context window.
+    pub history: HistoryStrategy,
     /// Bounded observation of tool work, independent of the total step budget.
     pub tool_progress: ToolProgressPolicy,
     /// How the turn answers: how hard, how fast, how much it may be shown.
@@ -252,9 +311,10 @@ pub struct RuntimeConfig {
     pub recovery_pause: Option<CancelToken>,
     /// Whether calls are put to a reviewing model before they run.
     pub review_enabled: bool,
-    /// Whether a final answer that ends tool work goes back to the model for a
-    /// check against the request, for a run nobody is watching.
-    pub finish_review: bool,
+    /// What a final answer that ends tool work goes back to the model with,
+    /// for a check against the request in a run nobody is watching; `None`
+    /// sends nothing back.
+    pub finish_review: Option<String>,
     /// The notes the agent keeps for later sessions, when it keeps any: each
     /// turn is shown them and asked to update them before a turn that changed
     /// files ends.
@@ -291,14 +351,16 @@ impl RuntimeConfig {
         Self {
             preamble: SystemPreamble::default(),
             gateway,
-            advertised_tools_json: String::new(),
             steps: StepBudget::default(),
+            turn_tokens: trogonai_harness_config::MaxTurnTokens::Unbounded,
+            session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
+            history: HistoryStrategy::default(),
             tool_progress: ToolProgressPolicy::default(),
             settings: AgentTurnSettings::default(),
             cancel,
             recovery_pause: None,
             review_enabled: false,
-            finish_review: false,
+            finish_review: None,
             project_notes: None,
             session_history_note: None,
             notes_review: None,
@@ -319,21 +381,6 @@ impl RuntimeConfig {
         self.workspace_root
             .as_ref()
             .map_or_else(|| Path::new(""), WorkspaceRoot::as_path)
-    }
-
-    /// The tool schemas one request advertises.
-    ///
-    /// A request that withholds tools, such as the turn's final answer to a
-    /// permission prompt, advertises nothing, because letting the model call a
-    /// tool while it is answering a question about a tool call is how a refusal
-    /// gets worked around.
-    #[must_use]
-    pub fn advertised_tools_json(&self, withholds_tools: bool) -> &str {
-        if withholds_tools {
-            "[]"
-        } else {
-            &self.advertised_tools_json
-        }
     }
 }
 

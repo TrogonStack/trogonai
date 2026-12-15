@@ -68,7 +68,7 @@ impl Store {
                 .iter()
                 .map(|output| {
                     (
-                        format!("art-{}", ulid::Ulid::new().to_string().to_lowercase()),
+                        format!("art-{}", ulid::Ulid::generate().to_string().to_lowercase()),
                         output.clone(),
                     )
                 })

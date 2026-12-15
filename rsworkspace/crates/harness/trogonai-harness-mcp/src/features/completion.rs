@@ -12,9 +12,6 @@ use crate::number;
 
 pub use crate::features::common::Protocol;
 
-mod constants;
-use constants::{TEXT_SERIALIZE_CANNOT_FAIL, WRITE_CANNOT_FAIL};
-
 /// How much of a completion exchange this client is willing to read or send.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Limits {
@@ -249,11 +246,10 @@ pub fn build_request(
     }
 
     let mut out = String::new();
-    write!(
+    let _ = write!(
         out,
         "{{\"jsonrpc\":\"2.0\",\"id\":{request_id},\"method\":\"completion/complete\",\"params\":{{"
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     if protocol == Protocol::Modern {
         out.push_str("\"_meta\":");
         out.push_str(modern_metadata_json);
@@ -325,7 +321,7 @@ fn non_negative_u64(value: &Value) -> Option<u64> {
 }
 
 fn push_json_string(out: &mut String, value: &str) {
-    out.push_str(&serde_json::to_string(value).expect(TEXT_SERIALIZE_CANNOT_FAIL));
+    out.push_str(&crate::json_text::string(value));
 }
 
 #[cfg(test)]

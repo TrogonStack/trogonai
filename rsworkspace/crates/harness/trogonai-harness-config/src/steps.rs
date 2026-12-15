@@ -3,7 +3,7 @@
 use std::num::NonZeroUsize;
 
 mod constants;
-pub use constants::DEFAULT_SUBAGENT_STEPS;
+pub use constants::{DEFAULT_HEADLESS_STEPS, DEFAULT_SUBAGENT_STEPS};
 
 /// A cap on the steps one agent run may take.
 ///

@@ -11,6 +11,7 @@ message ReservationEvent {
     Released released = 2;
     TransferClaimAcquired transfer_claim_acquired = 4;
     TransferClaimSettled transfer_claim_settled = 3;
+    Shared shared = 5;
   }
 }
 
@@ -23,6 +24,14 @@ message Reserved {
 // Released records that the owner gave the reservation key back before any
 // write relied on it, so the key is free to reserve again.
 message Released {
+  string owner = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Shared records that a second write for the same owner relies on the
+// reservation key. The fingerprint the first write reserved with no longer
+// lets that write give the key back on its own, so the key stays with its
+// owner until a write for it lands.
+message Shared {
   string owner = 1 [features.field_presence = LEGACY_REQUIRED];
 }
 

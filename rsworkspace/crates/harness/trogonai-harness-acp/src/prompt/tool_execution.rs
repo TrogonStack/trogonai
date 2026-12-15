@@ -19,7 +19,6 @@ use trogonai_harness_agent::subagent_adapter::tool_execution_failure_body;
 use trogonai_harness_agent::tool_contracts::{ToolExecutionRequest, ToolExecutionResult, ToolExecutionStatus};
 use trogonai_harness_agent::tool_presentation::LifecycleDeliveryFailedError;
 use trogonai_harness_agent::tool_runtime::{ToolMachine, execute_authorized};
-use trogonai_harness_contracts::mutation::is_mutation_tool;
 use trogonai_harness_host::Clock;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_mcp::runtime::{Access, DynamicToolCaller};
@@ -305,7 +304,9 @@ fn complete_tool_call_transport<Transport>(
         return result;
     }
 
-    if is_mutation_tool(call.name.as_str()) && result.committed_file_handoff.is_some() {
+    // Only a committed change to a file hands one off, and only a tool that
+    // declares the change commits it, so the handoff is what marks it.
+    if result.committed_file_handoff.is_some() {
         let command_result_json = result.command_result_json.clone();
         result.deferred_tool_completion = Some(trogonai_harness_agent::tool_contracts::DeferredToolCompletion {
             transport_id: acp_id.as_str().to_owned(),
@@ -325,7 +326,7 @@ fn complete_tool_call_transport<Transport>(
 
 /// The session a `shell` call observed or stopped, as its arguments name it.
 fn shell_session_argument(call: &ToolCall) -> Option<String> {
-    if call.name.as_str() != "shell" {
+    if !trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str()) {
         return None;
     }
     let arguments: serde_json::Value = serde_json::from_str(&call.arguments_json).ok()?;

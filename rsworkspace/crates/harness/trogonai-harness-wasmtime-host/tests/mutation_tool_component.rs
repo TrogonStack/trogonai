@@ -3,6 +3,8 @@
 //! flow, an approved write lands on disk and a rejected one does not, and
 //! startup refuses what it cannot serve safely.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::path::PathBuf;
@@ -517,6 +519,7 @@ async fn a_staged_component_write_may_create_its_missing_parent() -> anyhow::Res
     // The missing directory is part of what is approved; staging creates nothing.
     let staged = state
         .stage_host_mutation(request.clone())
+        .await
         .map_err(|error| anyhow::anyhow!("missing-parent stage: {error:?}"))?;
     HostStagedMutation::drop(&mut state, staged)?;
     assert!(!workspace.0.join("out").exists());
@@ -524,6 +527,7 @@ async fn a_staged_component_write_may_create_its_missing_parent() -> anyhow::Res
     request.id = "existing-parent".to_owned();
     let staged = state
         .stage_host_mutation(request)
+        .await
         .map_err(|error| anyhow::anyhow!("existing-parent stage: {error:?}"))?;
     HostStagedMutation::drop(&mut state, staged)?;
     assert!(!workspace.0.join(TARGET).exists());

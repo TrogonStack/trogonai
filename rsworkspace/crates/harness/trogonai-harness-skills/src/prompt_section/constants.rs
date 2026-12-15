@@ -14,6 +14,8 @@ pub(super) const NAME_CLOSE: &str = "</name>\n    <description>";
 pub(super) const DESCRIPTION_CLOSE: &str = "</description>\n    <location>";
 pub(super) const ENTRY_CLOSE: &str = "</location>\n  </skill>\n";
 pub(super) const LIMIT_MARKER_OPEN: &str = "<context_limit";
+/// How the marker for skills the catalog budget left out begins.
+pub(super) const OMISSION_MARKER_OPEN: &str = "<context_limit name=\"skill_catalog_bytes\" action=\"omitted\"";
 
 /// How many omitted skills a notice names before it counts the rest.
 pub(crate) const CATALOG_NOTICE_NAME_COUNT: usize = 8;

@@ -155,6 +155,40 @@ pub mod task_graph_event {
         }
     }
 }
+pub mod task_plan_event {
+    #[allow(unused_imports)]
+    use super::*;
+    #[derive(Clone, PartialEq, Debug)]
+    pub enum Event {
+        Recorded(::buffa::alloc::boxed::Box<super::super::super::TaskPlanRecorded>),
+    }
+    impl ::buffa::Oneof for Event {}
+    impl From<super::super::super::TaskPlanRecorded> for Event {
+        fn from(v: super::super::super::TaskPlanRecorded) -> Self {
+            Self::Recorded(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TaskPlanRecorded> for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TaskPlanRecorded) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl ::serde::Serialize for Event {
+        fn serialize<S: ::serde::Serializer>(
+            &self,
+            s: S,
+        ) -> ::core::result::Result<S::Ok, S::Error> {
+            use ::serde::ser::SerializeMap;
+            let mut map = s.serialize_map(Some(1))?;
+            match self {
+                Self::Recorded(v) => {
+                    map.serialize_entry("recorded", &**v)?;
+                }
+            }
+            map.end()
+        }
+    }
+}
 pub mod task_reactor_event {
     #[allow(unused_imports)]
     use super::*;

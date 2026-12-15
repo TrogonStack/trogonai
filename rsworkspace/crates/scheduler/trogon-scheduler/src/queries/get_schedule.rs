@@ -17,6 +17,7 @@ impl GetSchedule {
     }
 }
 
+/// Trusted administrative read across namespaces. Use [`run_for_owner`] for end-user queries.
 pub async fn run(store: &kv::Store, command: GetSchedule) -> Result<Option<Schedule>, SchedulerError> {
     let Some(value) = store
         .get(command.id.as_str())
@@ -27,4 +28,18 @@ pub async fn run(store: &kv::Store, command: GetSchedule) -> Result<Option<Sched
     };
 
     decode_schedule(&value).map(Some)
+}
+
+/// Returns only the verified owner's schedule. Foreign ids and rows whose
+/// embedded identifier disagrees with the key are indistinguishable from absence.
+pub async fn run_for_owner(
+    store: &kv::Store,
+    owner: crate::ScheduleOwner,
+    command: GetSchedule,
+) -> Result<Option<Schedule>, SchedulerError> {
+    if !owner.owns_key(command.id.as_str()) {
+        return Ok(None);
+    }
+    let id = command.id.clone();
+    Ok(run(store, command).await?.filter(|row| row.id == id.as_str()))
 }

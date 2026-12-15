@@ -1,5 +1,7 @@
 //! Production admission tests for optional component roles.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::path::Path;
 
 use trogonai_harness_wasmtime_host::{

@@ -224,6 +224,16 @@ impl ActiveAgent {
                 Arc::clone(&tracer),
                 ReviewTiming::new(runtime.clock.clone(), Arc::new(WasiTimer)),
             );
+            // The reviewer is shown what the host says a workspace command makes git run.
+            let reviewer = crate::workspace_review::WorkspaceCommandReviewer::new(
+                &reviewer,
+                turn.registry
+                    .tools()
+                    .filter(|tool| crate::workspace_command::runs_a_command(tool.as_ref()))
+                    .map(|tool| tool.spec().name.clone())
+                    .collect(),
+                crate::workspace_review::HostGitProgramsSource,
+            );
             let review = AutomaticReview {
                 reviewer: Some(&reviewer),
                 tracer: &tracer,
@@ -360,6 +370,8 @@ impl ActiveAgent {
                 progress: None,
                 semantic: None,
                 usage: Some(&turn),
+                session_spent: None,
+                parent_budget: None,
                 rejected: None,
                 failed: None,
                 full_detail: None,
@@ -376,6 +388,8 @@ impl ActiveAgent {
                 context: TraceContext::default(),
                 steering: None,
                 subagent_status_renderer: None,
+                model_call: None,
+                adoptions: None,
             };
             let result = run_prompt(
                 seams,
@@ -1078,6 +1092,7 @@ fn registry(
                 wit_tool::PermissionTarget::CommandCwd => trogonai_harness_contracts::PermissionTarget::CommandCwd,
                 wit_tool::PermissionTarget::Url => trogonai_harness_contracts::PermissionTarget::Url,
             },
+            permission_category: None,
         };
         #[allow(
             clippy::arc_with_non_send_sync,
@@ -1277,11 +1292,9 @@ impl FileMutationTool for HostToolDescriptor {
                 path: string("path")?,
                 content: string("content")?,
             }),
-            Some(trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Edit) => Ok(MutationInput::Edit {
-                path: string("path")?,
-                old_string: string("old_string")?,
-                new_string: string("new_string")?,
-            }),
+            Some(trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Edit) => {
+                trogonai_harness_tooling::mutation_arguments::edit_input(arguments)
+            }
             Some(
                 trogonai_harness_tooling::host_tool_runtime::HostFileMutation::CreateDirectory
                 | trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Remove

@@ -227,7 +227,7 @@ impl Store {
         let command = ArtifactCommand {
             stream_id,
             issue_id: issue.id,
-            new_id: format!("art-{}", ulid::Ulid::new().to_string().to_lowercase()),
+            new_id: format!("art-{}", ulid::Ulid::generate().to_string().to_lowercase()),
             actor: caller.actor(),
             now_ms: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
@@ -303,7 +303,7 @@ impl Store {
 
 /// Fingerprint stored in an artifact receipt so a retried request can be recognized.
 fn request_fingerprint(request: &ArtifactRequest) -> Result<[u8; 32]> {
-    Ok(board_domain::artifact::legacy_json::request_fingerprint(request)?)
+    Ok(board_domain::artifact::digest::request_fingerprint(request)?)
 }
 
 #[cfg(test)]

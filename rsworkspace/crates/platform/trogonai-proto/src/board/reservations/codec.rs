@@ -27,6 +27,7 @@ pub const fn reservation_event_kind(event: &ReservationEventCase) -> &'static st
         ReservationEventCase::TransferClaimAcquired(_) => "reservation.transfer_claim_acquired",
         ReservationEventCase::TransferClaimSettled(_) => "reservation.transfer_claim_settled",
         ReservationEventCase::Released(_) => "reservation.released",
+        ReservationEventCase::Shared(_) => "reservation.shared",
     }
 }
 
@@ -105,6 +106,7 @@ fn encode_reservation_event_case(event: &ReservationEventCase) -> Vec<u8> {
         ReservationEventCase::TransferClaimAcquired(inner) => inner.encode_to_vec(),
         ReservationEventCase::TransferClaimSettled(inner) => inner.encode_to_vec(),
         ReservationEventCase::Released(inner) => inner.encode_to_vec(),
+        ReservationEventCase::Shared(inner) => inner.encode_to_vec(),
     }
 }
 
@@ -115,6 +117,7 @@ fn decode_reservation_event_case(
         .or_else(|| decode_event_case::<v1::TransferClaimAcquired, ReservationEventCase>(&event))
         .or_else(|| decode_event_case::<v1::TransferClaimSettled, ReservationEventCase>(&event))
         .or_else(|| decode_event_case::<v1::Released, ReservationEventCase>(&event))
+        .or_else(|| decode_event_case::<v1::Shared, ReservationEventCase>(&event))
     else {
         return Ok(None);
     };
@@ -128,6 +131,7 @@ fn reservation_event_case_type(event: &ReservationEventCase) -> &'static str {
         ReservationEventCase::TransferClaimAcquired(_) => event_type::<v1::TransferClaimAcquired>(),
         ReservationEventCase::TransferClaimSettled(_) => event_type::<v1::TransferClaimSettled>(),
         ReservationEventCase::Released(_) => event_type::<v1::Released>(),
+        ReservationEventCase::Shared(_) => event_type::<v1::Shared>(),
     }
 }
 

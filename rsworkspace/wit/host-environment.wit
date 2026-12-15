@@ -44,7 +44,8 @@ interface workspace {
   record repository-git-programs {
     programs: list<string>,
     /// Whether the command may run more than `programs` lists, because some
-    /// of the repository could not be read.
+    /// of the repository could not be read, or because a secret was masked
+    /// out of an entry, which then no longer says all that it runs.
     incomplete: bool,
   }
 

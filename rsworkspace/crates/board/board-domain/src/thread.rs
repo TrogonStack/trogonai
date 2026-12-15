@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use trogon_decider::{Decider, Decision, Events, Evolve, WritePrecondition};
 pub use trogonai_proto::board::threads::ThreadEventPayloadError as EventDecodeError;
 use trogonai_proto::board::threads::v1;
+use trogonai_proto::board::threads::v1::__buffa::oneof::attachment::Source;
 pub use trogonai_proto::board::threads::v1::{
     ActorProfile, Attachment, Block, ConnectorActor, ConnectorActorKind, ConnectorCopy, ConnectorDelivery,
     ConnectorDeliveryState, ConnectorFiles, ConnectorImportMetadata, ConnectorKey, ConnectorLink, ConnectorOrigin,
@@ -23,6 +24,21 @@ pub use trogonai_proto::board::threads::v1::{
 pub use trogonai_proto::board::threads::{
     ConnectorDeliveryActionCase, ConversationActionCase, ThreadChangeCase, state_v1,
 };
+use trogonai_proto::files::imports::v1alpha1::FetchFailureReason;
+use trogonai_proto::files::types_v1alpha1::ClaimCheck;
+
+/// A Files claim check carried by a Board command. The generated protobuf
+/// type has no `Eq`, which Thread actions require.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentClaimCheck(pub ClaimCheck);
+
+impl PartialEq for AttachmentClaimCheck {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for AttachmentClaimCheck {}
 
 pub trait MessageFieldExt<T> {
     fn as_ref(&self) -> Option<&T>;
@@ -138,6 +154,8 @@ pub enum ThreadAction {
         from: Option<ConnectorKey>,
         author: ConnectorActor,
         mentioned: BTreeMap<String, ConnectorActor>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_context: Option<String>,
     },
     ConnectorLinks {
         id: String,
@@ -222,6 +240,25 @@ pub enum ThreadAction {
         command: VercelTaskCommand,
         now_ms: u64,
     },
+    LinkAttachmentFile {
+        message: String,
+        attachment: String,
+        file_import_id: String,
+        attempt: u32,
+        claim_check: AttachmentClaimCheck,
+    },
+    MarkAttachmentUnavailable {
+        message: String,
+        attachment: String,
+        file_import_id: String,
+        attempt: u32,
+        reason: FetchFailureReason,
+        retryable: bool,
+    },
+    RetryAttachment {
+        message: String,
+        attachment: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,6 +322,22 @@ pub struct ThreadCommand {
     pub actor: String,
     pub idempotency_key: Option<String>,
     pub action: ThreadAction,
+}
+
+/// How Board answered a process-manager settle for one attachment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachmentSettleOutcome {
+    Applied,
+    AlreadyHeld,
+    IgnoredStale,
+    IgnoredGone,
+}
+
+/// The floor and message revision a user retry established.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetryAttachmentOutcome {
+    pub floor: u32,
+    pub revision: u64,
 }
 
 impl ThreadCommand {
@@ -658,6 +711,8 @@ pub trait ConnectorDeliveryStateExt {
         target: &ConnectorTarget,
     ) -> Option<&ConnectorFiles>;
     fn failures(&self, owner: &trogonai_proto::board::v1::PrincipalId, message: &str) -> BTreeMap<String, String>;
+    /// Returns the first recorded copy of `message` at `target`, whichever workload delivered it.
+    fn delivered_copy(&self, message: &str, target: &str) -> Option<&ConnectorCopy>;
     fn apply(&mut self, message: &str, delivery: &ConnectorDelivery) -> Result<bool, ThreadError>;
 }
 
@@ -774,6 +829,15 @@ impl ConnectorDeliveryStateExt for ConnectorDeliveryState {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    fn delivered_copy(&self, message: &str, target: &str) -> Option<&ConnectorCopy> {
+        self.owners
+            .iter()
+            .flat_map(|state| state.messages.iter().filter(|saved| saved.message_id == message))
+            .flat_map(|state| state.copies.iter())
+            .filter(|entry| entry.target.as_option().is_some_and(|saved| saved.value == target))
+            .find_map(|entry| entry.state.as_option()?.external.as_option())
     }
 
     fn apply(&mut self, message: &str, delivery: &ConnectorDelivery) -> Result<bool, ThreadError> {
@@ -1066,6 +1130,26 @@ impl ThreadState {
             .and_then(|entry| entry.message.as_option())
     }
 
+    /// The live message that holds `attachment`, or the domain refusal a
+    /// settle reports as gone.
+    fn attachment_message(&self, message: &str, attachment: &str) -> Result<Message, ThreadError> {
+        if self.root().is_none_or(MessageExt::is_deleted) {
+            return Err(ThreadError::AttachmentGone);
+        }
+        let message = self
+            .message(message)
+            .filter(|message| !message.is_deleted())
+            .ok_or(ThreadError::AttachmentGone)?;
+        if !message
+            .content
+            .as_option()
+            .is_some_and(|content| content.attachments.iter().any(|saved| saved.id == attachment))
+        {
+            return Err(ThreadError::AttachmentGone);
+        }
+        Ok(message.clone())
+    }
+
     fn message_index(&self, id: &str) -> Option<usize> {
         self.messages.iter().position(|entry| entry.id == id)
     }
@@ -1280,6 +1364,69 @@ fn connector_delivery_change(delivery: ConnectorDelivery) -> ThreadChange {
     )))
 }
 
+fn attachment_linked_change(
+    message: String,
+    attachment: String,
+    file_import_id: String,
+    attempt: u32,
+    claim_check: ClaimCheck,
+) -> ThreadChange {
+    thread_change(ThreadChangeCase::AttachmentLinked(Box::new(v1::AttachmentLinked {
+        message,
+        attachment,
+        file_import_id,
+        attempt,
+        claim_check: claim_check.into(),
+    })))
+}
+
+fn attachment_unavailable_change(
+    message: String,
+    attachment: String,
+    file_import_id: String,
+    attempt: u32,
+    reason: FetchFailureReason,
+    retryable: bool,
+) -> ThreadChange {
+    thread_change(ThreadChangeCase::AttachmentUnavailable(Box::new(
+        v1::AttachmentUnavailable {
+            message,
+            attachment,
+            file_import_id,
+            attempt,
+            reason: reason.into(),
+            retryable,
+        },
+    )))
+}
+
+fn attachment_retried_change(message: String, attachment: String, floor: u32) -> ThreadChange {
+    thread_change(ThreadChangeCase::AttachmentRetried(Box::new(v1::AttachmentRetried {
+        message,
+        attachment,
+        floor,
+    })))
+}
+
+fn provider_attachment_mut<'a>(message: &'a mut Message, attachment: &str) -> Result<&'a mut Attachment, ThreadError> {
+    let saved = message
+        .content
+        .as_option_mut()
+        .and_then(|content| content.attachments.iter_mut().find(|saved| saved.id == attachment))
+        .ok_or(ThreadError::AttachmentGone)?;
+    if !matches!(saved.source.as_ref(), Some(Source::Provider(_))) {
+        return Err(ThreadError::AttachmentGone);
+    }
+    Ok(saved)
+}
+
+fn provider_source_mut(attachment: &mut Attachment) -> Result<&mut v1::ProviderSource, ThreadError> {
+    match attachment.source.as_mut() {
+        Some(Source::Provider(source)) => Ok(source),
+        _ => Err(ThreadError::AttachmentGone),
+    }
+}
+
 fn task_change(event: TaskEvent) -> ThreadChange {
     thread_change(ThreadChangeCase::Task(Box::new(v1::TaskChange { event: event.into() })))
 }
@@ -1320,6 +1467,13 @@ fn validate_content(content: &Content) -> Result<(), ThreadError> {
         if name.is_empty() || !version.parse::<u64>().is_ok_and(|n| n > 0 && n.to_string() == version) {
             return Err(ThreadError::Invalid("schema reference"));
         }
+    }
+    Ok(())
+}
+
+pub fn validate_connector_source_context(value: &str) -> Result<(), ThreadError> {
+    if value.is_empty() || value.encode_utf16().count() > 300 || value.contains('\0') {
+        return Err(ThreadError::Invalid("connector source context"));
     }
     Ok(())
 }
@@ -1412,25 +1566,17 @@ fn validate_reaction(
 }
 
 impl ThreadState {
-    pub fn decide(&self, cmd: &ThreadCommand) -> Result<Vec<ThreadEvent>, ThreadError> {
-        if let Some(conflict) = self.task_quarantine.as_option()
-            && matches!(
-                &cmd.action,
-                ThreadAction::ClaimReady { .. }
-                    | ThreadAction::Task {
-                        command: TaskCommand::Claim { .. } | TaskCommand::Renew { .. },
-                        ..
-                    }
-                    | ThreadAction::VercelTask {
-                        command: VercelTaskCommand::Claim { .. } | VercelTaskCommand::Renew { .. },
-                        ..
-                    }
-            )
-        {
-            return Err(ThreadError::HistoricalRootConflict {
-                prerequisite: conflict.prerequisite.clone(),
-            });
+    fn new_reply(&self, id: &str, actor: &str, content: &Content, labels: &Labels) -> Result<Message, ThreadError> {
+        if id.is_empty() {
+            return Err(ThreadError::Invalid("message id"));
         }
+        if self.message(id).is_some() {
+            return Err(ThreadError::MessageExists);
+        }
+        new_message(id, actor, content, labels)
+    }
+
+    pub fn decide(&self, cmd: &ThreadCommand) -> Result<Vec<ThreadEvent>, ThreadError> {
         if cmd.actor.trim().is_empty() {
             return Err(ThreadError::Invalid("actor"));
         }
@@ -1439,29 +1585,23 @@ impl ThreadState {
         }
         if self.task().is_some_and(|task| task.workload_only())
             && !cmd.actor_is_workload
-            && matches!(
-                &cmd.action,
+            && match &cmd.action {
                 ThreadAction::ClaimReady { .. }
-                    | ThreadAction::VercelTask {
-                        command: VercelTaskCommand::Claim { .. }
-                            | VercelTaskCommand::Renew { .. }
-                            | VercelTaskCommand::Release { .. }
-                            | VercelTaskCommand::Complete { .. }
-                            | VercelTaskCommand::Fail { .. }
-                            | VercelTaskCommand::Block { proof: Some(_), .. },
-                        ..
-                    }
-                    | ThreadAction::Task {
-                        command: TaskCommand::Claim { .. }
-                            | TaskCommand::Renew { .. }
-                            | TaskCommand::Release { .. }
-                            | TaskCommand::Complete { .. }
-                            | TaskCommand::FinishReview { .. }
-                            | TaskCommand::Fail { .. }
-                            | TaskCommand::Block { epoch: Some(_), .. },
-                        ..
-                    }
-            )
+                | ThreadAction::VercelTask {
+                    command:
+                        VercelTaskCommand::Claim { .. }
+                        | VercelTaskCommand::Renew { .. }
+                        | VercelTaskCommand::Release { .. }
+                        | VercelTaskCommand::Complete { .. }
+                        | VercelTaskCommand::Fail { .. }
+                        | VercelTaskCommand::Block { proof: Some(_), .. },
+                    ..
+                } => true,
+                ThreadAction::Task { command, .. } => {
+                    matches!(command, TaskCommand::Claim { .. }) || command.lease_epoch().is_some()
+                }
+                _ => false,
+            }
         {
             return Err(ThreadError::WorkloadRequired);
         }
@@ -1489,6 +1629,7 @@ impl ThreadState {
             from,
             author,
             mentioned,
+            source_context,
         } = &cmd.action
         {
             if self.channel.as_deref() != Some(channel.as_str())
@@ -1505,6 +1646,9 @@ impl ThreadState {
             {
                 return Err(ThreadError::Invalid("connector change"));
             }
+            if let Some(source_context) = source_context {
+                validate_connector_source_context(source_context)?;
+            }
             let mut inner = cmd.clone();
             inner.action = action.as_ref().clone();
             let mut events = self.decide(&inner)?;
@@ -1512,6 +1656,15 @@ impl ThreadState {
                 event.sync_from = from.clone().into();
                 event.connector_actor = author.clone().into();
                 if let Some(message) = event.message.as_option_mut() {
+                    if let Some(source_context) = source_context {
+                        let metadata =
+                            sync_import_mut(message).ok_or(ThreadError::Invalid("connector source context"))?;
+                        let origin = metadata
+                            .origin
+                            .as_option_mut()
+                            .ok_or(ThreadError::Invalid("connector source context"))?;
+                        origin.context = Some(source_context.clone());
+                    }
                     if let Some(metadata) = sync_import_mut(message) {
                         if let Some(saved) = metadata.mentioned.as_option_mut() {
                             saved.extend(mentioned.clone());
@@ -1579,6 +1732,148 @@ impl ThreadState {
                     return Err(ThreadError::NoChange);
                 }
                 snapshots.push((connector_delivery_change(delivery.clone()), message, None));
+            }
+            ThreadAction::LinkAttachmentFile {
+                message,
+                attachment,
+                file_import_id,
+                attempt,
+                claim_check,
+            } => {
+                let mut message = self.attachment_message(message, attachment)?;
+                let saved = provider_attachment_mut(&mut message, attachment)?;
+                if let Some(Source::Provider(source)) = saved.source.as_ref()
+                    && source
+                        .file_import_id
+                        .as_option()
+                        .is_some_and(|saved| saved.value != *file_import_id)
+                {
+                    return Err(ThreadError::AttachmentStale);
+                }
+                let availability = saved
+                    .availability
+                    .as_ref()
+                    .and_then(|value| value.as_known())
+                    .unwrap_or(v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_UNSPECIFIED);
+                if availability == v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_AVAILABLE {
+                    return Err(if *attempt < saved.settled_attempt {
+                        ThreadError::AttachmentStale
+                    } else {
+                        ThreadError::AttachmentAlreadyHeld
+                    });
+                }
+                if *attempt < saved.settled_attempt || (saved.retry_floor > 0 && *attempt <= saved.retry_floor) {
+                    return Err(ThreadError::AttachmentStale);
+                }
+                if availability == v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_UNAVAILABLE
+                    && *attempt == saved.settled_attempt
+                {
+                    return Err(ThreadError::AttachmentAlreadyHeld);
+                }
+                let source = provider_source_mut(saved)?;
+                source.file_import_id = Some(trogonai_proto::files::types_v1alpha1::FileImportId {
+                    value: file_import_id.clone(),
+                })
+                .into();
+                source.claim_check = claim_check.0.clone().into();
+                saved.availability = Some(v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_AVAILABLE.into());
+                saved.settled_attempt = *attempt;
+                saved.retry_floor = 0;
+                saved.unavailable_reason = FetchFailureReason::FETCH_FAILURE_REASON_UNSPECIFIED.into();
+                saved.unavailable_retryable = false;
+                message.advance_revision()?;
+                snapshots.push((
+                    attachment_linked_change(
+                        message.id.clone(),
+                        attachment.clone(),
+                        file_import_id.clone(),
+                        *attempt,
+                        claim_check.0.clone(),
+                    ),
+                    message,
+                    None,
+                ));
+            }
+            ThreadAction::MarkAttachmentUnavailable {
+                message,
+                attachment,
+                file_import_id,
+                attempt,
+                reason,
+                retryable,
+            } => {
+                let mut message = self.attachment_message(message, attachment)?;
+                let saved = provider_attachment_mut(&mut message, attachment)?;
+                if let Some(Source::Provider(source)) = saved.source.as_ref()
+                    && source
+                        .file_import_id
+                        .as_option()
+                        .is_some_and(|saved| saved.value != *file_import_id)
+                {
+                    return Err(ThreadError::AttachmentStale);
+                }
+                let availability = saved
+                    .availability
+                    .as_ref()
+                    .and_then(|value| value.as_known())
+                    .unwrap_or(v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_UNSPECIFIED);
+                if availability == v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_AVAILABLE {
+                    return Err(ThreadError::AttachmentStale);
+                }
+                if *attempt < saved.settled_attempt || (saved.retry_floor > 0 && *attempt <= saved.retry_floor) {
+                    return Err(ThreadError::AttachmentStale);
+                }
+                if availability == v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_UNAVAILABLE
+                    && *attempt == saved.settled_attempt
+                {
+                    return Err(ThreadError::AttachmentAlreadyHeld);
+                }
+                let source = provider_source_mut(saved)?;
+                if source.file_import_id.as_option().is_none() {
+                    source.file_import_id = Some(trogonai_proto::files::types_v1alpha1::FileImportId {
+                        value: file_import_id.clone(),
+                    })
+                    .into();
+                }
+                saved.availability = Some(v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_UNAVAILABLE.into());
+                saved.settled_attempt = *attempt;
+                saved.retry_floor = 0;
+                saved.unavailable_reason = (*reason).into();
+                saved.unavailable_retryable = *retryable;
+                message.advance_revision()?;
+                snapshots.push((
+                    attachment_unavailable_change(
+                        message.id.clone(),
+                        attachment.clone(),
+                        file_import_id.clone(),
+                        *attempt,
+                        *reason,
+                        *retryable,
+                    ),
+                    message,
+                    None,
+                ));
+            }
+            ThreadAction::RetryAttachment { message, attachment } => {
+                let mut message = self.attachment_message(message, attachment)?;
+                let saved = provider_attachment_mut(&mut message, attachment)?;
+                if saved.availability.as_ref().and_then(|value| value.as_known())
+                    != Some(v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_UNAVAILABLE)
+                    || saved.settled_attempt == 0
+                {
+                    return Err(ThreadError::AttachmentNotRetryable);
+                }
+                let floor = saved.settled_attempt;
+                saved.availability = Some(v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_PENDING.into());
+                saved.retry_floor = floor;
+                saved.unavailable_reason = FetchFailureReason::FETCH_FAILURE_REASON_UNSPECIFIED.into();
+                saved.unavailable_retryable = false;
+                message.advance_revision()?;
+                snapshots.push((
+                    attachment_retried_change(message.id.clone(), attachment.clone(), floor),
+                    message,
+                    None,
+                ));
             }
             ThreadAction::Post {
                 channel: path,
@@ -1939,19 +2234,13 @@ impl ThreadState {
                 content,
                 labels,
             } => {
-                if id.is_empty() {
-                    return Err(ThreadError::Invalid("message id"));
-                }
-                if self.message(id).is_some() {
-                    return Err(ThreadError::MessageExists);
-                }
+                let mut message = self.new_reply(id, &cmd.actor, content, labels)?;
                 if after.as_ref().is_some_and(|id| Some(id) != self.message_order.last()) {
                     return Err(ThreadError::ReplyConflict);
                 }
                 if reply_to.as_ref().is_some_and(|target| self.message(target).is_none()) {
                     return Err(ThreadError::NoMessage);
                 }
-                let mut message = new_message(id, &cmd.actor, content, labels)?;
                 message.no_sync = *no_sync;
                 message.reply_to.clone_from(reply_to);
                 snapshots.push((posted_change(), message, None));
@@ -2095,17 +2384,22 @@ impl ThreadState {
                 };
                 if vercel.is_none()
                     && task.lease_is_workload.is_some_and(|kind| kind != cmd.actor_is_workload)
-                    && matches!(
-                        command,
-                        TaskCommand::Renew { .. }
-                            | TaskCommand::Release { .. }
-                            | TaskCommand::Complete { .. }
-                            | TaskCommand::FinishReview { .. }
-                            | TaskCommand::Fail { .. }
-                            | TaskCommand::Block { epoch: Some(_), .. }
-                    )
+                    && command.lease_epoch().is_some()
                 {
                     return Err(ThreadError::Task(crate::task::TaskError::StaleLease));
+                }
+                // Both events belong to this thread. Append them in one guarded batch,
+                // keeping the task completion last so it owns the command receipt.
+                if let TaskCommand::CompleteWithReply { id, markdown, .. } = &command {
+                    if markdown.trim().is_empty() {
+                        return Err(ThreadError::Invalid("empty task reply"));
+                    }
+                    let content = Content {
+                        markdown: markdown.clone(),
+                        ..Default::default()
+                    };
+                    let message = self.new_reply(id, &cmd.actor, &content, &Labels::new())?;
+                    snapshots.push((posted_change(), message, None));
                 }
                 for event in events {
                     let only_position = matches!(event.event.as_ref(),Some(TaskEventCase::DependencyChanged(change)) if task.completed_needs().contains(&change.dependency)==change.completed);
@@ -2123,7 +2417,9 @@ impl ThreadState {
                         Some(TaskEventCase::Completed(_) | TaskEventCase::Failed(_) | TaskEventCase::Canceled(_))
                     ) {
                         let (epoch, disposition) = match command {
-                            TaskCommand::Complete { epoch } => (epoch, WorkDisposition::ExecutionCompleted),
+                            TaskCommand::Complete { epoch } | TaskCommand::CompleteWithReply { epoch, .. } => {
+                                (epoch, WorkDisposition::ExecutionCompleted)
+                            }
                             TaskCommand::Fail { epoch, .. } => (epoch, WorkDisposition::Failed),
                             TaskCommand::Cancel => (task.attempts(), WorkDisposition::Canceled),
                             TaskCommand::FinishReview { epoch, accepted } => (
@@ -2244,13 +2540,6 @@ impl Evolve<ThreadEvent> for ThreadState {
 
     fn evolve(mut self, event: &ThreadEvent) -> Result<Self, Self::Error> {
         match event.change.change.as_ref() {
-            Some(ThreadChangeCase::TaskQuarantined(conflict)) => {
-                if self.task().is_none() || self.task_quarantine.is_set() {
-                    return Err(ThreadError::Invalid("task quarantine"));
-                }
-                self.task_quarantine = (**conflict).clone().into();
-                return Ok(self);
-            }
             Some(ThreadChangeCase::TransferFenceAcquired(fence)) => {
                 if self.transfer_fence.is_some()
                     || self.task().is_some()
@@ -2350,8 +2639,17 @@ impl Evolve<ThreadEvent> for ThreadState {
                 if matches!(change, Some(ThreadChangeCase::Linked(_))) && !old.is_deleted() && {
                     let mut expected = old.clone();
                     expected.links.clone_from(&event_message.links);
+                    // A connector link change records the source revision it came from.
+                    let context = event_message
+                        .sync_import
+                        .as_option()
+                        .and_then(|metadata| metadata.origin.as_option())
+                        .map(|origin| origin.context.clone());
                     if let Some(metadata) = sync_import_mut(&mut expected) {
                         metadata.links.clear();
+                        if let (Some(origin), Some(context)) = (metadata.origin.as_option_mut(), context) {
+                            origin.context = context;
+                        }
                     }
                     expected == *event_message
                 } => {}

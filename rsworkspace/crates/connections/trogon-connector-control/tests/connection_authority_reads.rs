@@ -40,12 +40,6 @@ fn grant_id(value: &str) -> types::ConnectionGrantId {
 
 fn terms(parent: &types::ProjectResourceParent, expires_at: i64) -> grants_v1::ConnectionGrantTerms {
     grants_v1::ConnectionGrantTerms {
-        session_id: MessageField::some(SessionId {
-            value: "session-1".to_owned(),
-        }),
-        execution_attempt_id: "attempt-1".to_owned(),
-        agent_revision_ref: MessageField::some(AgentRevisionRef::default()),
-        plan_digest: MessageField::some(types::Digest::default()),
         connection_ref: MessageField::some(types::ConnectionRef::default()),
         authorization_generation: 1,
         authority_ceiling: MessageField::some(types::AuthorityCeiling::default()),
@@ -66,6 +60,16 @@ fn terms(parent: &types::ProjectResourceParent, expires_at: i64) -> grants_v1::C
             ..Default::default()
         }),
         resource_parent: MessageField::some(parent.clone()),
+        holder: Some(grants_v1::connection_grant_terms::Holder::SessionAttempt(Box::new(
+            grants_v1::SessionAttemptHolder {
+                session_id: MessageField::some(SessionId {
+                    value: "session-1".to_owned(),
+                }),
+                execution_attempt_id: "attempt-1".to_owned(),
+                agent_revision_ref: MessageField::some(AgentRevisionRef::default()),
+                plan_digest: MessageField::some(types::Digest::default()),
+            },
+        ))),
         ..Default::default()
     }
 }

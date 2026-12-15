@@ -309,7 +309,7 @@ fn parse_removals(caller: &Caller, recipients: Vec<Recipient>, reads: &Reads) ->
                 event,
             } => {
                 let selector = grants::github_selector(reads, repository, workflow, branch, event).ok_or(INVALID)?;
-                let legacy_workload = if selector.is_narrowed() {
+                let repository_workload = if selector.is_narrowed() {
                     None
                 } else {
                     reads
@@ -320,7 +320,7 @@ fn parse_removals(caller: &Caller, recipients: Vec<Recipient>, reads: &Reads) ->
                 };
                 GrantRemoval::Github {
                     selector: Box::new(selector),
-                    legacy_workload,
+                    repository_workload,
                 }
             }
             Recipient::App { app } => {
@@ -349,7 +349,7 @@ fn parse_removals(caller: &Caller, recipients: Vec<Recipient>, reads: &Reads) ->
 impl GrantSpec {
     fn parse(self, caller: &Caller, reads: &Reads) -> Result<GrantBundle, ReadError> {
         Ok(GrantBundle {
-            id: format!("g{}", ulid::Ulid::new().to_string().to_ascii_lowercase()),
+            id: format!("g{}", ulid::Ulid::generate().to_string().to_ascii_lowercase()),
             grantees: parse_recipients(caller, self.principals, reads)?,
             can: parse_rules(self.can)?,
             match_subject_first: true,

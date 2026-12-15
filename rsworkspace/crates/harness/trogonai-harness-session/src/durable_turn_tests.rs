@@ -74,6 +74,7 @@ fn result() -> PersistedToolResult {
                     output_tokens: 3,
                     web_search_requests: 0,
                 }),
+                selected_dynamic_tool: None,
             }),
         provider_native: false,
         review_feedback: false,
@@ -740,7 +741,7 @@ fn review_feedback_survives_durable_execution_memory_round_trip() {
             "Security review held this action.",
         )
         .with_review_feedback(review_feedback);
-        let encoded = completed_execution_json(&assistant.execution);
+        let encoded = durable_execution_json(&assistant.execution);
         let decoded = parse_durable_execution(&encoded).expect("execution memory");
         assert_eq!(decoded.tool_steps[0].tool_results[0].review_feedback, review_feedback);
         assert_eq!(

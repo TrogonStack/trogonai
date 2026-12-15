@@ -33,7 +33,6 @@ fn every_event_case_round_trips_with_public_kind_and_protobuf_type() {
         (
             HandleEventCase::Reserved(Box::new(v1::HandleReserved {
                 owner: MessageField::some(owner()),
-                imported: true,
             })),
             "handle.reserved",
             <v1::HandleReserved as buffa::MessageName>::FULL_NAME,
@@ -93,7 +92,6 @@ fn event_decode_rejects_malformed_payload() {
 fn state() -> state_v1::HandleStateSnapshot {
     state_v1::HandleStateSnapshot {
         owner: MessageField::some(owner()),
-        initialized: true,
     }
 }
 

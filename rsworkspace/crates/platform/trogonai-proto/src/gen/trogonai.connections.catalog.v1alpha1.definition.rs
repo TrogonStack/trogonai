@@ -2204,8 +2204,6 @@ pub mod identity_probe {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::identity_probe::Request;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::identity_probe::Request as RequestView;
 }
 /// One response field the probe may read, and which account attribute it
 /// fills. Any other field of the response is discarded.

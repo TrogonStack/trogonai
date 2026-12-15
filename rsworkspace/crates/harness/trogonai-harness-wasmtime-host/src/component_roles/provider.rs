@@ -352,7 +352,11 @@ impl ProviderComponent {
         .await;
         if terminal.load(std::sync::atomic::Ordering::Acquire) {
             Ok(())
-        } else if let Some(error) = accepted_error.lock().expect("provider result lock").take() {
+        } else if let Some(error) = accepted_error
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             Err(error.into())
         } else {
             result
@@ -504,7 +508,10 @@ struct Forward {
 }
 impl Forward {
     fn fail(&mut self, error: ProviderError) -> std::task::Poll<wasmtime::Result<wasmtime::component::StreamResult>> {
-        let mut accepted = self.accepted_error.lock().expect("provider result lock");
+        let mut accepted = self
+            .accepted_error
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if accepted.is_none() {
             *accepted = Some(error);
         }
@@ -526,10 +533,11 @@ impl wasmtime::component::StreamConsumer<State> for Forward {
         if self.cancel.is_cancelled() {
             return self.fail(ProviderError::Cancelled);
         }
-        if self.reserve.is_none() {
-            self.reserve = Some(Box::pin(self.sender.clone().reserve_owned()));
-        }
-        let permit = match self.reserve.as_mut().unwrap().as_mut().poll(cx) {
+        let this = &mut *self;
+        let reserve = this
+            .reserve
+            .get_or_insert_with(|| Box::pin(this.sender.clone().reserve_owned()));
+        let permit = match reserve.as_mut().poll(cx) {
             Poll::Pending => return Poll::Pending,
             Poll::Ready(Ok(permit)) => permit,
             Poll::Ready(Err(_)) => return Poll::Ready(Ok(StreamResult::Dropped)),

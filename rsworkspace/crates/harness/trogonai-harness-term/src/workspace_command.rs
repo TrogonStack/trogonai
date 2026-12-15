@@ -19,10 +19,20 @@ pub(crate) struct HostGitPrograms {
 
 /// The command line `call` runs in the workspace, when `tool` runs one.
 pub(crate) fn command_line(tool: &dyn Tool, call: &ToolCall) -> Option<String> {
-    if tool.spec().permission_target != PermissionTarget::CommandCwd {
+    if !runs_a_command(tool) {
         return None;
     }
-    let arguments: serde_json::Value = serde_json::from_str(&call.arguments_json).ok()?;
+    command_argument(&call.arguments_json)
+}
+
+/// Whether `tool` runs a command in the workspace.
+pub(crate) fn runs_a_command(tool: &dyn Tool) -> bool {
+    tool.spec().permission_target == PermissionTarget::CommandCwd
+}
+
+/// The `command` argument of a call whose arguments are `arguments_json`.
+pub(crate) fn command_argument(arguments_json: &str) -> Option<String> {
+    let arguments: serde_json::Value = serde_json::from_str(arguments_json).ok()?;
     arguments.get("command")?.as_str().map(str::to_owned)
 }
 

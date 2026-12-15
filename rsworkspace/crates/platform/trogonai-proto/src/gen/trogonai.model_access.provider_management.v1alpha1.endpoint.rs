@@ -765,6 +765,4 @@ pub mod provider_endpoint_specification {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_endpoint_specification::Endpoint;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_endpoint_specification::Endpoint as EndpointView;
 }

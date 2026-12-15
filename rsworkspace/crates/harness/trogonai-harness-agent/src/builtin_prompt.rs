@@ -14,7 +14,7 @@ use std::sync::Arc;
 use trogonai_harness_config::PromptPolicy;
 
 pub use trogonai_harness_agent_definition::{
-    DefinitionPart, IDENTITY_SECTION, INTERACTION_SECTION, SAFETY_SECTION, SOURCE_ROUTING_SECTION,
+    DefinitionPart, FINISH_REVIEW, IDENTITY_SECTION, INTERACTION_SECTION, SAFETY_SECTION, SOURCE_ROUTING_SECTION,
     TOOLS_AND_VERIFICATION_SECTION, TURN_GUIDANCE, WORKSPACE_SECTION, builtin_text,
 };
 
@@ -79,6 +79,7 @@ impl AgentDefinition {
     pub fn policy(&self) -> PromptPolicy {
         PromptPolicy::new(self.system_prompt())
             .with_turn_guidance(self.part(DefinitionPart::TurnGuidance).trim_end().to_owned())
+            .with_finish_review(self.part(DefinitionPart::FinishReview).trim_end().to_owned())
     }
 }
 

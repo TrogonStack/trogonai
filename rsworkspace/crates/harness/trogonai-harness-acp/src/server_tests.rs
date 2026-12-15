@@ -2308,6 +2308,30 @@ fn identified_prompt_rejects_a_duplicate_or_changed_input_while_active() {
 }
 
 #[test]
+fn ending_the_connection_leaves_a_named_turn_for_its_retry() {
+    let sink = Collected::default();
+    let mut state = crate::fixture::server_state_writing(sink.clone());
+    state.active_session = Some(crate::fixture::active_session());
+    let handler: Rc<dyn PromptHandler<OfflineTransport>> = Rc::new(WaitForClientCancellation);
+    let prompt = Message {
+        id: Some(RequestId::Integer(30)),
+        method: "session/prompt".to_owned(),
+        params: Some(serde_json::json!({
+            "prompt": [],
+            "_meta": {"trogonai": {"operationId": "turn-cut-off"}}
+        })),
+        ..Message::default()
+    };
+    block_on(start_prompt(&mut state, &prompt, &handler)).expect("admitted");
+
+    block_on(state.shutdown());
+
+    // A cancelled turn would have answered the prompt, and that answer is
+    // what a retry of the operation would get instead of the turn.
+    assert_eq!(sink.frames(), Vec::<String>::new(), "the turn was ended as cancelled");
+}
+
+#[test]
 fn cancelled_identified_prompt_replays_without_starting_another_turn() {
     let sink = Collected::default();
     let mut state = crate::fixture::server_state_writing(sink.clone());
@@ -2697,3 +2721,30 @@ fn changed_host_tool_schemas_report_a_mismatch_without_restoring_old_tools() {
 #[cfg(unix)]
 #[path = "tool_cancellation_tests.rs"]
 mod tool_cancellation_tests;
+
+#[test]
+fn a_replayed_provider_failure_keeps_the_code_a_client_matches_on() {
+    let failed = RpcError::provider_failure(crate::jsonrpc::ProviderFailure::HttpError);
+
+    let replayed = terminal_outcome(execution_terminal(
+        ProtocolVersion::V1,
+        &TerminalOutcome::RpcError(failed.clone()),
+        &crate::prompt_lifecycle::PromptLifecycle::default(),
+    ));
+
+    let written = |error: &RpcError| {
+        let mut writer = crate::jsonrpc::Writer::new(Collected::default());
+        writer
+            .write_error(Some(&RequestId::Integer(1)), error)
+            .expect("the sink accepts it");
+        writer.into_sink().frames()
+    };
+    let TerminalOutcome::RpcError(replayed) = replayed else {
+        panic!("a failed prompt is replayed as an error");
+    };
+    assert_eq!(
+        written(&replayed),
+        written(&failed),
+        "a retry is answered with the same error, data included"
+    );
+}

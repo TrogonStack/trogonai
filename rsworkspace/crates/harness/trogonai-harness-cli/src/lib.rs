@@ -11,6 +11,48 @@
     )
 )]
 
+/// The component `$name` this binary carries, `$wasm`, with the code a release
+/// precompiled from it, `<stem>.cwasm`, when the build was given that code
+/// (see `build.rs`).
+#[cfg(all(
+    any(
+        trogonai_embedded_tool_components,
+        trogonai_embedded_check_tool,
+        trogonai_embedded_contract_checker,
+        trogonai_embedded_contract_approver,
+        trogonai_embedded_herdr_hook,
+        trogonai_embedded_otlp_exporter
+    ),
+    not(trogonai_embedded_precompiled_tool_components)
+))]
+macro_rules! embedded_component {
+    ($name:expr, $wasm:expr, $stem:literal) => {
+        ::trogonai_harness_host_native::EmbeddedComponent::new($name, $wasm)
+    };
+}
+
+/// The component `$name` this binary carries, `$wasm`, with the code a release
+/// precompiled from it, `<stem>.cwasm`, when the build was given that code
+/// (see `build.rs`).
+#[cfg(trogonai_embedded_precompiled_tool_components)]
+macro_rules! embedded_component {
+    ($name:expr, $wasm:expr, $stem:literal) => {
+        // SAFETY: the release that built this binary compiled this code from
+        // the component embedded beside it, for the shared component engine (see
+        // `build.rs` and `mise run harness:release`).
+        unsafe {
+            ::trogonai_harness_host_native::EmbeddedComponent::new($name, $wasm).with_precompiled(include_bytes!(
+                concat!(
+                    env!("TROGONAI_EMBEDDED_PRECOMPILED_TOOL_COMPONENTS"),
+                    "/",
+                    $stem,
+                    ".cwasm"
+                )
+            ))
+        }
+    };
+}
+
 pub mod ask;
 pub mod builtins;
 pub mod check_component;

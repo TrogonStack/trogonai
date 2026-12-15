@@ -22,10 +22,10 @@ pub struct AgentConfigSections {
     pub client_system_prompt: Option<ClientSystemPrompt>,
     /// The skills the agent may reach for, described once.
     pub skills_prompt_section: String,
+    /// Whether `skills_prompt_section` left skills out for size.
+    pub skills_omitted: bool,
     /// The skills the person named by hand, re-sent every step.
     pub explicit_skills_prompt_section: String,
-    /// The tool schemas the model is shown, already serialized.
-    pub gateway_tools_json: String,
     /// What the person's own configuration says about the tools.
     pub custom_tool_guidance: String,
 }
@@ -51,7 +51,12 @@ pub fn build_agent_config<Transport>(
         GatewayTarget::new(handles.cfg.gateway_chat_url.clone(), handles.cfg.gateway_retry_count),
         handles.session.cancel_token.clone(),
     );
-    let mut system_prompt = handles.cfg.prompt_policy.system_prompt().to_owned();
+    let session_policy = handles.session.prompt_policy.borrow().clone();
+    let prompt_policy = session_policy
+        .as_ref()
+        .unwrap_or(&handles.cfg.prompt_policy)
+        .for_route(&settings.provider, &settings.model);
+    let mut system_prompt = prompt_policy.system_prompt().to_owned();
     if !sections.host_instructions.is_empty() {
         if system_prompt.is_empty() {
             system_prompt = sections.host_instructions.clone();
@@ -65,12 +70,15 @@ pub fn build_agent_config<Transport>(
         system_prompt,
         custom_tool_guidance: sections.custom_tool_guidance,
         skills_section: sections.skills_prompt_section,
+        skills_omitted: sections.skills_omitted,
         explicit_skills_section: sections.explicit_skills_prompt_section,
-        turn_guidance: handles.cfg.prompt_policy.turn_guidance().to_owned(),
-        definition: Some(handles.cfg.prompt_policy.digest()),
+        turn_guidance: prompt_policy.turn_guidance().to_owned(),
+        definition: Some(prompt_policy.digest()),
     };
-    config.advertised_tools_json = sections.gateway_tools_json;
-    config.steps = StepBudget::of(settings.agent_step_limit);
+    config.steps = StepBudget::of(settings.agent_step_limit).paced(handles.cfg.step_pacing);
+    config.history = handles.cfg.history_strategy;
+    config.turn_tokens = settings.turn_tokens;
+    config.session_tokens = handles.connection.borrow().session_tokens;
     config.settings.result_limit = settings.max_tool_result_bytes;
     config.settings.fast_mode = settings.fast_mode;
     config.settings.service_tier = settings.service_tier.effective();

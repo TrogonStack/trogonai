@@ -189,7 +189,7 @@ impl<'access> ServerAccessPrecommit<'access> {
     pub fn holds_authority(&self) -> bool {
         self.live_view
             .lock()
-            .expect("the precommit authority lock is never held across a panic")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_some()
     }
 }
@@ -209,10 +209,7 @@ impl PrecommitGuard for &ServerAccessPrecommit<'_> {
                     self.release();
                     return Err(AccessError::Cancelled);
                 }
-                *self
-                    .live_view
-                    .lock()
-                    .expect("the precommit authority lock is never held across a panic") = live;
+                *self.live_view.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = live;
                 Ok(())
             }
             Err(error) => {
@@ -225,7 +222,7 @@ impl PrecommitGuard for &ServerAccessPrecommit<'_> {
     fn release(&self) {
         self.live_view
             .lock()
-            .expect("the precommit authority lock is never held across a panic")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
     }
 }

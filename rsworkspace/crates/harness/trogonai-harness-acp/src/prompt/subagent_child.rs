@@ -216,6 +216,8 @@ where
         };
 
         let handles = self.ctx.handles();
+        // The parent session's tally, which the child's replies are charged to.
+        let parent_spent = handles.session.tokens_spent().await;
         // A session with no workspace runs no child, as before; one that has
         // one roots the child's tools at the child's own session root, which
         // is its worktree when it was isolated.
@@ -255,6 +257,7 @@ where
 
         let (
             skills_prompt_section,
+            skills_omitted,
             skills_snapshot,
             diagnostics_snapshot,
             context_enabled,
@@ -265,6 +268,7 @@ where
             let bounded = connection.skills.bounded_prompt_section(&limits, trace_log_path);
             (
                 bounded.text,
+                bounded.omitted_count > 0,
                 connection.skills.skills().to_vec(),
                 connection.skills.diagnostics().to_vec(),
                 connection.context_enabled,
@@ -277,6 +281,7 @@ where
             authorization,
             credential_source,
             agent_step_limit,
+            turn_tokens,
             fast_mode,
             service_tier,
             routing,
@@ -291,6 +296,7 @@ where
                 // whichever is tighter: delegating must not be a way around
                 // either.
                 settings.agent_step_limit.tighter(settings.subagent_step_limit),
+                settings.turn_tokens,
                 settings.fast_mode,
                 settings
                     .service_tier
@@ -415,15 +421,19 @@ where
             &handles.host.tracer,
             cancel,
         );
+        let prompt_policy = handles
+            .cfg
+            .prompt_policy
+            .for_route(&handles.session.settings().provider, &admission.model);
         let config = Config {
             host,
             tools,
-            system_prompt: handles.cfg.prompt_policy.system_prompt().to_owned(),
+            system_prompt: prompt_policy.system_prompt().to_owned(),
             skills_prompt_section,
+            skills_omitted,
             explicit_skills_prompt_section: explicit_skills.text,
-            turn_guidance: handles.cfg.prompt_policy.turn_guidance().to_owned(),
-            definition: Some(handles.cfg.prompt_policy.digest()),
-            gateway_tools_json: gateway_tools.gateway_tools_json,
+            turn_guidance: prompt_policy.turn_guidance().to_owned(),
+            definition: Some(prompt_policy.digest()),
             custom_tool_guidance: gateway_tools.custom_tool_guidance,
             context_providers: &[],
             context_enabled,
@@ -446,6 +456,14 @@ where
             gateway_retry_count: handles.cfg.gateway_retry_count,
             gateway_chat_url: handles.cfg.gateway_chat_url.clone(),
             agent_step_limit,
+            turn_tokens,
+            // A child has no ceiling of its own here; it draws on the session's.
+            session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
+            parent_budget: Some(trogonai_harness_agent::session_spend::SessionBudget::new(
+                parent_spent,
+                handles.connection.borrow().session_tokens,
+                None,
+            )),
             access_scope: Some(handles.workspace_access.scope(project_root.clone())),
             context_limits: limits,
             agent_stream_provider: crate::server::stream_provider_for(

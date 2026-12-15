@@ -19,6 +19,13 @@ use crate::issues::proto;
 use crate::lookup_index::{Checkpoint, ProjectionError};
 use crate::{Store, board_id};
 
+/// A deletion record, or the history its process replays, that no retry can read.
+///
+/// Catch-up skips such a record so it cannot stall every later deletion on the board.
+#[derive(Debug, thiserror::Error)]
+#[error("unreadable issue deletion history")]
+struct UnreadableDeletionError;
+
 /// Drives the deletion process manager and tracks how far the issue ledger has been reacted to.
 ///
 /// The checkpoint is only a consumer cursor over the ledger: every fact the
@@ -161,6 +168,9 @@ impl DeletionProjection {
             Ok(_) => Ok(()),
             // A resumed or concurrent run already recorded this step.
             Err(CommandError::Decide(DeletionProcessError::AlreadyRecorded)) => Ok(()),
+            Err(error @ CommandError::DecodeEvent(_)) => {
+                Err(anyhow::Error::from(error).context(UnreadableDeletionError))
+            }
             Err(error) => Err(error.into()),
         }
     }
@@ -178,17 +188,15 @@ impl DeletionProjection {
             Ok(_) => Ok(()),
             // A resumed process finds the fence it wrote before the crash.
             Err(CommandError::Decide(FenceError::AlreadyFenced)) => Ok(()),
+            Err(error @ CommandError::DecodeEvent(_)) => {
+                Err(anyhow::Error::from(error).context(UnreadableDeletionError))
+            }
             Err(error) => Err(error.into()),
         }
     }
 }
 
 fn decode_tombstone(payload: &[u8]) -> Result<DeletedIssue> {
-    if payload.first() == Some(&b'{') {
-        return Ok(proto::deleted_issue_from_proto(
-            &trogonai_proto::issues::decode_legacy_tombstone(payload)?,
-        )?);
-    }
     let event = v1::IssueDeleted::decode_from_slice(payload)?;
     Ok(proto::deleted_issue_from_proto(
         event.deleted.as_option().context("missing deletion record")?,
@@ -205,15 +213,40 @@ impl ProjectionApply for Apply<'_> {
 
     async fn apply(&mut self, record: StreamEvent) -> Result<CheckpointSequence, Self::Error> {
         if record.event.r#type == "issue.deleted" {
-            let tombstone = decode_tombstone(&record.event.content)?;
-            self.projection.project(self.board, &tombstone).await?;
+            let tombstone = decode_tombstone(&record.event.content)
+                .and_then(|tombstone| crate::thread_id(&tombstone.id).map(|()| tombstone))
+                .context(UnreadableDeletionError);
+            let projected = match tombstone {
+                Ok(tombstone) => self.projection.project(self.board, &tombstone).await,
+                Err(error) => Err(error),
+            };
+            match projected {
+                Ok(()) => {}
+                Err(error) if error.is::<UnreadableDeletionError>() => tracing::warn!(
+                    board = self.board,
+                    sequence = record.stream_position.as_u64(),
+                    reason = format!("{error:#}"),
+                    "skipping issue deletion that cannot be read"
+                ),
+                Err(error) => return Err(error.into()),
+            }
         }
         Ok(record.stream_position.into())
     }
 }
 
 impl Store {
+    #[cfg(feature = "test-support")]
+    pub fn fail_issue_deletion_catch_up(&mut self) {
+        self.fail_deletion_catch_up = true;
+    }
+
     pub(crate) async fn reconcile_issue_deletions(&self, board: &str) -> Result<()> {
+        #[cfg(feature = "test-support")]
+        anyhow::ensure!(
+            !self.fail_deletion_catch_up,
+            "simulated issue deletion catch-up failure"
+        );
         Box::pin(self.deletions.catch_up(board)).await
     }
 }

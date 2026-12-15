@@ -47,6 +47,7 @@ impl InboxFixture {
                 .await?;
         }
         inbox.sync(true).await?;
+        inbox.register().await?;
         inbox
             .http
             .post(format!("{}/sync/imports", inbox.fixture.mount))

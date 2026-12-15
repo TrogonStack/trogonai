@@ -1,0 +1,17 @@
+edition = "2024";
+
+package trogonai.files.types.v1alpha1;
+
+import "buf/validate/validate.proto";
+
+// ProviderLocation is a location hint the fetcher may use to reach the file,
+// for example a Slack url_private_download. It is never authority: the
+// grant's fixed ceiling decides what may be fetched (ADR#0109), and the hint
+// must match it.
+message ProviderLocation {
+  string download_url = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.uri = true,
+    (buf.validate.field).string.max_len = 2048
+  ];
+}

@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! Front-end composition every trogonai surface shares.
 //!
 //! Startup order, per-turn agent snapshots, session transitions, MCP and
@@ -15,7 +16,6 @@ pub mod app_callbacks;
 pub mod app_mcp_composition;
 pub mod app_mcp_menu_runtime;
 pub mod app_pending_submission_runtime;
-pub mod app_permission_runtime;
 pub mod app_session_runtime;
 pub mod app_skills_composition;
 pub mod app_submission_composition;

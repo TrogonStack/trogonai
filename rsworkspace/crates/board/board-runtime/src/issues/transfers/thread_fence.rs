@@ -96,13 +96,11 @@ impl Store {
         owner: &TransferId,
         action: FenceAction,
     ) -> Result<()> {
-        let historical_home = super::legacy_storage_home(self.stream(), board, thread).await?;
-        let physical = historical_home.as_deref().unwrap_or(board);
         if matches!(action, FenceAction::Release) {
-            self.transfer_artifact_fence(physical, thread, owner.as_str(), true)
+            self.transfer_artifact_fence(board, thread, owner.as_str(), true)
                 .await?;
         }
-        let aggregate = self.aggregate(physical, Family::TransferThread)?;
+        let aggregate = self.aggregate(board, Family::TransferThread)?;
         let command = Fence { action, thread, owner };
         match CommandExecution::new(&aggregate, &command)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)

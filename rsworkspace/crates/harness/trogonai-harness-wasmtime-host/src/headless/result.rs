@@ -200,6 +200,10 @@ impl RunSummary {
 /// `ask`'s `status` for a call: `success` for one that completed, `error`
 /// for one that was denied, cancelled or failed, and `unknown` for one that
 /// may have run without reporting how it ended.
+#[expect(
+    clippy::expect_used,
+    reason = "a JSON value built from strings and maps always serializes"
+)]
 fn tool_call_json(call: &ToolCall) -> Value {
     let status = match call.outcome {
         Some(ToolOutcomeKind::Completed) => "success",
@@ -221,6 +225,10 @@ fn tool_call_json(call: &ToolCall) -> Value {
 /// One stdout line holding `root`, tagged `"type":"result"` first when it
 /// ends a `stream-json` run, the same as `ask`.
 #[must_use]
+#[expect(
+    clippy::expect_used,
+    reason = "a JSON value built from strings and maps always serializes"
+)]
 pub fn result_line(root: Map<String, Value>, stream: bool) -> String {
     let root = if stream {
         let mut tagged = Map::new();

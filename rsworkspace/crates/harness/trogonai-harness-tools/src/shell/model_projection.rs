@@ -40,7 +40,8 @@ struct ModelSnapshot {
     output_truncated: bool,
     #[serde(skip_serializing_if = "is_false")]
     output_incomplete: bool,
-    output_terminal_safe: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_terminal_safe: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     full_output_handle: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -64,6 +65,18 @@ struct ModelSnapshot {
     notice: Option<String>,
 }
 
+impl ModelSnapshot {
+    /// Whether this one result holds everything the command printed. A session
+    /// id means the command was once reported as still running, so part of its
+    /// output went out in an earlier result.
+    fn holds_whole_output(&self) -> bool {
+        matches!(self.state, ObservedState::Completed)
+            && self.session_id.is_none()
+            && !self.output_truncated
+            && !self.output_incomplete
+    }
+}
+
 /// Projects only a known shell envelope; unknown wire fields retain their original representation.
 ///
 /// The output is rewritten here, at request time, rather than when the command
@@ -71,16 +84,27 @@ struct ModelSnapshot {
 /// stays reachable through its handle. The rules are deterministic, so every
 /// request projects the same history to the same bytes.
 ///
+/// A result that shows the whole output drops its handle, which would only read
+/// back text the model already has, and the always-true terminal-safe flag:
+/// every request re-sends the history, so both cost tokens on each later call.
+/// Truncated, rewritten, or partial output keeps them.
+///
 /// `rewrite` is [`rewrites_output`] for the call that produced the result.
 #[must_use]
 pub fn model_snapshot_content(canonical: &str, rewrite: bool) -> Option<String> {
     super::ShellEvidence::parse(canonical)?;
     let mut snapshot: ModelSnapshot = serde_json::from_str(canonical).ok()?;
+    let mut shows_whole_output = snapshot.holds_whole_output();
     if rewrite {
         let rewritten = trogonai_harness_text::rewrite_command_output(&snapshot.output_delta, &RewriteRule::ALL);
         if rewritten.is_rewritten() {
             snapshot.output_delta = rewritten.into_text();
+            shows_whole_output = false;
         }
+    }
+    if shows_whole_output {
+        snapshot.full_output_handle = None;
+        snapshot.output_terminal_safe = snapshot.output_terminal_safe.filter(|safe| !safe);
     }
     if snapshot.session_id.is_none() {
         if snapshot.backend == Some(Backend::Captured) {

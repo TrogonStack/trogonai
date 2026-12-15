@@ -13,11 +13,13 @@ test lists the gathered target in `data`.
 """
 
 load("@rules_python//python:py_test.bzl", "py_test")
+load("@rules_rust//rust:defs.bzl", "rust_common")
 
 _WASM_TOOLS = Label("//.config/bazel:wasm-tools")
 _PROVENANCE = Label("//.config/bazel:harness_provenance")
 _CHECK = Label("//.config/bazel:harness_component_test.py")
 _COMPONENTS_DIR = "rsworkspace/target/components/"
+_PRECOMPILE = Label("//rsworkspace/crates/harness/trogonai-harness-tool-roles:trogonai-precompile-components")
 
 HarnessComponentInfo = provider(
     doc = "A built harness component and the directory the host tests find it in.",
@@ -139,6 +141,35 @@ harness_component_directory = rule(
     attrs = {
         "components": attr.label_list(mandatory = True, providers = [HarnessComponentInfo]),
     },
+)
+
+def _harness_precompiled_components_impl(ctx):
+    triple = ctx.toolchains[rust_common.toolchain_type].target_triple.str
+    directory = ctx.actions.declare_directory(ctx.label.name)
+    arguments = ctx.actions.args()
+    arguments.add(triple)
+    arguments.add(directory.path)
+    arguments.add_all(ctx.files.components)
+    ctx.actions.run(
+        executable = ctx.executable._precompile,
+        arguments = [arguments],
+        inputs = ctx.files.components,
+        outputs = [directory],
+        mnemonic = "HarnessPrecompileComponents",
+        progress_message = "Precompiling harness components for {} into %{{output}}".format(triple),
+    )
+    return [DefaultInfo(files = depset([directory]))]
+
+harness_precompiled_components = rule(
+    implementation = _harness_precompiled_components_impl,
+    doc = """One declared directory holding `<artifact>.cwasm` for each component in `components`,
+precompiled for the target platform's Rust triple by `trogonai-precompile-components`, as
+`mise run harness:release` does, for a release to embed beside the components.""",
+    attrs = {
+        "components": attr.label(mandatory = True, allow_files = True, doc = "A `harness_component_directory`."),
+        "_precompile": attr.label(default = _PRECOMPILE, cfg = "exec", executable = True),
+    },
+    toolchains = [rust_common.toolchain_type],
 )
 
 # The package path names the crate, so the macro takes no name.

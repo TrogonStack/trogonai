@@ -283,7 +283,10 @@ async fn commit_loaded(
     } else if crate::logical_read::validate_state(&state).map_err(|_| NativeEmbedSessionStoreError::Malformed)?
         || retained_projection
     {
-        if !state.reply_usage.retains(&current.reply_usage) || !state.task_contract.retains(&current.task_contract) {
+        if !state.reply_usage.retains(&current.reply_usage)
+            || !state.task_contract.retains(&current.task_contract)
+            || !state.adopted_transcript.retains(&current.adopted_transcript)
+        {
             return Err(NativeEmbedSessionStoreError::Malformed);
         }
         crate::conversation_storage::admit_raw_result_bodies(
@@ -841,8 +844,8 @@ impl NativeEmbedSessionStore {
     pub async fn start_component_child(
         &self,
         state: DurableSessionState,
-    ) -> Result<crate::writable::WritableSession, crate::start::StartError> {
-        crate::start::start_writable_session(&self.store, state, &Options::default(), self.wait(), &self.host()).await
+    ) -> Result<crate::loaded_writable::LoadedWritableSession, crate::start::StartError> {
+        crate::start::start_child_session(&self.store, state, &Options::default(), &self.host()).await
     }
 
     /// Retain the canonical native writer for a component turn.

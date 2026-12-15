@@ -1,7 +1,7 @@
 use super::ScheduleTimerPayload;
 
 #[test]
-fn legacy_timer_payload_bytes_remain_stable_for_retry_matching() -> Result<(), serde_json::Error> {
+fn timer_payload_bytes_remain_stable_for_retry_matching() -> Result<(), serde_json::Error> {
     let payload = ScheduleTimerPayload {
         board: "board-id",
         schedule: "schedule-id",

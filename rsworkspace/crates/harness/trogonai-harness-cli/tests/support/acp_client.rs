@@ -206,6 +206,22 @@ impl AcpClient {
         }
     }
 
+    /// Loads `session` into `cwd` and asserts the agent accepted it.
+    pub fn load_session(&mut self, session: &str, cwd: &Path) {
+        let loaded = self.call(
+            "session/load",
+            json!({"sessionId": session, "cwd": cwd, "mcpServers": []}),
+        );
+        assert!(loaded.get("error").is_none(), "{loaded}");
+    }
+
+    /// Stops the agent the way a lost host does, with no chance to write
+    /// anything more.
+    pub fn kill(mut self) {
+        self.child.kill().expect("the agent is killed");
+        self.child.wait().expect("the agent exits");
+    }
+
     pub fn prompt(&mut self, session: &str, text: &str) -> Value {
         let response = self.call(
             "session/prompt",

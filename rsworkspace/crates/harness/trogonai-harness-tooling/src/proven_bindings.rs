@@ -1,18 +1,19 @@
 //! Facts admission can prove about a call before asking a reviewer.
 
-use trogonai_harness_permissions::classification::{Action, ProvenBindings};
+use trogonai_harness_permissions::classification::{Action, CommandAction, ProvenBindings};
 use trogonai_harness_permissions::command_lex;
 
 use std::path::{Component, Path, PathBuf};
 
 use trogonai_harness_workspace::repository_git_programs;
 
+use crate::command_admission::CommandContext;
 use crate::current_branch;
 
 mod constants;
 use constants::{
-    DIRECTORY_CHANGES, GIT_LOCATION_SETTINGS, GIT_OPTIONS_WITH_VALUE, MAX_NESTED_SCRIPTS, SCOPE_BRACKETS, SCOPE_ENDS,
-    SHELL_WORD_BREAKS,
+    COMMAND_PREFIXES, DIRECTORY_CHANGES, GIT_LOCATION_SETTINGS, GIT_OPTIONS_WITH_VALUE, MAX_NESTED_SCRIPTS,
+    SCOPE_BRACKETS, SCOPE_ENDS, SCRIPT_SHELLS, SHELL_KEYWORDS, SHELL_WORD_BREAKS,
 };
 
 /// What a review may treat as already settled about the call.
@@ -63,6 +64,27 @@ pub async fn proven_bindings_for_action(
     bindings
 }
 
+/// Whether git, run by this command, would also start programs the
+/// repository names, or might: its config or hooks name one, or what they
+/// name could not all be read.
+///
+/// An answer a person gave earlier cannot stand in for one about such a
+/// command. The hooks are listed by name, so a hook script rewritten since
+/// then looks the same as the one they were shown.
+pub async fn command_runs_repository_programs(
+    context: &CommandContext,
+    files: &dyn trogonai_harness_host::FileSystem,
+) -> bool {
+    let action = Action::Command(CommandAction {
+        command: &context.command,
+        resolved_cwd: &context.resolved_cwd,
+        background: context.background,
+        target_os: context.target_os,
+    });
+    let bindings = proven_bindings_for_action(&action, files).await;
+    bindings.repository_git_programs_incomplete || !bindings.repository_git_programs.is_empty()
+}
+
 /// The directories a command would run git in, as far as its text tells.
 #[derive(Debug, PartialEq, Eq)]
 struct GitTargets {
@@ -72,6 +94,10 @@ struct GitTargets {
     /// is only known once the shell expands it, a variable or option that
     /// points git at another repository, or nesting too deep to follow.
     certain: bool,
+    /// Whether a directory change moved the shell somewhere this could not
+    /// follow. It matters only to a git run after it, so it counts against
+    /// `certain` only once git is found.
+    moved_unsure: bool,
 }
 
 /// Where the command would run git.
@@ -85,8 +111,10 @@ fn git_targets(command: &str, cwd: &Path) -> GitTargets {
     let mut targets = GitTargets {
         dirs: Vec::new(),
         certain: true,
+        moved_unsure: false,
     };
     collect_git_targets(command, cwd, MAX_NESTED_SCRIPTS, &mut targets);
+    targets.certain &= !(targets.moved_unsure && !targets.dirs.is_empty());
     targets
 }
 
@@ -100,8 +128,20 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
     };
     let mut dir = cwd.to_path_buf();
     let one_chain = command_is_one_and_chain(command, &argv);
+    let mut names = CommandNames::new(command);
     let mut index = 0;
     while index < argv.len() {
+        if names.is_unknown(&argv, index) {
+            targets.certain = false;
+        }
+        if let Some((script, next)) = handed_script(command, &argv, index) {
+            match (script, depth) {
+                (Some(script), 1..) => collect_git_targets(&script, &dir, depth - 1, targets),
+                _ => targets.certain = false,
+            }
+            index = next;
+            continue;
+        }
         let value = argv[index].value.as_str();
         if GIT_LOCATION_SETTINGS.iter().any(|name| value.starts_with(name)) {
             targets.certain = false;
@@ -120,11 +160,11 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
                     // after it, in the same shell, and only if it worked.
                     let opens_chain = index == 0 || argv.get(index - 1).is_some_and(is_and);
                     let closes_link = argv.get(index + 2).is_none_or(is_and);
-                    targets.certain &= one_chain && opens_chain && closes_link;
+                    targets.moved_unsure |= !(one_chain && opens_chain && closes_link);
                     index += 2;
                 }
                 _ => {
-                    targets.certain = false;
+                    targets.moved_unsure = true;
                     index += 1;
                 }
             }
@@ -170,6 +210,173 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
     }
 }
 
+/// The script a word hands to a shell to run, and where the words after it
+/// start.
+///
+/// `eval` runs its words joined by spaces, and `sh -c` the word after the
+/// option. Either is a command line of its own, whose names this reads as
+/// it reads the outer one, whether or not its text says git. A script an
+/// expansion builds is known only once the outer shell expands it, and it
+/// may then hold any command: it comes back as `None`.
+fn handed_script(command: &str, argv: &[command_lex::ArgvToken<'_>], index: usize) -> Option<(Option<String>, usize)> {
+    let token = &argv[index];
+    let end = simple_command_end(command, argv, index);
+    let words = &argv[index + 1..end];
+    if token.value == "eval" {
+        let script = words.iter().all(|word| literal_shell_token(word.raw)).then(|| {
+            words
+                .iter()
+                .map(|word| word.value.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
+        return Some((script, end));
+    }
+    let name = token.value.rsplit('/').next().unwrap_or_default();
+    if !SCRIPT_SHELLS.contains(&name) {
+        return None;
+    }
+    let handoff = words
+        .iter()
+        .position(|word| word.value.starts_with('-') && !word.value.starts_with("--") && word.value.contains('c'))?;
+    // Only `sh [-flags] -c script` is read. Any other word before the
+    // script (a long option, an option's value, a redirection) or a
+    // script that is not one plain word leaves the script unknown.
+    let plain_flags = words[..=handoff].iter().all(|word| {
+        word.value.len() > 1
+            && word.value[1..]
+                .bytes()
+                .all(|byte| byte.is_ascii_alphabetic() && !b"oO".contains(&byte))
+            && !word.value.starts_with("--")
+            && literal_shell_token(word.raw)
+    });
+    let script = words
+        .get(handoff + 1)
+        .filter(|script| plain_flags && !script.value.starts_with('-') && literal_shell_token(script.raw))
+        .map(|script| script.value.clone());
+    Some((script, end))
+}
+
+/// Where the simple command that word `index` starts ends: at the next
+/// operator, group mark or new line.
+fn simple_command_end(command: &str, argv: &[command_lex::ArgvToken<'_>], index: usize) -> usize {
+    (index + 1..argv.len())
+        .find(|&next| {
+            let gap = command.get(argv[next - 1].end..argv[next].start).unwrap_or_default();
+            is_operator(&argv[next]) || is_group_mark(&argv[next]) || gap.contains('\n')
+        })
+        .unwrap_or(argv.len())
+}
+
+/// Which words of a command sit where a command's name goes.
+///
+/// A name the shell only knows once it expands it, `"$GIT"` or `` `which
+/// git` ``, may be git, and nothing in the text says which repository's
+/// programs it would start.
+struct CommandNames<'command> {
+    command: &'command str,
+    /// Whether the next word is a command's name.
+    expecting: bool,
+    /// Whether the command so far is a prefix such as `sudo`, whose options
+    /// may take the next word as their value.
+    after_prefix: bool,
+    /// Literal words still to pass over as an option's value.
+    option_values: usize,
+    /// Whether the next word is the path a redirection names.
+    redirect_target: bool,
+    /// Where the previous word ended, to see a new line between the two.
+    previous_end: usize,
+}
+
+impl<'command> CommandNames<'command> {
+    const fn new(command: &'command str) -> Self {
+        Self {
+            command,
+            expecting: true,
+            after_prefix: false,
+            option_values: 0,
+            redirect_target: false,
+            previous_end: 0,
+        }
+    }
+
+    const fn start_command(&mut self) {
+        self.expecting = true;
+        self.after_prefix = false;
+        self.option_values = 0;
+        self.redirect_target = false;
+    }
+
+    /// Whether word `index` of `argv` is a command's name that only an
+    /// expansion gives.
+    fn is_unknown(&mut self, argv: &[command_lex::ArgvToken<'_>], index: usize) -> bool {
+        let token = &argv[index];
+        let gap = self.command.get(self.previous_end..token.start).unwrap_or_default();
+        self.previous_end = token.end;
+        let separates = is_operator(token) || is_group_mark(token);
+        if gap.contains('\n') || separates {
+            self.start_command();
+            if separates {
+                return false;
+            }
+        }
+        if !self.expecting {
+            return false;
+        }
+        if self.redirect_target {
+            self.redirect_target = false;
+            return false;
+        }
+        if !token.quoted && command_lex::redirection_kind(&token.value).is_some() {
+            self.redirect_target = true;
+            return false;
+        }
+        let names_a_descriptor = !token.quoted
+            && token.value.bytes().all(|byte| byte.is_ascii_digit())
+            && argv.get(index + 1).is_some_and(|next| {
+                next.start == token.end && !next.quoted && command_lex::redirection_kind(&next.value).is_some()
+            });
+        if names_a_descriptor || is_assignment(&token.value) {
+            return false;
+        }
+        if !literal_shell_token(token.raw) {
+            self.expecting = false;
+            return true;
+        }
+        let value = token.value.as_str();
+        if value.starts_with('-') {
+            // The option may take the next word as its value: that word is
+            // passed over, and the name may still come after it. An option is
+            // never the value of the one before it.
+            self.option_values = usize::from(self.after_prefix);
+            return false;
+        }
+        if self.option_values > 0 {
+            self.option_values -= 1;
+            return false;
+        }
+        if !token.quoted && SHELL_KEYWORDS.contains(&value) {
+            return false;
+        }
+        if COMMAND_PREFIXES.contains(&value) {
+            self.after_prefix = true;
+            return false;
+        }
+        self.expecting = false;
+        false
+    }
+}
+
+/// Whether `word` sets a variable for the command after it, `NAME=value`.
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        name.chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
 impl GitTargets {
     fn add(&mut self, dir: &Path) {
         if !self.dirs.iter().any(|known| known == dir) {
@@ -202,6 +409,12 @@ fn is_operator(token: &command_lex::ArgvToken<'_>) -> bool {
     !token.quoted && matches!(token.value.as_str(), "|" | "||" | "&&" | ";" | "&")
 }
 
+/// Whether `token` opens or closes a subshell or a group, after which a
+/// command's name may come.
+fn is_group_mark(token: &command_lex::ArgvToken<'_>) -> bool {
+    !token.quoted && token.value.len() == 1 && SCOPE_BRACKETS.contains(token.value.as_str())
+}
+
 /// Whether any word of `text` could start git, splitting at whatever a shell
 /// would split at. Over-matching only adds evidence.
 fn mentions_git(text: &str) -> bool {
@@ -220,7 +433,7 @@ fn directory_after(base: &Path, path: &str, targets: &mut GitTargets) -> PathBuf
         .components()
         .any(|component| component == Component::ParentDir)
     {
-        targets.certain = false;
+        targets.moved_unsure = true;
     }
     join(base, path)
 }

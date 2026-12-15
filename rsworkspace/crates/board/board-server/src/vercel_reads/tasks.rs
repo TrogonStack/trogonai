@@ -155,9 +155,9 @@ pub(super) async fn create(
             {
                 return Err(INVALID);
             }
-            start.needs = resolve_needs(&reads, &caller, scope.as_ref(), input.needs).await?;
+            start.needs = Box::pin(resolve_needs(&reads, &caller, scope.as_ref(), input.needs)).await?;
             let mut content = parse_content(input.text.unwrap_or_default(), !attachments.is_empty())?;
-            let settled = mentions::settle(&reads, &caller, scope.as_ref(), &mut content, None).await?;
+            let settled = Box::pin(mentions::settle(&reads, &caller, scope.as_ref(), &mut content, None)).await?;
             (
                 String::new(),
                 path,
@@ -181,7 +181,7 @@ pub(super) async fn create(
                 && input.attachments.is_none()
                 && input.id.is_none() =>
         {
-            let (thread, history) = resolve(&reads, &caller, &ref_id).await?;
+            let (thread, history) = Box::pin(resolve(&reads, &caller, &ref_id)).await?;
             if thread != ref_id {
                 return Err(INVALID);
             }
@@ -201,7 +201,7 @@ pub(super) async fn create(
                 if !rights.contains(&Permission::Label) {
                     return Err(FORBIDDEN);
                 }
-                start.needs = resolve_needs(&reads, &caller, scope.as_ref(), input.needs).await?;
+                start.needs = Box::pin(resolve_needs(&reads, &caller, scope.as_ref(), input.needs)).await?;
             }
             (
                 thread,
@@ -260,7 +260,7 @@ pub(super) async fn create(
         let now = u64::try_from(Utc::now().timestamp_millis()).ok()?;
         task.vercel_claim(&ClaimTokenHash::from_secret(token), now)
     });
-    let Json(mut response) = leases::reply(
+    let Json(mut response) = Box::pin(leases::reply(
         &reads,
         (&caller, scope.as_ref()),
         &receipt.thread_id,
@@ -268,7 +268,7 @@ pub(super) async fn create(
         lease,
         token,
         false,
-    )
+    ))
     .await?;
     settled.add_to(
         &mut response,
@@ -285,7 +285,7 @@ async fn resolve_needs(
 ) -> Result<BTreeSet<String>, ReadError> {
     let mut roots = BTreeSet::new();
     for id in needs {
-        let (root, history) = resolve(reads, caller, &id).await.map_err(|error| {
+        let (root, history) = Box::pin(resolve(reads, caller, &id)).await.map_err(|error| {
             if error.0 == StatusCode::NOT_FOUND {
                 INVALID_NEEDS
             } else {
@@ -324,7 +324,7 @@ pub(super) async fn list(
     }
     let store = &reads.gateway.store;
     let board = &reads.board;
-    let after = after_position(&reads, &caller, scope.as_ref(), query.after.as_deref()).await?;
+    let after = Box::pin(after_position(&reads, &caller, scope.as_ref(), query.after.as_deref())).await?;
     let channel = query.channel.as_deref().map(channel_selector).transpose()?;
     let (board_state, head) =
         tokio::try_join!(store.board_state(board), store.thread_read_head()).map_err(|_| ReadError::UNAVAILABLE)?;
@@ -353,7 +353,7 @@ pub(super) async fn list(
     let mut selected = Vec::new();
     let actor = caller.actor();
     let (principal, _) = author_parts(&actor);
-    for thread in visible_candidates(store, board, &channels).await? {
+    for thread in Box::pin(visible_candidates(store, board, &channels)).await? {
         let Some(history) = visible_history(store, board, &caller, &thread, head).await? else {
             continue;
         };
@@ -433,12 +433,12 @@ pub(super) async fn list(
     } else {
         head
     };
-    refresh_message_authors(
+    Box::pin(refresh_message_authors(
         &reads,
         &caller,
         scope.as_ref(),
         selected.iter_mut().flat_map(|(_, view)| summary_messages(view)),
-    )
+    ))
     .await?;
     Ok(Json(super::wire::encode(super::wire::TaskListResponse {
         tasks: selected.into_iter().map(|(_, view)| view).collect::<Vec<_>>(),
@@ -456,7 +456,7 @@ async fn after_position(
         return Ok(0);
     };
     if after.starts_with("thr-") || after.starts_with("msg-") {
-        let (_, history) = resolve(reads, caller, after).await?;
+        let (_, history) = Box::pin(resolve(reads, caller, after)).await?;
         if let Some(scope) = scope {
             scope.for_read(caller, &channel_of(&history.state)?)?;
         }

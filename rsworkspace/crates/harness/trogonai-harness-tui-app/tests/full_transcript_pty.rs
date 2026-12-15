@@ -3,6 +3,8 @@
 //!
 //! Uses the re-exec/shepherd dance in `support/pty_harness.rs`; see that
 //! module for why each test is gated the way it is.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 #[path = "../../trogonai-harness-cli/tests/support/pty_harness.rs"]
@@ -361,8 +363,77 @@ fn start_wrapping(
         pty.submit(prompt);
         screen.feed(&pty.until(reply));
     }
+    wait_for_settled_footer(&pty, &mut screen, REPLIES[2]);
     screen.feed(&pty_harness::read_master_for(&pty.master, Duration::from_millis(500)));
     (provider, pty, screen)
+}
+
+/// Reads until the turn that ended with `reply` shows its settled footer,
+/// so a view is never captured while that turn still reads `Thinking`.
+fn wait_for_settled_footer(pty: &pty_harness::AcceptancePty, screen: &mut Screen, reply: &str) {
+    let deadline = std::time::Instant::now() + SCREEN_WAIT;
+    while !turn_settled(&screen.text(), reply) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the turn ending in {reply} never settled:\n{}",
+            screen.text()
+        );
+        screen.feed(&pty_harness::read_master_for(&pty.master, Duration::from_millis(100)));
+    }
+}
+
+/// True once the first non-empty row after the last row holding `reply` is a
+/// settled turn footer such as `0s (↑2 ↓4)`.
+fn turn_settled(text: &str, reply: &str) -> bool {
+    let rows: Vec<&str> = text.lines().collect();
+    let Some(at) = rows.iter().rposition(|row| row.contains(reply)) else {
+        return false;
+    };
+    rows[at + 1..]
+        .iter()
+        .map(|row| row.trim())
+        .find(|row| !row.is_empty())
+        .and_then(|row| row.split_whitespace().next())
+        .is_some_and(is_elapsed)
+}
+
+/// Whether `word` is an elapsed time as the TUI prints it: `5s`, `18m0s`,
+/// `1h1m3s`.
+fn is_elapsed(word: &str) -> bool {
+    let mut digits = false;
+    let mut last_unit = None;
+    for c in word.chars() {
+        match c {
+            '0'..='9' => digits = true,
+            'h' | 'm' | 's' if digits => {
+                digits = false;
+                last_unit = Some(c);
+            }
+            _ => return false,
+        }
+    }
+    !digits && last_unit == Some('s')
+}
+
+/// Replaces every elapsed time in `text`, so views captured a second apart
+/// compare equal: `0s (↑2 ↓4)` and `Thinking (1s)` both lose their clock.
+fn without_elapsed_time(text: &str) -> String {
+    let mut normalized = String::with_capacity(text.len());
+    let mut word = String::new();
+    let flush = |word: &mut String, normalized: &mut String| {
+        normalized.push_str(if is_elapsed(word) { "<elapsed>" } else { word });
+        word.clear();
+    };
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut normalized);
+            normalized.push(c);
+        }
+    }
+    flush(&mut word, &mut normalized);
+    normalized
 }
 
 fn inline_view_after_resizing(test: &str, open_while_resizing: bool) -> String {
@@ -390,8 +461,12 @@ fn closing_a_transcript_resized_while_open_leaves_what_an_inline_resize_leaves()
     if pty_harness::acceptance_child_or_skip(TEST) {
         return;
     }
-    let inline = inline_view_after_resizing(TEST, false);
-    let restored = inline_view_after_resizing(TEST, true);
+    let inline = without_elapsed_time(&inline_view_after_resizing(TEST, false));
+    let restored = without_elapsed_time(&inline_view_after_resizing(TEST, true));
+    assert!(
+        inline.contains("<elapsed>"),
+        "the inline view shows no settled turn footer:\n{inline}"
+    );
     assert_eq!(
         restored, inline,
         "closing after a resize left a different inline view than resizing inline"
@@ -579,4 +654,18 @@ fn a_question_that_closes_a_resized_transcript_survives_another_resize() {
         "the chosen answer did not reach the model: {answer}"
     );
     pty.finish();
+}
+
+#[test]
+fn views_a_second_apart_compare_equal_once_elapsed_time_is_removed() {
+    let earlier = "THIRD_REPLY_DONE\n\n  0s (↑2 ↓4)\n• Thinking (1s)\n";
+    let later = "THIRD_REPLY_DONE\n\n  1s (↑2 ↓4)\n• Thinking (1m2s)\n";
+    assert_eq!(without_elapsed_time(earlier), without_elapsed_time(later));
+    assert_eq!(
+        without_elapsed_time("ask · model 3s5"),
+        "ask · model 3s5",
+        "only whole elapsed times are replaced"
+    );
+    assert!(turn_settled(earlier, "THIRD_REPLY_DONE"));
+    assert!(!turn_settled("THIRD_REPLY_DONE\n• Thinking (1s)\n", "THIRD_REPLY_DONE"));
 }

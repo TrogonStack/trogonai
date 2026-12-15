@@ -3,6 +3,8 @@
 //! call runs on a terminal in the workspace, malformed input is refused, and
 //! revoking the tool-call capability cancels an in-flight call.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::path::PathBuf;

@@ -237,9 +237,8 @@ fn a_no_op_is_only_reported_from_a_tool_that_could_have_changed_something() {
     assert!(is_mutation_tool("edit_file"));
     assert!(!is_mutation_tool("read_file"));
 
-    assert!(result_is_noop("write_file", "No changes to /w/note.txt"));
-    assert!(!result_is_noop("read_file", "No changes to /w/note.txt"));
-    assert!(!result_is_noop("write_file", "Wrote /w/note.txt"));
+    assert!(result_is_noop("No changes to /w/note.txt"));
+    assert!(!result_is_noop("Wrote /w/note.txt"));
 }
 
 #[test]
@@ -260,11 +259,7 @@ fn a_mutation_input_names_its_path_whichever_tool_it_came_from() {
         path: "note.txt".to_owned(),
         content: "hi".to_owned(),
     };
-    let edit = MutationInput::Edit {
-        path: "note.txt".to_owned(),
-        old_string: "hi".to_owned(),
-        new_string: "bye".to_owned(),
-    };
+    let edit = MutationInput::edit("note.txt".to_owned(), "hi".to_owned(), "bye".to_owned());
 
     assert_eq!(write.path(), "note.txt");
     assert_eq!(edit.path(), "note.txt");

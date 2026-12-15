@@ -103,6 +103,7 @@ fn registry() -> Registry {
                 input_schema: serde_json::json!({}),
                 risk: ToolRisk::Irreversible,
                 permission_target: PermissionTarget::PathCreateParent,
+                permission_category: None,
             },
         }) as Arc<dyn Tool>)
         .expect("a distinct name");
@@ -308,6 +309,7 @@ fn judge_showing(setup: &Setup, call: &ToolCall) -> (Judged, Option<String>) {
         scope: &scope,
         grants: &setup.grants,
         state: None,
+        answered_now: None,
         review: &review,
         sandbox_default: HostSandboxDefault::None,
         mode: setup.mode,
@@ -573,6 +575,7 @@ fn the_whole_ladder_run_at_once_ends_where_its_halves_do() {
         scope: &scope,
         grants: &setup.grants,
         state: None,
+        answered_now: None,
         review: &review,
         sandbox_default: HostSandboxDefault::None,
         mode: setup.mode,

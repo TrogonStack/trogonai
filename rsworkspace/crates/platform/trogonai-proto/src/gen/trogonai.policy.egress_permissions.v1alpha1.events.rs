@@ -341,6 +341,4 @@ pub mod egress_permission_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::egress_permission_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::egress_permission_event::Event as EventView;
 }

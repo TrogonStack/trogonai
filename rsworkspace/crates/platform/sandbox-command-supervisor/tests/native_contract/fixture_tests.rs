@@ -202,7 +202,8 @@ fn escaped_middle_session_refusal_preserves_root_status_and_owned_absence() -> R
 #[test]
 fn escaped_leaf_fork_refusal_preserves_root_status_and_owned_absence() -> Result<(), Box<dyn std::error::Error>> {
     let _custody = TestCustody::enter();
-    refused_middle(Syscall::Fork, Policy::reject_after(2, libc::EAGAIN), 2, libc::EAGAIN)
+    // The supervisor forks once in its probe and once to spawn the root before the middle forks.
+    refused_middle(Syscall::Fork, Policy::reject_after(3, libc::EAGAIN), 3, libc::EAGAIN)
 }
 
 fn refused_middle(
@@ -216,8 +217,9 @@ fn refused_middle(
     let mut sentinel = Sentinel::start();
     let mut command = Process::new(env!("CARGO_BIN_EXE_sandbox-command-supervisor"));
     let pending = PendingListener::install(&mut command, syscall, policy)?;
-    let mut helper = Harness::start_command(command);
+    let mut helper = Harness::spawn_command(command);
     let listener = pending.start()?;
+    assert!(matches!(helper.next(), Event::Hello { version: VERSION, .. }));
     let identity = helper.initialize("escape-root-exits", &marker, None, None);
     let root = pin(identity);
     sentinel.assert_alive();
@@ -236,9 +238,10 @@ fn refused_middle(
     assert_eq!(report.continued, allowed);
     assert_eq!(report.refused, 1);
     assert_eq!(report.first.len(), allowed + 1);
-    if allowed == 2 {
+    if allowed == 3 {
         assert_eq!(report.first[0].tid, helper.process.id());
-        assert_eq!(report.first[1].tid, identity.pid);
+        assert_eq!(report.first[1].tid, helper.process.id());
+        assert_eq!(report.first[2].tid, identity.pid);
     } else {
         assert_eq!(report.first[0].tid, identity.pid);
     }
@@ -262,9 +265,10 @@ fn fork_refusal_during_full_natural_churn_does_not_lose_family_cleanup() -> Resu
     let marker = directory.path().join("churn");
     let mut sentinel = Sentinel::start();
     let mut command = Process::new(env!("CARGO_BIN_EXE_sandbox-command-supervisor"));
-    let pending = PendingListener::install(&mut command, Syscall::Fork, Policy::reject_once_after(1, libc::EAGAIN))?;
-    let mut helper = Harness::start_command(command);
+    let pending = PendingListener::install(&mut command, Syscall::Fork, Policy::reject_once_after(2, libc::EAGAIN))?;
+    let mut helper = Harness::spawn_command(command);
     let listener = pending.start()?;
+    assert!(matches!(helper.next(), Event::Hello { version: VERSION, .. }));
     let identity = helper.initialize("churn", &marker, None, None);
     let root = pin(identity);
     let released_at = Instant::now();
@@ -304,12 +308,14 @@ fn fork_refusal_during_full_natural_churn_does_not_lose_family_cleanup() -> Resu
     helper.acknowledge();
     let report = listener.finish()?;
     assert_eq!(report.refused, 1);
-    assert!(report.continued > 1);
-    assert_eq!(report.first.len(), 3);
+    assert!(report.continued > 2);
+    assert_eq!(report.first.len(), 4);
     assert_eq!(report.first[0].tid, helper.process.id());
+    assert_eq!(report.first[1].tid, helper.process.id());
     assert!(matches!(report.first[0].action, Action::Continue));
-    assert!(matches!(report.first[1].action, Action::Refuse(libc::EAGAIN)));
-    assert!(matches!(report.first[2].action, Action::Continue));
+    assert!(matches!(report.first[1].action, Action::Continue));
+    assert!(matches!(report.first[2].action, Action::Refuse(libc::EAGAIN)));
+    assert!(matches!(report.first[3].action, Action::Continue));
     sentinel.assert_alive();
     Ok(())
 }

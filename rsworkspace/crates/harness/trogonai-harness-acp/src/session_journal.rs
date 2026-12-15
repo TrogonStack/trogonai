@@ -67,6 +67,10 @@ pub struct SessionJournal {
     attached: Rc<Cell<bool>>,
     fenced: Rc<Cell<bool>>,
     active_input: Rc<RefCell<Option<JournalInputId>>>,
+    /// Names this opening's prompts apart from every earlier one's: a client
+    /// numbers its requests from one again on each connection, so a journal
+    /// reopened by a later connection already holds the same request ids.
+    input_scope: Rc<RefCell<Option<String>>>,
     authority: Rc<RefCell<Option<crate::worker_handoff::WorkerAuthority>>>,
     pub(crate) recorded_read_readmission: Rc<RefCell<Option<crate::recorded_read_resume::RecordedReadReadmission>>>,
     pub(crate) recorded_read_generation: Rc<Cell<u64>>,
@@ -164,6 +168,12 @@ impl SessionJournal {
             journal.append(event).await?;
         }
         Ok(())
+    }
+
+    /// Names the prompts accepted from here on with `scope`, as well as their
+    /// request id.
+    pub(crate) fn scope_inputs(&self, scope: String) {
+        *self.input_scope.borrow_mut() = Some(scope);
     }
 
     /// Whether this session has portable persistence.
@@ -329,7 +339,10 @@ impl SessionJournal {
             .map_err(|_| JournalError::Invalid)?;
         let id = match meta["journalInputId"].as_str() {
             Some(id) => JournalInputId::new(id)?,
-            None => JournalInputId::new(format!("prompt/{request_id}"))?,
+            None => match self.input_scope.borrow().as_deref() {
+                Some(scope) => JournalInputId::new(format!("prompt/{scope}/{request_id}"))?,
+                None => JournalInputId::new(format!("prompt/{request_id}"))?,
+            },
         };
         let existing = state.inputs().iter().find(|stored| stored.input.id == id);
         if let Some(existing) = existing {

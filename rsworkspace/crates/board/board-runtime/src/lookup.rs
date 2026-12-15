@@ -41,7 +41,7 @@ pub struct ActorObservation {
 
 pub(crate) use crate::lookup_index::LookupBuckets;
 pub use crate::lookup_index::Lookups;
-use crate::lookup_index::{bucket, component, dimension, posted, rows};
+use crate::lookup_index::{dimension, rows};
 
 impl Store {
     pub async fn resolve_thread_id(&self, board: &str, caller: &AccessContext, id: &str) -> Result<String> {

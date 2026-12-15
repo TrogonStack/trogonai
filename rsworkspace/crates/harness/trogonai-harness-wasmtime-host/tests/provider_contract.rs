@@ -1,5 +1,7 @@
 //! Provider component contract regression tests.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 const PROVIDER: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../wit/deps/trogonstack-trogonai-provider-0.1.0/provider.wit"

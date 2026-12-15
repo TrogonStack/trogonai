@@ -44,6 +44,30 @@ pub enum ModelFamily {
 }
 
 impl ModelFamily {
+    /// Every family, the unknown one last.
+    pub const ALL: [Self; 6] = [
+        Self::Anthropic,
+        Self::OpenAi,
+        Self::Gemini,
+        Self::Grok,
+        Self::Zai,
+        Self::Unknown,
+    ];
+
+    /// The family's short name, such as `anthropic` or `unknown`, as
+    /// configuration keyed by family spells it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Anthropic => "anthropic",
+            Self::OpenAi => "openai",
+            Self::Gemini => "gemini",
+            Self::Grok => "grok",
+            Self::Zai => "zai",
+            Self::Unknown => "unknown",
+        }
+    }
+
     /// The family a provider-qualified model slug names.
     ///
     /// [`ModelId`] is documented as a "provider-qualified model slug, such as

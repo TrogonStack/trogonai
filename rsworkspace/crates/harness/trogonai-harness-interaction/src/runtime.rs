@@ -3,8 +3,7 @@
 use trogonai_harness_commands::HelpMenu;
 use trogonai_harness_config::{Menu as SettingsMenu, StatuslineMenu, statusline_menu};
 use trogonai_harness_input::{
-    BracketedPaste, ComposerStash, ComposerView, Editor, Gestures, KillRing, MoveIntent, PromptHistory, Resetting,
-    ScalarStream,
+    BracketedPaste, Editor, Gestures, KillRing, MoveIntent, PromptHistory, Resetting, ScalarStream,
 };
 use trogonai_harness_session::usage_menu::State as UsageMenu;
 use trogonai_harness_workspace::DirectoryMenu;
@@ -24,7 +23,6 @@ pub struct Runtime {
     statusline_menu: StatuslineMenu,
     usage_menu: UsageMenu,
     workspace_menu: DirectoryMenu,
-    model_picker_draft: Option<ComposerStash>,
 }
 
 impl Default for Runtime {
@@ -54,7 +52,6 @@ impl Runtime {
             statusline_menu: statusline_menu(),
             usage_menu: UsageMenu::default(),
             workspace_menu: DirectoryMenu::closed(),
-            model_picker_draft: None,
         }
     }
 
@@ -158,40 +155,6 @@ impl Runtime {
     #[must_use]
     pub const fn workspace_menu(&self) -> &DirectoryMenu {
         &self.workspace_menu
-    }
-
-    /// The composer pieces moved together while a catalog borrows the field.
-    pub const fn composer_stash_view(&mut self) -> ComposerView<'_> {
-        ComposerView {
-            editor: &mut self.editor,
-            prompts: &mut self.prompts,
-        }
-    }
-
-    /// Whether the model catalog currently owns the live composer.
-    #[must_use]
-    pub const fn model_picker_draft_is_stashed(&self) -> bool {
-        self.model_picker_draft.is_some()
-    }
-
-    /// Moves the current draft aside for the model catalog.
-    ///
-    /// A stranded earlier stash is restored before the new capture, preserving
-    /// the draft instead of overwriting it.
-    pub fn stash_model_picker_draft(&mut self) {
-        self.restore_model_picker_draft();
-        self.model_picker_draft = Some(ComposerStash::capture(self.composer_stash_view()));
-    }
-
-    /// Restores a draft borrowed by the model catalog.
-    ///
-    /// Returns whether a draft was present.
-    pub fn restore_model_picker_draft(&mut self) -> bool {
-        let Some(stash) = self.model_picker_draft.take() else {
-            return false;
-        };
-        stash.restore(self.composer_stash_view());
-        true
     }
 
     /// Everything a clear or a new session has to let go of, in one borrow.

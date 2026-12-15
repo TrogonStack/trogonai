@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Provider replay text spans are bounded UTF-8 slices of captured output.
 
 use std::sync::Arc;

@@ -14,6 +14,24 @@ fn default_jetstream_request_enables_failure_diagnostics() {
     assert!(FixtureDiagnostics::for_request(&request).is_some());
 }
 
+#[tokio::test]
+async fn a_config_file_server_reads_the_files_its_configuration_names() {
+    let server = ConfigFileTestServer::start(
+        "include \"extra/auth.conf\"\n",
+        &[(
+            "/etc/nats/extra/auth.conf",
+            b"authorization { token: \"from-the-file\" }\n",
+        )],
+    )
+    .await;
+
+    assert!(async_nats::connect(server.address()).await.is_err());
+    async_nats::ConnectOptions::with_token("from-the-file".to_owned())
+        .connect(server.address())
+        .await
+        .expect("connect with the token from the included file");
+}
+
 // Fault injection needs the private, test-owned container handle. Public callers cannot
 // change a fixture's filesystem or readiness conditions.
 #[tokio::test]
@@ -64,7 +82,7 @@ async fn stream_create_evidence_survives_container_teardown() {
     );
     assert!(evidence.contains("AUDIT"));
     assert!(evidence.contains(&id));
-    assert!(evidence.contains("size_rw"));
+    assert!(evidence.contains("size_rw"), "missing container size: {evidence}");
     eprintln!("retained-store-evidence:\n{evidence}");
 }
 
@@ -90,8 +108,10 @@ fn startup_evidence_survives_timeout_cleanup() {
     assert!(stderr.contains("oom_killed"));
     assert!(stderr.contains("sha256:"));
     assert!(stderr.contains("connection_not_attempted"));
+    // The last report is the attempt that reached the readiness timeout.
     let id = stderr
         .lines()
+        .rev()
         .find_map(|line| line.strip_prefix("owned-container="))
         .unwrap();
     tokio::runtime::Runtime::new().unwrap().block_on(assert_removed(id));
@@ -107,15 +127,18 @@ async fn startup_failure_child() {
     if SystemEnv.var_os("NATS_DIAGNOSTIC_FAILURE_CHILD").is_none() {
         return;
     }
-    let request = Nats::default()
-        .with_tag(ATOMIC_BATCH_NATS_IMAGE_TAG)
-        .with_cmd(&NatsServerCmd::default().with_jetstream())
-        .with_log_consumer(|_: &testcontainers_modules::testcontainers::core::logs::LogFrame| {})
-        .with_ready_conditions(vec![WaitFor::message_on_stderr(
-            "deliberately unobserved readiness marker",
-        )]);
-    // The library's existing 60-second startup timeout is unchanged.
-    TestServer::start(request).await;
+    // The library's existing 60-second startup timeout is unchanged. Only a Docker server error is retried,
+    // so the readiness timeout under test still fails the first attempt that reaches it.
+    TestServer::start_retrying(|| {
+        Nats::default()
+            .with_tag(ATOMIC_BATCH_NATS_IMAGE_TAG)
+            .with_cmd(&NatsServerCmd::default().with_jetstream())
+            .with_log_consumer(|_: &testcontainers_modules::testcontainers::core::logs::LogFrame| {})
+            .with_ready_conditions(vec![WaitFor::message_on_stderr(
+                "deliberately unobserved readiness marker",
+            )])
+    })
+    .await;
 }
 
 async fn assert_removed(id: &str) {
@@ -126,4 +149,43 @@ async fn assert_removed(id: &str) {
         result,
         Err(DockerError::DockerResponseServerError { status_code: 404, .. })
     ));
+}
+
+#[test]
+fn container_goes_when_its_test_process_aborts() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "test_support::tests::aborting_child", "--nocapture"])
+        .env("NATS_ABORTING_CHILD", "1")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let id = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("aborting-child-container="))
+        .unwrap_or_else(|| panic!("the child never started its server: {stderr}"))
+        .to_owned();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let docker = docker_client_instance().await.unwrap();
+        while docker.inspect_container(&id, None).await.is_ok() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the container {id} outlived its aborted test process"
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        assert_removed(&id).await;
+    });
+}
+
+/// Starts a server and aborts, so neither its drop nor the signal watchdog runs.
+#[tokio::test]
+async fn aborting_child() {
+    if SystemEnv.var_os("NATS_ABORTING_CHILD").is_none() {
+        return;
+    }
+    let server = CoreTestServer::start().await;
+    eprintln!("aborting-child-container={}", server.0.container.id());
+    std::process::abort();
 }

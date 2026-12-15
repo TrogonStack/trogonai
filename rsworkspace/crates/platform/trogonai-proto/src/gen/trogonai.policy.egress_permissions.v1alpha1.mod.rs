@@ -23,43 +23,6 @@ include!("trogonai.policy.egress_permissions.v1alpha1.set_egress_permission.rs")
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!(
-            "trogonai.policy.egress_permissions.v1alpha1.permission_policy.__view.rs"
-        );
-        include!(
-            "trogonai.policy.egress_permissions.v1alpha1.clear_egress_permission.__view.rs"
-        );
-        include!(
-            "trogonai.policy.egress_permissions.v1alpha1.egress_permission_cleared.__view.rs"
-        );
-        include!(
-            "trogonai.policy.egress_permissions.v1alpha1.egress_permission_initialized.__view.rs"
-        );
-        include!(
-            "trogonai.policy.egress_permissions.v1alpha1.egress_permission_set.__view.rs"
-        );
-        include!("trogonai.policy.egress_permissions.v1alpha1.events.__view.rs");
-        include!("trogonai.policy.egress_permissions.v1alpha1.faults.__view.rs");
-        include!(
-            "trogonai.policy.egress_permissions.v1alpha1.initialize_egress_permission.__view.rs"
-        );
-        include!(
-            "trogonai.policy.egress_permissions.v1alpha1.set_egress_permission.__view.rs"
-        );
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.policy.egress_permissions.v1alpha1.permission_policy.__view_oneof.rs"
-            );
-            include!(
-                "trogonai.policy.egress_permissions.v1alpha1.events.__view_oneof.rs"
-            );
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -90,61 +53,5 @@ pub mod __buffa {
         reg.register_json_any(super::__SET_EGRESS_PERMISSION_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::EgressHostView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressHostOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressDestinationView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressDestinationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionPolicyView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionPolicyOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ClearEgressPermissionView;
-#[doc(inline)]
-pub use self::__buffa::view::ClearEgressPermissionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionClearedView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionClearedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionInitializedView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionInitializedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionSetView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionSetOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionEventView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionCommandInvalidErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionCommandInvalidErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionNotInitializedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionNotInitializedErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionAlreadyInitializedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionAlreadyInitializedErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionSubjectMismatchErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionSubjectMismatchErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::InitializeEgressPermissionView;
-#[doc(inline)]
-pub use self::__buffa::view::InitializeEgressPermissionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SetEgressPermissionView;
-#[doc(inline)]
-pub use self::__buffa::view::SetEgressPermissionOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

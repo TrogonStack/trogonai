@@ -2,6 +2,8 @@
 //! up to ten rows when the terminal leaves room, Up and Down scroll the rows
 //! actually painted, and accepting inserts the chosen path. Skips when tmux is
 //! not installed, mirroring `fresh_session_scrollback_pty.rs`.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 use std::path::PathBuf;

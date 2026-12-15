@@ -18,6 +18,8 @@ pub struct LeaseDispatchAttempt {
     pub epoch: Option<LeaseEpoch>,
     pub idempotency_key: LeaseRequestKey,
     pub accounting: LeaseAccounting,
+    #[serde(default, skip_serializing_if = "crate::CapabilityNeed::is_optional")]
+    pub required_cpu_time_limit: crate::CapabilityNeed,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleanup_reason: Option<LeaseReleasedReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

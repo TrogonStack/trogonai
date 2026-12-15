@@ -53,7 +53,7 @@ fn capacity_and_zero_yield_decisions_happen_before_effects() {
 
 #[test]
 fn managed_execution_defaults_preserve_ordinary_and_interactive_observation_windows() {
-    assert_eq!(DEFAULT_YIELD_TIME_MS, 30_000);
+    assert_eq!(DEFAULT_YIELD_TIME_MS, 120_000);
     assert_eq!(DEFAULT_WAIT_CEILING_MS, 5_000);
 }
 

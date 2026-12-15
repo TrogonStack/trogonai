@@ -14,6 +14,7 @@ impl ScopedRegistrationBinding {
             Some(WireRole::EgressProxy) => WorkloadRole::EgressProxy,
             Some(WireRole::Agent) => WorkloadRole::Agent,
             Some(WireRole::Supervisor) => WorkloadRole::Supervisor,
+            Some(WireRole::Files) => WorkloadRole::Files,
             _ => return Err(RegistrationError::Scope),
         };
         if role == WorkloadRole::Agent {

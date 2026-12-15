@@ -9,7 +9,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use trogonai_harness_agent::attempt_loop::{TurnCredential, TurnProviders};
 use trogonai_harness_agent::context_contract::InitialContextInput;
-use trogonai_harness_agent::finalization::{TurnClosing, TurnClosingError};
+use trogonai_harness_agent::finalization::{PromptOutcome, TurnClosing, TurnClosingError};
 use trogonai_harness_agent::gateway_step::TurnAccounting;
 use trogonai_harness_agent::lifecycle::LifecycleContext;
 use trogonai_harness_agent::local_usage::LocalUsage;
@@ -164,11 +164,9 @@ impl<Transport> SharedTurn<Transport> {
 impl<Transport> InnerToolUsageSink for SharedTurn<Transport> {
     fn record(&self, _tool_name: &ToolName, usage: &ToolUsage) {
         let turn = self.turn.borrow();
-        turn.handles()
-            .session
-            .kernel_turn_usage
-            .borrow_mut()
-            .observe((*usage).into());
+        let session = &turn.handles().session;
+        session.kernel_turn_usage.borrow_mut().observe((*usage).into());
+        session.count_tool_usage((*usage).into());
     }
 }
 
@@ -446,6 +444,23 @@ impl<Transport> RecoveryCheckpointStore for SharedTurn<Transport> {
     }
 }
 
+impl<Transport: HttpTransport + Clone + 'static> SharedTurn<Transport> {
+    /// The session's MCP catalog and this step's advertisement, when native MCP is admitted.
+    fn admitted_mcp_catalog(
+        &self,
+    ) -> Option<(
+        super::mcp_catalog::SessionMcpCatalog<Transport>,
+        super::mcp_catalog::StepMcpAdvertisement,
+    )> {
+        let turn = self.turn.borrow();
+        turn.native_mcp_admission.as_ref()?;
+        Some((
+            super::mcp_catalog::SessionMcpCatalog::new(turn.handles().clone(), turn.captured().clone()),
+            turn.mcp_advertisement.clone(),
+        ))
+    }
+}
+
 #[async_trait(?Send)]
 impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Transport> {
     async fn resolve_unselected_mcp_tool(
@@ -455,15 +470,8 @@ impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Tra
         Option<trogonai_harness_agent::tool_contracts::SelectedDynamicTool>,
         trogonai_harness_agent::runtime_deps::ToolInquiryFailed,
     > {
-        let (catalog, advertisement) = {
-            let turn = self.turn.borrow();
-            if turn.native_mcp_admission.is_none() {
-                return Ok(None);
-            }
-            (
-                super::mcp_catalog::SessionMcpCatalog::new(turn.handles().clone(), turn.captured().clone()),
-                turn.mcp_advertisement.clone(),
-            )
+        let Some((catalog, advertisement)) = self.admitted_mcp_catalog() else {
+            return Ok(None);
         };
         let answer = trogonai_harness_mcp::runtime::DynamicToolCatalog::schema_for(
             &catalog,
@@ -487,6 +495,34 @@ impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Tra
             schema_json: payload.model_output,
             mcp_binding: payload.binding,
         }))
+    }
+
+    async fn upfront_mcp_tools(&self) -> trogonai_harness_agent::tool_contracts::UpfrontMcpTools {
+        let Some((catalog, advertisement)) = self.admitted_mcp_catalog() else {
+            return trogonai_harness_agent::tool_contracts::UpfrontMcpTools::default();
+        };
+        let upfront = catalog.upfront_tools().await;
+        let chosen = upfront.tools.len();
+        let tools = upfront
+            .tools
+            .into_iter()
+            .filter_map(|tool| {
+                let name = ToolName::new(tool.name.as_str()).ok()?;
+                let payload = trogonai_harness_mcp::runtime::SchemaPayload {
+                    model_output: tool.schema_json,
+                    notice: None,
+                    binding: tool.mcp_binding,
+                };
+                matches!(advertisement.record_resolved(&name, &payload), Ok(true)).then(|| {
+                    trogonai_harness_agent::tool_contracts::SelectedDynamicTool {
+                        name: tool.name,
+                        schema_json: payload.model_output,
+                        mcp_binding: payload.binding,
+                    }
+                })
+            })
+            .collect();
+        trogonai_harness_agent::tool_contracts::UpfrontMcpTools::offered(tools, chosen, upfront.complete)
     }
 
     /// See [`ToolCallExecutionPrelude`] for why the two synchronous halves cannot be collapsed
@@ -562,6 +598,10 @@ impl<Transport> ToolLifecycleSink for SharedTurn<Transport> {
 
 #[async_trait(?Send)]
 impl<Transport> TurnClosing for SharedTurn<Transport> {
+    fn record_stop(&self, outcome: PromptOutcome) {
+        self.turn.borrow_mut().record_stop(outcome);
+    }
+
     async fn finalize_turn(
         &self,
         turn: TurnId,
@@ -585,7 +625,7 @@ impl<Transport> TurnClosing for SharedTurn<Transport> {
 
     async fn propagate_history_turn(&self, turn: HistoryTurn) -> Result<(), TurnClosingError> {
         let mut turn_ctx = self.detached();
-        turn_ctx.set_stop_reason(self.turn.borrow().stop_reason());
+        turn_ctx.take_ending_of(&self.turn.borrow());
         turn_ctx
             .propagate_history_turn(turn)
             .await
@@ -992,15 +1032,19 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
 
         let limits = handles.context_limits;
         let trace_log_path = handles.host.tracer.log_path();
-        let (skills_prompt_section, skills_snapshot, diagnostics_snapshot) = {
-            let connection = handles.connection.borrow();
-            let bounded = connection.skills.bounded_prompt_section(&limits, trace_log_path);
-            (
-                bounded.text,
-                connection.skills.skills().to_vec(),
-                connection.skills.diagnostics().to_vec(),
-            )
-        };
+        let (skills_prompt_section, skills_omitted, skills_snapshot, diagnostics_snapshot) =
+            if handles.cfg.composed_tools_only {
+                (String::new(), false, Vec::new(), Vec::new())
+            } else {
+                let connection = handles.connection.borrow();
+                let bounded = connection.skills.bounded_prompt_section(&limits, trace_log_path);
+                (
+                    bounded.text,
+                    bounded.omitted_count > 0,
+                    connection.skills.skills().to_vec(),
+                    connection.skills.diagnostics().to_vec(),
+                )
+            };
         let catalog = Catalog {
             skills: &skills_snapshot,
             diagnostics: &diagnostics_snapshot,
@@ -1046,8 +1090,8 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             host_instructions,
             client_system_prompt: handles.session.client_system_prompt.borrow().clone(),
             skills_prompt_section,
+            skills_omitted,
             explicit_skills_prompt_section: explicit_skills.text,
-            gateway_tools_json: projection.gateway_tools_json,
             custom_tool_guidance: projection.custom_tool_guidance,
         };
         if let Err(error) = handles
@@ -1309,6 +1353,8 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             .is_some()
             .then_some(&subagent_status_renderer as &dyn trogonai_harness_types::SubagentStatusRenderer);
         *handles.session.kernel_turn_usage.borrow_mut() = ProviderUsage::default();
+        // Seeded before the turn sends anything, so every reply it accepts is counted.
+        let tokens_spent = handles.session.tokens_spent().await;
         handles.session.context_used.set(ContextUsed::NONE);
         handles.session.steering.begin(job.turn_id);
         // Its own context, so a hook call never borrows the turn's.
@@ -1336,6 +1382,17 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             .is_writable()
             .then_some(&shared as &dyn SessionWriterCheck);
 
+        // A hook the embedding host gave this session wins over the launch's.
+        let mut model_call_hook = handles.cfg.model_call_hook.clone();
+        if let Some(hook) = handles.session.model_call_hook.borrow().clone() {
+            model_call_hook = Some(hook);
+        }
+        // Only a hook can send a conversation the turns would not lay out, and
+        // only a writable log has a place to keep it, so a session without
+        // both reads and writes nothing here.
+        let adopted_transcripts = (model_call_hook.is_some() && handles.session.log.is_writable()).then(|| {
+            crate::adopted_transcripts::SessionTranscripts::new(handles.session.log.clone(), Rc::clone(&handles.host))
+        });
         let seams = TurnRunSeams {
             capabilities: &shared,
             surface: &shared,
@@ -1366,6 +1423,8 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             progress: None,
             semantic: None,
             usage: Some(&shared),
+            session_spent: Some(tokens_spent),
+            parent_budget: None,
             rejected: Some(&outcomes),
             failed: Some(&outcomes),
             full_detail: Some(&shared),
@@ -1382,6 +1441,10 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             context: TraceContext::default(),
             steering: Some(&mut steering),
             subagent_status_renderer,
+            model_call: model_call_hook.as_deref(),
+            adoptions: adopted_transcripts
+                .as_ref()
+                .map(|transcripts| transcripts as &dyn trogonai_harness_agent::model_call_hook::AdoptedTranscripts),
         };
         let turn_run = TurnRun {
             config: &config,
@@ -1424,6 +1487,9 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         );
 
         let prompt_result = run_prompt(seams, turn_run).await;
+        if let Err(error) = handles.session.persist_tool_usage(&handles.host).await {
+            trace_log!(handles.host.tracer, "acp", "tool model usage not recorded: {error}");
+        }
         if let Some(active) = handles.session.contract.current()
             && let Err(error) = handles
                 .session
@@ -1470,6 +1536,8 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         }
 
         parsed.borrow_mut().retain_image_snapshots();
+        // A summary replaces the prefix the keep-alive would re-send.
+        super::history_summary::summarize_if_due(&handles, &ending).await;
         super::cache_keepalive::maybe_start(&handles);
 
         Ok(ending)

@@ -16,6 +16,10 @@ pub(crate) const SCOPE_EMPTY_TIMEOUT: std::time::Duration = std::time::Duration:
 #[cfg(target_os = "linux")]
 pub(crate) const ADOPTED_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
+/// How long a client has to confirm it got its command's exit code. One that does not
+/// (stopped, or killed just then) has its lease logged as not clean, and released.
+pub(crate) const COLLECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// How long a client whose daemon went away waits for the next one to listen.
 pub(crate) const RECONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 pub(crate) const RECONNECT_POLL: std::time::Duration = std::time::Duration::from_millis(100);

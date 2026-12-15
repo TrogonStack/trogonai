@@ -6,6 +6,9 @@ use trogon_decider_runtime::{CommandId, StreamPosition};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_policy_eval::egress_history::{ChangeEgressHistory, InitializeEgressHistory};
 use trogonai_proto::agents::agents::v1alpha1::{AgentConfigurationRef, Digest as ConfigurationDigest};
+use trogonai_proto::connections::grants::v1alpha1::{
+    ConnectionGrantTerms, SessionAttemptHolder, connection_grant_terms,
+};
 use trogonai_proto::policy::egress_permissions::v1alpha1::{
     ClearEgressPermission, EgressDestination, EgressPermissionPolicy, InitializeEgressPermission,
 };
@@ -51,7 +54,7 @@ impl SessionEgressContextSource for ClearDuringObservation {
 
 fn query() -> EgressQuery {
     let mut grant = fixture().grant.terms;
-    grant.agent_revision_ref = MessageField::some(AgentRevisionRef {
+    session_holder_mut(&mut grant).agent_revision_ref = MessageField::some(AgentRevisionRef {
         agent_id: "agent-1".to_owned(),
         revision_number: 3,
         configuration: MessageField::some(AgentConfigurationRef {
@@ -66,6 +69,13 @@ fn query() -> EgressQuery {
         grant,
         connection_ref: connection_ref(),
         destination: destination(),
+    }
+}
+
+fn session_holder_mut(terms: &mut ConnectionGrantTerms) -> &mut SessionAttemptHolder {
+    match terms.holder.as_mut() {
+        Some(connection_grant_terms::Holder::SessionAttempt(holder)) => holder,
+        _ => panic!("expected SessionAttempt holder"),
     }
 }
 
@@ -192,7 +202,7 @@ async fn refuses_scope_mismatch_or_withdrawal_during_observation() {
     let egress = ScopedEgressPolicy::new(ProtectedSessionEgress::new(authority.clone(), permissions.clone()));
 
     let mut foreign = query.clone();
-    foreign.grant.execution_attempt_id = "other-attempt".to_owned();
+    session_holder_mut(&mut foreign.grant).execution_attempt_id = "other-attempt".to_owned();
     assert_eq!(
         egress.effective_egress(foreign).await,
         Err(AdmissionError::Denied("egress context scope"))

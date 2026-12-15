@@ -13,13 +13,9 @@ impl Store {
         owner: &str,
         transfer: &str,
         action: ClaimAction,
-        legacy: Option<String>,
     ) -> Result<Reserved> {
         let key = reservation_id(identity);
         let aggregate = self.aggregate(board, Family::Reservation)?;
-        if let Some(prior) = legacy {
-            self.reserve(board, identity, &prior, || async { Ok(None) }).await?;
-        }
         let command = TransferClaim {
             key: &key,
             owner,

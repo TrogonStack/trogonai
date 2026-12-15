@@ -3,7 +3,7 @@ use super::*;
 #[path = "workload_reply_prefix_tests.rs"]
 mod reply_prefix_tests;
 
-const WORKLOAD_ARGS: [&str; 23] = [
+const WORKLOAD_ARGS: [&str; 21] = [
     "trogon-egress-proxy",
     "--policy-bucket",
     "EGRESS_POLICY",
@@ -13,8 +13,6 @@ const WORKLOAD_ARGS: [&str; 23] = [
     "unix:///run/spire/sockets/agent.sock",
     "--workload-spiffe-id",
     "spiffe://trogon.example/service/egress",
-    "--registration-bucket",
-    "WORKLOAD_REGISTRATIONS",
     "--registration-fence",
     "1",
     "--trust-domain",
@@ -62,7 +60,14 @@ fn workload_profile_preserves_exact_registration_scope_and_recovery_fence() {
     assert_eq!(local.tenant(), "acme");
     assert_eq!(local.project(), "payments");
     assert_eq!(workload.identity().recovery_fence().get(), 1);
-    assert_eq!(workload.registration_bucket(), "WORKLOAD_REGISTRATIONS");
+    let live = trogon_workload_registration::LiveRegistration::new(
+        "acme",
+        "payments",
+        "trogon.example",
+        std::num::NonZeroU64::MIN,
+    )
+    .expect("scope");
+    assert_eq!(workload.registration_bucket(), live.bucket());
     assert_eq!(workload.registration_key(), "t61636d65.p7061796d656e7473");
 }
 
@@ -80,7 +85,7 @@ fn workload_profile_cannot_fall_back_to_disk_keys_or_static_policy() {
 
 #[test]
 fn workload_profile_requires_every_registration_field() {
-    for option in ["--workload-spiffe-id", "--registration-bucket", "--registration-fence"] {
+    for option in ["--workload-spiffe-id", "--registration-fence"] {
         let mut arguments = WORKLOAD_ARGS.to_vec();
         let at = arguments
             .iter()
@@ -92,11 +97,10 @@ fn workload_profile_requires_every_registration_field() {
 }
 
 #[test]
-fn workload_profile_rejects_network_endpoints_wrong_domains_and_wildcard_buckets() {
+fn workload_profile_rejects_network_endpoints_and_wrong_domains() {
     for (option, value) in [
         ("--workload-api-endpoint", "tcp://127.0.0.1:8081"),
         ("--workload-spiffe-id", "spiffe://other.example/service/egress"),
-        ("--registration-bucket", "REGISTRATIONS.>"),
     ] {
         let mut arguments = WORKLOAD_ARGS;
         let at = arguments

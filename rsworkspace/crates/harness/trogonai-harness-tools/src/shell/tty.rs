@@ -18,7 +18,7 @@ use trogonai_harness_terminal::authority::{
 };
 use trogonai_harness_terminal::input::{ClosePolicy, Signal, WritePayload};
 use trogonai_harness_terminal::lifecycle::Lifecycle;
-use trogonai_harness_terminal::managed_observer::{self, Observer};
+use trogonai_harness_terminal::managed_observer::{self, Observer, ScreenRead};
 use trogonai_harness_terminal::operation::{
     AuthorityPreparation, ProofSource, UnmintableAuthority, mint_start_persistence,
 };
@@ -26,7 +26,9 @@ use trogonai_harness_terminal::request::{
     ActionRequest, CloseRequest, SessionTimeout, SignalRequest, StartRequest, StartTarget, StartWait, WaitRequest,
     WriteIntent, WriteRequest,
 };
-use trogonai_harness_terminal::result::{ActionOutcome, ActionResult, StructuredError, StructuredErrorCode};
+use trogonai_harness_terminal::result::{
+    ActionOutcome, ActionResult, StructuredError, StructuredErrorCode, WaitResult,
+};
 use trogonai_harness_terminal::shell::{Backend, ReturnCondition, ShellSpec};
 use trogonai_harness_terminal::store::profile_store::OwnerAuthorityReload;
 use trogonai_harness_terminal::text::{AbsolutePath, AuthorityText, CommandText, NotBoundedText, ShellPath};
@@ -43,7 +45,9 @@ use super::resolution::resolve_cwd;
 use super::snapshot::status_from_outcome;
 
 mod constants;
+mod drain;
 use constants::{AUTHORITY_UNAVAILABLE, CONTROL_SETTLEMENT_BUDGET, INVALID_REQUEST, TIMEOUT_EXPIRED, TRACE_SCOPE};
+use drain::SlicedWait;
 
 /// Everything one TTY shell call needs besides the shared execution context.
 pub struct ShellTerminalWiring<'a, 'client> {
@@ -160,7 +164,8 @@ pub async fn call_tty_run(
     };
     let mut proof_source = EntropyProofSource(wiring.entropy);
     let persistence = mint_start_persistence(&mut proof_source, preparation).map_err(map_unmintable_authority)?;
-    let wait = match NonZeroU32::new(input.yield_time_ms) {
+    let first_slice_ms = drain::first_slice_ms(input.yield_time_ms);
+    let wait = match NonZeroU32::new(first_slice_ms) {
         None => StartWait::Started,
         Some(yield_ms) => StartWait::Until {
             condition: ReturnCondition::Exit,
@@ -198,18 +203,45 @@ pub async fn call_tty_run(
         }
     };
     let session_id = started.session.session_id.as_str().to_owned();
+    let cwd_display = cwd.display().to_string();
     let mut published = false;
+    let mut registered_early = false;
     let runtime = Arc::clone(&ctx.runtime);
     let result = async {
         let initial_state = managed_observer::snapshot_state(&started.session, Some(started.outcome));
-        let observed = observe_tty(wiring, &ctx, &session_id, initial_state, None).await?;
+        let mut sliced = TtyDrain {
+            wiring: &mut *wiring,
+            ctx: &ctx,
+            session_id: &session_id,
+            registration: Registration::Pending {
+                command,
+                cwd: &cwd_display,
+            },
+            repainted: false,
+        };
+        let waited = drain::finish_wait(&mut sliced, initial_state, input.yield_time_ms).await;
+        let screen = sliced.final_screen();
+        if matches!(sliced.registration, Registration::Done) {
+            registered_early = true;
+            capacity_reserved = false;
+        }
+        let state = waited?;
+        let observed = observe_tty(
+            wiring,
+            &ctx,
+            &session_id,
+            state,
+            ctx.runtime.tty_cursor_for(&session_id),
+            screen,
+        )
+        .await?;
         finalize_completed_tty(wiring, &session_id, observed.state).await?;
         let prepared = ctx
             .runtime
             .register_tty(TtyUpdate {
                 execution_id: session_id.clone(),
                 command: command.to_owned(),
-                cwd: Some(cwd.display().to_string()),
+                cwd: Some(cwd_display.clone()),
                 state: observed.state,
                 output: observed.output,
                 replay_output: Some(observed.replay_output),
@@ -218,7 +250,7 @@ pub async fn call_tty_run(
                 error_name: observed.timed_out.then(|| TIMEOUT_EXPIRED.to_owned()),
                 max_output_bytes: ctx.max_command_output_bytes,
                 published_running: observed.state == SnapshotState::Running,
-                capacity_reserved: true,
+                capacity_reserved: !registered_early,
                 replay_capability: Arc::clone(&ctx.replay_capability),
             })
             .await
@@ -230,6 +262,9 @@ pub async fn call_tty_run(
     .await;
     if !published {
         close_tty_best_effort(wiring, &session_id).await;
+        if registered_early {
+            runtime.discard_unpublished_tty(&session_id).await;
+        }
     }
     if capacity_reserved {
         runtime.release_tty_capacity();
@@ -260,8 +295,7 @@ pub async fn call_tty_interact(
     }
     let mut accepted_bytes = None;
     if !chars.is_empty() {
-        let session =
-            SessionId::new(session_id).map_err(|_| ShellCallError::Runtime(runtime_failure(&InvalidBackendError)))?;
+        let session = tty_session(session_id)?;
         let ready = execute_authorized_terminal(wiring, &session, wait_started_request(&session))
             .await
             .map_err(map_execute_error)?;
@@ -328,25 +362,30 @@ pub async fn call_tty_interact(
         .reserve_external_wait(session_id)
         .map_err(|error| ShellCallError::Runtime(runtime_failure(&error)))?;
     let observed = async {
+        let mut screen = ScreenRead::WhenRepainted;
         if state == SnapshotState::Running && yield_time_ms != 0 {
-            let session = SessionId::new(session_id)
-                .map_err(|_| ShellCallError::Runtime(runtime_failure(&InvalidBackendError)))?;
-            let waited = execute_authorized_terminal(wiring, &session, wait_exit_request(&session, yield_time_ms))
-                .await
-                .map_err(map_execute_error)?;
-            let result = match waited {
-                ActionOutcome::Failure(failure) => return Err(clone_terminal_failure(failure)),
-                ActionOutcome::Success(ActionResult::Wait(value)) => value,
-                ActionOutcome::Success(_) => {
-                    return Err(ShellCallError::Runtime(runtime_failure(&InvalidTerminalResultError)));
-                }
+            let mut sliced = TtyDrain {
+                wiring: &mut *wiring,
+                ctx: &ctx,
+                session_id,
+                registration: Registration::Published,
+                repainted: false,
             };
-            state = managed_observer::snapshot_state(&result.session, Some(result.outcome));
+            state = drain::wait_sliced(&mut sliced, yield_time_ms).await?;
+            screen = sliced.final_screen();
         }
         if accepted_bytes.is_some() && yield_time_ms == 0 {
             wiring.timer.sleep(Duration::from_millis(100)).await;
         }
-        observe_tty(wiring, &ctx, session_id, state, ctx.runtime.tty_cursor_for(session_id)).await
+        observe_tty(
+            wiring,
+            &ctx,
+            session_id,
+            state,
+            ctx.runtime.tty_cursor_for(session_id),
+            screen,
+        )
+        .await
     }
     .await;
     if ctx.runtime.external_wait_preempted(session_id, waiter_id) {
@@ -390,8 +429,7 @@ pub async fn call_tty_stop(
         .ok_or_else(|| ShellCallError::Unavailable(super::errors::unavailable()))?;
     ensure_owned_tty_indexed(&ctx, wiring, session_id).await?;
     ctx.runtime.preempt_wait(session_id);
-    let session =
-        SessionId::new(session_id).map_err(|_| ShellCallError::Runtime(runtime_failure(&InvalidBackendError)))?;
+    let session = tty_session(session_id)?;
     let signaled = execute_authorized_terminal(wiring, &session, signal_request(&session, input.force))
         .await
         .map_err(map_execute_error)?;
@@ -402,16 +440,7 @@ pub async fn call_tty_stop(
             return Err(ShellCallError::Runtime(runtime_failure(&InvalidTerminalResultError)));
         }
     }
-    let waited = execute_authorized_terminal(wiring, &session, wait_exit_request(&session, 2_000))
-        .await
-        .map_err(map_execute_error)?;
-    let wait_result = match waited {
-        ActionOutcome::Failure(failure) => return Err(clone_terminal_failure(failure)),
-        ActionOutcome::Success(ActionResult::Wait(value)) => value,
-        ActionOutcome::Success(_) => {
-            return Err(ShellCallError::Runtime(runtime_failure(&InvalidTerminalResultError)));
-        }
-    };
+    let wait_result = wait_exit(wiring, &session, 2_000).await?;
     let stopped_status = status_from_outcome(wait_result.outcome);
     let observed = observe_tty(
         wiring,
@@ -419,6 +448,7 @@ pub async fn call_tty_stop(
         session_id,
         managed_observer::snapshot_state(&wait_result.session, Some(wait_result.outcome)),
         ctx.runtime.tty_cursor_for(session_id),
+        ScreenRead::WhenRepainted,
     )
     .await?;
     let closed = execute_authorized_terminal(wiring, &session, close_request(&session, input.force))
@@ -756,8 +786,7 @@ async fn finalize_completed_tty(
     if !matches!(state, SnapshotState::Completed(_)) {
         return Ok(());
     }
-    let session =
-        SessionId::new(session_id).map_err(|_| ShellCallError::Runtime(runtime_failure(&InvalidBackendError)))?;
+    let session = tty_session(session_id)?;
     let closed = execute_authorized_terminal(wiring, &session, close_request(&session, false))
         .await
         .map_err(map_execute_error)?;
@@ -820,13 +849,137 @@ async fn observe_tty<'a, 'w, 'client>(
     session_id: &str,
     state: SnapshotState,
     previous_cursor: Option<TtyCursor>,
+    screen: ScreenRead,
 ) -> Result<managed_observer::Observation, ShellCallError> {
-    let session =
-        SessionId::new(session_id).map_err(|_| ShellCallError::Runtime(runtime_failure(&InvalidBackendError)))?;
+    let session = tty_session(session_id)?;
     observer(wiring, ctx)
-        .observe(&session, state, previous_cursor)
+        .observe(&session, state, previous_cursor, screen)
         .await
         .map_err(map_observe_error)
+}
+
+/// Parses the id of a TTY session this registry handed out.
+fn tty_session(session_id: &str) -> Result<SessionId, ShellCallError> {
+    SessionId::new(session_id).map_err(|_| ShellCallError::Runtime(runtime_failure(&InvalidBackendError)))
+}
+
+/// Waits up to `ceiling_ms` for a session to exit.
+async fn wait_exit(
+    wiring: &mut ShellTerminalWiring<'_, '_>,
+    session: &SessionId,
+    ceiling_ms: u32,
+) -> Result<Box<WaitResult>, ShellCallError> {
+    let waited = execute_authorized_terminal(wiring, session, wait_exit_request(session, ceiling_ms))
+        .await
+        .map_err(map_execute_error)?;
+    match waited {
+        ActionOutcome::Failure(failure) => Err(clone_terminal_failure(failure)),
+        ActionOutcome::Success(ActionResult::Wait(value)) => Ok(value),
+        ActionOutcome::Success(_) => Err(ShellCallError::Runtime(runtime_failure(&InvalidTerminalResultError))),
+    }
+}
+
+/// Where a waiting TTY session stands in the registry.
+enum Registration<'a> {
+    /// A run still in its first wait, not in the registry yet.
+    Pending { command: &'a str, cwd: &'a str },
+    /// A run that entered the registry during its first wait, unpublished, taking its reserved
+    /// capacity.
+    Done,
+    /// A session the model already knows about.
+    Published,
+}
+
+/// A TTY wait that reads the session's output into the registry between slices.
+///
+/// A run is not in the registry until its first wait is over, so a run that is still waiting
+/// enters it on the first read, without being published as running and without anything being
+/// delivered; the result at the end of the wait publishes and delivers it as before.
+struct TtyDrain<'a, 'w, 'client, 'c> {
+    wiring: &'a mut ShellTerminalWiring<'w, 'client>,
+    ctx: &'a ShellExecutionContext<'c>,
+    session_id: &'a str,
+    registration: Registration<'a>,
+    /// Whether output read here repainted the screen.
+    repainted: bool,
+}
+
+impl TtyDrain<'_, '_, '_, '_> {
+    /// How the read at the end of the wait shows the screen: reads partway through do not keep
+    /// the screen they saw, so if one repainted it, the end shows it even when its own bytes do not.
+    fn final_screen(&self) -> ScreenRead {
+        if self.repainted {
+            ScreenRead::Always
+        } else {
+            ScreenRead::WhenRepainted
+        }
+    }
+}
+
+impl SlicedWait for TtyDrain<'_, '_, '_, '_> {
+    async fn wait(&mut self, ceiling_ms: u32) -> Result<SnapshotState, ShellCallError> {
+        let session = tty_session(self.session_id)?;
+        let value = wait_exit(self.wiring, &session, ceiling_ms).await?;
+        Ok(managed_observer::snapshot_state(&value.session, Some(value.outcome)))
+    }
+
+    async fn drain(&mut self, state: SnapshotState) -> Result<(), ShellCallError> {
+        let runtime = &self.ctx.runtime;
+        let mut observed = observe_tty(
+            self.wiring,
+            self.ctx,
+            self.session_id,
+            state,
+            runtime.tty_cursor_for(self.session_id),
+            ScreenRead::Never,
+        )
+        .await?;
+        mid_wait_view(&mut observed, &mut self.repainted);
+        let (command, cwd) = match self.registration {
+            Registration::Pending { command, cwd } => (command.to_owned(), Some(cwd.to_owned())),
+            Registration::Done | Registration::Published => (String::new(), None),
+        };
+        let pending = cwd.is_some();
+        let update = TtyUpdate {
+            execution_id: self.session_id.to_owned(),
+            command,
+            cwd,
+            state: observed.state,
+            output: observed.output,
+            replay_output: Some(observed.replay_output),
+            next_cursor: Some(observed.next_cursor),
+            output_incomplete: observed.output_incomplete,
+            error_name: observed.timed_out.then(|| TIMEOUT_EXPIRED.to_owned()),
+            max_output_bytes: self.ctx.max_command_output_bytes,
+            published_running: matches!(self.registration, Registration::Published),
+            capacity_reserved: pending,
+            replay_capability: Arc::clone(&self.ctx.replay_capability),
+        };
+        let result = if pending {
+            let prepared = runtime.register_tty(update).await;
+            prepared.and_then(|prepared| {
+                self.registration = Registration::Done;
+                runtime.cancel_delivery(&prepared.snapshot.execution_id, prepared.reservation_id)
+            })
+        } else {
+            runtime.refresh_tty(update).await
+        };
+        result.map_err(|error| ShellCallError::Runtime(runtime_failure(&error)))
+    }
+}
+
+/// Turns a read partway through a wait into what the registry may take before the wait ends.
+///
+/// The read stays running even if the session has exited: a finished entry seals its replay, and
+/// the read at the end of the wait still has the last bytes to add. Once any read has repainted
+/// the screen, the bytes are not output to show, even a read that only continues an escape
+/// sequence; the screen at the end is.
+fn mid_wait_view(observed: &mut managed_observer::Observation, repainted: &mut bool) {
+    observed.state = SnapshotState::Running;
+    *repainted |= observed.repainted;
+    if *repainted {
+        observed.output.clear();
+    }
 }
 
 fn finish_tty(

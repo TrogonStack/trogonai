@@ -9,14 +9,11 @@ use trogon_decider_runtime::{
 
 use crate::Store;
 
-use crate::legacy_projection::LegacyProjection;
-
 pub(super) trait IssueProjection: Default {
     const FILTER: &'static str;
     const KEY: &'static str;
     type Payload: SnapshotPayloadEncode + SnapshotPayloadDecode + SnapshotType;
 
-    fn restore_legacy(state: serde_json::Value) -> Result<Self>;
     fn restore(payload: Self::Payload) -> Result<Self>;
     fn snapshot(&self) -> Self::Payload;
     fn apply(&mut self, board: &str, record: EventData<'_>) -> Result<()>;
@@ -28,13 +25,7 @@ impl Store {
         let expected = cached.as_ref().map_or(0, |entry| entry.revision);
         let (mut cursor, mut state) = cached
             .and_then(|entry| {
-                let Ok(encoded) = EncodedSnapshot::from_bytes(&entry.value) else {
-                    let legacy: LegacyProjection<serde_json::Value> = serde_json::from_slice(&entry.value).ok()?;
-                    if legacy.cursor > head {
-                        return None;
-                    }
-                    return Some((legacy.cursor, P::restore_legacy(legacy.state).ok()?));
-                };
+                let encoded = EncodedSnapshot::from_bytes(&entry.value).ok()?;
                 if encoded.position.as_u64() > head {
                     return None;
                 }

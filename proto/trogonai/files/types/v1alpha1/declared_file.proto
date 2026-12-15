@@ -1,0 +1,20 @@
+edition = "2024";
+
+package trogonai.files.types.v1alpha1;
+
+import "buf/validate/validate.proto";
+
+// DeclaredFile is what the provider said about the file before any byte was
+// fetched. None of it is trusted: the stored size and media type come from
+// the fetched bytes.
+message DeclaredFile {
+  string file_name = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1,
+    (buf.validate.field).string.max_len = 1024
+  ];
+  // The provider's declared media type, when it declares one.
+  string media_type = 2 [(buf.validate.field).string.max_len = 255];
+  // The provider's declared size in bytes, when it declares one.
+  uint64 declared_size = 3;
+}

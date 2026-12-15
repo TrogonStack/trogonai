@@ -1,6 +1,7 @@
 //! Built guests over canonical disk storage. Reopening handles and killing an
 //! owned host process are separate acceptance cases; neither simulates power loss.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     allow(
@@ -249,7 +250,7 @@ impl Typed {
         let agent = self.instance.trogonstack_trogonai_agent();
         let session = self.session;
         tokio::time::timeout(
-            Duration::from_secs(20),
+            support::HANG_GUARD,
             self.guest.run_concurrent(async |a| {
                 loop {
                     let receipt = agent.session().call_command_status(a, session, "turn".into()).await?;
@@ -273,7 +274,7 @@ impl Typed {
             .map_err(|e| anyhow::anyhow!("events: {e:?}"))?;
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
         events.pipe(&mut self.guest, Forward(send))?;
-        tokio::time::timeout(Duration::from_secs(20), self.guest.run_concurrent(async |a| {
+        tokio::time::timeout(support::HANG_GUARD, self.guest.run_concurrent(async |a| {
             let mut all = Vec::new();
             let mut permission = None;
             while let Some(event) = receive.recv().await {
@@ -322,7 +323,10 @@ fn user_count(state: &DurableSessionState, text: &str) -> usize {
         .history
         .turns()
         .iter()
-        .filter(|t| t.user().is_some_and(|u| u.text == text))
+        .filter(|t| {
+            t.user()
+                .is_some_and(|u| support::runtime_note::without_note(&u.text) == text)
+        })
         .count()
 }
 
@@ -380,7 +384,7 @@ async fn duplicate_approval_and_prompt_retries_publish_one_disk_mutation_across_
         resumed.requests.lock().unwrap()[0]
             .messages
             .iter()
-            .filter(|m| matches!(m, trogonai_harness_types::Message::User { content, .. } if content == PROMPT))
+            .filter(|m| matches!(m, trogonai_harness_types::Message::User { content, .. } if support::runtime_note::without_note(content) == PROMPT))
             .count(),
         1
     );
@@ -668,7 +672,7 @@ async fn kill_owned_guest(after_effect: bool) -> anyhow::Result<()> {
         command.env(WORKER_EFFECT, "1");
     }
     let mut child = OwnedChild(command.spawn()?);
-    tokio::time::timeout(Duration::from_secs(30), async {
+    tokio::time::timeout(support::HANG_GUARD, async {
         while !disk.root.join("ready").is_file() {
             if let Some(exit) = child.0.try_wait()? {
                 anyhow::bail!(

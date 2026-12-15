@@ -171,6 +171,7 @@ impl SemanticSearchTool {
                 .to_value(),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::PathOptionalExisting,
+                permission_category: None,
             },
         }
     }

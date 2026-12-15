@@ -81,7 +81,7 @@ impl KeyBinding {
         if self.admission == KeyAdmission::Paused {
             return Err(KeyOperationError::KeyUseDenied(KeyUseDenialReason::BackendPaused));
         }
-        if !self.capabilities.contains(&KeyCapability::EnvelopeWrapping) {
+        if !self.capabilities.contains(&usage.required_capability()) {
             return Err(KeyOperationError::UnsupportedCapability);
         }
         if !self.state.permits(usage) {

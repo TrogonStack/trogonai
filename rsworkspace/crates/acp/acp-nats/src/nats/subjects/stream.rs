@@ -107,6 +107,9 @@ impl AcpStream {
             retention: self.retention(),
             max_age: self.max_age(),
             discard: DiscardPolicy::Old,
+            // The bridge sends global methods as core request/reply on these
+            // subjects. A publish ack would answer the request before the agent.
+            no_ack: matches!(self, Self::Global | Self::GlobalExt),
             ..Default::default()
         }
     }

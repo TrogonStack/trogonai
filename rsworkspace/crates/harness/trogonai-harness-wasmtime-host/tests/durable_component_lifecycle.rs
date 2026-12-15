@@ -1,5 +1,6 @@
 //! Public built-guest durable lifecycle contract, with the existing real dispatcher.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
@@ -339,7 +340,7 @@ impl HostProviderBackend for Provider {
         if support::automatic_review::is_review(&request) {
             return Ok(support::automatic_review::cautious_verdict());
         }
-        let completed = request.messages.iter().any(|message| matches!(message, trogonai_harness_types::chat::Message::ToolResult { content, .. } if content.as_str() == RESULT));
+        let completed = request.messages.iter().any(|message| matches!(message, trogonai_harness_types::chat::Message::ToolResult { content, .. } if support::runtime_note::without_note(content) == RESULT));
         self.0.requests.lock().unwrap().push(request);
         let completion = if completed {
             ProviderCompletion {
@@ -534,7 +535,7 @@ impl Harness {
         let mut tool_started = self.tool_started;
         let mut permission_answered = false;
         tokio::time::timeout(
-            Duration::from_secs(15),
+            support::HANG_GUARD,
             self.store.run_concurrent(async |accessor| {
                 loop {
                     let status = agent.session().call_command_status(accessor, session, "turn".into()).await.unwrap();
@@ -816,7 +817,7 @@ async fn pending_approval_explicitly_refuses_suspension_without_dispatch() {
     let agent = harness.instance.trogonstack_trogonai_agent();
     let receive = harness.events.as_mut().expect("tracked pending permission reader");
     tokio::time::timeout(
-        Duration::from_secs(15),
+        support::HANG_GUARD,
         harness.store.run_concurrent(async |accessor| {
             while let Some(event) = receive.recv().await {
                 let status = agent
@@ -881,7 +882,7 @@ fn accept_then_kill(path: &Path) {
             }
         }
     });
-    let ack = receive.recv_timeout(Duration::from_secs(20));
+    let ack = receive.recv_timeout(support::HANG_GUARD);
     child.kill().unwrap();
     assert!(!child.wait().unwrap().success());
     ack.expect("accepting process must ACK durable result before SIGKILL");
@@ -1021,7 +1022,7 @@ async fn durable_remote_lifecycle(kill_acceptor: bool, artifact: &Path) {
     fresh.observe(restored.session).await;
     let agent = fresh.instance.trogonstack_trogonai_agent();
     tokio::time::timeout(
-        Duration::from_secs(15),
+        support::HANG_GUARD,
         fresh.store.run_concurrent(async |accessor| {
             loop {
                 let status = agent
@@ -1048,7 +1049,7 @@ async fn durable_remote_lifecycle(kill_acceptor: bool, artifact: &Path) {
     {
         let requests = fresh.activity.requests.lock().unwrap();
         assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].messages.iter().filter(|message| matches!(message, trogonai_harness_types::chat::Message::ToolResult { content, .. } if content.as_str() == RESULT)).count(), 1);
+        assert_eq!(requests[0].messages.iter().filter(|message| matches!(message, trogonai_harness_types::chat::Message::ToolResult { content, .. } if support::runtime_note::without_note(content) == RESULT)).count(), 1);
     }
     assert!(
         inbox.pending().await.unwrap().is_empty(),

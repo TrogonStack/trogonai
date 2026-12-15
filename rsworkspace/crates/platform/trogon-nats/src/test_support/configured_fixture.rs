@@ -23,6 +23,45 @@ use crate::{NatsAuth, NatsConfig, NatsTls, connect_once};
 use super::{CONNECT_TIMEOUT, ConfiguredFixtureStartupError, NATS_CLIENT_PORT, NATS_IMAGE_TAG, TestServer, image};
 
 const LABEL: &str = "trogonai.fixture";
+#[cfg(unix)]
+const DEFAULT_DOCKER_HOST: &str = "unix:///var/run/docker.sock";
+
+struct PasswordEnvironmentValue {
+    password: SecretString,
+    configuration: SecretString,
+}
+
+impl PasswordEnvironmentValue {
+    fn new(password: SecretString) -> Result<Self, ConfiguredFixtureError> {
+        let mut configuration = String::with_capacity(password.as_str().len() + 2);
+        configuration.push('"');
+        for character in password.as_str().chars() {
+            match character {
+                '"' => configuration.push_str("\\\""),
+                '\\' => configuration.push_str("\\\\"),
+                '\t' => configuration.push_str("\\t"),
+                '\n' => configuration.push_str("\\n"),
+                '\r' => configuration.push_str("\\r"),
+                value if value.is_ascii_control() => {
+                    const HEX: &[u8; 16] = b"0123456789abcdef";
+                    let value = value as u8;
+                    configuration.push_str("\\x");
+                    configuration.push(char::from(HEX[usize::from(value >> 4)]));
+                    configuration.push(char::from(HEX[usize::from(value & 15)]));
+                }
+                value => configuration.push(value),
+            }
+        }
+        configuration.push('"');
+        Ok(Self {
+            password,
+            configuration: SecretString::new(configuration).map_err(|_| ConfiguredFixtureError::Configuration)?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfiguredFixtureError {
@@ -85,6 +124,10 @@ pub(super) async fn start(
             return Err(ConfiguredFixtureError::Configuration);
         }
     }
+    let environment = environment
+        .into_iter()
+        .map(|(name, password)| PasswordEnvironmentValue::new(password).map(|value| (name, value)))
+        .collect::<Result<Vec<_>, _>>()?;
     let diagnostic_path = SystemEnv
         .var_os("TROGON_SANDBOX_TEST_NATS_STARTUP_DIAGNOSTIC_PATH")
         .map(PathBuf::from);
@@ -107,7 +150,10 @@ pub(super) async fn start(
         }
     }
     let diagnostic_secrets = if diagnostic_path.is_some() {
-        environment.iter().map(|(_, value)| value.clone()).collect::<Vec<_>>()
+        environment
+            .iter()
+            .map(|(_, value)| value.password.clone())
+            .collect::<Vec<_>>()
     } else {
         Vec::new()
     };
@@ -136,9 +182,10 @@ pub(super) async fn start(
             }
         });
     for (name, value) in environment {
-        request = request.with_env_var(name, value.as_str());
+        request = request.with_env_var(name, value.configuration.as_str());
     }
-    let container = match super::first_start_gate(request.start()).await {
+    let started = super::failed_start::start_or_remove(request, |request| request.start());
+    let container = match started.await {
         Ok(container) => container,
         Err(cause) => {
             let error = ConfiguredFixtureStartupError::from(cause);
@@ -258,9 +305,12 @@ pub(super) async fn ownership(
 
 #[cfg(unix)]
 fn local_docker_configuration() -> Result<(), ConfiguredFixtureError> {
-    let host = SystemEnv
-        .var("DOCKER_HOST")
-        .map_err(|_| ConfiguredFixtureError::Configuration)?;
+    // Bazel runs tests with an empty environment, so an unset variable means the
+    // default socket testcontainers itself falls back to.
+    let host = match SystemEnv.var_os("DOCKER_HOST") {
+        None => DEFAULT_DOCKER_HOST.to_owned(),
+        Some(host) => host.into_string().map_err(|_| ConfiguredFixtureError::Configuration)?,
+    };
     let socket = host
         .strip_prefix("unix://")
         .map(std::path::Path::new)

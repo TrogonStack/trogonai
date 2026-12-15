@@ -15,12 +15,6 @@ pub struct IssueBookStateSnapshotPayloadError(#[source] buffa::DecodeError);
 pub enum IssueBookDecodeError {
     #[error(transparent)]
     Protobuf(#[from] buffa::DecodeError),
-    #[error(transparent)]
-    LegacyJson(#[from] serde_json::Error),
-    #[error("legacy atomic transfers require a deployed JSON record")]
-    InvalidTransferProvenance,
-    #[error("stored issue event type and payload differ")]
-    MismatchedEventType,
 }
 
 pub type IssueBookEventPayloadError = EventPayloadError<IssueBookDecodeError>;
@@ -115,17 +109,6 @@ impl EventDecode for v1::IssueBookEvent {
     type Error = IssueBookEventPayloadError;
 
     fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        if event.payload.first() == Some(&b'{')
-            && let Some(legacy) = super::legacy_json::decode(event.event_type, event.payload)
-                .map_err(|error| IssueBookEventPayloadError::Decode(error.into()))?
-        {
-            if legacy.event_type()? != event.event_type {
-                return Err(IssueBookEventPayloadError::Decode(
-                    IssueBookDecodeError::MismatchedEventType,
-                ));
-            }
-            return Ok(EventDecodeOutcome::Decoded(legacy));
-        }
         let event = match event.event_type {
             "issue.root_attempt_started" => {
                 decode_case::<v1::IssueRootAttemptStarted>(event.payload).map(IssueBookEventCase::from)
@@ -171,12 +154,6 @@ impl EventDecode for v1::IssueBookEvent {
             _ => return Ok(EventDecodeOutcome::Skipped),
         };
         match event {
-            Ok(IssueBookEventCase::TransferredOut(event)) if event.legacy_atomic => Err(
-                IssueBookEventPayloadError::Decode(IssueBookDecodeError::InvalidTransferProvenance),
-            ),
-            Ok(IssueBookEventCase::TransferredIn(event)) if event.legacy_atomic => Err(
-                IssueBookEventPayloadError::Decode(IssueBookDecodeError::InvalidTransferProvenance),
-            ),
             Ok(event) => Ok(EventDecodeOutcome::Decoded(v1::IssueBookEvent { event: Some(event) })),
             Err(error) => Err(IssueBookEventPayloadError::Decode(error.into())),
         }

@@ -1296,8 +1296,6 @@ pub mod connection_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::connection_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::connection_event::Event as EventView;
 }
 /// Genesis, NoStream. The fold starts the connection Pending with its owner,
 /// custody project and pins, and nothing else (ADR#0092 Decision 4).

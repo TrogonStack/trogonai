@@ -8,7 +8,7 @@ use bytes::Bytes;
 use futures_util::StreamExt;
 use futures_util::future::{Either, select};
 use trogonai_harness_contracts::provider::{
-    Delivery, EventStream, NetworkFailure, NetworkFailureCause, ProviderError, StreamEvent,
+    Delivery, EventStream, NetworkFailure, NetworkFailureCause, ProviderError, StreamEvent, refuses_for_quota,
 };
 use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_host::http::{HttpError, ResponseBody};
@@ -220,12 +220,9 @@ pub fn decode_responses_stream(
             if let Some(event) = state.pending.pop_front() {
                 return Some((event, state));
             }
-            if state.finished {
-                return None;
-            }
+            let body = state.body.as_mut()?;
             let next = {
                 let cancelled = state.cancel.cancelled();
-                let body = state.body.as_mut().expect("unfinished stream owns its body");
                 let read = async {
                     match &mut state.watch {
                         Some(watch) => watch.next_chunk(body).await,
@@ -337,10 +334,9 @@ pub async fn read_error_body(mut body: ResponseBody, limit: usize) -> String {
 pub fn provider_error_for_failure(kind: StreamFailureKind, detail: String) -> ProviderError {
     match kind {
         StreamFailureKind::Unauthorized | StreamFailureKind::Forbidden => ProviderError::Unauthorized(detail),
-        StreamFailureKind::RateLimited => match ProviderError::from_upstream(429, detail) {
-            ProviderError::QuotaExhausted => ProviderError::QuotaExhausted,
-            _ => ProviderError::RateLimited { retry_after: None },
-        },
+        StreamFailureKind::QuotaExhausted => ProviderError::QuotaExhausted,
+        StreamFailureKind::RateLimited if refuses_for_quota(429, &detail) => ProviderError::QuotaExhausted,
+        StreamFailureKind::RateLimited => ProviderError::RateLimited { retry_after: None },
         StreamFailureKind::InvalidRequest | StreamFailureKind::RequestTooLarge => ProviderError::BadRequest(detail),
         StreamFailureKind::ServerError
         | StreamFailureKind::BadGateway
@@ -354,12 +350,7 @@ pub fn provider_error_for_failure(kind: StreamFailureKind, detail: String) -> Pr
 }
 
 pub(crate) fn provider_error_for_response(status: HttpStatus, detail: &str) -> ProviderError {
-    if status == HttpStatus::new(429)
-        && matches!(
-            ProviderError::from_upstream(429, detail.to_owned()),
-            ProviderError::QuotaExhausted
-        )
-    {
+    if refuses_for_quota(status.code(), detail) {
         return ProviderError::QuotaExhausted;
     }
     provider_error_for_failure(failure_kind(status), crate::error_message(status, detail))

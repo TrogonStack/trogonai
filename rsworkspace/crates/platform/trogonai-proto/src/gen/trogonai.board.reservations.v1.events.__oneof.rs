@@ -14,6 +14,7 @@ pub mod reservation_event {
         TransferClaimSettled(
             ::buffa::alloc::boxed::Box<super::super::super::TransferClaimSettled>,
         ),
+        Shared(::buffa::alloc::boxed::Box<super::super::super::Shared>),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::Reserved> for Event {
@@ -58,6 +59,16 @@ pub mod reservation_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::Shared> for Event {
+        fn from(v: super::super::super::Shared) -> Self {
+            Self::Shared(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::Shared> for ::core::option::Option<Event> {
+        fn from(v: super::super::super::Shared) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -77,6 +88,9 @@ pub mod reservation_event {
                 }
                 Self::TransferClaimSettled(v) => {
                     map.serialize_entry("transferClaimSettled", &**v)?;
+                }
+                Self::Shared(v) => {
+                    map.serialize_entry("shared", &**v)?;
                 }
             }
             map.end()

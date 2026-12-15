@@ -248,6 +248,7 @@ fn responses_tools_use_the_flat_function_shape() {
         input_schema: json!({"type":"object","properties":{}}),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     }];
     let (encoded, count) = write_tools(&tools, &[]);
     assert_eq!(count, 1);
@@ -272,6 +273,7 @@ fn an_argument_that_says_more_than_a_provider_is_sent_is_cut_short() {
         input_schema: schema.clone(),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     }];
     let dynamic = [DynamicFunctionTool {
         name: ToolName::new("mcp_livecheck_add").expect("name"),
@@ -303,6 +305,7 @@ fn a_selected_mcp_tool_is_written_beside_the_registered_ones() {
         input_schema: json!({"type":"object","properties":{}}),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     }];
     let dynamic = [DynamicFunctionTool {
         name: ToolName::new("mcp_livecheck_add").expect("name"),
@@ -330,6 +333,7 @@ fn a_selected_tool_already_advertised_is_not_written_twice() {
         input_schema: json!({"type":"object"}),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     }];
     let dynamic = [DynamicFunctionTool {
         name: ToolName::new("mcp_livecheck_add").expect("name"),
@@ -341,4 +345,25 @@ fn a_selected_tool_already_advertised_is_not_written_twice() {
     let (_, count) = write_tools(&tools, &dynamic);
 
     assert_eq!(count, 1);
+}
+
+/// The harness sends a recovery note as its own user message after the tool
+/// result, so the note is never written into the tool's output.
+#[test]
+fn a_note_after_a_tool_result_is_its_own_message_not_part_of_the_output() {
+    let id = ToolCallId::new("call_list").expect("id");
+    let name = ToolName::new("list_files").expect("name");
+    let note = "<context-note kind=\"runtime-guidance\">\nContinue.\n</context-note>";
+    let messages = vec![
+        Message::user("go"),
+        Message::assistant(None, vec![ToolCall::local(id.clone(), name.clone(), "{}".to_owned())]),
+        Message::tool_result(id, name, "a.txt b.txt", ToolStatus::Success),
+        Message::user(note),
+    ];
+
+    let input = write_input(&messages, ReplayLimits::default()).expect("input");
+    assert_eq!(input[2]["type"], "function_call_output");
+    assert_eq!(input[2]["output"], "a.txt b.txt");
+    assert_eq!(input[3]["role"], "user");
+    assert_eq!(input[3]["content"][0]["text"], note);
 }

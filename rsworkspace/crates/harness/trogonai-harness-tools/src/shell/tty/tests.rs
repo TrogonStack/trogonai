@@ -351,3 +351,44 @@ fn a_stop_of_an_ended_owner_answers_lost_without_reaching_a_host() {
 
     assert_owner_ended(&answered.body);
 }
+
+fn mid_wait_read(state: SnapshotState, output: &[u8], repainted: bool) -> managed_observer::Observation {
+    managed_observer::Observation {
+        state,
+        output: output.to_vec(),
+        replay_output: output.to_vec(),
+        next_cursor: TtyCursor::default(),
+        output_incomplete: false,
+        timed_out: false,
+        repainted,
+    }
+}
+
+#[test]
+fn a_read_partway_through_a_wait_does_not_finish_the_entry() {
+    let mut observed = mid_wait_read(
+        SnapshotState::Completed(trogonai_harness_tooling::command_contract::CommandStatus::ExitCode(0)),
+        b"done\n",
+        false,
+    );
+    let mut repainted = false;
+
+    mid_wait_view(&mut observed, &mut repainted);
+
+    assert_eq!(observed.state, SnapshotState::Running);
+    assert_eq!(observed.output, b"done\n");
+}
+
+#[test]
+fn reads_after_a_repaint_show_no_bytes_even_without_an_escape() {
+    let mut repainted = false;
+    let mut first = mid_wait_read(SnapshotState::Running, b"\x1b[2J\x1b[", true);
+    mid_wait_view(&mut first, &mut repainted);
+    let mut continuation = mid_wait_read(SnapshotState::Running, b"1;1Hframe", false);
+
+    mid_wait_view(&mut continuation, &mut repainted);
+
+    assert!(first.output.is_empty());
+    assert!(continuation.output.is_empty());
+    assert_eq!(continuation.replay_output, b"1;1Hframe");
+}

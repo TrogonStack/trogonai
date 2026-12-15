@@ -490,6 +490,7 @@ where
                 .iter()
                 .map(|capability| match capability {
                     KeyCapability::EnvelopeWrapping => pb::KeyCapability::EnvelopeWrapping,
+                    KeyCapability::JwsSigning => pb::KeyCapability::JwsSigning,
                 })
                 .collect(),
             authenticated.receipt().clone(),
@@ -592,6 +593,7 @@ fn binding_matches(binding: &BoundKey, request: &BindExternalKeyRequest) -> bool
         .iter()
         .map(|capability| match capability {
             KeyCapability::EnvelopeWrapping => pb::KeyCapability::EnvelopeWrapping,
+            KeyCapability::JwsSigning => pb::KeyCapability::JwsSigning,
         })
         .collect();
     binding.key_backend_id.value == request.key_backend_id

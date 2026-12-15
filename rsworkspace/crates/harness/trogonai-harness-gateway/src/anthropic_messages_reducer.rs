@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 use serde_json::Value;
-use trogonai_harness_contracts::provider::{RequestData, StreamEvent, ToolChoice};
+use trogonai_harness_contracts::provider::{RequestData, StreamEvent, ToolChoice, names_quota_exhaustion};
 use trogonai_harness_types::completion::ProviderCompletion;
 use trogonai_harness_types::tokens::ProviderUsage;
 use trogonai_harness_types::turn::FinishReason;
@@ -21,6 +21,16 @@ struct ThinkingBlock<'a> {
     kind: &'static str,
     thinking: &'a str,
     signature: &'a str,
+}
+
+/// A call the API ran itself, saved so the turn goes back as it was.
+#[derive(Serialize)]
+struct ServerToolUseBlock<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    id: &'a str,
+    name: &'a str,
+    input: Value,
 }
 
 /// A thinking block the provider redacted, kept as the opaque data it sent.
@@ -114,6 +124,18 @@ enum Block {
         name: String,
         arguments: String,
     },
+    /// Where another model took over after the requested one declined, as
+    /// the API sent it.
+    Fallback(Value),
+    /// A tool the API ran itself, a tool search: nothing here runs it, but its
+    /// call is sent back with the turn.
+    ServerToolUse {
+        id: String,
+        name: String,
+        input: String,
+    },
+    /// What a tool search found, as the API sent it.
+    ToolSearchResult(Value),
     /// A block type this route does not know. Its deltas are skipped.
     Unknown,
 }
@@ -365,6 +387,46 @@ impl AnthropicReducer {
                     arguments: String::new(),
                 }
             }
+            Some("fallback") => {
+                // The model that declined leaves its thinking and calls behind.
+                // The one taking over never saw them, nothing runs them, and the
+                // API refuses them when they are sent back.
+                for slot in &mut self.slots {
+                    if matches!(
+                        slot.block,
+                        Block::Thinking { .. }
+                            | Block::Redacted(_)
+                            | Block::ToolUse { .. }
+                            | Block::ServerToolUse { .. }
+                            | Block::ToolSearchResult(_)
+                    ) {
+                        slot.block = Block::Unknown;
+                    }
+                }
+                self.grow_replay(start.to_string().len())?;
+                Block::Fallback(start.clone())
+            }
+            Some("server_tool_use") => {
+                let id = text("id");
+                let name = text("name");
+                if id.is_empty() || id.len() > self.limits.identity_bytes {
+                    return Err(AnthropicReducerError::InvalidToolCallId);
+                }
+                if name.is_empty() || name.len() > self.limits.identity_bytes {
+                    return Err(AnthropicReducerError::InvalidToolName);
+                }
+                self.grow_replay(id.len() + name.len())?;
+                // As for a local call, the input arrives as deltas.
+                Block::ServerToolUse {
+                    id,
+                    name,
+                    input: String::new(),
+                }
+            }
+            Some("tool_search_tool_result") => {
+                self.grow_replay(start.to_string().len())?;
+                Block::ToolSearchResult(start.clone())
+            }
             _ => Block::Unknown,
         };
         self.slots.push(Slot {
@@ -419,6 +481,14 @@ impl AnthropicReducer {
             Some("input_json_delta") => {
                 let chunk = piece("partial_json")?;
                 let limit = self.limits.arguments_bytes;
+                if matches!(self.slot(index)?.block, Block::ServerToolUse { .. }) {
+                    self.grow_replay(chunk.len())?;
+                    let Block::ServerToolUse { input, .. } = &mut self.slot(index)?.block else {
+                        return Err(AnthropicReducerError::InvalidEvent);
+                    };
+                    input.push_str(chunk);
+                    return Ok(Vec::new());
+                }
                 let Block::ToolUse { id, arguments, .. } = &mut self.slot(index)?.block else {
                     return Err(AnthropicReducerError::InvalidEvent);
                 };
@@ -535,6 +605,7 @@ impl AnthropicReducer {
         let mut saved = Vec::new();
         for slot in slots {
             match slot.block {
+                Block::Fallback(block) => saved.push(block),
                 Block::Text(text) => {
                     if !text.is_empty() {
                         content.push_str(&text);
@@ -574,6 +645,28 @@ impl AnthropicReducer {
                         arguments,
                     ));
                     ids.push(id);
+                }
+                // Saved only once whole: the API refuses a search call
+                // without its result, and half an input is not one.
+                Block::ServerToolUse { id, name, input } => {
+                    if slot.closed {
+                        let input = if input.is_empty() {
+                            Value::Object(serde_json::Map::new())
+                        } else {
+                            serde_json::from_str(&input).map_err(|_| AnthropicReducerError::InvalidEvent)?
+                        };
+                        saved.push(to_value(&ServerToolUseBlock {
+                            kind: "server_tool_use",
+                            id: &id,
+                            name: &name,
+                            input,
+                        }));
+                    }
+                }
+                Block::ToolSearchResult(block) => {
+                    if slot.closed {
+                        saved.push(block);
+                    }
                 }
                 Block::Unknown => {}
             }
@@ -667,8 +760,14 @@ fn stream_failure(event: &Value) -> AnthropicReducerError {
             .and_then(Value::as_str)
             .unwrap_or_default()
     };
+    // A spend cap is a `rate_limit_error` told apart only by its detail code.
+    let quota = event.as_object().is_some_and(names_quota_exhaustion);
     AnthropicReducerError::Provider {
-        kind: failure_kind_for_error_type(field("type")),
+        kind: if quota {
+            StreamFailureKind::QuotaExhausted
+        } else {
+            failure_kind_for_error_type(field("type"))
+        },
         detail: match field("message") {
             "" => "the provider reported an error".to_owned(),
             message => message.to_owned(),

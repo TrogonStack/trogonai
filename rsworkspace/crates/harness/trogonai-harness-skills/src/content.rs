@@ -22,7 +22,6 @@ use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_tooling::model_output::ModelOutput;
 use trogonai_harness_types::ToolName;
 
-use crate::WRITE_CANNOT_FAIL;
 use crate::display::CONTENT_NAME_PREFIX;
 use crate::invocation::{SkillExecution, SkillOutput, context_limit_failure};
 use crate::invocation_error::bounded_skill_error;
@@ -122,13 +121,12 @@ pub fn skill_content(
     let file_blocked = next_offset == read.text.len() && read.is_partial();
 
     let mut model_output = String::new();
-    write!(
+    let _ = write!(
         model_output,
         "<skill_content name=\"{}\" resource=\"{}\" offset=\"{offset}\" next_offset=\"{next_offset}\">\n{chunk}",
         ModelScalar::encode(skill_name),
         ModelScalar::encode(resource),
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     model_output.push_str(trailer);
     if chunk_truncated {
         write_skill_chunk_truncated_marker(&mut model_output, remaining.len(), chunk_limit, next_offset);
@@ -196,15 +194,14 @@ pub fn skill_whole_content(
     }
 
     let mut model_output = String::new();
-    write!(
+    let _ = write!(
         model_output,
         "{CONTENT_NAME_PREFIX}{}\" location=\"{}\" resource=\"{}\" complete=\"true\">\n{}",
         ModelScalar::encode(skill_name),
         ModelScalar::encode(&skill_path.to_string_lossy()),
         ModelScalar::encode(resource),
         read.text,
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     model_output.push_str(trailer);
     model_output.push_str("\n</skill_content>");
 
@@ -239,13 +236,12 @@ pub fn skill_whole_content(
 /// all: the content it follows already carries the name, and repeating it is
 /// bytes charged against the same ceiling that just ran out.
 fn write_skill_chunk_truncated_marker(out: &mut String, observed_bytes: usize, limit: Resolved, next_offset: usize) {
-    write!(
+    let _ = write!(
         out,
         "\n<context_limit name=\"skill_chunk_bytes\" action=\"truncated\" observed_bytes=\"{observed_bytes}\" effective_bytes=\"{}\" source=\"{}\" next_offset=\"{next_offset}\" override=\"--context-limit skill_chunk_bytes=BYTES|off\" />",
         limit.effective_bytes(),
         limit.source.label(),
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
 }
 
 #[cfg(test)]

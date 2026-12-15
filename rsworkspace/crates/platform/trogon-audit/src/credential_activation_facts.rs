@@ -92,7 +92,7 @@ pub(crate) fn valid_binding(binding: &RegistrationBinding) -> bool {
         (Some(WorkloadRole::Agent), Some(application)) => {
             bounded_name(application, MAX_WORKLOAD_APPLICATION_ID_BYTES, true)
         }
-        (Some(WorkloadRole::EgressProxy | WorkloadRole::Supervisor), None) => true,
+        (Some(WorkloadRole::EgressProxy | WorkloadRole::Supervisor | WorkloadRole::Files), None) => true,
         _ => false,
     }
 }

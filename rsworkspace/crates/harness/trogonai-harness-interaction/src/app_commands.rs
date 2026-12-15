@@ -10,15 +10,13 @@ use trogonai_harness_commands::settings_notice::{
 };
 use trogonai_harness_commands::{CommandHandlers, SLASH_REGISTRY};
 use trogonai_harness_config::{
-    Change, CommitAttempt, DetailedSettings, SettingId, Snapshot, SoundLevel, StatuslineItem, StatuslineItemPatch,
+    Change, CommitAttempt, DetailedSettings, Snapshot, SoundLevel, StatuslineItem, StatuslineItemPatch,
     UserSettingsPatch,
 };
 use trogonai_harness_host::Clipboard;
 use trogonai_harness_tooling::is_provider_search_alias;
 use trogonai_harness_tooling::shell_snapshot::{DirtyReason, ShellSnapshots};
-use trogonai_harness_types::HistoryTurn;
 use trogonai_harness_types::{NoticeTone, SemanticNotice};
-use trogonai_harness_types::{PersistedToolStatus, Provenance, ToolCallId};
 use trogonai_harness_workspace::{Action, FailurePhase, Mutation};
 
 use crate::constants::{TRACE_TOOL_ARGS_MAX_BYTES, TRACE_TRANSCRIPT_MAX_LINE_BYTES};
@@ -203,73 +201,6 @@ pub fn format_trace_notice(disposition: TraceReportDisposition<'_>) -> String {
         }
         TraceReportDisposition::Unavailable => "Could not create trace.".to_owned(),
     }
-}
-
-/// Masks a retained protocol diagnostic before terminal display.
-#[must_use]
-pub fn masked_display_diagnostic(diagnostic: String) -> String {
-    trogonai_harness_text::mask_secrets(&diagnostic).into_string()
-}
-
-/// Retained state of the most recent session-title generation attempt.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SessionTitleGenerationSummary<'a> {
-    /// Whether generated session titles are enabled.
-    pub setting_enabled: Option<bool>,
-    /// Current cached title.
-    pub title: Option<&'a str>,
-    /// Generation state name.
-    pub status: &'a str,
-    /// Session targeted by the attempt.
-    pub session_id: Option<&'a str>,
-    /// Model used by the attempt.
-    pub model: Option<&'a str>,
-    /// Failure or drop reason.
-    pub reason: Option<&'a str>,
-    /// Static or host error detail.
-    pub detail: Option<&'a str>,
-    /// Elapsed milliseconds when known.
-    pub elapsed_ms: Option<i64>,
-}
-
-/// Formats the session-title section retained in a trace report.
-#[must_use]
-pub fn write_session_title_summary(summary: SessionTitleGenerationSummary<'_>) -> String {
-    let mut output = String::from("\n## Session Title\n");
-    if let Some(enabled) = summary.setting_enabled {
-        output.push_str("setting: ");
-        output.push_str(bool_label(enabled));
-        output.push('\n');
-    }
-    output.push_str("title: ");
-    match summary.title {
-        Some(title) if !title.is_empty() => {
-            output.push_str(trogonai_harness_text::mask_secrets(title).as_str());
-        }
-        _ => output.push_str("(none)"),
-    }
-    output.push_str("\ngeneration: status=");
-    output.push_str(summary.status);
-    for (label, value) in [
-        ("session", summary.session_id),
-        ("model", summary.model),
-        ("reason", summary.reason),
-        ("detail", summary.detail),
-    ] {
-        if let Some(value) = value.filter(|value| !value.is_empty()) {
-            output.push(' ');
-            output.push_str(label);
-            output.push('=');
-            output.push_str(trogonai_harness_text::mask_secrets(value).as_str());
-        }
-    }
-    if let Some(elapsed_ms) = summary.elapsed_ms.filter(|elapsed| *elapsed >= 0) {
-        output.push_str(" elapsed=");
-        output.push_str(&elapsed_ms.to_string());
-        output.push_str("ms");
-    }
-    output.push('\n');
-    output
 }
 
 /// Resolves a user-settings write into the notices the interactive surface
@@ -493,18 +424,6 @@ pub fn try_begin_workspace_mutation(host: &mut impl WorkspaceMutationHost) -> bo
     host.try_hold_turn_start()
 }
 
-/// Runs a workspace refresh only while turn admission is held.
-pub fn refresh_workspace_availability_for_list<H>(host: &mut H, refresh: impl FnOnce(&mut H))
-where
-    H: WorkspaceMutationHost,
-{
-    if !try_begin_workspace_mutation(host) {
-        return;
-    }
-    refresh(host);
-    host.release_turn_start_hold();
-}
-
 /// Parses the payload accepted by `/sound`.
 #[must_use]
 pub fn parse_sound_command(rest: &str) -> ParsedSoundCommand {
@@ -551,100 +470,6 @@ pub fn notification_change(
         max,
         runtime_changed: sound_on != current_turn_end || sound_on != current_attention_required || max != current_max,
     })
-}
-
-/// Applies a settings choice, preserving runtime-before-persistence ordering.
-///
-/// # Errors
-///
-/// Returns the host's notice, persistence, or delegated-command error.
-pub fn apply_settings_catalog_change<H: SettingsCommandHost>(host: &mut H, change: Change) -> Result<(), H::Error> {
-    match change {
-        Change::StatuslineContext(enabled) => handle_statusline_command(host, StatuslineItem::Context, enabled),
-        Change::StatuslineSession(enabled) => handle_statusline_command(host, StatuslineItem::Session, enabled),
-        Change::StatuslineWorkspace(enabled) => handle_statusline_command(host, StatuslineItem::Workspace, enabled),
-        Change::StatuslinePlan(enabled) => handle_statusline_command(host, StatuslineItem::Plan, enabled),
-        Change::CollapseToolCalls(enabled) => {
-            let changed = enabled != host.settings_state().collapse_tool_calls;
-            host.settings_state_mut().collapse_tool_calls = enabled;
-            if changed {
-                host.request_transcript_render();
-            }
-            host.persist_user_preferences(
-                "collapse tool calls",
-                UserSettingsPatch {
-                    collapse_tool_calls: Some(enabled),
-                    ..UserSettingsPatch::default()
-                },
-                changed,
-                true,
-            )
-        }
-        Change::SlashMenuCategories(enabled) => {
-            let changed = enabled != host.settings_state().slash_menu_categories;
-            host.settings_state_mut().slash_menu_categories = enabled;
-            if changed {
-                host.request_footer_render();
-            }
-            host.persist_user_preferences(
-                "slash menu categories",
-                UserSettingsPatch {
-                    slash_menu_categories: Some(enabled),
-                    ..UserSettingsPatch::default()
-                },
-                changed,
-                true,
-            )
-        }
-        Change::SessionTitles(enabled) => {
-            let changed = enabled != host.settings_state().session_titles;
-            host.settings_state_mut().session_titles = enabled;
-            host.persist_user_preferences(
-                "session titles",
-                UserSettingsPatch {
-                    session_titles: Some(enabled),
-                    ..UserSettingsPatch::default()
-                },
-                changed,
-                true,
-            )
-        }
-        Change::SoundLevel(level) => handle_notifications_command(host, level),
-        delegated @ (Change::Model(_)
-        | Change::Effort(_)
-        | Change::FastMode(_)
-        | Change::PermissionMode(_)
-        | Change::StartupScrollback(_)
-        | Change::PromptHistory(_)) => host.apply_delegated_settings_change(delegated),
-    }
-}
-
-/// Applies a menu choice without routine save notices, then redraws the footer.
-///
-/// # Errors
-///
-/// Returns the host's notice, persistence, or delegated-command error.
-pub fn apply_settings_catalog_menu_change<H: SettingsCommandHost>(
-    host: &mut H,
-    change: Change,
-) -> Result<(), H::Error> {
-    match change {
-        Change::StatuslineContext(enabled) => {
-            apply_statusline_menu_change(host, StatuslineItem::Context, enabled)?;
-        }
-        Change::StatuslineSession(enabled) => {
-            apply_statusline_menu_change(host, StatuslineItem::Session, enabled)?;
-        }
-        Change::StatuslineWorkspace(enabled) => {
-            apply_statusline_menu_change(host, StatuslineItem::Workspace, enabled)?;
-        }
-        Change::StatuslinePlan(enabled) => {
-            apply_statusline_menu_change(host, StatuslineItem::Plan, enabled)?;
-        }
-        other => apply_settings_catalog_change(host, other)?,
-    }
-    host.request_footer_render();
-    Ok(())
 }
 
 /// Applies and persists one statusline visibility choice.
@@ -707,18 +532,6 @@ fn parse_statusline_item(raw: &str) -> Option<StatuslineItem> {
         "session" => Some(StatuslineItem::Session),
         "workspace" => Some(StatuslineItem::Workspace),
         "plan" => Some(StatuslineItem::Plan),
-        _ => None,
-    }
-}
-
-/// Maps a settings-catalog entry to the statusline item it controls.
-#[must_use]
-pub const fn statusline_item_for_setting(setting: SettingId) -> Option<StatuslineItem> {
-    match setting {
-        SettingId::StatuslineContext => Some(StatuslineItem::Context),
-        SettingId::StatuslineSession => Some(StatuslineItem::Session),
-        SettingId::StatuslineWorkspace => Some(StatuslineItem::Workspace),
-        SettingId::StatuslinePlan => Some(StatuslineItem::Plan),
         _ => None,
     }
 }
@@ -793,121 +606,6 @@ pub fn write_trace_text_neutralized(text: &str) -> String {
     output
 }
 
-/// Formats observed and billed web-search counts independently.
-#[must_use]
-pub fn write_search_usage_summary(observed: u64, billed: u64) -> String {
-    format!(
-        "web_search_requests_total: {observed} (observed)\n\
-         billable_web_search_calls: {billed} (billed)\n"
-    )
-}
-
-/// One provider-executed search call retained for trace summaries.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProviderToolCallSummary {
-    /// Provider-assigned call identity.
-    pub call_id: ToolCallId,
-    /// Persisted result status, when one exists yet.
-    pub status: Option<PersistedToolStatus>,
-}
-
-/// Projects provider-executed search calls into the bounded output buffer.
-#[must_use]
-pub fn project_provider_tool_calls(history: &[HistoryTurn], output: &mut [ProviderToolCallSummary]) -> usize {
-    if output.is_empty() {
-        return 0;
-    }
-
-    let mut count = 0;
-    for turn in history {
-        let Some(execution) = turn.execution() else {
-            continue;
-        };
-        for step in &execution.tool_steps {
-            for call in &step.tool_calls {
-                if !matches!(call.provenance, Provenance::ProviderExecuted { .. })
-                    || !is_provider_search_alias(call.name.as_str())
-                {
-                    continue;
-                }
-                let summary = ProviderToolCallSummary {
-                    call_id: call.id.clone(),
-                    status: step.result_for(&call.id).map(|result| result.status),
-                };
-                if count < output.len() {
-                    output[count] = summary;
-                    count += 1;
-                } else {
-                    let tail = output.len() - 1;
-                    for index in 0..tail {
-                        output[index] = output[index + 1].clone();
-                    }
-                    output[tail] = summary;
-                }
-            }
-        }
-    }
-    count
-}
-
-/// Whether an MCP reload finished healthy enough to announce success.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum McpReloadHealth {
-    /// Every required server is available.
-    Ready,
-    /// Some servers are unavailable or blocked startup.
-    Degraded,
-}
-
-/// Facts needed to format an MCP reload notice.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct McpPublishedReloadNotice<'names> {
-    /// Startup health after reload.
-    pub health: McpReloadHealth,
-    /// Number of configured servers.
-    pub configured_server_count: usize,
-    /// Names of servers that remained unavailable after reload.
-    pub unavailable_server_names: &'names [&'names str],
-}
-
-/// Formats the person-readable MCP reload notice.
-#[must_use]
-pub fn format_mcp_published_reload(notice: McpPublishedReloadNotice<'_>) -> String {
-    if notice.health == McpReloadHealth::Ready {
-        return if notice.configured_server_count == 0 {
-            "MCP configuration reloaded. No servers are configured.".to_owned()
-        } else {
-            "MCP configuration reloaded successfully.".to_owned()
-        };
-    }
-
-    if notice.unavailable_server_names.is_empty() {
-        return "MCP configuration reloaded, but some servers are unavailable. Run /mcp list for details.".to_owned();
-    }
-
-    if notice.unavailable_server_names.len() == 1 {
-        return format!(
-            "MCP configuration reloaded, but server '{}' is unavailable. Run /mcp list for details.",
-            notice.unavailable_server_names[0]
-        );
-    }
-
-    let mut message = format!(
-        "MCP configuration reloaded, but {} servers are unavailable: ",
-        notice.unavailable_server_names.len()
-    );
-    for (index, name) in notice.unavailable_server_names.iter().enumerate() {
-        if index > 0 {
-            message.push_str(", ");
-        }
-        message.push('\'');
-        message.push_str(name);
-        message.push('\'');
-    }
-    message.push_str(". Run /mcp list for details.");
-    message
-}
-
 /// Copies the exact last assistant reply and returns its user-facing result.
 #[must_use]
 pub async fn copy_last_reply(clipboard: &dyn Clipboard, reply: Option<&str>) -> SemanticNotice {
@@ -918,12 +616,6 @@ pub async fn copy_last_reply(clipboard: &dyn Clipboard, reply: Option<&str>) -> 
         Ok(()) => SemanticNotice::new("clipboard", NoticeTone::Neutral, "Copied to clipboard."),
         Err(_) => SemanticNotice::new("clipboard", NoticeTone::Error, "Failed to copy to clipboard."),
     }
-}
-
-/// Formats a boolean the way trace reports do.
-#[must_use]
-pub const fn bool_label(value: bool) -> &'static str {
-    if value { "true" } else { "false" }
 }
 
 /// Selects the first non-empty, non-marker line for a compact result preview.
@@ -1046,23 +738,6 @@ pub fn interrupted_tool_arguments(arguments: &str) -> String {
 
 fn trim_horizontal(value: &str) -> &str {
     value.trim_matches([' ', '\t'])
-}
-
-fn apply_statusline_menu_change<H: SettingsCommandHost>(
-    host: &mut H,
-    item: StatuslineItem,
-    enabled: bool,
-) -> Result<(), H::Error> {
-    let changed = set_statusline(host.settings_state_mut(), item, enabled);
-    host.persist_user_preferences(
-        "statusline",
-        UserSettingsPatch {
-            statusline_item: Some(StatuslineItemPatch { item, enabled }),
-            ..UserSettingsPatch::default()
-        },
-        changed,
-        false,
-    )
 }
 
 fn set_statusline(state: &mut SettingsCatalogState, item: StatuslineItem, enabled: bool) -> bool {

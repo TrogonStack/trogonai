@@ -1,20 +1,5 @@
-use std::cell::Cell;
-use std::rc::Rc;
-
 use super::*;
 use trogonai_harness_types::{FinishedTool, ToolCallId, ToolOutcome, TurnFinished};
-
-#[derive(Debug)]
-struct DropTracker {
-    value: u8,
-    drops: Rc<Cell<usize>>,
-}
-
-impl Drop for DropTracker {
-    fn drop(&mut self) {
-        self.drops.set(self.drops.get() + 1);
-    }
-}
 
 fn lifecycle_id(turn: u64, call: &str) -> ToolLifecycleId {
     ToolLifecycleId::new(TurnId::new(turn), ToolCallId::new(call).expect("a valid tool call id"))
@@ -129,98 +114,6 @@ fn a_bound_prompt_falls_back_to_the_ordinary_prompt_writer() {
         .expect("the fallback writer succeeds");
 
     assert_eq!(handler.ordinary_prompts, 1);
-}
-
-#[test]
-fn a_worker_picker_request_stays_out_of_the_borrowed_composer() {
-    let mut runtime = crate::runtime::Runtime::new();
-    runtime.stash_model_picker_draft();
-    let opened = Cell::new(false);
-
-    assert_eq!(
-        open_worker_model_picker(&runtime, || {
-            opened.set(true);
-            Ok::<_, ()>(())
-        }),
-        Ok(false)
-    );
-    assert!(!opened.get());
-    assert!(runtime.model_picker_draft_is_stashed());
-    assert!(runtime.editor().composer().text().is_empty());
-}
-
-#[test]
-fn a_worker_picker_request_opens_when_the_composer_is_available() {
-    let runtime = crate::runtime::Runtime::new();
-    let opened = Cell::new(false);
-
-    assert_eq!(
-        open_worker_model_picker(&runtime, || {
-            opened.set(true);
-            Ok::<_, ()>(())
-        }),
-        Ok(true)
-    );
-    assert!(opened.get());
-}
-
-#[test]
-fn a_detached_batch_releases_claimed_and_unvisited_events_exactly_once() {
-    let drops = Rc::new(Cell::new(0));
-    let events = (1..=3)
-        .map(|value| DropTracker {
-            value,
-            drops: Rc::clone(&drops),
-        })
-        .collect();
-
-    {
-        let mut batch = DetachedWorkerEventBatch::init(events);
-        assert_eq!(batch.claim().map(|event| event.value), Some(1));
-    }
-
-    assert_eq!(drops.get(), 3);
-}
-
-#[test]
-fn a_blocked_claim_transfers_with_its_suffix_in_original_order() {
-    let drops = Rc::new(Cell::new(0));
-    let events = (1..=4)
-        .map(|value| DropTracker {
-            value,
-            drops: Rc::clone(&drops),
-        })
-        .collect();
-    let mut batch = DetachedWorkerEventBatch::init(events);
-
-    assert_eq!(batch.claim().map(|event| event.value), Some(1));
-    assert_eq!(batch.claim().map(|event| event.value), Some(2));
-    assert_eq!(
-        batch
-            .claimed_and_remaining()
-            .map(|event| event.value)
-            .collect::<Vec<_>>(),
-        vec![2, 3, 4]
-    );
-
-    let transferred = batch.mark_claimed_and_remaining_transferred();
-    drop(batch);
-    assert_eq!(drops.get(), 1);
-    assert_eq!(
-        transferred.iter().map(|event| event.value).collect::<Vec<_>>(),
-        vec![2, 3, 4]
-    );
-
-    drop(transferred);
-    assert_eq!(drops.get(), 4);
-}
-
-#[test]
-#[should_panic(expected = "claimed_and_remaining requires a successful claim")]
-fn an_unclaimed_batch_rejects_suffix_access() {
-    let batch = DetachedWorkerEventBatch::init(vec![1]);
-
-    let _ = batch.claimed_and_remaining().count();
 }
 
 #[test]

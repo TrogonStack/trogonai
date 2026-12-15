@@ -130,49 +130,27 @@ impl Store {
         let root = &manifest.root_id;
         let owner = format!("{}/{root}", manifest.home_board);
         let mut acquiring = action;
-        if action == ClaimAction::Acquire {
-            self.backfill_batch_root(board, root).await?;
-            if self
+        if action == ClaimAction::Acquire
+            && self
                 .issue_book(board)
                 .await?
                 .transfers
                 .moved
                 .get(root)
                 .is_some_and(|prior| prior.home == manifest.home_board)
-            {
-                acquiring = ClaimAction::Adopt;
-            }
+        {
+            acquiring = ClaimAction::Adopt;
         }
         if self
-            .transfer_claim(
-                board,
-                &thread_identity(root)?,
-                &owner,
-                transfer.as_str(),
-                acquiring,
-                None,
-            )
+            .transfer_claim(board, &thread_identity(root)?, &owner, transfer.as_str(), acquiring)
             .await?
             != Reserved::Held
         {
             return Ok(Some(Rejection::ThreadCollision));
         }
         for id in &manifest.message_ids {
-            let legacy = if action == ClaimAction::Acquire {
-                self.backfill_batch_root(board, id).await?;
-                self.legacy_message_owner(board, id).await?
-            } else {
-                None
-            };
             if self
-                .transfer_claim(
-                    board,
-                    &message_identity(id)?,
-                    root,
-                    transfer.as_str(),
-                    acquiring,
-                    legacy,
-                )
+                .transfer_claim(board, &message_identity(id)?, root, transfer.as_str(), acquiring)
                 .await?
                 != Reserved::Held
             {

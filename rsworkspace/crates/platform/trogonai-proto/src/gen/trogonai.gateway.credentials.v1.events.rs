@@ -752,6 +752,4 @@ pub mod credential_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::credential_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::credential_event::Event as EventView;
 }

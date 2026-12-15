@@ -493,6 +493,16 @@ pub struct PendingCommand {
         with = "::buffa::json_helpers::uint64"
     )]
     pub lease_until_ms: u64,
+    /// The retry floor a resumed attachment step sends, when it sends one.
+    ///
+    /// Field 7: `retry_floor`
+    #[serde(
+        rename = "retryFloor",
+        alias = "retry_floor",
+        with = "::buffa::json_helpers::uint32",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+    )]
+    pub retry_floor: u32,
 }
 impl ::core::fmt::Debug for PendingCommand {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -503,6 +513,7 @@ impl ::core::fmt::Debug for PendingCommand {
             .field("failures", &self.failures)
             .field("attempt", &self.attempt)
             .field("lease_until_ms", &self.lease_until_ms)
+            .field("retry_floor", &self.retry_floor)
             .finish()
     }
 }
@@ -542,6 +553,9 @@ impl ::buffa::Message for PendingCommand {
         size += 1u64 + ::buffa::types::uint32_encoded_len(self.failures) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.attempt) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.lease_until_ms) as u64;
+        if self.retry_floor != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.retry_floor) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -557,6 +571,9 @@ impl ::buffa::Message for PendingCommand {
         ::buffa::types::put_uint32_field(4u32, self.failures, buf);
         ::buffa::types::put_string_field(5u32, &self.attempt, buf);
         ::buffa::types::put_uint64_field(6u32, self.lease_until_ms, buf);
+        if self.retry_floor != 0u32 {
+            ::buffa::types::put_uint32_field(7u32, self.retry_floor, buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -613,6 +630,13 @@ impl ::buffa::Message for PendingCommand {
                 )?;
                 self.lease_until_ms = ::buffa::types::decode_uint64(buf)?;
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.retry_floor = ::buffa::types::decode_uint32(buf)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -626,6 +650,7 @@ impl ::buffa::Message for PendingCommand {
         self.failures = 0u32;
         self.attempt.clear();
         self.lease_until_ms = 0u64;
+        self.retry_floor = 0u32;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for PendingCommand {

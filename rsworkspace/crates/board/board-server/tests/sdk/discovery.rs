@@ -9,8 +9,8 @@ use ulid::Ulid;
 async fn discovery_inboxes_and_typed_workload_handoff() -> Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -26,7 +26,7 @@ async fn discovery_inboxes_and_typed_workload_handoff() -> Result<()> {
     let http = reqwest::Client::new();
     let mut boards = Vec::new();
     for name in ["Visible", "Hidden"] {
-        let b = format!("brd-{}", Ulid::new().to_string().to_lowercase());
+        let b = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
         owner
             .mutate_board(serde_json::from_value(json!({"boardId":b,"createName":name}))?)
             .await?;

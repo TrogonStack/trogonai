@@ -8,11 +8,13 @@
 
 mod artifacts;
 pub mod automatic_review;
+pub mod runtime_note;
 
 pub use artifacts::*;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use trogonai_harness_host::memory::{FixedClock, FixedTimer};
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
@@ -27,6 +29,12 @@ use trogonai_harness_session::{NativeEmbedSessionStore, SessionStore};
 use trogonai_harness_types::ProviderId;
 use trogonai_harness_types::{ModelId, Profile, SessionId, UnixMillis};
 use trogonai_harness_wasmtime_host::{HostProviderLease, LeaseGeneration, ProviderLeaseBinding};
+
+/// Hang guard, not a latency claim, for a wait on guest work or a worker's
+/// readiness file. Those waits already fail when the guest errors or the
+/// worker exits; this bound also covers compiling the embed component, which
+/// a loaded machine stretches far past an idle one.
+pub const HANG_GUARD: Duration = Duration::from_secs(120);
 
 /// The system temporary directory with every symlink in it resolved.
 ///

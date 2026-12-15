@@ -1,4 +1,7 @@
 //! Public built guest terminal tool and human-response journeys.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 #[path = "support/terminal_tools_ui.rs"]
 mod terminal_tools_ui;

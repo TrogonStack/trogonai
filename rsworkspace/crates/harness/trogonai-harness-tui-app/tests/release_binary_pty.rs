@@ -51,6 +51,8 @@
 //! between): that path still returns early and still counts as passed, but
 //! it prints why, and is not the mechanism this suite's gate relies on.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -116,10 +118,13 @@ const SKIP_ENV: &str = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS";
 /// value beyond "set."
 const CHILD_MARKER_VAR: &str = "TROGONAI_AGENT_RELEASE_PTY_TEST_CHILD";
 
-/// How long the outer side gives a whole re-exec'd dance before it kills the
-/// shepherd's process group outright, so a hang here fails the test loudly
-/// within a bounded time instead of blocking the suite forever.
+/// How long any one wait on the child may take.
 const CHILD_TIMEOUT: Duration = Duration::from_secs(12);
+/// How long the outer side gives a whole re-exec'd dance, shutdown included,
+/// before it kills the shepherd's process group outright, so a hang fails the
+/// test instead of blocking the suite forever. A slow disk needs far more room
+/// for the whole dance than any single wait does.
+const DEFAULT_WATCHDOG: Duration = Duration::from_secs(30);
 
 const DIAGNOSTICS_ENV: &str = "TROGONAI_AGENT_RELEASE_PTY_DIAGNOSTIC_LOG";
 
@@ -357,7 +362,7 @@ fn spawn_shepherd_with_fixture_socket(
         .iter()
         .find(|(name, _)| *name == "TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS")
         .map(|(_, seconds)| Duration::from_secs(seconds.parse().expect("fixture watchdog is seconds")))
-        .unwrap_or(CHILD_TIMEOUT);
+        .unwrap_or(DEFAULT_WATCHDOG);
     diagnostic("watchdog_armed", (child_pid, watchdog_timeout));
     let watchdog = std::thread::spawn(move || {
         std::thread::sleep(watchdog_timeout);
@@ -978,7 +983,6 @@ fn prompt_terminal(test: &str, profile: &terminal_acceptance::Profile) -> Accept
         &["tui"],
         &[
             ("TROGONAI_AGENT_RELEASE_PTY_ACCEPTANCE_SIZE", "[14,64]"),
-            ("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "30"),
             (
                 "TROGONAI_AGENT_TRACE_LOG",
                 trace.to_str().expect("fixture path is UTF-8"),
@@ -3058,12 +3062,7 @@ fn assert_standalone_terminal_ask_abandonment(test: &str, fixture_mode: &str) {
     ]);
     let profile = terminal_acceptance::Profile::new("ask-abandon", Some(provider.url()), false);
     let wire = configure_mcp_question_fixture_with_mode(&profile, "abandon", fixture_mode);
-    let environment = if fixture_mode == "stdio-abandon-cold-initialize" {
-        &[("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "30")][..]
-    } else {
-        &[]
-    };
-    let (master, mut shepherd) = start_terminal_ask_with_environment(test, &profile, environment);
+    let (master, mut shepherd) = start_terminal_ask(test, &profile);
     let question = read_terminal_ask_prompt(&master, &shepherd, &provider, &wire, |bytes| {
         contains(bytes, b"Pick the wire acceptance colour")
     });
@@ -3253,12 +3252,7 @@ fn assert_native_tui_mcp_form(test: &str, fixture_mode: &str) {
     let provider = mcp_form_provider();
     let profile = terminal_acceptance::Profile::new("tui-form", Some(provider.url()), false);
     let wire = configure_mcp_question_fixture_with_mode(&profile, "form", fixture_mode);
-    let environment = if fixture_mode.ends_with("-cold-initialize") {
-        &[("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "30")][..]
-    } else {
-        &[]
-    };
-    let terminal = AcceptancePty::start_with_environment(test, &profile, &["tui"], environment);
+    let terminal = AcceptancePty::start(test, &profile, &["tui"]);
     terminal.submit("Run the controlled terminal acceptance request.");
     let question = read_terminal_ask_prompt(&terminal.master, &terminal.shepherd, &provider, &wire, |bytes| {
         contains(bytes, b"Pick the wire acceptance colour")
@@ -3324,12 +3318,7 @@ fn assert_native_tui_mcp_abandonment(test: &str, fixture_mode: &str) {
     let wire = profile.home().join("abandon-wire.internal.trogonai.md");
     let fixture = stale_tool_scenarios::fixture();
     std::fs::write(profile.home().join(".trogonai-agent/mcp.json"), serde_json::json!({"mcp":{"wire":{"command":"/usr/bin/python3","args":["-I","-S",fixture,fixture_mode,wire],"required":true}}}).to_string()).unwrap();
-    let environment = if fixture_mode.ends_with("-cold-initialize") {
-        &[("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "30")][..]
-    } else {
-        &[]
-    };
-    let terminal = AcceptancePty::start_with_environment(test, &profile, &["tui"], environment);
+    let terminal = AcceptancePty::start(test, &profile, &["tui"]);
     terminal.submit("Run the controlled terminal acceptance request.");
     let question = read_terminal_ask_prompt(&terminal.master, &terminal.shepherd, &provider, &wire, |bytes| {
         contains(bytes, b"Pick the wire acceptance colour")
@@ -3389,10 +3378,18 @@ fn native_tui_advertises_permitted_mcp_discovery_with_default_deny() {
     let request = provider.request(0);
     terminal.finish();
     let tools = request["tools"].as_array().expect("the actual provider sees tools");
+    // The one permitted tool fits the first request, so it is offered directly
+    // and nothing is left behind search for `capability_search` to find.
     assert!(
-        tools.iter().any(|tool| tool["function"]["name"] == "capability_search"),
-        "explicitly permitted MCP discovery must reach the actual provider: {tools:?}"
+        tools.iter().any(|tool| tool["function"]["name"] == "mcp_wire_echo_0"),
+        "the explicitly permitted MCP tool must reach the actual provider: {tools:?}"
     );
+    for hidden in ["capability_search", "mcp_select_tool"] {
+        assert!(
+            !tools.iter().any(|tool| tool["function"]["name"] == hidden),
+            "{hidden} is offered with no MCP tool deferred: {tools:?}"
+        );
+    }
 }
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
@@ -5949,7 +5946,7 @@ fn a_tty_shell_left_running_ends_with_the_tui_that_started_it() {
     let provider = terminal_acceptance::Provider::new(vec![
         Reply::Tool {
             id: "tty-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action": "run",
                 "tty": true,
@@ -5961,7 +5958,7 @@ fn a_tty_shell_left_running_ends_with_the_tui_that_started_it() {
         Reply::Text("TROGONAI_PTY_TTY_STARTED"),
         Reply::ToolFor {
             id: "tty-interact",
-            name: "shell",
+            name: "shell_session",
             arguments_for: |session| serde_json::json!({"action": "interact", "session_id": session, "chars": "echo again\n"}),
         },
         Reply::Text("TROGONAI_PTY_TTY_INTERACTED"),
@@ -6085,7 +6082,7 @@ fn a_tty_shell_left_running_ends_when_the_tui_that_started_it_is_killed() {
     let provider = terminal_acceptance::Provider::new(vec![
         Reply::Tool {
             id: "tty-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action": "run",
                 "tty": true,
@@ -6143,7 +6140,7 @@ fn a_tty_shell_left_running_ends_with_the_headless_ask_that_started_it() {
     let provider = terminal_acceptance::Provider::new(vec![
         Reply::Tool {
             id: "ask-tty-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action": "run",
                 "tty": true,
@@ -6284,7 +6281,7 @@ fn a_tty_shell_a_subagent_left_running_ends_with_the_ask_that_spawned_it() {
         },
         Reply::Tool {
             id: "child-tty-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action": "run",
                 "tty": true,
@@ -6339,7 +6336,7 @@ fn a_tty_shell_left_running_ends_with_the_acp_server_that_started_it() {
     let provider = terminal_acceptance::Provider::new(vec![
         Reply::Tool {
             id: "acp-tty-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action": "run",
                 "tty": true,
@@ -6835,7 +6832,7 @@ fn a_resumed_session_commits_a_tool_turn_and_keeps_going() {
         Reply::Text("TROGONAI_PTY_SAVED_ANSWER"),
         Reply::Tool {
             id: "unknown-shell",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({"action": "interact", "session_id": "abcdefghijkl", "chars": "x\n"}),
         },
         Reply::Text("TROGONAI_PTY_RESUMED_ANSWER"),
@@ -6855,7 +6852,7 @@ fn a_resumed_session_commits_a_tool_turn_and_keeps_going() {
     let id = profile.only_session_id();
     let resumed = AcceptancePty::start(TEST, &profile, &["resume", "--id", &id]);
     resumed.submit("two");
-    resumed.until("Allow shell?");
+    resumed.until("Allow shell_session?");
     write_master(&resumed.master, b"1");
     resumed.until("TROGONAI_PTY_RESUMED_ANSWER");
     resumed.submit("three");
@@ -7081,7 +7078,7 @@ fn native_semantic_output_waits_for_a_slow_admitted_command() {
     let provider = terminal_acceptance::Provider::new(vec![
         Reply::Tool {
             id: "slow-workflow-command",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action": "run",
                 "profile": "clean",
@@ -7187,25 +7184,25 @@ fn persistent_tty_approval_ctrl_c_case(test: &str, denied_arguments_for: fn(&str
     let provider = terminal_acceptance::Provider::new(vec![
         Reply::Tool {
             id: "persistent-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({"action":"run", "profile":"clean", "tty":true, "command":READER, "yield_time_ms":1000}),
         },
         Reply::Text("TROGONAI_PERSISTENT_RUN_DONE"),
         Reply::ToolFor {
             id: "persistent-seed",
-            name: "shell",
+            name: "shell_session",
             arguments_for: |session| serde_json::json!({"action":"interact", "session_id":session, "chars":SEED, "yield_time_ms":1000}),
         },
         Reply::Text("TROGONAI_PERSISTENT_SEED_DONE"),
         Reply::ToolFor {
             id: "persistent-denied",
-            name: "shell",
+            name: "shell_session",
             arguments_for: denied_arguments_for,
         },
         Reply::Text("TROGONAI_PERSISTENT_DENIED_DONE"),
         Reply::ToolFor {
             id: "persistent-inspect",
-            name: "shell",
+            name: "shell_session",
             arguments_for: |session| serde_json::json!({"action":"interact", "session_id":session, "chars":INSPECT, "yield_time_ms":1000}),
         },
         Reply::Text("TROGONAI_PERSISTENT_INSPECT_DONE"),
@@ -7519,19 +7516,12 @@ fn ask_shell_approval_prompt_until(
 }
 
 fn assert_saved_ask_cancelled(profile: &terminal_acceptance::Profile) {
-    let path = profile
-        .home()
-        .join(".trogonai-agent/sessions")
-        .join(profile.only_session_id())
-        .join("events.jsonl");
-    let frames = std::fs::read_to_string(path).expect("saved ask event log");
     assert!(
-        frames.split_inclusive('\n').any(|line| {
-            let frame = trogonai_harness_session::event_log::decode_frame(line).expect("actual saved ask event");
-            matches!(frame.event, trogonai_harness_session::event_log::Event::HistoryTurnCommitted(payload)
-            if matches!(&payload.turn, trogonai_harness_types::HistoryTurn::Interrupted(turn)
-                if turn.terminal_reason == trogonai_harness_types::InterruptedTerminalReason::Cancelled))
-        }),
+        profile.saved_turns().iter().any(|turn| matches!(
+            turn,
+            trogonai_harness_types::HistoryTurn::Interrupted(turn)
+                if turn.terminal_reason == trogonai_harness_types::InterruptedTerminalReason::Cancelled
+        )),
         "the real SIGINT must retain an interrupted, cancelled saved turn"
     );
 }
@@ -7593,27 +7583,27 @@ fn persistent_shell_approval_ask_tty_matrix(test: &str, interrupt: bool, seed_re
     let mut replies = vec![
         Reply::Tool {
             id: "ask-state-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action":"run", "profile":"clean", "tty":true, "command":READER, "yield_time_ms":1000,
             }),
         },
         Reply::ToolFromResult {
             id: "ask-state-seed",
-            name: "shell",
+            name: "shell_session",
             source_call_id: "ask-state-run",
             arguments_for: seed_arguments_for,
         },
         Reply::ToolFromResult {
             id: "ask-state-denied",
-            name: "shell",
+            name: "shell_session",
             source_call_id: "ask-state-run",
             arguments_for: |session| serde_json::json!({"action":"interact", "session_id":session, "chars":MUTATE, "yield_time_ms":1000}),
         },
     ];
     if !interrupt {
         replies.extend([
-            Reply::ToolFromResult { id:"ask-state-inspect", name:"shell", source_call_id:"ask-state-run",
+            Reply::ToolFromResult { id:"ask-state-inspect", name:"shell_session", source_call_id:"ask-state-run",
                 arguments_for: |session| serde_json::json!({"action":"interact", "session_id":session, "chars":INSPECT, "yield_time_ms":1000}) },
             Reply::ToolFromResult { id:"ask-state-stop", name:"shell", source_call_id:"ask-state-run",
                 arguments_for: |session| serde_json::json!({"action":"stop", "session_id":session}) },
@@ -8117,7 +8107,7 @@ fn assert_cancelled_ask_cannot_continue_recovery(
         );
         let call = turn.tool_call.as_ref().expect("the pending approval call identity");
         assert_eq!(call.id.as_str(), "ask-state-denied");
-        assert_eq!(call.name.as_str(), "shell");
+        assert_eq!(call.name.as_str(), "shell_session");
     };
     cancelled(&before);
     cancelled(&after);
@@ -8631,7 +8621,7 @@ fn identical_command_outputs_keep_distinct_readable_handles_after_native_resume(
     }
     let command = |id, command| Reply::Tool {
         id,
-        name: "shell",
+        name: "shell_session",
         arguments: serde_json::json!({
             "action":"run", "command":command, "profile":"clean", "yield_time_ms":30000
         }),
@@ -8652,15 +8642,36 @@ fn identical_command_outputs_keep_distinct_readable_handles_after_native_resume(
     first.submit("Run the controlled commands and retain their output.");
     first.until("DISTINCT_COMMAND_HANDLES_SAVED");
     let final_request = provider.request(3);
-    let handles = ["same-run-a", "same-run-b", "same-run-c"].map(|id| {
+    for id in ["same-run-a", "same-run-b", "same-run-c"] {
         let result: serde_json::Value = serde_json::from_str(&tool_result(&final_request, id)).unwrap();
         assert_eq!(result["output_delta"], "SAME_COMMAND_OUTPUT\n", "{result}");
         assert_eq!(result["state"], "completed", "{result}");
-        result["full_output_handle"]
-            .as_str()
-            .expect("saved command publishes its exact output handle")
-            .to_owned()
-    });
+        assert!(result.get("full_output_handle").is_none(), "shown whole: {result}");
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && !profile.has_committed_turn() {
+        read_master_for(&first.master, Duration::from_millis(20));
+    }
+    assert!(profile.has_committed_turn());
+    first.finish();
+    let session = profile.only_session_id();
+    // The saved history keeps the handles the model view leaves out.
+    let events = std::fs::read_to_string(
+        profile
+            .home()
+            .join(".trogonai-agent/sessions")
+            .join(&session)
+            .join("events.jsonl"),
+    )
+    .unwrap();
+    let mut handles: Vec<String> = Vec::new();
+    for rest in events.split(r#"full_output_handle\":\""#).skip(1) {
+        let handle = rest.split('\\').next().unwrap().to_owned();
+        if !handles.contains(&handle) {
+            handles.push(handle);
+        }
+    }
+    let handles: [String; 3] = handles.try_into().expect("one saved output handle per run");
     assert_ne!(handles[0], handles[1], "repeating the same command is another run");
     assert_ne!(
         handles[1], handles[2],
@@ -8676,13 +8687,6 @@ fn identical_command_outputs_keep_distinct_readable_handles_after_native_resume(
     });
     assert_eq!(digests[0], digests[1]);
     assert_eq!(digests[1], digests[2]);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline && !profile.has_committed_turn() {
-        read_master_for(&first.master, Duration::from_millis(20));
-    }
-    assert!(profile.has_committed_turn());
-    first.finish();
-    let session = profile.only_session_id();
     let mut replies: Vec<_> = handles
         .iter()
         .enumerate()

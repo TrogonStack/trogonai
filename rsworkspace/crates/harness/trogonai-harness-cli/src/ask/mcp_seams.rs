@@ -30,7 +30,7 @@ use trogonai_harness_host::private_state::PrivateDirHandle;
 use trogonai_harness_host::private_state::PrivateStore;
 use trogonai_harness_host::{Clock, Entropy, HttpTransport, ProcessAttach, SecretStore, Timer};
 use trogonai_harness_host_native::NativeProcessAttach;
-use trogonai_harness_mcp::authorization::Authorizer;
+use trogonai_harness_mcp::authorization::{Authorizer, CommandGrantSource};
 use trogonai_harness_mcp::credential_store::{CredentialPublication, CredentialStore};
 use trogonai_harness_mcp::features::tools::Limits;
 
@@ -617,7 +617,10 @@ impl AskMcpSeams {
         Self {
             leases: Arc::default(),
             attach: Arc::new(NativeProcessAttach::new()),
-            authorizer: Authorizer::new(Arc::clone(&http), clock.clone(), timer.clone(), entropy),
+            authorizer: Authorizer::new(Arc::clone(&http), clock.clone(), timer.clone(), entropy)
+                .with_workload_grant_source(Arc::new(CommandGrantSource::new(Arc::new(
+                    trogonai_harness_host_native::NativeProcessSpawn::new(),
+                )))),
             credentials: CredentialStore::new(PrivateStore::new(home), secrets, clock.clone(), timer.clone()),
             credential_budget: Duration::from_secs(5),
             limits: Limits::default(),

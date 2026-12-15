@@ -1,4 +1,4 @@
-load("//.config/bazel:harness_components.bzl", "harness_component_directory", "harness_components")
+load("//.config/bazel:harness_components.bzl", "harness_component_directory", "harness_components", "harness_precompiled_components")
 
 # The harness guest components laid out as `mise run harness:components` leaves
 # them under rsworkspace/target/components, with the provenance record the host
@@ -69,4 +69,13 @@ harness_component_directory(
         "//rsworkspace/crates/harness/trogonai-harness-cli:__pkg__",
         "//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__",
     ],
+)
+
+# Their code precompiled for the target, as `mise run harness:release` builds
+# it, so a release loads them without compiling. It is compiled here from the
+# same components the release embeds, so the binary can trust it as its own.
+harness_precompiled_components(
+    name = "release_precompiled_tool_components",
+    components = ":release_tool_components",
+    visibility = ["//rsworkspace/crates/harness/trogonai-harness-cli:__pkg__"],
 )

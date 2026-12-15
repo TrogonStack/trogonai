@@ -424,6 +424,7 @@ fn registered(name: &str) -> std::sync::Arc<dyn trogonai_harness_contracts::Tool
         input_schema: serde_json::json!({}),
         permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
         risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
+        permission_category: None,
     }))
 }
 

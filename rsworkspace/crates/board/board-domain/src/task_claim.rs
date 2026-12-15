@@ -1,6 +1,6 @@
 use trogon_decider::{Decider, Decision, Events, Evolve, WritePrecondition};
 use trogonai_proto::board::tasks::v1::{
-    __buffa::oneof::task_claim_event::Event, ClaimOpened, ClaimPinned, ClaimWon, TaskClaimEvent,
+    __buffa::oneof::task_claim_event::Event, ClaimOpened, ClaimPinned, TaskClaimEvent,
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -125,7 +125,6 @@ pub struct OpenTaskClaim {
     pub subject_id: String,
     pub request: ClaimOpened,
     pub candidate: Option<ClaimPinned>,
-    pub won: bool,
 }
 
 impl Decider for OpenTaskClaim {
@@ -142,29 +141,14 @@ impl Decider for OpenTaskClaim {
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, ClaimError> {
         let opening = state.transition(&command.request.clone().into())?;
         let Some(pin) = &command.candidate else {
-            return if command.won {
-                Err(ClaimError::InvalidTransition)
-            } else {
-                Ok(Decision::event(opening))
-            };
+            return Ok(Decision::event(opening));
         };
         if pin.attempt != 1 {
             return Err(ClaimError::InvalidTransition);
         }
-        let mut events = vec![TaskClaimEvent {
+        let events = vec![TaskClaimEvent {
             event: Some(pin.clone().into()),
         }];
-        if command.won {
-            events.push(TaskClaimEvent {
-                event: Some(
-                    ClaimWon {
-                        attempt: 1,
-                        thread: pin.thread.clone(),
-                    }
-                    .into(),
-                ),
-            });
-        }
         Ok(Decision::events(Events::from_first(opening, events)))
     }
 }

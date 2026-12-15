@@ -8,7 +8,6 @@ pub mod issue_form_event {
     pub enum Event {
         Saved(::buffa::alloc::boxed::Box<super::super::super::IssueFormSaved>),
         Deleted(::buffa::alloc::boxed::Box<super::super::super::IssueFormDeleted>),
-        Imported(::buffa::alloc::boxed::Box<super::super::super::IssueFormImported>),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::IssueFormSaved> for Event {
@@ -31,16 +30,6 @@ pub mod issue_form_event {
             Self::Some(Event::from(v))
         }
     }
-    impl From<super::super::super::IssueFormImported> for Event {
-        fn from(v: super::super::super::IssueFormImported) -> Self {
-            Self::Imported(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<super::super::super::IssueFormImported> for ::core::option::Option<Event> {
-        fn from(v: super::super::super::IssueFormImported) -> Self {
-            Self::Some(Event::from(v))
-        }
-    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -54,9 +43,6 @@ pub mod issue_form_event {
                 }
                 Self::Deleted(v) => {
                     map.serialize_entry("deleted", &**v)?;
-                }
-                Self::Imported(v) => {
-                    map.serialize_entry("imported", &**v)?;
                 }
             }
             map.end()

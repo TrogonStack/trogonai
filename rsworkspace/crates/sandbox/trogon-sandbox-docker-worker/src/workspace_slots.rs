@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, ensure};
 use bollard::Docker;
-use bollard::errors::Error::DockerResponseServerError;
 use bollard::models::MountPointTypeEnum;
 use trogon_sandbox_contract::{
     CloneAuth, DispatchAttemptId, LeaseAttemptIdentity, LeaseRequest, TenantId, WorkerId, WorkspaceSource,
@@ -14,6 +13,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::{AttemptLedger, AttemptPhase};
 use trogon_sandbox_providers::{
     DOCKER_LABEL_ATTEMPT_ID, DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DockerEngine, WORKSPACE_MOUNT_PATH,
+    is_missing_container,
 };
 use trogon_sandbox_workspace_slots::{
     Commit, PoolConfig, RepositoryId, RepositoryRemote, Reservation, SHARED_OBJECTS_MOUNT_PATH, SlotError,
@@ -275,7 +275,7 @@ impl WorkspaceSlots {
         if let Some(containers) = &record.containers {
             for id in std::iter::once(containers.workload.as_str()).chain(containers.sidecar.as_deref()) {
                 match docker.inspect_container(id, None).await {
-                    Err(DockerResponseServerError { status_code: 404, .. }) => {}
+                    Err(error) if is_missing_container(&error, id) => {}
                     Ok(_) => return Ok(false),
                     Err(error) => return Err(error.into()),
                 }

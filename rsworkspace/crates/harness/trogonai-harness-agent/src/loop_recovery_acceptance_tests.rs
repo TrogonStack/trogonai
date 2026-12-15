@@ -392,6 +392,8 @@ fn run_provider_controls(
                 progress: Some(&rig.tokens),
                 semantic: None,
                 usage: controls.usage,
+                session_spent: None,
+                parent_budget: None,
                 rejected: None,
                 failed: None,
                 full_detail: None,
@@ -408,6 +410,8 @@ fn run_provider_controls(
                 context: TraceContext::default(),
                 steering: None,
                 subagent_status_renderer: None,
+                model_call: None,
+                adoptions: None,
             },
             TurnRun {
                 config,
@@ -1309,7 +1313,10 @@ fn inferred_shell_actions_are_canonical_before_admission_durable_history_and_rep
     storage.journal_intents.set(true);
     let calls: Vec<_> = [
         ("run", serde_json::json!({"command":"printf canonical", "cwd":"/w"})),
-        ("interact", serde_json::json!({"session_id":"shell-r", "chars":"hello"})),
+        (
+            "interact",
+            serde_json::json!({"session_id":"shell-r", "yield_time_ms":5000}),
+        ),
         ("stop", serde_json::json!({"session_id":"shell-r", "force":true})),
     ]
     .into_iter()
@@ -1397,7 +1404,10 @@ fn inferred_shell_actions_are_canonical_before_admission_durable_history_and_rep
 
 #[test]
 fn structured_sse_terminal_failures_do_not_spend_a_second_send() {
-    for code in ["invalid_request_error", "insufficient_quota"] {
+    // A quota refusal ends through the same path as the HTTP 429 that carries
+    // it, which records the refusal and returns; any other terminal code fails
+    // the run.
+    for (code, ends_as_http_refusal) in [("invalid_request_error", false), ("insufficient_quota", true)] {
         let rig = Rig::new();
         let config = a_config();
         let storage = StoredTurn::new(&rig, &config);
@@ -1421,7 +1431,7 @@ fn structured_sse_terminal_failures_do_not_spend_a_second_send() {
             transport.clone(),
             Credential::new("secret").unwrap(),
         ));
-        run_provider_controls(
+        let result = run_provider_controls(
             &rig,
             &config,
             &a_named_job(),
@@ -1434,9 +1444,8 @@ fn structured_sse_terminal_failures_do_not_spend_a_second_send() {
                 usage: None,
                 telemetry: None,
             },
-        )
-        .expect_err("a terminal provider failure ends the turn");
-        eprintln!("{code}: sends={}, outcome={:?}", transport.sent().len(), rig.ended());
+        );
+        assert_eq!(result.is_ok(), ends_as_http_refusal, "{code}: {result:?}");
         assert_eq!(transport.sent().len(), 1, "{code}");
         assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
     }

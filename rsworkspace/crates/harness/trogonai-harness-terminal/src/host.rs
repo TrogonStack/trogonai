@@ -61,18 +61,18 @@ use crate::constants::{
 pub use crate::constants::{ENDPOINT_NAME, INTERNAL_MODE, LOCK_NAME};
 
 fn identity_leaf_name() -> LeafName {
-    LeafName::new(IDENTITY_NAME).expect("static leaf name is valid")
+    const { LeafName::from_static(IDENTITY_NAME) }
 }
 
 /// The socket's leaf name, for a caller in this crate that must stat or
 /// remove it directly rather than through [`Paths`].
 pub(crate) fn endpoint_leaf_name() -> LeafName {
-    LeafName::new(ENDPOINT_NAME).expect("static leaf name is valid")
+    const { LeafName::from_static(ENDPOINT_NAME) }
 }
 
 /// The advisory lock's leaf name, for `client.rs`'s own retry loop around it.
 pub(crate) fn lock_leaf_name() -> LeafName {
-    LeafName::new(LOCK_NAME).expect("static leaf name is valid")
+    const { LeafName::from_static(LOCK_NAME) }
 }
 
 /// Whether this host can back a terminal over a unix domain socket at all.
@@ -266,7 +266,7 @@ pub fn validate_private_runtime_dir(stat: &Stat, uid: UserId) -> Result<(), Runt
 }
 
 fn host_dir_leaf_name() -> LeafName {
-    LeafName::new(HOST_DIR_NAME).expect("static leaf name is valid")
+    const { LeafName::from_static(HOST_DIR_NAME) }
 }
 
 /// Why `Paths::open` could not establish where this terminal host's files

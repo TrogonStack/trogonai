@@ -1,5 +1,7 @@
 //! Built core coverage for the host-owned MCP product boundary.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::collections::VecDeque;

@@ -303,6 +303,12 @@ struct BrokenLeases;
 
 #[async_trait]
 impl ActiveLeaseStore for BrokenLeases {
+    async fn get_or_insert(
+        &self,
+        _: &trogon_sandbox_contract::LeaseRecord,
+    ) -> Result<trogon_sandbox_contract::LeaseRecord, crate::active_lease::ActiveLeaseStoreError> {
+        Err(unavailable())
+    }
     async fn put(
         &self,
         _: &trogon_sandbox_contract::LeaseRecord,

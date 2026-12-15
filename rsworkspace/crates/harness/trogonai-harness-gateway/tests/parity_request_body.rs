@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 //! Replays `tests/parity/request_body.json` through the port.
 //!
 //! The builders that take a deadline, a cancel flag, or verified image bytes
@@ -198,6 +199,7 @@ fn tools(case: &Value) -> Vec<ToolSpec> {
             input_schema: tool["inputSchema"].clone(),
             risk: ToolRisk::ReadOnly,
             permission_target: PermissionTarget::ToolName,
+            permission_category: None,
         })
         .collect()
 }

@@ -9,9 +9,6 @@ use std::cmp::Ordering;
 use serde_json::Value;
 use thiserror::Error;
 
-mod constants;
-use constants::DIGIT_COUNT_FITS;
-
 /// The ceilings that stop a hostile lexeme from costing unbounded work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -336,9 +333,18 @@ pub fn from_value(value: &Value, limits: &Limits) -> Result<Option<Number>, Numb
     Number::parse(&number.to_string(), limits).map(Some)
 }
 
+/// Where the leading digit sits. A lexeme is bounded by `max_lexeme_bytes`,
+/// so its digit count always fits an `i64`; saturating keeps that true
+/// without a panic path.
+fn places(number: &Number) -> i64 {
+    i64::try_from(number.digits.len())
+        .unwrap_or(i64::MAX)
+        .saturating_add(number.exponent)
+}
+
 fn magnitude_order(left: &Number, right: &Number) -> Ordering {
-    let left_places = i64::try_from(left.digits.len()).expect(DIGIT_COUNT_FITS) + left.exponent;
-    let right_places = i64::try_from(right.digits.len()).expect(DIGIT_COUNT_FITS) + right.exponent;
+    let left_places = places(left);
+    let right_places = places(right);
     match left_places.cmp(&right_places) {
         Ordering::Equal => {}
         other => return other,

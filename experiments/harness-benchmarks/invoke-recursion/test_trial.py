@@ -1,10 +1,12 @@
 """Plumbing checks for the invoke-recursion experiment. No provider is called."""
 
+import io
 import itertools
 import json
 import shutil
 import time
 import unittest
+from unittest import mock
 
 import score
 import trial
@@ -323,5 +325,46 @@ class ScoreTests(unittest.TestCase):
         self.assertFalse(row["correct"])
 
 
+class LiveModelTests(unittest.TestCase):
+    """The request side of live runs, against a stubbed opener. No provider is called."""
+
+    def stub_opener(self, replies):
+        sent = []
+
+        class Opener:
+            def open(self, req, timeout):
+                sent.append(json.loads(req.data))
+                reply = replies.pop(0)
+                if isinstance(reply, Exception):
+                    raise reply
+                return io.BytesIO(json.dumps(reply).encode())
+
+        for patcher in (mock.patch.object(trial.request, "build_opener", lambda *handlers: Opener()),
+                        mock.patch.object(trial.time, "sleep")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return sent
+
+    def http_error(self, code, body):
+        return trial.error.HTTPError("https://x", code, "err", {}, io.BytesIO(body))
+
+    def test_a_refused_request_reports_the_providers_reason_and_is_not_retried(self):
+        sent = self.stub_opener([self.http_error(400, b"'temperature' must be 1")])
+        call = trial.live_model("https://x", "k", "m", 0.0)
+        with self.assertRaisesRegex(RuntimeError, "HTTP 400: 'temperature' must be 1"):
+            call([{"role": "user", "content": "hi"}], None)
+        self.assertEqual(len(sent), 1)
+
+    def test_a_dropped_or_rate_limited_request_is_retried_and_temperature_none_is_left_out(self):
+        ok = {"choices": [{"message": {"role": "assistant", "content": "hi"}}], "usage": {}}
+        sent = self.stub_opener([TimeoutError("read timed out"), self.http_error(429, b"slow down"),
+                                self.http_error(502, b"bad gateway"), ok])
+        call = trial.live_model("https://x", "k", "m", temperature=trial.temperature_arg("none"))
+        self.assertEqual(call([{"role": "user", "content": "hi"}], None)["content"], "hi")
+        self.assertEqual(len(sent), 4)
+        self.assertNotIn("temperature", sent[0])
+
+
 if __name__ == "__main__":
     unittest.main()
+

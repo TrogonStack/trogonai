@@ -30,6 +30,10 @@ impl WorkspaceRoot {
     /// there and so has no workspace of its own to be bounded by.
     #[must_use]
     pub fn filesystem_root() -> Self {
+        #[expect(
+            clippy::expect_used,
+            reason = "the harness runs on Unix and wasm32, where `/` is absolute and already normalized"
+        )]
         Self::new(Path::new("/")).expect("the filesystem root is absolute")
     }
 

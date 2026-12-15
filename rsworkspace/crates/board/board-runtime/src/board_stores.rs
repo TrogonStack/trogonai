@@ -46,9 +46,28 @@ impl Store {
         let Some(peer) = routes.peers.get(board) else {
             return Ok(&routes.local);
         };
+        let tenant_id = self.tenant_id.clone();
         peer.store
-            .get_or_try_init(|| Box::pin(Self::open(peer.context.clone())))
+            .get_or_try_init(|| {
+                Box::pin(async move { Ok(Self::open(peer.context.clone()).await?.with_tenant_id(tenant_id)) })
+            })
             .await
+    }
+
+    /// The tenant's own store, whichever board a request was scoped to.
+    /// Tenant-owned streams, such as gateway ingress bindings and poison
+    /// records, always live here.
+    pub(crate) fn tenant_store(&self) -> &Store {
+        self.board_stores.as_ref().map_or(self, |routes| &routes.local)
+    }
+
+    /// Whether this board's durable events are in the tenant's own store.
+    /// Peer-routed boards have no trigger consumer yet, so their import
+    /// processing stays disabled until one exists.
+    pub(crate) fn is_tenant_local_board(&self, board: &str) -> bool {
+        self.board_stores
+            .as_ref()
+            .is_none_or(|routes| !routes.peers.contains_key(board))
     }
 
     /// Selects the store for a request and retains its routes for cross-board commands.

@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package durable_nats.v1;
+
+// EngineService reports the capabilities of the engine instance that answers.
+// A response does not establish the capabilities of any other engine instance.
+service EngineService {
+  rpc Info(EngineServiceInfoRequest) returns (EngineServiceInfoResponse);
+}
+
+message EngineServiceInfoRequest {
+  // Present for consistency with the other request transports. Discovery is
+  // instance-scoped and does not read or create durable state.
+  string origin = 1;
+}
+
+message EngineServiceInfoResponse {
+  string protocol_version = 1;
+  string engine_version = 2;
+  string instance_id = 3;
+  repeated string capabilities = 4;
+  string scope = 5;
+}

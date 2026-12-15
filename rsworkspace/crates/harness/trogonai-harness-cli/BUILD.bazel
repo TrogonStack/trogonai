@@ -30,8 +30,8 @@ filegroup(
 )
 
 # An optimized build is the release build, and it carries the tool components
-# the way a release does; every other build leaves them out, as `cargo build`
-# does before `mise run harness:components` has run.
+# and their precompiled code the way a release does; every other build leaves
+# them out, as `cargo build` does before `mise run harness:components` has run.
 config_setting(
     name = "release_build",
     values = {"compilation_mode": "opt"},
@@ -39,31 +39,45 @@ config_setting(
 
 _RELEASE_COMPONENTS = "//rsworkspace/crates/harness:release_tool_components"
 
+_RELEASE_PRECOMPILED = "//rsworkspace/crates/harness:release_precompiled_tool_components"
+
 cargo_build_script(
     name = "trogonai-harness-cli_bs",
-    crate_root = "build.rs",
-    build_script_env = select({
-        ":release_build": {"TROGONAI_AGENT_EMBED_TOOL_COMPONENTS": "$(execpath {})".format(_RELEASE_COMPONENTS)},
-        "//conditions:default": {},
-    }),
-    data = select({
-        ":release_build": [_RELEASE_COMPONENTS],
-        "//conditions:default": [],
-    }),
     srcs = [
         "build.rs",
         "src/constants.rs",
     ],
+    build_script_env = select({
+        ":release_build": {
+            "TROGONAI_AGENT_EMBED_PRECOMPILED_TOOL_COMPONENTS": "$(execpath {})".format(_RELEASE_PRECOMPILED),
+            "TROGONAI_AGENT_EMBED_TOOL_COMPONENTS": "$(execpath {})".format(_RELEASE_COMPONENTS),
+        },
+        "//conditions:default": {},
+    }),
+    crate_root = "build.rs",
+    data = select({
+        ":release_build": [
+            _RELEASE_COMPONENTS,
+            _RELEASE_PRECOMPILED,
+        ],
+        "//conditions:default": [],
+    }),
     edition = "2024",
 )
 
 workspace_crate(
     build_script = ":trogonai-harness-cli_bs",
     compile_data = select({
-        ":release_build": [_RELEASE_COMPONENTS],
+        ":release_build": [
+            _RELEASE_COMPONENTS,
+            _RELEASE_PRECOMPILED,
+        ],
         "//conditions:default": [],
     }),
     data = ["tests/fixtures/**"],
+    # The tests drive the whole agent on one thread, deeper than the default
+    # stack allows; `cargo test` runs them with the same stack size.
+    env = {"RUST_MIN_STACK": "67108864"},
     integration_tests = {
         # These run the trogonai-agent binary. Bazel builds it without the file-tool
         # components (`mise run harness:components` builds them, with cargo), so it
@@ -73,7 +87,10 @@ workspace_crate(
         # cargo after building the components.
         "acp_host_tools": {"tags": ["manual"]},
         # It also starts NATS in a container through Docker.
-        "acp_nats_journal": {"tags": ["manual", "requires-network"]},
+        "acp_nats_journal": {"tags": [
+            "manual",
+            "requires-network",
+        ]},
         "anthropic_messages_wire": {"tags": ["manual"]},
         "ask_agent_trace": {"tags": ["manual"]},
         "ask_exit_codes": {"tags": ["manual"]},
@@ -118,6 +135,7 @@ workspace_crate(
         "opencode_built_in": {"tags": ["manual"]},
         "openrouter_built_in": {"tags": ["manual"]},
         "operation_replay_acp": {"tags": ["manual"]},
+        "pending_approval_restart_acp": {"tags": ["manual"]},
         "policy_enforcement_entry": {"tags": ["manual"]},
         "production_auth_entry_point": {"tags": ["manual"]},
         "prompt_hooks_acp": {"tags": ["manual"]},
@@ -166,9 +184,6 @@ workspace_crate(
             ],
         },
     },
-    # The tests drive the whole agent on one thread, deeper than the default
-    # stack allows; `cargo test` runs them with the same stack size.
-    env = {"RUST_MIN_STACK": "67108864"},
     # The tests start the fixture servers through CARGO_MANIFEST_DIR, relative
     # to the runfiles root.
     rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},

@@ -2,6 +2,8 @@ use std::num::{NonZeroU64, NonZeroUsize};
 
 use trogonai_harness_types::ExecutionMemory;
 use trogonai_harness_types::history::{CompactedSummaryHistoryTurn, ContextHistoryCut};
+use trogonai_harness_types::persisted_result::{PersistedToolResult, PersistedToolStatus};
+use trogonai_harness_types::{ToolCall, ToolCallId, ToolExecutionStep, ToolName};
 
 use super::*;
 
@@ -252,8 +254,6 @@ fn nothing_is_left_out_of_a_read_unless_a_caller_says_so() {
 
 /// A finished turn asked as `text` that took `steps` rounds of tool calls.
 fn turn_with_steps(text: &str, steps: usize) -> HistoryTurn {
-    use trogonai_harness_types::persisted_result::{PersistedToolResult, PersistedToolStatus};
-    use trogonai_harness_types::{ToolCall, ToolCallId, ToolExecutionStep, ToolName};
     let mut assistant = trogonai_harness_types::AssistantHistoryTurn::new(UserTurn::new(text), "answered");
     assistant.execution = ExecutionMemory {
         tool_steps: (0..steps)

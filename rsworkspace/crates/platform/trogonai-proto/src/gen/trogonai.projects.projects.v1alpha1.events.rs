@@ -452,6 +452,4 @@ pub mod project_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::project_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::project_event::Event as EventView;
 }

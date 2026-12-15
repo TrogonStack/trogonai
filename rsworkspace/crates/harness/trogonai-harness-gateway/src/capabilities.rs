@@ -195,13 +195,6 @@ impl Capabilities {
         Self::for_model(model).merge(metadata)
     }
 
-    /// Keeps every capability while reserving the specified reply allowance.
-    #[must_use]
-    pub fn with_output_limit(mut self, limit: NonZeroU32) -> Self {
-        self.max_output_tokens = Some(limit);
-        self
-    }
-
     /// This fallback with the catalog's answer laid over it.
     ///
     /// Everything the catalog speaks to it wins outright, because it is
@@ -229,6 +222,13 @@ impl Capabilities {
     #[must_use]
     pub const fn with_parallel_tool_calls(mut self, parallel: bool) -> Self {
         self.parallel_tool_calls = Some(parallel);
+        self
+    }
+
+    /// Asserts whether a route's protocol places cache points.
+    #[must_use]
+    pub const fn with_explicit_caching(mut self, explicit: bool) -> Self {
+        self.features.explicit_caching = explicit;
         self
     }
 

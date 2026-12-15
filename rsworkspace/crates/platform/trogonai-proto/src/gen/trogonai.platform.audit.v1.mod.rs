@@ -35,28 +35,6 @@ include!("trogonai.platform.audit.v1.checkpoint_statement.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.platform.audit.v1.act_chain_entry.__view.rs");
-        include!("trogonai.platform.audit.v1.attribution.__view.rs");
-        include!("trogonai.platform.audit.v1.audit_actor.__view.rs");
-        include!("trogonai.platform.audit.v1.audit_checkpoint.__view.rs");
-        include!("trogonai.platform.audit.v1.change.__view.rs");
-        include!("trogonai.platform.audit.v1.credential_use.__view.rs");
-        include!("trogonai.platform.audit.v1.layer_verdict.__view.rs");
-        include!("trogonai.platform.audit.v1.gateway_decision.__view.rs");
-        include!("trogonai.platform.audit.v1.integrity.__view.rs");
-        include!("trogonai.platform.audit.v1.writer_lifecycle.__view.rs");
-        include!("trogonai.platform.audit.v1.audit_record.__view.rs");
-        include!("trogonai.platform.audit.v1.checkpoint_statement.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.platform.audit.v1.audit_actor.__view_oneof.rs");
-            include!("trogonai.platform.audit.v1.audit_record.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -85,53 +63,5 @@ pub mod __buffa {
         reg.register_json_any(super::__CHECKPOINT_STATEMENT_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ActChainEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::ActChainEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AttributionView;
-#[doc(inline)]
-pub use self::__buffa::view::AttributionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AuditActorView;
-#[doc(inline)]
-pub use self::__buffa::view::AuditActorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AuditCheckpointView;
-#[doc(inline)]
-pub use self::__buffa::view::AuditCheckpointOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ChangeView;
-#[doc(inline)]
-pub use self::__buffa::view::ChangeOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialUseView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialUseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::LayerVerdictView;
-#[doc(inline)]
-pub use self::__buffa::view::LayerVerdictOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayDecisionView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayDecisionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::IntegrityView;
-#[doc(inline)]
-pub use self::__buffa::view::IntegrityOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::WriterLifecycleView;
-#[doc(inline)]
-pub use self::__buffa::view::WriterLifecycleOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AuditRecordView;
-#[doc(inline)]
-pub use self::__buffa::view::AuditRecordOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CheckpointStatementView;
-#[doc(inline)]
-pub use self::__buffa::view::CheckpointStatementOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

@@ -145,7 +145,9 @@ impl TerminalSessions for NativeTerminalSessions {
                 // Descendants holding the slave must retain the leader's PID
                 // anchor even when the leader has already exited naturally.
                 let status = {
-                    let mut child = supervisor_child.lock().expect("terminal child poisoned");
+                    let mut child = supervisor_child
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     #[cfg(test)]
                     if let Some(gate) = &supervisor_gate {
                         gate.wait_armed();
@@ -224,17 +226,18 @@ impl ObservedProcesses {
         let mut observed = OBSERVED_PROCESSES
             .get_or_init(|| Mutex::new(None))
             .lock()
-            .expect("terminal process observation poisoned");
-        if observed
-            .as_ref()
-            .is_none_or(|previous| previous.at.elapsed() >= TRACKING_POLL_INTERVAL)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(previous) = observed.as_ref()
+            && previous.at.elapsed() < TRACKING_POLL_INTERVAL
         {
-            *observed = Some(Arc::new(Self {
-                at: Instant::now(),
-                table: crate::process_lineage::NativeProcessLineage::snapshot().ok(),
-            }));
+            return Arc::clone(previous);
         }
-        Arc::clone(observed.as_ref().expect("terminal observation installed"))
+        let current = Arc::new(Self {
+            at: Instant::now(),
+            table: crate::process_lineage::NativeProcessLineage::snapshot().ok(),
+        });
+        *observed = Some(Arc::clone(&current));
+        current
     }
 }
 
@@ -550,7 +553,10 @@ impl TerminalChild {
 #[async_trait]
 impl TerminalHandle for NativeTerminalHandle {
     fn events(&mut self) -> Option<TerminalEvents> {
-        self.events.get_mut().expect("terminal handle poisoned").take()
+        self.events
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 
     async fn write(&self, bytes: &[u8]) -> Result<(), TerminalSessionError> {
@@ -582,7 +588,7 @@ impl TerminalHandle for NativeTerminalHandle {
 
     async fn signal(&self, signal: TerminalSignal) -> Result<(), TerminalSessionError> {
         self.refuse_if_ended()?;
-        let child = self.child.lock().expect("terminal child poisoned");
+        let child = self.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if child.status.is_some() {
             return Err(TerminalSessionError::Ended);
         }
@@ -622,7 +628,7 @@ impl TerminalHandle for NativeTerminalHandle {
                 gate.observe_close_lock(&child);
             }
             {
-                let mut child = child.lock().expect("terminal child poisoned");
+                let mut child = child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 child.close(deadline);
             }
             ended.store(true, Ordering::Release);
@@ -683,7 +689,10 @@ fn read_output(
             Err(errno) if errno == Errno::AGAIN || errno == Errno::WOULDBLOCK => {
                 drain = match drain {
                     OutputDrain::CommandRunning(slave) => {
-                        let exited = child.lock().expect("terminal child poisoned").has_exited();
+                        let exited = child
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .has_exited();
                         match exited {
                             Ok(true) => OutputDrain::CommandExited(slave),
                             Ok(false) => {

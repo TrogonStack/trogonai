@@ -8,7 +8,7 @@ pub(super) const STARTED_TYPE: &str = "issue.deletion_started";
 pub(super) const THREAD_FENCED_TYPE: &str = "issue.deletion_thread_fenced";
 /// Process manager event recorded after the artifact subject is fenced.
 pub(super) const ARTIFACTS_FENCED_TYPE: &str = "issue.deletion_artifacts_fenced";
-/// Process manager event that completes the deletion; also the legacy marker type.
+/// Process manager event that completes the deletion.
 pub(super) const COMPLETED_TYPE: &str = "issue.deleted";
 /// Subject families a deletion stream id may address.
 pub(super) const FAMILIES: [&str; 3] = ["thread", "artifacts", "issue_deleted"];

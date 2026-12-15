@@ -1,5 +1,6 @@
 use super::*;
 
+use trogon_sandbox_providers::is_missing_container;
 use trusted_observer_support::{Binding, Observer, Refusal, Response};
 
 /// The observer bound to the first workload container the lane observes.
@@ -174,7 +175,7 @@ pub(super) async fn container_absent(docker: &Docker, id: &str) -> anyhow::Resul
         "exact container absence requires a complete canonical ID"
     );
     match docker.inspect_container(id, None).await {
-        Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => Ok(true),
+        Err(error) if is_missing_container(&error, id) => Ok(true),
         Ok(found) if found.id.as_deref() == Some(id) => Ok(false),
         _ => anyhow::bail!("exact native container absence is unknown"),
     }

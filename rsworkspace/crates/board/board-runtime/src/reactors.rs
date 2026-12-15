@@ -24,6 +24,8 @@ mod fault_point;
 #[cfg(test)]
 pub(crate) mod fault_test_hook;
 #[cfg(test)]
+mod size_tests;
+#[cfg(test)]
 mod tests;
 
 use constants::{CONFLICT_RETRIES, SCOPE, SNAPSHOTS, STREAM, SUBJECTS};
@@ -34,6 +36,7 @@ pub(crate) use fault_point::FaultPoint;
 pub(crate) enum ReactorKind {
     Schedules,
     Watchers,
+    AttachmentImports,
 }
 
 impl ReactorKind {
@@ -41,6 +44,7 @@ impl ReactorKind {
         match self {
             Self::Schedules => "schedules",
             Self::Watchers => "watchers",
+            Self::AttachmentImports => "attachment_imports",
         }
     }
 }

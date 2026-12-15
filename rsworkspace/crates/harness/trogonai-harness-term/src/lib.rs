@@ -144,6 +144,7 @@ mod retained_mutation;
 mod turn;
 mod usage;
 mod workspace_command;
+mod workspace_review;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -1666,7 +1667,9 @@ fn hosted_startup_state(runtime: &Runtime) -> StartupState {
         permission_rules_unreadable: false,
         agent_step_limit: trogonai_harness_config::MaxAgentSteps::default(),
         subagent_step_limit: trogonai_harness_config::DEFAULT_SUBAGENT_STEPS,
+        turn_tokens: Default::default(),
         running_subagent_limit: Default::default(),
+        session_tokens: Default::default(),
         subagent_worktrees: true,
         project_notes: false,
         session_history: false,
@@ -1906,6 +1909,7 @@ impl Runtime {
             coverage: result.coverage.map(read_coverage),
             read: result.read.map(tool_read_evidence).transpose()?,
             usage,
+            selected_dynamic_tool: None,
         };
         let mut execution = bounded_execution(&request, result.is_error, text, images, output_fragments, observations);
         execution.inner_usage = usage;

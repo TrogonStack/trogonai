@@ -819,8 +819,6 @@ pub mod registration_material_context {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::registration_material_context::Namespace;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::registration_material_context::Namespace as NamespaceView;
 }
 /// Transient inner plaintext only. Decode a signing private key in PKCS#8 DER,
 /// validate it against the release algorithm and app role, import into custody,
@@ -1136,8 +1134,6 @@ pub mod registration_material_submission {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::registration_material_submission::Material;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::registration_material_submission::Material as MaterialView;
 }
 /// Check the whole decoded inner context against the outer context. Refuse
 /// changed intent or material for an accepted request ID. Compare material
@@ -1919,8 +1915,6 @@ pub mod registration_material_receipt {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::registration_material_receipt::Outcome;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::registration_material_receipt::Outcome as OutcomeView;
 }
 /// Domain refusals before admission travel on the canonical Status channel.
 /// Matching retries check live visibility and recover the original receipt

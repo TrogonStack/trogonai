@@ -1,5 +1,7 @@
 //! A native process crash cannot leave an unanswered call in later requests.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -58,7 +60,7 @@ fn a_crash_during_a_tool_call_does_not_poison_fresh_native_resume_or_replay_effe
         Reply::Text("CRASH_RECOVERY_SEED"),
         Reply::Tool {
             id: "crash-effect",
-            name: "shell",
+            name: "shell_session",
             arguments: json!({
                 "action": "run",
                 "profile": "clean",
@@ -261,7 +263,7 @@ fn plain_launch_after_a_real_tool_crash_only_offers_guidance() {
     }
     let provider = Provider::new(vec![Reply::Tool {
         id: "hint-effect",
-        name: "shell",
+        name: "shell_session",
         arguments: json!({
             "action": "run", "profile": "clean", "yield_time_ms": 30000,
             "command": "printf 'effect\\n' >> hint-effects; printf '%s\\n' \"$$\" > hint-tool.pid; exec sleep 300",

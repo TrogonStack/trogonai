@@ -126,7 +126,6 @@ fn completion(who: &Caller, issue: &str) -> Result<CompleteTaskWithOutputs> {
             created_at_ms: now,
             linked_issue_ids: vec![issue.into()],
             outputs: outputs(),
-            ..Default::default()
         },
     })
 }

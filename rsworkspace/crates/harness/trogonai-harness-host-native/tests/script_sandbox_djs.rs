@@ -3,6 +3,8 @@
 //! djs is built into the agent, so these run on every `cargo test`; the same
 //! claims run against the QuickJS component in `script_sandbox.rs`.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::sync::OnceLock;
 
 use trogonai_harness_script_djs::DjsScriptSandbox;

@@ -1,4 +1,4 @@
-# Portable envelope wrapping
+# Portable envelope wrapping and JWS signing
 
 This crate provides the provider-independent wrapping domain and separate
 `WrapDek` and `UnwrapDek` ports. Production dependencies contain no provider SDK,
@@ -35,8 +35,21 @@ The operation traits consume or return owned key material and expose an
 associated typed error. Authentication, current backend registration, key-state
 policy, original deadlines, custody, encrypted core NATS transport, audit,
 retries and result-release checks remain with the service and adapter owners.
-No production key creation, signing, arbitrary encryption or data-key cache is
+No production key creation, arbitrary encryption or data-key cache is
 introduced by these ports.
+
+## JWS signing
+
+A key that declares `KeyCapability::JwsSigning` serves two separate uses.
+`SignJws` signs bounded JWS signing input with one named `KeyVersion` and
+returns the final JWS signature encoding (64-byte `r || s` for ES256).
+`ReadVerificationKeys` lists the public key and creation time of every version
+the provider still holds, so a publisher can put a new version in front of
+verifiers before anything is signed with it. A key in `DecryptOnly` state is
+verify-only: it keeps publishing and refuses to sign. Wrapping keys cannot sign
+and signing keys cannot wrap. The `test-support` feature adds
+`InMemorySigningKeys` and `check_signing_conformance`, which a real adapter
+runs to show each version verifies its own signatures and nothing else's.
 
 ## Local verification
 

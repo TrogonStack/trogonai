@@ -13,10 +13,10 @@ use trogonai_harness_agent::tool_presentation::ToolActionDescriber;
 use trogonai_harness_agent::turn_execution::{TurnExecutionError, TurnRun, TurnRunSeams, run_prompt};
 use trogonai_harness_auth::CatalogAccess;
 use trogonai_harness_config::PromptPolicy;
-use trogonai_harness_contracts::mutation::is_mutation_tool;
 use trogonai_harness_gateway::model_catalog::{
     CatalogFailure, CatalogLoader, CatalogOutcome, CatalogRequest, CatalogSource, CatalogView, model_ids,
 };
+use trogonai_harness_skills::PromptSection;
 use trogonai_harness_tooling::Registry;
 use trogonai_harness_tooling::label::{is_provider_search_alias, web_search_detail};
 use trogonai_harness_types::notice::{NoticeTone, SemanticNotice, context_notice_body};
@@ -171,27 +171,27 @@ pub async fn refresh_project_context(
 ///
 /// In particular, the prompt's settings replace stale live settings. The
 /// caller supplies transport, cancellation, workspace, and step-budget values
-/// in `config`; this function fills the application-owned preamble, projection,
+/// in `config`; this function fills the application-owned preamble, settings,
 /// and root-authority fields.
 #[must_use]
 pub fn configure_queued_prompt(
     mut config: RuntimeConfig,
     queued: &QueuedPrompt,
     prompt_policy: &PromptPolicy,
-    skills_section: impl Into<String>,
+    skills: PromptSection,
     explicit_skills_section: impl Into<String>,
-    advertised_tools_json: impl Into<String>,
     custom_tool_guidance: impl Into<String>,
 ) -> RuntimeConfig {
+    let prompt_policy = prompt_policy.for_route(&queued.provider, &queued.route.model);
     config.preamble = SystemPreamble {
         system_prompt: prompt_policy.system_prompt().to_owned(),
         custom_tool_guidance: custom_tool_guidance.into(),
-        skills_section: skills_section.into(),
+        skills_omitted: skills.omitted_count > 0,
+        skills_section: skills.text,
         explicit_skills_section: explicit_skills_section.into(),
         turn_guidance: prompt_policy.turn_guidance().to_owned(),
         definition: Some(prompt_policy.digest()),
     };
-    config.advertised_tools_json = advertised_tools_json.into();
     config.settings = queued.agent_settings.clone();
     config.authority = RootAuthority {
         context: queued.root_user_intent_context.clone(),
@@ -289,7 +289,7 @@ fn format_tool_action(
         Err(error) => return error.to_string(),
     }
 
-    if is_mutation_tool(name) {
+    if tool.file_mutation().is_some() {
         let presentation = tool.presentation();
         return format_tool_action_value(
             state_label(&presentation, state),

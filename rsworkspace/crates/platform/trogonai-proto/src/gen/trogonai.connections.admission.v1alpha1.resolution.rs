@@ -1181,6 +1181,4 @@ pub mod connection_resolution {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::connection_resolution::Outcome;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::connection_resolution::Outcome as OutcomeView;
 }

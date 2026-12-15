@@ -424,7 +424,7 @@ impl ChildOutputRegistry {
         if !root.is_private_dir() || root.owner.is_none() {
             return Err(OutputRegistryError::UnsafePath);
         }
-        let lock_name = LeafName::new("child-output.lock").expect("fixed leaf");
+        let lock_name = LeafName::new("child-output.lock").map_err(|_| OutputRegistryError::Storage)?;
         let guard = self
             .store
             .lock(
@@ -481,6 +481,7 @@ impl ChildOutputRegistry {
     }
 }
 
+#[expect(clippy::expect_used, reason = "a fixed ASCII file name is always a valid leaf")]
 fn catalog_name() -> LeafName {
     LeafName::new("child-outputs.json").expect("fixed leaf")
 }

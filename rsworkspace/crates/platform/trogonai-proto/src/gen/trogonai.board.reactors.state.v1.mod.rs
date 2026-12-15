@@ -15,11 +15,6 @@ include!("trogonai.board.reactors.state.v1.state.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.reactors.state.v1.state.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__REACTOR_STATE_SNAPSHOT_JSON_ANY);
@@ -29,25 +24,5 @@ pub mod __buffa {
         reg.register_json_any(super::__RETRY_STEP_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ReactorStateSnapshotView;
-#[doc(inline)]
-pub use self::__buffa::view::ReactorStateSnapshotOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::LaneStateView;
-#[doc(inline)]
-pub use self::__buffa::view::LaneStateOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SettledStepView;
-#[doc(inline)]
-pub use self::__buffa::view::SettledStepOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PendingCommandView;
-#[doc(inline)]
-pub use self::__buffa::view::PendingCommandOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RetryStepView;
-#[doc(inline)]
-pub use self::__buffa::view::RetryStepOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

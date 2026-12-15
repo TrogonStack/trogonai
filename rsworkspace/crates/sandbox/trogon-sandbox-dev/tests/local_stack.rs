@@ -581,12 +581,18 @@ async fn the_binary_serves_until_terminated() -> TestResult {
 async fn the_binary_reports_startup_errors() -> TestResult {
     let fixture = Fixture::new(SLEEPER, SLEEPER)?;
     std::fs::remove_file(fixture.dir.path().join("trogon-sandbox-broker"))?;
-    let output = Command::new(env!("CARGO_BIN_EXE_trogon-sandbox-dev"))
+    // A workspace build leaves a real broker next to the binary, and the binary searches its own directory, so run a
+    // copy from a directory with no siblings and an empty PATH.
+    let isolated = tempfile::tempdir()?;
+    let binary = isolated.path().join("trogon-sandbox-dev");
+    std::fs::copy(env!("CARGO_BIN_EXE_trogon-sandbox-dev"), &binary)?;
+    let output = Command::new(&binary)
         .args(fixture.flags()?)
+        .env("PATH", isolated.path())
         .output()
         .await?;
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("trogon-sandbox-broker"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("`trogon-sandbox-broker` not found"));
     Ok(())
 }
 

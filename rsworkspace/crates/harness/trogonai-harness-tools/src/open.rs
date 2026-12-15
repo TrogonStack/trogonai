@@ -36,6 +36,7 @@ impl OpenFileTool {
                 // It still asks, because the change is to what the person is looking at.
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::PathExisting,
+                permission_category: None,
             },
         }
     }

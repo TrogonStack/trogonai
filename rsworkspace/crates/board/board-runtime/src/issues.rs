@@ -1,6 +1,6 @@
 use crate::lookup_index::{Lookups, component, posted, sequence};
 pub(crate) mod admission;
-pub use admission::{RootError, history::HistoricalRootConflictError};
+pub use admission::RootError;
 pub mod artifacts;
 pub mod catalog;
 pub mod cloning;
@@ -962,7 +962,7 @@ fn new_issue_id() -> String {
     if let Ok(root) = admission::TEST_ROOT.try_with(Clone::clone) {
         return root;
     }
-    let mut id = format!("thr-{}", ulid::Ulid::new().to_string().to_ascii_lowercase());
+    let mut id = format!("thr-{}", ulid::Ulid::generate().to_string().to_ascii_lowercase());
     id.replace_range(14..17, "brd");
     id
 }
@@ -1210,7 +1210,7 @@ impl Store {
             !key.is_some_and(|k| k.starts_with("board.form.")),
             IssueError::Invalid("reserved issue idempotency key")
         );
-        self.mutate_issue(board, caller, Request::Create(data), key).await
+        Box::pin(self.mutate_issue(board, caller, Request::Create(data), key)).await
     }
     pub async fn create_assigned_issue(
         &self,
@@ -1224,8 +1224,7 @@ impl Store {
             !key.is_some_and(|k| k.starts_with("board.form.")),
             IssueError::Invalid("reserved issue idempotency key")
         );
-        self.mutate_issue(board, caller, Request::CreateAssigned { data, has_workload }, key)
-            .await
+        Box::pin(self.mutate_issue(board, caller, Request::CreateAssigned { data, has_workload }, key)).await
     }
 
     pub async fn update_issue(
@@ -1290,8 +1289,7 @@ impl Store {
         .await
     }
     async fn mutate_issue(&self, board: &str, caller: &Caller, request: Request, key: Option<&str>) -> Result<Issue> {
-        self.mutate_issue_scoped(board, caller, &OneBoard { board, caller }, request, key)
-            .await
+        Box::pin(self.mutate_issue_scoped(board, caller, &OneBoard { board, caller }, request, key)).await
     }
 
     async fn mutate_issue_scoped(
@@ -1329,11 +1327,11 @@ impl Store {
             match Mutation::issue_event(&book, &cmd) {
                 Ok(_) => {
                     let attempt = trogonai_proto::issues::v1::IssueRootAttempt {
-                        attempt_id: ulid::Ulid::new().to_string(),
+                        attempt_id: ulid::Ulid::generate().to_string(),
                         root: cmd.create_id.clone(),
                         deadline_ms: cmd.now.saturating_add(admission::constants::ADMISSION_TIMEOUT_MS),
                     };
-                    self.start_issue_root(board, &attempt).await?;
+                    Box::pin(self.start_issue_root(board, &attempt)).await?;
                     #[cfg(all(test, feature = "test-support"))]
                     if admission::TEST_STOP_AFTER_ROOT.try_with(|_| ()).is_ok() {
                         anyhow::bail!("stopped after root reservation");
@@ -1375,7 +1373,7 @@ impl Store {
             if result.is_err() {
                 self.cancel_issue_root(board, attempt).await?;
             }
-            self.recover_issue_root(board, attempt).await?;
+            Box::pin(self.recover_issue_root(board, attempt)).await?;
         }
         let issue = match result {
             Ok(issue) => issue,
@@ -1431,7 +1429,7 @@ impl Store {
             .values()
             .find(|entry| entry.attempt.root == issue.id && entry.phase == admission::Phase::Created)
         {
-            return self.recover_issue_root(board, &entry.attempt).await;
+            return Box::pin(self.recover_issue_root(board, &entry.attempt)).await;
         }
         self.materialize_issue_conversation(board, issue, false).await
     }
@@ -1442,9 +1440,6 @@ impl Store {
         issue: &Issue,
         admission_holds_root: bool,
     ) -> Result<()> {
-        if let Some(conflict) = self.historical_issue_conflict(board, &issue.id).await? {
-            return Err(conflict.into());
-        }
         let home_number = transfers::binding(&self.stream, board, &issue.id)
             .await?
             .map_or(issue.number, |t| t.home_number);
@@ -1455,7 +1450,14 @@ impl Store {
             Ok(_) => {
                 let written = if admission_holds_root {
                     self.schemas.check_action(&cmd.action).await?;
-                    self.execute_thread_command(board, &cmd, None, None).await
+                    self.execute_thread_command(
+                        board,
+                        &cmd,
+                        None,
+                        None,
+                        crate::connector_write::ConnectorWriteIds::default(),
+                    )
+                    .await
                 } else {
                     self.thread(board, &cmd).await
                 };
@@ -1497,47 +1499,12 @@ pub(crate) fn issue_root_command(issue: &Issue, home_number: u64) -> ThreadComma
     }
 }
 
-pub(super) trait StoredIssueRecord: buffa::Message + Default {
-    fn read_record(bytes: &[u8]) -> Result<Self>;
-}
-
-impl StoredIssueRecord for trogonai_proto::issues::v1::Transfer {
-    fn read_record(bytes: &[u8]) -> Result<Self> {
-        if bytes.first() == Some(&b'{') {
-            return Ok(trogonai_proto::issues::decode_legacy_owner(bytes)?);
-        }
-        Ok(<Self as buffa::Message>::decode_from_slice(bytes)?)
-    }
-}
-
-impl StoredIssueRecord for trogonai_proto::issues::v1::DeletedIssue {
-    fn read_record(bytes: &[u8]) -> Result<Self> {
-        if bytes.first() == Some(&b'{') {
-            return Ok(trogonai_proto::issues::decode_legacy_tombstone(bytes)?);
-        }
-        Ok(<Self as buffa::Message>::decode_from_slice(bytes)?)
-    }
-}
-
-impl StoredIssueRecord for trogonai_proto::issues::v1::IssueLocation {
-    fn read_record(bytes: &[u8]) -> Result<Self> {
-        if bytes.first() == Some(&b'"') {
-            let board = serde_json::from_slice(bytes)?;
-            return Ok(Self {
-                board,
-                ..Default::default()
-            });
-        }
-        Ok(<Self as buffa::Message>::decode_from_slice(bytes)?)
-    }
-}
-
-pub(super) async fn last_proto<T: StoredIssueRecord>(
+pub(super) async fn last_proto<T: buffa::Message + Default>(
     stream: &async_nats::jetstream::stream::Stream,
     subject: String,
 ) -> Result<Option<T>> {
     match stream.get_last_raw_message_by_subject(&subject).await {
-        Ok(msg) => Ok(Some(T::read_record(&msg.payload)?)),
+        Ok(msg) => Ok(Some(T::decode_from_slice(&msg.payload)?)),
         Err(e) if e.kind() == async_nats::jetstream::stream::RawMessageErrorKind::NoMessageFound => Ok(None),
         Err(e) => Err(e.into()),
     }

@@ -412,8 +412,4 @@ pub mod enum_value_options {
         from_json: ::buffa::type_registry::any_from_json::<Format>,
         is_wkt: false,
     };
-    #[doc(inline)]
-    pub use super::__buffa::view::enum_value_options::FormatView;
-    #[doc(inline)]
-    pub use super::__buffa::view::enum_value_options::FormatOwnedView;
 }

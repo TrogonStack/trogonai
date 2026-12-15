@@ -1,6 +1,8 @@
 //! The `headless` world's permission mode and run rules, judged against the
 //! real write tool component and a workspace on disk.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[path = "support/native_image_disk.rs"]
 mod native_image_disk;
 #[allow(dead_code)]

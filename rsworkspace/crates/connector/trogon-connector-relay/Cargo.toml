@@ -47,7 +47,7 @@ trogon-decider-runtime = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
 trogon-std = { workspace = true, features = ["signal", "tls"] }
-trogonai-proto = { workspace = true, features = ["credential-broker", "grpc-nats-micro"] }
+trogonai-proto = { workspace = true, features = ["credential-broker", "files", "grpc-nats-micro"] }
 trogon-secrets-service = { workspace = true }
 uuid = { workspace = true }
 zeroize = { workspace = true }

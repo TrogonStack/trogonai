@@ -7,6 +7,7 @@
 //! never issues, renews, revokes, or otherwise writes a grant.
 
 mod constants;
+pub mod workload;
 use async_nats::jetstream::{self, kv};
 use buffa::{Message as _, MessageField, MessageName as _};
 use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, Evolve};
@@ -17,13 +18,16 @@ use trogon_decider_nats::{
 use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
 use trogonai_proto::connections::grants::state::v1alpha1 as state_v1;
 use trogonai_proto::connections::grants::v1alpha1 as v1;
-use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
+use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode, provider_account_ref};
+use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
+use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleKind;
 
 #[cfg(test)]
 mod tests;
 
 pub use self::constants::DEFAULT_MAX_GRANT_EVENTS;
+use self::constants::MAX_SLACK_TEAM_ID_LEN;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectionGrantSubjectError {
@@ -216,12 +220,57 @@ fn timestamp_is_after(
     (candidate.seconds, candidate.nanos) > (current.seconds, current.nanos)
 }
 
+fn valid_provider_account(account: &types::ProviderAccountRef) -> bool {
+    match account.account.as_ref() {
+        Some(provider_account_ref::Account::SlackTeamId(team_id)) => {
+            !team_id.is_empty() && team_id.chars().count() <= MAX_SLACK_TEAM_ID_LEN
+        }
+        Some(provider_account_ref::Account::GithubInstallationId(installation_id)) => *installation_id > 0,
+        None => false,
+    }
+}
+
 fn validate_terms(terms: &v1::ConnectionGrantTerms) -> Result<(), ConnectionGrantEvolveError> {
-    if terms.session_id.as_option().is_none()
-        || terms.execution_attempt_id.is_empty()
-        || terms.agent_revision_ref.as_option().is_none()
-        || terms.plan_digest.as_option().is_none()
-        || terms.connection_ref.as_option().is_none()
+    match terms.holder.as_ref() {
+        Some(v1::connection_grant_terms::Holder::SessionAttempt(holder)) => {
+            if holder.session_id.as_option().is_none()
+                || holder.execution_attempt_id.is_empty()
+                || holder.agent_revision_ref.as_option().is_none()
+                || holder.plan_digest.as_option().is_none()
+            {
+                return Err(ConnectionGrantEvolveError::MissingField("holder"));
+            }
+        }
+        Some(v1::connection_grant_terms::Holder::Workload(holder)) => {
+            let principal = holder
+                .principal
+                .as_option()
+                .ok_or(ConnectionGrantEvolveError::MissingField("holder.principal"))?;
+            let credentialed = terms
+                .proxy_binding
+                .as_option()
+                .is_some_and(|binding| binding.credential_role.as_option().is_some());
+            if principal.spiffe_id.is_empty()
+                || principal.tenant.is_empty()
+                || principal.project.is_empty()
+                || principal.role.as_known() != Some(WorkloadRole::WORKLOAD_ROLE_FILES)
+                || principal.application_id.is_some()
+                || holder.purpose.as_known() != Some(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT)
+                || terms.mode.as_known() != Some(ConnectionUseMode::HttpProxy)
+                || terms.audience.as_known() != Some(v1::ConnectionGrantAudience::HttpProxy)
+                || terms.proxy_binding.as_option().is_none()
+                || holder.provider_account.as_option().is_some() != credentialed
+                || holder
+                    .provider_account
+                    .as_option()
+                    .is_some_and(|account| !valid_provider_account(account))
+            {
+                return Err(ConnectionGrantEvolveError::MissingField("holder"));
+            }
+        }
+        None => return Err(ConnectionGrantEvolveError::MissingField("holder")),
+    }
+    if terms.connection_ref.as_option().is_none()
         || terms.authorization_generation == 0
         || terms.authority_ceiling.as_option().is_none()
         || terms.confirmation_key_thumbprint.as_option().is_none()

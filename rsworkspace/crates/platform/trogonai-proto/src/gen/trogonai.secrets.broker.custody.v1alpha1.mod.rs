@@ -17,22 +17,6 @@ include!("trogonai.secrets.broker.custody.v1alpha1.service.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.secrets.broker.custody.v1alpha1.operation.__view.rs");
-        include!("trogonai.secrets.broker.custody.v1alpha1.events.__view.rs");
-        include!("trogonai.secrets.broker.custody.v1alpha1.service.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.secrets.broker.custody.v1alpha1.operation.__view_oneof.rs"
-            );
-            include!("trogonai.secrets.broker.custody.v1alpha1.events.__view_oneof.rs");
-            include!("trogonai.secrets.broker.custody.v1alpha1.service.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -56,53 +40,5 @@ pub mod __buffa {
         reg.register_json_any(super::__GET_CUSTODY_OPERATION_RESPONSE_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::CustodyOperationRefView;
-#[doc(inline)]
-pub use self::__buffa::view::CustodyOperationRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CustodyOperationReceiptView;
-#[doc(inline)]
-pub use self::__buffa::view::CustodyOperationReceiptOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CustodyOperationClaimedView;
-#[doc(inline)]
-pub use self::__buffa::view::CustodyOperationClaimedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialRefreshRefView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialRefreshRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialRefreshRecoveryInputsView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialRefreshRecoveryInputsOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RefreshRequestedScopeView;
-#[doc(inline)]
-pub use self::__buffa::view::RefreshRequestedScopeOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CustodyOperationEventView;
-#[doc(inline)]
-pub use self::__buffa::view::CustodyOperationEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DispatchAcquisitionRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::DispatchAcquisitionRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::LiveCustodyResultView;
-#[doc(inline)]
-pub use self::__buffa::view::LiveCustodyResultOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DispatchAcquisitionResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::DispatchAcquisitionResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GetCustodyOperationRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::GetCustodyOperationRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GetCustodyOperationResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::GetCustodyOperationResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

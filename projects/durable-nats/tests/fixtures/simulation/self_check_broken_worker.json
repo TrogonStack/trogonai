@@ -1,0 +1,49 @@
+{
+  "name": "self_check_broken_worker",
+  "seed": 29,
+  "workload": {
+    "type": "non_idempotent"
+  },
+  "bounds": {
+    "events": 64,
+    "quiesce_rounds": 256,
+    "quiesce_window_ms": 300000
+  },
+  "mode": "broken_worker",
+  "events": [
+    {
+      "kind": "deliver",
+      "slot": 0
+    },
+    {
+      "kind": "worker_request",
+      "worker": 0
+    },
+    {
+      "kind": "worker_request",
+      "worker": 0
+    },
+    {
+      "kind": "worker_request",
+      "worker": 0
+    },
+    {
+      "kind": "deliver",
+      "slot": 1
+    },
+    {
+      "kind": "worker_request",
+      "worker": 1
+    },
+    {
+      "kind": "worker_request",
+      "worker": 1
+    },
+    {
+      "kind": "worker_request",
+      "worker": 1
+    }
+  ],
+  "expected_invariant": "effect_invocations",
+  "note": "Self-check: a deliberately broken worker ignores a pending in-flight marker. This is not an engine defect."
+}

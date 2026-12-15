@@ -42,14 +42,14 @@ fn the_prompt_does_not_end_in_blank_space() {
 #[test]
 fn the_policy_carries_the_prompt() {
     let policy = policy();
-    assert_eq!(policy.system_prompt(), gateway_system_prompt());
+    assert_eq!(policy.shared().system_prompt(), gateway_system_prompt());
 }
 
 #[test]
 fn the_policy_attaches_test_integrity_guidance_to_each_turn_not_to_the_system_prompt() {
     let policy = policy();
-    assert_eq!(policy.turn_guidance(), TURN_GUIDANCE);
-    assert!(!policy.system_prompt().contains(TURN_GUIDANCE));
+    assert_eq!(policy.shared().turn_guidance(), TURN_GUIDANCE);
+    assert!(!policy.shared().system_prompt().contains(TURN_GUIDANCE));
     assert!(TURN_GUIDANCE.contains("not permission to change them"));
     assert!(TURN_GUIDANCE.contains("name the test and the contradiction"));
 }
@@ -86,7 +86,10 @@ fn the_builtin_definition_joins_to_the_same_bytes_as_the_sections_back_to_back()
     ]
     .concat();
     assert_eq!(AgentDefinition::builtin().system_prompt(), concatenated);
-    assert_eq!(AgentDefinition::builtin().policy().turn_guidance(), TURN_GUIDANCE);
+    assert_eq!(
+        AgentDefinition::builtin().policy().shared().turn_guidance(),
+        TURN_GUIDANCE
+    );
 }
 
 #[test]
@@ -121,7 +124,7 @@ fn a_blank_part_is_dropped_without_leaving_a_gap() {
     let prompt = definition.system_prompt();
     assert!(prompt.contains(&format!("{WORKSPACE_SECTION}{INTERACTION_SECTION}")));
     assert!(!prompt.contains("# Source routing"));
-    assert_eq!(definition.policy().turn_guidance(), "");
+    assert_eq!(definition.policy().shared().turn_guidance(), "");
 }
 
 #[test]
@@ -129,8 +132,8 @@ fn replaced_turn_guidance_stays_out_of_the_system_prompt() {
     let policy = AgentDefinition::builtin()
         .with_part(DefinitionPart::TurnGuidance, "Keep tests as they are.\n")
         .policy();
-    assert_eq!(policy.turn_guidance(), "Keep tests as they are.");
-    assert_eq!(policy.system_prompt(), gateway_system_prompt());
+    assert_eq!(policy.shared().turn_guidance(), "Keep tests as they are.");
+    assert_eq!(policy.shared().system_prompt(), gateway_system_prompt());
 }
 
 #[test]
@@ -151,6 +154,6 @@ fn every_part_is_found_by_its_own_name_and_nothing_else_is() {
 #[test]
 fn an_empty_definition_gives_no_prompt_and_no_turn_guidance() {
     let policy = AgentDefinition::empty().policy();
-    assert_eq!(policy.system_prompt(), "");
-    assert_eq!(policy.turn_guidance(), "");
+    assert_eq!(policy.shared().system_prompt(), "");
+    assert_eq!(policy.shared().turn_guidance(), "");
 }

@@ -165,9 +165,23 @@ fn a_turn_that_fails_after_acceptance_ends_idle_with_its_error() {
     let sent = parsed(&state_update(TurnState::Failed {
         code: -32603,
         message: "gone",
+        data: None,
     }));
 
     assert_eq!("idle", sent["state"]);
     assert_eq!("error", sent["stopReason"]);
     assert_eq!(-32603, sent["error"]["code"]);
+    assert!(sent["error"].get("data").is_none());
+}
+
+#[test]
+fn a_turn_the_provider_failed_ends_idle_with_what_failed() {
+    let failure = crate::jsonrpc::ErrorData::ProviderFailure(crate::jsonrpc::ProviderFailure::HttpError);
+    let sent = parsed(&state_update(TurnState::Failed {
+        code: -32603,
+        message: "gone",
+        data: Some(&failure),
+    }));
+
+    assert_eq!("PROVIDER_HTTP_ERROR", sent["error"]["data"]["code"]);
 }

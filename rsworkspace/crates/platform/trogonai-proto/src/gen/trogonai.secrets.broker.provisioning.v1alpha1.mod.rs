@@ -15,18 +15,6 @@ include!("trogonai.secrets.broker.provisioning.v1alpha1.service.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.secrets.broker.provisioning.v1alpha1.service.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.secrets.broker.provisioning.v1alpha1.service.__view_oneof.rs"
-            );
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -42,29 +30,5 @@ pub mod __buffa {
         reg.register_json_any(super::__GET_QUALIFICATION_RESPONSE_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::QualifyConnectionRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::QualifyConnectionRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GetQualificationRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::GetQualificationRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::QualifiedConnectionView;
-#[doc(inline)]
-pub use self::__buffa::view::QualifiedConnectionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::QualificationStatusView;
-#[doc(inline)]
-pub use self::__buffa::view::QualificationStatusOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::QualifyConnectionResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::QualifyConnectionResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GetQualificationResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::GetQualificationResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

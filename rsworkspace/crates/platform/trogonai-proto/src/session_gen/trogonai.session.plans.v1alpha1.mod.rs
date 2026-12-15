@@ -18,27 +18,6 @@ include!("trogonai.session.plans.v1alpha1.session_execution_plan.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.session.plans.v1alpha1.compaction_profile.__view.rs");
-        include!("trogonai.session.plans.v1alpha1.model_access_profile.__view.rs");
-        include!("trogonai.session.plans.v1alpha1.resolved_dependency.__view.rs");
-        include!("trogonai.session.plans.v1alpha1.session_execution_plan.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.session.plans.v1alpha1.compaction_profile.__view_oneof.rs"
-            );
-            include!(
-                "trogonai.session.plans.v1alpha1.model_access_profile.__view_oneof.rs"
-            );
-            include!(
-                "trogonai.session.plans.v1alpha1.resolved_dependency.__view_oneof.rs"
-            );
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -68,77 +47,5 @@ pub mod __buffa {
         reg.register_json_any(super::__WORKING_DIRECTORY_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::CompactionProfileView;
-#[doc(inline)]
-pub use self::__buffa::view::CompactionProfileOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PlatformCompactionView;
-#[doc(inline)]
-pub use self::__buffa::view::PlatformCompactionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CompactionTriggerPolicyView;
-#[doc(inline)]
-pub use self::__buffa::view::CompactionTriggerPolicyOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CompactionEncodingBoundsView;
-#[doc(inline)]
-pub use self::__buffa::view::CompactionEncodingBoundsOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ModelAccessProfileView;
-#[doc(inline)]
-pub use self::__buffa::view::ModelAccessProfileOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ManagedModelsView;
-#[doc(inline)]
-pub use self::__buffa::view::ManagedModelsOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AuxiliaryModelView;
-#[doc(inline)]
-pub use self::__buffa::view::AuxiliaryModelOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolvedModelView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolvedModelOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ModelDriverRefView;
-#[doc(inline)]
-pub use self::__buffa::view::ModelDriverRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolvedModelRouteView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolvedModelRouteOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolvedDependencyView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolvedDependencyOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DependencyDeclarerView;
-#[doc(inline)]
-pub use self::__buffa::view::DependencyDeclarerOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolvedSkillView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolvedSkillOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolvedMemorySetView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolvedMemorySetOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolvedMemoryView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolvedMemoryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionExecutionPlanView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionExecutionPlanOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::WorkInputView;
-#[doc(inline)]
-pub use self::__buffa::view::WorkInputOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::WorkingDirectoryView;
-#[doc(inline)]
-pub use self::__buffa::view::WorkingDirectoryOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

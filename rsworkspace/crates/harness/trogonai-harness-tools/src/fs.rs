@@ -29,6 +29,10 @@ pub(crate) fn describe(error: FsError) -> ToolError {
         )),
         FsError::AlreadyExists(path) => ToolError::Failed(format!("{} already exists", path.display())),
         FsError::NotEmpty(path) => ToolError::Failed(format!("{} is not empty", path.display())),
+        FsError::OutOfDescriptors(path) => ToolError::Failed(format!(
+            "too many open files to open {}; retry with fewer calls at once",
+            path.display()
+        )),
         FsError::Other { path, message } => ToolError::Failed(format!("{}: {message}", path.display())),
         FsError::Unsupported => ToolError::Failed("this host has no filesystem".to_owned()),
     }
@@ -78,7 +82,9 @@ pub(crate) fn host_error_name(error: &FsError) -> &'static str {
         FsError::WrongKind(_) => "NotDir",
         FsError::AlreadyExists(_) => "PathAlreadyExists",
         FsError::NotEmpty(_) => "DirNotEmpty",
-        FsError::NotUtf8(_) | FsError::Other { .. } | FsError::Unsupported => "Unexpected",
+        FsError::NotUtf8(_) | FsError::OutOfDescriptors(_) | FsError::Other { .. } | FsError::Unsupported => {
+            "Unexpected"
+        }
     }
 }
 

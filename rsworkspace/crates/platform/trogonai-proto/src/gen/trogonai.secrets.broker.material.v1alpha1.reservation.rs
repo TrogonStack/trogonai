@@ -514,6 +514,4 @@ pub mod static_candidate_reservation {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::static_candidate_reservation::Action;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::static_candidate_reservation::Action as ActionView;
 }

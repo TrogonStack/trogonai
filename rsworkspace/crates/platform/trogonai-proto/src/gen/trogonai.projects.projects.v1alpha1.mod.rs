@@ -22,22 +22,6 @@ include!("trogonai.projects.projects.v1alpha1.events.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.projects.projects.v1alpha1.identity.__view.rs");
-        include!("trogonai.projects.projects.v1alpha1.project_archived.__view.rs");
-        include!("trogonai.projects.projects.v1alpha1.project_created.__view.rs");
-        include!("trogonai.projects.projects.v1alpha1.project_goal_restated.__view.rs");
-        include!("trogonai.projects.projects.v1alpha1.project_renamed.__view.rs");
-        include!("trogonai.projects.projects.v1alpha1.project_unarchived.__view.rs");
-        include!("trogonai.projects.projects.v1alpha1.events.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.projects.projects.v1alpha1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -54,33 +38,5 @@ pub mod __buffa {
         reg.register_json_any(super::__PROJECT_EVENT_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ProjectIdView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectArchivedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectArchivedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectCreatedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectCreatedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectGoalRestatedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectGoalRestatedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectRenamedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectRenamedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectUnarchivedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectUnarchivedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectEventView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectEventOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

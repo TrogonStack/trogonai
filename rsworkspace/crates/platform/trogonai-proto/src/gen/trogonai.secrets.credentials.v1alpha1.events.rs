@@ -1208,8 +1208,6 @@ pub mod credential_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::credential_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::credential_event::Event as EventView;
 }
 /// Genesis under NoStream for every kind but a token set. The credential is
 /// Active at version 1 (ADR#0095 Decision 2).

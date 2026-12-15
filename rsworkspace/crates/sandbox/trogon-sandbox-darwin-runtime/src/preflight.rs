@@ -11,12 +11,14 @@ use trogon_sandbox_contract::GuestExecutionMode;
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Backend {
     AppleVirtualization,
+    Wasmtime,
 }
 
 impl Backend {
     fn mode(&self) -> GuestExecutionMode {
         match self {
             Self::AppleVirtualization => GuestExecutionMode::Native,
+            Self::Wasmtime => GuestExecutionMode::Wasm,
         }
     }
 }
@@ -39,6 +41,26 @@ struct HostReport {
 pub(crate) async fn check(manifest: &Manifest) -> Result<Backend> {
     let mut command = Command::new(&manifest.host.path);
     command.arg("--doctor");
+    if let (Some(module), Some(digest)) = (&manifest.module, &manifest.packed_disk_digest) {
+        command
+            .arg("--module")
+            .arg(&module.path)
+            .arg("--disk")
+            .arg(&manifest.disk.path)
+            .arg("--disk-sha256")
+            .arg(digest.hex())
+            .arg("--initrd")
+            .arg(&manifest.initrd.path)
+            .arg("--kernel")
+            .arg(&manifest.kernel.path)
+            .arg("--memory-mib")
+            .arg(manifest.max_memory_mib.to_string())
+            .arg("--cpus")
+            .arg(manifest.max_cpus.to_string())
+            .arg("--boot-args")
+            .arg(&manifest.boot_args);
+    }
+
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

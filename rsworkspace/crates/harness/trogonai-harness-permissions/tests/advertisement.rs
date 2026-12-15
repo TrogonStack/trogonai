@@ -21,6 +21,7 @@ impl Stub {
             input_schema: serde_json::json!({}),
             permission_target,
             risk,
+            permission_category: None,
         }))
     }
 }

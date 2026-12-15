@@ -73,6 +73,21 @@ message TaskNeedsAbandoned {
   string reason = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
+message TaskPlanEvent {
+  oneof event {
+    TaskPlanRecorded recorded = 1;
+  }
+}
+
+// The idempotency receipt of one task plan: the request fingerprint and the
+// thread ids generated for it, so a retry with the same key creates the same threads.
+message TaskPlanRecorded {
+  string actor = 1 [features.field_presence = LEGACY_REQUIRED];
+  string key = 2 [features.field_presence = LEGACY_REQUIRED];
+  bytes fingerprint = 3 [features.field_presence = LEGACY_REQUIRED];
+  repeated string threads = 4;
+}
+
 message TaskReactorEvent {
   oneof event {
     ReactionPlanned planned = 1;

@@ -268,6 +268,9 @@ def restore(cache, key):
         (copy / MANIFEST).unlink()
         shutil.rmtree(OUTPUT, ignore_errors=True)
         copy.rename(OUTPUT)
+        # The copy keeps the cached mtimes, and Cargo only reruns a build script
+        # watching this directory if something in it looks newer.
+        os.utime(OUTPUT)
         return 0
 
     if staged_copy(entry, OUTPUT.parent, '.components-', place):

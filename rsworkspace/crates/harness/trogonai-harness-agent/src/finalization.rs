@@ -72,6 +72,8 @@ pub enum PromptOutcome {
     RouteRecoveryStopped,
     /// The turn ran out of steps.
     StepLimit,
+    /// The turn's replies used every token its budget allows.
+    TokenLimit,
     /// A subagent's report fell due and it gave none.
     ReportDue,
     /// The answer stopped arriving partway through.
@@ -115,6 +117,7 @@ impl PromptOutcome {
             Self::RouteRecoveryStopped => "route_recovery_stopped",
             Self::ReportDue => "report_due",
             Self::StepLimit => "step_limit",
+            Self::TokenLimit => "token_limit",
             Self::StreamInterrupted => "stream_interrupted",
             Self::TerminalValidationRetry => "terminal_validation_retry",
             Self::SteeringHandoff => "steering_handoff",
@@ -256,6 +259,8 @@ pub enum FailedTurnCause {
     LiveOperationWaitExceeded,
     /// It spent every step its budget allows without finishing.
     StepLimitReached,
+    /// Its replies used every token its budget or a session ceiling allows.
+    TokenLimitReached,
     /// Its report fell due and it gave none.
     ReportDue,
 }
@@ -271,6 +276,7 @@ impl FailedTurnCause {
             PromptOutcome::ToolProgressStalled => Some(Self::ToolProgressStalled),
             PromptOutcome::LiveOperationWaitExceeded => Some(Self::LiveOperationWaitExceeded),
             PromptOutcome::StepLimit => Some(Self::StepLimitReached),
+            PromptOutcome::TokenLimit => Some(Self::TokenLimitReached),
             PromptOutcome::ReportDue => Some(Self::ReportDue),
             _ => None,
         }
@@ -638,11 +644,13 @@ struct TerminalTurn {
     trace_outcome: PromptOutcome,
 }
 
-/// Offers a turn to the history, ends it, and says how it ended.
+/// Says how a turn ended, offers it to the history, and ends it.
 ///
-/// The order is the whole of it, so both kinds of ending share one copy: a
-/// history that will not take the turn must not be the reason the turn stays
-/// open, so the refusal is carried past the ending and returned after it.
+/// The order is the whole of it, so both kinds of ending share one copy. The
+/// closer hears why the turn stopped before the history keeps the turn, so
+/// what it keeps answers a retried prompt the way the first one was answered.
+/// A history that will not take the turn must not be the reason the turn
+/// stays open, so the refusal is carried past the ending and returned after it.
 async fn finish_on_history_turn(
     finalization: &mut TurnFinalizationGuard<'_>,
     terminal: TerminalTurn,
@@ -662,10 +670,10 @@ async fn finish_on_history_turn(
         ..FinishedPrompt::new(turn.clone())
     };
 
+    finish_trace.finish(trace_outcome);
     finalization.closing().note_ending(outcome, disposition);
     let propagated = finalization.closing().propagate_history_turn(turn).await;
     finalization.finish(outcome, disposition, Some(finished)).await?;
-    finish_trace.finish(trace_outcome);
     propagated
 }
 

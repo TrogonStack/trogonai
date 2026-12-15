@@ -218,6 +218,7 @@ impl LspTool {
                 // A path when the operation names one, the workspace when it
                 // searches the whole of it.
                 permission_target: PermissionTarget::PathOptionalExisting,
+                permission_category: None,
             },
             services,
             deadline,

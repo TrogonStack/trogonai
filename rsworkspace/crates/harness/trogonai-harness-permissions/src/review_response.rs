@@ -129,6 +129,7 @@ pub fn decision_tool() -> ToolSpec {
         input_schema: verdict_schema().to_json(),
         risk: ToolRisk::ReadOnly,
         permission_target: PermissionTarget::ToolName,
+        permission_category: None,
     }
 }
 

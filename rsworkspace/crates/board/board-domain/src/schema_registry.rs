@@ -6,7 +6,6 @@ use thiserror::Error;
 mod board_registry;
 mod constants;
 mod equivalence;
-mod legacy;
 mod proto;
 mod registered;
 #[cfg(test)]
@@ -16,7 +15,6 @@ mod versions;
 pub use board_registry::{BoardSchemaRegistry, RegisterBoardSchema};
 pub use constants::MAX_BOARD_SCHEMAS;
 pub use equivalence::equivalent;
-pub use legacy::{LegacyBoardSchema, LegacySchemaVersion};
 pub use registered::RegisteredBoardSchema;
 pub use trogonai_proto::board::schemas::v1;
 pub use versions::{RegisterSchemaVersion, SchemaVersions};

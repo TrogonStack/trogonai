@@ -778,8 +778,6 @@ pub mod acquisition_method {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::acquisition_method::Method;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::acquisition_method::Method as MethodView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -1940,6 +1938,4 @@ pub mod user_token_exchange {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::user_token_exchange::SubjectSource;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::user_token_exchange::SubjectSource as SubjectSourceView;
 }

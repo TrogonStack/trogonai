@@ -1,4 +1,6 @@
 use super::*;
+use buffa::MessageField;
+use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 
 fn digest(bytes: &[u8]) -> types::Digest {
     types::Digest {
@@ -24,6 +26,71 @@ fn definition() -> v1::ConnectorDefinition {
         }],
         ..Default::default()
     }
+}
+
+fn file_import_definition(method: types::HttpMethod) -> v1::ConnectorDefinition {
+    let upstream = trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost {
+        host: "api.example.invalid".to_owned(),
+        port: 443,
+    };
+    let destination = v1::ApiDestination {
+        id: MessageField::some(types::ApiDestinationId {
+            value: "api".to_owned(),
+        }),
+        upstream: MessageField::some(upstream.clone()),
+        default_for_authentication: true,
+        authentication: Some(v1::__buffa::oneof::api_destination::Authentication::Anonymous(
+            Box::default(),
+        )),
+        file_import_rules: MessageField::some(types::HttpRequestRestrictions {
+            rules: vec![types::HttpRequestRule {
+                host: MessageField::some(upstream),
+                methods: vec![method.into()],
+                path_prefix: "/api/".to_owned(),
+            }],
+        }),
+    };
+    let proxy = v1::ProxyProfile {
+        api_destinations: vec![destination],
+        ..Default::default()
+    };
+    v1::ConnectorDefinition {
+        proxy: MessageField::some(proxy),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn file_import_rules_require_a_declared_get_only_destination() {
+    assert_eq!(
+        validate_file_import_rules(&file_import_definition(types::HttpMethod::Get)),
+        Ok(())
+    );
+    assert!(matches!(
+        validate_file_import_rules(&file_import_definition(types::HttpMethod::Post)),
+        Err(ConnectorReleaseDecideError::InvalidDefinition(_))
+    ));
+
+    let mut definition = file_import_definition(types::HttpMethod::Get);
+    let destination = definition
+        .proxy
+        .as_option_mut()
+        .and_then(|proxy| proxy.api_destinations.first_mut())
+        .unwrap();
+    destination.file_import_rules = MessageField::some(types::HttpRequestRestrictions {
+        rules: vec![types::HttpRequestRule {
+            host: MessageField::some(EgressHost {
+                host: "evil.example.invalid".to_owned(),
+                port: 443,
+            }),
+            methods: vec![types::HttpMethod::Get.into()],
+            path_prefix: "/api/".to_owned(),
+        }],
+    });
+    assert!(matches!(
+        validate_file_import_rules(&definition),
+        Err(ConnectorReleaseDecideError::InvalidDefinition(_))
+    ));
 }
 
 fn publish() -> PublishRelease {

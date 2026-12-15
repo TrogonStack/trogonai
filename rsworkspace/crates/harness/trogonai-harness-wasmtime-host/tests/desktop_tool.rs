@@ -1,6 +1,8 @@
 //! Guest-driven coverage for the active `desktop-tool` role. The launcher is
 //! always a recording fake: no test opens a browser or an application.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::fs;

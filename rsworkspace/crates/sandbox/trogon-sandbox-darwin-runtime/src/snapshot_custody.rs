@@ -1,4 +1,5 @@
 //! Tenant and worker ownership for cold Darwin disk snapshots.
+use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
 use std::num::NonZeroU64;
@@ -14,6 +15,10 @@ use trogon_sandbox_contract::{
     DarwinSnapshotId, LeaseId, NativeSnapshotId, NativeSnapshotReceipt, NativeSnapshotRef, ProviderKind, TenantId,
     WorkerId,
 };
+
+mod publication;
+pub(crate) mod recovery;
+use publication::{CommitMode, Publication};
 
 #[cfg(target_os = "macos")]
 pub(crate) fn host_identity() -> Result<[u8; 16]> {
@@ -46,10 +51,19 @@ pub struct ColdDiskSnapshots {
     pub max_bytes_per_tenant: Option<u64>,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("snapshot publication is awaiting receipt handoff")]
+pub(crate) struct PublicationPendingError;
+
 #[derive(Clone)]
 pub(crate) struct Store {
     directory: PathBuf,
-    gate: Arc<Mutex<()>>,
+    gate: Arc<Mutex<StoreState>>,
+}
+
+#[derive(Default)]
+struct StoreState {
+    pending: HashMap<NativeSnapshotId, NativeSnapshotRef>,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -121,7 +135,7 @@ impl Store {
         private_dir(&directory)?;
         Ok(Self {
             directory,
-            gate: Arc::new(Mutex::new(())),
+            gate: Arc::new(Mutex::new(StoreState::default())),
         })
     }
 
@@ -156,7 +170,7 @@ impl Store {
     }
 
     pub(crate) fn existing(&self, capture: &Capture) -> Result<Option<NativeSnapshotReceipt>> {
-        let _guard = self
+        let state = self
             .gate
             .lock()
             .map_err(|_| anyhow::anyhow!("snapshot store unavailable"))?;
@@ -167,6 +181,9 @@ impl Store {
             record.capture == *capture && !record.receipt.reference.is_expired_at(now()?),
             "snapshot conflict or expiry"
         );
+        if state.pending.get(&capture.id) == Some(&record.receipt.reference) {
+            return Err(PublicationPendingError.into());
+        }
         Ok(Some(record.receipt))
     }
 
@@ -176,7 +193,27 @@ impl Store {
         disk: &Path,
         policy: ColdDiskSnapshots,
     ) -> Result<NativeSnapshotReceipt> {
-        let _guard = self
+        self.publish_inner(capture, disk, policy, CommitMode::Immediate)
+            .and_then(Publication::commit)
+    }
+
+    pub(crate) fn publish_owned(
+        &self,
+        capture: Capture,
+        disk: &Path,
+        policy: ColdDiskSnapshots,
+    ) -> Result<Publication> {
+        self.publish_inner(capture, disk, policy, CommitMode::ReceiptHandoff)
+    }
+
+    fn publish_inner(
+        &self,
+        capture: Capture,
+        disk: &Path,
+        policy: ColdDiskSnapshots,
+        mode: CommitMode,
+    ) -> Result<Publication> {
+        let mut state = self
             .gate
             .lock()
             .map_err(|_| anyhow::anyhow!("snapshot store unavailable"))?;
@@ -185,7 +222,10 @@ impl Store {
                 record.capture == capture && !record.receipt.reference.is_expired_at(now()?),
                 "snapshot conflict or expiry"
             );
-            return Ok(record.receipt);
+            if state.pending.get(&capture.id) == Some(&record.receipt.reference) {
+                return Err(PublicationPendingError.into());
+            }
+            return Ok(Publication::existing(record.receipt));
         }
         let meta = disk.symlink_metadata()?;
         ensure!(
@@ -223,7 +263,7 @@ impl Store {
             &mut file,
             &Record {
                 format: "darwin-cold-disk-v2".into(),
-                capture,
+                capture: capture.clone(),
                 receipt: receipt.clone(),
             },
         )?;
@@ -231,7 +271,13 @@ impl Store {
         File::open(directory.path())?.sync_all()?;
         std::fs::rename(directory.path(), final_path)?;
         File::open(&self.directory)?.sync_all()?;
-        Ok(receipt)
+        match mode {
+            CommitMode::Immediate => Ok(Publication::existing(receipt)),
+            CommitMode::ReceiptHandoff => {
+                state.pending.insert(capture.id.clone(), receipt.reference.clone());
+                Ok(Publication::created(self.clone(), &capture, receipt))
+            }
+        }
     }
 
     pub(crate) fn restore(
@@ -365,3 +411,9 @@ impl Store {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod lookup_starvation_tests;
+
+#[cfg(test)]
+mod restore_preparation_tests;

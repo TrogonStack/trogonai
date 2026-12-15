@@ -15,11 +15,6 @@ include!("trogonai.board.issues.state.v1.state.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.issues.state.v1.state.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__ISSUE_BOOK_STATE_JSON_ANY);
@@ -50,109 +45,5 @@ pub mod __buffa {
         reg.register_json_any(super::__ISSUE_ROOT_ATTEMPT_ENTRY_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::IssueBookStateView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueBookStateOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::NumberEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::NumberEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DeletedIssueEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::DeletedIssueEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::WorkEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::WorkEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::WorkLinkEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::WorkLinkEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferStateView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferStateOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AliasEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::AliasEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ActorTransfersEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::ActorTransfersEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferReceiptEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferReceiptEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferDecisionEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferDecisionEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferCompletionEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferCompletionEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SuggestionStateView;
-#[doc(inline)]
-pub use self::__buffa::view::SuggestionStateOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueSuggestionsEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueSuggestionsEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SuggestionEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::SuggestionEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueSuggestionReceiptsEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueSuggestionReceiptsEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ActorSuggestionReceiptsEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::ActorSuggestionReceiptsEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SuggestionReceiptEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::SuggestionReceiptEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SuggestionReceiptView;
-#[doc(inline)]
-pub use self::__buffa::view::SuggestionReceiptOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ActorReceiptsEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::ActorReceiptsEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AppliedReceiptEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::AppliedReceiptEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DuplicateLinksSnapshotView;
-#[doc(inline)]
-pub use self::__buffa::view::DuplicateLinksSnapshotOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueLinkView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueLinkOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::IncomingTransfersSnapshotView;
-#[doc(inline)]
-pub use self::__buffa::view::IncomingTransfersSnapshotOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueRootAttemptEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueRootAttemptEntryOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

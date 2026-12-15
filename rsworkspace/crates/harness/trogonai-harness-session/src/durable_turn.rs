@@ -78,7 +78,7 @@ pub fn durable_turn_json(turn: &HistoryTurn) -> Value {
                 "provider_replay".to_owned(),
                 provider_replay_json(assistant.provider_replay.as_ref()),
             );
-            entry.insert("execution".to_owned(), completed_execution_json(&assistant.execution));
+            entry.insert("execution".to_owned(), durable_execution_json(&assistant.execution));
             insert_definition(&mut entry, assistant.definition);
         }
         HistoryTurn::Interrupted(interrupted) => {
@@ -105,7 +105,7 @@ pub fn durable_turn_json(turn: &HistoryTurn) -> Value {
                 terminal_reason_label(interrupted.terminal_reason).into(),
             );
             if has_durable_execution_memory(&interrupted.execution) {
-                entry.insert("execution".to_owned(), completed_execution_json(&interrupted.execution));
+                entry.insert("execution".to_owned(), durable_execution_json(&interrupted.execution));
             }
             if let Some(presentation) = &interrupted.cancelled_command {
                 entry.insert("cancelled_command".to_owned(), cancelled_command_json(presentation));
@@ -528,14 +528,6 @@ fn parse_image(value: &Value) -> Result<ImageAttachment, SessionFormatError> {
         snapshot_path,
         snapshot_sha256,
     })
-}
-
-fn completed_execution_json(execution: &ExecutionMemory) -> Value {
-    let mut completed = execution.clone();
-    for note in &mut completed.context_notes {
-        note.note.complete();
-    }
-    durable_execution_json(&completed)
 }
 
 /// What a turn did, in the order it did it.

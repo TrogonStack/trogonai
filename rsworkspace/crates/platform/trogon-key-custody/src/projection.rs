@@ -176,12 +176,14 @@ impl ProjectedKeyStateObservation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProjectedCapability {
     EnvelopeWrapping,
+    JwsSigning,
 }
 
 impl From<ProjectedCapability> for KeyCapability {
     fn from(value: ProjectedCapability) -> Self {
         match value {
             ProjectedCapability::EnvelopeWrapping => Self::EnvelopeWrapping,
+            ProjectedCapability::JwsSigning => Self::JwsSigning,
         }
     }
 }
@@ -417,6 +419,7 @@ pub(crate) fn apply_event(
                 .iter()
                 .filter_map(|capability| match capability.as_known() {
                     Some(pb::KeyCapability::EnvelopeWrapping) => Some(ProjectedCapability::EnvelopeWrapping),
+                    Some(pb::KeyCapability::JwsSigning) => Some(ProjectedCapability::JwsSigning),
                     _ => None,
                 })
                 .collect();
@@ -745,6 +748,7 @@ impl AuthoritativeRegistration {
                             .iter()
                             .filter_map(|capability| match *capability {
                                 pb::KeyCapability::EnvelopeWrapping => Some(ProjectedCapability::EnvelopeWrapping),
+                                pb::KeyCapability::JwsSigning => Some(ProjectedCapability::JwsSigning),
                                 pb::KeyCapability::Unspecified => None,
                             })
                             .collect(),

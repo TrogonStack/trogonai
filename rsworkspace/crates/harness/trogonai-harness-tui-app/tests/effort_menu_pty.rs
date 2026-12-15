@@ -1,4 +1,6 @@
 //! Production native effort selection, persistence, and outgoing gateway requests.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 use std::cell::Cell;
@@ -306,7 +308,9 @@ impl TmuxTrogonai {
 
     fn start_with_model(label: &str, gateway: &ScriptedGateway, model: &str) -> Self {
         if Command::new("tmux").arg("-V").output().is_err() {
-            panic!("tmux is required for native effort acceptance");
+            panic!(
+                "tmux is required for native effort acceptance: run `mise run github:workflows:ci-cargo:install-test-shells` and put its bin directory (rsworkspace/target/test-shells/bin, or $TROGONAI_TEST_SHELLS_DIR/bin when that is set) on PATH"
+            );
         }
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -329,7 +333,9 @@ impl TmuxTrogonai {
         )
         .unwrap();
         let home = home.canonicalize().expect("the scratch home exists");
-        let socket = scratch_root().join(format!("trogonai-tmux-{unique}"));
+        // A Unix socket path holds about 100 bytes, which macOS' per-user temp directory
+        // alone nearly fills, so the socket sits directly under /tmp as the other tmux tests do.
+        let socket = PathBuf::from(format!("/tmp/trogonai-tmux-{unique}"));
         std::fs::write(home.join("tmux.conf"), "set -g remain-on-exit on\nset -g status off\n")
             .expect("the isolated tmux configuration is writable");
         let mut server = Self {

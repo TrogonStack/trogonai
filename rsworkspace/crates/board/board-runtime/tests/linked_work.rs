@@ -337,7 +337,7 @@ async fn review_close_and_execution_success_require_the_right_fenced_actor_and_o
 
 #[tokio::test]
 async fn task_reactor_recovers_terminal_evidence_after_real_restart_and_never_applies_a_stale_lease() -> Result<()> {
-    let broker = common::Server::start().await;
+    let broker = common::Server::start_restartable().await;
     let store = Store::open(broker.jetstream().await).await?;
     let owner = caller(false);
     let issue = setup(&store, &owner).await?;

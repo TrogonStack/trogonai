@@ -1,6 +1,7 @@
 //! A configured OpenAI-compatible provider that throttles, driven through the real binary against a loopback server:
 //! a throttle reported inside a 200 stream is waited out, and a rate limit that resets hours away pauses the run
-//! after one request instead of spending the prompt's requests on refusals. An in-stream error with no code the
+//! after one request instead of spending the prompt's requests on refusals. A concurrency limit is waited out for
+//! as long as the provider asks, and a spend cap ends the run after one request. An in-stream error with no code the
 //! runtime can classify still ends the run unretried, but says what the provider said. A request whose outcome is
 //! unknown is sent again unless the provider says to stop, including a stream whose body ends cleanly before it
 //! says it has finished.
@@ -108,16 +109,24 @@ impl Reply {
         }
     }
 
-    /// A 429 whose limit lifts `wait` from now.
-    fn rate_limited_until(wait: Duration) -> Self {
-        let reset = SystemTime::now().duration_since(UNIX_EPOCH).unwrap() + wait;
+    /// A 429 with the given extra header lines and JSON body.
+    fn too_many_requests(headers: &str, body: &str) -> Self {
         Self {
             hang_up_after: None,
             status: "429 Too Many Requests",
-            headers: format!("X-RateLimit-Reset: {}\r\n", reset.as_millis()),
+            headers: headers.to_owned(),
             content_type: "application/json",
-            body: r#"{"error":{"code":429,"message":"Rate limit exceeded: free-models-per-day"}}"#.to_owned(),
+            body: body.to_owned(),
         }
+    }
+
+    /// A 429 whose limit lifts `wait` from now.
+    fn rate_limited_until(wait: Duration) -> Self {
+        let reset = SystemTime::now().duration_since(UNIX_EPOCH).unwrap() + wait;
+        Self::too_many_requests(
+            &format!("X-RateLimit-Reset: {}\r\n", reset.as_millis()),
+            r#"{"error":{"code":429,"message":"Rate limit exceeded: free-models-per-day"}}"#,
+        )
     }
 }
 
@@ -335,6 +344,43 @@ fn a_native_ask_pauses_when_the_rate_limit_resets_tomorrow() {
     assert_eq!(recovery["state"], "paused", "{}", said(&output));
     assert_eq!(recovery["cause"], "rate_limited", "{}", said(&output));
     assert_eq!(recovery["required_action"], "continue_later", "{}", said(&output));
+}
+
+#[test]
+fn a_native_ask_waits_out_a_concurrency_limit_for_as_long_as_the_provider_asks() {
+    let busy = Reply::too_many_requests(
+        "Retry-After: 1\r\n",
+        r#"{"error":{"message":"Concurrent requests limit exceeded for model 'some/model:free'","code":"rate_limit_exceeded"}}"#,
+    );
+    let router = Router::start(vec![busy.clone(), busy, Reply::answer()]);
+    let profile = Profile::on(&router);
+
+    let output = profile.ask("Reply with the marker without tools.");
+
+    assert!(output.status.success(), "{}", said(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains(MARKER),
+        "{}",
+        said(&output)
+    );
+    assert_eq!(router.posts(), 3, "{}", said(&output));
+}
+
+#[test]
+fn a_native_ask_stops_at_once_when_the_account_is_over_its_spend_limit() {
+    for body in [
+        r#"{"error":{"message":"You have exceeded your organization spend limit.","code":"organization_spend_limit_exceeded"}}"#,
+        r#"{"type":"error","error":{"type":"rate_limit_error","message":"Spend limit reached.","details":{"error_code":"enforced_spend_limit_reached"}}}"#,
+    ] {
+        let router = Router::start(vec![Reply::too_many_requests("", body)]);
+        let profile = Profile::on(&router);
+
+        let output = profile.ask("Reply with the marker without tools.");
+
+        // No wait clears a spend cap, so the first refusal is the answer.
+        assert_eq!(router.posts(), 1, "{body}\n{}", said(&output));
+        assert!(!output.status.success(), "{body}\n{}", said(&output));
+    }
 }
 
 #[test]

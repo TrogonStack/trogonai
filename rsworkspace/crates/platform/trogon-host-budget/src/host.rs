@@ -128,27 +128,24 @@ pub fn cpu_count() -> u32 {
 /// A lease is its command's process group, so this is the same set the daemon kills on
 /// release, including descendants whose parent already exited.
 ///
-/// On Linux a process counts its anonymous resident memory (`RssAnon`). RSS counts a
-/// shared library or file page once in every process that maps it, and the kernel
-/// already reports reclaimable file pages as available, so summed RSS credits a lease
-/// with memory the host still has. `RssAnon` still counts a page shared after `fork`
-/// in each process, but builds `exec` at once, and reading `smaps_rollup` for exact
-/// sharing walks every page table each tick. Elsewhere it counts the RSS `ps` reports,
-/// which over-counts the same way.
+/// Each process counts the memory it holds by itself ([`resident_kb`]), not its RSS:
+/// RSS counts a shared library or file page once in every process that maps it, and
+/// the OS already reports reclaimable file pages as available, so summed RSS credits a
+/// lease with memory the host still has.
 pub struct ProcessTable(HashMap<u32, u64>);
 
 impl ProcessTable {
     /// Reads the processes in `groups` only.
     pub fn snapshot(groups: &[u32]) -> Self {
         let mut by_group = HashMap::new();
-        if let Ok(out) = Command::new("ps").args(["-axo", "pid=,pgid=,rss="]).output() {
+        if let Ok(out) = Command::new("ps").args(["-axo", "pid=,pgid="]).output() {
             for line in String::from_utf8_lossy(&out.stdout).lines() {
                 let mut f = line.split_whitespace().map(|v| v.parse::<u32>().ok());
-                let (Some(Some(pid)), Some(Some(pgid)), Some(Some(rss_kb))) = (f.next(), f.next(), f.next()) else {
+                let (Some(Some(pid)), Some(Some(pgid))) = (f.next(), f.next()) else {
                     continue;
                 };
                 if groups.contains(&pgid) {
-                    *by_group.entry(pgid).or_default() += resident_kb(pid, rss_kb.into());
+                    *by_group.entry(pgid).or_default() += resident_kb(pid);
                 }
             }
         }
@@ -164,33 +161,46 @@ impl ProcessTable {
 /// Memory process `pid` holds by itself, in MB, counted as [`ProcessTable`] counts it,
 /// without listing every process on the host.
 pub fn process_mb(pid: u32) -> u64 {
-    let rss_kb = if cfg!(target_os = "linux") {
-        0
-    } else {
-        Command::new("ps")
-            .args(["-o", "rss=", "-p", &pid.to_string()])
-            .output()
-            .ok()
-            .and_then(|out| String::from_utf8_lossy(&out.stdout).trim().parse().ok())
-            .unwrap_or(0)
-    };
-    resident_kb(pid, rss_kb) / 1024
+    resident_kb(pid) / 1024
 }
 
-/// What a process holds, in KB: on Linux its anonymous resident memory, else `rss_kb`.
-/// A Linux process that exited since `ps` listed it, or whose status cannot be read,
-/// counts nothing: a lease credited too little only waits longer.
-fn resident_kb(pid: u32, rss_kb: u64) -> u64 {
-    if !cfg!(target_os = "linux") {
-        return rss_kb;
-    }
+/// What a process holds by itself, in KB. A process that exited since it was listed,
+/// or that cannot be read, counts nothing: a lease credited too little only waits longer.
+///
+/// On Linux, its anonymous resident memory (`RssAnon`). That still counts a page
+/// shared after `fork` in each process, but builds `exec` at once, and reading
+/// `smaps_rollup` for exact sharing walks every page table each tick.
+#[cfg(target_os = "linux")]
+fn resident_kb(pid: u32) -> u64 {
     std::fs::read_to_string(format!("/proc/{pid}/status"))
         .ok()
         .and_then(|status| proc_kb(&status, "RssAnon:"))
         .unwrap_or(0)
 }
 
+/// On macOS, its physical footprint, the memory Activity Monitor shows: what the
+/// process has dirtied or wired itself, without the shared library pages RSS counts.
+#[cfg(target_os = "macos")]
+fn resident_kb(pid: u32) -> u64 {
+    let Ok(pid) = libc::c_int::try_from(pid) else {
+        return 0;
+    };
+    // SAFETY: an all-zero `rusage_info_v2` is a valid value of a plain C struct.
+    let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is a writable `rusage_info_v2`, the struct `RUSAGE_INFO_V2` fills.
+    let read =
+        unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, (&raw mut info).cast::<libc::rusage_info_t>()) };
+    if read == 0 { info.ri_phys_footprint / 1024 } else { 0 }
+}
+
+/// Elsewhere the daemon has no per-process reading.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn resident_kb(_: u32) -> u64 {
+    0
+}
+
 /// The `key:  N kB` field of a `/proc` text such as `meminfo` or `<pid>/status`, in KB.
+#[cfg(target_os = "linux")]
 fn proc_kb(text: &str, key: &str) -> Option<u64> {
     text.lines()
         .find_map(|l| l.strip_prefix(key))?

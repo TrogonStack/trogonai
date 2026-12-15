@@ -13,8 +13,7 @@ use crate::mrtr::{self, InputRequest, RequestPayload};
 
 mod constants;
 use constants::{
-    ACCEPT_RESPONSE, BROWSER_RETRIES, CANCEL_RESPONSE, DECLINE_RESPONSE, SKIPPED_VALUE, STRING_IS_ALWAYS_JSON,
-    WORST_CASE_ESCAPE_GROWTH,
+    ACCEPT_RESPONSE, BROWSER_RETRIES, CANCEL_RESPONSE, DECLINE_RESPONSE, SKIPPED_VALUE, WORST_CASE_ESCAPE_GROWTH,
 };
 
 /// Why a question could not be answered.
@@ -979,7 +978,7 @@ fn terminal_safe(raw: &str) -> Result<String, Error> {
 
 /// One string as the JSON string it is sent as.
 fn json_string(value: &str) -> String {
-    serde_json::to_string(value).expect(STRING_IS_ALWAYS_JSON)
+    crate::json_text::string(value)
 }
 
 /// The same, appended.

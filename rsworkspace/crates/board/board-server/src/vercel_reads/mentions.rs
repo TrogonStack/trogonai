@@ -74,7 +74,7 @@ pub(super) async fn settle(
     if handles.is_empty() {
         return Ok(SettledMentions::default());
     }
-    let actors: Vec<_> = actor_directory(reads, caller, scope)
+    let actors: Vec<_> = Box::pin(actor_directory(reads, caller, scope))
         .await?
         .into_values()
         .filter_map(|view| {

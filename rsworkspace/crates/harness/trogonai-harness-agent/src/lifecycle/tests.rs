@@ -651,7 +651,11 @@ fn prepared_under(answer: PrepareRequestAction) -> (RuntimeConfig, Option<Runtim
     );
     config.preamble.system_prompt = "shipped prompt".to_owned();
     config.preamble.turn_guidance = "shipped guidance".to_owned();
-    config.preamble.definition = Some(trogonai_harness_config::PromptPolicy::new("shipped prompt").digest());
+    config.preamble.definition = Some(
+        trogonai_harness_config::PromptPolicy::new("shipped prompt")
+            .shared()
+            .digest(),
+    );
     let prepared = block_on(dispatch_prepare_request_checkpoint(
         &LifecycleContext::new(&view, &scope),
         TurnId::new(1),

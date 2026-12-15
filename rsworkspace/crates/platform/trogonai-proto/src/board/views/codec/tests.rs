@@ -64,13 +64,6 @@ fn every_event_case_round_trips_with_public_kind_and_protobuf_type() {
             "view.pins_replaced",
             <v1::ViewPinsReplaced as buffa::MessageName>::FULL_NAME,
         ),
-        (
-            ViewCatalogEventCase::Imported(Box::new(v1::ViewCatalogImported {
-                catalog: MessageField::some(catalog()),
-            })),
-            "view.imported",
-            <v1::ViewCatalogImported as buffa::MessageName>::FULL_NAME,
-        ),
     ];
     for (case, kind, full_name) in cases {
         let event = v1::ViewCatalogEvent { event: Some(case) };
@@ -122,7 +115,6 @@ fn event_decode_rejects_malformed_payload() {
 fn state() -> state_v1::ViewCatalogStateSnapshot {
     state_v1::ViewCatalogStateSnapshot {
         catalog: MessageField::some(catalog()),
-        initialized: true,
     }
 }
 

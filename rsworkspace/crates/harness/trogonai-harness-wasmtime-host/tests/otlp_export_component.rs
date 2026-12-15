@@ -5,6 +5,8 @@
 //! component-otlp-exporter`). They are ignored by default for that reason;
 //! run them with `--ignored` after building it.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,6 +19,7 @@ use prost::Message;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use trogonai_harness_host::Entropy;
+use trogonai_harness_host_native::ComponentCode;
 use trogonai_harness_host_native::otlp_export::types::ExportError;
 use trogonai_harness_host_native::otlp_export::{ExporterConfig, OtlpExport, OtlpExporterComponent, exporter_engine};
 use trogonai_harness_telemetry::TelemetrySink;
@@ -203,7 +206,7 @@ impl Drop for Ticker {
 async fn loaded(config: &ExporterConfig) -> (OtlpExporterComponent, Ticker) {
     let engine = exporter_engine().expect("an engine");
     let ticker = Ticker::start(&engine);
-    let exporter = OtlpExporterComponent::load(&engine, &artifact(), config)
+    let exporter = OtlpExporterComponent::load(&engine, &ComponentCode::from(artifact()), config)
         .await
         .expect("the exporter loads");
     (exporter, ticker)
@@ -554,7 +557,7 @@ async fn an_endpoint_that_is_not_a_url_is_refused_before_anything_loads() -> Res
     broken.metrics_endpoint = Some("collector.example/v1/metrics".to_owned());
 
     let engine = exporter_engine()?;
-    let refused = OtlpExporterComponent::load(&engine, &artifact(), &broken).await;
+    let refused = OtlpExporterComponent::load(&engine, &ComponentCode::from(artifact()), &broken).await;
 
     assert!(refused.is_err());
     assert!(collector.received().is_empty());

@@ -271,7 +271,10 @@ fn resumed_turn_keeps_restored_guidance_when_another_checkpoint_is_built() {
         Box::new(completed),
     ))
     .to_string();
-    assert!(!stored.contains("ORIGINAL_NAMED_SKILL_BODY"));
+    // A completed turn keeps the body it was sent with, so later requests
+    // replay that prompt unchanged.
+    assert!(stored.contains("ORIGINAL_NAMED_SKILL_BODY"));
+    assert!(!stored.contains("REPLACEMENT_NAMED_SKILL_BODY"));
     assert!(stored.contains("Named skills used in this turn: build"));
 }
 

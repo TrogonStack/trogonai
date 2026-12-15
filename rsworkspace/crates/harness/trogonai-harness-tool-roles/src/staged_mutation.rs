@@ -21,16 +21,18 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures_util::FutureExt as _;
 use trogonai_harness_contracts::mutation::{
-    FileTargetDisposition, MutationInput, Preimage, ResolvedFileMutationTargets, TraversalScope, TraversalState,
+    FileTargetDisposition, MutationInput, PolicyEvaluatedFileTargets, Preimage, ResolutionError,
+    ResolvedFileMutationTargets, TraversalScope, TraversalState,
 };
 use trogonai_harness_contracts::{
     AdmittedToolInvocation, MutationApprover, RetainedContents, RetainedFileMutation, ToolError, ToolOutcome,
 };
-use trogonai_harness_host::CancelToken;
+use trogonai_harness_host::{CancelToken, DirectoryTree};
 use trogonai_harness_permissions::FileTargetPreparer;
 use trogonai_harness_text::FileChangePreview;
 use trogonai_harness_tooling::mutation::{MutationBinding, PrepareFailure};
 use trogonai_harness_tooling::mutation_change::MutationChange;
+use trogonai_harness_tooling::mutation_preimage::UNREADABLE_PREIMAGE;
 use trogonai_harness_tooling::mutation_prepare::{approved_change, prepared_mutation};
 use trogonai_harness_types::{ContentHash, SessionId, ToolCall};
 use trogonai_harness_workspace::WorkspaceRoot;
@@ -74,7 +76,11 @@ pub enum StagedMutationError {
     /// The invocation's deadline passed.
     #[error("the change did not finish in time")]
     Deadline,
-    /// The workspace no longer matches what was approved, or the host failed.
+    /// The workspace no longer matches what was previewed, so the approval
+    /// does not cover what a commit would now do.
+    #[error("the file changed since the preview; read it again before retrying")]
+    Stale,
+    /// The host failed.
     #[error("the change failed")]
     Failed,
 }
@@ -225,8 +231,9 @@ pub struct StageRequest {
 ///
 /// It bounds how many changes are retained at once. Each [`StagedChange`]
 /// holds its place until it is dropped, so a caller that loses a change
-/// cannot leak the slot.
-#[derive(Debug, Default)]
+/// cannot leak the slot. A clone shares the bound, so a host can stage from
+/// a copy while its own is borrowed elsewhere.
+#[derive(Clone, Debug, Default)]
 pub struct StagedMutations {
     retained: Arc<AtomicUsize>,
 }
@@ -262,9 +269,13 @@ impl StagedMutations {
     /// call is malformed or out of bounds, no component serves the tool, the
     /// call names another workspace, its target lies outside the workspace,
     /// or its invocation is no longer live.
-    pub fn stage(
+    ///
+    /// The workspace walk the proof and the change take runs on the
+    /// runtime's blocking pool, as [`walked`] says, so a caller on an executor
+    /// thread is not held while the tree answers.
+    pub async fn stage(
         &self,
-        admission: &dyn MutationAdmission,
+        admission: &(impl MutationAdmission + ?Sized),
         invocations: &InvocationRegistry,
         authority: &CapabilityAuthority,
         request: StageRequest,
@@ -304,7 +315,8 @@ impl StagedMutations {
         let staged = StagedChange::prepare(&request, definition, workspace, invocation, || {
             self.retained.fetch_add(1, Ordering::AcqRel);
             RetentionSlot(Arc::clone(&self.retained))
-        })?;
+        })
+        .await?;
         // The path the component will be approved to write has to be
         // expressible before anyone is asked to approve it. Any directory it
         // creates lies on that path.
@@ -355,7 +367,7 @@ impl Drop for StagedChange {
 }
 
 impl StagedChange {
-    fn prepare(
+    async fn prepare(
         request: &StageRequest,
         definition: Definition,
         workspace: MutationWorkspace,
@@ -364,7 +376,8 @@ impl StagedChange {
     ) -> Result<Self, StagedMutationError> {
         let input = decode(&definition, &request.input_json)?;
         let root = WorkspaceRoot::new(workspace.root.clone()).map_err(|_| StagedMutationError::Denied)?;
-        let proof = settled(FileTargetPreparer::new(Arc::clone(&workspace.directories)).prepare(&root, &input))?
+        let proof = target_proof(Arc::clone(&workspace.directories), root, input.clone())
+            .await?
             .map_err(|_| StagedMutationError::Denied)?;
         // A target reached outside the workspace, such as through a path the
         // session admitted separately, is not one a component may change.
@@ -381,9 +394,9 @@ impl StagedChange {
         if proof.canonical_target_path().len().saturating_add(512) as u64 > request.max_result_bytes {
             return Err(StagedMutationError::InvalidRequest);
         }
-        let tree = Arc::clone(&workspace.directories);
         let targets = trogonai_harness_permissions::authorize_prepared(proof.clone());
-        let change = settled(approved_change(tree.as_ref(), &input, &targets))?.map_err(|failure| match failure {
+        let (targets, change) = change_against(Arc::clone(&workspace.directories), input.clone(), targets).await?;
+        let change = change.map_err(|failure| match failure {
             PrepareFailure::Refused(refusal) => StagedMutationError::Refused(refusal.message().to_owned()),
             PrepareFailure::Host(_) => StagedMutationError::InvalidRequest,
         })?;
@@ -475,7 +488,7 @@ impl StagedChange {
     /// changed, or why the invocation ended.
     pub fn check(
         &self,
-        admission: &dyn MutationAdmission,
+        admission: &(impl MutationAdmission + ?Sized),
         authority: &CapabilityAuthority,
     ) -> Result<(), StagedMutationError> {
         self.revalidate(admission)?;
@@ -492,7 +505,7 @@ impl StagedChange {
     /// approved or settled; or why the invocation ended.
     pub fn approve(
         &mut self,
-        admission: &dyn MutationAdmission,
+        admission: &(impl MutationAdmission + ?Sized),
         authority: &CapabilityAuthority,
         approver: MutationApprover,
     ) -> Result<(), StagedMutationError> {
@@ -525,50 +538,58 @@ impl StagedChange {
     ///
     /// # Errors
     ///
-    /// Returns [`StagedMutationError::Failed`] when the target, its preimage,
-    /// or the contents it would get changed since the preview, and
+    /// Returns [`StagedMutationError::Stale`] when the target, its preimage,
+    /// or the contents it would get changed since the preview,
+    /// [`StagedMutationError::Refused`] when the target can no longer be read,
+    /// [`StagedMutationError::Failed`] when the host could not look, and
     /// [`StagedMutationError::Denied`] when the change was never approved,
     /// already started, or the tool changed since staging.
-    pub fn begin_commit(
+    ///
+    /// The change is settled before the workspace is walked again, so a
+    /// caller that stops waiting partway cannot start it a second time. The
+    /// walk runs on the runtime's blocking pool, as [`walked`] says.
+    pub async fn begin_commit(
         &mut self,
-        admission: &dyn MutationAdmission,
+        admission: &(impl MutationAdmission + ?Sized),
         authority: &CapabilityAuthority,
     ) -> Result<StagedCommit, StagedMutationError> {
-        let started = self.start(admission, authority);
-        self.phase = Phase::Settled;
-        started
-    }
-
-    fn start(
-        &mut self,
-        admission: &dyn MutationAdmission,
-        authority: &CapabilityAuthority,
-    ) -> Result<StagedCommit, StagedMutationError> {
-        self.revalidate(admission)?;
-        self.validate(authority)?;
-        let targets = trogonai_harness_permissions::authorize_prepared(self.proof.clone());
-        // Prepared again against the workspace as it now stands: a change
-        // that no longer applies, such as an edit whose `old_string` another
-        // writer removed, is refused in the words the native preparation gives.
-        let current = settled(approved_change(
-            self.workspace.directories.as_ref(),
-            &self.input,
-            &targets,
-        ))?
-        .map_err(|error| match error {
-            trogonai_harness_tooling::mutation::PrepareFailure::Refused(reason) => {
-                StagedMutationError::Refused(reason.to_string())
-            }
-            trogonai_harness_tooling::mutation::PrepareFailure::Host(_) => StagedMutationError::Failed,
-        })?;
-        // The workspace no longer matches what was approved: the change
-        // fails, as the native commit's stale preimage does.
-        if current.preimage() != self.change.preimage() || current.after_content() != self.change.after_content() {
-            return Err(StagedMutationError::Failed);
-        }
+        let checked = self.revalidate(admission).and_then(|()| {
+            self.invocation.ensure_live(authority)?;
+            Ok(())
+        });
         let Phase::Approved(approver) = std::mem::replace(&mut self.phase, Phase::Settled) else {
+            checked?;
             return Err(StagedMutationError::Denied);
         };
+        checked?;
+        self.start(authority, approver).await
+    }
+
+    async fn start(
+        &self,
+        authority: &CapabilityAuthority,
+        approver: MutationApprover,
+    ) -> Result<StagedCommit, StagedMutationError> {
+        self.validate().await?;
+        let targets = trogonai_harness_permissions::authorize_prepared(self.proof.clone());
+        // Prepared again against the workspace as it now stands. The same input
+        // prepared when it was staged, so a refusal now, such as an edit whose
+        // `old_string` another writer removed, means the file changed. A file
+        // that cannot be read is the exception: permission to read it can go
+        // while its contents stay, so it keeps the native wording.
+        let (_, current) = change_against(Arc::clone(&self.workspace.directories), self.input.clone(), targets).await?;
+        let current = current.map_err(|error| match error {
+            trogonai_harness_tooling::mutation::PrepareFailure::Refused(refusal)
+                if refusal.message() == UNREADABLE_PREIMAGE =>
+            {
+                StagedMutationError::Refused(refusal.message().to_owned())
+            }
+            trogonai_harness_tooling::mutation::PrepareFailure::Refused(_) => StagedMutationError::Stale,
+            trogonai_harness_tooling::mutation::PrepareFailure::Host(_) => StagedMutationError::Failed,
+        })?;
+        if current.preimage() != self.change.preimage() || current.after_content() != self.change.after_content() {
+            return Err(StagedMutationError::Stale);
+        }
         let approval = Arc::new(self.component_approval(approver)?);
         let context = HostToolCallContext {
             cancel: self.invocation.cancel_token(),
@@ -582,7 +603,7 @@ impl StagedChange {
         })
     }
 
-    fn revalidate(&self, admission: &dyn MutationAdmission) -> Result<(), StagedMutationError> {
+    fn revalidate(&self, admission: &(impl MutationAdmission + ?Sized)) -> Result<(), StagedMutationError> {
         let workspace = admission.mutation_workspace(&self.name)?;
         let descriptor = admission
             .definitions()?
@@ -595,20 +616,23 @@ impl StagedChange {
         Ok(())
     }
 
-    fn validate(&self, authority: &CapabilityAuthority) -> Result<(), StagedMutationError> {
-        self.invocation.ensure_live(authority)?;
-        if !matches!(self.phase, Phase::Approved(_)) {
-            return Err(StagedMutationError::Denied);
-        }
+    async fn validate(&self) -> Result<(), StagedMutationError> {
         let root = WorkspaceRoot::new(self.workspace.root.clone()).map_err(|_| StagedMutationError::Denied)?;
-        let current =
-            settled(FileTargetPreparer::new(Arc::clone(&self.workspace.directories)).prepare(&root, &self.input))?
-                .map_err(|_| StagedMutationError::Denied)?;
+        let current = target_proof(Arc::clone(&self.workspace.directories), root, self.input.clone())
+            .await?
+            .map_err(|error| match error {
+                // The path resolved when it was staged, so a walk that can no
+                // longer reach it, such as after a delete, is stale too.
+                ResolutionError::NotFound | ResolutionError::NotDirectory | ResolutionError::StateChanged => {
+                    StagedMutationError::Stale
+                }
+                _ => StagedMutationError::Denied,
+            })?;
         // The target is still admissible but no longer the one approved, such
         // as a file created or replaced since the preview: the change fails as
         // stale rather than being refused.
         if current != self.proof {
-            return Err(StagedMutationError::Failed);
+            return Err(StagedMutationError::Stale);
         }
         Ok(())
     }
@@ -729,7 +753,8 @@ impl StagedCommit {
 /// Returns [`StagedMutationError::Denied`] when the definition is not a
 /// serial, host-executed file tool or the keys are not exactly its own, and
 /// [`StagedMutationError::InvalidRequest`] when the document is malformed,
-/// too large, or fails the schema.
+/// too large, or fails the schema, and [`StagedMutationError::Refused`] with
+/// the native tool's words when an edit's arguments do not form a change.
 pub fn decode(definition: &Definition, arguments: &str) -> Result<MutationInput, StagedMutationError> {
     if !definition.available || definition.provider_executed || definition.runs_in_parallel {
         return Err(StagedMutationError::Denied);
@@ -762,11 +787,19 @@ pub fn decode(definition: &Definition, arguments: &str) -> Result<MutationInput,
             path: string("path")?,
             content: string("content")?,
         },
-        Some(FileMutation::Edit) if object.len() == 3 => MutationInput::Edit {
-            path: string("path")?,
-            old_string: string("old_string")?,
-            new_string: string("new_string")?,
-        },
+        Some(FileMutation::Edit)
+            if object
+                .keys()
+                .all(|key| matches!(key.as_str(), "path" | "old_string" | "new_string" | "edits")) =>
+        {
+            // The schema leaves `old_string` and `new_string` optional so
+            // `edits` can stand in for them; a call giving neither shape is
+            // refused in the words the native tool uses, naming what is missing.
+            trogonai_harness_tooling::mutation_arguments::edit_input(&value).map_err(|error| match error {
+                ToolError::InvalidArguments(message) => StagedMutationError::Refused(message),
+                _ => StagedMutationError::InvalidRequest,
+            })?
+        }
         _ => return Err(StagedMutationError::Denied),
     };
     if input.path().len() > 4096 {
@@ -775,14 +808,48 @@ pub fn decode(definition: &Definition, arguments: &str) -> Result<MutationInput,
     Ok(input)
 }
 
-/// Runs a preparation over the native directory tree to its answer.
+/// Proves where `input` lands under `root`, walking `tree` as [`walked`] says.
+async fn target_proof(
+    tree: Arc<dyn DirectoryTree>,
+    root: WorkspaceRoot,
+    input: MutationInput,
+) -> Result<Result<ResolvedFileMutationTargets, ResolutionError>, StagedMutationError> {
+    walked(async move || FileTargetPreparer::new(tree).prepare(&root, &input).await).await
+}
+
+/// Derives the change `input` makes to `targets`, walking `tree` as
+/// [`walked`] says, and hands `targets` back.
+async fn change_against(
+    tree: Arc<dyn DirectoryTree>,
+    input: MutationInput,
+    targets: PolicyEvaluatedFileTargets,
+) -> Result<(PolicyEvaluatedFileTargets, Result<MutationChange, PrepareFailure>), StagedMutationError> {
+    walked(async move || {
+        let change = approved_change(tree.as_ref(), &input, &targets).await;
+        (targets, change)
+    })
+    .await
+}
+
+/// Runs `walk` over a workspace tree on the runtime's blocking pool.
 ///
-/// Staging is reached both from a synchronous WIT host call and from inside an
-/// agent loop's executor, where blocking on a second executor panics. The
-/// native tree answers every request on its first poll, so the future is
-/// polled once; one that would wait is a failure rather than a stall.
-fn settled<T>(preparation: impl std::future::Future<Output = T>) -> Result<T, StagedMutationError> {
-    preparation.now_or_never().ok_or(StagedMutationError::Failed)
+/// A [`DirectoryTree`] may block the thread that polls it, as the native one
+/// does with every syscall (see [`Directory`](trogonai_harness_host::Directory)).
+/// Staging and a commit's start are reached from inside an agent loop's
+/// executor and from a WIT host call, so the walk holds a pool thread rather
+/// than the executor's, and is driven to its answer there whether or not the
+/// tree's futures yield. A walk only reads, so one whose caller stops waiting
+/// is left to finish and its answer dropped.
+///
+/// Outside a runtime there is no executor to hold up, but blocking on a second
+/// executor from inside the caller's own panics. The walk is polled once there,
+/// and one that would wait is a failure rather than a stall.
+async fn walked<T: Send + 'static>(walk: impl AsyncFnOnce() -> T + Send + 'static) -> Result<T, StagedMutationError> {
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        let walked = runtime.spawn_blocking(move || futures_executor::block_on(walk()));
+        return walked.await.map_err(|_| StagedMutationError::Failed);
+    }
+    walk().now_or_never().ok_or(StagedMutationError::Failed)
 }
 
 fn same_definition(before: &Definition, after: &Definition) -> bool {
@@ -814,7 +881,9 @@ pub struct StagedCall {
 /// The lease is shared as an `Rc`, so it stays on the thread that staged it;
 /// the runner it holds is how a commit reaches the component.
 pub struct StagedFileMutation {
-    staged: RefCell<StagedChange>,
+    /// Taken out while its commit starts, so no borrow is held across the
+    /// walk that start awaits.
+    staged: RefCell<Option<StagedChange>>,
     proof: ResolvedFileMutationTargets,
     preview: FileChangePreview<String>,
     before: Option<ContentHash>,
@@ -859,7 +928,7 @@ impl StagedFileMutation {
                 Preimage::Present { .. } => Some(staged.change.before_content().to_owned()),
             },
             after_content: staged.change.after_content().to_owned(),
-            staged: RefCell::new(staged),
+            staged: RefCell::new(Some(staged)),
             call,
             admission,
             runner,
@@ -868,8 +937,7 @@ impl StagedFileMutation {
         }
     }
 
-    fn role_request(&self) -> RoleCallRequest {
-        let staged = self.staged.borrow();
+    fn role_request(&self, staged: &StagedChange) -> RoleCallRequest {
         RoleCallRequest {
             session_id: self.call.session.as_str().to_owned(),
             turn_id: self.call.invocation.turn_id.get(),
@@ -941,24 +1009,25 @@ impl RetainedFileMutation for StagedFileMutation {
 
     async fn commit(&self, approver: &MutationApprover, cancel: &CancelToken) -> Result<ToolOutcome, ToolError> {
         if cancel.is_cancelled() {
-            self.staged.borrow_mut().cancel();
+            if let Some(staged) = self.staged.borrow_mut().as_mut() {
+                staged.cancel();
+            }
             return Err(ToolError::Cancelled);
         }
         if self.consumed.replace(true) {
             return Err(ToolError::Denied("retained mutation was already consumed".to_owned()));
         }
-        let started = {
-            let mut staged = self.staged.borrow_mut();
-            staged
-                .approve(self.admission.as_ref(), &self.authority, approver.clone())
-                .map_err(not_applied)?;
-            staged
-                .begin_commit(self.admission.as_ref(), &self.authority)
-                .map_err(not_applied)?
+        let Some(mut staged) = self.staged.borrow_mut().take() else {
+            return Err(ToolError::Denied("retained mutation was already consumed".to_owned()));
         };
-        let run = self
-            .runner
-            .run_staged(self.role_request(), started.context(), started.approval());
+        let started = match staged.approve(self.admission.as_ref(), &self.authority, approver.clone()) {
+            Ok(()) => staged.begin_commit(self.admission.as_ref(), &self.authority).await,
+            Err(error) => Err(error),
+        };
+        let request = self.role_request(&staged);
+        *self.staged.borrow_mut() = Some(staged);
+        let started = started.map_err(not_applied)?;
+        let run = self.runner.run_staged(request, started.context(), started.approval());
         let cancelled = cancel.cancelled();
         futures_util::pin_mut!(run, cancelled);
         let outcome = match futures_util::future::select(run, cancelled).await {

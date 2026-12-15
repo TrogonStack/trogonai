@@ -34,10 +34,11 @@ pub struct RunClock {
     delegated: bool,
 }
 
-/// How far through its time a run is, as far as what it is told changes.
+/// How far through a limit a run is, as far as what it is told changes: its
+/// time here, a turn's steps in [`crate::step_pace`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunPhase {
-    /// More than half the time is left.
+    /// More than half the limit is left.
     Ahead,
     /// Half or less is left, but more than the wind-down share.
     Halfway,
@@ -46,6 +47,27 @@ pub enum RunPhase {
 }
 
 impl RunPhase {
+    /// Where a run allowed `limit` stands with `left` of it still to use, in
+    /// any one unit.
+    #[must_use]
+    pub(crate) fn of(left: u128, limit: u128) -> Self {
+        if left.saturating_mul(u128::from(RUN_TIME_WIND_DOWN_SHARE)) <= limit {
+            Self::WindingDown
+        } else if left.saturating_mul(2) <= limit {
+            Self::Halfway
+        } else {
+            Self::Ahead
+        }
+    }
+
+    /// Records `phase` as the one the model was told about in `told`, and says
+    /// whether it is new to the model.
+    pub(crate) fn tell(told: &mut Option<Self>, phase: Self) -> bool {
+        let entered = *told != Some(phase);
+        *told = Some(phase);
+        entered
+    }
+
     /// Whether a step moved the run from `before` into the wind-down, as
     /// opposed to reminding a run already in it.
     #[must_use]
@@ -87,14 +109,7 @@ impl RunClock {
     /// Where the run stands when the clock reads `now`.
     #[must_use]
     pub fn phase(self, now: Duration) -> RunPhase {
-        let left = self.ends.saturating_sub(now);
-        if left.saturating_mul(RUN_TIME_WIND_DOWN_SHARE) <= self.limit {
-            RunPhase::WindingDown
-        } else if left.saturating_mul(2) <= self.limit {
-            RunPhase::Halfway
-        } else {
-            RunPhase::Ahead
-        }
+        RunPhase::of(self.ends.saturating_sub(now).as_nanos(), self.limit.as_nanos())
     }
 
     /// What the model is told on a step when the clock reads `now`, given the
@@ -105,8 +120,7 @@ impl RunClock {
     /// a hundred steps there.
     pub fn step_guidance(self, told: &mut Option<RunPhase>, now: Duration) -> Option<String> {
         let phase = self.phase(now);
-        let entered = *told != Some(phase);
-        *told = Some(phase);
+        let entered = RunPhase::tell(told, phase);
         match (entered, phase) {
             (true, _) => Some(self.guidance(now)),
             (false, RunPhase::WindingDown) => {

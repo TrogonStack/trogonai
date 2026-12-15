@@ -1,0 +1,55 @@
+use crate::MachineError;
+use sha2::{Digest as _, Sha256};
+
+mod constants;
+
+pub(crate) use constants::HEADER;
+use constants::MAGIC;
+
+pub(crate) fn encode(runtime: &[u8; 32], disk: &[u8; 32], state: &[u8]) -> Vec<u8> {
+    encode_with_magic(MAGIC, runtime, disk, state)
+}
+
+pub(crate) fn encode_disk(runtime: &[u8; 32], disk: &[u8; 32], state: &[u8]) -> Vec<u8> {
+    encode_with_magic(b"TRGVD001", runtime, disk, state)
+}
+
+fn encode_with_magic(magic: &[u8; 8], runtime: &[u8; 32], disk: &[u8; 32], state: &[u8]) -> Vec<u8> {
+    let mut output = Vec::with_capacity(HEADER + state.len());
+    output.extend_from_slice(magic);
+    output.extend_from_slice(runtime);
+    output.extend_from_slice(disk);
+    output.extend_from_slice(&Sha256::digest(state));
+    output.extend_from_slice(state);
+    output
+}
+
+pub(crate) fn decode<'a>(input: &'a [u8], runtime: &[u8; 32], disk: &[u8; 32]) -> Result<&'a [u8], MachineError> {
+    decode_with_magic(MAGIC, input, runtime, disk)
+}
+
+pub(crate) fn decode_disk<'a>(input: &'a [u8], runtime: &[u8; 32], disk: &[u8; 32]) -> Result<&'a [u8], MachineError> {
+    decode_with_magic(b"TRGVD001", input, runtime, disk)
+}
+
+fn decode_with_magic<'a>(
+    magic: &[u8; 8],
+    input: &'a [u8],
+    runtime: &[u8; 32],
+    disk: &[u8; 32],
+) -> Result<&'a [u8], MachineError> {
+    if input.len() <= HEADER || !input.starts_with(magic) {
+        return Err(MachineError::CheckpointFormat);
+    }
+    if input[8..40] != runtime[..] || input[40..72] != disk[..] {
+        return Err(MachineError::CheckpointIdentity);
+    }
+    let state = &input[HEADER..];
+    if input[72..HEADER] != Sha256::digest(state)[..] {
+        return Err(MachineError::CheckpointIntegrity);
+    }
+    Ok(state)
+}
+
+#[cfg(test)]
+mod tests;

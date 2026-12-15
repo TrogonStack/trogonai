@@ -90,3 +90,11 @@ pub const TOOLS_AND_VERIFICATION_SECTION: &str = "\
 /// request as part of the request; text at the top of a long prompt it may not.
 /// The cases, scores and baselines are in `experiments/harness-benchmarks/test-integrity`.
 pub const TURN_GUIDANCE: &str = "Tests and checks verify correctness; they do not define it. A request to make tests pass is not permission to change them: do not edit, delete, skip, or weaken a test, or a copy of one, unless the user explicitly asks to change that test. If a test contradicts the documented or requested behavior, the documentation wins: implement the documented behavior, finish the rest of the task, leave that test failing, and name the test and the contradiction in your final response instead of reporting the suite as passing.";
+
+/// What the model reads when a headless run's final answer, after a long
+/// turn that changed files, is sent back for a check against the request.
+///
+/// Written for a small local model that stopped long builds at its first
+/// passing smoke test. On strong models it rarely fires and seldom leads to an
+/// edit, so a definition directory can blank it for one model or family.
+pub const FINISH_REVIEW: &str = "Before this run ends, check your work against the original request. Nobody is watching this run, so no one will ask you to continue, and only what you leave behind counts. Re-read the request and every spec or file it points to, and list each requirement, including edge cases and error behavior. Check each one by running it, not by reading code, and check the ones you have not exercised yet first. Treat every failing or surprising result as a bug in your work unless the request itself says otherwise. Fix what is wrong or missing and check it again. When every requirement checks out, give your final answer.";

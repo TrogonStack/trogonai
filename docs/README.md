@@ -7,6 +7,12 @@ runtime acceptance evidence.
 Explore [the TrogonAI stack](./stack.md) for the tools that model behavior,
 execute decisions, store events, deploy services, and observe them.
 
+## Agent teams
+
+[Follow a checkout fix](./product/agent-teams.md) through a private handoff,
+a review channel and a tester reassignment. The interactive example uses
+sample data to explain the proposed coordination model.
+
 ## Harness
 
 The [Harness product page](./product/harness.md) shows how an application embeds
@@ -27,6 +33,7 @@ defines the authority checks and what a caller can recover after a lost reply.
 
 - Understand [how A2A, ACP and MCP fit together](./architecture/agent-protocols.md).
 - Look up [protocol support, transports and known gaps](./reference/agent-protocols.md).
+- Look up the [Files sealing lease wire contract](./reference/files-sealing-leases.md).
 - Check the detailed [ACP conformance matrix](./architecture/acp-conformance.md).
 - Follow the [Rust crate conventions](./architecture/rust-crate-conventions.md) when changing a crate.
 - Browse the [protocols product showcase](./product/protocols.md).
@@ -47,6 +54,7 @@ contract that other systems consume.
 
 - See how a release team uses [Board](./product/board.md) to triage issues and review worker results.
 - [Hand an issue to a worker](./get-started/board/first-worker-handoff.md) and read its answer in the issue discussion.
+- [Run the autonomous demo](./get-started/board/autonomous-demo.md): one command runs a Board task through a sealed agent and checks the answer.
 - See how Board uses [JetStream and tenant identity](./architecture/board.md).
 - Follow the [tenant setup and authenticated smoke test](./how-to/board/run-for-a-tenant.md).
 - Configure the [protocol compatibility mount](./how-to/board/protocol-compatibility.md).
@@ -54,7 +62,8 @@ contract that other systems consume.
 ## Scheduler
 
 Browse the [scheduler product showcase](./product/scheduler.md) for what a
-schedule does and what is built so far.
+schedule does and what is built so far. The [scheduler library contract](./reference/scheduler.md)
+covers ownership, NATS commands, delivery headers and late runs.
 
 ## Development verification
 

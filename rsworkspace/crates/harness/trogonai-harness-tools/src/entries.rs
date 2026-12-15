@@ -11,11 +11,12 @@ use std::fmt::Write as _;
 
 use async_trait::async_trait;
 
+use trogonai_harness_contracts::presentation::{CallPresentation, LabelArgKind};
 use trogonai_harness_contracts::{
     ObservedEntry, PermissionTarget, TargetEntries, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec,
 };
 use trogonai_harness_host::{FsError, Metadata};
-use trogonai_harness_types::{CivilDateTime, UnixMillis};
+use trogonai_harness_types::{CivilDateTime, ToolActivityKind, UnixMillis};
 use trogonai_harness_workspace::{PathScope, ResolveError, ResolveMode};
 
 use crate::fs::{Fields, describe, locate, resolve_error_name, shown, workspace};
@@ -80,6 +81,7 @@ impl FileInfoTool {
                     .to_value(),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::PathExisting,
+                permission_category: None,
             },
         }
     }
@@ -93,6 +95,12 @@ impl Tool for FileInfoTool {
 
     fn spec(&self) -> &ToolSpec {
         &self.spec
+    }
+
+    fn presentation(&self) -> CallPresentation {
+        CallPresentation::new(ToolActivityKind::Read)
+            .labelled("Checking", "Checked")
+            .naming(LabelArgKind::Path, "a file")
     }
 
     fn target_entries(&self) -> TargetEntries {

@@ -35,6 +35,8 @@ message PendingCommand {
   uint32 failures = 4 [features.field_presence = LEGACY_REQUIRED];
   string attempt = 5 [features.field_presence = LEGACY_REQUIRED];
   uint64 lease_until_ms = 6 [features.field_presence = LEGACY_REQUIRED];
+  // The retry floor a resumed attachment step sends, when it sends one.
+  uint32 retry_floor = 7 [features.field_presence = IMPLICIT];
 }
 
 // RetryStep is a failed step and when a lane may try it again.

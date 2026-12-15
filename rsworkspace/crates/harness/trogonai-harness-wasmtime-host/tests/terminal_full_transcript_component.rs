@@ -2,6 +2,8 @@
 //! alternate screen, Escape or Ctrl+O gives the inline view back, and an
 //! approval or question that arrives while it is open takes the terminal.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::collections::VecDeque;

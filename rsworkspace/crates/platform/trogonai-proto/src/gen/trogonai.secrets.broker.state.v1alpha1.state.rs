@@ -265,8 +265,6 @@ pub mod state {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::state::State;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::state::State as StateView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize)]
@@ -829,8 +827,6 @@ pub mod acquisition {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::acquisition::Phase;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::acquisition::Phase as PhaseView;
 }
 /// Custody succeeded even if authority changed or the original reply was lost.
 /// Settlement describes publication to the original request only. A new
@@ -1401,6 +1397,4 @@ pub mod successful_acquisition {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::successful_acquisition::Reply;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::successful_acquisition::Reply as ReplyView;
 }

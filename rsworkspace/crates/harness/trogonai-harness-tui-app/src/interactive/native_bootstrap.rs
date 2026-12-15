@@ -280,10 +280,10 @@ impl<'app, 'host> NativeBootstrapApplication<'app, 'host> {
         }
     }
 
-    fn app_mut(&mut self) -> &mut InteractiveApp<'host> {
+    fn app_mut(&mut self) -> Result<&mut InteractiveApp<'host>, String> {
         self.app
             .as_deref_mut()
-            .expect("this effect requires bootstrap's InteractiveApp, not a tick-time poll")
+            .ok_or_else(|| "this effect requires bootstrap's InteractiveApp, not a tick-time poll".to_owned())
     }
 
     fn startup(&self) -> Result<Arc<StartupState>, String> {
@@ -368,7 +368,7 @@ impl BootstrapApplication<Option<McpRuntime>> for NativeBootstrapApplication<'_,
             let preferences = DurableSessionPreferences::new(selected_model.clone());
             persistence.configure_startup_preferences(preferences, state.model_source, selected_model);
         }
-        self.app_mut().set_notification_preferences(
+        self.app_mut()?.set_notification_preferences(
             state.notification_turn_end,
             state.notification_attention_required,
             state.notification_max,
@@ -408,7 +408,7 @@ impl BootstrapApplication<Option<McpRuntime>> for NativeBootstrapApplication<'_,
 
     fn start_theme_monitor(&mut self) -> Result<(), Self::Error> {
         let enabled = self.startup()?.theme_monitor_enabled;
-        self.app_mut()
+        self.app_mut()?
             .start_bootstrap_theme_monitor(enabled)
             .map_err(|error| error.to_string())
     }
@@ -633,12 +633,10 @@ impl BootstrapApplication<Option<McpRuntime>> for NativeBootstrapApplication<'_,
     fn sync_terminal_title(&mut self) {
         let workspace_root = self.runtime.workspace_root.clone();
         let trogonai_version = self.trogonai_version;
-        sync_terminal_title(
-            None,
-            workspace_root.as_path(),
-            trogonai_version,
-            self.app_mut().terminal_title(),
-        );
+        let Ok(app) = self.app_mut() else {
+            return;
+        };
+        sync_terminal_title(None, workspace_root.as_path(), trogonai_version, app.terminal_title());
     }
 
     fn publish_staged_resume_view(&mut self, entry_id: u32) -> Result<(), Self::Error> {

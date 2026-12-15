@@ -130,7 +130,7 @@ fn persistent_shell_approval_docker_saved_ask_refuses_tty_before_effect() {
     let provider = terminal_acceptance_tests::Provider::new(vec![
         Reply::Tool {
             id: "docker-tty-refusal",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action":"run", "tty":true, "profile":"clean", "yield_time_ms":1000,
                 "command":"printf changed > docker-refused.internal.trogonai.md; printf 'TROGONAI_%s\\n' 'DOCKER_TTY_EXECUTED'",
@@ -183,7 +183,7 @@ fn persistent_shell_approval_child_runner_requires_permission_before_mutation() 
         },
         Reply::Tool {
             id: "permission-child-mutation",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action":"run", "tty":true, "profile":"clean", "yield_time_ms":1000,
                 "command":"printf changed > child-refused.internal.trogonai.md; printf 'TROGONAI_%s\\n' 'CHILD_MUTATION_EXECUTED'",
@@ -248,17 +248,9 @@ fn persistent_shell_approval_child_runner_requires_permission_before_mutation() 
     let parent_id =
         trogonai_harness_types::SessionId::new(parent["session_id"].as_str().expect("the actual parent session id"))
             .expect("valid parent session id");
-    let events = std::fs::read_to_string(
-        profile
-            .home()
-            .join(".trogonai-agent/sessions")
-            .join(parent_id.as_str())
-            .join("events.jsonl"),
-    )
-    .expect("the correlated parent event log");
-    let state = trogonai_harness_session::event_log::reduce_jsonl(&events, None)
-        .expect("actual parent event reduction")
-        .state;
+    let state = terminal_acceptance_tests::saved_session_state(
+        &profile.home().join(".trogonai-agent/sessions").join(parent_id.as_str()),
+    );
     assert_eq!(state.id, parent_id);
     assert!(
         state

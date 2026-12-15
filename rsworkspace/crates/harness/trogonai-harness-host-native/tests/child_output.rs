@@ -1,5 +1,6 @@
 //! Public native Git capture, review and explicit integration acceptance.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 use std::collections::BTreeMap;

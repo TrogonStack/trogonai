@@ -1,6 +1,6 @@
 //! What the rules are matched against, for any call at all.
 
-use trogonai_harness_contracts::{PermissionTarget, is_explicit_permission_identity};
+use trogonai_harness_contracts::{PermissionTarget, Tool, is_explicit_permission_identity};
 use trogonai_harness_host::fs::FsError;
 use trogonai_harness_mcp::runtime::{DynamicToolAvailability, RuntimeCapabilities, ToolSchemaResult};
 use trogonai_harness_permissions::target::{
@@ -163,11 +163,17 @@ impl CallJudgement<'_> {
     ///
     /// Returns [`CallTargetError`] when nothing answers to the name, when the
     /// command cannot be settled, or when a path argument cannot be resolved.
+    /// A tool that declares a file mutation is refused with
+    /// [`TargetError::TypedMutationRequired`], because it is judged by the
+    /// change it makes rather than by a target.
     pub async fn targets(
         &self,
         name: &ToolName,
         arguments: &serde_json::Value,
     ) -> Result<CallTargets, CallTargetError> {
+        if let Some(tool) = self.registry.get(name) {
+            refuse_declared_mutation(tool.as_ref(), arguments)?;
+        }
         if let Some(target) = self.name_or_command_target(name, arguments).await? {
             return Ok(CallTargets::one(TargetRole::Target, target));
         }
@@ -185,6 +191,9 @@ impl CallJudgement<'_> {
     /// Returns [`CallTargetError`] for the same three reasons as
     /// [`CallJudgement::targets`].
     pub async fn target(&self, name: &ToolName, arguments: &serde_json::Value) -> Result<CallTarget, CallTargetError> {
+        if let Some(tool) = self.registry.get(name) {
+            refuse_declared_mutation(tool.as_ref(), arguments)?;
+        }
         if let Some(target) = self.name_or_command_target(name, arguments).await? {
             return Ok(target);
         }
@@ -308,6 +317,19 @@ impl CallJudgement<'_> {
             identity.as_str()
         )))
     }
+}
+
+/// Refuses to reduce a declared file mutation to a target.
+///
+/// A tool that declares a change to a file is judged by the change it makes, through the
+/// file-mutation contract, never by a path its arguments name. The declaration is what makes it
+/// one, whatever the tool is called. Arguments that are not an object are refused for that first,
+/// the way planning any other call's target refuses them.
+fn refuse_declared_mutation(tool: &dyn Tool, arguments: &serde_json::Value) -> Result<(), TargetError> {
+    if tool.file_mutation().is_none() {
+        return Ok(());
+    }
+    Err(TargetError::declared_mutation(&tool.spec().name, arguments))
 }
 
 /// Whether a target refusal is the filesystem saying it could not find the

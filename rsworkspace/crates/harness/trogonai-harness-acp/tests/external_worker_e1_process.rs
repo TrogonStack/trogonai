@@ -113,6 +113,7 @@ impl Effect {
                 input_schema: json!({"type":"object","properties":{"value":{"type":"string"}},"required":["value"]}),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::default(),
+                permission_category: None,
             },
             calls: AtomicUsize::new(0),
             live: Arc::new(AtomicUsize::new(0)),
@@ -299,7 +300,6 @@ fn run_case(kill: bool) {
                 text: instruction.content().unwrap().to_owned(),
             }
             .render();
-            let expected_content = format!("{}\n\n{envelope}", process::RESULT);
             let results = requests[0]
                 .messages
                 .iter()
@@ -321,7 +321,8 @@ fn run_case(kill: bool) {
             assert_eq!(results.len(), 1, "one actual result projection");
             assert_eq!(results[0].0, &process::operation().call.id);
             assert_eq!(results[0].1, &process::operation().call.name);
-            assert_eq!(results[0].2, &expected_content);
+            assert_eq!(results[0].2, process::RESULT, "the tool's output goes out unaltered");
+            process::assert_note_follows_result(&requests[0].messages, &envelope);
             assert_eq!(results[0].3, &trogonai_harness_types::ToolStatus::Success);
             assert_eq!(
                 requests[0]

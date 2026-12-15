@@ -44,7 +44,9 @@ REPLAY_SETTINGS=/path/to/settings.json REPLAY_OUT=/path/outside/the/repo \
 - `REPLAY_MODEL` (default `qwen3.6-35b-a3b`), `REPLAY_ATTEMPTS` (default 3) and `REPLAY_TAG` label the run. Extra arguments go to `run.py`, for example `--case peer-exchange`.
 
 The task builds trogonai-agent with its components, `trogon-peer-mcp` and the
-peer backend, runs the cases, and prints the scorecard. Every run keeps its ACP
+peer backend, runs the cases through
+[`harness:sealed`](../README.md#running-without-your-github-or-ssh-credentials),
+and prints the scorecard. Every run keeps its ACP
 frames, event log and workspace under `REPLAY_OUT/<case>-<attempt>/`, and
 `REPLAY_OUT/results.jsonl` holds one line per run.
 

@@ -1,5 +1,4 @@
 use trogon_decider::testing::TestCase;
-use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventType};
 
 use super::*;
 
@@ -34,22 +33,4 @@ fn each_delivery_is_dead_lettered_once() {
         .given([proto::dead_lettered(&dead_letter("c1"))])
         .when(command("c2"))
         .then([proto::dead_lettered(&dead_letter("c2"))]);
-}
-
-#[test]
-fn legacy_records_keep_the_delivery_id_they_were_published_with() {
-    let record = br#"{"board":"brd","watcher":"hook","cursor":"c1","attempts":2}"#;
-    let event = LegacyDeadLetter::decode(record)
-        .unwrap()
-        .into_event(Some("brd.hook.7.c1"));
-    assert_eq!(event, proto::dead_lettered(&dead_letter("c1")));
-    TestCase::<DeadLetterDelivery>::new()
-        .given([event.clone()])
-        .when(command("c1"))
-        .then_error(DeadLetterDecideError::AlreadyDeadLettered);
-    let decoded = v1::DeadLetterEvent::decode(EventData::new(event.event_type().unwrap(), &event.encode().unwrap()))
-        .unwrap()
-        .into_decoded()
-        .unwrap();
-    assert_eq!(decoded, event);
 }

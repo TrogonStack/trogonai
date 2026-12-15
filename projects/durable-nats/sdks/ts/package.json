@@ -1,0 +1,56 @@
+{
+  "name": "@durable-nats/sdk",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "TypeScript SDK for the durable-nats server",
+  "license": "Apache-2.0",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./lint": {
+      "import": "./dist/lint.js",
+      "types": "./dist/lint.d.ts"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "typecheck:samples": "tsc --noEmit -p docs/samples/tsconfig.json",
+    "typecheck:fixtures": "tsc --noEmit -p tsconfig.fixtures.json",
+    "test": "vitest run",
+    "test:e2e": "DURABLE_NATS_E2E=1 vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@nats-io/transport-node": "^3.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "testcontainers": "^12.0.3",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "vitest": "^4.1.12",
+    "zod": "4.6.7"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "durable-nats-lint": "./dist/lintCli.js"
+  },
+  "peerDependencies": {
+    "typescript": ">=5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "typescript": {
+      "optional": true
+    }
+  }
+}

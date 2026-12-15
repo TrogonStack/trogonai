@@ -266,8 +266,6 @@ pub mod state {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::state::State;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::state::State as StateView;
 }
 /// The folded Connection. Pending holds only the reservation; every later
 /// state holds exactly one committed configuration and one current

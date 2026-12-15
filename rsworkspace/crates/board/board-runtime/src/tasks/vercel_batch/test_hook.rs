@@ -10,6 +10,7 @@ pub(super) enum Point {
 tokio::task_local! {
     pub(super) static AT: (Point, Arc<Barrier>);
     pub(super) static READY_EVOLUTIONS: std::cell::Cell<usize>;
+    pub(super) static CHUNK_EVOLUTIONS: std::cell::Cell<usize>;
     pub(super) static CRASH_AFTER_READY: usize;
     pub(super) static CRASH_AFTER_CHUNK: usize;
     pub(super) static CRASH_AFTER_CLAIM: ();

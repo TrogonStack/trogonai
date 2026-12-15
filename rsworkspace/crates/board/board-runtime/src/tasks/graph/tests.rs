@@ -62,7 +62,7 @@ async fn obsolete_proposals_abandon_and_unchanged_rejections_first_fence_the_thr
         task: id.into(),
         actor: noop.actor.clone(),
         key: "noop".into(),
-        frozen_command: serde_json::to_vec(&noop).unwrap().into(),
+        frozen_command: serde_json::to_vec(&noop).unwrap(),
         expected_position: made.stream_position.as_u64(),
         ..Default::default()
     };

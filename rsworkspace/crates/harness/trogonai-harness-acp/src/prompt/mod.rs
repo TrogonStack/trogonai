@@ -14,6 +14,7 @@ pub mod elicitation_url_id;
 pub mod gateway_refresh;
 pub mod gateway_tools;
 pub mod handle_prompt;
+pub mod history_summary;
 pub mod history_turn;
 pub mod host_tools;
 pub mod image_admission;

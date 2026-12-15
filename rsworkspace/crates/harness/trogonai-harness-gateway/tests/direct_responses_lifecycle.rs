@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Direct Responses routes finish and cancel without waiting for HTTP EOF.
 
 use std::collections::BTreeMap;

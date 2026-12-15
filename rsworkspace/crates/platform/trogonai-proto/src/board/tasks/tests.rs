@@ -1,5 +1,6 @@
 use super::v1;
 use buffa::Message;
+use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventType};
 
 fn round_trip<M: Message + PartialEq + std::fmt::Debug>(message: M) {
     assert_eq!(M::decode_from_slice(&message.encode_to_vec()).unwrap(), message);
@@ -26,7 +27,40 @@ fn workflow_events_preserve_their_payloads() {
             .into(),
         ),
     });
+    round_trip(v1::TaskPlanEvent {
+        event: Some(
+            v1::TaskPlanRecorded {
+                actor: "planner".into(),
+                key: "release".into(),
+                fingerprint: vec![7; 32],
+                threads: vec!["thr-first".into(), "thr-second".into()],
+            }
+            .into(),
+        ),
+    });
     round_trip(v1::TaskReactorEvent {
         event: Some(v1::ReactionSettled { source_sequence: 42 }.into()),
     });
+}
+
+#[test]
+fn task_plan_events_round_trip_through_their_codec() {
+    let event = v1::TaskPlanEvent {
+        event: Some(
+            v1::TaskPlanRecorded {
+                actor: "planner".into(),
+                key: "release".into(),
+                fingerprint: vec![3; 32],
+                threads: vec!["thr-only".into()],
+            }
+            .into(),
+        ),
+    };
+    let kind = event.event_type().unwrap();
+    assert_eq!(kind, "trogonai.board.tasks.v1.TaskPlanRecorded");
+    let payload = EventEncode::encode(&event).unwrap();
+    let decoded = <v1::TaskPlanEvent as EventDecode>::decode(EventData::new(kind, &payload))
+        .unwrap()
+        .into_decoded();
+    assert_eq!(decoded, Some(event));
 }

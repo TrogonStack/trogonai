@@ -222,6 +222,7 @@ pub fn active_session() -> ActiveSessionState {
         account_id: None,
         agent_step_limit: MaxAgentSteps::Unbounded,
         subagent_step_limit: MaxAgentSteps::Unbounded,
+        turn_tokens: trogonai_harness_config::MaxTurnTokens::Unbounded,
         max_tool_result_bytes: OutputLimit::DEFAULT,
         fast_mode: false,
         provider_routing: trogonai_harness_types::ProviderRouting::gateway_default(),
@@ -333,4 +334,36 @@ pub(crate) fn mcp_server_with_tools(name: &str, tools: &[&str]) -> McpServer {
         })
         .collect();
     server
+}
+
+/// A `read_file` titled after the path it reads, the way the shipped one is.
+pub struct LabelledReadFile;
+
+#[async_trait(?Send)]
+impl trogonai_harness_contracts::Tool for LabelledReadFile {
+    fn spec(&self) -> &trogonai_harness_contracts::ToolSpec {
+        static SPEC: std::sync::OnceLock<trogonai_harness_contracts::ToolSpec> = std::sync::OnceLock::new();
+        SPEC.get_or_init(|| trogonai_harness_contracts::ToolSpec {
+            name: trogonai_harness_types::ToolName::new("read_file").expect("a tool name"),
+            description: "Reads a file".to_owned(),
+            input_schema: serde_json::json!({"type": "object"}),
+            risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
+            permission_target: trogonai_harness_contracts::PermissionTarget::default(),
+            permission_category: None,
+        })
+    }
+
+    async fn call(
+        &self,
+        _arguments: serde_json::Value,
+        _context: &trogonai_harness_contracts::ToolContext,
+    ) -> Result<trogonai_harness_contracts::ToolOutcome, trogonai_harness_contracts::ToolError> {
+        unreachable!("a title never runs the tool")
+    }
+
+    fn presentation(&self) -> trogonai_harness_contracts::presentation::CallPresentation {
+        trogonai_harness_contracts::presentation::CallPresentation::new(trogonai_harness_types::ToolActivityKind::Read)
+            .labelled("Reading", "Read")
+            .naming(trogonai_harness_contracts::presentation::LabelArgKind::Path, "")
+    }
 }

@@ -11,7 +11,7 @@ use trogonai_harness_text::TerminalSafe;
 use crate::contract::{ConfigScope, ConfigSource, McpTransport, ProfileConfigDiagnostic, WorkspaceAdmission};
 
 mod constants;
-use constants::{MAX_PENDING_SUMMARY_NAMES, PENDING_NAME_ECHO_LIMIT, WRITE_CANNOT_FAIL};
+use constants::{MAX_PENDING_SUMMARY_NAMES, PENDING_NAME_ECHO_LIMIT};
 
 /// Where a connection has got to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -528,16 +528,15 @@ pub fn render(snapshot: &Snapshot) -> String {
     }
     let mut out = String::new();
     if !snapshot.servers.is_empty() {
-        writeln!(
+        let _ = writeln!(
             out,
             "MCP health ({} {}):",
             snapshot.servers.len(),
             server_word(snapshot.servers.len())
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
     }
     for server in &snapshot.servers {
-        writeln!(
+        let _ = writeln!(
             out,
             "  {} source={} scope={} policy={} transport={} state={} auth={} status={}",
             server.configured_name,
@@ -548,19 +547,17 @@ pub fn render(snapshot: &Snapshot) -> String {
             server.connection.label(),
             server.authentication.label(),
             server.status().label(),
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
         if let Some(admission) = server.workspace_admission {
-            writeln!(out, "    admission={}", admission.label()).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "    admission={}", admission.label());
         }
-        writeln!(
+        let _ = writeln!(
             out,
             "    negotiated_name={} negotiated_version={} protocol={}",
             unavailable(server.negotiated_name.as_deref()),
             unavailable(server.negotiated_version.as_deref()),
             unavailable(server.protocol_version.as_deref()),
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
         out.push_str("    tools=");
         write_optional_count(&mut out, server.counts.tools);
         out.push_str(" resources=");
@@ -569,19 +566,20 @@ pub fn render(snapshot: &Snapshot) -> String {
         write_optional_count(&mut out, server.counts.resource_templates);
         out.push_str(" prompts=");
         write_optional_count(&mut out, server.counts.prompts);
-        writeln!(
+        let _ = writeln!(
             out,
             " cache={} subscription={}",
             server.cache_freshness.label(),
             server.subscription.label(),
-        )
-        .expect(WRITE_CANNOT_FAIL);
-        write!(out, "    retry_attempt={} retry_in_ms=", server.retry_attempt).expect(WRITE_CANNOT_FAIL);
+        );
+        let _ = write!(out, "    retry_attempt={} retry_in_ms=", server.retry_attempt);
         match server.retry_in_ms {
-            Some(value) => write!(out, "{value}").expect(WRITE_CANNOT_FAIL),
+            Some(value) => {
+                let _ = write!(out, "{value}");
+            }
             None => out.push_str("none"),
         }
-        writeln!(
+        let _ = writeln!(
             out,
             " discovery={}",
             if server.last_successful_discovery_ms.is_none() {
@@ -589,16 +587,15 @@ pub fn render(snapshot: &Snapshot) -> String {
             } else {
                 "completed"
             },
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
         if let Some(failure) = &server.failure {
-            writeln!(out, "    failure={failure}").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "    failure={failure}");
         }
     }
     if !snapshot.configuration_issues.is_empty() {
         out.push_str("Project MCP configuration errors:\n");
         for issue in &snapshot.configuration_issues {
-            writeln!(out, "  {}", issue.message).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "  {}", issue.message);
         }
     }
     out
@@ -655,20 +652,18 @@ pub fn render_summary(snapshot: &Snapshot) -> String {
     }
 
     let mut out = String::new();
-    write!(
+    let _ = write!(
         out,
         "MCP: {} {} \u{2014} {ready} ready, {connecting} connecting, {auth_required} needs auth, {failed} failed.",
         snapshot.servers.len(),
         server_word(snapshot.servers.len()),
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     if let Some(name) = first_auth_server {
-        write!(
+        let _ = write!(
             out,
             " Run /mcp auth {} --open.",
             TerminalSafe::encode(name.as_bytes(), PENDING_NAME_ECHO_LIMIT).into_string()
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
     }
     if pending_count > 0 {
         out.push_str(" Pending approval: ");
@@ -680,17 +675,16 @@ pub fn render_summary(snapshot: &Snapshot) -> String {
             out.push_str(&TerminalSafe::encode(name.as_bytes(), PENDING_NAME_ECHO_LIMIT).into_string());
         }
         if pending_count > rendered_count {
-            write!(out, ", +{} more", pending_count - rendered_count).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, ", +{} more", pending_count - rendered_count);
         }
         out.push('.');
     }
     if !snapshot.configuration_issues.is_empty() {
-        write!(
+        let _ = write!(
             out,
             " Project .mcp.json errors: {}.",
             snapshot.configuration_issues.len()
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
     }
     out.push_str(" Use /mcp list for details.");
     out
@@ -727,19 +721,18 @@ pub fn render_startup_notice(snapshot: &Snapshot) -> Option<String> {
         agreeing_need(attention)
     );
     if needs_auth > 0 {
-        write!(out, ", {needs_auth} {} authentication", agreeing_need(needs_auth)).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, ", {needs_auth} {} authentication", agreeing_need(needs_auth));
     }
     if failed > 0 {
-        write!(out, ", {failed} failed").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, ", {failed} failed");
     }
     out.push('.');
     if let Some(name) = first_auth_server {
-        write!(
+        let _ = write!(
             out,
             " Run /mcp auth {} --open.",
             TerminalSafe::encode(name.as_bytes(), PENDING_NAME_ECHO_LIMIT).into_string()
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
     }
     out.push_str(" Use /mcp list for details.");
     Some(out)
@@ -759,7 +752,9 @@ fn unavailable(value: Option<&str>) -> &str {
 
 fn write_optional_count(out: &mut String, count: Option<usize>) {
     match count {
-        Some(value) => write!(out, "{value}").expect(WRITE_CANNOT_FAIL),
+        Some(value) => {
+            let _ = write!(out, "{value}");
+        }
         None => out.push_str("unknown"),
     }
 }

@@ -102,6 +102,19 @@ test('manual dispatch and scheduled runs select every check without consulting t
   failed(f.run('release', {}));
 });
 
+test('merge queue entries select from the range the queue adds to main', (t) => {
+  const f = fixture(t); const before = f.git('rev-parse', 'HEAD');
+  f.write('tsworkspace/apps/console/src/index.ts', 'change');
+  const after = f.commit();
+  const result = f.run('merge_group', { merge_group: { base_sha: before, head_sha: after } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.values, { go: 'false', 'javascript-typescript': 'true', rust: 'false', changes: '["javascript-typescript"]' });
+  assert.deepEqual(result.calls, []);
+  for (const merge_group of [{ head_sha: after }, { base_sha: before, head_sha: base }, { base_sha: base, head_sha: after }, {}]) {
+    failed(f.run('merge_group', { merge_group }));
+  }
+});
+
 test('push uses NUL paths and recognizes deleted ownership after a real rename', (t) => {
   const f = fixture(t); const before = f.git('rev-parse', 'HEAD');
   f.write('notes/moved.txt', '');

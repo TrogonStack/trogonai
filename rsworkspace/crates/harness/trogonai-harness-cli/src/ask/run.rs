@@ -83,7 +83,7 @@ use trogonai_harness_session::runtime::SessionRuntime;
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::store_types::ResumeTarget;
 use trogonai_harness_skills::{
-    Catalog, LoadEnv, SkillExecution, SkillOutput, SkillRequest, build_prompt_section, discovery_notice,
+    Catalog, LoadEnv, PromptSection, SkillExecution, SkillOutput, SkillRequest, build_prompt_section, discovery_notice,
     explicit_binding_plan, explicit_prompt_section, load_skill,
 };
 
@@ -675,7 +675,9 @@ impl RunEnding<'_> {
         if self.auth_failed || self.error_code.is_some_and(is_credential_failure) {
             return AskExit::Auth;
         }
-        if self.stop == Some(PromptOutcome::StepLimit) {
+        // A spent token budget ends the turn the way a spent step budget
+        // does, so a script reads both as the same exit.
+        if matches!(self.stop, Some(PromptOutcome::StepLimit | PromptOutcome::TokenLimit)) {
             return AskExit::StepLimit;
         }
         if self.stop == Some(PromptOutcome::ContractUnmet) {
@@ -1052,8 +1054,18 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) run_clock: Option<trogonai_harness_agent::run_clock::RunClock>,
     /// The cap on one turn of a child session, beside the run's own.
     pub(crate) subagent_step_limit: MaxAgentSteps,
+    /// How many tokens the replies of one turn may use, a child's as well.
+    pub(crate) turn_tokens: trogonai_harness_config::MaxTurnTokens,
     /// How many children of the root may run a turn at once.
     pub(crate) running_subagent_limit: trogonai_harness_config::MaxRunningSubagents,
+    /// How many tokens the session may spend across all its turns.
+    pub(crate) session_tokens: trogonai_harness_config::MaxSessionTokens,
+    /// What the session has spent, seeded on first use from the reply usage a
+    /// resumed session already persisted.
+    pub(crate) tokens_spent: std::cell::OnceCell<trogonai_harness_agent::session_spend::SessionTokens>,
+    /// Model calls tools made in the current turn and not yet saved as reply
+    /// usage, so a resumed session counts them toward its token ceiling.
+    pub(crate) unsaved_tool_usage: RefCell<Vec<trogonai_harness_types::ProviderUsage>>,
     /// Whether a child may ask for a git worktree of its own.
     pub(crate) subagent_worktrees: bool,
     /// Whether the agent keeps notes for its later sessions in the project.
@@ -1122,6 +1134,8 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) use_process_interrupt_flag: bool,
     pub(crate) subagent_host: Option<Box<super::subagent_host::SubagentHostBundle>>,
     pub(crate) subagent_skills_prompt: String,
+    /// Whether `subagent_skills_prompt` left skills out for size.
+    pub(crate) subagent_skills_omitted: bool,
     pub(crate) subagent_explicit_skills_prompt: String,
     pub(crate) store: Option<SessionStore>,
     /// `Arc<Mutex<..>>` rather than a bare `Mutex` so [`crate::ask::bridge::AskSubagentAuthority`] and
@@ -1305,7 +1319,11 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             agent_step_limit: MaxAgentSteps::default(),
             run_clock: None,
             subagent_step_limit: trogonai_harness_config::DEFAULT_SUBAGENT_STEPS,
+            turn_tokens: trogonai_harness_config::MaxTurnTokens::Unbounded,
             running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
+            session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
+            tokens_spent: std::cell::OnceCell::new(),
+            unsaved_tool_usage: RefCell::new(Vec::new()),
             subagent_worktrees: true,
             project_notes: false,
             session_history: false,
@@ -1339,6 +1357,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             use_process_interrupt_flag: false,
             subagent_host: None,
             subagent_skills_prompt: String::new(),
+            subagent_skills_omitted: false,
             subagent_explicit_skills_prompt: String::new(),
             store: None,
             writable: Arc::new(Mutex::new(None)),
@@ -1718,6 +1737,18 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
     /// The tool registry this run dispatches calls against.
     pub(crate) fn tool_registry(&self) -> &ToolRegistry {
         &self.deps.tool_registry
+    }
+
+    /// The prompt policy this run's turns go out under: the variant the
+    /// definition holds for the run's model, else the shared one.
+    ///
+    /// A model that is no valid id gets the shared policy; the turn itself
+    /// reports that id as an error when it builds its route.
+    pub(crate) fn turn_prompt_policy(&self) -> trogonai_harness_config::ResolvedPrompt {
+        match trogonai_harness_types::ModelId::new(self.model.as_str()) {
+            Ok(model) => self.cfg.prompt_policy.for_route(&self.provider, &model),
+            Err(_) => self.cfg.prompt_policy.shared().clone(),
+        }
     }
 
     /// The project context a model would see this turn, empty when context gathering is off.
@@ -2980,7 +3011,9 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         ctx.agent_step_limit = startup.agent_step_limit;
         ctx.run_clock = options.time_limit.map(|time| time.on_host_clock(ctx.clock.elapsed()));
         ctx.subagent_step_limit = startup.subagent_step_limit;
+        ctx.turn_tokens = startup.turn_tokens;
         ctx.running_subagent_limit = startup.running_subagent_limit;
+        ctx.session_tokens = startup.session_tokens;
         ctx.subagent_worktrees = startup.subagent_worktrees;
         ctx.project_notes = startup.project_notes;
         ctx.session_history = startup.session_history;
@@ -3332,6 +3365,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             ctx.push_context_notice(notice).await;
         }
         ctx.subagent_skills_prompt = skills_section.text.clone();
+        ctx.subagent_skills_omitted = skills_section.omitted_count > 0;
         ctx.subagent_explicit_skills_prompt = explicit_skills.text.clone();
 
         let turn_id = match (ctx.admitted_live_turn, &recovery_checkpoint) {
@@ -3411,7 +3445,11 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         let shell_offered = ctx
             .deps
             .tool_registry
-            .get(&const { trogonai_harness_types::ToolName::from_static("shell") })
+            .get(
+                &const {
+                    trogonai_harness_types::ToolName::from_static(trogonai_harness_types::command_tool::SHELL_TOOL_NAME)
+                },
+            )
             .is_some();
 
         let projection = advertise_within_mode(
@@ -3422,10 +3460,6 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             &ctx.permission_rules,
             ctx.permission_mode,
         );
-        // A replaced system prompt is no definition the host served, so the
-        // turn reports no definition digest for it.
-        let replaced = system_prompt_override.is_some();
-        let system_prompt = system_prompt_override.unwrap_or_else(|| ctx.cfg.prompt_policy.system_prompt().to_owned());
         let mut tool_guidance = projection.guidance;
         if let Some(notice) = offered.notice(shell_offered) {
             if !tool_guidance.is_empty() {
@@ -3435,16 +3469,12 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         }
         let mut runtime = build_runtime_config(
             &ctx,
-            system_prompt,
-            skills_section.text,
+            system_prompt_override,
+            skills_section,
             explicit_skills.text,
             tool_guidance,
-            trogonai_harness_gateway::tool_declarations_json(&projection.tools),
             startup_workspace.clone(),
         );
-        if replaced {
-            runtime.preamble.definition = None;
-        }
         let stored_contract = ctx
             .writable
             .lock()
@@ -3623,11 +3653,10 @@ pub(crate) fn advertise_within_mode(
 
 fn build_runtime_config<T: HttpTransport + Clone + 'static>(
     ctx: &AskContext<'_, T>,
-    system_prompt: String,
-    skills_prompt_section: String,
+    system_prompt_override: Option<String>,
+    skills: PromptSection,
     explicit_skills_prompt_section: String,
     custom_tool_guidance: String,
-    gateway_tools_json: String,
     workspace_root: WorkspaceRoot,
 ) -> RuntimeConfig {
     let mut config = RuntimeConfig::new(
@@ -3637,16 +3666,24 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
         ),
         ctx.cancel.clone(),
     );
+    let prompt_policy = ctx.turn_prompt_policy();
+    // A replaced system prompt is no definition the host served, so the turn
+    // reports no definition digest for it.
+    let definition = system_prompt_override.is_none().then(|| prompt_policy.digest());
+    let system_prompt = system_prompt_override.unwrap_or_else(|| prompt_policy.system_prompt().to_owned());
+    let finish_review = prompt_policy.finish_review().map(str::to_owned);
     config.preamble = SystemPreamble {
         system_prompt,
         custom_tool_guidance,
-        skills_section: skills_prompt_section,
+        skills_omitted: skills.omitted_count > 0,
+        skills_section: skills.text,
         explicit_skills_section: explicit_skills_prompt_section,
-        turn_guidance: ctx.cfg.prompt_policy.turn_guidance().to_owned(),
-        definition: Some(ctx.cfg.prompt_policy.digest()),
+        turn_guidance: prompt_policy.turn_guidance().to_owned(),
+        definition,
     };
-    config.advertised_tools_json = gateway_tools_json;
     config.steps = StepBudget::of(ctx.agent_step_limit);
+    config.turn_tokens = ctx.turn_tokens;
+    config.session_tokens = ctx.session_tokens;
     config.run_clock = ctx.run_clock;
     config.settings.result_limit = OutputLimit {
         max_bytes: ctx.max_tool_result_bytes,
@@ -3678,7 +3715,7 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
     config.access_scope = Some(ctx.workspace_access.scope(workspace_root));
     config.authority = RootAuthority::root();
     config.context_limits = ctx.context_limits;
-    config.finish_review = true;
+    config.finish_review = finish_review;
     config
 }
 

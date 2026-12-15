@@ -26,6 +26,9 @@ pub enum CredentialMaterial {
     DaytonaApi {
         api_token: String,
     },
+    ApiKey {
+        key: String,
+    },
     AzureServicePrincipal {
         client_id: String,
         client_secret: String,
@@ -48,6 +51,7 @@ impl CredentialMaterial {
             Self::RegistryToken { .. } => "RegistryToken",
             Self::S3Keys { .. } => "S3Keys",
             Self::DaytonaApi { .. } => "DaytonaApi",
+            Self::ApiKey { .. } => "ApiKey",
             Self::AzureServicePrincipal { .. } => "AzureServicePrincipal",
             Self::SshGateway { .. } => "SshGateway",
             Self::GitHttpToken { .. } => "GitHttpToken",
@@ -82,6 +86,7 @@ impl CredentialMaterial {
                 out
             }
             (Self::DaytonaApi { api_token }, CredentialScope::DaytonaApi { .. }) => api_token.clone(),
+            (Self::ApiKey { key }, CredentialScope::ApiKey { .. }) => key.clone(),
             (
                 Self::AzureServicePrincipal {
                     client_id,

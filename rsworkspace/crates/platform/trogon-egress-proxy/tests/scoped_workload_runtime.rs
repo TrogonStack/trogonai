@@ -18,15 +18,14 @@ use trogon_egress_proxy::{ReadinessStatus, ScopedSnapshotKey, start};
 use trogon_nats::test_support::TlsJetStreamCluster;
 use trogon_nats::{DottedNatsToken, NatsToken};
 use trogon_workload_identity::test_support::{TestCa, WorkloadApiFixture};
+use trogon_workload_registration::LiveRegistration;
 use trogonai_proto::platform::workload_identity::v1alpha1::{RegistrationBinding, RegistrationSnapshot, WorkloadRole};
 
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 const WAIT: Duration = Duration::from_secs(15);
-const REGISTRY: &str = "SCOPED_REGISTRATIONS";
 const POLICY: &str = "SCOPED_EGRESS_POLICY";
 const LOCAL: &str = "spiffe://trogon.example/service/egress";
-const REPLIES: &str = "_INBOX.egress.SCOPED_REGISTRATIONS";
 
 async fn exclusive(
     context: &async_nats::jetstream::Context,
@@ -47,11 +46,15 @@ async fn workload_runtime_uses_scoped_replies_for_policy_registration_and_audit(
     let reader = NatsToken::new("egress_reader")?;
     let setup = NatsToken::new("egress_setup")?;
     let key = ScopedSnapshotKey::new(&AuditName::new("acme")?, &NatsToken::new("payments")?);
+    let registry_bucket = LiveRegistration::new("acme", "payments", "trogon.example", NonZeroU64::MIN)?
+        .bucket()
+        .to_owned();
+    let replies = format!("_INBOX.egress.{registry_bucket}");
     let setup_prefix = DottedNatsToken::new("_INBOX.fixture.egress_setup.SCOPED_REGISTRATIONS")?;
     let cluster = TlsJetStreamCluster::start(&[(reader.clone(), json!({
         "publish": [
-            format!("$JS.API.STREAM.INFO.KV_{REGISTRY}"),
-            format!("$JS.API.STREAM.MSG.GET.KV_{REGISTRY}"),
+            format!("$JS.API.STREAM.INFO.KV_{registry_bucket}"),
+            format!("$JS.API.STREAM.MSG.GET.KV_{registry_bucket}"),
             format!("$JS.API.STREAM.INFO.KV_{POLICY}"),
             format!("$JS.API.STREAM.MSG.GET.KV_{POLICY}"),
             "platform.v1.audit.integrity.egress_proxy.chain_reset",
@@ -60,9 +63,9 @@ async fn workload_runtime_uses_scoped_replies_for_policy_registration_and_audit(
             "platform.v1.audit.decision.payments.allow",
             "platform.v1.audit.decision.payments.deny"
         ],
-        "subscribe": [format!("{REPLIES}.>")]
+        "subscribe": [format!("{replies}.>")]
     })), (setup.clone(), json!({
-        "publish": ["$JS.API.>", format!("$KV.{REGISTRY}.{}", key.as_str()), format!("$KV.{POLICY}.{}", key.as_str())],
+        "publish": ["$JS.API.>", format!("$KV.{registry_bucket}.{}", key.as_str()), format!("$KV.{POLICY}.{}", key.as_str())],
         "subscribe": [format!("{}.>", setup_prefix.as_str())]
     }))]).await;
     let admin = cluster
@@ -98,7 +101,6 @@ async fn workload_runtime_uses_scoped_replies_for_policy_registration_and_audit(
     let workload = WorkloadIdentityConfig::new(
         &workload_api.endpoint().as_uri(),
         LOCAL,
-        REGISTRY,
         NonZeroU64::MIN,
         &trust_domain,
         &audit,
@@ -109,17 +111,8 @@ async fn workload_runtime_uses_scoped_replies_for_policy_registration_and_audit(
         audit.identity.project().clone(),
         NonZeroU64::MIN,
     )?;
-    let registry = context
-        .create_key_value(async_nats::jetstream::kv::Config {
-            bucket: REGISTRY.into(),
-            num_replicas: 3,
-            max_value_size: 256 * 1024,
-            max_bytes: 1024 * 1024,
-            max_age: Duration::from_secs(325),
-            ..Default::default()
-        })
-        .await?;
-    exclusive(&context, &registry, workload.registration_key()).await?;
+    context.create_stream(workload.live().stream_config()).await?;
+    let registry = context.get_key_value(workload.registration_bucket()).await?;
     let policies = context
         .create_key_value(async_nats::jetstream::kv::Config {
             bucket: POLICY.into(),
@@ -168,11 +161,11 @@ async fn workload_runtime_uses_scoped_replies_for_policy_registration_and_audit(
         )
         .await?;
 
-    let prefix = DottedNatsToken::new(REPLIES)?;
+    let prefix = DottedNatsToken::new(replies.clone())?;
     let control = trogon_nats::connect_once_with_inbox_prefix(&nats, nats.auth.clone(), WAIT, &prefix).await?;
     assert!(
         async_nats::jetstream::new(control)
-            .get_key_value(REGISTRY)
+            .get_key_value(&registry_bucket)
             .await
             .is_ok(),
         "the exact scoped SDK connector must read this fixture before runtime is exercised"

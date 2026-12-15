@@ -12,7 +12,7 @@ trogonai-harness-host-native = { workspace = true }
 trogonai-harness-tools = { workspace = true }
 httparse = { workspace = true }
 rcgen = { workspace = true, features = ["ring", "crypto"] }
-rustls = { workspace = true, features = ["ring", "tls12"] }
+rustls = { workspace = true, features = ["tls12"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

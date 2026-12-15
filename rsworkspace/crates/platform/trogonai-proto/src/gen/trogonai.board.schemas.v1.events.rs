@@ -203,8 +203,6 @@ pub mod schema_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::schema_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::schema_event::Event as EventView;
 }
 /// SchemaVersionRegistered records the immutable definition of one schema version.
 #[derive(Clone, PartialEq, Default)]
@@ -531,8 +529,6 @@ pub mod board_schema_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::board_schema_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::board_schema_event::Event as EventView;
 }
 /// BoardSchemaRegistered records the immutable definition of one board schema version.
 #[derive(Clone, PartialEq, Default)]

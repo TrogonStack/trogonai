@@ -790,6 +790,4 @@ pub mod custody_operation_receipt {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::custody_operation_receipt::Settlement;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::custody_operation_receipt::Settlement as SettlementView;
 }

@@ -106,6 +106,7 @@ impl McpSearchToolsTool {
                 .to_value(),
                 risk: MCP_DISPATCH_RISK,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             catalog: None,
         }
@@ -174,6 +175,7 @@ impl McpSelectToolTool {
                     .to_value(),
                 risk: MCP_DISPATCH_RISK,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             catalog: None,
         }
@@ -288,6 +290,7 @@ impl McpFeaturesTool {
                 .to_value(),
                 risk: MCP_FEATURES_RISK,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             caller: None,
             serves_features: false,

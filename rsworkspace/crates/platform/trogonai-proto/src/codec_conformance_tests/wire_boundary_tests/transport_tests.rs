@@ -3,7 +3,7 @@ use crate::grpc_nats_micro::v1::{FailRequest, FailResponse, SayRequest, SayRespo
 use crate::nats::micro::v1alpha1::{MethodOptions, ServiceOptions};
 
 #[test]
-fn transport_fields_reject_wrong_types_and_truncation_before_exposing_a_view() {
+fn transport_fields_reject_wrong_types_and_truncation_during_decoding() {
     assert_field_wire_types::<SayRequest>(&[1], &[]);
     assert_field_wire_types::<SayResponse>(&[1], &[]);
     assert_field_wire_types::<FailRequest>(&[2], &[1]);

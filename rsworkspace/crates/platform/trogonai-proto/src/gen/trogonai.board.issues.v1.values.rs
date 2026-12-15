@@ -1435,8 +1435,6 @@ pub mod field_value {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::field_value::Value;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::field_value::Value as ValueView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -2395,12 +2393,6 @@ pub mod issue_status {
     };
     #[doc(inline)]
     pub use super::__buffa::oneof::issue_status::Status;
-    #[doc(inline)]
-    pub use super::__buffa::view::issue_status::DuplicateView;
-    #[doc(inline)]
-    pub use super::__buffa::view::issue_status::DuplicateOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::issue_status::Status as StatusView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -6047,8 +6039,6 @@ pub mod transfer_decision {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::transfer_decision::Decision;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::transfer_decision::Decision as DecisionView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize)]
@@ -6317,8 +6307,6 @@ pub mod transfer_completion {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::transfer_completion::Completion;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::transfer_completion::Completion as CompletionView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -8099,8 +8087,6 @@ pub mod field_rule {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::field_rule::Rule;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::field_rule::Rule as RuleView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -8599,8 +8585,6 @@ pub mod definition {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::definition::Definition;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::definition::Definition as DefinitionView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -9754,8 +9738,6 @@ pub mod close_reason {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::close_reason::Reason;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::close_reason::Reason as ReasonView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize)]
@@ -10762,28 +10744,6 @@ pub mod suggestion_action {
     };
     #[doc(inline)]
     pub use super::__buffa::oneof::suggestion_action::Action;
-    #[doc(inline)]
-    pub use super::__buffa::view::suggestion_action::SetTypeView;
-    #[doc(inline)]
-    pub use super::__buffa::view::suggestion_action::SetTypeOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::suggestion_action::AddLabelView;
-    #[doc(inline)]
-    pub use super::__buffa::view::suggestion_action::AddLabelOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::suggestion_action::AddFieldView;
-    #[doc(inline)]
-    pub use super::__buffa::view::suggestion_action::AddFieldOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::suggestion_action::AddAssigneeView;
-    #[doc(inline)]
-    pub use super::__buffa::view::suggestion_action::AddAssigneeOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::suggestion_action::CloseIssueView;
-    #[doc(inline)]
-    pub use super::__buffa::view::suggestion_action::CloseIssueOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::suggestion_action::Action as ActionView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

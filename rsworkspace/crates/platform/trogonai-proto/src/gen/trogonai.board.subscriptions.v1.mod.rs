@@ -15,16 +15,6 @@ include!("trogonai.board.subscriptions.v1.events.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.subscriptions.v1.events.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.board.subscriptions.v1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -37,17 +27,5 @@ pub mod __buffa {
         reg.register_json_any(super::__THREAD_UNSUBSCRIBED_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::SubscriptionEventView;
-#[doc(inline)]
-pub use self::__buffa::view::SubscriptionEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ThreadSubscribedView;
-#[doc(inline)]
-pub use self::__buffa::view::ThreadSubscribedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ThreadUnsubscribedView;
-#[doc(inline)]
-pub use self::__buffa::view::ThreadUnsubscribedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

@@ -15,8 +15,9 @@ mod terminal_acceptance_tests;
 
 use terminal_acceptance_tests::{Profile, Provider, Reply};
 use trogonai_harness_host::private_state::PrivateStore;
-use trogonai_harness_session::event_log::{Event, RecoveryCheckpointSet};
-use trogonai_harness_session::log::{FailedTailDisposition, Options};
+use trogonai_harness_session::event_log::RecoveryCheckpointSet;
+use trogonai_harness_session::loaded_writable::SessionUpdate;
+use trogonai_harness_session::log::Options;
 use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::root::SessionsRoot;
 use trogonai_harness_session::writable::SessionHost;
@@ -314,7 +315,7 @@ fn a_later_runtime_context_change_keeps_the_first_instruction_bytes() {
 }
 
 #[test]
-fn a_named_skill_body_is_sent_on_the_naming_turn_and_replayed_as_a_short_used_note() {
+fn a_named_skill_body_is_sent_on_the_naming_turn_and_replayed_unchanged_after_it() {
     let provider = Provider::with_titles_apart(vec![Reply::Text("first"), Reply::Text("second")]);
     let profile = Profile::new("prompt-cache-skill", Some(provider.url()), false);
     profile.enable_project_context();
@@ -346,10 +347,15 @@ fn a_named_skill_body_is_sent_on_the_naming_turn_and_replayed_as_a_short_used_no
             .any(|message| message["role"] == "system" && message.to_string().contains("SKILL_BODY_UNIQUE"))
     );
     let second = requests[1]["messages"].as_array().unwrap();
-    assert!(
-        !second
+    // The naming turn's prompt is replayed as it was sent, so the provider's
+    // cached prefix still matches; the new turn does not carry it again.
+    assert_eq!(second[..first.len()], first[..]);
+    assert_eq!(
+        1,
+        second
             .iter()
-            .any(|message| message.to_string().contains("SKILL_BODY_UNIQUE"))
+            .filter(|message| message.to_string().contains("SKILL_BODY_UNIQUE"))
+            .count()
     );
     assert!(second.iter().any(|message| {
         message
@@ -507,19 +513,12 @@ fn saved_native_skill_checkpoint() -> (Provider, Profile, String) {
         }
     }
 
-    let events = std::fs::read_to_string(
-        profile
-            .home()
-            .join(".trogonai-agent/sessions")
-            .join(&session)
-            .join("events.jsonl"),
-    )
-    .unwrap();
-    assert!(
-        events.contains("recovery_checkpoint_set"),
-        "the failed provider turn must save a canonical checkpoint"
-    );
-    assert!(events.contains("ORIGINAL_RECOVERED_SKILL_BODY"));
+    let session_directory = profile.home().join(".trogonai-agent/sessions").join(&session);
+    let checkpoint = terminal_acceptance_tests::saved_session_state(&session_directory)
+        .recovery_checkpoint
+        .expect("the failed provider turn must save a canonical checkpoint");
+    assert!(format!("{checkpoint:?}").contains("ORIGINAL_RECOVERED_SKILL_BODY"));
+    let events = std::fs::read_to_string(session_directory.join("events.jsonl")).unwrap();
     std::fs::write(
         profile
             .home()
@@ -552,7 +551,7 @@ fn saved_native_skill_checkpoint() -> (Provider, Profile, String) {
 }
 
 #[test]
-fn a_saved_named_skill_resumes_its_original_body_then_retains_only_the_used_note() {
+fn a_saved_named_skill_resumes_its_original_body_then_replays_it_unchanged() {
     let (provider, profile, session) = saved_native_skill_checkpoint();
     let workspace = profile.workspace();
     let mut client = AcpClient::spawn(&profile, &workspace);
@@ -596,7 +595,7 @@ fn a_saved_named_skill_resumes_its_original_body_then_retains_only_the_used_note
     );
     assert!(!recovered.contains("REPLACEMENT_RECOVERED_SKILL_BODY"));
     let later = requests[4].to_string();
-    assert!(!later.contains("ORIGINAL_RECOVERED_SKILL_BODY"));
+    assert_eq!(later.matches("ORIGINAL_RECOVERED_SKILL_BODY").count(), 1, "{later}");
     assert!(!later.contains("REPLACEMENT_RECOVERED_SKILL_BODY"));
     assert!(later.contains("Named skills used in this turn: cache-proof"));
 }
@@ -624,7 +623,7 @@ fn a_history_only_native_checkpoint_is_refused_before_provider_work() {
         OpenMode::Writable,
     );
     let options = Options::default();
-    let mut writable = futures_executor::block_on(root.resume_for_write(
+    let mut writable = futures_executor::block_on(root.resume_conversation_for_write(
         &trogonai_harness_types::SessionId::new(session.clone()).unwrap(),
         &options,
         &host,
@@ -636,13 +635,15 @@ fn a_history_only_native_checkpoint_is_refused_before_provider_work() {
         .clone()
         .expect("the real failed turn's checkpoint");
     checkpoint.disposition = trogonai_harness_session::RecoveryCheckpointDisposition::HistoryOnly;
-    futures_executor::block_on(writable.append_event(
-        Event::RecoveryCheckpointSet(Box::new(RecoveryCheckpointSet { checkpoint })),
-        trogonai_harness_types::UnixMillis::from_system_time(std::time::SystemTime::now()).unwrap(),
-        FailedTailDisposition::RetryExpectedTail,
-        &options,
-        &host,
-    ))
+    futures_executor::block_on(
+        writable.append_event(
+            SessionUpdate::RecoveryCheckpointSet(RecoveryCheckpointSet { checkpoint }),
+            trogonai_harness_types::UnixMillis::from_system_time(std::time::SystemTime::now())
+                .unwrap()
+                .as_millis(),
+            &tracer,
+        ),
+    )
     .unwrap();
     drop(writable);
     assert_native_continuation_refused(&provider, &profile, &session, true);

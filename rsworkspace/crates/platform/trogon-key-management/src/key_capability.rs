@@ -4,4 +4,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyCapability {
     EnvelopeWrapping,
+    /// Signs JWS signing input with an asymmetric key and publishes the
+    /// matching public keys, per version, for verifiers.
+    JwsSigning,
 }

@@ -10,6 +10,7 @@
 //! material arrives only from the broker-backed effect layer and is injected
 //! after the request has been validated.
 
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,7 +20,7 @@ use base64::engine::general_purpose::STANDARD;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use sha2::{Digest as _, Sha256};
 use trogonai_proto::connections::catalog::v1alpha1::{
-    ProxyLimits, ProxyProfile, api_destination::Authentication as ApiDestinationAuthentication,
+    ApiDestination, ProxyLimits, ProxyProfile, api_destination::Authentication as ApiDestinationAuthentication,
 };
 use trogonai_proto::connections::types::v1alpha1::{
     HttpMethod, HttpRequestRestrictions, HttpTransportProfile, ProxyBinding,
@@ -326,6 +327,7 @@ pub struct PreparedProviderRequest {
     authority: String,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    response_policy: Option<LinearResponsePolicy>,
 }
 
 impl std::fmt::Debug for PreparedProviderRequest {
@@ -428,7 +430,7 @@ impl ProviderResponse {
 #[derive(Clone)]
 pub struct HttpTransport {
     policy: EgressPolicy,
-    response_policy: Option<LinearResponsePolicy>,
+    response_policies: HashMap<String, LinearResponsePolicy>,
     limits: TransportLimits,
     client: reqwest::Client,
 }
@@ -461,14 +463,14 @@ impl HttpTransport {
             .map_err(|_| TransportError::Client)?;
         Ok(Self {
             policy,
-            response_policy: None,
+            response_policies: HashMap::new(),
             limits,
             client,
         })
     }
 
-    pub fn with_response_policy(mut self, policy: Option<LinearResponsePolicy>) -> Self {
-        self.response_policy = policy;
+    pub fn with_response_policies(mut self, policies: HashMap<String, LinearResponsePolicy>) -> Self {
+        self.response_policies = policies;
         self
     }
 
@@ -502,7 +504,7 @@ impl HttpTransport {
         validate_relay_origin(&proxy.relay_origin, &self.policy)?;
         let upstream = proxy.upstream.as_option().ok_or(TransportError::InvalidDestination)?;
         self.validate_upstream(upstream)?;
-        validate_destination(profile, proxy)?;
+        let destination = validate_destination(profile, proxy)?;
 
         let method = request.method();
         if !is_supported_method(method) {
@@ -521,6 +523,14 @@ impl HttpTransport {
             proxy.credential_role.as_option(),
             request.body(),
         )?;
+        if binding.is_workload() {
+            let rules = destination
+                .file_import_rules
+                .as_option()
+                .ok_or(TransportError::RestrictionDenied)?;
+            validate_file_import_rules(proxy, rules)?;
+            enforce_restrictions(std::slice::from_ref(rules), method, upstream, target.path)?;
+        }
         if let Some(profile_restrictions) = profile.restrictions.as_option() {
             enforce_restrictions(
                 std::slice::from_ref(profile_restrictions),
@@ -530,7 +540,8 @@ impl HttpTransport {
             )?;
         }
         enforce_restrictions(restrictions, method, upstream, target.path)?;
-        if let Some(policy) = &self.response_policy {
+        let response_policy = self.response_policies.get(binding.binding_id().value.as_str()).copied();
+        if let Some(policy) = &response_policy {
             policy.check_request(method, target.path, request.headers())?;
         }
 
@@ -541,6 +552,7 @@ impl HttpTransport {
             authority,
             headers,
             body: request.body().to_vec(),
+            response_policy,
         })
     }
 
@@ -723,7 +735,7 @@ impl HttpTransport {
         if contains_secret(body, secrets) {
             return Err(TransportError::CredentialEcho);
         }
-        if let Some(policy) = &self.response_policy {
+        if let Some(policy) = &request.response_policy {
             policy.check_response(status, &raw_headers, body, secrets)?;
         }
 
@@ -1048,7 +1060,25 @@ fn verify_content_digest(raw: &str, body: &[u8]) -> Result<(), TransportError> {
     Ok(())
 }
 
-pub(crate) fn validate_destination(profile: &ProxyProfile, binding: &ProxyBinding) -> Result<(), TransportError> {
+pub(crate) fn validate_file_import_rules(
+    binding: &ProxyBinding,
+    restrictions: &HttpRequestRestrictions,
+) -> Result<(), TransportError> {
+    validate_restrictions(std::slice::from_ref(restrictions))?;
+    for rule in &restrictions.rules {
+        if rule.host.as_option() != binding.upstream.as_option()
+            || !matches!(rule.methods.as_slice(), [method] if method.as_known() == Some(HttpMethod::Get))
+        {
+            return Err(TransportError::InvalidRestrictions);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_destination<'a>(
+    profile: &'a ProxyProfile,
+    binding: &ProxyBinding,
+) -> Result<&'a ApiDestination, TransportError> {
     let destination_id = binding
         .api_destination_id
         .as_option()
@@ -1072,7 +1102,7 @@ pub(crate) fn validate_destination(profile: &ProxyProfile, binding: &ProxyBindin
         return Err(TransportError::DestinationNotAdmitted);
     }
     match destination.authentication.as_ref() {
-        Some(ApiDestinationAuthentication::CredentialRole(candidate)) if candidate.as_ref() == role => Ok(()),
+        Some(ApiDestinationAuthentication::CredentialRole(candidate)) if candidate.as_ref() == role => Ok(destination),
         _ => Err(TransportError::DestinationNotAdmitted),
     }
 }

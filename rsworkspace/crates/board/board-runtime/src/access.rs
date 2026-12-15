@@ -11,8 +11,6 @@ use trogon_decider_runtime::{ConflictRetryLimit, ExecutionResult};
 
 use crate::{Family, Store};
 
-pub use crate::slack_request::{SlackRootImport, SlackTextEdit};
-
 mod constants;
 pub(crate) use constants::WORKFLOW_REPOSITORY_HEADER;
 
@@ -296,7 +294,7 @@ impl Store {
         let mut action = action;
         if let BoardAction::RegisterWatcher(watcher) = &mut action {
             if let Some(thread) = &mut watcher.filter.thread {
-                *thread = self.resolve_thread_id(board, &caller.access, thread).await?;
+                *thread = Box::pin(self.resolve_thread_id(board, &caller.access, thread)).await?;
                 crate::thread_id(thread)?;
             }
             watcher.owner = caller.owner();
@@ -611,7 +609,7 @@ impl Store {
         if let Some(allowed) = &watcher.owner.delegated_cap {
             caller.access = caller.access.narrow(allowed);
         }
-        let key = key.unwrap_or_else(|| ulid::Ulid::new().to_string());
+        let key = key.unwrap_or_else(|| ulid::Ulid::generate().to_string());
         Box::pin(self.write_system_message(
             board,
             &caller,
@@ -798,6 +796,8 @@ impl Store {
         }
         let allowed = match &action {
             ThreadAction::CloseClaimAttempt { .. } | ThreadAction::CloseGraphEffect { .. } => false,
+            ThreadAction::LinkAttachmentFile { .. } | ThreadAction::MarkAttachmentUnavailable { .. } => false,
+            ThreadAction::RetryAttachment { .. } => rights.contains(&Permission::Read),
             ThreadAction::React { .. } => {
                 rights.contains(&Permission::Read)
                     && rights.contains(&Permission::React)
@@ -881,7 +881,10 @@ impl Store {
             anyhow::ensure!(denied.is_empty(), AccessError::Denied);
         }
         if let ThreadAction::Task {
-            command: command @ (TaskCommand::Complete { .. } | TaskCommand::FinishReview { .. }),
+            command:
+                command @ (TaskCommand::Complete { .. }
+                | TaskCommand::CompleteWithReply { .. }
+                | TaskCommand::FinishReview { .. }),
             ..
         } = &action
         {
@@ -899,6 +902,7 @@ impl Store {
             &action,
             ThreadAction::Task {
                 command: TaskCommand::Complete { .. }
+                    | TaskCommand::CompleteWithReply { .. }
                     | TaskCommand::FinishReview { .. }
                     | TaskCommand::Fail { .. }
                     | TaskCommand::Cancel

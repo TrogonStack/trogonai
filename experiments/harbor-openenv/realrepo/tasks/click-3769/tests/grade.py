@@ -139,15 +139,18 @@ def adopt_changes(agent: Path, base: Path, srcdir: str) -> dict[str, list[str]]:
     """Copy the agent's gradable changes from ``agent`` into ``base``."""
     adopted, ignored = [], []
     agent_files, base_files = files(agent), files(base)
-    for path in sorted(agent_files | base_files):
-        unchanged = (
-            path in agent_files
-            and path in base_files
-            and filecmp.cmp(agent / path, base / path, shallow=False)
-        )
-        if unchanged:
-            continue
-        if not gradable(path, base, srcdir):
+    changed = [
+        path
+        for path in sorted(agent_files | base_files)
+        if path not in agent_files
+        or path not in base_files
+        or not filecmp.cmp(agent / path, base / path, shallow=False)
+    ]
+    # Decide before writing: removing a package's __init__.py must not turn
+    # the rest of that package's changes into ignored ones.
+    keep = {path for path in changed if gradable(path, base, srcdir)}
+    for path in changed:
+        if path not in keep:
             ignored.append(str(path))
             continue
         if path in agent_files:

@@ -8,6 +8,7 @@ pub mod connection_audit_fact {
     #[derive(Clone, PartialEq, Debug)]
     pub enum Authorization {
         Granted(::buffa::alloc::boxed::Box<super::super::super::GrantedUse>),
+        Workload(::buffa::alloc::boxed::Box<super::super::super::WorkloadUse>),
         IdentityProbe(
             ::buffa::alloc::boxed::Box<
                 super::super::super::super::super::types::v1alpha1::AuthorizationAttemptRef,
@@ -23,6 +24,17 @@ pub mod connection_audit_fact {
     impl From<super::super::super::GrantedUse>
     for ::core::option::Option<Authorization> {
         fn from(v: super::super::super::GrantedUse) -> Self {
+            Self::Some(Authorization::from(v))
+        }
+    }
+    impl From<super::super::super::WorkloadUse> for Authorization {
+        fn from(v: super::super::super::WorkloadUse) -> Self {
+            Self::Workload(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::WorkloadUse>
+    for ::core::option::Option<Authorization> {
+        fn from(v: super::super::super::WorkloadUse) -> Self {
             Self::Some(Authorization::from(v))
         }
     }
@@ -54,6 +66,9 @@ pub mod connection_audit_fact {
             match self {
                 Self::Granted(v) => {
                     map.serialize_entry("granted", &**v)?;
+                }
+                Self::Workload(v) => {
+                    map.serialize_entry("workload", &**v)?;
                 }
                 Self::IdentityProbe(v) => {
                     map.serialize_entry("identityProbe", &**v)?;

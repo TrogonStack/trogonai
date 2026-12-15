@@ -1,3 +1,5 @@
+// Deep futures overflow 2 MiB tokio worker stacks in debug builds (#2541): box them.
+#![cfg_attr(not(test), deny(clippy::large_futures))]
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 use std::env;
 use std::sync::Arc;
@@ -5,7 +7,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use board_runtime::{Store, tasks::TaskQueue};
-use board_server::{Gateway, VercelBindings, VercelHttpWakeDelivery, VercelWakeCredential, auth::TenantAuthority};
+use board_server::{
+    Gateway, VercelBindings, VercelHttpWakeDelivery, VercelSlackSources, VercelWakeCredential, auth::TenantAuthority,
+};
 use serde::Deserialize;
 use trogon_std::env::{ReadEnv, SystemEnv};
 
@@ -13,10 +17,11 @@ fn required(env: &impl ReadEnv, name: &str) -> Result<String> {
     env.var(name).with_context(|| format!("missing {name}"))
 }
 
+mod claim_retention;
 mod constants;
 mod store_routes;
 mod transfer_worker;
-use constants::{VERCEL_WAKE_API_TOKEN, VERCEL_WAKE_PROJECTS};
+use constants::{TASK_CLAIM_RETENTION_SECS, VERCEL_WAKE_API_TOKEN, VERCEL_WAKE_PROJECTS};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -95,7 +100,7 @@ async fn main() -> Result<()> {
     let store = Store::open(async_nats::jetstream::new(nc.clone())).await?;
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let local_worker = tokio::spawn(transfer_worker::run(store.clone(), stopped));
-    let result = serve(store, nc, env).await;
+    let result = Box::pin(serve(store, nc, env)).await;
     let _ = stop.send(());
     local_worker.await?;
     if let Some(metrics) = metrics {
@@ -106,6 +111,7 @@ async fn main() -> Result<()> {
 
 async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<()> {
     let audience = required(&env, "BOARD_OIDC_AUDIENCE")?;
+    let store = store.with_tenant_id(required(&env, "BOARD_TENANT")?);
     let authority = TenantAuthority::discover(
         &required(&env, "BOARD_OIDC_ISSUER")?,
         &audience,
@@ -120,19 +126,44 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         Err(error) => return Err(error.into()),
     };
     store.provision_starter_definitions().await?;
-    let store = store_routes::configure(store, &env).await.inspect_err(|error| {
-        tracing::error!(%error, "Board peer configuration failed during gateway startup");
-    })?;
+    let store = Box::pin(store_routes::configure(store, &env))
+        .await
+        .inspect_err(|error| {
+            tracing::error!(%error, "Board peer configuration failed during gateway startup");
+        })?;
+    let gateway_ingress = board_server::gateway_ingress::config_from_env(&env)?;
+    let slack_config = board_server::gateway_ingress::slack_config_from_env(&env)?;
+    board_server::gateway_ingress::validate_slack_config(&gateway_ingress, &slack_config)?;
+    let slack_sources = VercelSlackSources::from_ingress(&gateway_ingress, &slack_config);
+    if !gateway_ingress.is_empty() {
+        tracing::info!(
+            bindings = gateway_ingress.bindings.len(),
+            "gateway ingress bindings loaded"
+        );
+    }
     let queue = TaskQueue::open(&store).await?;
-    let reactors = board_server::reactors::Reactors::open_with_env(&store, &env).await?;
+    let claim_retention = claim_retention::window(env.var(TASK_CLAIM_RETENTION_SECS))?;
+    let reactors = Box::pin(board_server::reactors::Reactors::open_with_env(&store, &env)).await?;
     let gateway = Arc::new(Gateway {
         store: store.clone(),
         auth: Arc::new(authority),
     });
     let _micro = gateway.micro(&nc).await?;
+    let gateway_ingress_handles = Box::pin(board_server::gateway_ingress::start_sources(
+        gateway.clone(),
+        gateway_ingress,
+        slack_config,
+    ))
+    .await?;
+    if !gateway_ingress_handles.is_empty() {
+        tracing::info!(
+            sources = gateway_ingress_handles.len(),
+            "gateway ingress sources started"
+        );
+    }
     let wake_config = WakeConfig::read(&env)?;
     let compat_board = env.var("BOARD_VERCEL_COMPAT_BOARD");
-    let (router, wakes) = match (compat_board.clone(), env.var("BOARD_VERCEL_COMPAT_URL")) {
+    let (router, wakes) = match (compat_board, env.var("BOARD_VERCEL_COMPAT_URL")) {
         (Ok(board), Ok(url)) => {
             let team = match env.var("BOARD_VERCEL_COMPAT_TEAM") {
                 Ok(team) => Some(team),
@@ -166,6 +197,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
                 projects,
                 users,
                 repositories,
+                slack_sources,
             };
             let url = url.parse()?;
             match wake_config {
@@ -217,6 +249,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
             }
         }
     };
+    let claim_retention_worker = claim_retention::run(&queue, claim_retention);
     let wake_worker = async {
         let Some(wakes) = wakes else {
             return std::future::pending().await;
@@ -225,30 +258,27 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             clock.tick().await;
-            if let Err(error) = wakes.tick().await {
+            if let Err(error) = Box::pin(wakes.tick()).await {
                 tracing::warn!(%error, "Vercel watcher wake delivery will retry");
             }
         }
     };
-    let slack_worker = async {
-        let Ok(board) = compat_board else {
-            return std::future::pending().await;
-        };
-        let mut clock = tokio::time::interval(Duration::from_secs(1));
-        clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            clock.tick().await;
-            if let Err(error) = gateway.tick_slack_replies(&board).await {
-                tracing::warn!(%error, "Slack reply import will retry");
+    let gateway_ingress_worker = async {
+        let waits = gateway_ingress_handles.into_iter().map(|mut handle| async move {
+            if let Err(error) = handle.wait().await {
+                tracing::warn!(%error, "gateway ingress stopped");
             }
-        }
+        });
+        futures_util::future::join_all(waits).await;
+        std::future::pending::<()>().await
     };
     tokio::select! {
         result=axum::serve(listener,router).with_graceful_shutdown(trogon_std::signal::shutdown_signal())=>result?,
         ()=worker=>{},
         ()=transfer_worker=>{},
+        ()=claim_retention_worker=>{},
         ()=wake_worker=>{},
-        ()=slack_worker=>{},
+        ()=gateway_ingress_worker=>{},
     }
     Ok(())
 }

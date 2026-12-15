@@ -1,5 +1,7 @@
 //! Built-component ACP transport and activation boundary coverage.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::collections::VecDeque;
@@ -321,7 +323,11 @@ async fn built_core_completes_a_provider_prompt_with_usage() -> anyhow::Result<(
                 "system prefix source {prefix:?} is missing from {messages:?}"
             );
         }
-        assert_eq!(messages.last(), Some(&ProviderMessage::user("complete")));
+        let last = messages
+            .last()
+            .and_then(ProviderMessage::content)
+            .map(support::runtime_note::without_note);
+        assert_eq!(last, Some("complete"));
     }
     assert_eq!(
         state.total_input_tokens, 7,
@@ -410,7 +416,7 @@ async fn core_composed_with_the_shipped_definition_runs_it_with_no_host_source()
 
     let shipped = trogonai_harness_agent::builtin_prompt::AgentDefinition::builtin();
     assert_eq!(system_prompt, shipped.system_prompt());
-    assert!(request.contains(shipped.policy().turn_guidance()));
+    assert!(request.contains(shipped.policy().shared().turn_guidance()));
     Ok(())
 }
 
@@ -940,7 +946,7 @@ async fn persistent_shell_approval_built_core_refuses_an_unavailable_shell_befor
                 "selected_dynamic": request.selected_dynamic.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>(),
                 "shell_refusal": request.messages.iter().find_map(|message| match message {
                     ProviderMessage::ToolResult { tool_call_id, tool_name, content, status, .. }
-                        if tool_call_id.as_str() == "unsupported-shell" && tool_name.as_str() == "shell" => {
+                        if tool_call_id.as_str() == "unsupported-shell" && tool_name.as_str() == "shell_session" => {
                             Some(serde_json::json!({"status":format!("{status:?}"),"content":content.chars().take(1024).collect::<String>()}))
                         }
                     _ => None,
@@ -953,11 +959,11 @@ async fn persistent_shell_approval_built_core_refuses_an_unavailable_shell_befor
             request
                 .tools
                 .iter()
-                .all(|tool| !matches!(tool.name.as_str(), "shell" | "terminal"))
+                .all(|tool| !matches!(tool.name.as_str(), "shell" | "shell_session" | "terminal"))
                 && request
                     .selected_dynamic
                     .iter()
-                    .all(|tool| !matches!(tool.name.as_str(), "shell" | "terminal"))
+                    .all(|tool| !matches!(tool.name.as_str(), "shell" | "shell_session" | "terminal"))
         }),
         "the actual component provider catalog must not offer persistent shell tools: {inventory:?}"
     );
@@ -984,13 +990,13 @@ async fn persistent_shell_approval_built_core_refuses_an_unavailable_shell_befor
                 content,
                 status,
                 ..
-            } if tool_call_id.as_str() == "unsupported-shell" && tool_name.as_str() == "shell" => {
+            } if tool_call_id.as_str() == "unsupported-shell" && tool_name.as_str() == "shell_session" => {
                 Some((content, status))
             }
             _ => None,
         })
         .expect("the model receives the exact unavailable shell result");
-    let unavailable: serde_json::Value = serde_json::from_str(refusal.0)
+    let unavailable: serde_json::Value = serde_json::from_str(support::runtime_note::without_note(refusal.0))
         .unwrap_or_else(|error| panic!("the shell refusal must be structured JSON: {error}; {refusal:?}"));
     assert_eq!(unavailable["error"]["tool"], "shell", "{refusal:?}");
     assert_eq!(unavailable["error"]["code"], "unavailable", "{refusal:?}");
@@ -2194,7 +2200,7 @@ impl HostProviderBackend for ScenarioBackend {
                 let call = if controlled {
                     ToolCall::local(
                         ToolCallId::new("unsupported-shell").expect("call id"),
-                        ToolName::new("shell").expect("tool"),
+                        ToolName::new("shell_session").expect("tool"),
                         r#"{"action":"run","tty":true,"profile":"clean","yield_time_ms":0,"command":"printf must-not-execute"}"#.to_owned(),
                     )
                 } else {
@@ -2613,7 +2619,8 @@ fn image_conversation(request: &ProviderRequest) -> Vec<trogonai_harness_types::
         .filter(|m| m.role() != trogonai_harness_types::Role::System)
         .cloned()
         .map(|mut message| {
-            if let trogonai_harness_types::Message::User { images, .. } = &mut message {
+            if let trogonai_harness_types::Message::User { content, images } = &mut message {
+                *content = support::runtime_note::without_note(content).to_owned();
                 for image in images {
                     image.snapshot_path = Some(format!(
                         "images/{}",

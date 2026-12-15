@@ -7,7 +7,7 @@ product:
   name: Harness
   tagline: Embed a coding agent in Rust or WebAssembly and choose what it can access.
   order: 10
-  status: preview
+  status: public_preview
   icon: cpu
   color: "#4F46E5"
 ---

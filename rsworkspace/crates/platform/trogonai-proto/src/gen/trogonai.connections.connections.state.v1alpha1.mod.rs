@@ -15,18 +15,6 @@ include!("trogonai.connections.connections.state.v1alpha1.state.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.connections.connections.state.v1alpha1.state.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.connections.connections.state.v1alpha1.state.__view_oneof.rs"
-            );
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -40,21 +28,5 @@ pub mod __buffa {
         reg.register_json_any(super::__CLEANUP_OBLIGATION_STATE_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::StateView;
-#[doc(inline)]
-pub use self::__buffa::view::StateOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RevocationView;
-#[doc(inline)]
-pub use self::__buffa::view::RevocationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CleanupObligationStateView;
-#[doc(inline)]
-pub use self::__buffa::view::CleanupObligationStateOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

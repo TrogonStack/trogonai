@@ -185,8 +185,6 @@ pub mod model_matcher {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::model_matcher::Matcher;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::model_matcher::Matcher as MatcherView;
 }
 /// A ceiling bounds which catalog models the subject's Sessions may select,
 /// including auxiliary roles. A Session's every model selection must match some

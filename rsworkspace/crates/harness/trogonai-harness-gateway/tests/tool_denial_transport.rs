@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 //! Denied tool results retain their refusal while attachments stay off provider transports.
 
 use std::sync::Arc;

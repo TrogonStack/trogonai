@@ -393,7 +393,7 @@ pub async fn hold<T>(
 
 /// Post `text` as a reply on the task's thread.
 pub async fn reply(client: &BoardClient, board: &str, task: &HeldTask, text: &str) -> Result<()> {
-    let message_id = format!("msg-{}", ulid::Ulid::new().to_string().to_lowercase());
+    let message_id = format!("msg-{}", ulid::Ulid::generate().to_string().to_lowercase());
     let reply = api::Reply {
         message_id,
         content: api::Content {
@@ -414,7 +414,18 @@ pub async fn reply(client: &BoardClient, board: &str, task: &HeldTask, text: &st
     Ok(())
 }
 
-/// End the claim with `action`, under the claim's key plus `suffix`.
+/// Record the agent session the claim's work runs in, so a later claim of
+/// the same task can resume it. Only the live claim may record one.
+pub async fn record_session(client: &BoardClient, board: &str, task: &HeldTask, session: &str) -> Result<()> {
+    let record = api::RecordSession {
+        epoch: task.epoch(),
+        session: session.into(),
+        ..Default::default()
+    };
+    settle(client, board, task, "session", Action::RecordSession(record.into())).await
+}
+
+/// Send `action` for the claim, under the claim's key plus `suffix`.
 async fn settle(client: &BoardClient, board: &str, task: &HeldTask, suffix: &str, action: Action) -> Result<()> {
     let key = format!("{}.{suffix}", task.key);
     change(client, board, &task.id, Some(key), action).await?;
@@ -435,6 +446,23 @@ pub async fn complete(client: &BoardClient, board: &str, task: &HeldTask) -> Res
         task,
         "complete",
         Action::Complete(lease_epoch(task).into()),
+    )
+    .await
+}
+
+/// Publish the answer and complete its claim in a single thread append.
+pub async fn complete_with_reply(client: &BoardClient, board: &str, task: &HeldTask, text: &str) -> Result<()> {
+    let result = api::CompleteWithReply {
+        epoch: task.epoch(),
+        markdown: text.into(),
+        ..Default::default()
+    };
+    settle(
+        client,
+        board,
+        task,
+        "complete",
+        Action::CompleteWithReply(result.into()),
     )
     .await
 }

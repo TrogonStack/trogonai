@@ -7,6 +7,9 @@ mod hardness_context_acceptance_tests;
 #[path = "loop_recovery_acceptance_tests.rs"]
 mod loop_recovery_acceptance_tests;
 
+#[path = "model_call_hook_acceptance_tests.rs"]
+mod model_call_hook_acceptance_tests;
+
 #[path = "parent_turn_delivery_acceptance_tests.rs"]
 mod parent_turn_delivery_acceptance_tests;
 
@@ -193,9 +196,12 @@ use trogonai_harness_session::{
 };
 use trogonai_harness_session::{durable_turn_json, parse_durable_turn};
 use trogonai_harness_types::chat::Message;
-use trogonai_harness_types::execution::ExecutionMemory;
+use trogonai_harness_types::execution::{ExecutionMemory, ToolExecutionStep};
+use trogonai_harness_types::memory::ToolResultMemory;
 use trogonai_harness_types::recovery::{ModelRecoveryAction, ModelRecoveryCause};
-use trogonai_harness_types::{ProviderId, ProviderReplay, ProviderSelection};
+use trogonai_harness_types::{
+    PersistedToolResult, PersistedToolStatus, ProviderId, ProviderReplay, ProviderSelection, ToolCall, ToolCallId,
+};
 
 #[derive(Default)]
 struct Closed {
@@ -371,7 +377,7 @@ fn a_recorded_turn_names_the_definition_its_instructions_came_from() {
     let screen = Screen::default();
     let catalog = Catalog::new();
     let surface = Surface;
-    let definition = trogonai_harness_config::PromptPolicy::new("system").digest();
+    let definition = trogonai_harness_config::PromptPolicy::new("system").shared().digest();
     let mut config = a_config();
     config.preamble.definition = Some(definition);
     config.cancel.cancel();
@@ -670,6 +676,15 @@ struct Rig {
     restored_prompts: Mutex<Vec<String>>,
     writer: Option<RefusingWriter>,
     usage: Option<Arc<dyn UsageTally>>,
+    session_spent: Option<crate::session_spend::SessionTokens>,
+    /// The tally and ceiling of the session that started this one, when the
+    /// rig runs a child's turn.
+    parent_session: Option<(
+        crate::session_spend::SessionTokens,
+        trogonai_harness_config::MaxSessionTokens,
+    )>,
+    model_call: Option<Arc<dyn crate::model_call_hook::ModelCallHook>>,
+    adoptions: Option<Arc<dyn crate::model_call_hook::AdoptedTranscripts>>,
     steering: std::cell::RefCell<Option<Box<dyn SteeringBoundarySource>>>,
     /// Where the turn's accounting places its calls before the loop
     /// places them further, as a subagent's accounting does.
@@ -701,6 +716,10 @@ impl Rig {
             restored_prompts: Mutex::default(),
             writer: None,
             usage: None,
+            session_spent: None,
+            parent_session: None,
+            model_call: None,
+            adoptions: None,
             steering: std::cell::RefCell::default(),
             origin: std::cell::Cell::default(),
             surface: Surface,
@@ -757,6 +776,10 @@ impl Rig {
             network: Some(&*self.network as &dyn crate::gateway_step::NetworkJournal),
         };
         let mut steering = self.steering.borrow_mut();
+        let parent_budget = self
+            .parent_session
+            .as_ref()
+            .map(|(tokens, ceiling)| crate::session_spend::SessionBudget::new(tokens, *ceiling, None));
         crate::step_dispatch::tests::with_permissive_tools(&config.cancel, |tools| {
             let tools = tool_override.unwrap_or(tools);
             let seams = TurnRunSeams {
@@ -789,6 +812,8 @@ impl Rig {
                 progress: Some(&self.tokens),
                 semantic: None,
                 usage: self.usage.as_deref(),
+                session_spent: self.session_spent.as_ref(),
+                parent_budget: parent_budget.as_ref(),
                 rejected: None,
                 failed: None,
                 full_detail: None,
@@ -807,6 +832,8 @@ impl Rig {
                     .as_deref_mut()
                     .map(|steering| steering as &mut dyn SteeringBoundarySource),
                 subagent_status_renderer: None,
+                model_call: self.model_call.as_deref(),
+                adoptions: self.adoptions.as_deref(),
             };
             futures_executor::block_on(run_prompt(
                 seams,
@@ -847,6 +874,200 @@ fn a_turn_whose_model_answers_ends_on_what_it_said() {
         "the turn did not account for how it ended: {}",
         rig.traced()
     );
+}
+
+fn bank_iban() -> crate::tool_contracts::SelectedDynamicTool {
+    bank_tool("mcp_bank_get_iban", "The account's IBAN.")
+}
+
+fn bank_tool(name: &str, description: &str) -> crate::tool_contracts::SelectedDynamicTool {
+    crate::tool_contracts::SelectedDynamicTool {
+        name: name.to_owned(),
+        schema_json: format!(r#"{{"name":"{name}","description":"{description}","inputSchema":{{"type":"object"}}}}"#),
+        mcp_binding: None,
+    }
+}
+
+/// The first request of a turn whose host offers `upfront` and registers both MCP search tools.
+fn first_request_offering(upfront: crate::tool_contracts::UpfrontMcpTools) -> ProviderRequest {
+    first_request_offering_with(upfront, false)
+}
+
+/// [`first_request_offering`], for a turn whose skills section left skills out when
+/// `skills_omitted`.
+fn first_request_offering_with(
+    upfront: crate::tool_contracts::UpfrontMcpTools,
+    skills_omitted: bool,
+) -> ProviderRequest {
+    first_request_serving(upfront, skills_omitted, Vec::new(), a_named_job())
+}
+
+/// The first request of `job`, on a host that offers `upfront`, serves `catalog` and registers
+/// both MCP search tools.
+fn first_request_serving(
+    upfront: crate::tool_contracts::UpfrontMcpTools,
+    skills_omitted: bool,
+    catalog: Vec<crate::tool_contracts::SelectedDynamicTool>,
+    job: QueuedPrompt,
+) -> ProviderRequest {
+    let mut rig = Rig::new();
+    for name in ["capability_search", "mcp_select_tool"] {
+        rig.registry
+            .register(crate::tool_batch::tests::Described::registered(
+                name,
+                trogonai_harness_types::ToolActivityKind::Read,
+            ))
+            .expect("distinct names");
+    }
+    let mut config = a_config();
+    config.preamble.skills_omitted = skills_omitted;
+    let provider = Answering::with(vec![answering(Some("done"), FinishReason::Stop)]);
+    let serving = Serving(provider.clone());
+
+    crate::step_dispatch::tests::with_permissive_tools_serving(&config.cancel, upfront, catalog, |tools| {
+        rig.run_with_tools(&config, &job, &serving, &VerifiedAttachments::none(), Some(tools))
+    })
+    .expect("the turn answered");
+
+    provider
+        .requests()
+        .into_iter()
+        .next()
+        .expect("the turn asked the model")
+}
+
+fn offered_names(request: &ProviderRequest) -> Vec<&str> {
+    request.tools.iter().map(|tool| tool.name.as_str()).collect()
+}
+
+#[test]
+fn tools_the_host_offers_up_front_are_in_the_first_request() {
+    let first = first_request_offering(crate::tool_contracts::UpfrontMcpTools {
+        tools: vec![bank_iban()],
+        complete: false,
+    });
+
+    assert_eq!(
+        first
+            .selected_dynamic
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        ["mcp_bank_get_iban"]
+    );
+}
+
+#[test]
+fn a_turn_offering_every_mcp_tool_up_front_leaves_search_out() {
+    let first = first_request_offering(crate::tool_contracts::UpfrontMcpTools {
+        tools: vec![bank_iban()],
+        complete: true,
+    });
+
+    let offered = offered_names(&first);
+    assert!(
+        !offered.contains(&"capability_search") && !offered.contains(&"mcp_select_tool"),
+        "search has nothing left to find; offered={offered:?}"
+    );
+    assert!(offered.contains(&"read_file"), "other tools stay; offered={offered:?}");
+}
+
+#[test]
+fn a_turn_offering_every_mcp_tool_keeps_capability_search_while_skills_are_left_out() {
+    let first = first_request_offering_with(
+        crate::tool_contracts::UpfrontMcpTools::offered(vec![bank_iban()], 1, true),
+        true,
+    );
+
+    let offered = offered_names(&first);
+    assert!(
+        offered.contains(&"capability_search"),
+        "capability_search is the only way to find the skills left out; offered={offered:?}"
+    );
+    assert!(
+        !offered.contains(&"mcp_select_tool"),
+        "select has nothing left to find; offered={offered:?}"
+    );
+}
+
+#[test]
+fn a_turn_with_an_mcp_tool_left_behind_search_keeps_search() {
+    let first = first_request_offering(crate::tool_contracts::UpfrontMcpTools {
+        tools: vec![bank_iban()],
+        complete: false,
+    });
+
+    let offered = offered_names(&first);
+    assert!(
+        offered.contains(&"capability_search") && offered.contains(&"mcp_select_tool"),
+        "a deferred tool is only reachable through search; offered={offered:?}"
+    );
+}
+
+fn bank_balance() -> crate::tool_contracts::SelectedDynamicTool {
+    bank_tool("mcp_bank_get_balance", "The account's balance.")
+}
+
+/// An earlier turn, saved and read back, in which the model selected `mcp_bank_get_balance`
+/// through `mcp_select_tool` and then called `mcp_bank_get_iban` without selecting it.
+fn a_saved_turn_that_used_dynamic_tools() -> HistoryTurn {
+    let call = |id: &str, name: &str| {
+        ToolCall::local(
+            ToolCallId::new(id).unwrap(),
+            ToolName::new(name).unwrap(),
+            "{}".to_owned(),
+        )
+    };
+    let select = call("call-select", "mcp_select_tool");
+    let mut selected = PersistedToolResult::new(
+        select.id.clone(),
+        select.name.clone(),
+        PersistedToolStatus::Success,
+        "selected",
+    );
+    selected.memory = ToolResultMemory::inline(8, 8, false).observing(trogonai_harness_types::ToolResultObservations {
+        selected_dynamic_tool: Some("mcp_bank_get_balance".to_owned()),
+        ..trogonai_harness_types::ToolResultObservations::default()
+    });
+    let direct = call("call-iban", "mcp_bank_get_iban");
+    let answered = PersistedToolResult::new(
+        direct.id.clone(),
+        direct.name.clone(),
+        PersistedToolStatus::Success,
+        "DE00",
+    );
+    let mut turn = trogonai_harness_types::AssistantHistoryTurn::new(UserTurn::new("check the account"), "done");
+    turn.execution
+        .tool_steps
+        .push(ToolExecutionStep::new(vec![select], vec![selected]));
+    turn.execution
+        .tool_steps
+        .push(ToolExecutionStep::new(vec![direct], vec![answered]));
+    parse_durable_turn(&durable_turn_json(&HistoryTurn::Assistant(Box::new(turn)))).unwrap()
+}
+
+fn first_request_after_dynamic_tools(catalog: Vec<crate::tool_contracts::SelectedDynamicTool>) -> ProviderRequest {
+    let mut job = a_named_job();
+    job.history.push(a_saved_turn_that_used_dynamic_tools());
+    first_request_serving(crate::tool_contracts::UpfrontMcpTools::default(), false, catalog, job)
+}
+
+fn dynamic_names(request: &ProviderRequest) -> Vec<&str> {
+    request.selected_dynamic.iter().map(|tool| tool.name.as_str()).collect()
+}
+
+#[test]
+fn a_new_prompt_offers_the_dynamic_tools_earlier_turns_selected_in_the_same_order() {
+    let first = first_request_after_dynamic_tools(vec![bank_iban(), bank_balance()]);
+
+    assert_eq!(dynamic_names(&first), ["mcp_bank_get_balance", "mcp_bank_get_iban"]);
+}
+
+#[test]
+fn a_dynamic_tool_the_catalog_no_longer_serves_is_not_offered_again() {
+    let first = first_request_after_dynamic_tools(vec![bank_iban()]);
+
+    assert_eq!(dynamic_names(&first), ["mcp_bank_get_iban"]);
 }
 
 #[test]
@@ -2076,6 +2297,174 @@ impl UsageTally for ReplyUsageRecorder {
     async fn report_provider_usage(&self, usage: trogonai_harness_types::ProviderUsage) {
         self.0.lock().unwrap().push(usage);
     }
+}
+
+/// Two tool rounds and then an answer, each reported as costing a thousand tokens.
+fn thousand_token_steps() -> Arc<Answering> {
+    let usage = trogonai_harness_types::ProviderUsage {
+        input_tokens: Some(900),
+        output_tokens: Some(100),
+        ..Default::default()
+    };
+    let reading = |id: &str| ProviderCompletion {
+        usage,
+        tool_calls: vec![crate::tool_batch::tests::call(id, "peek_file")],
+        ..answering(Some("Reading."), FinishReason::ToolCalls)
+    };
+    Answering::with(vec![
+        reading("first-call"),
+        reading("second-call"),
+        ProviderCompletion {
+            usage,
+            ..answering(Some("Read it."), FinishReason::Stop)
+        },
+    ])
+}
+
+/// Runs the scripted steps in a session that had already spent `already_spent`
+/// tokens, under a ceiling of `ceiling`.
+fn run_in_session(ceiling: u64, already_spent: u64) -> (Rig, Arc<Answering>) {
+    let mut rig = Rig::new();
+    rig.session_spent = Some(crate::session_spend::SessionTokens::starting_at(already_spent));
+    let mut config = a_config();
+    config.session_tokens = trogonai_harness_config::MaxSessionTokens::from_count(ceiling);
+    let provider = thousand_token_steps();
+    rig.run(&config, &a_named_job(), &Serving(provider.clone()))
+        .expect("a ceiling is an ending, not a failure");
+    (rig, provider)
+}
+
+#[test]
+fn a_session_at_its_token_ceiling_sends_no_further_request_and_says_why() {
+    // 1000 spent is under 1500, so the second request goes out; it is the one
+    // reply the check-before, count-after ceiling may overshoot by.
+    let (rig, provider) = run_in_session(1500, 0);
+    assert_eq!(provider.requests().len(), 2, "the third request is never sent");
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        rig.said
+            .text()
+            .contains(&crate::constants::session_token_limit_notice(2000, 1500)),
+        "{}",
+        rig.said.text()
+    );
+    assert_eq!(rig.session_spent.as_ref().map(|tokens| tokens.spent()), Some(2000));
+    assert!(rig.traced().contains("outcome_kind=token_limit"), "{}", rig.traced());
+}
+
+#[test]
+fn a_session_already_at_its_ceiling_refuses_the_first_request_of_a_new_prompt() {
+    let (rig, provider) = run_in_session(1000, 1000);
+    assert!(provider.requests().is_empty());
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        rig.said.text().contains("spent 1000 of 1000 tokens"),
+        "{}",
+        rig.said.text()
+    );
+}
+
+/// Runs the scripted steps as a child turn with a ceiling of `child_ceiling`
+/// (zero for none), started by a session that had spent `parent_spent` under
+/// a ceiling of `parent_ceiling`.
+fn run_in_child(parent_ceiling: u64, parent_spent: u64, child_ceiling: u64) -> (Rig, Arc<Answering>) {
+    let mut rig = Rig::new();
+    rig.session_spent = Some(crate::session_spend::SessionTokens::default());
+    rig.parent_session = Some((
+        crate::session_spend::SessionTokens::starting_at(parent_spent),
+        trogonai_harness_config::MaxSessionTokens::from_count(parent_ceiling),
+    ));
+    let mut config = a_config();
+    config.session_tokens = trogonai_harness_config::MaxSessionTokens::from_count(child_ceiling);
+    let provider = thousand_token_steps();
+    rig.run(&config, &a_named_job(), &Serving(provider.clone()))
+        .expect("a ceiling is an ending, not a failure");
+    (rig, provider)
+}
+
+/// Runs the scripted steps as the parent's own next turn, on the tally its
+/// child's turn left behind in `child`.
+fn run_parent_after(child: &mut Rig) -> (Rig, Arc<Answering>) {
+    let (tokens, ceiling) = child.parent_session.take().expect("the child ran under a parent");
+    let mut rig = Rig::new();
+    rig.session_spent = Some(tokens);
+    let mut config = a_config();
+    config.session_tokens = ceiling;
+    let provider = thousand_token_steps();
+    rig.run(&config, &a_named_job(), &Serving(provider.clone()))
+        .expect("a ceiling is an ending, not a failure");
+    (rig, provider)
+}
+
+#[test]
+fn a_parent_near_its_ceiling_cannot_get_past_it_by_delegating_to_a_child() {
+    // The parent has 600 left; the child's first reply spends 1000 of it.
+    let (mut child, provider) = run_in_child(1500, 900, 0);
+    assert_eq!(
+        provider.requests().len(),
+        1,
+        "the child stops before its next model call"
+    );
+    assert_eq!(child.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        child.traced().contains("outcome_kind=token_limit"),
+        "{}",
+        child.traced()
+    );
+    assert!(
+        child
+            .said
+            .text()
+            .contains("the session that started this one reached its token ceiling (spent 1900 of 1500 tokens)"),
+        "{}",
+        child.said.text()
+    );
+    let (tokens, _) = child.parent_session.as_ref().expect("the parent's tally");
+    assert_eq!(tokens.spent(), 1900, "the child's reply is the parent's spend too");
+    assert_eq!(tokens.spent_by_children(), 1000);
+
+    let (parent, provider) = run_parent_after(&mut child);
+    assert!(
+        provider.requests().is_empty(),
+        "the parent sends nothing past its ceiling"
+    );
+    assert_eq!(parent.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        parent.traced().contains("outcome_kind=token_limit"),
+        "{}",
+        parent.traced()
+    );
+    assert!(
+        parent.said.text().contains(
+            "this session reached its token ceiling inside a child session (spent 1900 of 1500 tokens, its children included)"
+        ),
+        "{}",
+        parent.said.text()
+    );
+}
+
+#[test]
+fn a_child_with_a_tighter_ceiling_stops_at_it_while_its_parent_continues() {
+    let (mut child, provider) = run_in_child(10_000, 0, 1500);
+    assert_eq!(
+        provider.requests().len(),
+        2,
+        "the child's own ceiling stops its third request"
+    );
+    assert_eq!(child.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        child
+            .said
+            .text()
+            .contains(&crate::constants::session_token_limit_notice(2000, 1500)),
+        "{}",
+        child.said.text()
+    );
+
+    let (parent, provider) = run_parent_after(&mut child);
+    assert_eq!(provider.requests().len(), 3, "the parent has room left and finishes");
+    assert_eq!(parent.ended(), [TurnPresentationOutcome::Completed]);
+    assert_eq!(parent.session_spent.as_ref().map(|tokens| tokens.spent()), Some(5000));
 }
 
 #[test]

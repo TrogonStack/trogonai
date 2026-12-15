@@ -42,11 +42,151 @@ Set these variables using the service environment or credential manager.
 | `BOARD_WATCHER_NATS_PREFIXES` | Approved watcher delivery prefixes, default `board.watchers.targets` |
 | `BOARD_WATCHER_PRIVATE_HTTP_ORIGINS` | Exact internal HTTP origins approved for watcher delivery |
 | `BOARD_AUDIT_PROJECT` | Enables watcher egress decision records in the platform audit stream |
+| `BOARD_GATEWAY_INGRESS_BINDINGS` | JSON array of gateway streams this tenant consumes; unset disables gateway ingress |
+| `BOARD_GATEWAY_SLACK_TEAMS` | JSON array of Slack source settings, one per Slack team; required when a Slack binding is enabled |
+| `BOARD_TASK_CLAIM_RETENTION_SECS` | Optional age in seconds after which won task claims are purged; unset keeps every claim |
 
 From the repository root, build and run with the managed Rust toolchain and
 `buf`. To use a prebuilt Board protobuf descriptor instead, set
 `BOARD_PROTO_DESCRIPTOR` to its path. Terminate TLS at the ingress for
 remote clients.
+
+Each `BOARD_GATEWAY_INGRESS_BINDINGS` entry names one gateway integration and
+the connector workload that acts for it. The workload must be a current tenant
+member with the Board permissions the source commands require. The gateway
+provisions its own stream; Board binds a durable consumer to it.
+
+```json
+[
+  {
+    "source": "slack",
+    "integrationId": "support",
+    "streamName": "SLACK_support",
+    "subjectPrefix": "slack-support",
+    "consumerName": "board-slack-support",
+    "connectorWorkloadId": "board-slack-support",
+    "ackWaitSeconds": 30,
+    "maxDeliver": 5,
+    "nakDelaySeconds": 2,
+    "poisonRetentionDays": 30
+  }
+]
+```
+
+`subjectPrefix` is the prefix configured on that gateway integration, not a
+wildcard. `consumerName` identifies Board's durable on the gateway stream.
+A Board manager must bind each provider location to a board before translated
+commands can write. The gateway stream and Board's own `BOARD_EVENTS` stream
+remain separate.
+
+### Bind provider locations
+
+Bind each Slack channel or GitHub repository to the board that should receive
+its traffic. The caller needs Board management on that board. Name the
+integration with `--source` and `--integration`, matching the
+`BOARD_GATEWAY_INGRESS_BINDINGS` entry:
+
+```sh
+board --board "$BOARD_ID" gateway bind --source slack --integration support \
+  --team T0123 --channel C0456
+board --board "$BOARD_ID" gateway bind --source github --integration app \
+  --repository 123456789
+board --board "$BOARD_ID" gateway bindings
+```
+
+A location can be bound to one board at a time. To move it, unbind it from
+its board first:
+
+```sh
+board --board "$BOARD_ID" gateway unbind --source slack --integration support \
+  --team T0123 --channel C0456
+```
+
+Unbinding a location bound to another board fails, and unbinding a location
+that is not bound succeeds without a change. Deliveries for an unbound
+location are acknowledged without a Board write. The same operations are
+available as the `BindGatewayLocation`, `UnbindGatewayLocation`, and
+`ListGatewayBindings` RPCs.
+
+### Handle poison deliveries
+
+A delivery Board cannot apply, after `maxDeliver` attempts or because it can
+never succeed, becomes a poison record so the consumer can move on. Board
+keeps each record for `poisonRetentionDays`, 30 days by default and at least
+one day, then stops listing it and prunes it. Board checks for expired records
+once an hour. Pruning drops the record, not the event that recorded it: that
+event, with the delivery headers and any body kept inline, stays in
+`BOARD_EVENTS` for as long as that stream keeps its messages.
+
+A caller with the tenant management role can work through poison records.
+Poison records belong to the tenant, so these commands need no board:
+
+```sh
+board gateway poison list --source slack --integration support
+board gateway poison dismiss --source slack --integration support Ev0123 \
+  --recorded-at-ms 1765300000000
+board gateway poison replay --source slack --integration support Ev0123
+```
+
+- `list` shows the open records for an integration, with the reason, subject,
+  the time each was recorded, and the number of replay attempts.
+- `dismiss` resolves a record you do not want to run.
+- `replay` runs the delivery again through the same source translator and
+  connector workload. It also needs Board management on every board the
+  delivery writes to. A successful replay resolves the record. A failed
+  replay keeps it open with the new reason, and you can replay it again. A
+  replay that hits a location with no Board binding fails with a reason
+  naming that location. Bind the location again, then replay.
+
+Pass `--recorded-at-ms` with the time `list` showed to make sure dismiss or
+replay acts on that record and not on a later record of the same delivery.
+Replay runs in the Board process whose gateway ingress consumes the
+integration. If no running ingress consumes it, replay fails with a failed
+precondition and records nothing. The same operations are available as the
+`ListGatewayPoisonRecords`, `DismissGatewayPoisonRecord`, and
+`ReplayGatewayPoisonRecord` RPCs.
+
+A common case is a Slack reply that arrived before its thread root and ran
+out of retries. Once the root is on the board, replay the reply.
+
+Board keeps the delivery body in the poison record when it is at most 256 KiB.
+For a larger body, replay reads it back from the gateway stream, so it works
+only while the gateway stream still holds that message. If it no longer does,
+the replay fails with that reason and the record stays open until you dismiss
+it. Replay also needs the event that recorded the delivery in
+`BOARD_EVENTS`. If that stream's retention removed it, replay fails because
+the recorded event is missing; dismiss the record and recover the delivery
+from the gateway stream.
+
+Records written before Board kept poison deliveries have no expiry and no
+kept delivery. They cannot be replayed, and dismissing one only hides it from
+the list. Dismiss them and recover the delivery from the gateway stream
+yourself if you still need it.
+
+Slack source settings name the connector key and Board's own bot identity for
+each team. `connectorKey` must match the key registered by the connector
+workload and granted through `SetConnectorSync`. Configure either `botUserId`
+or `botId`, or both, so Board can drop its own bot echoes before translation.
+
+```json
+[
+  {
+    "integrationId": "support",
+    "teamId": "T0123",
+    "connectorKey": "slack-support",
+    "botUserId": "U0BOT",
+    "botId": "B0BOT"
+  }
+]
+```
+
+The connector source binding for a Slack channel uses the team-qualified
+external channel `K:T:C`, where `K` is `connectorKey`, `T` is `teamId`, and
+`C` is the Slack channel id. For the example above, that value is
+`slack-support:T0123:C0123`. Imported Slack roots use the external thread
+`K:T:C:ts`, where `ts` is the root message timestamp. Board does not
+accept the older `K:C` channel or `K:C:ts` thread form, so a binding
+without the team id does not route Slack events.
 
 ```sh
 mise exec -- cargo run --manifest-path rsworkspace/Cargo.toml --locked --bin board-server
@@ -79,6 +219,19 @@ an error to the request so it can retry against the same authority.
 Tenant-wide administration and background workers run against the local
 store. Configure the optional protocol compatibility mount on the gateway
 local to its board.
+
+## Connector location projection replay
+
+Connector location lookups use checkpoint `connector-checkpoint.v2.<board>`.
+The first start on this version replays the board's retained thread event
+stream from the beginning so channel and legacy Slack alias locations are
+indexed. Existing projection keys keep serving reads during the replay, and
+the replay is idempotent: recorded entries keep their original sequence and
+missing entries are added. No manual migration is required.
+
+Keep the shared connector projection keys. The old
+`connector-checkpoint.v1.<board>` checkpoint is no longer read and may be
+removed after verifying the new projection.
 
 ## Verify with an authenticated client
 

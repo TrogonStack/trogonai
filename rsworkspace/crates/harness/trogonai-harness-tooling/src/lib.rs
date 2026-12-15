@@ -6,11 +6,13 @@
 
 pub mod admission_context;
 pub mod advertisement;
+pub mod argument_mapping;
 pub mod auto_review;
 pub mod automatic_review;
 pub mod builtin_modes;
 pub mod call_target;
 pub mod capability_retrieval;
+mod clamp_policy;
 pub mod command_admission;
 pub mod command_artifact;
 pub mod command_contract;
@@ -124,6 +126,7 @@ pub use capability_retrieval::{
     Request as CapabilityRequest, RetrieveError as CapabilityRetrieveError,
     ValidationError as CapabilityValidationError, retrieve as retrieve_capabilities,
 };
+pub use clamp_policy::OutputShape;
 pub use command_admission::CommandExecutionMode;
 pub use command_contract::{
     ChildTerm, RunCommandResult, SpilledCommandResultSnapshot, command_status_from_term, format_output_with_status,
@@ -178,7 +181,9 @@ pub use lexical_relevance::{
     contains_complete_identity, order as lexical_order, score as lexical_score,
 };
 pub use limits::{OutputLimit, TruncatedOutput};
-pub use mcp_dispatch::{MCP_SEARCH_TOOLS, MCP_SELECT_TOOL, run_search, run_select};
+pub use mcp_dispatch::{
+    CAPABILITY_SEARCH, MCP_SEARCH_TOOLS, MCP_SELECT_TOOL, is_idle_search_tool, run_search, run_select,
+};
 pub use mcp_dispatch_args::{
     MCP_DISPATCH_RISK, McpSearchToolsInput, McpSelectToolInput, NO_MCP_RUNTIME, decode_search, decode_select,
     selected_tool_message, unselectable_tool_message,
@@ -232,7 +237,9 @@ pub use permission_state_action::{
 };
 pub use presentation::ProgressLabelKind;
 pub use process_tree::{CompletionDelivery, DeliverySummary, ProcessTree};
-pub use proven_bindings::{direct_git_push_branch, literal_shell_token, proven_bindings_for_action};
+pub use proven_bindings::{
+    command_runs_repository_programs, direct_git_push_branch, literal_shell_token, proven_bindings_for_action,
+};
 pub use provider_tool::{
     ProviderToolDescriptor, ProviderToolName, SplitError as ProviderToolSplitError, SplitHostDefinitions,
     UnknownProviderTool, UnknownProviderToolError, split_host_definitions,

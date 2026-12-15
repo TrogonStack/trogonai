@@ -1,6 +1,7 @@
 pub mod artifacts;
 mod codec;
 pub mod forms;
+pub mod gateway_ingress;
 pub mod handles;
 pub mod pull_watchers;
 pub mod reactors;
@@ -9,7 +10,6 @@ pub mod requests;
 pub mod reservations;
 pub mod schedules;
 pub mod schemas;
-pub mod slack_inbound;
 pub mod subscriptions;
 pub mod tasks;
 pub mod threads;

@@ -5,6 +5,7 @@
 //! Session and Connection, so a policy evaluated for another scope cannot be
 //! replayed into this admission.
 
+use trogonai_proto::connections::grants::v1alpha1::connection_grant_terms;
 use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleKind;
 
 use super::facts::{AdmissionError, EgressObservation, EgressPolicyRecord, EgressScope};
@@ -47,8 +48,13 @@ fn observe(query: &EgressQuery, record: EgressPolicyRecord) -> Result<EgressObse
         tenant_id: query.tenant_id.clone(),
         session_id: query
             .grant
-            .session_id
-            .as_option()
+            .holder
+            .as_ref()
+            .and_then(|holder| match holder {
+                connection_grant_terms::Holder::SessionAttempt(holder) => Some(holder),
+                _ => None,
+            })
+            .and_then(|holder| holder.session_id.as_option())
             .cloned()
             .ok_or(AdmissionError::Denied("egress session"))?,
         connection_ref: query.connection_ref.clone(),

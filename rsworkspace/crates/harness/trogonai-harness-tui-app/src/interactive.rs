@@ -56,7 +56,7 @@ use trogonai_harness_auth::{
 };
 use trogonai_harness_background::notification::{Cue, Notification, NotificationProvider, Preferences};
 use trogonai_harness_background::notification_queue::{
-    Attention, CuePlayer, NotificationQueue, NotificationSink, TURN_END_HANDLER, TurnEnd,
+    Attention, CuePlayer, NotificationQueue, NotificationSink, TurnEnd,
 };
 use trogonai_harness_background::sound::{Bell, Player as SoundPlayer, Surroundings};
 use trogonai_harness_cli::http_capture::ObservedHttpTransport as NativeHttpTransport;
@@ -75,7 +75,7 @@ use trogonai_harness_config::{
     Change as SettingsChange, DetailedSettings, PermissionMutation, SettingsModel, SoundLevel, UserSettingsPatch,
 };
 use trogonai_harness_contracts::permission::PermissionMode;
-use trogonai_harness_contracts::{AttentionKind, DuplicateHandlerNameError, HandlerName, Scope};
+use trogonai_harness_contracts::{AttentionKind, DuplicateHandlerNameError, Scope};
 use trogonai_harness_contracts::{ToolContext, ToolResultStore};
 use trogonai_harness_core::app::{
     App as InteractiveApp, AppError as InteractiveAppError, AppProviders as InteractiveProviders,
@@ -272,7 +272,7 @@ fn register_ask_user_question_interactive(
     timer: &Arc<dyn Timer>,
     tracer: &Arc<Tracer>,
     cancel: &CancelToken,
-) {
+) -> Result<(), String> {
     let waker_transcript = Arc::clone(transcript);
     let wake_ui: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
         if let Ok(mut transcript) = waker_transcript.lock() {
@@ -290,7 +290,7 @@ fn register_ask_user_question_interactive(
                 cancel: cancel.clone(),
             },
         ))))
-        .expect("ask_user_question has a distinct shipped name");
+        .map_err(|error| error.to_string())
 }
 
 /// Owned seams a background thread resolves a startup credential from.
@@ -616,6 +616,8 @@ impl NotificationProvider for NativeNotifications<'_> {
 
 impl InteractiveNotificationProvider for NativeNotifications<'_> {
     fn configure_lifecycle(&self) -> Result<HookRuntimeView, DuplicateHandlerNameError> {
+        let sink = Arc::clone(&self.sink) as Arc<dyn NotificationSink>;
+        let turn_end = Arc::new(TurnEnd::new(Arc::clone(&sink)));
         let Some(mut runtime) = self
             .lifecycle_runtime
             .lock()
@@ -623,11 +625,10 @@ impl InteractiveNotificationProvider for NativeNotifications<'_> {
             .take()
         else {
             return Err(DuplicateHandlerNameError {
-                name: HandlerName::new(TURN_END_HANDLER).expect("the production notification handler name is valid"),
+                name: trogonai_harness_contracts::hook::Hook::name(turn_end.as_ref()).clone(),
             });
         };
-        let sink = Arc::clone(&self.sink) as Arc<dyn NotificationSink>;
-        runtime.register_post_turn_end(Arc::new(TurnEnd::new(Arc::clone(&sink))))?;
+        runtime.register_post_turn_end(turn_end)?;
         runtime.register_attention_required(Arc::new(Attention::new(sink)))?;
         trogonai_harness_cli::hook_component_selection::register(&mut runtime)?;
         Ok(runtime.freeze())
@@ -1363,15 +1364,14 @@ struct NativeSessionCommandState {
 
 impl NativeSessionCommandState {
     /// The state a run starts in.
-    fn from_startup(startup: &StartupState) -> Self {
-        Self {
-            model: SettingsModel::new(&startup.selected_model)
-                .unwrap_or_else(|_| SettingsModel::new(DEFAULT_MODEL).expect("the default model is a valid name")),
+    fn from_startup(startup: &StartupState) -> Result<Self, trogonai_harness_config::InvalidFieldError> {
+        Ok(Self {
+            model: SettingsModel::new(&startup.selected_model).or_else(|_| SettingsModel::new(DEFAULT_MODEL))?,
             effort: startup.effort.clone(),
             fast_mode: startup.fast_mode,
             permission_mode: startup.permission_mode,
             prompt_history_enabled: startup.prompt_history_enabled,
-        }
+        })
     }
 }
 
@@ -1505,7 +1505,7 @@ impl McpServerAuthentication for NativeMcpAuthentication<'_, '_> {
             .servers
             .iter()
             .position(|candidate| candidate.config.name == name)
-            .expect("authentication_server returned a server from this runtime");
+            .ok_or_else(|| McpCommandProviderError::failed("McpServerNotFound"))?;
 
         if self.expected_authority.as_ref().is_some_and(|expected| {
             expected.is_retiring() || expected.id() != runtime.servers[server_index].authority.id()
@@ -6026,10 +6026,10 @@ impl NativeAppRuntimeComposition<'_> {
                 .session_catalog_warmup
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !warmup.as_ref().is_some_and(|task| task.handle.is_finished()) {
+            let Some(completed) = warmup.take_if(|task| task.handle.is_finished()) else {
                 return;
-            }
-            warmup.take().expect("the completed task remains installed")
+            };
+            completed
         };
         let result = completed.handle.join();
         let next = {
@@ -6757,7 +6757,7 @@ impl NativeAppRuntimeComposition<'_> {
     ) {
         let workspace = self.workspace_root.to_string_lossy();
         let mut labels = self.historical_session_labels.borrow_mut();
-        if call.name.as_str() == "shell"
+        if trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str())
             || trogonai_harness_contracts::is_captured_command_call(call.name.as_str(), &call.arguments_json)
         {
             labels.record(call, result);
@@ -7133,7 +7133,10 @@ impl NativeAppRuntimeComposition<'_> {
                 Ok(true)
             }
             DecisionEvent::Answered(answer) => {
-                let request_id = prompt.request().expect("an answered approval has a request").id();
+                let request_id = prompt
+                    .request()
+                    .ok_or_else(|| "an answered approval has no request".to_owned())?
+                    .id();
                 let response = prompt.decision().response(answer);
                 prompt.clear_after_accepted_submission(self.tracer.as_ref());
                 drop(prompt);
@@ -7447,8 +7450,11 @@ impl NativeAppRuntimeComposition<'_> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .map(|writable| writable.active_id().clone())
-            .unwrap_or_else(|| SessionId::new("native-interactive").expect("the fallback session id is valid"));
+            .map(|writable| writable.active_id().clone());
+        let session_id = match session_id {
+            Some(session_id) => session_id,
+            None => SessionId::new("native-interactive").map_err(|error| error.to_string())?,
+        };
         let context = ToolContext {
             cancel: self.cancel.clone(),
             trace_parent: None,
@@ -7518,6 +7524,7 @@ impl NativeAppRuntimeComposition<'_> {
             state: live_authority
                 .and_then(|authority| authority.permission_state.as_deref())
                 .or(Some(&session_permissions)),
+            answered_now: None,
             review: &review,
             sandbox_default: HostSandboxDefault::None,
             mode,
@@ -7852,7 +7859,7 @@ impl NativeAppRuntimeComposition<'_> {
         let options = ResumeOptions {
             allow_large_legacy: false,
             seed_preferences: Some(trogonai_harness_session::DurableSessionPreferences::new(
-                ModelId::new(DEFAULT_MODEL).expect("the default model is valid"),
+                ModelId::new(DEFAULT_MODEL).map_err(|error| error.to_string())?,
             )),
             log: SessionLogOptions::default(),
             keep_recorded_workspace: false,
@@ -7903,7 +7910,7 @@ impl NativeAppRuntimeComposition<'_> {
             &conversation_language,
             &permissions,
             trogonai_harness_session::DurableSessionPreferences::new(
-                ModelId::new(DEFAULT_MODEL).expect("the default model is valid"),
+                ModelId::new(DEFAULT_MODEL).map_err(|error| error.to_string())?,
             ),
         );
         if let Some(startup) = self.startup() {
@@ -7942,7 +7949,7 @@ impl NativeAppRuntimeComposition<'_> {
             });
         }
         *self.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(
-            trogonai_harness_session::NativeWritableSession::from_event_log(started.session),
+            trogonai_harness_session::NativeWritableSession::from_conversation(started.session),
         );
         Ok(())
     }
@@ -8662,7 +8669,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         let command_text =
             trogonai_harness_terminal::text::CommandText::new(command).map_err(|error| error.to_string())?;
         let route = PromptRoute {
-            model: ModelId::new(DEFAULT_MODEL).expect("the default model is valid"),
+            model: ModelId::new(DEFAULT_MODEL).map_err(|error| error.to_string())?,
             authorization: trogonai_harness_types::ProviderAuthorization::HostManaged,
             credential_source: None,
         };
@@ -9420,7 +9427,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         let options = ResumeOptions {
             allow_large_legacy: false,
             seed_preferences: Some(trogonai_harness_session::DurableSessionPreferences::new(
-                ModelId::new(DEFAULT_MODEL).expect("the default model is valid"),
+                ModelId::new(DEFAULT_MODEL).map_err(|error| error.to_string())?,
             )),
             log: SessionLogOptions::default(),
             keep_recorded_workspace: false,
@@ -10668,17 +10675,15 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             std::str::from_utf8(&source.bytes)
                 .ok()
                 .and_then(|source| trogonai_harness_session::resume_view::RenderedText::capture(source).ok())
-                .map(|text| {
-                    (
+                .and_then(|text| {
+                    Some((
                         trogonai_harness_session::Capture {
-                            terminal_rows: NonZeroU16::new(transcript.layout.rows())
-                                .expect("the transcript layout has rows"),
-                            terminal_cols: NonZeroU16::new(transcript.layout.cols())
-                                .expect("the transcript layout has columns"),
+                            terminal_rows: NonZeroU16::new(transcript.layout.rows())?,
+                            terminal_cols: NonZeroU16::new(transcript.layout.cols())?,
                             complete: text.complete(),
                         },
                         text.into_text(),
-                    )
+                    ))
                 })
         };
         let mut writable = self.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -10750,7 +10755,8 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             cancel: self.cancel.clone(),
             trace_parent: None,
             host: self.host.clone(),
-            session_id: SessionId::new("native-interactive").expect("the native interactive session id is valid"),
+            session_id: SessionId::new("native-interactive")
+                .map_err(|error| trogonai_harness_agent::parallel_execution::ToolRunError::Failed(error.to_string()))?,
             call_id: request.call.id.clone(),
             mode: PermissionMode::Ask,
             workspace_roots: vec![self.workspace_root.clone()],
@@ -10941,11 +10947,15 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             } else {
                 Vec::new()
             };
-            let pending = slot.take().expect("the completed attempt still owns its events");
+            let pending = slot
+                .take()
+                .ok_or_else(|| "the completed MCP authentication attempt is gone".to_owned())?;
             if let Ok(mut view) = self.mcp_menu_view.lock() {
                 view.set_sign_in(None);
             }
-            let outcome = pending.join_and_take();
+            let outcome = pending
+                .join_and_take()
+                .ok_or_else(|| "the MCP authentication thread ended without an outcome".to_owned())?;
             let completion = if let Some(runtime) = runtime {
                 if let Some(slot) = runtime
                     .servers
@@ -11747,8 +11757,10 @@ fn run_native_interactive(
             return 1;
         }
     };
-    let workspace_root = SessionWorkspaceRoot::new(&machine.working_directory.to_string_lossy())
-        .expect("the process working directory is an absolute session workspace");
+    let Some(workspace_root) = SessionWorkspaceRoot::new(&machine.working_directory.to_string_lossy()) else {
+        let _ = write_real_stderr("trogonai-agent: the working directory is not an absolute session workspace\n");
+        return 1;
+    };
     let session_store =
         trogonai_harness_session::store::SessionStore::new(sessions_root, workspace_root, migration_settings);
     let session_tracer = Arc::new(machine.tracer());
@@ -11811,9 +11823,13 @@ fn run_native_interactive(
         &machine.working_directory,
         session.conversation_language(),
         session.permissions(),
-        trogonai_harness_session::DurableSessionPreferences::new(
-            ModelId::new(DEFAULT_MODEL).expect("the default model is valid"),
-        ),
+        trogonai_harness_session::DurableSessionPreferences::new(match ModelId::new(DEFAULT_MODEL) {
+            Ok(model) => model,
+            Err(error) => {
+                let _ = write_real_stderr(&format!("trogonai-agent: {error}\n"));
+                return 1;
+            }
+        }),
     );
     record_starting_route(&mut initial_state.preferences, &interactive_startup);
     let mut interrupted_hint = None;
@@ -11839,7 +11855,7 @@ fn run_native_interactive(
                     prior,
                     fresh_session: started.session.active_id().clone(),
                 });
-                Some(trogonai_harness_session::NativeWritableSession::from_event_log(
+                Some(trogonai_harness_session::NativeWritableSession::from_conversation(
                     started.session,
                 ))
             }
@@ -11932,14 +11948,26 @@ fn run_native_interactive(
         .with_profile_directory(profile.store.profile_directory()),
     );
     let session_title_generation = {
-        let paths = machine.config_paths().expect("the interactive workspace root is valid");
+        let paths = match machine.config_paths() {
+            Ok(paths) => paths,
+            Err(error) => {
+                let _ = write_real_stderr(&format!("trogonai-agent: {error}\n"));
+                return 1;
+            }
+        };
         let settings_store = profile.settings_store(machine);
         let loader = SettingsLoader::new(&paths, machine.files.clone());
         let environment = machine.environment.as_ref();
         let detailed = match settings_store.as_ref() {
-            Some(store) => block_on(loader.reading_profile(store).detailed(environment))
-                .expect("settings load succeeds for session titles"),
-            None => block_on(loader.detailed(environment)).expect("settings load succeeds for session titles"),
+            Some(store) => block_on(loader.reading_profile(store).detailed(environment)),
+            None => block_on(loader.detailed(environment)),
+        };
+        let detailed = match detailed {
+            Ok(detailed) => detailed,
+            Err(error) => {
+                let _ = write_real_stderr(&format!("trogonai-agent: {error}\n"));
+                return 1;
+            }
         };
         launch
             .modifiers
@@ -11997,7 +12025,7 @@ fn run_native_interactive(
     {
         let mut transcript = interactive_transcript
             .lock()
-            .expect("the initial transcript is available");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         transcript.store.collapse_tool_calls = interactive_startup.collapse_tool_calls;
         if interactive_startup.collapse_tool_calls {
             transcript.store.presentation_mode = trogonai_harness_render::retired_settings::PresentationMode::Minimal;
@@ -12173,13 +12201,22 @@ fn run_native_interactive(
     let diagnostics = SessionTraceJournal::new(SessionTraceDiagnostics::new());
     interactive_worker
         .lock()
-        .expect("the interactive worker lock is not poisoned during construction")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .set_compaction_journal(Arc::clone(&diagnostics) as Arc<dyn CompactionJournal>);
     {
-        let mut worker = interactive_worker.lock().expect("interactive worker lock");
+        let mut worker = interactive_worker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         worker.sync_queued_prompt_effort(&interactive_startup.effort);
         worker.sync_queued_prompt_fast_mode(interactive_startup.fast_mode);
     }
+    let session_commands = match NativeSessionCommandState::from_startup(&interactive_startup) {
+        Ok(state) => state,
+        Err(error) => {
+            let _ = write_real_stderr(&format!("trogonai-agent: {error}\n"));
+            return 1;
+        }
+    };
     let runtime = NativeAppRuntimeComposition {
         program_status: Arc::new(Mutex::default()),
         clock: machine.clock.as_ref(),
@@ -12220,7 +12257,7 @@ fn run_native_interactive(
         credits: Some(&credits),
         model_catalog: Some(&credits),
         model_catalog_warmup: Some(Arc::new(gateway_pool::BlockingModelCatalogSource::new(credits.clone()))),
-        session_commands: std::sync::Mutex::new(NativeSessionCommandState::from_startup(&interactive_startup)),
+        session_commands: std::sync::Mutex::new(session_commands),
         settings_catalog: std::sync::Mutex::new(native_settings_catalog(&interactive_startup)),
         settings_menu: std::sync::Mutex::new(SettingsMenu::default()),
         statusline_menu: std::sync::Mutex::new(trogonai_harness_config::menu::statusline_menu()),

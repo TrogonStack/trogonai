@@ -85,8 +85,9 @@ use crate::visual_layout::SkillTokenSpan;
 mod constants;
 pub use constants::RESUME_PUBLICATION_ROWS_PER_FRAME;
 use constants::{
-    CANCELLED_GLYPH, COMPLETED_GLYPH, DEFAULT_DIM_STYLE, DEFAULT_HINT_STYLE, DEFAULT_RED_STYLE, DEFAULT_RESET_STYLE,
-    DEFAULT_SYSTEM_NOTICE_TEXT_STYLE, DEFAULT_WARNING_STYLE, DEFERRED_GLYPH, DENIED_GLYPH, UNKNOWN_GLYPH,
+    CANCELLED_GLYPH, COMPLETED_GLYPH, DEFAULT_DIM_STYLE, DEFAULT_HINT_STYLE, DEFAULT_LAYOUT, DEFAULT_RED_STYLE,
+    DEFAULT_RESET_STYLE, DEFAULT_SYSTEM_NOTICE_TEXT_STYLE, DEFAULT_WARNING_STYLE, DEFERRED_GLYPH, DENIED_GLYPH,
+    UNKNOWN_GLYPH,
 };
 
 fn default_transcript_styles() -> Styles<'static> {
@@ -1434,12 +1435,6 @@ pub struct TranscriptRuntime {
     /// Whether committed publication projection must be rebuilt before paint.
     pub publication_projection_invalid: bool,
 }
-
-/// The terminal a transcript assumes until the first real size arrives.
-const DEFAULT_LAYOUT: Layout = match Layout::from_size(24, 80, 4) {
-    Ok(layout) => layout,
-    Err(_) => panic!("a 24-row terminal holds a 4-row footer"),
-};
 
 impl Default for TranscriptRuntime {
     fn default() -> Self {

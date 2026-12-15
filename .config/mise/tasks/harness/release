@@ -18,6 +18,25 @@ if [[ -n "${TARGET:-}" ]]; then
     release_dir="target/${TARGET}/release"
 fi
 
+# The file-tool, check and host-native components also ship precompiled for the
+# target, so the binary loads them without compiling (a host that cannot run that code
+# compiles the component instead). They are compiled here, from the components
+# just built, into a directory nothing else writes (outside target/components,
+# which the component cache and provenance records cover): the binary trusts this code
+# as its own, so it must come from these components and this release.
+precompiled="$(realpath -m "target/precompiled-components/${TARGET:-$(rustc -vV | sed -n 's/^host: //p')}")"
+rm -rf "$precompiled"
+precompile=()
+for name in workspace-read list-files grep glob write edit create-folder delete rename copy check; do
+    precompile+=("$components/trogonai-$name-tool.wasm")
+done
+for name in contract-checker contract-approver herdr-hook otlp-exporter; do
+    precompile+=("$components/trogonai-$name.wasm")
+done
+cargo run --release --quiet -p trogonai-harness-tool-roles --bin trogonai-precompile-components -- \
+    "${precompiled##*/}" "$precompiled" "${precompile[@]}"
+
+TROGONAI_AGENT_EMBED_PRECOMPILED_TOOL_COMPONENTS="$precompiled" \
 TROGONAI_AGENT_EMBED_HERDR_HOOK="$components/trogonai-herdr-hook.wasm" \
 TROGONAI_AGENT_EMBED_CONTRACT_CHECKER="$components/trogonai-contract-checker.wasm" \
 TROGONAI_AGENT_EMBED_CONTRACT_APPROVER="$components/trogonai-contract-approver.wasm" \

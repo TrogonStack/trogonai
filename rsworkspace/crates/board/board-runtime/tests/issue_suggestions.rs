@@ -145,7 +145,7 @@ async fn command(store: &Store, caller: &Scope, action: Command, key: Option<&st
 
 #[tokio::test]
 async fn suggestion_permissions_competition_manual_changes_and_operator_retry_survive_restart() -> Result<()> {
-    let broker = common::Server::start().await;
+    let broker = common::Server::start_restartable().await;
     let store = Store::open(broker.jetstream().await).await?;
     let owner = caller("owner");
     let reviewer = caller("reviewer");

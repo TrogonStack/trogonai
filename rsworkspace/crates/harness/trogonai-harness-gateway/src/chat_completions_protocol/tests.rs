@@ -101,6 +101,51 @@ fn no_reasoning_effort_is_sent_unless_one_is_configured() {
     assert!(body.get("reasoning_effort").is_none());
 }
 
+fn a_request_offering_one_tool(choice: ToolChoice) -> RequestData {
+    let mut request = test_request();
+    request.tools.advertised.push(ToolSpec {
+        name: ToolName::new("read_file").expect("tool"),
+        description: "Read a file.".to_owned(),
+        input_schema: json!({"type": "object", "properties": {}}),
+        risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
+        permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
+    });
+    request.tool_choice = choice;
+    request
+}
+
+fn body_for(request: &RequestData, tool_choice_mode: ToolChoiceMode) -> Value {
+    serde_json::from_str(
+        &build_request(
+            request,
+            Options {
+                tool_choice_mode,
+                ..Options::default()
+            },
+        )
+        .expect("body"),
+    )
+    .expect("json")
+}
+
+#[test]
+fn choosing_no_tool_keeps_the_tool_list_and_says_none_where_the_route_sends_tool_choice() {
+    let working = body_for(&a_request_offering_one_tool(ToolChoice::Auto), ToolChoiceMode::Send);
+    let last_word = body_for(&a_request_offering_one_tool(ToolChoice::None), ToolChoiceMode::Send);
+
+    assert_eq!(last_word["tools"], working["tools"]);
+    assert_eq!(last_word["tool_choice"], "none");
+}
+
+#[test]
+fn choosing_no_tool_still_drops_the_tools_where_the_route_cannot_say_none() {
+    let last_word = body_for(&a_request_offering_one_tool(ToolChoice::None), ToolChoiceMode::Omit);
+
+    assert!(last_word.get("tools").is_none(), "{last_word}");
+    assert!(last_word.get("tool_choice").is_none(), "{last_word}");
+}
+
 #[test]
 fn single_system_messages_leaves_one_instruction_as_it_is() {
     let mut request = test_request();

@@ -36,6 +36,7 @@ fn a_live_turn_is_scoped_to_the_interactive_session_it_belongs_to() {
 
 use std::cell::{Cell, RefCell};
 
+use trogonai_harness_agent::parallel_execution::InnerToolUsageSink as _;
 use trogonai_harness_session::{RecoveryCheckpoint, RecoveryCheckpointDisposition, TurnAuthority};
 use trogonai_harness_types::ProviderId;
 use trogonai_harness_types::UserTurn;
@@ -355,7 +356,16 @@ fn test_session_stores_over(
     sessions: Arc<dyn trogonai_harness_host::PrivateDirHandle>,
     checkpoint: Option<RecoveryCheckpoint>,
 ) -> InitializeSessionStoresFn<trogonai_harness_host::memory::OfflineTransport> {
-    let checkpoint = Rc::new(checkpoint);
+    test_session_stores_preparing(sessions, move |state| {
+        state.recovery_checkpoint = checkpoint.clone();
+    })
+}
+
+/// The same double, opening a session `prepare` has already written to.
+fn test_session_stores_preparing(
+    sessions: Arc<dyn trogonai_harness_host::PrivateDirHandle>,
+    prepare: impl Fn(&mut trogonai_harness_session::DurableSessionState) + 'static,
+) -> InitializeSessionStoresFn<trogonai_harness_host::memory::OfflineTransport> {
     Rc::new(move |ctx| {
         let mut state = trogonai_harness_session::DurableSessionState::new(
             test_session_id(),
@@ -363,7 +373,7 @@ fn test_session_stores_over(
             trogonai_harness_types::UnixMillis::new(100),
             trogonai_harness_session::DurableSessionPreferences::new(ModelId::new("r-model").expect("a model name")),
         );
-        state.recovery_checkpoint = checkpoint.as_ref().clone();
+        prepare(&mut state);
         let root = trogonai_harness_session::root::SessionsRoot::over(
             trogonai_harness_host::private_state::PrivateStore::new(Arc::clone(&sessions)),
             "/home/ada",
@@ -1832,6 +1842,105 @@ fn tools_all_offers_what_an_unattended_run_holds_back() {
     );
 }
 
+/// The tools the first provider request of a real `--no-save` turn declares,
+/// by name, alongside that request's raw body.
+fn first_request_tools(args: &[&str], registry: trogonai_harness_tooling::Registry) -> (Vec<String>, String) {
+    let reply = concat!(
+        "data: {\"type\":\"text-delta\",\"id\":\"t1\",\"delta\":\"done\"}\n\n",
+        "data: {\"type\":\"finish\",\"finishReason\":{\"unified\":\"stop\"}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let transport = SharedScriptedTransport::new(
+        trogonai_harness_host::memory::ScriptedTransport::new().answering(
+            trogonai_harness_host::memory::ScriptedReply::new(200)
+                .header("content-type", "text/event-stream")
+                .body(reply.as_bytes()),
+        ),
+    );
+    let process: ProcessQueuedPromptFn<SharedScriptedTransport> =
+        Rc::new(|ctx, semantic, lifecycle, config, queued| {
+            Box::pin(crate::ask::agent_deps::process_queued_prompt_default(
+                ctx, semantic, lifecycle, config, queued,
+            ))
+        });
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_scripted(transport.clone(), process);
+    deps.tool_registry = registry;
+    let config_deps = ScriptedAskConfigDeps::new(transport.clone());
+    let resolver = config_deps.credential_resolver();
+    let mut argv = vec!["--no-save".to_owned()];
+    argv.extend(args.iter().map(|arg| (*arg).to_owned()));
+    argv.push("hello".to_owned());
+
+    let code = run_with_deps(&argv, config_deps.config(&resolver), deps).expect("the turn runs");
+
+    assert_eq!(code, 0);
+    let sent = transport.sent();
+    let raw = String::from_utf8_lossy(sent[0].body.as_deref().expect("the model request has a body")).into_owned();
+    let body: serde_json::Value = serde_json::from_str(&raw).expect("the model request is JSON");
+    let names = body["tools"]
+        .as_array()
+        .expect("the model request declares its tools")
+        .iter()
+        .map(|tool| tool["name"].as_str().expect("a declared tool has a name").to_owned())
+        .collect();
+    (names, raw)
+}
+
+fn shipped_registry() -> trogonai_harness_tooling::Registry {
+    crate::ask::test_fixtures::shipped_registry_over(
+        "/tmp/trogonai-test/skills",
+        "/workspace",
+        &Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new()),
+    )
+}
+
+#[test]
+fn an_unattended_runs_first_request_offers_the_shipped_tools_it_does_not_hold_back() {
+    let (names, raw) = first_request_tools(&[], shipped_registry());
+
+    assert!(names.iter().any(|name| name == "read_file"), "saw {names:?}");
+    for absent in [
+        "run_command",
+        "terminal",
+        "web_search",
+        "memory",
+        "semantic_search",
+        "open_file",
+    ] {
+        assert!(
+            !names.iter().any(|name| name == absent),
+            "an unattended run's request does not offer {absent}, saw {names:?}"
+        );
+    }
+    assert!(!raw.contains("gateway.perplexity_search"));
+}
+
+#[test]
+fn a_tools_all_runs_first_request_offers_what_an_unattended_run_holds_back() {
+    let (names, _) = first_request_tools(&["--tools", "all"], shipped_registry());
+
+    for name in ["memory", "semantic_search", "open_file", "read_file"] {
+        assert!(
+            names.iter().any(|offered| offered == name),
+            "--tools all offers {name}, saw {names:?}"
+        );
+    }
+}
+
+#[test]
+fn a_runs_first_request_offers_the_registry_it_was_given() {
+    let registry = file_component_registry(
+        &["read_file"],
+        "/w",
+        &trogonai_harness_host::memory::MemoryFileSystem::new().with_directory("/w"),
+    );
+
+    let (names, _) = first_request_tools(&[], registry);
+
+    assert!(names.iter().any(|name| name == "read_file"), "saw {names:?}");
+    assert!(!names.iter().any(|name| name == "run_command"), "saw {names:?}");
+}
+
 #[test]
 fn a_tools_value_that_is_neither_all_nor_adjustments_is_invalid_ask_args() {
     let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
@@ -2483,6 +2592,83 @@ fn an_acknowledged_yolo_run_stays_silent_and_a_terminal_run_colors_unless_told_n
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(YOLO_WARNING)
     );
+}
+
+#[test]
+fn a_resumed_session_counts_its_tokens_from_the_replies_it_persisted() {
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
+        crate::ask::test_fixtures::test_process_queued_prompt(),
+    );
+    deps.initialize_session_stores = test_session_stores_preparing(
+        trogonai_harness_host::private_state::memory::MemoryPrivateDir::with_mode(
+            trogonai_harness_host::Mode::PRIVATE_DIR,
+        ),
+        |state| {
+            for byte in [41, 42] {
+                state
+                    .reply_usage
+                    .record(trogonai_harness_session::reply_usage::ReplyUsage {
+                        id: trogonai_harness_session::event_log::EventIdentifier::from_bytes([byte; 16]),
+                        usage: trogonai_harness_types::ProviderUsage {
+                            input_tokens: Some(700),
+                            output_tokens: Some(300),
+                            ..Default::default()
+                        },
+                    })
+                    .expect("distinct receipts");
+            }
+        },
+    );
+    let open = Rc::clone(&deps.initialize_session_stores);
+    let mut ctx = AskContext::new(config_deps.config(&resolver), deps, PathBuf::from("/w"));
+
+    futures_executor::block_on(open(&mut ctx)).expect("the session opens");
+
+    assert_eq!(ctx.tokens_spent().spent(), 2000);
+}
+
+#[test]
+fn a_resumed_session_counts_the_model_calls_its_tools_made_in_an_earlier_process() {
+    let sessions: Arc<dyn trogonai_harness_host::PrivateDirHandle> =
+        trogonai_harness_host::private_state::memory::MemoryPrivateDir::with_mode(
+            trogonai_harness_host::Mode::PRIVATE_DIR,
+        );
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
+        crate::ask::test_fixtures::test_process_queued_prompt(),
+    );
+    deps.initialize_session_stores = test_session_stores_preparing(Arc::clone(&sessions), |_| {});
+    let open = Rc::clone(&deps.initialize_session_stores);
+    let mut earlier = AskContext::new(config_deps.config(&resolver), deps, PathBuf::from("/w"));
+    futures_executor::block_on(open(&mut earlier)).expect("the session opens");
+    earlier.record(
+        &trogonai_harness_types::ToolName::new("web_search").expect("a tool name"),
+        &trogonai_harness_types::ToolUsage {
+            input_tokens: 700,
+            output_tokens: 300,
+            web_search_requests: 0,
+        },
+    );
+    futures_executor::block_on(earlier.persist_tool_usage()).expect("the tool's spend is saved");
+    let saved = read_back_state(&sessions).reply_usage;
+
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
+        crate::ask::test_fixtures::test_process_queued_prompt(),
+    );
+    deps.initialize_session_stores = test_session_stores_preparing(
+        trogonai_harness_host::private_state::memory::MemoryPrivateDir::with_mode(
+            trogonai_harness_host::Mode::PRIVATE_DIR,
+        ),
+        move |state| state.reply_usage = saved.clone(),
+    );
+    let open = Rc::clone(&deps.initialize_session_stores);
+    let mut resumed = AskContext::new(config_deps.config(&resolver), deps, PathBuf::from("/w"));
+    futures_executor::block_on(open(&mut resumed)).expect("the session resumes");
+
+    assert_eq!(resumed.tokens_spent().spent(), 1000);
 }
 
 /// What the test is about survives the substitution, because it is about the classification rather than the cause: a fresh run reports the failure and keeps going without saving, a requested resume raises it and says nothing.
@@ -7095,7 +7281,15 @@ fn a_model_reaches_an_mcp_tool_by_way_of_capability_search() {
             "--yolo".to_owned(),
             "what does the docs server offer".to_owned(),
         ],
-        config_deps.config(&resolver),
+        crate::ask::run::Config {
+            // This test reaches its tool by search; the scripted server answers one catalog read
+            // per step, so nothing may be offered up front.
+            context_limit_overrides: vec![trogonai_harness_config::context_limits::LimitOverride {
+                name: trogonai_harness_config::context_limits::Name::McpUpfrontSchemaBytes,
+                limit: trogonai_harness_config::context_limits::Limit::Bytes(0),
+            }],
+            ..config_deps.config(&resolver)
+        },
         deps,
     )
     .unwrap_or_else(|error| {
@@ -9182,9 +9376,9 @@ fn a_subagent_call_a_permission_rule_denies_never_reaches_the_shipped_tool() {
 /// finding: does a shipped, unconfigured `trogonai` (no rule, no grant, the
 /// default `PermissionMode::Auto`) actually write a file to disk for a
 /// `write_file` call the model asks for, the same way it currently
-/// refuses `skill`/`subagent`? `write_file` is a mutation tool
-/// (`trogonai_harness_contracts::mutation::is_mutation_tool`), so `RuleGate::evaluate`
-/// (`trogonai_harness_permissions/src/gate.rs`) never reaches the generic
+/// refuses `skill`/`subagent`? `write_file` declares a file mutation
+/// (`Tool::file_mutation`), so dispatch asks `RuleGate::evaluate_file_mutation`
+/// (`trogonai_harness_permissions/src/gate.rs`), which never reaches the generic
 /// `ToolSpec.risk`-only `fallback` skill/subagent hit: it takes the
 /// `decide_mutation` branch instead, which is a separate decision tree
 /// keyed on `FileTargetPolicy` and has no dependence on `ToolRisk` or

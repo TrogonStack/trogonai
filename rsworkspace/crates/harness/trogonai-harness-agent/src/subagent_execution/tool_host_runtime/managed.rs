@@ -15,7 +15,7 @@ use trogonai_harness_contracts::permission::PermissionMode;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_permissions::root_context::RootUserContext;
 use trogonai_harness_session::log::Options as SessionLogOptions;
-use trogonai_harness_session::start::{StartError, start_writable_session};
+use trogonai_harness_session::start::{StartError, start_child_session};
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::store_types::{ResumeOptions, ResumeTarget};
 use trogonai_harness_session::writable::SessionHost;
@@ -516,7 +516,7 @@ impl ManagedExecutionPersistence for NativeManagedExecutionPersistence<'_> {
         let ManagedChildStart {
             root_id,
             child_id,
-            work_id,
+            work_id: _,
             defaults,
             timestamp_ms,
             request: _,
@@ -527,14 +527,8 @@ impl ManagedExecutionPersistence for NativeManagedExecutionPersistence<'_> {
             None => self.sessions.workspace_root().clone(),
             Some(worktree) => worktree.workspace_root().ok_or(ManagedRuntimeError::StateUnavailable)?,
         };
-        let state = fresh_managed_child_state(
-            child_id.clone(),
-            workspace_root,
-            WorkId::new(work_id.to_owned()).map_err(|_| ManagedRuntimeError::StateUnavailable)?,
-            defaults,
-            timestamp_ms,
-        );
-        match start_writable_session(self.sessions, state, &self.start.options, self.start.wait.clone(), host).await {
+        let state = fresh_managed_child_state(child_id.clone(), workspace_root, defaults, timestamp_ms);
+        match start_child_session(self.sessions, state, &self.start.options, host).await {
             Ok(mut writable) => writable.log_mut().park(),
             Err(StartError::Start(trogonai_harness_session::writable::SessionStartError::AlreadyExists)) => {}
             Err(_) => return Err(ManagedRuntimeError::StateUnavailable),

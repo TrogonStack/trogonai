@@ -134,6 +134,119 @@ fn a_repository_the_command_names_only_by_expansion_leaves_the_list_incomplete()
 }
 
 #[test]
+fn a_command_named_only_by_an_expansion_leaves_the_list_incomplete() {
+    let files = two_repositories();
+    for command in [
+        "GIT=git; \"$GIT\" fetch origin",
+        "$GIT fetch",
+        "GIT=git \"$GIT\" fetch",
+        "npm test && ${GIT:-git} fetch",
+        "echo hi\n$GIT fetch",
+        "`which git` fetch",
+        "$(command -v git) fetch",
+        "sudo \"$GIT\" fetch",
+        "env -i \"$GIT\" fetch",
+        "eval \"$CMD\"",
+        "~/bin/g fetch",
+    ] {
+        assert!(
+            fetch_in(&files, command).repository_git_programs_incomplete,
+            "{command}"
+        );
+    }
+    for command in [
+        "npm test \"$ARGS\"",
+        "FOO=$BAR npm test",
+        "\"npm\" test",
+        "echo \"$HOME\" && npm test",
+        "git fetch \"$REMOTE\"",
+    ] {
+        assert!(
+            !fetch_in(&files, command).repository_git_programs_incomplete,
+            "an expansion that names no command leaves no doubt: {command}"
+        );
+    }
+}
+
+#[test]
+fn an_expansion_after_a_keyword_a_redirection_or_a_prefix_option_still_names_a_command() {
+    let files = two_repositories();
+    for command in [
+        "sudo -u root \"$GIT\" fetch",
+        "nice -n 5 $GIT fetch",
+        "GIT=git; cd /b; nice -n 5 \"$GIT\" fetch origin",
+        "env -u HOME \"$GIT\" fetch",
+        "GIT=git; cd /b; env -i -u HOME \"$GIT\" fetch origin",
+        "> /tmp/log \"$GIT\" fetch",
+        "2>/dev/null \"$GIT\" fetch",
+        "{ \"$GIT\" fetch; }",
+        "( $GIT fetch )",
+        "if true; then \"$GIT\" fetch; fi",
+        "for r in a; do $GIT fetch; done",
+        "while false; do :; done; until true; do \"$GIT\" fetch; done",
+        "if \"$GIT\" fetch; then :; fi",
+    ] {
+        assert!(
+            fetch_in(&files, command).repository_git_programs_incomplete,
+            "{command}"
+        );
+    }
+    for command in [
+        "npm test > \"$LOG\"",
+        "sudo -u root npm test",
+        "if true; then npm test \"$A\"; fi",
+    ] {
+        assert!(
+            !fetch_in(&files, command).repository_git_programs_incomplete,
+            "an expansion that names no command leaves no doubt: {command}"
+        );
+    }
+}
+
+#[test]
+fn a_script_handed_to_eval_or_a_shell_is_read_as_a_command() {
+    let files = two_repositories();
+    for command in [
+        "eval '\"$G\" fetch'",
+        "eval \\\"\\$G\\\" fetch",
+        "sh -c '\"$G\" fetch'",
+        "bash -lc '$G fetch'",
+        "/bin/sh -c 'cd /b && \"$G\" fetch'",
+        "sh -c \"$SCRIPT\"",
+        "CMD='git fetch origin'; cd /b; sh -c \"$CMD\"",
+        "cd /b; sh -c \"echo $CMD\"",
+        "cd /b; eval echo \"$CMD\"",
+        "\"sh\" -c '\"$G\" fetch'",
+        "'eval' '\"$G\" fetch'",
+        "bash --norc -c '$G fetch'",
+        "bash -o pipefail -c '$G fetch'",
+        "sh 2>/dev/null -c '$G fetch'",
+        "sh -c'$G fetch'",
+        "sh -c 'echo hi'\n\"$G\" fetch",
+        "eval echo hi\n\"$G\" fetch",
+    ] {
+        assert!(
+            fetch_in(&files, command).repository_git_programs_incomplete,
+            "{command}"
+        );
+    }
+    for command in ["eval 'npm test'", "sh -c 'npm test \"$A\"'"] {
+        assert!(
+            !fetch_in(&files, command).repository_git_programs_incomplete,
+            "a script that names its commands leaves no doubt: {command}"
+        );
+    }
+    for command in ["sh -c 'echo hi'\ngit -C /b fetch", "eval echo hi\ngit -C /b fetch"] {
+        assert!(
+            git_targets(command, Path::new("/w"))
+                .dirs
+                .contains(&PathBuf::from("/b")),
+            "the command after the script's line is still read: {command}"
+        );
+    }
+}
+
+#[test]
 fn a_directory_change_git_may_not_run_after_leaves_the_list_incomplete() {
     let files = two_repositories();
     for command in [
@@ -154,6 +267,12 @@ fn a_directory_change_git_may_not_run_after_leaves_the_list_incomplete() {
         assert!(
             fetch_in(&files, command).repository_git_programs_incomplete,
             "{command}"
+        );
+    }
+    for command in ["cd /b; npm test", "cd \"$DIR\" || npm test", "cd ../b | npm test"] {
+        assert!(
+            !fetch_in(&files, command).repository_git_programs_incomplete,
+            "a directory change no git runs after is no doubt about git: {command}"
         );
     }
     let chained = fetch_in(&files, "cd /b && git fetch && git status");

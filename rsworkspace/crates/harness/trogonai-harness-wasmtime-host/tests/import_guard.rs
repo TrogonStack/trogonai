@@ -4,6 +4,8 @@
 //! lines. These tests cover the routes a grep misses: a dependency interface
 //! that `use`s a filesystem type, and a nested component inside a composition.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use support::{recorded_components, required_component};

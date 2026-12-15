@@ -285,7 +285,7 @@ async fn task_rows_advance_when_the_work_link_checkpoint_is_unreadable() -> Resu
 }
 
 #[tokio::test]
-async fn an_undecodable_legacy_mutation_is_checkpointed() -> Result<()> {
+async fn an_undecodable_mutation_is_checkpointed() -> Result<()> {
     let broker = common::Server::start().await;
     let js = broker.jetstream().await;
     let store = Store::open(js.clone()).await?;

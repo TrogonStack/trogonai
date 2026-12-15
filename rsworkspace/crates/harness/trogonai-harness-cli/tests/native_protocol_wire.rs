@@ -1285,9 +1285,11 @@ fn controlled_acp_command(scratch: &Scratch) -> Command {
 
 fn controlled_provider_settings(scratch: &Scratch, model: &ProtocolModel) {
     private_modes::create_private_dir_all(scratch.0.join(".trogonai-agent")).unwrap();
+    // These sessions reach the echo tool by search, step by step; none is offered up front.
     private_json(
         &scratch.0.join(".trogonai-agent/settings.json"),
         &json!({"provider":"wire","models":{"wire":"wire/model"},"session_titles":false,"context":false,
+        "context_limits":{"mcp_upfront_schema_bytes":0},
         "permission_mode":"ask","permission":{"*":"deny","capability_search":"allow","mcp_select_tool":"allow","mcp_wire_echo_0":"ask"},
         "providers":{"wire":{"protocol":"openai-chat-completions","base_url":model.url,"auth":{"type":"none"},"tool_choice_mode":"send","model_metadata":{"wire/model":{"context_window":65536,"max_output_tokens":4096,"supports_tool_use":true}}}}}),
     );
@@ -1855,6 +1857,17 @@ struct ShellApprovalAcpCall {
 
 #[cfg(unix)]
 impl ShellApprovalAcpCall {
+    /// `shell_session` for a step that names a field only it takes, `shell` otherwise.
+    fn tool_name(&self, request: &Value) -> &'static str {
+        let arguments = self.arguments(request);
+        let interactive = arguments.as_object().is_some_and(|object| {
+            ["tty", "chars", "shell", "reload", "profile"]
+                .iter()
+                .any(|field| object.contains_key(*field))
+        });
+        if interactive { "shell_session" } else { "shell" }
+    }
+
     fn arguments(&self, request: &Value) -> Value {
         if let ShellApprovalAcpInput::Exact(arguments) = &self.input {
             return arguments.clone();
@@ -1950,7 +1963,7 @@ impl ProtocolModel {
                     if answered {
                         (json!({"content":format!("TROGONAI_ACP_SHELL_DONE {}",call.id)}), "stop")
                     } else {
-                        model_call(call.id, "shell", call.arguments(&request))
+                        model_call(call.id, call.tool_name(&request), call.arguments(&request))
                     }
                 };
                 let body = format!(
@@ -2111,7 +2124,7 @@ impl ShellApprovalAcp {
                     observed.iter().any(|seen| seen["method"] == "session/update"
                         && seen["params"]["sessionId"] == self.session
                         && seen["params"]["update"]["toolCallId"] == call
-                        && seen["params"]["update"]["name"] == "shell"
+                        && seen["params"]["update"]["name"] == expected.tool_name(&actual_request)
                         && seen["params"]["update"]["status"] == "pending"
                         && seen["params"]["update"]["rawInput"] == frame["params"]["toolCall"]["rawInput"]),
                     "{observed:?}"

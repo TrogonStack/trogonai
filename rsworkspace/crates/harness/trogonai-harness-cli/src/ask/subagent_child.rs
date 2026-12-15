@@ -299,15 +299,20 @@ where
         );
 
         let local_usage = self.ctx.local_usage(admission.model.as_str());
+        let prompt_policy = self
+            .ctx
+            .cfg
+            .prompt_policy
+            .for_route(&self.ctx.provider, &admission.model);
         let config = Config {
             host,
             tools,
-            system_prompt: self.ctx.cfg.prompt_policy.system_prompt().to_owned(),
+            system_prompt: prompt_policy.system_prompt().to_owned(),
             skills_prompt_section: self.ctx.subagent_skills_prompt.clone(),
+            skills_omitted: self.ctx.subagent_skills_omitted,
             explicit_skills_prompt_section: self.ctx.subagent_explicit_skills_prompt.clone(),
-            turn_guidance: self.ctx.cfg.prompt_policy.turn_guidance().to_owned(),
-            definition: Some(self.ctx.cfg.prompt_policy.digest()),
-            gateway_tools_json: trogonai_harness_gateway::tool_declarations_json(&child_projection.tools),
+            turn_guidance: prompt_policy.turn_guidance().to_owned(),
+            definition: Some(prompt_policy.digest()),
             custom_tool_guidance: child_projection.guidance,
             context_providers: &[],
             context_enabled: self.ctx.context_enabled,
@@ -334,6 +339,14 @@ where
             // A child is held to the run's cap and to its own, whichever is
             // tighter: delegating must not be a way around either.
             agent_step_limit: self.ctx.agent_step_limit.tighter(self.ctx.subagent_step_limit),
+            turn_tokens: self.ctx.turn_tokens,
+            // A child has no ceiling of its own here; it draws on the run's.
+            session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
+            parent_budget: Some(trogonai_harness_agent::session_spend::SessionBudget::new(
+                self.ctx.tokens_spent(),
+                self.ctx.session_tokens,
+                None,
+            )),
             access_scope: Some(self.ctx.workspace_access.scope(project_root.clone())),
             context_limits: self.ctx.context_limits,
             agent_stream_provider: trogonai_harness_agent::attempt_loop::TurnProviders::serving(self.ctx),

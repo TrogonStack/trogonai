@@ -5,7 +5,7 @@ use trogon_decider_runtime::{CommandError, ConflictRetryLimit};
 pub(super) use trogonai_proto::issues::state_v1::issue_root_attempt_entry::Phase;
 use trogonai_proto::issues::{LedgerEvent, v1};
 pub(super) mod constants;
-pub(crate) mod history;
+mod reservations;
 use super::{Book, STREAM};
 use crate::{
     Family, Store,
@@ -100,16 +100,13 @@ impl Store {
 
     async fn claim_issue_root(&self, board: &str, attempt: &v1::IssueRootAttempt, action: ClaimAction) -> Result<()> {
         let root = &attempt.root;
-        if action == ClaimAction::Acquire {
-            self.backfill_batch_root(board, root).await?;
-        }
         let holder = format!("{board}/issue/{root}/{}", attempt.attempt_id);
         for (key, owner) in [
             (thread_identity(root)?, format!("{board}/{root}")),
             (message_identity(root)?, root.clone()),
         ] {
             ensure!(
-                self.transfer_claim(board, &key, &owner, &holder, action, None).await? == Reserved::Held,
+                self.transfer_claim(board, &key, &owner, &holder, action).await? == Reserved::Held,
                 RootError::Taken
             );
         }
@@ -121,7 +118,7 @@ impl Store {
         if let Err(error) = self.claim_issue_root(board, attempt, ClaimAction::Acquire).await {
             if matches!(error.downcast_ref::<RootError>(), Some(RootError::Taken)) {
                 self.record_root_attempt(board, attempt, Action::Cancel).await?;
-                self.recover_issue_root(board, attempt).await?;
+                Box::pin(self.recover_issue_root(board, attempt)).await?;
             }
             return Err(error);
         }
@@ -139,14 +136,13 @@ impl Store {
             .values()
             .filter(|entry| entry.phase != Phase::Finished)
         {
-            self.recover_issue_root(board, &entry.attempt).await?;
+            Box::pin(self.recover_issue_root(board, &entry.attempt)).await?;
         }
         Ok(())
     }
 
     pub(super) async fn recover_issue_root(&self, board: &str, attempt: &v1::IssueRootAttempt) -> Result<()> {
-        self.recover_issue_root_at(board, attempt, crate::clock::clock_ms()?)
-            .await
+        Box::pin(self.recover_issue_root_at(board, attempt, crate::clock::clock_ms()?)).await
     }
 
     pub(super) async fn recover_issue_root_at(

@@ -450,7 +450,7 @@ impl Runtime {
 
     /// Admits and starts a captured execution, or observes the existing identical one.
     pub async fn start_captured(&self, input: StartCapturedInput) -> Result<PreparedSnapshot, ManagedExecutionError> {
-        if input.yield_time_ms > contract::MAX_YIELD_TIME_MS {
+        if input.yield_time_ms > contract::MAX_WAIT_CEILING_MS {
             return Err(ManagedExecutionError::InvalidYieldTime);
         }
         let presentation = contract::initial_presentation(input.yield_time_ms);
@@ -719,6 +719,26 @@ impl Runtime {
         let entry = self.entry(&input.execution_id)?;
         self.apply_tty_update(&entry, &input).await?;
         self.prepare_snapshot_for_entry(&entry)
+    }
+
+    /// Forgets a TTY execution that was registered but never published, as when the run that
+    /// registered it fails before returning.
+    pub async fn discard_unpublished_tty(&self, execution_id: &str) {
+        let entry = {
+            let mut data = self.lock();
+            let unpublished = data.entries.get(execution_id).is_some_and(|entry| {
+                let entry = entry.lock();
+                entry.backend == Backend::Tty && !entry.published_running
+            });
+            if !unpublished {
+                return;
+            }
+            data.entries.remove(execution_id)
+        };
+        let capture = entry.and_then(|entry| entry.lock().capture.take());
+        if let Some(mut capture) = capture {
+            capture.discard().await;
+        }
     }
 
     /// Updates only the lifecycle observation of a TTY execution.

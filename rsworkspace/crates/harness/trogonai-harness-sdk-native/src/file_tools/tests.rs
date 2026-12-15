@@ -6,6 +6,7 @@ use trogonai_harness_types::ToolName;
 use super::*;
 
 use crate::constants::FILE_TOOL_COMPONENTS;
+use trogonai_harness_tool_roles::EmbeddedComponent;
 
 /// The directory `mise run components` builds into, when it has been run.
 fn built() -> Option<PathBuf> {
@@ -34,10 +35,10 @@ fn the_components_serve_the_read_only_file_tools_in_the_workspace() {
         .iter()
         .map(|name| std::fs::read(directory.join(name)).expect("a built component"))
         .collect();
-    let components: Vec<(&str, &[u8])> = FILE_TOOL_COMPONENTS
+    let components: Vec<EmbeddedComponent<'_>> = FILE_TOOL_COMPONENTS
         .iter()
         .zip(&bytes)
-        .map(|(name, bytes)| (*name, bytes.as_slice()))
+        .map(|(name, bytes)| EmbeddedComponent::new(name, bytes))
         .collect();
     let compiled = compile_embedded_tool_components(&components, None).expect("compiled");
     let workspace = std::env::temp_dir().canonicalize().expect("a canonical temp directory");
@@ -68,6 +69,6 @@ fn the_components_serve_the_read_only_file_tools_in_the_workspace() {
 #[cfg(trogonai_sdk_embedded_file_tools)]
 #[test]
 fn the_carried_components_are_the_listed_components() {
-    let carried: Vec<&str> = EMBEDDED.expect("carried").iter().map(|(name, _)| *name).collect();
+    let carried: Vec<&str> = EMBEDDED.expect("carried").iter().map(EmbeddedComponent::name).collect();
     assert_eq!(carried, FILE_TOOL_COMPONENTS);
 }

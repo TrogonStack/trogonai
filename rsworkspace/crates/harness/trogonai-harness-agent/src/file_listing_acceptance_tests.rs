@@ -283,31 +283,55 @@ fn run_listing(case: ListingCase) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_allowed_small_listing_reaches_the_next_request_and_durable_history() {
     run_listing(ListingCase::Small);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn exactly_a_hundred_visible_entries_do_not_report_false_omission() {
     run_listing(ListingCase::Exact);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_hundred_and_one_entries_report_the_visible_limit_without_claiming_full_coverage() {
     run_listing(ListingCase::Overflow);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn ignored_names_do_not_spend_visible_slots_or_trigger_false_omission() {
     run_listing(ListingCase::Ignored);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_denied_external_listing_never_enumerates_or_probes_child_entries() {
     run_listing(ListingCase::Denied);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn configured_policy_denial_prevents_listing_or_probing_an_in_workspace_directory() {
     run_listing(ListingCase::PolicyDenied);
 }

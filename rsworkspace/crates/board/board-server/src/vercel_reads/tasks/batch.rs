@@ -36,15 +36,6 @@ use crate::vercel_reads::{
     },
 };
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct QuarantinedBatchItem {
-    id: String,
-    status: &'static str,
-    error: &'static str,
-    item_index: usize,
-}
-
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Create {
@@ -137,7 +128,7 @@ pub(in crate::vercel_reads) async fn create(
             .await
             .map_err(write_error)?
     {
-        return view(&reads, &caller, scope.as_ref(), receipt, Some(&request))
+        return Box::pin(view(&reads, &caller, scope.as_ref(), receipt, Some(&request)))
             .await
             .map(|view| (StatusCode::OK, view));
     }
@@ -166,7 +157,7 @@ pub(in crate::vercel_reads) async fn create(
             return Err(INVALID);
         }
         let mut content = parse_content(task.text, !task.attachments.is_empty())?;
-        mentions::settle(&reads, &caller, scope.as_ref(), &mut content, None).await?;
+        Box::pin(mentions::settle(&reads, &caller, scope.as_ref(), &mut content, None)).await?;
         let needs = task
             .needs
             .into_iter()
@@ -191,7 +182,7 @@ pub(in crate::vercel_reads) async fn create(
             },
         });
     }
-    resolve_needs(&reads, &caller, scope.as_ref(), external).await?;
+    Box::pin(resolve_needs(&reads, &caller, scope.as_ref(), external)).await?;
     let receipt = reads
         .gateway
         .store
@@ -221,7 +212,7 @@ pub(in crate::vercel_reads) async fn create(
                 write_error(error)
             }
         })?;
-    view(&reads, &caller, scope.as_ref(), receipt, Some(&request))
+    Box::pin(view(&reads, &caller, scope.as_ref(), receipt, Some(&request)))
         .await
         .map(|view| (StatusCode::CREATED, view))
 }
@@ -246,7 +237,7 @@ pub(in crate::vercel_reads) async fn read(
         .await
         .map_err(write_error)?
         .ok_or(BATCH_MISSING)?;
-    view(&reads, &caller, scope.as_ref(), receipt, query.request.as_deref()).await
+    Box::pin(view(&reads, &caller, scope.as_ref(), receipt, query.request.as_deref())).await
 }
 
 async fn view(
@@ -278,16 +269,7 @@ async fn view(
     }
     let mut tasks = Vec::with_capacity(receipt.threads.len());
     let mut blocks = None;
-    for (index, thread) in receipt.threads.into_iter().enumerate() {
-        if receipt.quarantined_item_indexes.contains(&(index as u32)) {
-            tasks.push(super::super::wire::encode(QuarantinedBatchItem {
-                id: thread,
-                status: "quarantined",
-                error: "historical_root_conflict",
-                item_index: index,
-            })?);
-            continue;
-        }
+    for thread in receipt.threads {
         let history = store
             .read_thread_history(&reads.board, reader, &thread)
             .await
@@ -296,7 +278,7 @@ async fn view(
         load_block_reader(reads, &mut blocks, [root]).await?;
         tasks.push(message_view(reads, &history, &thread, root, blocks.as_ref()));
     }
-    refresh_message_authors(reads, caller, scope, &mut tasks).await?;
+    Box::pin(refresh_message_authors(reads, caller, scope, &mut tasks)).await?;
     Ok(Json(super::super::wire::encode(
         super::super::wire::BatchTasksResponse { tasks },
     )?))

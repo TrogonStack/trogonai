@@ -363,55 +363,6 @@ async fn concurrent_dependency_commands_cannot_create_a_cycle() {
 }
 
 #[tokio::test]
-async fn next_graph_writer_recovers_an_interrupted_accepted_intent() {
-    let server = common::Server::start().await;
-    let js = server.jetstream().await;
-    let store = Store::open(js.clone()).await.unwrap();
-    store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create {
-                name: "Recovery".into(),
-            },
-        })
-        .await
-        .unwrap();
-    let first = store.thread(BOARD, &create(WORK)).await.unwrap();
-    store.thread(BOARD, &create(REVIEW)).await.unwrap();
-    let graph = js.get_key_value("board-task-needs").await.unwrap();
-    graph
-        .put(
-            format!("graph.{BOARD}"),
-            serde_json::to_vec(&serde_json::json!({
-                "command":set_needs(WORK,REVIEW),"expected":first.stream_position.as_u64()
-            }))
-            .unwrap()
-            .into(),
-        )
-        .await
-        .unwrap();
-    assert!(store.thread(BOARD, &set_needs(REVIEW, WORK)).await.is_err());
-    assert!(
-        store
-            .thread_state(BOARD, WORK)
-            .await
-            .unwrap()
-            .task()
-            .unwrap()
-            .needs()
-            .iter()
-            .any(|need| need == REVIEW)
-    );
-    let queue = TaskQueue::open(&store).await.unwrap();
-    assert!(
-        queue
-            .validate_needs(BOARD, REVIEW, &BTreeSet::from([WORK.into()]))
-            .await
-            .is_err()
-    );
-}
-
-#[tokio::test]
 async fn expired_lease_becomes_claimable_without_a_message_from_the_old_worker() {
     let server = common::Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
@@ -578,48 +529,6 @@ async fn retry_recovers_a_claim_interrupted_after_pin_or_after_grant() {
                 .is_err()
         );
     }
-}
-
-#[tokio::test]
-async fn imports_legacy_claim_slots_and_requires_a_receipt_for_a_winner() {
-    let server = common::Server::start().await;
-    let js = server.jetstream().await;
-    let store = Store::open(js.clone()).await.unwrap();
-    store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create { name: "legacy".into() },
-        })
-        .await
-        .unwrap();
-    store.thread(BOARD, &create(WORK)).await.unwrap();
-    let queue = TaskQueue::open(&store).await.unwrap();
-    let bucket = js.get_key_value("board-task-needs").await.unwrap();
-    let req = ClaimNext {
-        actor: "a".into(),
-        channel: "dev".into(),
-        labels: Default::default(),
-        lease_ms: 60000,
-        wait_ms: 0,
-        idempotency_key: "k".into(),
-    };
-    let key = format!("claim.{BOARD}.YQ.aw");
-    let candidate = serde_json::json!({"thread":WORK,"revision":store.thread_state(BOARD,WORK).await.unwrap().root().unwrap().revision});
-    let slot = |won| serde_json::to_vec(&serde_json::json!({"request":req,"candidate":candidate,"won":won})).unwrap();
-    bucket.put(&key, slot(true).into()).await.unwrap();
-    assert!(
-        queue
-            .claim_next(BOARD, &req)
-            .await
-            .unwrap_err()
-            .downcast_ref::<board_runtime::tasks::LegacyClaimCorrupt>()
-            .is_some()
-    );
-    assert!(bucket.get(&key).await.unwrap().is_some());
-    bucket.put(&key, slot(false).into()).await.unwrap();
-    let (_, won) = queue.claim_next(BOARD, &req).await.unwrap().unwrap();
-    assert_eq!(won.task().unwrap().attempts(), 1);
-    assert!(bucket.get(&key).await.unwrap().is_none());
 }
 
 #[cfg(feature = "test-support")]
@@ -841,168 +750,6 @@ async fn renewal_racing_expiry_never_expires_the_extended_lease() {
 }
 
 #[tokio::test]
-async fn claim_poll_imports_an_idle_slot_and_recovers_a_legacy_winner_even_if_duration_now_overflows() {
-    let server = common::Server::start().await;
-    let js = server.jetstream().await;
-    let store = Store::open(js.clone()).await.unwrap();
-    store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create { name: "legacy".into() },
-        })
-        .await
-        .unwrap();
-    let queue = TaskQueue::open(&store).await.unwrap();
-    let kv = js.get_key_value("board-task-needs").await.unwrap();
-    let first = ClaimNext {
-        actor: "a".into(),
-        channel: "dev".into(),
-        labels: Default::default(),
-        lease_ms: 1000,
-        wait_ms: 0,
-        idempotency_key: "i".into(),
-    };
-    let idle = format!("claim.{BOARD}.YQ.aQ");
-    kv.put(
-        &idle,
-        serde_json::to_vec(&serde_json::json!({"request":first,"candidate":null,"won":false}))
-            .unwrap()
-            .into(),
-    )
-    .await
-    .unwrap();
-    assert!(queue.claim_next(BOARD, &first).await.unwrap().is_none());
-    assert!(kv.get(&idle).await.unwrap().is_none());
-    let req = ClaimNext {
-        lease_ms: u64::MAX - 1,
-        idempotency_key: "w".into(),
-        ..first
-    };
-    let created = store.thread(BOARD, &create(WORK)).await.unwrap();
-    let revision = created.state.root().unwrap().revision;
-    let grant = ThreadCommand {
-        actor: "a".into(),
-        idempotency_key: Some("board.claim-next.w".into()),
-        action: ThreadAction::ClaimReady {
-            if_revision: revision,
-            lease_ms: req.lease_ms,
-            now_ms: 1,
-        },
-        ..create(WORK)
-    };
-    store.thread(BOARD, &grant).await.unwrap();
-    let won = format!("claim.{BOARD}.YQ.dw");
-    kv.put(
-        &won,
-        serde_json::to_vec(
-            &serde_json::json!({"request":req,"candidate":{"thread":WORK,"revision":revision},"won":true}),
-        )
-        .unwrap()
-        .into(),
-    )
-    .await
-    .unwrap();
-    let (id, state) = queue
-        .claim_next(BOARD, &req)
-        .await
-        .expect("recover the stored grant")
-        .expect("legacy winner");
-    assert_eq!(id, WORK);
-    assert_eq!(state.task().unwrap().attempts(), 1);
-    assert!(kv.get(&won).await.unwrap().is_none());
-}
-
-#[tokio::test]
-async fn legacy_graph_drain_distinguishes_obsolete_intents_from_matching_receipts() {
-    for applied in [false, true] {
-        let server = common::Server::start().await;
-        let js = server.jetstream().await;
-        let store = Store::open(js.clone()).await.unwrap();
-        store
-            .board(&BoardCommand {
-                board_id: BOARD.into(),
-                action: BoardAction::Create { name: "legacy".into() },
-            })
-            .await
-            .unwrap();
-        let first = store.thread(BOARD, &create(WORK)).await.unwrap();
-        store.thread(BOARD, &create(REVIEW)).await.unwrap();
-        let intent = set_needs(WORK, REVIEW);
-        if applied {
-            store.thread(BOARD, &intent).await.unwrap();
-        } else {
-            let other = ThreadCommand {
-                action: ThreadAction::Task {
-                    command: TaskCommand::Claim { lease_ms: 60000 },
-                    now_ms: crate_time(),
-                },
-                idempotency_key: None,
-                ..create(WORK)
-            };
-            store.thread(BOARD, &other).await.unwrap();
-        }
-        let key = format!("graph.{BOARD}");
-        let kv = js.get_key_value("board-task-needs").await.unwrap();
-        kv.put(
-            &key,
-            serde_json::to_vec(&serde_json::json!({"command":intent,"expected":first.stream_position.as_u64()}))
-                .unwrap()
-                .into(),
-        )
-        .await
-        .unwrap();
-        TaskQueue::open(&store).await.unwrap().tick(BOARD).await.unwrap();
-        assert!(kv.get(&key).await.unwrap().is_none());
-        assert_eq!(
-            store
-                .thread_state(BOARD, WORK)
-                .await
-                .unwrap()
-                .task()
-                .unwrap()
-                .needs()
-                .contains(&REVIEW.into()),
-            applied
-        );
-    }
-}
-
-#[tokio::test]
-async fn corrupt_legacy_graph_slot_does_not_block_tick_or_claim() {
-    let server = common::Server::start().await;
-    let js = server.jetstream().await;
-    let store = Store::open(js.clone()).await.unwrap();
-    store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create { name: "legacy".into() },
-        })
-        .await
-        .unwrap();
-    store.thread(BOARD, &create(WORK)).await.unwrap();
-    let kv = js.get_key_value("board-task-needs").await.unwrap();
-    let key = format!("graph.{BOARD}");
-    let revision = kv.put(&key, "bad graph".into()).await.unwrap();
-    let error = store.thread(BOARD, &set_needs(WORK, REVIEW)).await.unwrap_err();
-    let intent = error
-        .downcast_ref::<board_runtime::tasks::LegacyGraphIntentDecodeError>()
-        .unwrap();
-    assert_eq!((&intent.key, intent.revision), (&key, revision));
-    let queue = TaskQueue::open(&store).await.unwrap();
-    queue.tick(BOARD).await.unwrap();
-    let req = ClaimNext {
-        actor: "worker".into(),
-        channel: "dev".into(),
-        labels: Default::default(),
-        lease_ms: 60000,
-        wait_ms: 0,
-        idempotency_key: "claim".into(),
-    };
-    assert_eq!(queue.claim_next(BOARD, &req).await.unwrap().unwrap().0, WORK);
-    assert!(kv.get(&key).await.unwrap().is_some());
-}
-
-#[tokio::test]
 async fn historical_replay_preserves_completed_dependent_and_its_proof() {
     let server = common::Server::start().await;
     let js = server.jetstream().await;
@@ -1132,17 +879,6 @@ async fn equal_observation_fences_an_older_opposite_dependency_value() {
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn resumed_pin_starts_lease_at_dispatch() {
-    resume_pin(false).await;
-}
-
-#[cfg(feature = "test-support")]
-#[tokio::test]
-async fn missing_candidate_can_be_replaced() {
-    resume_pin(true).await;
-}
-
-#[cfg(feature = "test-support")]
-async fn resume_pin(missing: bool) {
     let server = common::Server::start().await;
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
@@ -1153,7 +889,7 @@ async fn resume_pin(missing: bool) {
         })
         .await
         .unwrap();
-    let created = store.thread(BOARD, &create(WORK)).await.unwrap();
+    store.thread(BOARD, &create(WORK)).await.unwrap();
     let queue = TaskQueue::open(&store).await.unwrap();
     let req = ClaimNext {
         actor: "a".into(),
@@ -1163,21 +899,9 @@ async fn resume_pin(missing: bool) {
         wait_ms: 0,
         idempotency_key: "k".into(),
     };
-    let candidate =
-        serde_json::json!({"thread":if missing {REVIEW} else {WORK},"revision":created.state.root().unwrap().revision});
-    let kv = js.get_key_value("board-task-needs").await.unwrap();
-    kv.put(
-        format!("claim.{BOARD}.YQ.aw"),
-        serde_json::to_vec(&serde_json::json!({"candidate":candidate,"won":false,"request":req}))
-            .unwrap()
-            .into(),
-    )
-    .await
-    .unwrap();
-    if !missing {
+    {
         let mut before = TaskQueue::open(&store).await.unwrap();
         // Pin a fresh request on the ready task, then let the pin age before resuming.
-        kv.delete(format!("claim.{BOARD}.YQ.aw")).await.unwrap();
         before.interrupt_at(board_runtime::tasks::TaskInterruption::AfterPin);
         assert!(before.claim_next(BOARD, &req).await.is_err());
         let stream = js.get_stream("BOARD_EVENTS").await.unwrap();
@@ -1205,7 +929,7 @@ async fn resume_pin(missing: bool) {
 }
 
 #[tokio::test]
-async fn reactor_imports_legacy_cursor_once_and_checkpoints_empty_ranges() {
+async fn reactor_starts_from_the_beginning_and_checkpoints_empty_ranges() {
     let server = common::Server::start().await;
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
@@ -1216,18 +940,8 @@ async fn reactor_imports_legacy_cursor_once_and_checkpoints_empty_ranges() {
         })
         .await
         .unwrap();
-    let at = store
-        .thread(BOARD, &create(WORK))
-        .await
-        .unwrap()
-        .stream_position
-        .as_u64();
+    store.thread(BOARD, &create(WORK)).await.unwrap();
     let queue = TaskQueue::open(&store).await.unwrap();
-    let kv = js.get_key_value("board-task-needs").await.unwrap();
-    let key = format!("v2.reactor.{BOARD}");
-    kv.put(&key, at.to_string().into()).await.unwrap();
-    queue.tick(BOARD).await.unwrap();
-    kv.put(&key, "bad cursor".into()).await.unwrap();
     let latest = store
         .thread(BOARD, &create(REVIEW))
         .await
@@ -1253,7 +967,7 @@ async fn reactor_imports_legacy_cursor_once_and_checkpoints_empty_ranges() {
         <trogonai_proto::board::tasks::v1::ReactorCursorImported as buffa::Message>::decode_from_slice(&first.payload)
             .unwrap()
             .source_sequence,
-        at
+        0
     );
     let checkpoint = stream
         .raw_message_builder()

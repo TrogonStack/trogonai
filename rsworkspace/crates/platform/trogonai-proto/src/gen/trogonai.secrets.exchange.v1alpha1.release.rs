@@ -268,8 +268,6 @@ pub mod release_location {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::release_location::Value;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::release_location::Value as ValueView;
 }
 /// Caller: the egress proxy, asking for one credential value it is about to
 /// place in one outbound request. Core NATS request/reply only, so the value
@@ -856,6 +854,4 @@ pub mod resolve_for_release_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::resolve_for_release_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::resolve_for_release_response::Result as ResultView;
 }

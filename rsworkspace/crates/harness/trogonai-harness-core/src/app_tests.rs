@@ -3505,7 +3505,7 @@ fn application_accessors_return_the_shipped_prompt_and_commands() {
     .expect("the application initializes");
 
     assert_eq!(
-        app.prompt_policy().system_prompt(),
+        app.prompt_policy().shared().system_prompt(),
         builtin_prompt::gateway_system_prompt()
     );
     assert_eq!(app.slash_registry(), SLASH_REGISTRY);

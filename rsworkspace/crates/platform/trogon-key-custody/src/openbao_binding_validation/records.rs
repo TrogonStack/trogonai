@@ -78,6 +78,7 @@ impl ValidationReceiptRecord {
             .iter()
             .map(|value| match pb::KeyCapability::from_i32(*value) {
                 Some(pb::KeyCapability::EnvelopeWrapping) => Some(KeyCapability::EnvelopeWrapping),
+                Some(pb::KeyCapability::JwsSigning) => Some(KeyCapability::JwsSigning),
                 _ => None,
             })
             .collect()
@@ -109,6 +110,7 @@ pub(crate) fn capability_values(capabilities: &[KeyCapability]) -> Vec<i32> {
         .iter()
         .map(|capability| match capability {
             KeyCapability::EnvelopeWrapping => pb::KeyCapability::EnvelopeWrapping.to_i32(),
+            KeyCapability::JwsSigning => pb::KeyCapability::JwsSigning.to_i32(),
         })
         .collect()
 }

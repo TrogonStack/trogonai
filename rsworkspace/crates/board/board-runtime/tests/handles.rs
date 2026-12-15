@@ -8,11 +8,16 @@ use board_domain::{
     handle::{HandleError, HandleOwner},
     watcher::Owner,
 };
-use board_runtime::{Store, handles};
+use board_runtime::Store;
 use futures_util::TryStreamExt;
 use sha2::{Digest, Sha256};
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
+
+/// A fixed expiry far in the future (2100-01-01 UTC). Deriving it from the clock on each call
+/// made two owners built a second apart compare unequal, so a repeated reservation or a
+/// resolved owner could mismatch the expected value.
+const DELEGATED_UNTIL: u64 = 4_102_444_800;
 
 fn owner(id: &str) -> Owner {
     Owner {
@@ -20,7 +25,7 @@ fn owner(id: &str) -> Owner {
         github: None,
         profile: None,
         delegated_cap: Some([Permission::Read].into()),
-        delegated_until: Some(handles::now().unwrap() + 600),
+        delegated_until: Some(DELEGATED_UNTIL),
     }
 }
 
@@ -101,35 +106,14 @@ async fn only_the_holder_releases_an_issued_handle() {
 }
 
 #[tokio::test]
-async fn a_legacy_stored_handle_imports_once_and_never_returns_after_release() {
+async fn an_expired_delegation_does_not_resolve() {
     let broker = common::Server::start().await;
     let js = broker.jetstream().await;
-    let legacy = js
-        .create_key_value(async_nats::jetstream::kv::Config {
-            bucket: "board-handles".into(),
-            history: 1,
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    let token = format!("{}{}", handles::PREFIX, URL_SAFE_NO_PAD.encode([7u8; 32]));
-    let handle = key(&token);
-    let record = serde_json::json!({ "board": BOARD, "owner": owner("alice") });
-    legacy
-        .put(&handle, serde_json::to_vec(&record).unwrap().into())
-        .await
-        .unwrap();
     let store = Store::open(js.clone()).await.unwrap();
-
-    let (first, second) = tokio::join!(
-        store.handles.resolve(&token, BOARD),
-        store.handles.resolve(&token, BOARD)
-    );
-    assert_eq!(first.unwrap(), Some(owner("alice")));
-    assert_eq!(second.unwrap(), Some(owner("alice")));
-    assert_eq!(events(&js, &handle).await, 1, "the legacy record imports once");
-
-    store.handles.release(&token, holder("alice")).await.unwrap();
+    let expired = Owner {
+        delegated_until: Some(1),
+        ..owner("alice")
+    };
+    let token = store.handles.issue(BOARD, expired).await.unwrap();
     assert_eq!(store.handles.resolve(&token, BOARD).await.unwrap(), None);
-    assert_eq!(events(&js, &handle).await, 2, "a released handle is not imported again");
 }

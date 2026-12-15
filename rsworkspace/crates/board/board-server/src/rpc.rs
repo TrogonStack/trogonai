@@ -3,6 +3,7 @@ use api::grantee::Target as GranteeTarget;
 use api::mutate_board_request::Action as MutateBoardAction;
 use api::write_message_request::Action as WriteMessageAction;
 use board_domain::artifact::ArtifactError;
+use board_domain::gateway_ingress::GatewayIngressError;
 use board_domain::issue::IssueError;
 use board_domain::schedule::ScheduleError;
 use board_domain::schedule::{ScheduleSpec, ScheduleStatus, ScheduleTarget};
@@ -13,6 +14,7 @@ use t::TaskCommand as Cmd;
 mod collaboration;
 mod connector_sources;
 mod enqueue;
+mod gateway_ingress;
 mod issue_artifacts;
 mod issue_catalog;
 mod issue_comments;
@@ -69,9 +71,6 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             };
             return ConnectError::new(code, e.to_string());
         }
-        if let Some(error) = cause.downcast_ref::<board_runtime::issues::HistoricalRootConflictError>() {
-            return ConnectError::new(ErrorCode::FailedPrecondition, error.to_string());
-        }
         if let Some(error @ board_runtime::issues::RootError::Taken) =
             cause.downcast_ref::<board_runtime::issues::RootError>()
         {
@@ -99,6 +98,30 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
         }
         if let Some(e) = cause.downcast_ref::<board_runtime::InvalidRequest>() {
             return invalid(e);
+        }
+        if let Some(e) = cause.downcast_ref::<GatewayIngressError>() {
+            let code = match e {
+                GatewayIngressError::InvalidIntegration
+                | GatewayIngressError::InvalidLocation
+                | GatewayIngressError::InvalidBoard => ErrorCode::InvalidArgument,
+                GatewayIngressError::AlreadyBound => ErrorCode::AlreadyExists,
+                GatewayIngressError::NotBound | GatewayIngressError::NotRecorded => ErrorCode::NotFound,
+                GatewayIngressError::WrongBoard
+                | GatewayIngressError::AlreadyResolved
+                | GatewayIngressError::Expired
+                | GatewayIngressError::NotReplayable
+                | GatewayIngressError::RecordedEventMissing => ErrorCode::FailedPrecondition,
+                GatewayIngressError::ReplayAttemptConflict => ErrorCode::Aborted,
+                GatewayIngressError::StreamMismatch
+                | GatewayIngressError::AlreadyRecorded
+                | GatewayIngressError::NothingExpired
+                | GatewayIngressError::AlreadyLocated
+                | GatewayIngressError::InvalidEvent => ErrorCode::Internal,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<board_runtime::gateway_ingress::GatewayIntegrationNotConsumedError>() {
+            return ConnectError::new(ErrorCode::FailedPrecondition, e.to_string());
         }
         if let Some(e) = cause.downcast_ref::<board_domain::schedule::ScheduleError>() {
             let code = match e {
@@ -128,7 +151,6 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
         }
         if let Some(e) = cause.downcast_ref::<th::ThreadError>() {
             let code = match e {
-                th::ThreadError::HistoricalRootConflict { .. } => ErrorCode::FailedPrecondition,
                 th::ThreadError::TransferFenced | th::ThreadError::Enrolled => ErrorCode::FailedPrecondition,
                 th::ThreadError::Locked | th::ThreadError::WorkloadRequired => ErrorCode::PermissionDenied,
                 th::ThreadError::NoMessage | th::ThreadError::NoTask | th::ThreadError::NoThread => ErrorCode::NotFound,
@@ -360,6 +382,11 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
             lease_ms: c.lease_ms,
         },
         ChangeTaskAction::Complete(c) => Cmd::Complete { epoch: c.epoch },
+        ChangeTaskAction::CompleteWithReply(c) => Cmd::CompleteWithReply {
+            epoch: c.epoch,
+            id: String::new(),
+            markdown: c.markdown,
+        },
         ChangeTaskAction::AcceptReview(c) => Cmd::FinishReview {
             epoch: c.epoch,
             accepted: true,
@@ -371,6 +398,10 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
         ChangeTaskAction::Fail(c) => Cmd::Fail {
             epoch: c.epoch,
             reason: c.reason,
+        },
+        ChangeTaskAction::RecordSession(c) => Cmd::RecordSession {
+            epoch: c.epoch,
+            session: c.session,
         },
         ChangeTaskAction::Release(c) => Cmd::Release { epoch: c.epoch },
         ChangeTaskAction::Block(c) => Cmd::Block {
@@ -568,6 +599,7 @@ fn task_out(task: &t::Task) -> api::Task {
         needs: task.needs().to_vec(),
         lease: lease.into(),
         reason,
+        session: task.session.clone(),
         ..Default::default()
     }
 }
@@ -846,8 +878,7 @@ impl Gateway {
         ) {
             thread.to_owned()
         } else {
-            self.store
-                .resolve_thread_id(board, &caller.access, thread)
+            Box::pin(self.store.resolve_thread_id(board, &caller.access, thread))
                 .await
                 .map_err(service_error)?
         };
@@ -967,7 +998,7 @@ impl Gateway {
         let mut spec = p.spec.into_option().ok_or_else(|| invalid("schedule spec required"))?;
         let attachment_ids = take_attachment_ids(spec.content.as_option_mut());
         let spec = schedule_spec(spec)?;
-        let schedules = board_runtime::schedules::Schedules::open(&self.store)
+        let schedules = Box::pin(board_runtime::schedules::Schedules::open(&self.store))
             .await
             .map_err(service_error)?;
         let view = schedules
@@ -983,7 +1014,7 @@ impl Gateway {
     ) -> ServiceResult<api::Schedule> {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
-        let schedules = board_runtime::schedules::Schedules::open(&self.store)
+        let schedules = Box::pin(board_runtime::schedules::Schedules::open(&self.store))
             .await
             .map_err(service_error)?;
         Response::ok(schedule_out(
@@ -1000,7 +1031,7 @@ impl Gateway {
     ) -> ServiceResult<api::Schedule> {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
-        let schedules = board_runtime::schedules::Schedules::open(&self.store)
+        let schedules = Box::pin(board_runtime::schedules::Schedules::open(&self.store))
             .await
             .map_err(service_error)?;
         Response::ok(schedule_out(
@@ -1017,7 +1048,7 @@ impl Gateway {
     ) -> ServiceResult<api::ListSchedulesResponse> {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
-        let service = board_runtime::schedules::Schedules::open(&self.store)
+        let service = Box::pin(board_runtime::schedules::Schedules::open(&self.store))
             .await
             .map_err(service_error)?;
         let results = service
@@ -1216,9 +1247,7 @@ impl Gateway {
     ) -> ServiceResult<api::Message> {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
-        let thread = self
-            .store
-            .resolve_thread_id(&p.board_id, &caller.access, &p.thread_id)
+        let thread = Box::pin(self.store.resolve_thread_id(&p.board_id, &caller.access, &p.thread_id))
             .await
             .map_err(service_error)?;
         let action = th::ThreadAction::React {
@@ -1296,9 +1325,7 @@ impl Gateway {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
         let mut p = p;
-        p.thread_id = self
-            .store
-            .resolve_thread_id(&p.board_id, &caller.access, &p.thread_id)
+        p.thread_id = Box::pin(self.store.resolve_thread_id(&p.board_id, &caller.access, &p.thread_id))
             .await
             .map_err(service_error)?;
         let (state, permissions) = self
@@ -1429,7 +1456,7 @@ impl Gateway {
             labels: p.labels.into_iter().collect(),
             lease_ms: p.lease_ms,
             wait_ms: p.wait_ms,
-            idempotency_key: p.idempotency_key.unwrap_or_else(|| ulid::Ulid::new().to_string()),
+            idempotency_key: p.idempotency_key.unwrap_or_else(|| ulid::Ulid::generate().to_string()),
         };
         let queue = TaskQueue::open(&self.store).await.map_err(service_error)?;
         let mut out = api::ClaimNextResponse::default();
@@ -1510,7 +1537,7 @@ impl Gateway {
             ))
             .await
         } else {
-            feed.read_scoped(
+            Box::pin(feed.read_scoped(
                 &p.board_id,
                 &caller.access,
                 board_runtime::feed::FeedPage {
@@ -1520,7 +1547,7 @@ impl Gateway {
                 &selector,
                 authenticate,
                 Some(&remote),
-            )
+            ))
             .await
         }
         .map_err(service_error)?;
@@ -1561,9 +1588,7 @@ impl Gateway {
                 .map_err(service_error)?
                 .ok_or_else(|| missing("message not found"))?;
             if let Some(id) = &selector.thread {
-                let requested = self
-                    .store
-                    .resolve_thread_id(&p.board_id, &caller.access, id)
+                let requested = Box::pin(self.store.resolve_thread_id(&p.board_id, &caller.access, id))
                     .await
                     .map_err(service_error)?;
                 if requested != anchor.thread {

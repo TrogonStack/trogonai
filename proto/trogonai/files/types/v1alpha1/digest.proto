@@ -1,0 +1,21 @@
+edition = "2024";
+
+package trogonai.files.types.v1alpha1;
+
+import "buf/validate/validate.proto";
+
+// Digest identifies exact immutable bytes. Same shape as
+// trogonai.connections.types.v1alpha1.Digest, declared here so the Files
+// packages own their value types (ADR#0108, section 3).
+message Digest {
+  // Version 1 accepts only "sha256" with a 32-byte value.
+  string algorithm = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.const = "sha256"
+  ];
+  // Raw digest bytes produced by algorithm over the stored content.
+  bytes value = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).bytes.len = 32
+  ];
+}

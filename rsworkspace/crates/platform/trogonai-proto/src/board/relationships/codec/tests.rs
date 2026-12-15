@@ -142,20 +142,6 @@ fn event_decode_rejects_malformed_payload() {
 }
 
 #[test]
-fn event_decode_does_not_read_legacy_json_kind_names() {
-    let legacy = serde_json::to_vec(&serde_json::json!({
-        "previous": "board/issue-1",
-        "current": "board/issue-2"
-    }))
-    .unwrap();
-
-    assert!(matches!(
-        <v1::RelationshipEvent as EventDecode>::decode(EventData::new("issue.relocated", &legacy)),
-        Ok(EventDecodeOutcome::Skipped)
-    ));
-}
-
-#[test]
 fn child_placement_exposes_all_affected_endpoints() {
     let event = v1::RelationshipEvent {
         event: Some(

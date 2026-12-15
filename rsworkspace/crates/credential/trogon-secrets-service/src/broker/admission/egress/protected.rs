@@ -4,6 +4,7 @@ use std::future::Future;
 use buffa::MessageField;
 use trogon_connector_control::egress_permissions::JetStreamEgressPermissions;
 use trogonai_proto::agents::agents::v1alpha1::{AgentId, AgentRevisionRef};
+use trogonai_proto::connections::grants::v1alpha1::connection_grant_terms;
 use trogonai_proto::connections::types::v1alpha1::{Digest, ProjectResourceParent};
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::policy::egress_permissions::v1alpha1::{EgressHost, egress_destination};
@@ -126,8 +127,12 @@ impl<S: SessionEgressContextSource> EgressPolicyRecordSource for ProtectedSessio
 
 fn session_query(query: &EgressQuery) -> Result<SessionEgressQuery, AdmissionError> {
     let grant = &query.grant;
+    let holder = match grant.holder.as_ref() {
+        Some(connection_grant_terms::Holder::SessionAttempt(holder)) => holder,
+        _ => return Err(AdmissionError::Denied("egress grant holder")),
+    };
     if query.tenant_id.value.is_empty()
-        || grant.execution_attempt_id.is_empty()
+        || holder.execution_attempt_id.is_empty()
         || grant.connection_ref.as_option() != Some(&query.connection_ref)
     {
         return Err(AdmissionError::Denied("egress grant scope"));
@@ -138,13 +143,13 @@ fn session_query(query: &EgressQuery) -> Result<SessionEgressQuery, AdmissionErr
         .filter(|project| project.project_id.as_option().is_some_and(|id| !id.value.is_empty()))
         .cloned()
         .ok_or(AdmissionError::Denied("egress execution project"))?;
-    let session_id = grant
+    let session_id = holder
         .session_id
         .as_option()
         .filter(|session| !session.value.is_empty())
         .cloned()
         .ok_or(AdmissionError::Denied("egress session"))?;
-    let agent_revision = grant
+    let agent_revision = holder
         .agent_revision_ref
         .as_option()
         .filter(|agent| {
@@ -158,7 +163,7 @@ fn session_query(query: &EgressQuery) -> Result<SessionEgressQuery, AdmissionErr
         })
         .cloned()
         .ok_or(AdmissionError::Denied("egress agent revision"))?;
-    let plan_digest = grant
+    let plan_digest = holder
         .plan_digest
         .as_option()
         .filter(|digest| digest.algorithm == "sha256" && digest.value.len() == 32)
@@ -168,7 +173,7 @@ fn session_query(query: &EgressQuery) -> Result<SessionEgressQuery, AdmissionErr
         tenant_id: query.tenant_id.clone(),
         project,
         session_id,
-        execution_attempt_id: grant.execution_attempt_id.clone(),
+        execution_attempt_id: holder.execution_attempt_id.clone(),
         agent_revision,
         plan_digest,
         destination: query.destination.clone(),

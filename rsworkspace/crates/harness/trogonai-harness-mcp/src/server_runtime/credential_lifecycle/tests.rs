@@ -34,7 +34,7 @@ pub(super) fn credentials(token: &str) -> Credentials {
         endpoint: ENDPOINT.to_owned(),
         resource: ENDPOINT.to_owned(),
         issuer: ISSUER.to_owned(),
-        client_id: "client-123".to_owned(),
+        client_id: Some("client-123".to_owned()),
         client_secret: None,
         access_token: Credential::new(token).expect("a token"),
         refresh_token: Some(Credential::new("refresh-1").expect("a token")),
@@ -42,7 +42,7 @@ pub(super) fn credentials(token: &str) -> Credentials {
         token_type: "Bearer".to_owned(),
         token_endpoint_auth_method: "none".to_owned(),
         expires_at_ms: 3_600_000,
-        authorization_endpoint: format!("{ISSUER}/authorize"),
+        authorization_endpoint: Some(format!("{ISSUER}/authorize")),
         token_endpoint: format!("{ISSUER}/token"),
         revocation_endpoint: Some(format!("{ISSUER}/revoke")),
     }
@@ -1113,4 +1113,144 @@ fn a_newer_login_that_is_also_due_is_what_gets_renewed() {
     let body = String::from_utf8_lossy(&body).into_owned();
     assert!(body.contains("refresh_token=refresh-newer"));
     assert_eq!(stored_access_token(&store).as_deref(), Some("access-3"));
+}
+
+#[test]
+fn a_workload_credential_that_ran_out_waits_for_the_refusal_a_fresh_grant_answers() {
+    let http = Arc::new(ScriptedTransport::new());
+    let home = Arc::new(MemoryPrivateDir::new());
+    let cancel = CancelToken::default();
+    let authorizer = authorizer(&http);
+    let store = store(&home);
+    let waiters = NoLegacyUrlWaiters;
+    let lifecycle = CredentialLifecycle {
+        authorizer: &authorizer,
+        store: &store,
+        waiters: &waiters,
+        cancel: &cancel,
+        budget: Duration::from_secs(5),
+    };
+    let mut server = server();
+    server.config.auth = Some(AuthConfig {
+        workload_grant_command: vec!["wag_mint".to_owned()],
+        ..AuthConfig::default()
+    });
+    let mut held = credentials("access-1");
+    held.refresh_token = None;
+    server.auth_credentials = Some(held);
+
+    let renewed = block_on(refresh_shared_credentials(&mut server, &lifecycle, 3_600_000))
+        .expect("an expired workload credential is not a failure");
+    assert!(!renewed);
+    assert_eq!(server.connection.last_error, None, "nobody is told to sign in");
+    assert!(http.sent().is_empty());
+}
+
+#[test]
+fn a_configured_grant_command_outranks_the_automation_switch() {
+    let loopback = "http://127.0.0.1:8080/mcp";
+    let automated = MapEnvironment::new().with("TROGONAI_AGENT_E2E_MCP_AUTH_AUTOMATE", "1");
+    let mut config = server().config;
+
+    assert_eq!(
+        credential_source(&config, loopback, &automated),
+        CredentialSource::Automated
+    );
+    assert_eq!(
+        credential_source(&config, ENDPOINT, &automated),
+        CredentialSource::Browser
+    );
+    assert_eq!(
+        credential_source(&config, loopback, &NoEnvironment),
+        CredentialSource::Browser
+    );
+
+    config.auth = Some(AuthConfig {
+        workload_grant_command: vec!["wag_mint".to_owned()],
+        ..AuthConfig::default()
+    });
+    let command = ["wag_mint".to_owned()];
+    assert_eq!(
+        credential_source(&config, loopback, &automated),
+        CredentialSource::WorkloadGrant { command: &command }
+    );
+    assert_eq!(
+        credential_source(&config, ENDPOINT, &NoEnvironment),
+        CredentialSource::WorkloadGrant { command: &command }
+    );
+}
+
+/// A grant source that remembers what it was asked for.
+#[derive(Default)]
+struct RecordingGrants {
+    asked: std::sync::Mutex<Vec<(String, Vec<String>)>>,
+}
+
+#[async_trait::async_trait]
+impl crate::authorization::WorkloadGrantSource for RecordingGrants {
+    async fn grant(
+        &self,
+        request: &crate::authorization::WorkloadGrantRequest<'_>,
+        _cancel: &CancelToken,
+    ) -> Result<Credential, AuthorizationError> {
+        self.asked
+            .lock()
+            .expect("a test lock")
+            .push((request.audience.to_owned(), request.command.to_vec()));
+        Ok(Credential::new("platform-signed-wag").expect("a grant"))
+    }
+}
+
+#[test]
+fn a_refusal_is_answered_with_the_grant_source_the_runtime_was_given() {
+    let http = Arc::new(
+        ScriptedTransport::new()
+            .answering(ScriptedReply::json(
+                r#"{"resource":"https://mcp.example.com/mcp",
+                    "authorization_servers":["https://auth.example.com"]}"#,
+            ))
+            .answering(ScriptedReply::json(
+                r#"{"issuer":"https://auth.example.com",
+                    "token_endpoint":"https://auth.example.com/token",
+                    "grant_types_supported":["urn:ietf:params:oauth:grant-type:jwt-bearer"]}"#,
+            ))
+            .answering(ScriptedReply::json(
+                r#"{"access_token":"access-wag","token_type":"Bearer","expires_in":300}"#,
+            )),
+    );
+    let home = Arc::new(MemoryPrivateDir::new());
+    let cancel = CancelToken::default();
+    let grants = Arc::new(RecordingGrants::default());
+    let authorizer = authorizer(&http).with_workload_grant_source(Arc::clone(&grants) as _);
+    let store = store(&home);
+    let waiters = NoLegacyUrlWaiters;
+    let lifecycle = CredentialLifecycle {
+        authorizer: &authorizer,
+        store: &store,
+        waiters: &waiters,
+        cancel: &cancel,
+        budget: Duration::from_secs(5),
+    };
+    let mut server = server();
+    server.config.auth = Some(AuthConfig {
+        workload_grant_command: vec!["wag_mint".to_owned(), "--agent".to_owned()],
+        ..AuthConfig::default()
+    });
+
+    let attempted = block_on(authorize_pending_challenge_if_automated(
+        &mut server,
+        &lifecycle,
+        &NoEnvironment,
+    ))
+    .expect("the grant is traded for a token");
+
+    assert!(attempted);
+    assert_eq!(
+        *grants.asked.lock().expect("a test lock"),
+        [(ISSUER.to_owned(), vec!["wag_mint".to_owned(), "--agent".to_owned()])]
+    );
+    let held = server.auth_credentials.as_ref().expect("credentials are installed");
+    assert_eq!(held.access_token.expose(), "access-wag");
+    assert_eq!(held.client_id, None);
+    assert_eq!(held.refresh_token, None);
 }

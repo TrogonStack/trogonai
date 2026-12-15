@@ -152,19 +152,19 @@ pub(super) async fn events(
         .transpose()?;
     let head = request.head().await?;
     let after = match last_event_id.or(request.query.after.as_deref()) {
-        Some(value) => request.position(&caller, value).await?.min(head),
+        Some(value) => Box::pin(request.position(&caller, value)).await?.min(head),
         None => head,
     };
     let last = last_event_id.is_none().then_some(request.query.last).flatten();
     let first = if let Some(last) = last {
-        request.recent(&caller, head, last).await?
+        Box::pin(request.recent(&caller, head, last)).await?
     } else {
         let wait = if sse {
             Duration::ZERO
         } else {
             Duration::from_secs_f64(seconds)
         };
-        request.poll(&caller, after, wait).await?
+        Box::pin(request.poll(&caller, after, wait)).await?
     };
     if sse {
         return Ok(request.sse(first));
@@ -320,10 +320,15 @@ impl EventRequest {
     async fn batch(&self, caller: &Caller, after: u64) -> Result<Vec<ScannedEvent>, ReadError> {
         let board = &self.reads.board;
         let cursor = (after > 0).then(|| Store::thread_read_cursor(board, after));
-        Feed::new(&self.reads.gateway.store)
-            .scan_page(board, &caller.access, cursor.as_ref(), &self.native_filter, PAGE)
-            .await
-            .map_err(|_| ReadError::UNAVAILABLE)
+        Box::pin(Feed::new(&self.reads.gateway.store).scan_page(
+            board,
+            &caller.access,
+            cursor.as_ref(),
+            &self.native_filter,
+            PAGE,
+        ))
+        .await
+        .map_err(|_| ReadError::UNAVAILABLE)
     }
 
     async fn recent(&self, caller: &Caller, head: u64, last: usize) -> Result<EventPage, ReadError> {
@@ -332,20 +337,20 @@ impl EventRequest {
         let mut width = RECENT_WINDOW;
         while upper > 0 && events.len() < last {
             let lower = upper.saturating_sub(width);
-            let older = self.recent_window(caller, lower, upper, last - events.len()).await?;
+            let older = Box::pin(self.recent_window(caller, lower, upper, last - events.len())).await?;
             for event in older.into_iter().rev() {
                 events.push_front(event);
             }
             upper = lower;
             width = width.saturating_mul(2);
         }
-        self.with_current_authors(
+        Box::pin(self.with_current_authors(
             caller,
             EventPage {
                 events: events.into(),
                 position: head,
             },
-        )
+        ))
         .await
     }
 
@@ -358,7 +363,7 @@ impl EventRequest {
     ) -> Result<VecDeque<EventView>, ReadError> {
         let mut events = VecDeque::with_capacity(limit);
         while after < through {
-            let records = self.batch(caller, after).await?;
+            let records = Box::pin(self.batch(caller, after)).await?;
             if records.is_empty() {
                 break;
             }
@@ -379,7 +384,7 @@ impl EventRequest {
     }
 
     async fn poll(&self, caller: &Caller, after: u64, wait: Duration) -> Result<EventPage, ReadError> {
-        let records = self.batch(caller, after).await?;
+        let records = Box::pin(self.batch(caller, after)).await?;
         let full = records.len() == PAGE;
         let mut page = EventPage {
             events: Vec::new(),
@@ -392,7 +397,7 @@ impl EventRequest {
             }
         }
         if full || !page.events.is_empty() || wait.is_zero() {
-            return self.with_current_authors(caller, page).await;
+            return Box::pin(self.with_current_authors(caller, page)).await;
         }
         let board = &self.reads.board;
         let after = (page.position > 0).then(|| Store::thread_read_cursor(board, page.position));
@@ -424,18 +429,18 @@ impl EventRequest {
             if let Some(event) = self.view(caller, record, false, false).await? {
                 page.events.push(event);
                 let (current, _) = authenticate_scoped(&self.reads, self.headers.clone()).await?;
-                return self.with_current_authors(&current, page).await;
+                return Box::pin(self.with_current_authors(&current, page)).await;
             }
         }
     }
 
     async fn with_current_authors(&self, caller: &Caller, mut page: EventPage) -> Result<EventPage, ReadError> {
-        refresh_message_authors(
+        Box::pin(refresh_message_authors(
             &self.reads,
             caller,
             self.scope.as_ref(),
             page.events.iter_mut().filter_map(|event| event.message.as_mut()),
-        )
+        ))
         .await?;
         Ok(page)
     }
@@ -462,7 +467,7 @@ impl EventRequest {
                 let Ok((caller, _)) = authenticate_scoped(&self.reads, self.headers.clone()).await else {
                     break;
                 };
-                let Ok(next) = self.poll(&caller, page.position, remaining).await else {
+                let Ok(next) = Box::pin(self.poll(&caller, page.position, remaining)).await else {
                     break;
                 };
                 page = next;
@@ -919,6 +924,7 @@ fn task_payload(
             }));
         }
         TaskEventCase::DependencyChanged(change) if change.position_only == Some(true) => return None,
+        TaskEventCase::SessionRecorded(_) => return None,
         TaskEventCase::DependencyChanged(_) => {
             payload["needs"] = json!(task.needs());
             return Some(("task.needs_changed", payload));

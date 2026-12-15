@@ -1,0 +1,19 @@
+{
+  "type": "event_callback",
+  "team_id": "T0123",
+  "api_app_id": "A0123",
+  "event": {
+    "type": "reaction_added",
+    "user": "U0123",
+    "reaction": "tada",
+    "item_user": "U0123",
+    "item": {
+      "type": "message",
+      "channel": "C0123",
+      "ts": "1730000001.000200"
+    },
+    "event_ts": "1730000007.000800"
+  },
+  "event_id": "Ev0131",
+  "event_time": 1730000007
+}

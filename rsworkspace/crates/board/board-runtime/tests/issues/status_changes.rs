@@ -1,53 +1,8 @@
 use super::*;
 use board_domain::watcher::{Target, Watcher};
 use board_runtime::watchers::{DeliveryOutcome, Watchers, delivery_id};
-use buffa::Message;
 use futures_util::StreamExt;
 use std::time::Duration;
-use trogonai_proto::issues::v1;
-
-fn proto_issue(issue: &board_domain::issue::Issue) -> v1::Issue {
-    let status = match &issue.data.status {
-        IssueStatus::Backlog => v1::__buffa::oneof::issue_status::Status::Backlog(Box::default()),
-        IssueStatus::Todo => v1::__buffa::oneof::issue_status::Status::Todo(Box::default()),
-        IssueStatus::InProgress => v1::__buffa::oneof::issue_status::Status::InProgress(Box::default()),
-        IssueStatus::InReview => v1::__buffa::oneof::issue_status::Status::InReview(Box::default()),
-        IssueStatus::Done => v1::__buffa::oneof::issue_status::Status::Done(Box::default()),
-        IssueStatus::NotPlanned => v1::__buffa::oneof::issue_status::Status::NotPlanned(Box::default()),
-        IssueStatus::Duplicate { canonical } => {
-            v1::__buffa::oneof::issue_status::Status::Duplicate(Box::new(v1::issue_status::Duplicate {
-                canonical: canonical.clone(),
-            }))
-        }
-    };
-    v1::Issue {
-        id: issue.id.clone(),
-        number: issue.number,
-        revision: issue.revision,
-        pinned: issue.pinned,
-        author: issue.author.clone(),
-        created_at_ms: issue.created_at_ms,
-        updated_at_ms: issue.updated_at_ms,
-        reopened_at_ms: issue.reopened_at_ms,
-        data: v1::IssueData {
-            tenant: v1::Assignments::default().into(),
-            channel: trogonai_proto::board::v1::ChannelPath {
-                value: issue.data.channel.as_str().to_owned(),
-            }
-            .into(),
-            title: issue.data.title.clone(),
-            body: issue.data.body.clone(),
-            status: v1::IssueStatus { status: Some(status) }.into(),
-            assignees: issue.data.assignees.iter().cloned().collect(),
-            labels: issue.data.labels.iter().cloned().collect(),
-            issue_type: issue.data.issue_type.clone(),
-            milestone: issue.data.milestone.clone(),
-            ..Default::default()
-        }
-        .into(),
-        ..Default::default()
-    }
-}
 
 #[tokio::test]
 async fn watcher_records_each_status_once_and_delivers_only_public_status_data() -> anyhow::Result<()> {
@@ -153,74 +108,5 @@ async fn watcher_records_each_status_once_and_delivers_only_public_status_data()
             previous_reason
         );
     }
-    Ok(())
-}
-
-#[tokio::test]
-async fn journal_reconstructs_the_previous_revision_after_restart() -> anyhow::Result<()> {
-    let broker = common::Server::start().await;
-    let js = broker.jetstream().await;
-    let owner = caller("owner");
-    let store = Store::open(js.clone()).await?;
-    store
-        .mutate_board(BOARD, &owner, BoardAction::Create { name: "History".into() })
-        .await?;
-    let issue = store.create_issue(BOARD, &owner, new("dev", "Legacy"), None).await?;
-    let mut prior = issue;
-    for status in [IssueStatus::InProgress, IssueStatus::InReview] {
-        let next = prior.apply(&[IssueChange::Status(status)], prior.updated_at_ms + 1)?;
-        let event = v1::IssueStatusChanged {
-            event: v1::IssueMutation {
-                issue: proto_issue(&next).into(),
-                actor: owner.actor(),
-                ..Default::default()
-            }
-            .into(),
-        };
-        let mut headers = async_nats::HeaderMap::new();
-        headers.insert("Trogon-Event-Type", "issue.status_changed");
-        headers.insert(
-            "Nats-Msg-Id",
-            trogon_std::NowV7::now_v7(&trogon_std::UuidV7Generator).to_string(),
-        );
-        js.publish_with_headers(
-            format!("trogonai.board.v1.events.{BOARD}.issue.issues"),
-            headers,
-            event.encode_to_vec().into(),
-        )
-        .await?
-        .await?;
-        prior = next;
-    }
-    drop(store);
-    let broker = broker.restart().await;
-    let store = Store::open(broker.jetstream().await).await?;
-    let events = Feed::new(&store)
-        .read(
-            BOARD,
-            &owner.access,
-            None,
-            &EventFilter {
-                kinds: ["issue.status_changed".into()].into(),
-                ..Default::default()
-            },
-            32,
-        )
-        .await?;
-    let transitions: Vec<_> = events
-        .into_iter()
-        .map(|e| {
-            let FeedPayload::Issue {
-                status_change: Some(change),
-                current_status: Some(now),
-                ..
-            } = e.event
-            else {
-                panic!("missing captured status")
-            };
-            (change.from.map(|s| s.id), change.to.id, now.id)
-        })
-        .collect();
-    assert_eq!(transitions, [(None, 1, 4), (Some(1), 3, 4), (Some(3), 4, 4)]);
     Ok(())
 }

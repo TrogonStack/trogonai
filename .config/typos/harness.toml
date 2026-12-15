@@ -8,6 +8,9 @@ extend-exclude = [
     # Build output. wit-bindgen writes its bindings under target/, not into
     # the source tree, so this is the generated-WIT exclusion as well.
     "target/",
+    # release-please writes these, and its 7-character commit links are too
+    # short for the hex-id pattern below.
+    "CHANGELOG.md",
 ]
 
 [default]

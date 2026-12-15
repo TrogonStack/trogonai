@@ -303,19 +303,23 @@ fn a_version_two_prompt_refused_before_acceptance_is_an_error_and_never_echoed()
 }
 
 #[test]
-fn a_version_two_turn_the_provider_refuses_ends_idle_as_a_refusal() {
+fn a_version_two_turn_the_provider_fails_ends_idle_with_an_error_not_a_refusal() {
     let (mut state, sink, backend) = connection(ProtocolVersion::V2, Arc::new(Refuses));
 
     let frames = prompt(&mut state, &sink, &backend, json!([{"type": "text", "text": "hello"}]));
 
     assert!(answers_to_prompt(&frames)[0]["result"]["messageId"].is_string());
-    let updates = updates(&frames);
-    assert!(
-        matches!(
-            states(&updates).last(),
-            Some(StateUpdate::Idle(idle)) if idle.stop_reason == Some(UpstreamStopReason::Refusal)
-        ),
-        "{updates:#?}"
+    let ended = frames
+        .iter()
+        .rev()
+        .find(|frame| frame["params"]["update"]["sessionUpdate"] == "state_update")
+        .map(|frame| &frame["params"]["update"])
+        .expect("the turn reports its end");
+    assert_eq!(ended["stopReason"], "error", "{ended:#}");
+    assert_eq!(
+        ended["error"]["data"]["code"],
+        crate::jsonrpc::ProviderFailure::HttpError.code(),
+        "{ended:#}"
     );
 }
 
@@ -1139,8 +1143,16 @@ fn a_new_prompt_keeps_the_turn_a_crash_left_behind_and_the_call_it_was_running()
 
     let active = state.active_session.as_ref().expect("the session is open");
     let log = block_on(active.log.lock());
-    let saved = log.as_ref().expect("a writable session log").state();
-    assert!(saved.recovery_checkpoint.is_none());
+    let writable = log.as_ref().expect("a writable session log");
+    assert!(writable.state().recovery_checkpoint.is_none());
+    let saved = block_on(
+        trogonai_harness_session::conversation_storage::load_conversation_state_if_present(
+            writable.store(),
+            writable.active_id(),
+        ),
+    )
+    .expect("a session that reads back")
+    .expect("a session in the conversation format");
     let turns = saved.history.turns();
     assert_eq!(turns.len(), 2, "{turns:#?}");
     assert!(

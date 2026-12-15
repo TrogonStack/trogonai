@@ -624,6 +624,11 @@ impl ProviderReplay {
 
 /// The same history with replay from other routes dropped.
 ///
+/// After a route or model change this edits what earlier requests sent, on
+/// purpose. Those parts are signed for the route that produced them and the
+/// route now asked would refuse them, and the change has already restarted
+/// its cache, so nothing that could still be kept is lost.
+///
 /// Returns nothing when every replay already came from `source`, which is the common case and
 /// the one where a copy would buy nothing: the caller sends what it already holds.
 #[must_use]

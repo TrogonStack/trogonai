@@ -78,6 +78,7 @@ fn registry() -> Registry {
                 input_schema: serde_json::json!({}),
                 risk: ToolRisk::Irreversible,
                 permission_target: PermissionTarget::PathCreateParent,
+                permission_category: None,
             },
         }) as Arc<dyn Tool>)
         .expect("a distinct name");

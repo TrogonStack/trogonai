@@ -22,7 +22,6 @@ use std::path::{Path, PathBuf};
 use trogonai_harness_host::{CancelToken, DirectoryCoverage, DirectoryEntryLimit, FileSystem, FsError};
 use trogonai_harness_text::ModelScalar;
 
-use crate::WRITE_CANNOT_FAIL;
 use crate::content::DEFAULT_SKILL_RESOURCE;
 use crate::resource::SkillResourceError;
 
@@ -193,13 +192,12 @@ fn relative_name(relative: &Path) -> Option<String> {
 #[must_use]
 pub(crate) fn skill_files_trailer(skill_name: &str, directory: &Path, skill_files: &SkillFiles) -> String {
     let mut out = String::new();
-    write!(
+    let _ = write!(
         out,
         "\nSkill directory: {}\nRelative paths in this skill are relative to the skill directory, not the workspace. Read them with skill(name=\"{}\", resource=\"<path>\"), or join them to the skill directory for other tools.",
         ModelScalar::encode(&directory.to_string_lossy()),
         ModelScalar::encode(skill_name),
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     let truncated = match skill_files.rest {
         Unlisted::Nothing if skill_files.listed.is_empty() => return out,
         Unlisted::Nothing => None,
@@ -212,10 +210,10 @@ pub(crate) fn skill_files_trailer(skill_name: &str, directory: &Path, skill_file
     };
     out.push_str("\n<skill_resources>");
     for file in &skill_files.listed {
-        write!(out, "\n  <file>{}</file>", ModelScalar::encode(file)).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, "\n  <file>{}</file>", ModelScalar::encode(file));
     }
     if let Some(truncated) = truncated {
-        write!(out, "\n  <!-- list truncated: {truncated} -->").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, "\n  <!-- list truncated: {truncated} -->");
     }
     out.push_str("\n</skill_resources>");
     out

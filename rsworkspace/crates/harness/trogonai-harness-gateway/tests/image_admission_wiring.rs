@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Proves `admit_for_provider` runs on the real path from a turn's stored
 //! snapshot to the bytes an outbound request actually carries, rather than
 //! only being exercised as a standalone function.

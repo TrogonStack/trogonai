@@ -306,6 +306,7 @@ fn dispatched(
         tracer: &tracer,
         trace_context: TraceContext::default(),
         identical_failure_escalation: &mut crate::tool_admission::IdenticalFailureEscalationState::default(),
+        registry: &registry,
     };
     block_on(dispatchable_group(seams, group, &PreparedCalls::default(), 0, prepared))
 }
@@ -1396,6 +1397,21 @@ fn a_change_that_no_longer_lands_where_it_was_prepared_for_is_stale() {
     assert!(matches!(freshness, CallFreshness::Stale));
 }
 
+#[test]
+fn a_change_declared_under_another_name_is_prepared_like_edit_file() {
+    let asked = prep_call(
+        "patch_file",
+        &serde_json::json!({ "path": "note.txt", "old_string": "before", "new_string": "after" }),
+    );
+
+    let freshness = judged(&workspace(), &asked, None);
+
+    let CallFreshness::Fresh(Some(prepared)) = freshness else {
+        panic!("a tool that declares an edit carries a prepared proof whatever it is called");
+    };
+    assert_eq!(prepared.target_path(), "/w/note.txt");
+}
+
 /// An authority that answers the same way at a generation of its own.
 struct Moved(u64, LiveToolAuthorityDecision);
 
@@ -1979,12 +1995,8 @@ fn changing(offered: bool) -> ToolExecutionAuthority<'static> {
         change_proof(),
     );
     let authorization = if offered {
-        let offer = structured_file_grant_offer(
-            Some(Path::new("/workspace")),
-            &ToolName::new("write_file").expect("a static tool name"),
-            &change_proof(),
-        )
-        .expect("one approval covers the proof");
+        let offer = structured_file_grant_offer(Some(Path::new("/workspace")), &change_proof())
+            .expect("one approval covers the proof");
         authorization.with_grant_offer(offer)
     } else {
         authorization

@@ -983,7 +983,7 @@ pub use write_stdin_response::WriteStdinResponse;
 
 pub use constants::{
     DARWIN_GIT_FETCH_ENDPOINT, DARWIN_GIT_PUSH_ENDPOINT, DARWIN_MODEL_RELAY_ENDPOINT, MAX_ACTIVITY_BINDINGS,
-    MAX_ACTIVITY_DESTINATIONS,
+    MAX_ACTIVITY_DESTINATIONS, WORKLOAD_IDENTITY_HEADER,
 };
 pub use darwin_git_relay::darwin_git_relay_socket_name;
 pub use darwin_guest_relays::DarwinGuestRelays;

@@ -6,7 +6,6 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
-use std::time::Duration;
 use terminal_tools_ui::{Keys, Screen, ScriptedTerminal};
 use trogonai_harness_contracts::provider::{
     EventStream, ProviderAdmission, ProviderError, ProviderRequest, StreamEvent,
@@ -103,7 +102,7 @@ impl HostProviderBackend for TerminalOrdinaryProvider {
         admission
             .admit()
             .map_err(|error| ProviderError::Unauthorized(error.to_string()))?;
-        let child_turn = request.messages.iter().any(|message| matches!(message, trogonai_harness_types::chat::Message::User { content, .. } if content == "ordinary child work"));
+        let child_turn = request.messages.iter().any(|message| matches!(message, trogonai_harness_types::chat::Message::User { content, .. } if crate::support::runtime_note::without_note(content) == "ordinary child work"));
         let completion = if child_turn {
             self.child_calls.fetch_add(1, Ordering::SeqCst);
             ProviderCompletion {
@@ -139,7 +138,9 @@ impl HostProviderBackend for TerminalOrdinaryProvider {
                     serde_json::json!({"command":{"message":{"send":{"id":child,"content":"ordinary child work"}}}}),
                 ))
             } else if let Some(created) = result("ordinary-create") {
-                let created: serde_json::Value = serde_json::from_str(created).expect("ordinary create outcome");
+                let created: serde_json::Value =
+                    serde_json::from_str(crate::support::runtime_note::without_note(created))
+                        .unwrap_or_else(|error| panic!("ordinary create outcome: {error}; {created:?}"));
                 let child = created["child_id"]
                     .as_str()
                     .expect("admitted ordinary child")
@@ -204,7 +205,7 @@ async fn terminal_ordinary_child_lifecycle_preserves_one_parent_and_durable_hist
         keys.press(&[4]);
         Ok::<(), anyhow::Error>(())
     };
-    let (run, person) = tokio::time::timeout(Duration::from_secs(40), async {
+    let (run, person) = tokio::time::timeout(crate::support::HANG_GUARD, async {
         tokio::join!(
             run_terminal_with_state(&artifact, state, Some(br#"{"model":"rust/test1"}"#.to_vec())),
             person
@@ -266,7 +267,7 @@ async fn terminal_ordinary_child_lifecycle_preserves_one_parent_and_durable_hist
         keys.press(&[4]);
         Ok::<(), anyhow::Error>(())
     };
-    let (run, person) = tokio::time::timeout(Duration::from_secs(40), async {
+    let (run, person) = tokio::time::timeout(crate::support::HANG_GUARD, async {
         tokio::join!(
             run_terminal_with_state(
                 &artifact,
@@ -423,7 +424,7 @@ async fn terminal_child_admission_preserves_the_current_captured_image() -> anyh
         keys.press(&[4]);
         Ok::<(), anyhow::Error>(())
     };
-    let (run, person) = tokio::time::timeout(Duration::from_secs(40), async {
+    let (run, person) = tokio::time::timeout(crate::support::HANG_GUARD, async {
         tokio::join!(
             run_terminal_with_state(&artifact, state, Some(br#"{"model":"test/vision"}"#.to_vec())),
             person
@@ -566,7 +567,7 @@ async fn terminal_child_uses_the_canonical_nondefault_effort_and_fast_after_resu
         keys.press(&[4]);
         Ok::<(), anyhow::Error>(())
     };
-    let (run, person) = tokio::time::timeout(Duration::from_secs(40), async {
+    let (run, person) = tokio::time::timeout(crate::support::HANG_GUARD, async {
         tokio::join!(
             run_terminal_with_state(
                 &artifact,

@@ -1,3 +1,4 @@
+#![allow(clippy::panic, clippy::unwrap_used)]
 //! Credential-owned diagnostic redaction through the public gateway stream.
 
 use bytes::Bytes;

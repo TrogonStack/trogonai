@@ -170,6 +170,7 @@ fn state_snapshot_preserves_recurrence_content_and_authorization_fields() {
             name: "log.txt".into(),
             content_type: "text/plain".into(),
             size: 42,
+            ..Default::default()
         }],
     };
     let state = ScheduleState(Some(ScheduleView {

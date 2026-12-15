@@ -1,4 +1,7 @@
 //! Loopback acceptance for pooled POST reuse and ambiguous delivery.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::future::Future;
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};

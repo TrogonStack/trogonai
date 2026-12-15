@@ -540,8 +540,6 @@ pub struct TurnLoopState {
     pub finish_review: FinishReview,
     /// Whether this turn has kept the agent's notes up to date, when it keeps any.
     pub project_notes: Option<crate::project_notes::NotesCheck>,
-    /// The output cap selected by this turn's one empty length-limited retry.
-    pub empty_length_retry_output_tokens: Option<std::num::NonZeroU32>,
     /// The request-local effort of the single resend of a cut-short reply.
     pub length_resend: crate::request_shape::LengthResend,
     /// Which step the turn is on, counting from one.
@@ -572,6 +570,11 @@ pub struct TurnLoopState {
     pub request_byte_limit: Option<ModelRequestByteLimit>,
     /// The phase of the run's time the model was last told about.
     pub run_time_told: Option<crate::run_clock::RunPhase>,
+    /// The phase of the turn's step limit the model was last told about.
+    pub steps_told: Option<crate::run_clock::RunPhase>,
+    /// The input and output tokens of every reply this turn accepted, which
+    /// its token budget is checked against before each step.
+    pub reply_tokens_spent: u64,
 }
 
 /// A request body limit learned from a provider's size rejection, scoped to
@@ -599,6 +602,13 @@ pub struct ModelRequestCalibration {
 }
 
 impl TurnLoopState {
+    /// Whether the model has been told to wind down, by its run's time or by
+    /// its turn's steps.
+    #[must_use]
+    pub fn told_to_wind_down(&self) -> bool {
+        [self.run_time_told, self.steps_told].contains(&Some(crate::run_clock::RunPhase::WindingDown))
+    }
+
     pub(crate) fn validate_recovery(job: &QueuedPrompt) -> Result<(), TurnLoopStartError> {
         if job.recovery.as_ref().is_some_and(|recovery| {
             recovery.checkpoint.disposition == trogonai_harness_session::RecoveryCheckpointDisposition::HistoryOnly
@@ -659,7 +669,6 @@ impl TurnLoopState {
             silent_asks: SilentAsks::new(),
             finish_review: FinishReview::new(),
             project_notes,
-            empty_length_retry_output_tokens: None,
             length_resend: crate::request_shape::LengthResend::default(),
             current_step_index: 0,
             last_step_context: turn_context,
@@ -688,6 +697,8 @@ impl TurnLoopState {
             request_token_calibration: None,
             request_byte_limit: None,
             run_time_told: None,
+            steps_told: None,
+            reply_tokens_spent: 0,
         })
     }
 
@@ -856,19 +867,19 @@ pub struct StepOpening {
     pub context: TraceContext,
     /// The group this step's tool calls are drawn under.
     pub presentation_group: ToolPresentationGroupId,
-    /// Why this step answers without tools, when it does.
+    /// Why this step may call no tool, when it may not.
     pub last_word: Option<LastWord>,
 }
 
 impl StepOpening {
-    /// Whether this step's request offers the model no tools at all.
+    /// Whether this step's request lets the model call no tool at all.
     #[must_use]
-    pub const fn withholds_tools(&self) -> bool {
+    pub const fn forbids_tool_calls(&self) -> bool {
         self.last_word.is_some()
     }
 }
 
-/// Why a step is the turn's last word, answered in text with no tools offered.
+/// Why a step is the turn's last word, answered in text with no tool calls allowed.
 ///
 /// Both ask the model for one answer it cannot act on, but they are told
 /// different things and fail differently when the model calls a tool anyway,
@@ -946,7 +957,7 @@ impl TurnLoopState {
     /// Opens step `step`, counting from zero, and says what it was opened with.
     ///
     /// A step that opens after recovery has been exhausted is the model's last
-    /// word on the matter: it gets one response and no tools. Recovery having
+    /// word on the matter: it gets one response and no tool calls. Recovery having
     /// run out of steps entirely is not a state a step can open in, because the
     /// loop condition that let this step run is the same one that decides it.
     ///

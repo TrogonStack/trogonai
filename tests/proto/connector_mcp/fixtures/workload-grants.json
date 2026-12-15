@@ -1,0 +1,876 @@
+{
+  "templates": {
+    "grant": {
+      "type": "trogonai.connections.grants.v1alpha1.ConnectionGrantTerms",
+      "payload": {
+        "connectionRef": {
+          "connectionId": {
+            "value": "connection"
+          },
+          "configurationDigest": {
+            "algorithm": "sha256",
+            "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          },
+          "connectorReleaseRef": {
+            "releaseId": {
+              "value": "release"
+            },
+            "definitionDigest": {
+              "algorithm": "sha256",
+              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            },
+            "resourceParent": {
+              "connectorId": {
+                "value": "connector"
+              }
+            }
+          },
+          "resourceParent": {
+            "projectId": {
+              "value": "project"
+            }
+          }
+        },
+        "authorizationGeneration": "1",
+        "authorityCeiling": {},
+        "mode": 3,
+        "confirmationKeyThumbprint": {
+          "algorithm": "sha256",
+          "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        },
+        "audience": 2,
+        "admittingPermitRef": {
+          "kind": 6,
+          "subject": {
+            "agentId": {
+              "value": "agent"
+            }
+          },
+          "streamRevision": "1"
+        },
+        "expiresAt": "2026-11-06T20:00:00Z",
+        "resourceParent": {
+          "projectId": {
+            "value": "project"
+          }
+        },
+        "proxyBinding": {
+          "bindingId": {
+            "value": "binding"
+          },
+          "relayOrigin": "https://relay.example.invalid",
+          "upstream": {
+            "host": "api.example.com",
+            "port": 443
+          },
+          "credentialRole": {
+            "value": "access"
+          },
+          "apiDestinationId": {
+            "value": "api"
+          },
+          "transportProfile": 1
+        },
+        "workload": {
+          "principal": {
+            "spiffeId": "spiffe://example.test/files/replica-1",
+            "tenant": "tenant_1",
+            "project": "project_1",
+            "role": 4
+          },
+          "purpose": 1,
+          "providerAccount": {
+            "slackTeamId": "T123"
+          }
+        }
+      }
+    },
+    "policy_subject": {
+      "type": "trogonai.policy.subjects.v1alpha1.PolicySubject",
+      "payload": {
+        "workload": 4
+      }
+    },
+    "empty_policy_subject": {
+      "type": "trogonai.policy.subjects.v1alpha1.PolicySubject",
+      "payload": {}
+    },
+    "permission_command": {
+      "type": "trogonai.policy.connection_permissions.v1alpha1.SetConnectionPermission",
+      "payload": {
+        "subject": {
+          "workload": 4
+        },
+        "policy": {
+          "permitted": [
+            {
+              "target": {
+                "connectionId": {
+                  "value": "connection"
+                }
+              },
+              "modes": [3],
+              "workloadPurposes": [1]
+            }
+          ]
+        },
+        "resourceParent": {
+          "subject": {
+            "workload": 4
+          }
+        }
+      }
+    },
+    "initialize_permission": {
+      "type": "trogonai.policy.connection_permissions.v1alpha1.InitializeConnectionPermission",
+      "payload": {
+        "subject": {
+          "workload": 4
+        },
+        "policy": {
+          "permitted": [
+            {
+              "target": {
+                "connectionId": {
+                  "value": "connection"
+                }
+              },
+              "modes": [3],
+              "workloadPurposes": [1]
+            }
+          ]
+        },
+        "resourceParent": {
+          "subject": {
+            "workload": 4
+          }
+        }
+      }
+    },
+    "initialized_event": {
+      "type": "trogonai.policy.connection_permissions.v1alpha1.ConnectionPermissionInitialized",
+      "payload": {
+        "subject": {
+          "workload": 4
+        },
+        "policy": {
+          "permitted": [
+            {
+              "target": {
+                "connectionId": {
+                  "value": "connection"
+                }
+              },
+              "modes": [3],
+              "workloadPurposes": [1]
+            }
+          ]
+        },
+        "resourceParent": {
+          "subject": {
+            "workload": 4
+          }
+        }
+      }
+    },
+    "set_event": {
+      "type": "trogonai.policy.connection_permissions.v1alpha1.ConnectionPermissionSet",
+      "payload": {
+        "subject": {
+          "workload": 4
+        },
+        "policy": {
+          "permitted": [
+            {
+              "target": {
+                "connectionId": {
+                  "value": "connection"
+                }
+              },
+              "modes": [3],
+              "workloadPurposes": [1]
+            }
+          ]
+        },
+        "resourceParent": {
+          "subject": {
+            "workload": 4
+          }
+        }
+      }
+    },
+    "proxy_profile": {
+      "type": "trogonai.connections.catalog.v1alpha1.ProxyProfile",
+      "payload": {
+        "credentialInjections": [
+          {
+            "role": {
+              "value": "access"
+            },
+            "bearer": {}
+          }
+        ],
+        "apiDestinations": [
+          {
+            "id": {
+              "value": "api"
+            },
+            "upstream": {
+              "host": "api.example.com",
+              "port": 443
+            },
+            "credentialRole": {
+              "value": "access"
+            },
+            "defaultForAuthentication": true,
+            "fileImportRules": {
+              "rules": [
+                {
+                  "host": {
+                    "host": "api.example.com",
+                    "port": 443
+                  },
+                  "methods": [1],
+                  "pathPrefix": "/files"
+                }
+              ]
+            }
+          }
+        ],
+        "quotaScope": 1,
+        "transportProfile": 1
+      }
+    },
+    "proxy_context": {
+      "type": "trogonai.connections.access.v1alpha1.ProxyRequestContext",
+      "payload": {
+        "bindingRef": {
+          "grantRef": {
+            "grantId": {
+              "value": "grant"
+            },
+            "resourceParent": {
+              "projectId": {
+                "value": "project"
+              }
+            }
+          },
+          "bindingId": {
+            "value": "binding"
+          }
+        },
+        "invocationId": {
+          "value": "invocation"
+        },
+        "fileImportId": {
+          "value": "00000000-0000-5000-8000-000000000001"
+        },
+        "providerAccount": {
+          "slackTeamId": "T123"
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "workload grant is valid",
+      "template": "grant"
+    },
+    {
+      "name": "anonymous workload grant is valid",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/proxyBinding/credentialRole"
+        },
+        {
+          "op": "remove",
+          "path": "/workload/providerAccount"
+        }
+      ]
+    },
+    {
+      "name": "grant requires a holder",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/workload"
+        }
+      ],
+      "violations": [
+        "holder: exactly one field is required in oneof"
+      ]
+    },
+    {
+      "name": "grant rejects both holder arms at the decoder",
+      "template": "grant",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/sessionAttempt",
+          "value": {
+            "sessionId": {
+              "value": "session"
+            },
+            "executionAttemptId": "attempt",
+            "agentRevisionRef": {
+              "agentId": "agent",
+              "revisionNumber": "1",
+              "configuration": {
+                "configurationDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              }
+            },
+            "planDigest": {
+              "algorithm": "sha256",
+              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            }
+          }
+        }
+      ],
+      "violations": [
+        "oneof trogonai.connections.grants.v1alpha1.ConnectionGrantTerms.holder is already set"
+      ]
+    },
+    {
+      "name": "workload grant requires the Files role",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/workload/principal/role",
+          "value": 1
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "workload_holder.files_purpose",
+          "fieldPath": [
+            {
+              "fieldName": "workload"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "workload grant requires HTTP_PROXY mode",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mode",
+          "value": 4
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connection_grant_terms.workload_holder",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "workload grant requires HTTP_PROXY audience",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/audience",
+          "value": 3
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connection_grant_terms.workload_holder",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "credentialed workload grant requires a provider account",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/workload/providerAccount"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connection_grant_terms.workload_provider_account",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "anonymous workload grant rejects a provider account",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/proxyBinding/credentialRole"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connection_grant_terms.workload_provider_account",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "provider account requires an arm",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/workload/providerAccount",
+          "value": {}
+        }
+      ],
+      "violations": [
+        "account: exactly one field is required in oneof"
+      ]
+    },
+    {
+      "name": "Slack team id is nonempty",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/workload/providerAccount/slackTeamId",
+          "value": ""
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "string.min_len",
+          "fieldPath": [
+            {
+              "fieldName": "workload"
+            },
+            {
+              "fieldName": "provider_account"
+            },
+            {
+              "fieldName": "slack_team_id"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Slack team id is bounded",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/workload/providerAccount/slackTeamId",
+          "value": "T1234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "string.max_len",
+          "fieldPath": [
+            {
+              "fieldName": "workload"
+            },
+            {
+              "fieldName": "provider_account"
+            },
+            {
+              "fieldName": "slack_team_id"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "GitHub installation id is positive",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/workload/providerAccount",
+          "value": {
+            "githubInstallationId": "0"
+          }
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "uint64.gt",
+          "fieldPath": [
+            {
+              "fieldName": "workload"
+            },
+            {
+              "fieldName": "provider_account"
+            },
+            {
+              "fieldName": "github_installation_id"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "GitHub provider account is valid",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/workload/providerAccount",
+          "value": {
+            "githubInstallationId": "123"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Files principal cannot carry an application id",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/workload/principal/applicationId",
+          "value": "agent-1"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "workload_principal.application_identity",
+          "fieldPath": [
+            {
+              "fieldName": "workload"
+            },
+            {
+              "fieldName": "principal"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Files workload policy subject is valid",
+      "template": "policy_subject"
+    },
+    {
+      "name": "non-Files workload policy subject is rejected",
+      "template": "policy_subject",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/workload",
+          "value": 1
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "policy_subject.files_workload",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "empty policy subject is rejected",
+      "template": "empty_policy_subject",
+      "violations": [
+        "subject: exactly one field is required in oneof"
+      ]
+    },
+    {
+      "name": "initialize permission is valid",
+      "template": "initialize_permission"
+    },
+    {
+      "name": "set permission is valid",
+      "template": "permission_command"
+    },
+    {
+      "name": "initialized event is valid",
+      "template": "initialized_event"
+    },
+    {
+      "name": "set event is valid",
+      "template": "set_event"
+    },
+    {
+      "name": "initialize requires workload purposes",
+      "template": "initialize_permission",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/policy/permitted/0/workloadPurposes"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "initializeconnectionpermission.workload_purposes",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "set requires workload purposes",
+      "template": "permission_command",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/policy/permitted/0/workloadPurposes"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "setconnectionpermission.workload_purposes",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "initialized event requires workload purposes",
+      "template": "initialized_event",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/policy/permitted/0/workloadPurposes"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connectionpermissioninitialized.workload_purposes",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "set event requires workload purposes",
+      "template": "set_event",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/policy/permitted/0/workloadPurposes"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connectionpermissionset.workload_purposes",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "non-Files workload subject is rejected by permission commands",
+      "template": "permission_command",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/subject/workload",
+          "value": 1
+        },
+        {
+          "op": "replace",
+          "path": "/resourceParent/subject/workload",
+          "value": 1
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "policy_subject.files_workload",
+          "fieldPath": [
+            {
+              "fieldName": "subject"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "agent permission command rejects workload purposes",
+      "template": "permission_command",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/subject",
+          "value": {
+            "agentId": {
+              "value": "agent"
+            }
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/resourceParent/subject",
+          "value": {
+            "agentId": {
+              "value": "agent"
+            }
+          }
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "setconnectionpermission.workload_purposes",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "FILE_IMPORT rules are valid",
+      "template": "proxy_profile"
+    },
+    {
+      "name": "FILE_IMPORT rules must name their own destination",
+      "template": "proxy_profile",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/apiDestinations/0/fileImportRules/rules/0/host/host",
+          "value": "other.example.com"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "proxy_profile.file_import_destination",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "FILE_IMPORT rules allow only GET",
+      "template": "proxy_profile",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/apiDestinations/0/fileImportRules/rules/0/methods",
+          "value": [2]
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "proxy_profile.file_import_get_only",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "signed proxy context carries file import and provider account",
+      "template": "proxy_context"
+    },
+    {
+      "name": "provider account rejects both arms at the decoder",
+      "template": "grant",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/workload/providerAccount",
+          "value": {
+            "slackTeamId": "T123",
+            "githubInstallationId": "123"
+          }
+        }
+      ],
+      "violations": [
+        "oneof trogonai.connections.types.v1alpha1.ProviderAccountRef.account is already set"
+      ]
+    },
+    {
+      "name": "initialize rejects workload purposes for an agent subject",
+      "template": "initialize_permission",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/subject",
+          "value": {
+            "agentId": {
+              "value": "agent"
+            }
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/resourceParent/subject",
+          "value": {
+            "agentId": {
+              "value": "agent"
+            }
+          }
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "initializeconnectionpermission.workload_purposes",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "initialized event rejects workload purposes for an agent subject",
+      "template": "initialized_event",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/subject",
+          "value": {
+            "agentId": {
+              "value": "agent"
+            }
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/resourceParent/subject",
+          "value": {
+            "agentId": {
+              "value": "agent"
+            }
+          }
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connectionpermissioninitialized.workload_purposes",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "set event rejects workload purposes for an agent subject",
+      "template": "set_event",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/subject",
+          "value": {
+            "agentId": {
+              "value": "agent"
+            }
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/resourceParent/subject",
+          "value": {
+            "agentId": {
+              "value": "agent"
+            }
+          }
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connectionpermissionset.workload_purposes",
+          "fieldPath": []
+        }
+      ]
+    }
+  ]
+}

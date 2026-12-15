@@ -518,7 +518,7 @@ impl Store {
                     return Err(rejection_error(&rejection));
                 }
                 Some(TransferDecision::Accepted(arrival)) => {
-                    self.finish_accepted(source, target, current, &arrival).await?;
+                    Box::pin(self.finish_accepted(source, target, current, &arrival)).await?;
                     return Ok(arrival.transfer.receipt);
                 }
                 None => return Err(IssueError::RevisionConflict.into()),
@@ -541,7 +541,7 @@ impl Store {
             .await?;
         match decision {
             TransferDecision::Accepted(arrival) => {
-                self.finish_accepted(source, target, current, &arrival).await?;
+                Box::pin(self.finish_accepted(source, target, current, &arrival)).await?;
                 Ok(arrival.transfer.receipt)
             }
             TransferDecision::Rejected(rejection) => {
@@ -827,7 +827,7 @@ impl Store {
                 .await?;
         }
         if !effects.done(source, TransferStep::RelationshipsRelocated).await? {
-            self.relocate_relationships(source, target, transfer).await?;
+            Box::pin(self.relocate_relationships(source, target, transfer)).await?;
             effects
                 .confirm_step(source, TransferStep::RelationshipsRelocated)
                 .await?;
@@ -904,7 +904,7 @@ impl Store {
     }
 
     async fn relocate_relationships(&self, source: &Store, target: &Store, transfer: &Transfer) -> Result<()> {
-        super::relationships::relocate(source, target, transfer).await
+        Box::pin(super::relationships::relocate(source, target, transfer)).await
     }
 }
 

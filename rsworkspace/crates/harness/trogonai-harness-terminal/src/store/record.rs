@@ -273,10 +273,7 @@ impl Record {
         }
         if let Some(pid) = &self.takeover_owner_pid {
             pid.parse::<i32>().map_err(|_| InvalidRecordError)?;
-            let token = self
-                .takeover_owner_process_token
-                .as_ref()
-                .expect("checked to be present alongside takeover_owner_pid above");
+            let token = self.takeover_owner_process_token.as_ref().ok_or(InvalidRecordError)?;
             ProcessInstanceToken::from_str(token).map_err(|_| InvalidRecordError)?;
         }
         let payload_total = self

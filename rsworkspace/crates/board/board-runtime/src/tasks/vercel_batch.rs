@@ -57,21 +57,17 @@ pub struct VercelBatchReceipt {
     pub channel: ChannelPath,
     pub request: String,
     pub threads: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub quarantined_item_indexes: Vec<u32>,
 }
 
 fn receipt_subject(board: &str, actor: &str, id: Option<&str>) -> Result<String> {
     board_id(board)?;
-    let nonce = id.is_none().then(|| Ulid::new().to_string());
+    let nonce = id.is_none().then(|| Ulid::generate().to_string());
     let key = Sha256::digest(serde_json::to_vec(&(actor, id, nonce))?);
     Ok(format!(
         "trogonai.board.v1.events.{board}.task_batch.{}",
         hex::encode(key)
     ))
 }
-
-mod quarantine;
 
 impl Store {
     pub async fn vercel_batch_receipt(
@@ -80,8 +76,7 @@ impl Store {
         caller: &Caller,
         id: &str,
     ) -> Result<Option<VercelBatchReceipt>> {
-        self.finish_batch(board, &receipt_subject(board, &caller.actor(), Some(id))?)
-            .await
+        Box::pin(self.finish_batch(board, &receipt_subject(board, &caller.actor(), Some(id))?)).await
     }
 
     pub async fn create_vercel_batch(
@@ -91,7 +86,7 @@ impl Store {
         input: VercelBatch,
     ) -> Result<VercelBatchReceipt> {
         let subject = self.accept_vercel_batch(board, caller, input).await?;
-        self.finish_batch(board, &subject)
+        Box::pin(self.finish_batch(board, &subject))
             .await?
             .ok_or_else(|| anyhow::anyhow!("accepted task batch is missing"))
     }
@@ -115,12 +110,11 @@ impl Store {
         order(input.tasks.iter().map(|task| task.needs.as_slice()), &keys)
             .map_err(|_| TaskError::InvalidDependencies)?;
 
-        let attempt_id = Ulid::new().to_string().to_lowercase();
+        let attempt_id = Ulid::generate().to_string().to_lowercase();
         let mut manifest = TaskBatchManifest {
             chunk_count: None,
             plan_digest: None,
             items: Vec::new(),
-            quarantined_item_indexes: Vec::new(),
             reservation_attempt_id: Some(attempt_id.clone()),
             channel: input.channel.as_str().to_owned(),
             request: input.request.clone(),
@@ -132,7 +126,7 @@ impl Store {
                     if let Ok(root) = crate::issues::admission::TEST_ROOT.try_with(Clone::clone) {
                         return root;
                     }
-                    format!("thr-{}", Ulid::new().to_string().to_lowercase())
+                    format!("thr-{}", Ulid::generate().to_string().to_lowercase())
                 })
                 .collect(),
         };
@@ -173,17 +167,6 @@ impl Store {
                                 .await?;
                             continue;
                         }
-                    }
-                    // Older starts have no full-plan digest. A partial chunk sequence cannot prove identity.
-                    if !recorded && prior.manifest.plan_digest.is_none() {
-                        let last = self.stream().get_last_raw_message_by_subject(&subject).await?;
-                        ensure!(
-                            !last
-                                .headers
-                                .get(trogon_decider_nats::TROGON_EVENT_TYPE)
-                                .is_some_and(|kind| kind.as_str() == constants::CHUNK),
-                            ThreadError::KeyConflict
-                        );
                     }
                     ensure!(prior.manifest.request == manifest.request, ThreadError::KeyConflict);
                     ensure!(
@@ -248,7 +231,7 @@ impl Store {
             let digest = Sha256::digest(plan.encode_to_vec()).to_vec();
             if recorded {
                 ensure!(
-                    attempt.manifest.plan_digest.as_ref().is_none_or(|held| held == &digest),
+                    attempt.manifest.plan_digest.as_deref() == Some(digest.as_slice()),
                     ThreadError::KeyConflict
                 );
             } else {

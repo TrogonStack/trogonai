@@ -1,6 +1,8 @@
 //! A running `trogonai-agent tui` keeps its model catalog fresh from user activity: a
 //! failed catalog retries in the background without stalling prompts, and
 //! opening the picker shows a model released mid-session.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 use std::io::{Read, Write};

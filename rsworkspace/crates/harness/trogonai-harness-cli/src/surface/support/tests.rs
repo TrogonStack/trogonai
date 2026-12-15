@@ -15,6 +15,7 @@ use crate::surface::parse::{LaunchModifiers, WriteFn};
 use crate::surface::test_config::TestConfigDeps;
 use std::path::PathBuf;
 use trogonai_harness_config::context_limits::{Limit, LimitOverride, Name as ContextLimitName};
+use trogonai_harness_config::{DEFAULT_HEADLESS_STEPS, MaxAgentSteps};
 
 /// A [`WriteFn`] that appends every write to a shared buffer, and a
 /// handle to read it back.
@@ -163,6 +164,26 @@ fn workflow_config_does_not_carry_placeholder_gateway_tools() {
     assert!(cfg.session_title_generation);
 
     // All three check the workflow-config *result*, and `ask::run::Config` carries neither a `skill_root_policy` nor a `devbox_provider` field (see the doc comments on `workflow_config` and on `ask::run::Config` itself), and `trogonai_harness_gateway::GatewayProvider` has no chat-url-resolve seam to probe. Unexpressible for the same reason as the two `@hasField` checks above.
+}
+
+#[test]
+fn a_headless_run_whose_launch_sets_no_step_cap_gets_the_headless_one() {
+    let deps = TestConfigDeps::new();
+    let resolver = deps.credential_resolver();
+    let mut surface_cfg = deps.config(&resolver);
+
+    surface_cfg.launch.default_agent_step_limit = MaxAgentSteps::Unbounded;
+    assert_eq!(
+        workflow_config(&surface_cfg).default_agent_step_limit,
+        DEFAULT_HEADLESS_STEPS
+    );
+
+    surface_cfg.launch.default_agent_step_limit = MaxAgentSteps::from_count(7);
+    assert_eq!(
+        workflow_config(&surface_cfg).default_agent_step_limit,
+        MaxAgentSteps::from_count(7),
+        "a tighter launch cap stays"
+    );
 }
 
 #[test]

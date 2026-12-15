@@ -20,17 +20,8 @@ pub(crate) use feed::{FeedError, publish_guarded};
 pub(crate) use guarded::Guarded;
 
 fn cached_graph(value: &[u8], head: u64) -> Option<(u64, IssueGraph)> {
-    let (cursor, state) = match EncodedSnapshot::from_bytes(value) {
-        Ok(encoded) => {
-            let snapshot = decode_snapshot::<state_v1::IssueGraphSnapshot>(encoded).ok()?;
-            (snapshot.position.as_u64(), snapshot.payload)
-        }
-        Err(_) => {
-            let legacy: crate::legacy_projection::LegacyProjection<state_v1::IssueGraphSnapshot> =
-                serde_json::from_slice(value).ok()?;
-            (legacy.cursor, legacy.state)
-        }
-    };
+    let snapshot = decode_snapshot::<state_v1::IssueGraphSnapshot>(EncodedSnapshot::from_bytes(value).ok()?).ok()?;
+    let (cursor, state) = (snapshot.position.as_u64(), snapshot.payload);
     if cursor > head {
         return None;
     }

@@ -644,8 +644,6 @@ pub mod new_grant_connection {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::new_grant_connection::Method;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::new_grant_connection::Method as MethodView;
 }
 /// Recheck an existing machine, federated or linked grant under its current
 /// immutable configuration. Require the same owner, provider subject and
@@ -1134,8 +1132,6 @@ pub mod provision_grant_connection_request {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provision_grant_connection_request::Target;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provision_grant_connection_request::Target as TargetView;
 }
 /// COMMITTED means the Connection recorded matching account, authority,
 /// binding and authorization generation after its protected custody/probe

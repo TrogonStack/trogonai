@@ -27,6 +27,7 @@ use trogon_sandbox_contract::{
     SandboxTags, TenantId, WorkerDispatchProtocol, WorkerHeartbeat, WorkspaceSource,
 };
 use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope, subjects};
+use trogon_sandbox_providers::is_missing_container;
 use trogon_sandbox_providers::{DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DOCKER_LABEL_ROLE};
 
 pub const WAIT: Duration = Duration::from_secs(15);
@@ -389,7 +390,7 @@ pub async fn acquire_control(
 pub async fn absent(docker: &Docker, id: &str) -> anyhow::Result<bool> {
     ensure!(canonical(id), "absence requires exact canonical native identity");
     match docker.inspect_container(id, None).await {
-        Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => Ok(true),
+        Err(error) if is_missing_container(&error, id) => Ok(true),
         Ok(value) if value.id.as_deref() == Some(id) => Ok(false),
         _ => anyhow::bail!("exact native absence is unknown"),
     }

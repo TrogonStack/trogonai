@@ -31,9 +31,6 @@ pub enum HandleError {
     NotReserved,
     #[error("handle is held by a different owner")]
     NotOwner,
-    /// The stream already has history, so a legacy record is never imported over it.
-    #[error("handle history already exists")]
-    AlreadyImported,
     #[error("invalid {0}")]
     Invalid(&'static str),
 }
@@ -48,17 +45,11 @@ impl From<BoardStateError> for HandleError {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HandleState {
     holder: Option<HandleOwner>,
-    initialized: bool,
 }
 
 impl HandleState {
     pub fn holder(&self) -> Option<&HandleOwner> {
         self.holder.as_ref()
-    }
-
-    /// True once the handle stream recorded any event.
-    pub fn initialized(&self) -> bool {
-        self.initialized
     }
 }
 
@@ -66,7 +57,6 @@ impl Evolve<v1::HandleEvent> for HandleState {
     type Error = HandleError;
 
     fn evolve(mut self, event: &v1::HandleEvent) -> Result<Self, Self::Error> {
-        self.initialized = true;
         match event.event.as_ref().ok_or(HandleError::Invalid("handle event"))? {
             HandleEventCase::Reserved(reserved) => {
                 if self.holder.is_some() {
@@ -86,12 +76,11 @@ impl Evolve<v1::HandleEvent> for HandleState {
     }
 }
 
-/// Reserves `handle` for `holder`. `imported` marks a reservation copied from a legacy record.
+/// Reserves `handle` for `holder`.
 #[derive(Clone, Debug)]
 pub struct ReserveHandle {
     pub handle: String,
     pub holder: HandleOwner,
-    pub imported: bool,
 }
 
 impl Decider for ReserveHandle {
@@ -106,16 +95,12 @@ impl Decider for ReserveHandle {
     }
 
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if command.imported && state.initialized {
-            return Err(HandleError::AlreadyImported);
-        }
         match &state.holder {
             Some(holder) if holder == &command.holder => Err(HandleError::AlreadyHeld),
             Some(_) => Err(HandleError::AlreadyReserved),
             None => Ok(Decision::event(v1::HandleEvent {
                 event: Some(HandleEventCase::Reserved(Box::new(v1::HandleReserved {
                     owner: MessageField::some(owner_to_handle_proto(&command.holder)),
-                    imported: command.imported,
                 }))),
             })),
         }
@@ -192,7 +177,6 @@ impl SnapshotPayloadEncode for HandleState {
     fn encode(&self) -> Result<Vec<u8>, Self::Error> {
         <state_v1::HandleStateSnapshot as SnapshotPayloadEncode>::encode(&state_v1::HandleStateSnapshot {
             owner: self.holder.as_ref().map(owner_to_handle_proto).into(),
-            initialized: self.initialized,
         })
     }
 }
@@ -216,7 +200,6 @@ impl SnapshotPayloadDecode for HandleState {
                 .as_option()
                 .map(|owner| owner_from_proto(Some(owner)))
                 .transpose()?,
-            initialized: snapshot.initialized,
         })
     }
 }

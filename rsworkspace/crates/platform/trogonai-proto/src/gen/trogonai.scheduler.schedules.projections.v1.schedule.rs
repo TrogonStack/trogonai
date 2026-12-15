@@ -11,12 +11,28 @@
 #[derive(::serde::Serialize)]
 #[serde(default)]
 pub struct Schedule {
+    /// Maximum lateness before a recorded occurrence is marked expired. A zero
+    /// duration allows no delay. Omission keeps the five-minute planning grace.
+    ///
+    /// Field 5: `catchup_window`
+    #[serde(
+        rename = "catchupWindow",
+        alias = "catchup_window",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub catchup_window: ::buffa::MessageField<
+        ::buffa_types::google::protobuf::Duration,
+        ::buffa::Inline<::buffa_types::google::protobuf::Duration>,
+    >,
     #[serde(flatten)]
     pub kind: ::core::option::Option<__buffa::oneof::schedule::Kind>,
 }
 impl ::core::fmt::Debug for Schedule {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("Schedule").field("kind", &self.kind).finish()
+        f.debug_struct("Schedule")
+            .field("catchup_window", &self.catchup_window)
+            .field("kind", &self.kind)
+            .finish()
     }
 }
 impl Schedule {
@@ -82,6 +98,14 @@ impl ::buffa::Message for Schedule {
                 }
             }
         }
+        if self.catchup_window.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.catchup_window.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -126,6 +150,14 @@ impl ::buffa::Message for Schedule {
                     x.write_to(__cache, buf);
                 }
             }
+        }
+        if self.catchup_window.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.catchup_window.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -219,6 +251,17 @@ impl ::buffa::Message for Schedule {
                     );
                 }
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.catchup_window.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -227,6 +270,7 @@ impl ::buffa::Message for Schedule {
     }
     fn clear(&mut self) {
         self.kind = ::core::option::Option::None;
+        self.catchup_window = ::buffa::MessageField::none();
     }
 }
 impl<'de> ::serde::Deserialize<'de> for Schedule {
@@ -247,11 +291,28 @@ impl<'de> ::serde::Deserialize<'de> for Schedule {
                 self,
                 mut map: A,
             ) -> ::core::result::Result<Schedule, A::Error> {
+                let mut __f_catchup_window: ::core::option::Option<
+                    ::buffa::MessageField<
+                        ::buffa_types::google::protobuf::Duration,
+                        ::buffa::Inline<::buffa_types::google::protobuf::Duration>,
+                    >,
+                > = None;
                 let mut __oneof_kind: ::core::option::Option<
                     __buffa::oneof::schedule::Kind,
                 > = None;
                 while let Some(key) = map.next_key::<::buffa::alloc::string::String>()? {
                     match key.as_str() {
+                        "catchupWindow" | "catchup_window" => {
+                            __f_catchup_window = Some(
+                                map
+                                    .next_value::<
+                                        ::buffa::MessageField<
+                                            ::buffa_types::google::protobuf::Duration,
+                                            ::buffa::Inline<::buffa_types::google::protobuf::Duration>,
+                                        >,
+                                    >()?,
+                            );
+                        }
                         "at" => {
                             let v: ::core::option::Option<schedule::At> = map
                                 .next_value_seed(
@@ -354,6 +415,9 @@ impl<'de> ::serde::Deserialize<'de> for Schedule {
                     }
                 }
                 let mut __r = <Schedule as ::core::default::Default>::default();
+                if let ::core::option::Option::Some(v) = __f_catchup_window {
+                    __r.catchup_window = v;
+                }
                 __r.kind = __oneof_kind;
                 Ok(__r)
             }
@@ -1015,22 +1079,4 @@ pub mod schedule {
     };
     #[doc(inline)]
     pub use super::__buffa::oneof::schedule::Kind;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule::AtView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule::AtOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule::EveryView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule::EveryOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule::CronView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule::CronOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule::RRuleView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule::RRuleOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::schedule::Kind as KindView;
 }

@@ -351,6 +351,7 @@ fn tool_spec_from_wit(value: wit::ToolSpec) -> Result<ToolSpec, ProviderConversi
             wit::PermissionTarget::CommandCwd => PermissionTarget::CommandCwd,
             wit::PermissionTarget::Url => PermissionTarget::Url,
         },
+        permission_category: None,
     })
 }
 
@@ -690,6 +691,7 @@ pub fn completion_from_wit(outcome: wit::TurnOutcome) -> Result<ProviderCompleti
             wit::ProviderFailureCause::NonRetryable => ProviderFailureCause::NonRetryable,
             wit::ProviderFailureCause::RateLimited => ProviderFailureCause::RateLimited,
             wit::ProviderFailureCause::MalformedAnswer => ProviderFailureCause::MalformedAnswer,
+            wit::ProviderFailureCause::QuotaExhausted => ProviderFailureCause::QuotaExhausted,
         }),
         provider_failure_detail: outcome.provider_failure_detail,
         provider_state_json: outcome.provider_state_json,
@@ -763,6 +765,7 @@ pub fn completion_to_wit(outcome: &ProviderCompletion) -> Result<wit::TurnOutcom
             ProviderFailureCause::NonRetryable => wit::ProviderFailureCause::NonRetryable,
             ProviderFailureCause::RateLimited => wit::ProviderFailureCause::RateLimited,
             ProviderFailureCause::MalformedAnswer => wit::ProviderFailureCause::MalformedAnswer,
+            ProviderFailureCause::QuotaExhausted => wit::ProviderFailureCause::QuotaExhausted,
         }),
         provider_failure_detail: outcome.provider_failure_detail.clone(),
         provider_state_json: outcome.provider_state_json.clone(),

@@ -1656,8 +1656,6 @@ pub mod provider_discovery_match {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_discovery_match::Match;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_discovery_match::Match as MatchView;
 }
 /// The provider is a saved connection instance, not an implementation/preset ID.
 /// Missing references and cycles match no models. Each referenced predicate is

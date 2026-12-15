@@ -24,7 +24,7 @@ pub use crate::constants::{PERMISSION_RECOVERY_FALLBACK, PERMISSION_RECOVERY_FIN
 pub enum PermissionRecoveryPlan {
     /// Recovery has not been exhausted; the model may keep trying tools.
     ContinueWithTools,
-    /// Let the model answer once more, without tools.
+    /// Let the model answer once more, without calling tools.
     FinalModelResponse,
     /// There is no step left to answer with, so the turn answers itself.
     LocalFallback,
@@ -75,6 +75,16 @@ impl<'a> ExhaustedTurn<'a> {
         Self {
             notice: crate::constants::REPORT_DUE_FALLBACK,
             trace_outcome: PromptOutcome::ReportDue,
+        }
+    }
+
+    /// The ending of a turn whose replies used every token its budget allows,
+    /// told with `notice`.
+    #[must_use]
+    pub const fn token_limit(notice: &'a str) -> Self {
+        Self {
+            notice,
+            trace_outcome: PromptOutcome::TokenLimit,
         }
     }
 

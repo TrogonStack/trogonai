@@ -2,8 +2,6 @@ use super::{Request, Store};
 use crate::{
     Family,
     access::{AccessError, Caller},
-    constants::LEGACY_FORMS_BUCKET,
-    legacy_bucket,
 };
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -12,25 +10,16 @@ use board_domain::{
     issue::{Issue, IssueError},
     issue_form::{
         IssueForm, Submission,
-        aggregate::{DeleteIssueForm, FORM_ALREADY_IMPORTED, ImportIssueForm, IssueFormState, SaveIssueForm},
+        aggregate::{DeleteIssueForm, IssueFormState, SaveIssueForm},
         valid_id,
     },
 };
 use futures_util::TryStreamExt;
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use trogon_decider::Decider;
 use trogon_decider_runtime::{CommandError, ConflictRetryLimit};
 use trogonai_proto::board::forms::v1;
-
-/// Legacy KV record shape, decoded only to import it into the form stream.
-#[derive(Deserialize)]
-struct LegacyHead {
-    revision: u64,
-    channel: ChannelPath,
-    form: Option<IssueForm>,
-}
 
 fn form_id(board: &str, id: &str) -> Result<()> {
     crate::board_id(board)?;
@@ -69,62 +58,10 @@ impl Store {
         }
     }
 
-    /// Rebuilds one form from its stream, importing the legacy record once when the stream is empty.
     async fn form_state(&self, board: &str, id: &str) -> Result<IssueFormState> {
         form_id(board, id)?;
-        let state = self
-            .state::<IssueFormState, v1::IssueFormEvent>(board, Family::IssueForm, id)
-            .await?;
-        if state.revision() != 0 {
-            return Ok(state);
-        }
-        let Some(import) = self.legacy_form(board, id).await? else {
-            return Ok(state);
-        };
-        match self.form_command(board, &import).await {
-            Ok(state) => Ok(state),
-            Err(error)
-                if error
-                    .downcast_ref::<IssueError>()
-                    .is_some_and(|e| *e == IssueError::Invalid(FORM_ALREADY_IMPORTED)) =>
-            {
-                self.state::<IssueFormState, v1::IssueFormEvent>(board, Family::IssueForm, id)
-                    .await
-            }
-            Err(error) => Err(error),
-        }
-    }
-
-    async fn legacy_form(&self, board: &str, id: &str) -> Result<Option<ImportIssueForm>> {
-        let Some(kv) = legacy_bucket::open(&self.js, LEGACY_FORMS_BUCKET).await? else {
-            return Ok(None);
-        };
-        let Some(bytes) = kv.get(format!("head.{board}.{id}")).await? else {
-            return Ok(None);
-        };
-        let head: LegacyHead = serde_json::from_slice(&bytes)?;
-        let mut archived = Vec::new();
-        for revision in 1..head.revision {
-            // Each archive entry is the head that a later write replaced.
-            let Some(bytes) = kv.get(format!("archive.{board}.{id}.{revision}")).await? else {
-                continue;
-            };
-            let old: LegacyHead = serde_json::from_slice(&bytes)?;
-            if let Some(form) = old.form
-                && form.revision == revision
-                && form.id == id
-                && form.channel == head.channel
-            {
-                archived.push(form);
-            }
-        }
-        Ok(Some(ImportIssueForm {
-            id: id.to_owned(),
-            revision: head.revision,
-            channel: head.channel,
-            form: head.form,
-            archived,
-        }))
+        self.state::<IssueFormState, v1::IssueFormEvent>(board, Family::IssueForm, id)
+            .await
     }
 
     pub async fn save_issue_form(
@@ -153,8 +90,6 @@ impl Store {
                 .contains(&Permission::Read),
             AccessError::Denied
         );
-        // Import any legacy record first so the expected revision is checked against it.
-        self.form_state(board, &form.id).await?;
         let state = self.form_command(board, &SaveIssueForm { expected, form }).await?;
         state.form().cloned().context("saved form descriptor missing")
     }
@@ -182,15 +117,6 @@ impl Store {
         while let Some((subject, _)) = subjects.try_next().await? {
             if let Some(id) = subject.strip_prefix(&prefix) {
                 ids.insert(id.to_owned());
-            }
-        }
-        if let Some(kv) = legacy_bucket::open(&self.js, LEGACY_FORMS_BUCKET).await? {
-            let legacy = format!("head.{board}.");
-            let mut keys = kv.keys().await?;
-            while let Some(key) = keys.try_next().await? {
-                if let Some(id) = key.strip_prefix(&legacy) {
-                    ids.insert(id.to_owned());
-                }
             }
         }
         let mut forms = Vec::new();

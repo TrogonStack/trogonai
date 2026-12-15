@@ -5,6 +5,11 @@
 //! [`trogonai_harness_contracts::StreamProvider`] and a [`trogonai_harness_tooling::Dispatcher`], both
 //! injected, which is what lets it be tested against a scripted provider with no
 //! network and no filesystem.
+//!
+//! # Tests
+//!
+//! The tests that run a file tool load its component, so they are ignored until
+//! `mise run harness:components` has built them.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -74,6 +79,7 @@ pub mod local_usage;
 pub mod loop_;
 pub mod loop_state;
 pub mod model_cache_runtime;
+pub mod model_call_hook;
 pub mod model_catalog_metrics;
 pub mod network_record;
 pub mod notes_review;
@@ -120,6 +126,7 @@ pub mod script_run;
 pub mod search_worker;
 pub mod session_events;
 pub mod session_history;
+pub mod session_spend;
 pub mod skill_call_preparation;
 pub mod snapshot_ownership;
 pub mod startup_skills;
@@ -129,6 +136,7 @@ pub mod step_dispatch;
 pub mod step_epilogue;
 pub mod step_gate;
 pub mod step_journal;
+mod step_pace;
 pub mod step_run;
 pub mod stop_policy;
 pub mod stream_settled;
@@ -189,7 +197,7 @@ pub use lifecycle::{
 pub use loop_::{Agent, AgentError, AgentEvent, TurnLimit, TurnReport};
 pub use recovery::{
     AttemptState, ContinuationProbe, ContinuationProbeOutcome, Decision, Delivery, Evidence, FailureCause,
-    MAX_PROVIDER_ATTEMPTS, MAX_RATE_LIMIT_RETRIES, MAX_RETRY_AFTER, OutputEvidence, PAUSE_RETRY_AFTER, RequiredAction,
+    MAX_PROVIDER_ATTEMPTS, MAX_RATE_LIMIT_WAIT, MAX_RETRY_AFTER, OutputEvidence, PAUSE_RETRY_AFTER, RequiredAction,
     RetryPacing, Strategy, ToolEvidence, decide, exact_continuation_overlap, probe_continuation_extension, retry_delay,
     should_disable_fast_route,
 };

@@ -1,0 +1,42 @@
+[package]
+name = "durable-nats-sdk"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Durable execution SDK over NATS JetStream: client-side companion to durable-nats server."
+
+[dependencies]
+anyhow = "1"
+async-nats = "0.42"
+async-trait = "0.1"
+base64 = { version = "0.22", features = [] }
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+croner = "2"
+futures = "0.3"
+rand = "0.8"
+ring = { version = "0.17.14", optional = true }
+reqwest = { version = "0.12", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value", "float_roundtrip"] }
+sha2 = "0.10"
+thiserror = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-stream = "0.1"
+tracing = "0.1"
+
+[dev-dependencies]
+durable-nats-macros = { path = "../durable-nats-macros" }
+testcontainers = "0.20"
+tokio = { version = "1", features = ["full", "test-util"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Removes test containers when a test run is interrupted or times out; Unix-only (signal-hook).
+[target.'cfg(unix)'.dev-dependencies]
+testcontainers = { version = "0.20", features = ["watchdog"] }
+
+[features]
+default = []
+payload-protection = ["dep:ring"]
+
+[workspace]

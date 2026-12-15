@@ -289,6 +289,7 @@ fn content_from_proto(value: &v1::ScheduleContent) -> Result<Content, SchedulePr
                 name: attachment.name.clone(),
                 content_type: attachment.content_type.clone(),
                 size: attachment.size,
+                ..Default::default()
             })
             .collect(),
     })

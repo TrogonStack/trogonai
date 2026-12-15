@@ -38,6 +38,10 @@ fn workspace_context() -> trogonai_harness_contracts::ToolContext {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_file_change_is_admitted_by_exact_call_only_for_its_own_input_workspace_and_call() {
     let files = MemoryFileSystem::new()
         .with_directory("/workspace")
@@ -216,4 +220,40 @@ fn an_authority_carries_the_mode_it_was_built_with() {
     let authority = LiveToolAuthority::new(1, "root", PermissionMode::Ask);
     assert_eq!(authority.permission_mode, PermissionMode::Ask);
     assert!(authority.tools.is_empty());
+}
+
+fn upfront_tool(name: &str) -> SelectedDynamicTool {
+    SelectedDynamicTool {
+        name: name.to_owned(),
+        schema_json: "{}".to_owned(),
+        mcp_binding: None,
+    }
+}
+
+#[test]
+fn upfront_tools_are_complete_when_the_host_offers_every_tool_the_catalog_chose() {
+    let upfront = UpfrontMcpTools::offered(vec![upfront_tool("a"), upfront_tool("b")], 2, true);
+
+    assert!(upfront.complete_with(2));
+}
+
+#[test]
+fn a_tool_the_host_dropped_leaves_upfront_tools_incomplete() {
+    let upfront = UpfrontMcpTools::offered(vec![upfront_tool("a")], 2, true);
+
+    assert!(!upfront.complete_with(1));
+}
+
+#[test]
+fn a_catalog_that_left_tools_behind_search_is_never_complete() {
+    let upfront = UpfrontMcpTools::offered(vec![upfront_tool("a")], 1, false);
+
+    assert!(!upfront.complete_with(1));
+}
+
+#[test]
+fn a_tool_the_turn_could_not_record_leaves_upfront_tools_incomplete() {
+    let upfront = UpfrontMcpTools::offered(vec![upfront_tool("a"), upfront_tool("b")], 2, true);
+
+    assert!(!upfront.complete_with(1));
 }

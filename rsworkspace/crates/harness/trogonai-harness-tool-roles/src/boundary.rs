@@ -512,7 +512,7 @@ impl CapabilityAuthority {
     /// Grants one declared operation without claiming its backing service is ready.
     pub fn grant(&self, capability: Capability) -> Result<AuthorityEpoch, CapabilityError> {
         self.require_declared(capability)?;
-        let mut state = self.state.write().expect("capability authority lock");
+        let mut state = self.state.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.granted.insert(capability) {
             return Ok(self.advance());
         }
@@ -522,7 +522,7 @@ impl CapabilityAuthority {
     /// Records whether a granted operation is currently usable.
     pub fn set_available(&self, capability: Capability, available: bool) -> Result<AuthorityEpoch, CapabilityError> {
         self.require_declared(capability)?;
-        let mut state = self.state.write().expect("capability authority lock");
+        let mut state = self.state.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !state.granted.contains(&capability) {
             return Err(CapabilityError::NotGranted);
         }
@@ -540,7 +540,7 @@ impl CapabilityAuthority {
     /// Revokes one operation and invalidates every older catalog snapshot.
     pub fn revoke(&self, capability: Capability) -> Result<AuthorityEpoch, CapabilityError> {
         self.require_declared(capability)?;
-        let mut state = self.state.write().expect("capability authority lock");
+        let mut state = self.state.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         let changed = state.granted.remove(&capability) | state.available.remove(&capability);
         if changed {
             return Ok(self.advance());
@@ -551,7 +551,7 @@ impl CapabilityAuthority {
     /// Returns an immutable snapshot bound to the current authority generation.
     #[must_use]
     pub fn snapshot(&self) -> CapabilityCatalog {
-        let state = self.state.read().expect("capability authority lock");
+        let state = self.state.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         CapabilityCatalog {
             profile: self.profile,
             epoch: self.epoch(),

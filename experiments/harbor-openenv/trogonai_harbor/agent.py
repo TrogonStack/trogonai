@@ -178,7 +178,7 @@ class TrogonAIAgent(BaseInstalledAgent):
             return template.format(version=version, platform=platform)
         return (
             f"https://github.com/{self.options.release_repository}"
-            f"/releases/download/v{version}/trogonai-{platform}.tar.gz"
+            f"/releases/download/trogonai-agent%40v{version}/trogonai-{platform}.tar.gz"
         )
 
     async def _remote_platform(self, environment: BaseEnvironment) -> str:

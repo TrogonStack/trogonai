@@ -88,6 +88,7 @@ fn request() -> ProviderRequest {
             input_schema: serde_json::json!({"type":"object"}),
             risk: ToolRisk::ReadOnly,
             permission_target: Default::default(),
+            permission_category: None,
         }],
         selected_dynamic: Vec::new(),
         tool_choice: ToolChoice::Auto,

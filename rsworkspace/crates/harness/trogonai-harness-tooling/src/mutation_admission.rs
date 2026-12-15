@@ -9,7 +9,7 @@ use trogonai_harness_permissions::{
     FileTargetPolicy, RuleDecision, authorize_prepared, evaluate_prepared, path_rule_decision,
     structured_file_grant_offer,
 };
-use trogonai_harness_types::{ToolCall, ToolName};
+use trogonai_harness_types::ToolCall;
 use trogonai_harness_workspace::WorkspaceRoot;
 
 use crate::mutation::{FileExecutionAuthorization, MutationBinding, SemanticError};
@@ -183,12 +183,10 @@ impl PendingFileMutation {
         } = self;
         let prepared = prepared_mutation(change, binding, &input, policy_targets)?;
         let noop = prepared.is_noop();
-        let tool = ToolName::from_static(prepared.tool_name());
         let authorization = FileExecutionAuthorization::from_prepared(input, prepared);
         finish(
             authorization,
             noop,
-            tool,
             mutation_prompt_required,
             disclosure_prompt_required,
             request,
@@ -205,12 +203,10 @@ impl PendingFileMutation {
     ) -> Result<FileMutationPreflight<'c>, SemanticError> {
         let retained = self.retained.ok_or_else(|| SemanticError::new(STALE_PREPARATION))?;
         let noop = retained.0.before_hash() == Some(retained.0.after_hash());
-        let tool = retained.0.call().name.clone();
         let authorization = FileExecutionAuthorization::new(self.input, self.policy_targets).with_retained(retained);
         finish(
             authorization,
             noop,
-            tool,
             self.mutation_prompt_required,
             self.disclosure_prompt_required,
             request,
@@ -231,7 +227,6 @@ fn bind_retained<'c>(
 fn finish<'c>(
     mut authorization: FileExecutionAuthorization<'c>,
     noop: bool,
-    tool: ToolName,
     mutation_prompt_required: bool,
     disclosure_prompt_required: bool,
     request: &FileMutationRequest<'_>,
@@ -272,7 +267,7 @@ fn finish<'c>(
         return Ok(FileMutationPreflight::PermissionRequired(authorization));
     }
 
-    let offer = structured_file_grant_offer(Some(request.root.as_path()), &tool, authorization.policy_targets())
+    let offer = structured_file_grant_offer(Some(request.root.as_path()), authorization.policy_targets())
         .map_err(|_| SemanticError::new(UNREPRESENTABLE_SCOPE))?;
     Ok(FileMutationPreflight::Prompt(authorization.with_grant_offer(offer)))
 }

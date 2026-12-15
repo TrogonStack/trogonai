@@ -1,3 +1,4 @@
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 # Lints every workflow, so a broken expression, a bad runner label, or a wrong
@@ -20,4 +21,13 @@ sh_test(
 filegroup(
     name = "workflows",
     srcs = glob(["workflows/*.yml"]),
+)
+
+# The docs build checks that page links resolve and the release docs link here.
+# js_run_binary only takes files from the output tree as its inputs, so the file
+# is copied next to the docs build output.
+copy_to_bin(
+    name = "release_please_config",
+    srcs = ["release-please-config.json"],
+    visibility = ["//docs:__pkg__"],
 )

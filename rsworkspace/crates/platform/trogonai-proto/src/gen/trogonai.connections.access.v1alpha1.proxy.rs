@@ -63,12 +63,41 @@ pub struct ProxyRequestContext {
         super::super::types::v1alpha1::InvocationId,
         ::buffa::Inline<super::super::types::v1alpha1::InvocationId>,
     >,
+    /// The file import this request serves, for audit attribution (ADR#0109).
+    /// Required by the relay for a workload grant, absent for a Session grant.
+    ///
+    /// Field 3: `file_import_id`
+    #[serde(
+        rename = "fileImportId",
+        alias = "file_import_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub file_import_id: ::buffa::MessageField<
+        super::super::super::files::types::v1alpha1::FileImportId,
+        ::buffa::Inline<super::super::super::files::types::v1alpha1::FileImportId>,
+    >,
+    /// The provider account of the file being fetched. The relay requires it to
+    /// equal the account a credentialed workload grant records; it is absent for
+    /// an anonymous connection and for a Session grant (ADR#0109).
+    ///
+    /// Field 4: `provider_account`
+    #[serde(
+        rename = "providerAccount",
+        alias = "provider_account",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub provider_account: ::buffa::MessageField<
+        super::super::types::v1alpha1::ProviderAccountRef,
+        ::buffa::Inline<super::super::types::v1alpha1::ProviderAccountRef>,
+    >,
 }
 impl ::core::fmt::Debug for ProxyRequestContext {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("ProxyRequestContext")
             .field("binding_ref", &self.binding_ref)
             .field("invocation_id", &self.invocation_id)
+            .field("file_import_id", &self.file_import_id)
+            .field("provider_account", &self.provider_account)
             .finish()
     }
 }
@@ -115,6 +144,22 @@ impl ::buffa::Message for ProxyRequestContext {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.file_import_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.file_import_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.provider_account.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.provider_account.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -139,6 +184,22 @@ impl ::buffa::Message for ProxyRequestContext {
                 buf,
             );
             self.invocation_id.write_to(__cache, buf);
+        }
+        if self.file_import_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.file_import_id.write_to(__cache, buf);
+        }
+        if self.provider_account.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.provider_account.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -174,6 +235,28 @@ impl ::buffa::Message for ProxyRequestContext {
                     ctx,
                 )?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.file_import_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.provider_account.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -183,6 +266,8 @@ impl ::buffa::Message for ProxyRequestContext {
     fn clear(&mut self) {
         self.binding_ref = ::buffa::MessageField::none();
         self.invocation_id = ::buffa::MessageField::none();
+        self.file_import_id = ::buffa::MessageField::none();
+        self.provider_account = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ProxyRequestContext {

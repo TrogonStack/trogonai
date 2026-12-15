@@ -1,30 +1,37 @@
-use crate::{Store, access::Caller, constants::LEGACY_REQUESTS_BUCKET, legacy_bucket, thread_history::ThreadHistory};
+use crate::{Store, access::Caller, thread_history::ThreadHistory};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
     request_binding::{BindRequest, RequestBinding, RequestBindingError, RequestBindingState},
-    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadState, VERCEL_POST_KEY_PREFIX},
+    thread::{TaskCommand, ThreadAction, ThreadCommand, ThreadError, ThreadState, VERCEL_POST_KEY_PREFIX},
 };
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
 use trogonai_proto::board::requests::v1;
 
-/// Legacy KV record shape, decoded only to import it into the request stream.
-#[derive(Deserialize)]
-struct LegacyBinding {
-    thread: String,
-    reply: Option<String>,
-    fingerprint: [u8; 32],
+pub(crate) fn reply_id(action: &ThreadAction) -> Option<&str> {
+    match action {
+        ThreadAction::Reply { id, .. }
+        | ThreadAction::ImportSlackReply { id, .. }
+        | ThreadAction::ImportConnectorReply { id, .. }
+        | ThreadAction::Task {
+            command: TaskCommand::CompleteWithReply { id, .. },
+            ..
+        } => Some(id),
+        _ => None,
+    }
 }
 
-impl From<LegacyBinding> for RequestBinding {
-    fn from(legacy: LegacyBinding) -> Self {
-        Self {
-            thread: legacy.thread,
-            reply: legacy.reply,
-            fingerprint: legacy.fingerprint,
-        }
+fn reply_id_mut(action: &mut ThreadAction) -> Option<&mut String> {
+    match action {
+        ThreadAction::Reply { id, .. }
+        | ThreadAction::ImportSlackReply { id, .. }
+        | ThreadAction::ImportConnectorReply { id, .. }
+        | ThreadAction::Task {
+            command: TaskCommand::CompleteWithReply { id, .. },
+            ..
+        } => Some(id),
+        _ => None,
     }
 }
 
@@ -34,12 +41,7 @@ impl Binding {
     fn from_command(command: &ThreadCommand) -> Result<RequestBinding> {
         Ok(RequestBinding {
             thread: command.thread_id.clone(),
-            reply: match &command.action {
-                ThreadAction::Reply { id, .. }
-                | ThreadAction::ImportSlackReply { id, .. }
-                | ThreadAction::ImportConnectorReply { id, .. } => Some(id.clone()),
-                _ => None,
-            },
+            reply: reply_id(&command.action).map(str::to_owned),
             fingerprint: command.fingerprint()?,
         })
     }
@@ -49,9 +51,7 @@ impl Binding {
         if command.thread_id.is_empty() {
             command.thread_id.clone_from(&binding.thread);
         }
-        if let ThreadAction::Reply { id, .. }
-        | ThreadAction::ImportSlackReply { id, .. }
-        | ThreadAction::ImportConnectorReply { id, .. } = &mut command.action
+        if let Some(id) = reply_id_mut(&mut command.action)
             && id.is_empty()
             && let Some(reply) = binding.reply
         {
@@ -66,13 +66,11 @@ impl Binding {
 }
 
 fn generate_ids(mut command: ThreadCommand) -> ThreadCommand {
-    let id = |prefix| format!("{prefix}-{}", ulid::Ulid::new().to_string().to_ascii_lowercase());
+    let id = |prefix| format!("{prefix}-{}", ulid::Ulid::generate().to_string().to_ascii_lowercase());
     if command.thread_id.is_empty() {
         command.thread_id = id("thr");
     }
-    if let ThreadAction::Reply { id: reply, .. }
-    | ThreadAction::ImportSlackReply { id: reply, .. }
-    | ThreadAction::ImportConnectorReply { id: reply, .. } = &mut command.action
+    if let Some(reply) = reply_id_mut(&mut command.action)
         && reply.is_empty()
     {
         *reply = id("msg");
@@ -101,28 +99,13 @@ impl Store {
         }
     }
 
-    /// Reads the binding for one request slot, importing its legacy stored record once.
     async fn request_binding(&self, slot: &str) -> Result<Option<RequestBinding>> {
-        let state = self
+        Ok(self
             .requests
             .state::<RequestBindingState, v1::RequestEvent>(slot)
-            .await?;
-        if let Some(binding) = state.binding() {
-            return Ok(Some(binding.clone()));
-        }
-        let Some(kv) = legacy_bucket::open(self.requests.js(), LEGACY_REQUESTS_BUCKET).await? else {
-            return Ok(None);
-        };
-        let Some(bytes) = kv.get(slot).await? else {
-            return Ok(None);
-        };
-        let legacy: LegacyBinding = serde_json::from_slice(&bytes)?;
-        let command = BindRequest {
-            key: slot.to_owned(),
-            binding: legacy.into(),
-            imported: true,
-        };
-        Box::pin(self.bind_slot(&command)).await.map(Some)
+            .await?
+            .binding()
+            .cloned())
     }
 
     /// Binds a slot, or returns the binding that already won it. Bindings are never removed.
@@ -138,11 +121,6 @@ impl Store {
                 .context("missing request binding"),
             Err(error) => Err(error.into()),
         }
-    }
-
-    pub(crate) async fn has_owned_request_binding(&self, board: &str, caller: &Caller, key: &str) -> Result<bool> {
-        let slot = request_slot(board, &caller.actor(), key)?;
-        Ok(Box::pin(self.request_binding(&slot)).await?.is_some())
     }
 
     pub(crate) async fn read_owned_bound_post(
@@ -237,7 +215,6 @@ impl Store {
         let bind = BindRequest {
             key: slot,
             binding: Binding::from_command(&candidate)?,
-            imported: false,
         };
         let winner = Box::pin(self.bind_slot(&bind)).await?;
         if winner == bind.binding {

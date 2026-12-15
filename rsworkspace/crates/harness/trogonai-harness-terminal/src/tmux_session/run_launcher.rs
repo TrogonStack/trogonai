@@ -152,7 +152,7 @@ async fn run_prepared_launcher(seams: &LauncherSeams<'_>, config: &LauncherConfi
         let command_path = config
             .command_path
             .as_deref()
-            .expect("validate_launcher_config requires command_path whenever command is set");
+            .ok_or(RunLauncherError::InvalidInvocation)?;
         seams
             .private_files
             .write(Path::new(command_path), command.as_bytes())

@@ -28,9 +28,6 @@ pub mod transfer_process_event {
                 super::super::super::TransferReservationsCancelled,
             >,
         ),
-        HistoricalAdoption(
-            ::buffa::alloc::boxed::Box<super::super::super::HistoricalTransferAdopted>,
-        ),
         EdgeQuarantined(
             ::buffa::alloc::boxed::Box<
                 super::super::super::super::super::relationships::v1::TransferEdgeQuarantined,
@@ -105,17 +102,6 @@ pub mod transfer_process_event {
             Self::Some(Event::from(v))
         }
     }
-    impl From<super::super::super::HistoricalTransferAdopted> for Event {
-        fn from(v: super::super::super::HistoricalTransferAdopted) -> Self {
-            Self::HistoricalAdoption(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<super::super::super::HistoricalTransferAdopted>
-    for ::core::option::Option<Event> {
-        fn from(v: super::super::super::HistoricalTransferAdopted) -> Self {
-            Self::Some(Event::from(v))
-        }
-    }
     impl From<
         super::super::super::super::super::relationships::v1::TransferEdgeQuarantined,
     > for Event {
@@ -176,9 +162,6 @@ pub mod transfer_process_event {
                 }
                 Self::ReservationsCancelled(v) => {
                     map.serialize_entry("reservationsCancelled", &**v)?;
-                }
-                Self::HistoricalAdoption(v) => {
-                    map.serialize_entry("historicalAdoption", &**v)?;
                 }
                 Self::EdgeQuarantined(v) => {
                     map.serialize_entry("edgeQuarantined", &**v)?;

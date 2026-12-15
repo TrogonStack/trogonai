@@ -171,6 +171,9 @@ fn temporary_sibling(path: &Path) -> PathBuf {
 /// What the platform's error means to a caller that only knows [`FsError`].
 fn translate(path: &Path, error: &io::Error) -> FsError {
     let path = path.to_path_buf();
+    if out_of_descriptors(error) {
+        return FsError::OutOfDescriptors(path);
+    }
     match error.kind() {
         io::ErrorKind::NotFound => FsError::NotFound(path),
         io::ErrorKind::PermissionDenied => FsError::PermissionDenied(path),
@@ -181,6 +184,20 @@ fn translate(path: &Path, error: &io::Error) -> FsError {
             path,
             message: error.to_string(),
         },
+    }
+}
+
+/// Whether the process or the system has no descriptor left for an open.
+fn out_of_descriptors(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        let raw = error.raw_os_error();
+        raw == Some(rustix::io::Errno::MFILE.raw_os_error()) || raw == Some(rustix::io::Errno::NFILE.raw_os_error())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = error;
+        false
     }
 }
 
@@ -301,6 +318,7 @@ impl FileSystem for NativeFileSystem {
     }
 
     #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a fixed ASCII file name is always a valid leaf")]
     async fn lock_private_file_mutation(
         &self,
         path: &Path,

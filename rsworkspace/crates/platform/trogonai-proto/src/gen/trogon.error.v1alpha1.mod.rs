@@ -17,16 +17,6 @@ include!("trogon.error.v1alpha1.options.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogon.error.v1alpha1.options.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogon.error.v1alpha1.options.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -48,14 +38,6 @@ pub mod __buffa {
         reg.register_json_ext(super::__buffa::ext::__FIELD_JSON_EXT);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::MessageOptionsView;
-#[doc(inline)]
-pub use self::__buffa::view::MessageOptionsOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FieldOptionsView;
-#[doc(inline)]
-pub use self::__buffa::view::FieldOptionsOwnedView;
 #[doc(inline)]
 pub use self::__buffa::ext::MESSAGE;
 #[doc(inline)]

@@ -23,6 +23,8 @@ from check import matches
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+sys.path.insert(0, str(HERE.parent))
+import sealed
 
 
 def digest(data):
@@ -297,6 +299,7 @@ def main():
         parser.error("supply --profile and --model together and a positive --repeats")
     if args.live_controls and not args.profile:
         parser.error("--live-controls requires a live provider profile")
+    args.profile = sealed.enter(settings=args.profile)
     live = live_provider(args.profile, args.model, parser)
     cases = []
     for i in range(args.repeats):

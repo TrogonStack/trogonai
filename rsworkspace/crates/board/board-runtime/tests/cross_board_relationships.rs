@@ -127,14 +127,14 @@ async fn tenant_graph_survives_restart_rejects_opposing_edges_and_redacts_remote
     second_write.unwrap();
     let remote = format!("{SECOND}/{}", b.id);
     let a_remote = format!("{FIRST}/{}", a.id);
-    let legacy = RelationshipEvent {
+    let local_link = RelationshipEvent {
         event: Some(RelationshipEventCase::RelatedAdded(Box::new(v1::RelatedAdded {
             issue: a.id.clone(),
             other: c.id.clone(),
         }))),
     };
     let mut headers = async_nats::HeaderMap::new();
-    headers.insert("Trogon-Event-Type", legacy.event_type().unwrap());
+    headers.insert("Trogon-Event-Type", local_link.event_type().unwrap());
     headers.insert(
         "Nats-Msg-Id",
         trogon_std::NowV7::now_v7(&trogon_std::UuidV7Generator).to_string(),
@@ -142,7 +142,7 @@ async fn tenant_graph_survives_restart_rejects_opposing_edges_and_redacts_remote
     js.publish_with_headers(
         format!("trogonai.board.v1.events.{FIRST}.issue_relationships.relationships"),
         headers,
-        legacy.encode().unwrap().into(),
+        local_link.encode().unwrap().into(),
     )
     .await
     .unwrap()

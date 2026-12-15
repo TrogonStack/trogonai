@@ -248,7 +248,11 @@ impl State {
                 peak_rss_mb: tr.peak_rss_mb,
                 clean,
             };
-            let _ = serde_json::to_writer(&mut *log, &line).and_then(|_| writeln!(log).map_err(serde_json::Error::io));
+            // One append per line, so a reader never sees half of one.
+            if let Ok(mut bytes) = serde_json::to_vec(&line) {
+                bytes.push(b'\n');
+                let _ = log.write_all(&bytes);
+            }
         }
         self.pump();
     }
@@ -678,13 +682,14 @@ async fn handle(stream: UnixStream, state: Shared) -> anyhow::Result<()> {
         other => anyhow::bail!("expected launch, got {other:?}"),
     };
     let result = crate::lifecycle::run(&mut lease, &endpoint, &mut lines).await;
-    report(lease, result, w).await
+    report(lease, result, &mut lines, w).await
 }
 
 /// Gives the lease back and tells a client still there how its command ended.
 async fn report(
     mut lease: Lease,
     result: anyhow::Result<(i32, bool)>,
+    lines: &mut protocol::Reader,
     mut w: tokio::net::unix::OwnedWriteHalf,
 ) -> anyhow::Result<()> {
     let (code, connected) = match result {
@@ -700,11 +705,26 @@ async fn report(
             .await;
         }
     };
-    lease.clean = connected;
-    drop(lease);
-    if connected {
-        protocol::send(&mut w, &ServerMsg::Exited { code }).await?;
+    // The lease ended cleanly only if the client takes the code. One killed before its
+    // command attached can still look connected: its launcher fails at once, and the
+    // command may end before the daemon reads the client's EOF.
+    if connected && protocol::send(&mut w, &ServerMsg::Exited { code }).await.is_ok() {
+        let collected = async {
+            loop {
+                match protocol::recv(lines).await {
+                    Ok(Some(ClientMsg::Collected)) => break true,
+                    // A signal sent while the command ended.
+                    Ok(Some(ClientMsg::Signal { .. })) => continue,
+                    _ => break false,
+                }
+            }
+        };
+        lease.clean = tokio::time::timeout(crate::constants::COLLECT_TIMEOUT, collected)
+            .await
+            .unwrap_or(false);
     }
+    // Logged before the connection closes, which is when the client exits.
+    drop(lease);
     Ok(())
 }
 
@@ -745,7 +765,7 @@ async fn reclaim(
         Some(exit_file) => crate::lifecycle::adopt(&mut lease, &cgroup, &exit_file, &mut lines).await,
         None => Err(anyhow::anyhow!("no directory for exit codes")),
     };
-    report(lease, result, w).await
+    report(lease, result, &mut lines, w).await
 }
 
 /// Serves a [`ClientMsg::Hold`]: the connecting process `pid` holds the lease until it

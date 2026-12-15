@@ -1,5 +1,7 @@
 //! Guest-driven coverage for the active `workspace-read-tool` role.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::fs;
@@ -549,12 +551,10 @@ async fn the_definition_offers_the_native_arguments() -> anyhow::Result<()> {
         ["path", "start_line", "line_count"]
     );
     assert!(schema.get("additionalProperties").is_none());
+    let description = &run.definition.description;
     assert!(
-        run.definition
-            .description
-            .contains("external access is subject to permission policy"),
-        "{}",
-        run.definition.description
+        description.contains("external") && description.contains("subject to permission policy"),
+        "{description}"
     );
     Ok(())
 }

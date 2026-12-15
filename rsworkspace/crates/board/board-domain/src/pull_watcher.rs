@@ -5,7 +5,6 @@ use thiserror::Error;
 
 mod command;
 mod constants;
-mod legacy;
 mod proto;
 mod state;
 #[cfg(test)]
@@ -13,7 +12,6 @@ mod tests;
 mod values;
 
 pub use command::{PullWatcherAction, PullWatcherCommand, RegisterWatcher};
-pub use legacy::LegacyEntry;
 pub use state::PullWatcherState;
 pub use trogonai_proto::board::pull_watchers::v1;
 pub use values::{

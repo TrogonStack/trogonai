@@ -20,12 +20,20 @@ async-trait = { workspace = true }
 board-client = { workspace = true }
 clap = { workspace = true, features = ["env"] }
 connectrpc = { workspace = true }
+hex = { workspace = true }
 humantime = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+opentelemetry = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "time"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 trogon-nats = { workspace = true }
+trogon-sandbox-client = { workspace = true }
+trogon-sandbox-contract = { workspace = true }
 trogon-std = { workspace = true, features = ["signal"] }
 trogon-telemetry = { workspace = true }
 ulid = { workspace = true }
@@ -36,6 +44,9 @@ axum = { workspace = true, features = ["http2"] }
 board-domain = { workspace = true }
 board-runtime = { workspace = true, features = ["test-support"] }
 board-server = { workspace = true }
-opentelemetry = { workspace = true }
-serde_json = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-std = { workspace = true, features = ["signal", "test-support"] }
+
+# The watchdog removes this crate's test containers when a test run is killed; it builds only on Unix.
+[target.'cfg(unix)'.dev-dependencies]
+testcontainers-modules = { workspace = true, features = ["watchdog"] }

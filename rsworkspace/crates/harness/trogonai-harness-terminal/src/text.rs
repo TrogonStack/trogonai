@@ -110,6 +110,12 @@ impl AbsolutePath {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The path as authority text, which is bounded the same way.
+    #[must_use]
+    pub fn to_authority_text(&self) -> AuthorityText {
+        AuthorityText(self.0.clone())
+    }
 }
 
 impl std::fmt::Display for AbsolutePath {

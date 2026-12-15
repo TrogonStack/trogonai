@@ -101,7 +101,7 @@ async fn edit(store: &Store, who: &Caller, board: &str, thread: &str, id: &str, 
 
 #[tokio::test]
 async fn message_times_survive_moves_restarts_and_a_second_hop() -> Result<()> {
-    let (broker_a, broker_b) = tokio::join!(common::Server::start(), common::Server::start());
+    let (broker_a, broker_b) = tokio::join!(common::Server::start_restartable(), common::Server::start_restartable());
     let store = Store::open(broker_a.jetstream().await)
         .await?
         .with_board_routes([(B.to_owned(), broker_b.jetstream().await)])?;

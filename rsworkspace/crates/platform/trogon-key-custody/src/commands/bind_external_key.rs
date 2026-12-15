@@ -136,6 +136,9 @@ pub fn command_from_proto(command: &pb::BindExternalKey) -> Result<BindExternalK
             Some(pb::KeyCapability::EnvelopeWrapping) => {
                 required_capabilities.push(pb::KeyCapability::EnvelopeWrapping);
             }
+            Some(pb::KeyCapability::JwsSigning) => {
+                required_capabilities.push(pb::KeyCapability::JwsSigning);
+            }
             _ => {
                 return Err(KeyCustodyDecideError::Invalid("required_capabilities"));
             }

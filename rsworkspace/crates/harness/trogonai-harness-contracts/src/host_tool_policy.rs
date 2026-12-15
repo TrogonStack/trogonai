@@ -62,6 +62,21 @@ pub enum HostToolConcurrency {
     BoundedRead(ToolConcurrencyCapacity),
 }
 
+impl HostToolConcurrency {
+    /// What the host schedules for a tool that declares no concurrency:
+    /// read-only calls that are safe to repeat share a read group at the
+    /// host's default capacity, and every other call runs alone.
+    #[must_use]
+    pub fn host_default(effect: HostToolEffect, replay: HostToolReplayPolicy) -> Self {
+        match (effect, replay) {
+            (HostToolEffect::ReadOnly, HostToolReplayPolicy::Idempotent) => {
+                Self::BoundedRead(ToolConcurrencyCapacity::default())
+            }
+            _ => Self::Serial,
+        }
+    }
+}
+
 /// Whether the same admitted call identity may execute again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HostToolReplayPolicy {

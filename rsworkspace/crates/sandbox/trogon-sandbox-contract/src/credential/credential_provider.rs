@@ -18,6 +18,8 @@ pub enum CredentialProvider {
     Git,
     /// Session tokens for SSH access to a sandbox.
     Ssh,
+    /// A generic API key the lease swaps in at allowed HTTPS hosts.
+    ApiKey,
 }
 
 impl CredentialProvider {
@@ -31,6 +33,7 @@ impl CredentialProvider {
             Self::Docker => "docker",
             Self::Git => "git",
             Self::Ssh => "ssh",
+            Self::ApiKey => "api_key",
         }
     }
 }
@@ -48,6 +51,7 @@ impl FromStr for CredentialProvider {
             "docker" => Ok(Self::Docker),
             "git" => Ok(Self::Git),
             "ssh" => Ok(Self::Ssh),
+            "api_key" => Ok(Self::ApiKey),
             _ => Err(CredentialProviderError::Unknown),
         }
     }

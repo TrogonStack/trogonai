@@ -1,4 +1,9 @@
+// Deep futures overflow 2 MiB tokio worker stacks in debug builds (#2541): box them.
+#![cfg_attr(not(test), deny(clippy::large_futures))]
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+// The Store futures are boxed (#2541); proving the boxed handler futures `Send`
+// nests deeper than the default limit.
+#![recursion_limit = "256"]
 use axum::response::IntoResponse;
 use board_client::trogonai::board::v1::BoardServiceExt;
 use board_runtime::handles::{MAX_TTL_SECONDS, now};
@@ -6,6 +11,7 @@ use board_runtime::{Store, access::Caller};
 use connectrpc::{ConnectError, ErrorCode, RequestContext};
 use std::{borrow::Cow, sync::Arc};
 pub mod auth;
+pub mod gateway_ingress;
 mod inspector_sync;
 mod preview;
 pub mod reactors;
@@ -16,8 +22,8 @@ mod vercel_reads;
 mod vercel_wake_http;
 mod wire_error;
 pub use vercel_reads::{
-    VercelAppBinding, VercelBindings, VercelProjectBinding, VercelRepositoryBinding, VercelUserBinding,
-    VercelWakeDelivery, VercelWakeTarget, VercelWatcherWakes,
+    VercelAppBinding, VercelBindings, VercelProjectBinding, VercelRepositoryBinding, VercelSlackSources,
+    VercelUserBinding, VercelWakeDelivery, VercelWakeTarget, VercelWatcherWakes,
 };
 pub use vercel_wake_http::{VercelHttpWakeDelivery, VercelWakeCredential};
 
@@ -38,12 +44,6 @@ impl Gateway {
                 }),
             },
         )
-    }
-
-    pub async fn tick_slack_replies(&self, board: &str) -> anyhow::Result<()> {
-        self.store
-            .tick_slack_replies(board, async |owner| self.auth.recall(&self.store, board, owner).await)
-            .await
     }
 
     pub async fn caller(&self, ctx: &RequestContext, board_id: &str) -> Result<Caller, ConnectError> {

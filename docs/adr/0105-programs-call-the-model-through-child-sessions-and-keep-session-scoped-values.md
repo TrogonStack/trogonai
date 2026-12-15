@@ -79,6 +79,20 @@ whatever another workload shows.
 The experiment may run the prototype outside the shipped harness. Nothing it
 adds is a shipped host function until this ADR is accepted.
 
+#### Measured so far
+
+| Workload | Date | Pairs | Pass rate (baseline → invoke) | Billed tokens | Meets the bar |
+| --- | --- | ---: | --- | --- | --- |
+| Shipping logbook, 60 days, 2k budget | 2026-12-09 | 18 | 83% → 94% | 5% more | No |
+
+On the logbook the model never called `invoke`; the gain in pass rate came
+from `store` alone, on the questions that need the heaviest shipment. Tokens
+are set by the per-turn context, about 140 calls of 2.6k each in both arms,
+so this workload cannot show a 30% saving whatever the program does. It does
+not get this. The ADR stays a draft until a workload with large question-time
+work is measured, or it is rejected. Runs and method:
+[the experiment's results](../../experiments/harness-benchmarks/invoke-recursion/README.md#results).
+
 ### 1. `invoke` creates a child session; the script engine never calls a provider
 
 A program calls the model with `invoke(prompt, inputs, options)`. The call is

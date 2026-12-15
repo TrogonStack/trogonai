@@ -398,6 +398,7 @@ pub struct AcceptancePty {
     pub shepherd: Shepherd,
     pub pid: u32,
     pub startup: Vec<u8>,
+    deadline: Instant,
 }
 
 impl AcceptancePty {
@@ -425,6 +426,7 @@ impl AcceptancePty {
         environment: &[(&str, &str)],
         watchdog: Duration,
     ) -> Self {
+        let deadline = Instant::now() + watchdog;
         let Pty { master, slave } = pty::open_pty().expect("a PTY is available");
         let probe = rustix::io::fcntl_dupfd_cloexec(&slave, 0).expect("the slave can be inspected");
         let original = rustix::termios::tcgetattr(&probe).expect("the slave has attributes");
@@ -459,6 +461,28 @@ impl AcceptancePty {
             shepherd,
             pid,
             startup,
+            deadline,
+        }
+    }
+
+    /// When the watchdog ends this scenario. A wait for the TUI to reach a
+    /// state is a hang guard, not a latency claim, so it runs until this
+    /// deadline instead of a per-step guess that a loaded machine misses.
+    pub fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
+    /// How much of the scenario's watchdog is left.
+    pub fn remaining(&self) -> Duration {
+        self.deadline.saturating_duration_since(Instant::now())
+    }
+
+    /// Drains the terminal until `done` holds, failing with `what` at the
+    /// scenario's watchdog.
+    pub fn wait_until(&self, what: &str, mut done: impl FnMut() -> bool) {
+        while !done() {
+            assert!(Instant::now() < self.deadline, "{what}");
+            read_master_for(&self.master, Duration::from_millis(20));
         }
     }
 
@@ -467,13 +491,17 @@ impl AcceptancePty {
         write_master(&self.master, b"\r");
     }
 
+    /// Waits for `needle` until the scenario's watchdog. A step that must
+    /// happen within a real budget uses [`Self::until_within`] instead.
     pub fn until(&self, needle: &str) -> Vec<u8> {
-        let bytes = read_master_until(&self.master, Duration::from_secs(5), |bytes| {
-            contains(bytes, needle.as_bytes())
-        });
+        self.until_within(needle, self.remaining())
+    }
+
+    pub fn until_within(&self, needle: &str, budget: Duration) -> Vec<u8> {
+        let bytes = read_master_until(&self.master, budget, |bytes| contains(bytes, needle.as_bytes()));
         assert!(
             contains(&bytes, needle.as_bytes()),
-            "the TUI did not show {needle:?}: {} stderr={}",
+            "the TUI did not show {needle:?} within {budget:?}: {} stderr={}",
             String::from_utf8_lossy(&bytes),
             self.shepherd.stderr_buffer.lock().expect("stderr")
         );
@@ -572,9 +600,12 @@ impl AcceptancePty {
         {
             send_ctrl_c(&self.master);
         }
+        // A clean exit is checked here; how fast it is, only by the tests
+        // that call `exit_within`. The old 5 s stays the floor so a scenario
+        // that reaches shutdown near its watchdog still gets time to exit.
         let status = self
             .shepherd
-            .wait_for_exit_while_draining(&self.master, Duration::from_secs(5));
+            .wait_for_exit_while_draining(&self.master, self.remaining().max(Duration::from_secs(5)));
         if status.is_none() {
             self.shepherd.force_kill();
         }

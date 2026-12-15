@@ -8,7 +8,6 @@ use board_domain::{
 use trogon_decider_runtime::{CommandError, Headers, StreamPosition};
 
 use super::feed::FeedError;
-use super::{cached_graph, state_v1};
 use crate::{Store, access::Caller, relationship_scope::IssueRef, test_support::Server};
 
 const BOARD: &str = "brd-01jd0000000000000000000010";
@@ -111,20 +110,5 @@ async fn relationship_write_conflicts_only_with_another_relationship_write() {
     assert!(
         matches!(moved, Err(CommandError::Append(FeedError::Conflict))),
         "{moved:?}"
-    );
-}
-
-#[test]
-fn legacy_graph_projection_respects_its_cursor_and_restores_both_endpoints() {
-    let old = br#"{"cursor":2,"state":{"related":[{"issue":"board/a","other":"board/b"}]}}"#;
-    assert!(cached_graph(old, 1).is_none());
-    let (cursor, graph) = cached_graph(old, 2).unwrap();
-    assert_eq!(cursor, 2);
-    assert_eq!(
-        graph.related,
-        [state_v1::RelatedEntry {
-            issue: "board/a".into(),
-            other: "board/b".into()
-        }]
     );
 }

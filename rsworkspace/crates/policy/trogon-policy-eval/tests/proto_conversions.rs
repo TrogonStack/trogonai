@@ -9,10 +9,11 @@ use common::{
 use trogon_policy_eval::{
     AgentId, DelegationPermission, DelegationTarget, Effective, EgressDestination, EgressHostNameError,
     EgressPermission, Hold, HoldName, HoldScope, IdentifierError, ModelCeiling, ModelId, NodeId, PolicySnapshot,
-    PortError, ProtoConversionError, RuleKind, RuleRef, StreamRevision, Subject,
+    PortError, ProtoConversionError, RuleKind, RuleRef, StreamRevision, Subject, WorkloadRole,
 };
 use trogonai_proto::agents::agents::v1alpha1 as agents;
 use trogonai_proto::hierarchy::v1alpha1 as hierarchy;
+use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole as ProtoWorkloadRole;
 use trogonai_proto::policy::delegation_permissions::v1alpha1 as delegation;
 use trogonai_proto::policy::egress_permissions::v1alpha1 as egress;
 use trogonai_proto::policy::holds::v1alpha1 as holds;
@@ -116,6 +117,16 @@ fn node_id_converts_and_refuses_an_invalid_identity() {
             IdentifierError::ContainsWhitespaceOrControl
         ))
     );
+}
+
+#[test]
+fn workload_subject_converts_to_its_role() {
+    let subject = subjects::PolicySubject {
+        subject: Some(subjects::policy_subject::Subject::Workload(
+            ProtoWorkloadRole::WORKLOAD_ROLE_FILES.into(),
+        )),
+    };
+    assert_eq!(Subject::try_from(&subject), Ok(Subject::Workload(WorkloadRole::Files)));
 }
 
 // Subject

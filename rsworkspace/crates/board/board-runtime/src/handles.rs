@@ -1,7 +1,7 @@
 //! Delegated credential handles. Each handle is a reservation aggregate on its own subject, so a
 //! handle binds to exactly one owner and every write is a single-subject command.
 
-use crate::{keyed_streams::KeyedStreams, legacy_bucket};
+use crate::keyed_streams::KeyedStreams;
 use anyhow::{Result, anyhow};
 use async_nats::jetstream::{self, kv};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -9,7 +9,6 @@ use board_domain::{
     handle::{HandleError, HandleOwner, HandleState, ReleaseHandle, ReserveHandle},
     watcher::Owner,
 };
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 use trogon_decider::Decider;
@@ -17,7 +16,7 @@ use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit}
 use trogonai_proto::board::handles::v1;
 
 mod constants;
-use constants::{LEGACY_BUCKET, SCOPE};
+use constants::SCOPE;
 pub use constants::{MAX_TTL_SECONDS, PREFIX};
 
 pub fn now() -> Result<u64, std::time::SystemTimeError> {
@@ -27,13 +26,6 @@ pub fn now() -> Result<u64, std::time::SystemTimeError> {
 /// The stored key for a token: its SHA-256 digest, so the token itself is never persisted.
 fn handle_key(token: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
-}
-
-/// Legacy stored record shape, decoded only to import it into the reservation stream.
-#[derive(Deserialize)]
-struct LegacyHandle {
-    board: String,
-    owner: Owner,
 }
 
 #[derive(Clone)]
@@ -73,7 +65,6 @@ impl Handles {
         let command = ReserveHandle {
             handle: key.to_owned(),
             holder,
-            imported: false,
         };
         match self.run(&command).await? {
             Ok(_) | Err(HandleError::AlreadyHeld) => Ok(()),
@@ -83,46 +74,16 @@ impl Handles {
 
     /// Releases the handle behind `token`. Only its current holder may release it.
     pub async fn release(&self, token: &str, holder: HandleOwner) -> Result<()> {
-        let key = handle_key(token);
-        self.backfill(&key).await?;
-        let command = ReleaseHandle { handle: key, holder };
+        let command = ReleaseHandle {
+            handle: handle_key(token),
+            holder,
+        };
         self.run(&command).await??;
         Ok(())
     }
 
-    /// Imports a legacy stored handle once, when its reservation stream is still empty.
     async fn state(&self, key: &str) -> Result<HandleState> {
         self.streams.state::<HandleState, v1::HandleEvent>(key).await
-    }
-
-    async fn backfill(&self, key: &str) -> Result<HandleState> {
-        let state = self.state(key).await?;
-        if state.initialized() {
-            return Ok(state);
-        }
-        let Some(kv) = legacy_bucket::open(self.streams.js(), LEGACY_BUCKET).await? else {
-            return Ok(state);
-        };
-        let Some(bytes) = kv.get(key).await? else {
-            return Ok(state);
-        };
-        let legacy: LegacyHandle = serde_json::from_slice(&bytes)?;
-        let command = ReserveHandle {
-            handle: key.to_owned(),
-            holder: HandleOwner {
-                board: legacy.board,
-                owner: legacy.owner,
-            },
-            imported: true,
-        };
-        match self.run(&command).await? {
-            Ok(state) => Ok(state),
-            // A concurrent import or reservation already wrote the stream.
-            Err(HandleError::AlreadyHeld | HandleError::AlreadyReserved | HandleError::AlreadyImported) => {
-                self.state(key).await
-            }
-            Err(error) => Err(error.into()),
-        }
     }
 
     /// Binds a new random handle to `owner` on `board` and returns the bearer token.
@@ -145,7 +106,7 @@ impl Handles {
         if token.len() != PREFIX.len() + 43 || !token.starts_with(PREFIX) {
             return Ok(None);
         }
-        let state = self.backfill(&handle_key(token)).await?;
+        let state = self.state(&handle_key(token)).await?;
         let Some(holder) = state.holder() else {
             return Ok(None);
         };

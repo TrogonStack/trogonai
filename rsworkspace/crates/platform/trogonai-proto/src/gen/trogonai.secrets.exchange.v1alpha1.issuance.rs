@@ -462,8 +462,6 @@ pub mod ensure_provider_access_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::ensure_provider_access_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::ensure_provider_access_response::Result as ResultView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

@@ -28,13 +28,9 @@ cargo_build_script(
 workspace_crate(
     build_script = ":board-server_bs",
     compile_data = ["web/**"],
-    data = [
-        "//rsworkspace/crates/board/board-client:board",
-        "@mise//tools/nats-server",
-    ],
+    data = ["//rsworkspace/crates/board/board-client:board"],
     env = {
         "BOARD_TEST_CLI": "$(rootpath //rsworkspace/crates/board/board-client:board)",
-        "BOARD_TEST_NATS_SERVER": "$(rootpath @mise//tools/nats-server)",
     },
     integration_tests = {
         "callout": {"compile_data": ["caller-acl.json"]},
@@ -45,6 +41,7 @@ workspace_crate(
             ],
             "tags": ["requires-network"],
         },
+        "schema_workflow_creators": {"tags": ["requires-network"]},
         "sdk": {
             "compile_data": ["tests/sdk/*.mjs"],
             "data": ["tests/sdk/**"],
@@ -52,4 +49,6 @@ workspace_crate(
             "tags": ["requires-network"],
         },
     },
+    # The unit tests start NATS in a container through Docker.
+    unit_test_tags = ["requires-network"],
 )

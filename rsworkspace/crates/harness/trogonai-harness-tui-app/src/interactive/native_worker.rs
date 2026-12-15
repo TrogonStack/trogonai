@@ -300,7 +300,7 @@ impl HistoricalToolRow<'_> {
         let call = self.call;
         let result = self.result;
         if status.outcome == ToolOutcomeKind::Completed
-            && (call.name.as_str() == "shell"
+            && (trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str())
                 || trogonai_harness_contracts::is_captured_command_call(call.name.as_str(), &call.arguments_json))
         {
             labels.record(call, result);

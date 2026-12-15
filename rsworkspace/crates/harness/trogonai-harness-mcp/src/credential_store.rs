@@ -276,12 +276,10 @@ impl LoginIdentity {
     }
 }
 
-/// One of the fixed names this store keeps its files under. Each is a single
-/// path component.
-fn fixed_leaf(name: &'static str) -> LeafName {
-    LeafName::new(name).expect("a fixed store name is one path component")
-}
-
+#[expect(
+    clippy::expect_used,
+    reason = "a fixed purpose, a dash and a hex digest form one path component, which LeafName always accepts"
+)]
 fn identity_file(purpose: &str, parts: &[&str]) -> LeafName {
     let mut digest = Sha256::new();
     for part in parts {
@@ -439,9 +437,9 @@ impl CredentialStore {
         Self {
             profile: home.profile_directory(),
             home,
-            directory: fixed_leaf(Profile::MCP_CREDENTIALS_DIR),
-            file: fixed_leaf(Profile::MCP_CREDENTIALS_FILE),
-            lock_file: fixed_leaf(LOCK_FILE_NAME),
+            directory: const { LeafName::from_static(Profile::MCP_CREDENTIALS_DIR) },
+            file: const { LeafName::from_static(Profile::MCP_CREDENTIALS_FILE) },
+            lock_file: const { LeafName::from_static(LOCK_FILE_NAME) },
             publication: None,
             secrets,
             clock,
@@ -803,18 +801,17 @@ impl CredentialStore {
     ) -> Result<ParsedStore, StoreError> {
         Self::still_wanted(cancel)?;
         let from_file = self.read_file(directory).await?;
-        match read_decision(backend, from_file.is_some()) {
-            ReadDecision::UseProfileFile => {
+        match (read_decision(backend, from_file.is_some()), from_file) {
+            (ReadDecision::UseProfileFile, from_file) => {
                 return Ok(from_file.unwrap_or_default());
             }
-            ReadDecision::MigrateProfileFile => {
-                let parsed = from_file.expect("a file is what makes this the decision to migrate one");
+            (ReadDecision::MigrateProfileFile, Some(parsed)) => {
                 self.write_keychain(&parsed.entries, cancel).await?;
                 Self::still_wanted(cancel)?;
                 self.remove_file(directory).await?;
                 return Ok(parsed);
             }
-            ReadDecision::ReadKeychain => {}
+            (ReadDecision::MigrateProfileFile | ReadDecision::ReadKeychain, _) => {}
         }
 
         Self::still_wanted(cancel)?;
@@ -999,7 +996,7 @@ fn parse_credentials(entry: &serde_json::Map<String, serde_json::Value>) -> Resu
         endpoint: required_string(entry, "endpoint")?,
         resource: required_string(entry, "resource")?,
         issuer: required_string(entry, "issuer")?,
-        client_id: required_string(entry, "client_id")?,
+        client_id: optional_string(entry, "client_id")?,
         client_secret: optional_secret(entry, "client_secret")?,
         access_token: required_secret(entry, "access_token")?,
         refresh_token: optional_secret(entry, "refresh_token")?,
@@ -1011,7 +1008,7 @@ fn parse_credentials(entry: &serde_json::Map<String, serde_json::Value>) -> Resu
             Some(value) => value.as_i64().ok_or(StoreError::Malformed)?,
             None => return Err(StoreError::Malformed),
         },
-        authorization_endpoint: required_string(entry, "authorization_endpoint")?,
+        authorization_endpoint: optional_string(entry, "authorization_endpoint")?,
         token_endpoint: required_string(entry, "token_endpoint")?,
         revocation_endpoint: optional_string(entry, "revocation_endpoint")?,
     })
@@ -1078,7 +1075,7 @@ struct CredentialDocument<'a> {
     endpoint: &'a str,
     resource: &'a str,
     issuer: &'a str,
-    client_id: &'a str,
+    client_id: Option<&'a str>,
     client_secret: Option<&'a str>,
     access_token: &'a str,
     refresh_token: Option<&'a str>,
@@ -1086,7 +1083,7 @@ struct CredentialDocument<'a> {
     token_type: &'a str,
     token_endpoint_auth_method: &'a str,
     expires_at_ms: i64,
-    authorization_endpoint: &'a str,
+    authorization_endpoint: Option<&'a str>,
     token_endpoint: &'a str,
     revocation_endpoint: Option<&'a str>,
 }
@@ -1100,7 +1097,7 @@ fn serialize_store(entries: &[StoredCredential]) -> Result<String, StoreError> {
             endpoint: &entry.credentials.endpoint,
             resource: &entry.credentials.resource,
             issuer: &entry.credentials.issuer,
-            client_id: &entry.credentials.client_id,
+            client_id: entry.credentials.client_id.as_deref(),
             client_secret: entry.credentials.client_secret.as_ref().map(Credential::expose),
             access_token: entry.credentials.access_token.expose(),
             refresh_token: entry.credentials.refresh_token.as_ref().map(Credential::expose),
@@ -1108,7 +1105,7 @@ fn serialize_store(entries: &[StoredCredential]) -> Result<String, StoreError> {
             token_type: &entry.credentials.token_type,
             token_endpoint_auth_method: &entry.credentials.token_endpoint_auth_method,
             expires_at_ms: entry.credentials.expires_at_ms,
-            authorization_endpoint: &entry.credentials.authorization_endpoint,
+            authorization_endpoint: entry.credentials.authorization_endpoint.as_deref(),
             token_endpoint: &entry.credentials.token_endpoint,
             revocation_endpoint: entry.credentials.revocation_endpoint.as_deref(),
         })
@@ -1117,6 +1114,10 @@ fn serialize_store(entries: &[StoredCredential]) -> Result<String, StoreError> {
         version: SCHEMA_VERSION,
         credentials,
     };
+    #[expect(
+        clippy::expect_used,
+        reason = "a document of strings, numbers and lists of them always serializes as JSON"
+    )]
     let text = serde_json::to_string(&document).expect(SERIALIZE_CANNOT_FAIL);
     if text.len() > MAX_STORE_BYTES {
         return Err(StoreError::TooLarge);

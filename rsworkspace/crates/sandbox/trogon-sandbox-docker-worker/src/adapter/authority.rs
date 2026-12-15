@@ -1,6 +1,7 @@
 use super::*;
 use trogon_sandbox_protocol::AuthorityHostError;
 use trogon_sandbox_protocol::{AuthorityResourceId, FreezeOutcome, HeldLease, PurgeOutcome, ThawOutcome};
+use trogon_sandbox_providers::is_missing_container;
 
 fn host_failure(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> AuthorityHostError {
     AuthorityHostError::Failed(error.into())
@@ -159,9 +160,7 @@ impl DockerWorkerProvider {
         let record = self.active.lock().await.get(lease.as_str()).cloned();
         let Some(record) = record.filter(|record| Self::authority_matches(record, expected)) else {
             return match self.docker.inspect_container(resource, None).await {
-                Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {
-                    Ok(PurgeOutcome::Stale)
-                }
+                Err(error) if is_missing_container(&error, resource) => Ok(PurgeOutcome::Stale),
                 Err(error) => Err(host_failure(error)),
                 Ok(_) => Err(host_failure("exact Docker cleanup receipt is no longer held")),
             };
@@ -170,7 +169,8 @@ impl DockerWorkerProvider {
             Ok(info) if info.state.as_ref().and_then(|state| state.paused).unwrap_or(false) => {
                 self.docker.unpause_container(resource).await.map_err(host_failure)?;
             }
-            Ok(_) | Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {}
+            Ok(_) => {}
+            Err(error) if is_missing_container(&error, resource) => {}
             Err(error) => return Err(host_failure(error)),
         }
         self.terminals.close_lease(&self.js.client(), lease).await;
@@ -182,7 +182,7 @@ impl DockerWorkerProvider {
             .map_err(host_failure)?;
         self.inner.engine().remove(resource).await.map_err(host_failure)?;
         match self.docker.inspect_container(resource, None).await {
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {}
+            Err(error) if is_missing_container(&error, resource) => {}
             Err(error) => return Err(host_failure(error)),
             Ok(_) => return Err(host_failure("Docker resource remains after exact purge")),
         }

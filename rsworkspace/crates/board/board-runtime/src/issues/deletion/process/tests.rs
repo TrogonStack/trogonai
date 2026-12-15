@@ -57,7 +57,7 @@ fn a_step_cannot_skip_its_predecessor() {
 }
 
 #[test]
-fn a_legacy_marker_replays_as_a_completed_process() {
+fn a_completed_process_rejects_every_step() {
     for step in [
         DeletionStep::Started,
         DeletionStep::ThreadFenced,
@@ -71,9 +71,6 @@ fn a_legacy_marker_replays_as_a_completed_process() {
     }
 }
 
-const JSON_MARKER: &[u8] =
-    include_bytes!("../../../../../../platform/trogonai-proto/src/issues/codec/fixtures/issue.deleted.json");
-
 fn decode_marker(payload: &[u8]) -> DeletionStepRecorded {
     DeletionStepRecorded::decode(EventData::new("issue.deleted", payload))
         .unwrap()
@@ -81,25 +78,20 @@ fn decode_marker(payload: &[u8]) -> DeletionStepRecorded {
         .unwrap()
 }
 
-fn assert_completed(marker: &DeletionStepRecorded) {
+#[test]
+fn a_completed_marker_decodes_as_a_completed_process() {
+    let record = v1::DeletedIssue {
+        id: "issue-1".into(),
+        revision: 3,
+        deleted_at_ms: 30,
+        ..Default::default()
+    };
+    let marker = decode_marker(&record.encode_to_vec());
     assert_eq!(marker.step, DeletionStep::Completed);
-    assert_eq!(marker.record.id, "issue-1");
-    assert_eq!(marker.record.revision, 3);
-    assert_eq!(marker.record.deleted_at_ms, 30);
-    let state = DeletionProcess::default().evolve(marker).unwrap();
+    assert_eq!(marker.record, record);
+    let state = DeletionProcess::default().evolve(&marker).unwrap();
     assert!(matches!(
         evaluate_decision(state, &command(DeletionStep::Started)),
         Err(DecisionError::Decide(DeletionProcessError::AlreadyRecorded))
     ));
-}
-
-#[test]
-fn a_json_marker_written_before_the_protobuf_migration_decodes_as_completed() {
-    assert_completed(&decode_marker(JSON_MARKER));
-}
-
-#[test]
-fn a_protobuf_marker_written_before_the_process_manager_decodes_as_completed() {
-    let record = trogonai_proto::issues::decode_legacy_tombstone(JSON_MARKER).unwrap();
-    assert_completed(&decode_marker(&record.encode_to_vec()));
 }

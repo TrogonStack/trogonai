@@ -204,14 +204,14 @@ pub struct Config<'call> {
     pub system_prompt: String,
     /// The skills the model is told about.
     pub skills_prompt_section: String,
+    /// Whether `skills_prompt_section` left skills out for size.
+    pub skills_omitted: bool,
     /// The skills the model was told to use by name.
     pub explicit_skills_prompt_section: String,
     /// What each of the model's turns carries beside the request.
     pub turn_guidance: String,
     /// The digest of the definition the prompt and guidance came from.
     pub definition: Option<trogonai_harness_types::ContentHash>,
-    /// The tools the gateway is told about, already rendered.
-    pub gateway_tools_json: String,
     /// What the model is told about tools the runtime did not write.
     pub custom_tool_guidance: String,
     /// Who is asked what this project's context is.
@@ -246,6 +246,18 @@ pub struct Config<'call> {
     pub gateway_chat_url: ChatUrl,
     /// How many steps this child's turn may take before it hands back.
     pub agent_step_limit: MaxAgentSteps,
+    /// How many tokens this child's own replies may use: the parent's cap as
+    /// it is, counted against this child's replies only.
+    pub turn_tokens: trogonai_harness_config::MaxTurnTokens,
+    /// A ceiling of this child's own, counted over the replies of this turn.
+    /// It can only tighten what `parent_budget` leaves; unbounded when the
+    /// child was given none.
+    pub session_tokens: trogonai_harness_config::MaxSessionTokens,
+    /// The budget of the session that started this child: every reply the
+    /// child accepts is charged to it and to the sessions above it, and the
+    /// child stops before its next model call once any of them reaches its
+    /// ceiling. `None` when nothing keeps count of the parent's spend.
+    pub parent_budget: Option<crate::session_spend::SessionBudget<'call>>,
     /// What this child's tools may reach outside the workspace, when anything.
     pub access_scope: Option<AccessScope>,
     /// The ceilings this child's own context gathering is held to.

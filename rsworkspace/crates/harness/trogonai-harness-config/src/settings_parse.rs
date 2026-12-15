@@ -281,12 +281,28 @@ impl SettingsReader {
         if let Some(count) = integer_at(root, "max_subagent_steps")? {
             settings.max_subagent_steps = Some(read_step_cap("max_subagent_steps", count)?);
         }
+        if let Some(count) = integer_at(root, "max_turn_tokens")? {
+            settings.max_turn_tokens = Some(read_count_cap(
+                "max_turn_tokens",
+                count,
+                "a number of tokens",
+                crate::MaxTurnTokens::from_count,
+            )?);
+        }
         if let Some(count) = integer_at(root, "max_running_subagents")? {
             settings.max_running_subagents = Some(read_count_cap(
                 "max_running_subagents",
                 count,
                 "a number of child sessions",
                 crate::MaxRunningSubagents::from_count,
+            )?);
+        }
+        if let Some(count) = integer_at(root, "max_session_tokens")? {
+            settings.max_session_tokens = Some(read_count_cap(
+                "max_session_tokens",
+                count,
+                "a number of tokens",
+                crate::MaxSessionTokens::from_count,
             )?);
         }
         if let Some(value) = bool_at(root, "subagent_worktrees")? {
@@ -371,13 +387,13 @@ fn read_step_cap(key: &'static str, count: i64) -> Result<MaxAgentSteps, Setting
 
 /// The cap `key` states as a count of `expected`, where zero is no cap and a
 /// negative count is not a count.
-fn read_count_cap<Cap>(
+fn read_count_cap<Count: TryFrom<i64>, Cap>(
     key: &'static str,
     count: i64,
     expected: &'static str,
-    cap: impl FnOnce(usize) -> Cap,
+    cap: impl FnOnce(Count) -> Cap,
 ) -> Result<Cap, SettingsParseError> {
-    usize::try_from(count)
+    Count::try_from(count)
         .map(cap)
         .map_err(|_| SettingsParseError::UnknownValue { key, expected })
 }

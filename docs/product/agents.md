@@ -6,7 +6,7 @@ product:
   name: Agents
   tagline: Define an agent once, revise it safely and run any revision on demand.
   order: 2
-  status: preview
+  status: public_preview
   icon: bot
   color: "#14B8A6"
 guarantees:
@@ -118,6 +118,9 @@ exact revision, so a restart picks up where the work left off instead of asking
 a model to remember.
 
 <AgentWorkflow />
+
+[Explore agent teams](./agent-teams.md) to see how a lead could assign work,
+ask for independent reviews and recover a task after a tester disconnects.
 
 ## What we promise
 

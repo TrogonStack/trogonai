@@ -157,7 +157,7 @@ impl ResidencyAdapter for Adapter {
                     .messages
                     .iter()
                     .filter(|message| matches!(message,
-                        trogonai_harness_types::chat::Message::ToolResult { content, .. } if content.as_str() == RESULT
+                        trogonai_harness_types::chat::Message::ToolResult { content, .. } if crate::support::runtime_note::without_note(content) == RESULT
                     ))
                     .count(),
                 1

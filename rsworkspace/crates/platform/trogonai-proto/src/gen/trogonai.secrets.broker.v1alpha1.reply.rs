@@ -639,8 +639,6 @@ pub mod acquisition_reply_status {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::acquisition_reply_status::Publication;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::acquisition_reply_status::Publication as PublicationView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -1161,8 +1159,6 @@ pub mod acquisition_status {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::acquisition_status::Custody;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::acquisition_status::Custody as CustodyView;
 }
 /// Xkey authenticated box, sent only on the original core NATS reply subject.
 /// The recipient uses its registered request reply key and the pinned service
@@ -1749,8 +1745,6 @@ pub mod credential_reply {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::credential_reply::Credential;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::credential_reply::Credential as CredentialView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

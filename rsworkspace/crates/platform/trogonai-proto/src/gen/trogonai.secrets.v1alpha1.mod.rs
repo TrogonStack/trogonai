@@ -15,11 +15,6 @@ include!("trogonai.secrets.v1alpha1.secret_ref.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.secrets.v1alpha1.secret_ref.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__SECRET_REF_JSON_ANY);
@@ -27,17 +22,5 @@ pub mod __buffa {
         reg.register_json_any(super::__SECRET_LEASE_REF_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::SecretRefView;
-#[doc(inline)]
-pub use self::__buffa::view::SecretRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SecretVersionRefView;
-#[doc(inline)]
-pub use self::__buffa::view::SecretVersionRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SecretLeaseRefView;
-#[doc(inline)]
-pub use self::__buffa::view::SecretLeaseRefOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

@@ -217,6 +217,7 @@ fn content_from_legacy(value: &Value) -> Result<v1::Content, String> {
                         name: attachment.get("name").map(string).transpose()?.unwrap_or_default(),
                         content_type: attachment.get("type").map(string).transpose()?.unwrap_or_default(),
                         size: attachment.get("size").and_then(Value::as_u64).unwrap_or_default(),
+                        ..Default::default()
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()
@@ -386,6 +387,7 @@ fn task_from_legacy(value: &Value) -> Result<v1::Task, String> {
         result: value.get("result").and_then(Value::as_str).map(str::to_owned),
         cancel_reason: value.get("cancel_reason").and_then(Value::as_str).map(str::to_owned),
         block_kind: value.get("block_kind").and_then(Value::as_str).map(str::to_owned),
+        session: value.get("session").and_then(Value::as_str).map(str::to_owned),
         status: value
             .get("status")
             .map(task_status_from_legacy)
@@ -467,6 +469,9 @@ fn task_event_from_legacy(value: &Value) -> Result<v1::TaskEvent, String> {
             }))
         }
         Some("expired") => TaskEventCase::Expired(Box::default()),
+        Some("session_recorded") => TaskEventCase::SessionRecorded(Box::new(v1::TaskSessionRecordedEvent {
+            session: string(value.get("session").ok_or("expected session")?)?,
+        })),
         _ => TaskEventCase::Ready(Box::default()),
     };
     Ok(v1::TaskEvent { event: Some(event) })

@@ -18,7 +18,7 @@ fn event_subject_uses_the_event_prefix_and_schedule_id() {
     let key = key("0198fa2f6d0a7b1a8cf9f762e73a1c01");
     let subject = ScheduleSubject::event(&key);
 
-    assert_eq!(subject.as_str(), format!("scheduler.schedules.events.v1.{}", key));
+    assert_eq!(subject.as_str(), crate::nats::event_subject(&key));
 }
 
 #[test]

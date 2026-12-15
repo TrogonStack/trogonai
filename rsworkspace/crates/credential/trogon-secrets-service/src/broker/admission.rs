@@ -101,7 +101,9 @@ use trogonai_proto::connections::catalog::v1alpha1::{
     AuthenticationMethod, ConnectorReleaseStanding, CredentialRoleKind, user_exchange_profile,
 };
 use trogonai_proto::connections::connections::v1alpha1::{ConnectionLifecycle, authentication, user_exchange_grant};
-use trogonai_proto::connections::grants::v1alpha1::{ConnectionGrantAudience, ConnectionGrantLifecycle};
+use trogonai_proto::connections::grants::v1alpha1::{
+    ConnectionGrantAudience, ConnectionGrantLifecycle, connection_grant_terms,
+};
 use trogonai_proto::connections::provider_apps::v1alpha1::ProviderAppLifecycle;
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantRef, ConnectionUseMode, CredentialBinding, CredentialRoleName,
@@ -524,14 +526,18 @@ fn validate_grant(
         return Err(AdmissionError::Denied("grant lifecycle"));
     }
     let terms = &grant.terms;
+    let holder = match terms.holder.as_ref() {
+        Some(connection_grant_terms::Holder::SessionAttempt(holder)) => holder,
+        _ => return Err(AdmissionError::Denied("grant holder")),
+    };
     if terms.resource_parent.as_option() != grant_ref.resource_parent.as_option()
         || terms.mode.as_known() != Some(mode)
         || terms.connection_ref.as_option() != Some(&evidence.connection_ref)
         || terms.authorization_generation != evidence.authorization_generation
         || terms.admitting_permit_ref.as_option() != Some(&evidence.permit_ref)
-        || terms.session_id.as_option() != evidence.granted_use.session_id.as_option()
-        || terms.execution_attempt_id != evidence.granted_use.execution_attempt_id
-        || terms.plan_digest.as_option() != evidence.granted_use.plan_digest.as_option()
+        || holder.session_id.as_option() != evidence.granted_use.session_id.as_option()
+        || holder.execution_attempt_id != evidence.granted_use.execution_attempt_id
+        || holder.plan_digest.as_option() != evidence.granted_use.plan_digest.as_option()
         || terms.confirmation_key_thumbprint.as_option().is_none()
         || terms.authority_ceiling.as_option().is_none()
     {
@@ -1107,8 +1113,13 @@ fn validate_egress(observed: &EgressObservation, query: &EgressQuery) -> Result<
         tenant_id: query.tenant_id.clone(),
         session_id: query
             .grant
-            .session_id
-            .as_option()
+            .holder
+            .as_ref()
+            .and_then(|holder| match holder {
+                connection_grant_terms::Holder::SessionAttempt(holder) => Some(holder),
+                _ => None,
+            })
+            .and_then(|holder| holder.session_id.as_option())
             .cloned()
             .ok_or(AdmissionError::Denied("egress session"))?,
         connection_ref: query.connection_ref.clone(),

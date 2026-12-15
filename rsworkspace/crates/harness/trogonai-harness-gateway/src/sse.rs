@@ -6,7 +6,7 @@ use trogonai_harness_host::cancel::CancelToken;
 /// Why framing stopped before the next event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum SseError {
-    /// The source reported a read failure.
+    /// The source reported a read failure, or sent a line that is not UTF-8.
     #[error("SSE read failed")]
     ReadFailed,
     /// Cancellation was observed before the next event finished.
@@ -72,7 +72,7 @@ impl SseReader {
         let mut saw_data = false;
         while self.read_line(source, cancel)? {
             let kind = {
-                let raw = std::str::from_utf8(&self.line).expect("assembled line is utf-8");
+                let raw = std::str::from_utf8(&self.line).map_err(|_| SseError::ReadFailed)?;
                 let line = if self.first_line {
                     raw.strip_prefix('\u{feff}').unwrap_or(raw)
                 } else {
@@ -85,9 +85,9 @@ impl SseReader {
                 LineKind::Ignored => {}
                 LineKind::Boundary => {
                     if saw_data {
-                        return Ok(Some(
-                            std::str::from_utf8(&self.data).expect("provider SSE data is utf-8"),
-                        ));
+                        return std::str::from_utf8(&self.data)
+                            .map(Some)
+                            .map_err(|_| SseError::ReadFailed);
                     }
                 }
                 LineKind::Data(value) => {

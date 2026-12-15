@@ -6,6 +6,8 @@
 //! secrets are still replaced by a digest of themselves so a result can find
 //! the call it answers without carrying the secret.
 
+use std::borrow::Cow;
+
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use trogonai_harness_contracts::failure::ToolPermissionDenialReason;
@@ -18,7 +20,7 @@ use trogonai_harness_types::id::ToolCallId;
 use trogonai_harness_types::lifecycle_id::ToolLifecycleId;
 use trogonai_harness_types::memory::{StoredOutput, ToolResultMemory};
 use trogonai_harness_types::persisted_result::{PersistedToolResult, PersistedToolStatus};
-use trogonai_harness_types::result::CommittedFilePresentation;
+use trogonai_harness_types::result::{CommittedFileKind, CommittedFilePresentation};
 use trogonai_harness_types::time::UnixMillis;
 
 /// What a permission-feedback message can be that a turn cannot record.
@@ -213,7 +215,12 @@ fn persisted_committed_file(presentation: &CommittedFilePresentation) -> Committ
     }
 }
 
-/// What `tool_name` does to the file its arguments name.
+/// What the builtin named `tool_name` does to the file its arguments name.
+///
+/// This is the fallback for a result that says nothing about a file itself: a
+/// call that failed before it read or committed anything, or a search, which
+/// reports neither. A call whose result does report a file is known by that,
+/// whatever it is named.
 #[must_use]
 pub fn file_evidence_action(tool_name: &str) -> FileEvidenceAction {
     match tool_name {
@@ -225,18 +232,44 @@ pub fn file_evidence_action(tool_name: &str) -> FileEvidenceAction {
     }
 }
 
+/// What a finished call's result says it did to a file, and which file.
+///
+/// A committed change is the file mutation the tool declared, carried out, and
+/// its kind keeps which one it declared: a write commits the whole file, an
+/// edit replaces part of it. A reported read names the file the call read.
+/// Paths the call only touched say that something changed there but not how,
+/// so they report no action.
+#[must_use]
+pub fn reported_file_evidence(memory: &ToolResultMemory) -> Option<(FileEvidenceAction, Cow<'_, str>)> {
+    if let Some(committed) = memory.committed_file() {
+        let action = match committed.kind {
+            CommittedFileKind::Added => FileEvidenceAction::Write,
+            CommittedFileKind::Edited => FileEvidenceAction::Edit,
+        };
+        return Some((action, Cow::Borrowed(committed.path.as_str())));
+    }
+    let read = memory.observations()?.read.as_ref()?;
+    Some((FileEvidenceAction::Read, read.path.to_string_lossy()))
+}
+
 /// What a finished call proves about a file, if it names one.
 ///
-/// Arguments the runtime cannot parse leave no evidence. A search that omits its root is
-/// rooted at `.`, matching what the search tool actually did. Other file tools
-/// must name a non-empty path.
+/// The action is what the result reports, and only a result that reports
+/// nothing falls back to the builtin the call is named after. The path is the
+/// one the arguments name, as the builtins have always recorded it; a call
+/// whose arguments name none is recorded under the path its result reports.
+/// Arguments the runtime cannot parse leave no evidence. A search that omits
+/// its root is rooted at `.`, matching what the search tool actually did.
 #[must_use]
 pub fn file_evidence_for_tool(
     call: &ToolCall,
     status: PersistedToolStatus,
     memory: Option<&ToolResultMemory>,
 ) -> Option<FileEvidence> {
-    let action = file_evidence_action(call.name.as_str());
+    let reported = memory.and_then(reported_file_evidence);
+    let action = reported
+        .as_ref()
+        .map_or_else(|| file_evidence_action(call.name.as_str()), |(action, _)| *action);
     if action == FileEvidenceAction::Unknown {
         return None;
     }
@@ -249,7 +282,13 @@ pub fn file_evidence_for_tool(
             .or_else(|| non_empty_string_field(&arguments, "directory"))
             .or_else(|| non_empty_string_field(&arguments, "query"))
             .unwrap_or("."),
-        _ => non_empty_string_field(&arguments, "path")?,
+        _ => match non_empty_string_field(&arguments, "path") {
+            Some(path) => path,
+            None => reported
+                .as_ref()
+                .map(|(_, path)| path.as_ref())
+                .filter(|path| !path.is_empty())?,
+        },
     };
 
     // A view of the whole file is only a view of the whole file while all of it

@@ -7,6 +7,8 @@ use super::ActiveLeaseStoreError;
 
 #[async_trait]
 pub trait ActiveLeaseStore: Send + Sync {
+    /// Rebuilds a missing projection without replacing another writer's current record.
+    async fn get_or_insert(&self, record: &LeaseRecord) -> Result<LeaseRecord, ActiveLeaseStoreError>;
     async fn put(&self, record: &LeaseRecord) -> Result<(), ActiveLeaseStoreError>;
     async fn get(&self, lease_id: &LeaseId) -> Result<Option<LeaseRecord>, ActiveLeaseStoreError>;
     /// Removes the record. True only for the caller whose delete took effect,

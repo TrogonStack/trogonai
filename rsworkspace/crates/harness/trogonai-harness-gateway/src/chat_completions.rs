@@ -19,7 +19,7 @@ use crate::chat_completions_protocol::{
 use crate::chat_completions_reducer::ChatCompletionsStreamSink;
 use crate::model_catalog::{CatalogEntry, CatalogFailureError, CatalogRequest, FailureCategory};
 use crate::stream_decode::{bounded, decode_body};
-use crate::stream_failure::{StreamFailureKind, failure_kind};
+use crate::stream_failure::{StreamFailureKind, refusal_kind};
 
 pub use crate::chat_stream_types::{
     ChatStreamError, ChatStreamFailure, ChatStreamOutcome, ConfiguredAuth, ConfiguredModelMetadata, ConfiguredProtocol,
@@ -103,6 +103,12 @@ impl ConfiguredProviderBundle {
         project_configured_replay(replay, calls, text, reasoning)
     }
 
+    /// Only the Anthropic Messages encoder places cache breakpoints, and it
+    /// places them for any model, described or not.
+    fn places_cache_breakpoints(&self) -> bool {
+        matches!(self.spec.protocol, ConfiguredProtocol::AnthropicMessages(_))
+    }
+
     /// One model's catalog entry. What the protocol can do is stated here,
     /// once, so the catalog and the capability lookup cannot disagree.
     fn catalog_entry(&self, metadata: &ConfiguredModelMetadata) -> Result<CatalogEntry, CatalogFailureError> {
@@ -111,8 +117,7 @@ impl ConfiguredProviderBundle {
             .display_name
             .as_deref()
             .and_then(crate::model_catalog::ModelDisplayName::new);
-        // Only the Anthropic Messages encoder places cache breakpoints.
-        entry.has_explicit_caching = matches!(self.spec.protocol, ConfiguredProtocol::AnthropicMessages(_));
+        entry.has_explicit_caching = self.places_cache_breakpoints();
         // The Responses encoder writes no image a person attaches, so no
         // model on it is offered as seeing one, whatever a listing says.
         if matches!(self.spec.protocol, ConfiguredProtocol::OpenaiResponses { .. }) {
@@ -436,12 +441,17 @@ impl ConfiguredProviderBundle {
         }
     }
 
-    /// Looks up capabilities for one model id declared on this provider.
+    /// What `model` can do on this provider. A model the definition does not
+    /// describe gets only what the protocol itself provides.
     #[must_use]
     pub fn lookup_capabilities(&self, model: &str) -> Capabilities {
         let Some(metadata) = self.spec.model(model) else {
-            return Capabilities::default();
+            return Capabilities::default().with_explicit_caching(self.places_cache_breakpoints());
         };
+        #[expect(
+            clippy::expect_used,
+            reason = "a configured provider definition is refused at load when a model id it declares is not a valid model id"
+        )]
         let entry = self.catalog_entry(metadata).expect("validated configured metadata");
         Capabilities::default().merge(Some(&entry.gateway_metadata()))
     }
@@ -560,6 +570,10 @@ pub fn project_configured_replay(
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a configured provider definition is refused at load when its id is not a valid provider id, and the registry here binds that same id"
+)]
 fn bound_identity(spec: &ConfiguredProviderSpec) -> ProviderId {
     struct Registry<'a>(&'a ConfiguredProviderSpec);
     impl ConfiguredProviderRegistry for Registry<'_> {
@@ -637,7 +651,7 @@ async fn post<T: HttpTransport>(
     if !response.is_success() {
         let refusal = read_refusal(timing, cancel, caller_deadline, response).await?;
         return Ok(OpenChatStream::Refused(ChatStreamFailure {
-            kind: failure_kind(refusal.status),
+            kind: refusal_kind(refusal.status, &refusal.raw),
             refused_with: Some(refusal.status),
             detail: with_setting_hint(spec, &refusal, refusal.redacted(token)),
             retry_after_seconds: refusal.retry_after_seconds,

@@ -17,3 +17,7 @@ message TaskReactorStateSnapshot {
   bool initialized = 3;
   trogonai.board.tasks.v1.ReactionTarget resume_after = 4;
 }
+
+message TaskPlanStateSnapshot {
+  trogonai.board.tasks.v1.TaskPlanRecorded recorded = 1;
+}

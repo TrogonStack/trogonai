@@ -11,9 +11,9 @@ use trogonai_harness_text::read_view::{ReadSource, ReadView};
 use crate::bindings::refusal;
 use crate::bindings::trogonstack::trogonai_invocation::invocation_context::Invocation;
 use crate::bindings::trogonstack::trogonai_tool::types::{
-    ActivityKind, ApprovalPolicy, CallError, CallRequest, ContentHash, Definition, FileRead, HostConcurrency,
-    HostEffect, HostExecutionPolicy, HostReplayPolicy, Image, LabelArgKind, Outcome, PermissionTarget, Presentation,
-    ReadCoverage, Risk, WorkspaceError, WorkspacePath,
+    ActivityKind, ApprovalPolicy, CallError, CallRequest, ContentHash, Definition, FileRead, HostEffect,
+    HostExecutionPolicy, HostReplayPolicy, Image, LabelArgKind, Outcome, PermissionTarget, Presentation, ReadCoverage,
+    Risk, WorkspaceError, WorkspacePath,
 };
 use crate::bindings::trogonstack::trogonai_tool::workspace_read;
 use crate::constants::{
@@ -38,7 +38,10 @@ pub(crate) fn definition() -> Definition {
         runs_in_parallel: false,
         execution_policy: Some(HostExecutionPolicy {
             effect: HostEffect::ReadOnly,
-            concurrency: HostConcurrency::Serial,
+            // Each call gets a store of its own and only reads, so the host
+            // runs a step's calls side by side at its default read-group
+            // capacity.
+            concurrency: None,
             // Reading again changes nothing, so a recovered session may repeat
             // a read it cannot account for.
             replay: HostReplayPolicy::Idempotent,

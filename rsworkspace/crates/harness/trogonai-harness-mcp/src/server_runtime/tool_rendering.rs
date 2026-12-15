@@ -17,8 +17,7 @@ use trogonai_harness_text::ModelScalar;
 use crate::server_runtime::bounded_scalar::bounded_encoded_scalar;
 use crate::server_runtime::catalog::McpTool;
 
-mod constants;
-use constants::TEXT_SERIALIZE_CANNOT_FAIL;
+pub(crate) mod model_schema;
 
 /// A byte bound in force, and the name of whoever set it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -241,7 +240,7 @@ pub fn tool_schema_json_with_limit_marker(
     out.push_str(",\"description\":");
     push_json_string(&mut out, &merged);
     out.push_str(",\"inputSchema\":");
-    out.push_str(&tool.input_schema_json);
+    out.push_str(&model_schema::without_restated_titles(&tool.input_schema_json));
     out.push('}');
     out
 }
@@ -274,7 +273,7 @@ fn push_encoded_json_scalar(out: &mut String, value: &str) {
 }
 
 fn push_json_string(out: &mut String, value: &str) {
-    out.push_str(&serde_json::to_string(value).expect(TEXT_SERIALIZE_CANNOT_FAIL));
+    out.push_str(&crate::json_text::string(value));
 }
 
 #[cfg(test)]

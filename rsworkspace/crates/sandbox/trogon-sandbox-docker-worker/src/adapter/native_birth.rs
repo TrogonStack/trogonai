@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::{Context, ensure};
 use bollard::models::ContainerInspectResponse;
 use trogon_sandbox_contract::{Digest, LeaseId};
+use trogon_sandbox_providers::is_missing_container;
 
 use super::{ActiveDockerLease, DockerWorkerProvider};
 use crate::warm_pool::WarmContainer;
@@ -396,7 +397,7 @@ impl DockerWorkerProvider {
             )
         };
         let actual = match self.docker.inspect_container(container_id, None).await {
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {
+            Err(error) if is_missing_container(&error, container_id) => {
                 self.native_custody.lock().await.remove(container_id);
                 return Ok(());
             }

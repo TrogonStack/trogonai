@@ -27,6 +27,13 @@ enum ReactorCommand {
   REACTOR_COMMAND_DELIVER_EVENT = 4;
   // Dead-letters one feed event that exhausted its retries.
   REACTOR_COMMAND_DEAD_LETTER_EVENT = 5;
+  // Requests a provider attachment's import from Files.
+  REACTOR_COMMAND_IMPORT_ATTACHMENT = 6;
+  // Opens the next attempt of a provider attachment's import.
+  REACTOR_COMMAND_RETRY_ATTACHMENT = 7;
+  // Waits for an already-open attempt, or settles a stored import, without
+  // sending a retry.
+  REACTOR_COMMAND_AWAIT_ATTACHMENT = 8;
 }
 
 // StepOutcome is how a lane finished one step.
@@ -59,6 +66,8 @@ message CommandIssued {
   // Until when, in Unix milliseconds, the holder keeps the command before
   // another worker may take it over.
   uint64 lease_until_ms = 8 [features.field_presence = LEGACY_REQUIRED];
+  // The retry floor a resumed attachment step sends, when it sends one.
+  uint32 retry_floor = 9 [features.field_presence = IMPLICIT];
 }
 
 // StepSettled records that a lane finished a step; the lane moves past it.

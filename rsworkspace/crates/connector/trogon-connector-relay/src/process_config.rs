@@ -5,19 +5,18 @@ use anyhow::{Context, Result, ensure};
 use async_nats::jetstream;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
-use trogon_aauth_verify::{SystemTimeSource, TimeSource};
 use trogon_connection_audit::CONNECTION_AUDIT_SUBJECT_PREFIX;
 use trogon_connector_relay::execution::http_ingress::{IngressLimits, TrustedHttpsOrigin};
 use trogon_connector_relay::{
-    AdmittedHttpBinding, AttestedConfirmationKey, BrokerAcquisitionConfig, BrokerRoute, BrokerServiceXkey,
-    ConnectionAuditConfig, ConnectorAuthorityConfig, ConnectorHistoryConfig, ConnectorRuntimeConfig, ExecutorXkey,
-    HttpsListenerConfig, OwnerFence, RegisteredResponsePolicy, RelayJournalConfig, RelayProductionInputs,
-    RelayStartupConfig, RelayTlsFiles, RestoreFenceConfig,
+    BrokerAcquisitionConfig, BrokerRoute, BrokerServiceXkey, ConfirmationKeyring, ConnectionAuditConfig,
+    ConnectorAuthorityConfig, ConnectorHistoryConfig, ConnectorRuntimeConfig, ExecutorXkey, HttpsListenerConfig,
+    OwnerFence, RegisteredResponsePolicy, RelayJournalConfig, RelayProductionInputs, RelayStartupConfig, RelayTlsFiles,
+    RestoreFenceConfig,
 };
 use trogon_nats::{ClientCertificate, Location, NKeySeed, NatsAuth, NatsConfig, NatsTls};
 use trogon_std::fs::{ReadFile, SystemFs};
 use trogonai_proto::connections::catalog::v1alpha1::ProxyProfile;
-use trogonai_proto::connections::types::v1alpha1::{ConnectionGrantRef, Digest, HttpRequestRestrictions, ProxyBinding};
+use trogonai_proto::connections::types::v1alpha1::{HttpRequestRestrictions, ProxyBinding};
 use zeroize::Zeroizing;
 
 mod constants;
@@ -29,12 +28,8 @@ pub(super) struct RelayProcessConfig {
     tls: ListenerTls,
     owner_fence: u64,
     tenant: String,
-    binding: ProxyBinding,
-    grant: ConnectionGrantRef,
-    authorization_generation: u64,
-    grant_expires_at: i64,
-    grant_thumbprint: Digest,
-    confirmation_jwk: serde_json::Value,
+    bindings: Vec<ProxyBinding>,
+    confirmation_jwks: Vec<serde_json::Value>,
     profile: ProxyProfile,
     #[serde(default)]
     restrictions: Vec<HttpRequestRestrictions>,
@@ -244,12 +239,8 @@ impl RelayProcessConfig {
             tls,
             owner_fence,
             tenant,
-            binding,
-            grant,
-            authorization_generation,
-            grant_expires_at,
-            grant_thumbprint,
-            confirmation_jwk,
+            bindings,
+            confirmation_jwks,
             profile,
             restrictions,
             response_policy,
@@ -264,7 +255,6 @@ impl RelayProcessConfig {
             !loopback_oauth_fixture || listen.ip().is_loopback(),
             "the OAuth fixture is only available on a loopback listener"
         );
-        ensure!(grant_expires_at > SystemTimeSource.now(), "the relay grant has expired");
         ensure!(
             !journal
                 .restore
@@ -273,18 +263,16 @@ impl RelayProcessConfig {
                 .any(|server| { journal.nats.servers.contains(server) || authority.nats.servers.contains(server) }),
             "the restore fence must use independently configured NATS servers"
         );
-        let confirmation_key = AttestedConfirmationKey::from_public_jwk(&confirmation_jwk)?;
-        confirmation_key.require_grant_thumbprint(&grant_thumbprint)?;
-        let origin = TrustedHttpsOrigin::parse(&binding.relay_origin)?;
+        let confirmation_keys = ConfirmationKeyring::from_public_jwks(&confirmation_jwks)?;
+        let first_binding = bindings.first().context("the relay serves no bindings")?;
+        let origin = TrustedHttpsOrigin::parse(&first_binding.relay_origin)?;
         let listener = HttpsListenerConfig::new(origin, OwnerFence::new(owner_fence)?, IngressLimits::default());
-        let binding =
-            AdmittedHttpBinding::new(binding, grant, authorization_generation)?.with_grant_expiry(grant_expires_at);
         let mut startup = RelayStartupConfig::new(
             listen,
             tls.files(listen, base)?,
             listener,
             tenant.clone(),
-            binding,
+            bindings,
             profile,
         )
         .with_restrictions(restrictions);
@@ -324,7 +312,6 @@ impl RelayProcessConfig {
             authority.permissions.into(),
             authority.connections.into(),
             ConnectionAuditConfig::new(authority.audit_stream, CONNECTION_AUDIT_SUBJECT_PREFIX),
-            grant_thumbprint,
         );
         let (journal_js, authority_js, broker_nats) = tokio::try_join!(
             connect_jetstream(&journal_nats),
@@ -347,8 +334,7 @@ impl RelayProcessConfig {
             broker,
             authority,
             authority_js,
-            confirmation_key,
-            grant_expires_at,
+            confirmation_keys,
         };
         #[cfg(feature = "test-support")]
         if loopback_oauth_fixture {

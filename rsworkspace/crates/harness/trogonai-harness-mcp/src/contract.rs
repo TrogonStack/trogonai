@@ -326,6 +326,21 @@ pub struct AuthConfig {
     pub scopes: Vec<String>,
     /// A pinned local callback port for the OAuth redirect, when configured.
     pub callback_port: Option<u16>,
+    /// A program, with its arguments, that prints a workload authorization
+    /// grant (draft-carleton-workload-authz-grant) for the authorization
+    /// server named in `WAG_AUDIENCE`. When set, the runtime answers the
+    /// server's refusal by itself with the JWT-bearer grant instead of asking
+    /// a person; the platform's signing key stays with the program.
+    pub workload_grant_command: Vec<String>,
+}
+
+impl AuthConfig {
+    /// Whether a refusal is answered with a workload authorization grant,
+    /// which needs no person, rather than by someone signing in.
+    #[must_use]
+    pub fn uses_workload_grant(&self) -> bool {
+        !self.workload_grant_command.is_empty()
+    }
 }
 
 /// How far along a long-running server operation is.
@@ -559,6 +574,13 @@ impl ServerConfig {
             return Err(InvalidServerConfigError);
         }
         Ok(command)
+    }
+
+    /// Whether this server's refusals are answered with a workload
+    /// authorization grant instead of by someone signing in.
+    #[must_use]
+    pub fn uses_workload_grant(&self) -> bool {
+        self.auth.as_ref().is_some_and(AuthConfig::uses_workload_grant)
     }
 
     /// Returns the endpoint a remote server is reached at.

@@ -70,3 +70,32 @@ async fn text_for_a_session_that_is_not_open_is_dropped() {
     assert_eq!(client.take_text("late"), "");
     assert!(client.texts.lock().unwrap().is_empty());
 }
+
+fn user(session: &str, text: &str) -> SessionNotification {
+    SessionNotification::new(
+        session.to_owned(),
+        SessionUpdate::UserMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new(text)))),
+    )
+}
+
+/// A `session/load` replays the whole history; the worker needs the last
+/// turn's prompt and the agent's answer to it.
+#[tokio::test]
+async fn a_replayed_history_leaves_the_last_turn() {
+    let client = TaskClient::new(PermissionPolicy::Deny);
+    client.open("s");
+    for update in [
+        user("s", "first "),
+        user("s", "task"),
+        chunk("s", "first answer"),
+        user("s", "second task"),
+        chunk("s", "second "),
+        chunk("s", "answer"),
+    ] {
+        client.session_notification(update).await.unwrap();
+    }
+    let turn = client.take_turn("s");
+    assert_eq!(turn.user, "second task");
+    assert_eq!(turn.agent, "second answer");
+    assert_eq!(client.take_turn("s"), TurnText::default());
+}

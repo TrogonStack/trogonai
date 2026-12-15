@@ -1271,8 +1271,6 @@ pub mod tool_declaration {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::tool_declaration::Selection;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::tool_declaration::Selection as SelectionView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -1780,8 +1778,6 @@ pub mod delegate_declaration {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::delegate_declaration::Selection;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::delegate_declaration::Selection as SelectionView;
 }
 /// Every label predicate must match by exact, case-sensitive equality. At least
 /// one predicate is required and empty keys are invalid. Multiple matching

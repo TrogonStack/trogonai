@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! The OpenAI Responses protocol, driven through a configured provider the
 //! way a turn drives it: real encoder, real stream reducer, scripted HTTP.
 
@@ -125,6 +126,7 @@ fn read_tool() -> ToolSpec {
         input_schema: json!({"type": "object", "properties": {"path": {"type": "string"}}}),
         risk: ToolRisk::ReadOnly,
         permission_target: Default::default(),
+        permission_category: None,
     }
 }
 
@@ -792,7 +794,7 @@ fn assert_out_of_credits_is_named(events: Vec<serde_json::Value>) {
     assert_eq!(completion.finish_reason, Some(FinishReason::ProviderError));
     assert_eq!(
         completion.provider_failure_cause,
-        Some(ProviderFailureCause::NonRetryable)
+        Some(ProviderFailureCause::QuotaExhausted)
     );
     let detail = completion.provider_failure_detail.expect("a reason");
     assert!(detail.contains("credit_balance_exhausted"), "{detail}");

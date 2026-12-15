@@ -57,11 +57,7 @@ impl FileMutationTool for Mutating {
         };
         let path = text("path")?;
         if self.edits {
-            return Ok(MutationInput::Edit {
-                path,
-                old_string: text("old_string")?,
-                new_string: text("new_string")?,
-            });
+            return Ok(MutationInput::edit(path, text("old_string")?, text("new_string")?));
         }
         Ok(MutationInput::Write {
             path,
@@ -78,6 +74,7 @@ fn tool(name: &str, edits: bool) -> Arc<dyn Tool> {
             input_schema: serde_json::json!({}),
             risk: ToolRisk::Irreversible,
             permission_target: PermissionTarget::PathCreateParent,
+            permission_category: None,
         },
         edits,
     })

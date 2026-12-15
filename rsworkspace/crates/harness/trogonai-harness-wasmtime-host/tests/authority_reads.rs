@@ -1,4 +1,7 @@
 //! Canonical authority reads through generated host resource bindings.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 use std::sync::Arc;
 use trogonai_harness_wasmtime_host::core::trogonstack::trogonai::authority_reads::{

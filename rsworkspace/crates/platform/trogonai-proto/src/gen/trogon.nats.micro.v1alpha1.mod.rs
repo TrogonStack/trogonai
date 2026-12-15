@@ -15,11 +15,6 @@ include!("trogon.nats.micro.v1alpha1.options.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogon.nats.micro.v1alpha1.options.__view.rs");
-    }
     pub mod ext {
         #[allow(unused_imports)]
         use super::*;
@@ -33,14 +28,6 @@ pub mod __buffa {
         reg.register_json_ext(super::__buffa::ext::__METHOD_JSON_EXT);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ServiceOptionsView;
-#[doc(inline)]
-pub use self::__buffa::view::ServiceOptionsOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::MethodOptionsView;
-#[doc(inline)]
-pub use self::__buffa::view::MethodOptionsOwnedView;
 #[doc(inline)]
 pub use self::__buffa::ext::SERVICE;
 #[doc(inline)]

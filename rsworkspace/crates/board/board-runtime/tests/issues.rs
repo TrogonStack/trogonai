@@ -394,12 +394,12 @@ async fn metadata_catalog_migrates_existing_issues_and_validates_managed_values(
         )
         .await
         .unwrap();
-    let mut legacy = new("team", "Prior issue");
-    legacy.labels = ["defect".into(), "unmanaged".into()].into();
-    legacy.fields.insert("effort".into(), FieldValue::Number(4.5));
-    legacy.issue_type = Some("Bug".into());
-    legacy.milestone = Some("Release".into());
-    let t = store.create_issue(BOARD, &owner, legacy, Some("old")).await.unwrap();
+    let mut prior = new("team", "Prior issue");
+    prior.labels = ["defect".into(), "unmanaged".into()].into();
+    prior.fields.insert("effort".into(), FieldValue::Number(4.5));
+    prior.issue_type = Some("Bug".into());
+    prior.milestone = Some("Release".into());
+    let t = store.create_issue(BOARD, &owner, prior, Some("old")).await.unwrap();
     let entry = |id: &str, name: &str, definition: Definition| CatalogEntry {
         id: id.into(),
         name: name.into(),

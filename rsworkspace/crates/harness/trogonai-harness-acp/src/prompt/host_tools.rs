@@ -61,6 +61,12 @@ impl ActiveToolSet {
                 Some(root) => handles.cfg.active_tools_at(root.as_path())?,
                 None => handles.cfg.active_tools().clone(),
             };
+            if handles.cfg.composed_tools_only {
+                return Ok(Self {
+                    registry,
+                    native_mcp: None,
+                });
+            }
             let native_mcp =
                 (handles.cfg.allow_native_tools && handles.mcp_broker.is_none() && handles.session.mcp.is_live())
                     .then(|| handles.session.mcp.clone());
@@ -217,9 +223,24 @@ where
             reason = "shell is not Send/Sync, matching every other registry tool on this single-threaded host"
         )
     )]
+    let shell_session = Arc::new(shell_tool.session());
+    #[cfg_attr(
+        all(unix, not(target_arch = "wasm32")),
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "shell is not Send/Sync, matching every other registry tool on this single-threaded host"
+        )
+    )]
     let shell_tool = Arc::new(shell_tool);
     if let Err(error) = registry.register(shell_tool) {
         trogonai_harness_host::trace_log!(handles.host.tracer, "acp", "shell tool registration failed err={error}");
+    }
+    if let Err(error) = registry.register(shell_session) {
+        trogonai_harness_host::trace_log!(
+            handles.host.tracer,
+            "acp",
+            "shell_session tool registration failed err={error}"
+        );
     }
 }
 

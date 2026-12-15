@@ -10,6 +10,7 @@ use std::fs;
 use std::future::{Future, Ready, ready};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 use futures_executor::block_on;
@@ -51,6 +52,14 @@ mod target_tests;
 #[cfg(test)]
 #[path = "workspace_files_identity_tests.rs"]
 mod identity_tests;
+
+#[cfg(test)]
+#[path = "workspace_files_overlap_tests.rs"]
+mod overlap_tests;
+
+#[cfg(test)]
+#[path = "workspace_files_offload_tests.rs"]
+mod offload_tests;
 
 /// Generated guest contract for the workspace mutation role.
 #[allow(missing_docs)]
@@ -522,10 +531,147 @@ impl PreparedOpen {
     }
 }
 
+/// A stat or a listing admitted against the store, walked without it, so
+/// calls sharing the tool-roles thread overlap while one waits on the
+/// filesystem.
+struct PreparedLookup {
+    workspace_id: String,
+    relative_path: String,
+    source: OpenSource,
+    components: Vec<String>,
+    snapshot_limit: DirectoryEntryLimit,
+    page_entries: usize,
+}
+
+impl PreparedLookup {
+    async fn stat(&self) -> Result<WorkspaceMetadata, WorkspaceFileError> {
+        let root = match &self.source {
+            OpenSource::Held(file) => return metadata_for_opened_async(file.as_ref()).await,
+            OpenSource::Root(root) => root.as_ref(),
+        };
+        let Some((name, parents)) = self.components.split_last() else {
+            return Ok(complete_directory_snapshot_async(root, self.snapshot_limit)
+                .await?
+                .metadata);
+        };
+        let parent = walk_directories(root, parents).await?;
+        metadata_for_child_async(parent.as_ref(), name, self.snapshot_limit).await
+    }
+
+    async fn directory(&self) -> Result<Box<dyn Directory>, WorkspaceFileError> {
+        match &self.source {
+            // A file target's one name is a file, not a directory to list.
+            OpenSource::Held(_) => Err(WorkspaceFileError::WrongKind),
+            OpenSource::Root(root) => walk_directories(root.as_ref(), &self.components).await,
+        }
+    }
+
+    async fn page(&self, cursor: Option<&str>, max_entries: u32) -> Result<DirectoryPage, WorkspaceFileError> {
+        let directory = self.directory().await?;
+        let before = complete_directory_snapshot_async(directory.as_ref(), self.snapshot_limit).await?;
+        let offset = decode_cursor(
+            cursor,
+            &self.workspace_id,
+            &self.relative_path,
+            &before.metadata.revision,
+        )?;
+        let limit = usize::try_from(max_entries)
+            .unwrap_or(usize::MAX)
+            .min(self.page_entries);
+        let mut entries = Vec::new();
+        for child in before.entries.iter().skip(offset).take(limit) {
+            entries.push(WorkspaceEntry {
+                name: child.name.clone(),
+                metadata: metadata_for_child_async(directory.as_ref(), &child.name, self.snapshot_limit).await?,
+            });
+        }
+        let after = complete_directory_snapshot_async(directory.as_ref(), self.snapshot_limit)
+            .await?
+            .metadata;
+        if after.revision != before.metadata.revision {
+            return Err(WorkspaceFileError::Conflict);
+        }
+        let consumed = offset + entries.len();
+        let truncated = consumed < before.entries.len();
+        Ok(DirectoryPage {
+            entries,
+            next: truncated.then(|| {
+                encode_cursor(
+                    &self.workspace_id,
+                    &self.relative_path,
+                    &before.metadata.revision,
+                    consumed,
+                )
+            }),
+            truncated,
+        })
+    }
+
+    async fn entries(&self, max_entries: u32) -> Result<NamedEntries, WorkspaceFileError> {
+        let directory = self.directory().await?;
+        let wanted = usize::try_from(max_entries)
+            .unwrap_or(usize::MAX)
+            .min(self.page_entries);
+        // A read of no names still has to learn whether there were any.
+        let limit =
+            DirectoryEntryLimit::new(std::num::NonZeroUsize::new(wanted).unwrap_or(std::num::NonZeroUsize::MIN));
+        let batch = directory.children_bounded(limit).await.map_err(map_fs)?;
+        let complete = batch.coverage() == DirectoryCoverage::Complete;
+        let mut entries: Vec<NamedEntry> = batch
+            .into_entries()
+            .into_iter()
+            .map(|child| NamedEntry {
+                name: child.name,
+                kind: child.kind,
+            })
+            .collect();
+        let truncated = !complete || entries.len() > wanted;
+        entries.truncate(wanted);
+        entries.sort_by(|left, right| left.name.cmp(&right.name));
+        Ok(NamedEntries { entries, truncated })
+    }
+}
+
 struct StagedState {
     change: Option<PreparedChange>,
     preview: MutationPreview,
     authorized: bool,
+}
+
+/// A change that passed staging's checks that need no tree, waiting for its walk.
+struct PendingStage {
+    walk: MutationWalk,
+    change: WorkspaceChange,
+    preview: MutationPreview,
+}
+
+impl PendingStage {
+    /// Walks the change on the blocking pool, keeping its preview.
+    async fn walked(self) -> Result<(PreparedChange, MutationPreview), WorkspaceFileError> {
+        let Self { walk, change, preview } = self;
+        on_blocking_pool(move || walk.stage(change))
+            .await
+            .unwrap_or(Err(WorkspaceFileError::Failed))
+            .map(|change| (change, preview))
+    }
+}
+
+/// A settled, authorized change waiting for its walk.
+/// The walk rechecks the call's token (see [`MutationWalk::unless_cancelled`]).
+struct PendingCommit {
+    walk: MutationWalk,
+    change: PreparedChange,
+}
+
+impl PendingCommit {
+    /// Applies the change on the blocking pool, answering the directory an
+    /// approved change created, if any.
+    async fn walked(self) -> Result<Option<FileIdentity>, WorkspaceFileError> {
+        let Self { walk, change } = self;
+        on_blocking_pool(move || walk.apply(change))
+            .await
+            .unwrap_or(Err(WorkspaceFileError::Failed))
+    }
 }
 
 struct CompleteDirectorySnapshot {
@@ -563,6 +709,22 @@ enum PreparedChange {
 }
 
 /// Host resource adapter for admitted workspace files.
+///
+/// # Blocking
+///
+/// The workspace tree may block whatever thread drives it, as the
+/// [`Directory`] contract says. The tool-roles worker serves every call in
+/// flight on one thread, so nothing that thread runs walks the tree: the
+/// `workspace-read` imports walk it on the runtime's blocking pool through
+/// `off_thread`, the `workspace-mutate` imports through [`MutationWalk`], and
+/// the worker admits a call's workspace there too, through
+/// [`on_blocking_pool`]. The synchronous methods here ([`Self::admit`],
+/// [`Self::admit_target`], [`Self::admit_search_target`], [`Self::open`],
+/// [`Self::read`], [`Self::opened_metadata`], [`Self::stat`],
+/// [`Self::directory`], [`Self::entries`], [`Self::stage`],
+/// [`Self::commit_staged`]) drive the tree in place instead: they are for a
+/// caller already on a thread of its own, such as admission on the pool or a
+/// synchronous test, and no guest import reaches them.
 pub struct WorkspaceFiles {
     table: ResourceTable,
     roots: HashMap<String, Arc<dyn Directory>>,
@@ -596,7 +758,7 @@ pub struct WorkspaceFiles {
     /// The directory an approved change created for its file, once created:
     /// the one place that file may then be written.
     approved_directory: Option<FileIdentity>,
-    next_staged_file: u64,
+    next_staged_file: Arc<AtomicU64>,
     open_files: usize,
     staged_changes: usize,
 }
@@ -629,7 +791,7 @@ impl WorkspaceFiles {
             mutation_cancel: CancelToken::new(),
             component_mutation_approval: None,
             approved_directory: None,
-            next_staged_file: 0,
+            next_staged_file: Arc::new(AtomicU64::new(0)),
             open_files: 0,
             staged_changes: 0,
         }
@@ -740,15 +902,7 @@ impl WorkspaceFiles {
 
     /// The components of `path` inside the admitted workspace `workspace_id`.
     fn components(&self, workspace_id: &str, path: &str) -> Result<Vec<String>, WorkspaceFileError> {
-        let components = self.rooted_components(workspace_id, path)?;
-        // A target grant reaches its one path: the file's own name below the
-        // parent it was admitted through, or the directory itself.
-        match self.target_grants.get(workspace_id) {
-            None => Ok(components),
-            Some(TargetGrant::File { name, .. }) if components.len() == 1 && components[0] == *name => Ok(components),
-            Some(TargetGrant::Directory) if components.is_empty() => Ok(components),
-            Some(_) => Err(WorkspaceFileError::EscapedRoot),
-        }
+        granted_components(&self.root_paths, &self.target_grants, workspace_id, path)
     }
 
     /// The components of `path` below the root of `workspace_id`, read as a
@@ -1033,6 +1187,9 @@ impl WorkspaceFiles {
     }
 
     /// Opens a file and binds the resource to its current identity and content.
+    ///
+    /// Blocks the calling thread while the tree answers; see
+    /// [Blocking](Self#blocking).
     pub fn open(
         &mut self,
         workspace_id: &str,
@@ -1118,16 +1275,7 @@ impl WorkspaceFiles {
     ) -> Result<Resource<OpenedFile>, WorkspaceFileError> {
         // What was opened must still be what the id admits: the same root, or
         // the same held file.
-        let still_admitted = match &prepared.source {
-            OpenSource::Root(root) => self
-                .roots
-                .get(&prepared.workspace_id)
-                .is_some_and(|current| Arc::ptr_eq(current, root)),
-            OpenSource::Held(held) => self
-                .held_file(&prepared.workspace_id, &prepared.components)
-                .is_some_and(|current| Arc::ptr_eq(&current, held)),
-        };
-        if !still_admitted {
+        if !self.still_admitted(&prepared.workspace_id, &prepared.source, &prepared.components) {
             return Err(WorkspaceFileError::PermissionDenied);
         }
         self.register_opened(file, revision)
@@ -1163,6 +1311,9 @@ impl WorkspaceFiles {
     }
 
     /// Returns metadata only if the opened name still identifies the same content.
+    ///
+    /// Blocks the calling thread while the tree answers; see
+    /// [Blocking](Self#blocking).
     pub fn opened_metadata(&self, file: &Resource<OpenedFile>) -> Result<WorkspaceMetadata, WorkspaceFileError> {
         let state = self.open_state(file)?;
         let metadata = metadata_for_opened(state.file.as_ref())?;
@@ -1173,6 +1324,9 @@ impl WorkspaceFiles {
     }
 
     /// Reads a bounded window after revalidating the resource revision.
+    ///
+    /// Blocks the calling thread while the tree answers; see
+    /// [Blocking](Self#blocking).
     pub fn read(
         &self,
         file: &Resource<OpenedFile>,
@@ -1200,19 +1354,17 @@ impl WorkspaceFiles {
     }
 
     /// Returns current metadata for an admitted path.
+    ///
+    /// Blocks the calling thread while the tree answers; see
+    /// [Blocking](Self#blocking).
     pub fn stat(&self, workspace_id: &str, relative_path: &str) -> Result<WorkspaceMetadata, WorkspaceFileError> {
-        let components = self.components(workspace_id, relative_path)?;
-        if let Some(file) = self.held_file(workspace_id, &components) {
-            return metadata_for_opened(file.as_ref());
-        }
-        if components.is_empty() {
-            return self.metadata_for_directory(self.root(workspace_id)?);
-        }
-        let (parent, name) = self.resolve_parent_components(workspace_id, &components)?;
-        self.metadata_for_child(parent.as_ref(), &name)
+        block_on(self.prepare_lookup(workspace_id, relative_path)?.stat())
     }
 
     /// Lists one bounded, revision-bound directory page.
+    ///
+    /// Blocks the calling thread while the tree answers; see
+    /// [Blocking](Self#blocking).
     pub fn directory(
         &self,
         workspace_id: &str,
@@ -1220,33 +1372,10 @@ impl WorkspaceFiles {
         cursor: Option<&str>,
         max_entries: u32,
     ) -> Result<DirectoryPage, WorkspaceFileError> {
-        // A page proves a revision for every child by opening it, which a
-        // target grant, naming one directory and no child, does not carry.
-        self.whole_root(workspace_id)?;
-        let directory = self.resolve_directory(workspace_id, relative_path)?;
-        let before = self.complete_directory_snapshot(directory.as_ref())?;
-        let offset = decode_cursor(cursor, workspace_id, relative_path, &before.metadata.revision)?;
-        let limit = usize::try_from(max_entries)
-            .unwrap_or(usize::MAX)
-            .min(self.limits.directory_entries);
-        let mut entries = Vec::new();
-        for child in before.entries.iter().skip(offset).take(limit) {
-            entries.push(WorkspaceEntry {
-                name: child.name.clone(),
-                metadata: self.metadata_for_child(directory.as_ref(), &child.name)?,
-            });
-        }
-        let after = self.metadata_for_directory(directory.as_ref())?;
-        if after.revision != before.metadata.revision {
-            return Err(WorkspaceFileError::Conflict);
-        }
-        let consumed = offset + entries.len();
-        let truncated = consumed < before.entries.len();
-        Ok(DirectoryPage {
-            entries,
-            next: truncated.then(|| encode_cursor(workspace_id, relative_path, &before.metadata.revision, consumed)),
-            truncated,
-        })
+        block_on(
+            self.prepare_page(workspace_id, relative_path)?
+                .page(cursor, max_entries),
+        )
     }
 
     /// Names one directory level and the kind of each entry, reading only
@@ -1257,36 +1386,85 @@ impl WorkspaceFiles {
     /// parent holding a child it cannot read or take a complete snapshot of,
     /// this opens no child at all. At most `max_entries` names are read,
     /// within the host's page ceiling, and a directory holding more says so.
+    ///
+    /// Blocks the calling thread while the tree answers; see
+    /// [Blocking](Self#blocking).
     pub fn entries(
         &self,
         workspace_id: &str,
         relative_path: &str,
         max_entries: u32,
     ) -> Result<NamedEntries, WorkspaceFileError> {
-        let directory = self.resolve_directory(workspace_id, relative_path)?;
-        let wanted = usize::try_from(max_entries)
-            .unwrap_or(usize::MAX)
-            .min(self.limits.directory_entries);
-        // A read of no names still has to learn whether there were any.
-        let limit = DirectoryEntryLimit::new(std::num::NonZeroUsize::new(wanted.max(1)).expect("at least one entry"));
-        let batch = block_on(directory.children_bounded(limit)).map_err(map_fs)?;
-        let complete = batch.coverage() == DirectoryCoverage::Complete;
-        let mut entries: Vec<NamedEntry> = batch
-            .into_entries()
-            .into_iter()
-            .map(|child| NamedEntry {
-                name: child.name,
-                kind: child.kind,
-            })
-            .collect();
-        let truncated = !complete || entries.len() > wanted;
-        entries.truncate(wanted);
-        entries.sort_by(|left, right| left.name.cmp(&right.name));
-        Ok(NamedEntries { entries, truncated })
+        block_on(self.prepare_lookup(workspace_id, relative_path)?.entries(max_entries))
+    }
+
+    /// What a stat or a listing of `relative_path` reaches, taken from the
+    /// store so the filesystem is then walked without holding it.
+    fn prepare_lookup(&self, workspace_id: &str, relative_path: &str) -> Result<PreparedLookup, WorkspaceFileError> {
+        let components = self.components(workspace_id, relative_path)?;
+        let source = match self.held_file(workspace_id, &components) {
+            Some(file) => OpenSource::Held(file),
+            None => OpenSource::Root(Arc::clone(
+                self.roots
+                    .get(workspace_id)
+                    .ok_or(WorkspaceFileError::PermissionDenied)?,
+            )),
+        };
+        Ok(PreparedLookup {
+            workspace_id: workspace_id.to_owned(),
+            relative_path: relative_path.to_owned(),
+            source,
+            components,
+            snapshot_limit: self.directory_snapshot_limit,
+            page_entries: self.limits.directory_entries,
+        })
+    }
+
+    /// [`Self::prepare_lookup`] for a revision-bound page, which a target
+    /// grant does not carry: a page proves a revision for every child by
+    /// opening it, and a grant names one directory and no child.
+    fn prepare_page(&self, workspace_id: &str, relative_path: &str) -> Result<PreparedLookup, WorkspaceFileError> {
+        self.whole_root(workspace_id)?;
+        self.prepare_lookup(workspace_id, relative_path)
+    }
+
+    /// Whether `source` is still what `workspace_id` admits at `components`:
+    /// the same root, or the same held file.
+    fn still_admitted(&self, workspace_id: &str, source: &OpenSource, components: &[String]) -> bool {
+        match source {
+            OpenSource::Root(root) => self
+                .roots
+                .get(workspace_id)
+                .is_some_and(|current| Arc::ptr_eq(current, root)),
+            OpenSource::Held(held) => self
+                .held_file(workspace_id, components)
+                .is_some_and(|current| Arc::ptr_eq(&current, held)),
+        }
+    }
+
+    /// Refuses an answer read through a lookup whose root or held file was
+    /// replaced while it walked.
+    fn finish_lookup<R>(&self, prepared: &PreparedLookup, answer: R) -> Result<R, WorkspaceFileError> {
+        if self.still_admitted(&prepared.workspace_id, &prepared.source, &prepared.components) {
+            Ok(answer)
+        } else {
+            Err(WorkspaceFileError::PermissionDenied)
+        }
     }
 
     /// Prepares a mutation without changing the filesystem.
+    ///
+    /// Blocks the calling thread while the tree answers; the
+    /// `workspace-mutate` import walks it on the blocking pool instead (see
+    /// [`MutationWalk`]).
     pub fn stage(&mut self, change: WorkspaceChange) -> Result<Resource<StagedChange>, WorkspaceFileError> {
+        let pending = self.begin_stage(change)?;
+        let walked = pending.walk.stage(pending.change);
+        self.finish_stage(walked.map(|change| (change, pending.preview)))
+    }
+
+    /// The checks staging makes without the tree, and what its walk needs.
+    fn begin_stage(&self, change: WorkspaceChange) -> Result<PendingStage, WorkspaceFileError> {
         let change = self.normalized_change(change);
         if change_workspaces(&change).any(|id| self.target_grants.contains_key(id)) {
             return Err(WorkspaceFileError::Denied);
@@ -1301,33 +1479,20 @@ impl WorkspaceFiles {
             if !creates_approved_directory && !approval.matches(&change) {
                 return Err(WorkspaceFileError::Denied);
             }
-            let root = self.roots.get(approval.workspace()).ok_or(WorkspaceFileError::Denied)?;
-            if block_on(root.identity()).map_err(map_fs)? != approval.anchor() {
-                return Err(WorkspaceFileError::Conflict);
-            }
         }
-        let preview = preview_for(&change, self.limits.preview_bytes);
-        let change = self.prepare(change)?;
-        if let Some(approval) = &self.component_mutation_approval {
-            let (directory, expected) = match &change {
-                // The missing directories are created from the deepest one that
-                // existed when the change was approved.
-                PreparedChange::CreateDirectory(target) => (&target.base, approval.parent()),
-                // The file goes in the directory the approval names: the one it
-                // created, when it had to create one.
-                PreparedChange::Write { target, .. } => (
-                    &target.parent,
-                    match approval.created_directory() {
-                        Some(_) => self.approved_directory.ok_or(WorkspaceFileError::Conflict)?,
-                        None => approval.parent(),
-                    },
-                ),
-                _ => return Err(WorkspaceFileError::Denied),
-            };
-            if block_on(directory.identity()).map_err(map_fs)? != expected {
-                return Err(WorkspaceFileError::Conflict);
-            }
-        }
+        Ok(PendingStage {
+            preview: preview_for(&change, self.limits.preview_bytes),
+            walk: self.mutation_walk(),
+            change,
+        })
+    }
+
+    /// Holds a walked change for the guest.
+    fn finish_stage(
+        &mut self,
+        walked: Result<(PreparedChange, MutationPreview), WorkspaceFileError>,
+    ) -> Result<Resource<StagedChange>, WorkspaceFileError> {
+        let (change, preview) = walked?;
         let resource = self
             .table
             .push(StagedState {
@@ -1339,6 +1504,20 @@ impl WorkspaceFiles {
             .map_err(|_| WorkspaceFileError::LimitExceeded)?;
         self.staged_changes += 1;
         Ok(resource)
+    }
+
+    fn mutation_walk(&self) -> MutationWalk {
+        MutationWalk {
+            roots: self.roots.clone(),
+            root_paths: self.root_paths.clone(),
+            target_grants: self.target_grants.clone(),
+            limits: self.limits,
+            directory_snapshot_limit: self.directory_snapshot_limit,
+            approval: self.component_mutation_approval.clone(),
+            approved_directory: self.approved_directory,
+            next_staged_file: Arc::clone(&self.next_staged_file),
+            cancel: self.mutation_cancel.clone(),
+        }
     }
 
     /// Returns the immutable preview captured at staging.
@@ -1386,7 +1565,19 @@ impl WorkspaceFiles {
     /// The change is spent whatever the outcome: a denied or failed commit
     /// cannot be retried, and the host table slot stays reserved until the
     /// handle is dropped so a stale handle never names a later change.
+    ///
+    /// Blocks the calling thread while the tree answers; the
+    /// `workspace-mutate` import walks it on the blocking pool instead (see
+    /// [`MutationWalk`]).
     pub fn commit_staged(&mut self, staged: &Resource<StagedChange>) -> Result<(), WorkspaceFileError> {
+        let pending = self.begin_commit(staged)?;
+        let applied = pending.walk.apply(pending.change);
+        self.finish_commit(applied)
+    }
+
+    /// Settles the change before anything walks the tree, so a commit whose
+    /// caller stops waiting can never be started twice.
+    fn begin_commit(&mut self, staged: &Resource<StagedChange>) -> Result<PendingCommit, WorkspaceFileError> {
         let state = self
             .table
             .get_mut(&Resource::<StagedState>::new_borrow(staged.rep()))
@@ -1398,7 +1589,23 @@ impl WorkspaceFiles {
         if !state.authorized {
             return Err(WorkspaceFileError::Denied);
         }
-        self.apply(change)
+        Ok(PendingCommit {
+            walk: self.mutation_walk(),
+            change,
+        })
+    }
+
+    /// Records the directory an approved change created, the one place its
+    /// file may then be written. A commit whose answer never arrives records
+    /// none, so that write fails closed.
+    fn finish_commit(
+        &mut self,
+        applied: Result<Option<FileIdentity>, WorkspaceFileError>,
+    ) -> Result<(), WorkspaceFileError> {
+        if let Some(created) = applied? {
+            self.approved_directory = Some(created);
+        }
+        Ok(())
     }
 
     /// Discards the change a guest still holds a handle to.
@@ -1455,10 +1662,10 @@ impl WorkspaceFiles {
 
     /// Waits for `operation` unless the call is cancelled first.
     ///
-    /// Admission opens the root before the component runs, on the thread the
-    /// call is served from. A host that never answers that open would
-    /// otherwise hold the thread after the call has already answered
-    /// Cancelled; racing the call's token drops the open instead.
+    /// Admission opens the root before the component runs, on a blocking-pool
+    /// thread. A host that never answers that open would otherwise hold that
+    /// thread after the call has already answered Cancelled; racing the
+    /// call's token drops the open instead.
     fn unless_cancelled<T>(
         &self,
         operation: impl std::future::Future<Output = Result<T, trogonai_harness_host::FsError>>,
@@ -1472,22 +1679,6 @@ impl WorkspaceFiles {
                 futures_util::future::Either::Right(((), _)) => Err(WorkspaceFileError::Cancelled),
             }
         })
-    }
-
-    fn resolve_directory(&self, workspace_id: &str, relative: &str) -> Result<Box<dyn Directory>, WorkspaceFileError> {
-        let components = self.components(workspace_id, relative)?;
-        // A file target's one name is a file, not a directory to list.
-        if self.held_file(workspace_id, &components).is_some() {
-            return Err(WorkspaceFileError::WrongKind);
-        }
-        let mut directory = block_on(self.root(workspace_id)?.duplicate()).map_err(map_fs)?;
-        for name in components {
-            directory = match block_on(directory.open_child(&name)).map_err(map_fs)? {
-                Child::Directory(directory) => directory,
-                Child::SymLink => return Err(WorkspaceFileError::EscapedRoot),
-            };
-        }
-        Ok(directory)
     }
 
     fn resolve_parent(
@@ -1505,83 +1696,131 @@ impl WorkspaceFiles {
         components: &[String],
     ) -> Result<(Box<dyn Directory>, String), WorkspaceFileError> {
         let (name, parents) = components.split_last().ok_or(WorkspaceFileError::WrongKind)?;
-        let mut directory = block_on(self.root(workspace_id)?.duplicate()).map_err(map_fs)?;
-        for parent in parents {
-            directory = match block_on(directory.open_child(parent)).map_err(map_fs)? {
-                Child::Directory(directory) => directory,
-                Child::SymLink => return Err(WorkspaceFileError::EscapedRoot),
-            };
+        let directory = block_on(walk_directories(self.root(workspace_id)?, parents))?;
+        Ok((directory, name.clone()))
+    }
+}
+
+/// The components of `path` inside the admitted workspace `workspace_id`, as
+/// far as a target grant on that id reaches.
+fn granted_components(
+    root_paths: &HashMap<String, PathBuf>,
+    target_grants: &HashMap<String, TargetGrant>,
+    workspace_id: &str,
+    path: &str,
+) -> Result<Vec<String>, WorkspaceFileError> {
+    let components = rooted_components(root_paths.get(workspace_id).map(PathBuf::as_path), path)?;
+    // A target grant reaches its one path: the file's own name below the
+    // parent it was admitted through, or the directory itself.
+    match target_grants.get(workspace_id) {
+        None => Ok(components),
+        Some(TargetGrant::File { name, .. }) if components.len() == 1 && components[0] == *name => Ok(components),
+        Some(TargetGrant::Directory) if components.is_empty() => Ok(components),
+        Some(_) => Err(WorkspaceFileError::EscapedRoot),
+    }
+}
+
+/// What staging or committing a change walks, copied out of the store.
+///
+/// The `workspace-mutate` imports are served on the one tool-roles thread,
+/// which every call in flight on the tool-roles worker shares, and a host
+/// directory tree such as the native one makes its syscalls inline. An import
+/// takes this out of the store, walks it on the runtime's blocking pool, and
+/// puts only the answer back (see [`on_blocking_pool`]). Every proof the walk
+/// makes is the one an inline walk made, against the same held handles: the
+/// approval's anchor and parent identities when staging, and every target's
+/// precondition again when committing.
+#[derive(Clone)]
+struct MutationWalk {
+    roots: HashMap<String, Arc<dyn Directory>>,
+    root_paths: HashMap<String, PathBuf>,
+    target_grants: HashMap<String, TargetGrant>,
+    limits: WorkspaceFileLimits,
+    directory_snapshot_limit: DirectoryEntryLimit,
+    approval: Option<Arc<crate::mutation_approval::ComponentMutationApproval>>,
+    /// The directory an approved change created, as the store held it when
+    /// this was copied out.
+    approved_directory: Option<FileIdentity>,
+    next_staged_file: Arc<AtomicU64>,
+    /// The call's token, checked again right before a commit changes the
+    /// tree: the walk runs on the blocking pool after `begin_commit` checked
+    /// it, and a call cancelled in between must not land its change.
+    cancel: CancelToken,
+}
+
+impl MutationWalk {
+    /// Refuses to go on once the call is cancelled.
+    ///
+    /// A commit checks this when its walk starts and again right before its
+    /// first step that changes the tree. A cancel that arrives after that step does not undo it: the
+    /// commit answers what it did, and the guest, which still waits on the
+    /// commit, reports that.
+    fn unless_cancelled(&self) -> Result<(), WorkspaceFileError> {
+        if self.cancel.is_cancelled() {
+            return Err(WorkspaceFileError::Cancelled);
         }
+        Ok(())
+    }
+
+    fn components(&self, workspace_id: &str, path: &str) -> Result<Vec<String>, WorkspaceFileError> {
+        granted_components(&self.root_paths, &self.target_grants, workspace_id, path)
+    }
+
+    fn root(&self, workspace_id: &str) -> Result<&dyn Directory, WorkspaceFileError> {
+        self.roots
+            .get(workspace_id)
+            .map(Arc::as_ref)
+            .ok_or(WorkspaceFileError::PermissionDenied)
+    }
+
+    fn resolve_parent(
+        &self,
+        workspace_id: &str,
+        relative: &str,
+    ) -> Result<(Box<dyn Directory>, String), WorkspaceFileError> {
+        let components = self.components(workspace_id, relative)?;
+        let (name, parents) = components.split_last().ok_or(WorkspaceFileError::WrongKind)?;
+        let directory = block_on(walk_directories(self.root(workspace_id)?, parents))?;
         Ok((directory, name.clone()))
     }
 
-    fn metadata_for_child(&self, parent: &dyn Directory, name: &str) -> Result<WorkspaceMetadata, WorkspaceFileError> {
-        let state = block_on(parent.child_state(name)).map_err(map_fs)?;
-        match state.identity.kind {
-            FileKind::File => {
-                let file = block_on(parent.open_read_only_regular(Path::new(name), FinalSymlinkPolicy::NoFollow))
-                    .map_err(map_fs)?;
-                let metadata = metadata_for_opened(file.as_ref())?;
-                (metadata.revision.identity == state.identity)
-                    .then_some(metadata)
-                    .ok_or(WorkspaceFileError::Conflict)
+    /// Proves `change` against the tree and resolves every target it names.
+    ///
+    /// Under a component approval the root must still be the approval's
+    /// anchor, and the directory the change lands in the one it approved.
+    fn stage(&self, change: WorkspaceChange) -> Result<PreparedChange, WorkspaceFileError> {
+        if let Some(approval) = &self.approval {
+            let root = self.roots.get(approval.workspace()).ok_or(WorkspaceFileError::Denied)?;
+            if block_on(root.identity()).map_err(map_fs)? != approval.anchor() {
+                return Err(WorkspaceFileError::Conflict);
             }
-            FileKind::Directory => match block_on(parent.open_child(name)).map_err(map_fs)? {
-                Child::Directory(directory) => {
-                    let metadata = self.metadata_for_directory(directory.as_ref())?;
-                    (metadata.revision.identity == state.identity)
-                        .then_some(metadata)
-                        .ok_or(WorkspaceFileError::Conflict)
-                }
-                Child::SymLink => Err(WorkspaceFileError::Conflict),
-            },
-            kind => Ok(WorkspaceMetadata {
-                kind,
-                len: state.size,
-                modified_unix_millis: None,
-                revision: WorkspaceRevision {
-                    identity: state.identity,
-                    content: ContentHash::of(&[]),
-                },
-            }),
         }
+        let change = self.prepare(change)?;
+        if let Some(approval) = &self.approval {
+            let (directory, expected) = match &change {
+                // The missing directories are created from the deepest one that
+                // existed when the change was approved.
+                PreparedChange::CreateDirectory(target) => (&target.base, approval.parent()),
+                // The file goes in the directory the approval names: the one it
+                // created, when it had to create one.
+                PreparedChange::Write { target, .. } => (
+                    &target.parent,
+                    match approval.created_directory() {
+                        Some(_) => self.approved_directory.ok_or(WorkspaceFileError::Conflict)?,
+                        None => approval.parent(),
+                    },
+                ),
+                _ => return Err(WorkspaceFileError::Denied),
+            };
+            if block_on(directory.identity()).map_err(map_fs)? != expected {
+                return Err(WorkspaceFileError::Conflict);
+            }
+        }
+        Ok(change)
     }
 
-    fn metadata_for_directory(&self, directory: &dyn Directory) -> Result<WorkspaceMetadata, WorkspaceFileError> {
-        Ok(self.complete_directory_snapshot(directory)?.metadata)
-    }
-
-    fn complete_directory_snapshot(
-        &self,
-        directory: &dyn Directory,
-    ) -> Result<CompleteDirectorySnapshot, WorkspaceFileError> {
-        let identity = block_on(directory.identity()).map_err(map_fs)?;
-        let batch = block_on(directory.children_bounded(self.directory_snapshot_limit)).map_err(map_fs)?;
-        if batch.coverage() != DirectoryCoverage::Complete
-            || batch.raw_entries() > self.directory_snapshot_limit.get()
-            || batch.entries().len() > batch.raw_entries()
-        {
-            return Err(WorkspaceFileError::LimitExceeded);
-        }
-        let mut entries = batch.into_entries();
-        entries.sort_by(|left, right| left.name.cmp(&right.name));
-        let mut hasher = ContentHasher::new();
-        for entry in &entries {
-            hasher.update(entry.name.as_bytes());
-            hasher.update(&[0, kind_byte(entry.kind)]);
-        }
-        Ok(CompleteDirectorySnapshot {
-            entries,
-            metadata: WorkspaceMetadata {
-                kind: FileKind::Directory,
-                len: 0,
-                modified_unix_millis: None,
-                revision: WorkspaceRevision {
-                    identity,
-                    content: hasher.finish(),
-                },
-            },
-        })
+    fn metadata_for_child(&self, parent: &dyn Directory, name: &str) -> Result<WorkspaceMetadata, WorkspaceFileError> {
+        block_on(metadata_for_child_async(parent, name, self.directory_snapshot_limit))
     }
 
     fn resolved_target(&self, target: MutationTarget) -> Result<ResolvedTarget, WorkspaceFileError> {
@@ -1678,32 +1917,39 @@ impl WorkspaceFiles {
         Err(WorkspaceFileError::Conflict)
     }
 
-    fn apply(&mut self, change: PreparedChange) -> Result<(), WorkspaceFileError> {
+    /// Applies `change`, answering the identity of the directory an approved
+    /// change created for its file, when it created one.
+    fn apply(&self, change: PreparedChange) -> Result<Option<FileIdentity>, WorkspaceFileError> {
+        self.unless_cancelled()?;
         match change {
             PreparedChange::Write { target, bytes } => {
                 let permissions = self.target_permissions(&target)?;
-                self.atomic_write(target, &bytes, permissions)
+                self.atomic_write(target, &bytes, permissions).map(|()| None)
             }
             PreparedChange::Remove(target) => {
                 self.validate_target(&target)?;
                 let state = block_on(target.parent.child_state(&target.name)).map_err(map_fs)?;
+                self.unless_cancelled()?;
                 if state.identity.kind == FileKind::Directory {
-                    block_on(target.parent.remove_child_dir(&target.name)).map_err(map_fs)
+                    block_on(target.parent.remove_child_dir(&target.name)).map_err(map_fs)?;
                 } else {
-                    block_on(target.parent.remove_child_file(&target.name)).map_err(map_fs)
+                    block_on(target.parent.remove_child_file(&target.name)).map_err(map_fs)?;
                 }
+                Ok(None)
             }
             PreparedChange::Rename { source, destination } => {
                 self.validate_target(&source)?;
                 self.validate_target(&destination)?;
                 let replace = matches!(destination.expected, Precondition::Matches(_));
+                self.unless_cancelled()?;
                 block_on(source.parent.rename_child_to(
                     &source.name,
                     destination.parent.as_ref(),
                     &destination.name,
                     replace,
                 ))
-                .map_err(map_fs)
+                .map_err(map_fs)?;
+                Ok(None)
             }
             PreparedChange::Copy {
                 source,
@@ -1727,9 +1973,11 @@ impl WorkspaceFiles {
                     CopyPermissions::PreserveSource => block_on(file.state()).map_err(map_fs)?.permissions,
                     CopyPermissions::HostDefaults => FilePermissions::DEFAULT_FILE,
                 };
-                self.atomic_write(destination, &bytes, permissions)
+                self.atomic_write(destination, &bytes, permissions).map(|()| None)
             }
             PreparedChange::CreateDirectory(target) => {
+                // Checked on entry; once the first directory is made the chain
+                // is finished, so a cancel never leaves half of it behind.
                 let mut directory = target.base;
                 for name in target.remaining {
                     block_on(directory.create_child_dir(&name)).map_err(map_fs)?;
@@ -1740,10 +1988,10 @@ impl WorkspaceFiles {
                 }
                 // Under an approval this was its one directory; the write that
                 // follows must land in what was just made, not a replacement.
-                if self.component_mutation_approval.is_some() {
-                    self.approved_directory = Some(block_on(directory.identity()).map_err(map_fs)?);
+                if self.approval.is_some() {
+                    return Ok(Some(block_on(directory.identity()).map_err(map_fs)?));
                 }
-                Ok(())
+                Ok(None)
             }
         }
     }
@@ -1758,15 +2006,15 @@ impl WorkspaceFiles {
     }
 
     fn atomic_write(
-        &mut self,
+        &self,
         target: ResolvedTarget,
         bytes: &[u8],
         permissions: FilePermissions,
     ) -> Result<(), WorkspaceFileError> {
         self.validate_target(&target)?;
         let (temporary_name, mut temporary) = loop {
-            self.next_staged_file = self.next_staged_file.wrapping_add(1);
-            let name = format!(".trogonai-staged-{:016x}", self.next_staged_file);
+            let next = self.next_staged_file.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+            let name = format!(".trogonai-staged-{next:016x}");
             match block_on(target.parent.create_child_file(&name, permissions)) {
                 Ok(file) => break (name, file),
                 Err(trogonai_harness_host::FsError::AlreadyExists(_)) => continue,
@@ -1786,6 +2034,7 @@ impl WorkspaceFiles {
                 return Err(WorkspaceFileError::Conflict);
             }
             self.validate_target(&target)?;
+            self.unless_cancelled()?;
             block_on(target.parent.rename_child_to(
                 &temporary_name,
                 target.parent.as_ref(),
@@ -1828,9 +2077,10 @@ impl<T: Send> wit_read::HostFileWithStore<T> for WorkspaceFileData {
         let prepared = with_files(accessor, |files| files.prepare_read(file.rep()));
         async move {
             let prepared = prepared.map_err(error_to_wit)?;
-            let metadata = metadata_for_opened_async(prepared.file.as_ref())
-                .await
-                .map_err(error_to_wit)?;
+            let (prepared, metadata) = off_thread(prepared, async |prepared: &PreparedRead| {
+                metadata_for_opened_async(prepared.file.as_ref()).await
+            })
+            .await?;
             if metadata.revision != prepared.revision {
                 return Err(error_to_wit(WorkspaceFileError::Conflict));
             }
@@ -1852,27 +2102,22 @@ impl<T: Send> wit_read::HostFileWithStore<T> for WorkspaceFileData {
         });
         async move {
             let (prepared, limit) = prepared.map_err(error_to_wit)?;
-            let metadata = metadata_for_opened_async(prepared.file.as_ref())
-                .await
-                .map_err(error_to_wit)?;
-            if metadata.revision != prepared.revision {
-                return Err(error_to_wit(WorkspaceFileError::Conflict));
-            }
-            let bytes = prepared
-                .file
-                .read_range(offset, limit)
-                .await
-                .map_err(map_fs)
-                .map_err(error_to_wit)?;
-            if bytes.len() > limit {
-                return Err(error_to_wit(WorkspaceFileError::LimitExceeded));
-            }
-            let metadata = metadata_for_opened_async(prepared.file.as_ref())
-                .await
-                .map_err(error_to_wit)?;
-            if metadata.revision != prepared.revision {
-                return Err(error_to_wit(WorkspaceFileError::Conflict));
-            }
+            let (prepared, bytes) = off_thread(prepared, async move |prepared: &PreparedRead| {
+                let metadata = metadata_for_opened_async(prepared.file.as_ref()).await?;
+                if metadata.revision != prepared.revision {
+                    return Err(WorkspaceFileError::Conflict);
+                }
+                let bytes = prepared.file.read_range(offset, limit).await.map_err(map_fs)?;
+                if bytes.len() > limit {
+                    return Err(WorkspaceFileError::LimitExceeded);
+                }
+                let metadata = metadata_for_opened_async(prepared.file.as_ref()).await?;
+                if metadata.revision != prepared.revision {
+                    return Err(WorkspaceFileError::Conflict);
+                }
+                Ok(bytes)
+            })
+            .await?;
             with_files(accessor, |files| files.validate_read(&prepared)).map_err(error_to_wit)?;
             Ok(bytes)
         }
@@ -1889,7 +2134,8 @@ impl<T: Send> wit_read::HostWithStore<T> for WorkspaceFileData {
         });
         async move {
             let prepared = prepared.map_err(error_to_wit)?;
-            let (file, metadata) = prepared.open().await.map_err(error_to_wit)?;
+            let (prepared, (file, metadata)) =
+                off_thread(prepared, async |prepared: &PreparedOpen| prepared.open().await).await?;
             with_files(accessor, |files| {
                 files
                     .finish_open(&prepared, file, metadata.revision)
@@ -1902,44 +2148,55 @@ impl<T: Send> wit_read::HostWithStore<T> for WorkspaceFileData {
     fn stat(
         accessor: &Accessor<T, Self>,
         path: wit_types::WorkspacePath,
-    ) -> Ready<Result<wit_read::Metadata, wit_types::WorkspaceError>> {
-        ready(with_files(accessor, |files| {
-            files
-                .stat(&path.workspace_id, &path.relative_path)
-                .map(metadata_to_wit)
-                .map_err(error_to_wit)
-        }))
+    ) -> impl Future<Output = Result<wit_read::Metadata, wit_types::WorkspaceError>> + Send {
+        let prepared = with_files(accessor, |files| {
+            files.prepare_lookup(&path.workspace_id, &path.relative_path)
+        });
+        async move {
+            let prepared = prepared.map_err(error_to_wit)?;
+            let (prepared, metadata) =
+                off_thread(prepared, async |prepared: &PreparedLookup| prepared.stat().await).await?;
+            let metadata = with_files(accessor, |files| files.finish_lookup(&prepared, metadata));
+            metadata.map(metadata_to_wit).map_err(error_to_wit)
+        }
     }
 
     fn directory(
         accessor: &Accessor<T, Self>,
         path: wit_types::WorkspacePath,
         page: wit_types::PageRequest,
-    ) -> Ready<Result<wit_read::DirectoryPage, wit_types::WorkspaceError>> {
-        ready(with_files(accessor, |files| {
-            files
-                .directory(
-                    &path.workspace_id,
-                    &path.relative_path,
-                    page.cursor.as_deref(),
-                    page.max_entries,
-                )
-                .map(directory_to_wit)
-                .map_err(error_to_wit)
-        }))
+    ) -> impl Future<Output = Result<wit_read::DirectoryPage, wit_types::WorkspaceError>> + Send {
+        let prepared = with_files(accessor, |files| {
+            files.prepare_page(&path.workspace_id, &path.relative_path)
+        });
+        async move {
+            let prepared = prepared.map_err(error_to_wit)?;
+            let (prepared, listed) = off_thread(prepared, async move |prepared: &PreparedLookup| {
+                prepared.page(page.cursor.as_deref(), page.max_entries).await
+            })
+            .await?;
+            let listed = with_files(accessor, |files| files.finish_lookup(&prepared, listed));
+            listed.map(directory_to_wit).map_err(error_to_wit)
+        }
     }
 
     fn entries(
         accessor: &Accessor<T, Self>,
         path: wit_types::WorkspacePath,
         max_entries: u32,
-    ) -> Ready<Result<wit_read::NamedEntries, wit_types::WorkspaceError>> {
-        ready(with_files(accessor, |files| {
-            files
-                .entries(&path.workspace_id, &path.relative_path, max_entries)
-                .map(named_entries_to_wit)
-                .map_err(error_to_wit)
-        }))
+    ) -> impl Future<Output = Result<wit_read::NamedEntries, wit_types::WorkspaceError>> + Send {
+        let prepared = with_files(accessor, |files| {
+            files.prepare_lookup(&path.workspace_id, &path.relative_path)
+        });
+        async move {
+            let prepared = prepared.map_err(error_to_wit)?;
+            let (prepared, named) = off_thread(prepared, async move |prepared: &PreparedLookup| {
+                prepared.entries(max_entries).await
+            })
+            .await?;
+            let named = with_files(accessor, |files| files.finish_lookup(&prepared, named));
+            named.map(named_entries_to_wit).map_err(error_to_wit)
+        }
     }
 }
 
@@ -1988,12 +2245,17 @@ impl<T: Send> wit_mutate::HostStagedChangeWithStore<T> for WorkspaceFileData {
     fn commit(
         accessor: &Accessor<T, Self>,
         staged: Resource<wit_mutate::StagedChange>,
-    ) -> Ready<Result<(), wit_types::WorkspaceError>> {
-        ready(with_files(accessor, |files| {
-            files
-                .commit_staged(&Resource::new_borrow(staged.rep()))
-                .map_err(error_to_wit)
-        }))
+    ) -> impl Future<Output = Result<(), wit_types::WorkspaceError>> + Send {
+        // The change is settled here, before the walk, and is spent whether or
+        // not this call is still waiting when the walk answers. The walk
+        // rechecks the call's token before it changes the tree.
+        let begun = with_files(accessor, |files| {
+            files.begin_commit(&Resource::new_borrow(staged.rep()))
+        });
+        async move {
+            let applied = begun.map_err(error_to_wit)?.walked().await;
+            with_files(accessor, |files| files.finish_commit(applied)).map_err(error_to_wit)
+        }
     }
 }
 
@@ -2001,13 +2263,16 @@ impl<T: Send> wit_mutate::HostWithStore<T> for WorkspaceFileData {
     fn stage(
         accessor: &Accessor<T, Self>,
         change: wit_mutate::Change,
-    ) -> Ready<Result<Resource<wit_mutate::StagedChange>, wit_types::WorkspaceError>> {
-        ready(with_files(accessor, |files| {
-            change_from_wit(change)
-                .and_then(|change| files.stage(change))
+    ) -> impl Future<Output = Result<Resource<wit_mutate::StagedChange>, wit_types::WorkspaceError>> + Send {
+        let pending = with_files(accessor, |files| {
+            change_from_wit(change).and_then(|change| files.begin_stage(change))
+        });
+        async move {
+            let walked = pending.map_err(error_to_wit)?.walked().await;
+            with_files(accessor, |files| files.finish_stage(walked))
                 .map(|staged| Resource::new_own(staged.rep()))
                 .map_err(error_to_wit)
-        }))
+        }
     }
 }
 
@@ -2236,6 +2501,152 @@ pub fn relative_components(relative: &str) -> Result<Vec<String>, WorkspaceFileE
     Ok(normalized)
 }
 
+/// Metadata for `name` below `parent`, proven against the identity the
+/// parent names it by.
+async fn metadata_for_child_async(
+    parent: &dyn Directory,
+    name: &str,
+    snapshot_limit: DirectoryEntryLimit,
+) -> Result<WorkspaceMetadata, WorkspaceFileError> {
+    let state = parent.child_state(name).await.map_err(map_fs)?;
+    match state.identity.kind {
+        FileKind::File => {
+            let file = parent
+                .open_read_only_regular(Path::new(name), FinalSymlinkPolicy::NoFollow)
+                .await
+                .map_err(map_fs)?;
+            let metadata = metadata_for_opened_async(file.as_ref()).await?;
+            (metadata.revision.identity == state.identity)
+                .then_some(metadata)
+                .ok_or(WorkspaceFileError::Conflict)
+        }
+        FileKind::Directory => match parent.open_child(name).await.map_err(map_fs)? {
+            Child::Directory(directory) => {
+                let metadata = complete_directory_snapshot_async(directory.as_ref(), snapshot_limit)
+                    .await?
+                    .metadata;
+                (metadata.revision.identity == state.identity)
+                    .then_some(metadata)
+                    .ok_or(WorkspaceFileError::Conflict)
+            }
+            Child::SymLink => Err(WorkspaceFileError::Conflict),
+        },
+        kind => Ok(WorkspaceMetadata {
+            kind,
+            len: state.size,
+            modified_unix_millis: None,
+            revision: WorkspaceRevision {
+                identity: state.identity,
+                content: ContentHash::of(&[]),
+            },
+        }),
+    }
+}
+
+/// Every child of `directory` and the revision they make, or a refusal when
+/// it holds more than `limit`.
+async fn complete_directory_snapshot_async(
+    directory: &dyn Directory,
+    limit: DirectoryEntryLimit,
+) -> Result<CompleteDirectorySnapshot, WorkspaceFileError> {
+    let identity = directory.identity().await.map_err(map_fs)?;
+    let batch = directory.children_bounded(limit).await.map_err(map_fs)?;
+    if batch.coverage() != DirectoryCoverage::Complete
+        || batch.raw_entries() > limit.get()
+        || batch.entries().len() > batch.raw_entries()
+    {
+        return Err(WorkspaceFileError::LimitExceeded);
+    }
+    let mut entries = batch.into_entries();
+    entries.sort_by(|left, right| left.name.cmp(&right.name));
+    let mut hasher = ContentHasher::new();
+    for entry in &entries {
+        hasher.update(entry.name.as_bytes());
+        hasher.update(&[0, kind_byte(entry.kind)]);
+    }
+    Ok(CompleteDirectorySnapshot {
+        entries,
+        metadata: WorkspaceMetadata {
+            kind: FileKind::Directory,
+            len: 0,
+            modified_unix_millis: None,
+            revision: WorkspaceRevision {
+                identity,
+                content: hasher.finish(),
+            },
+        },
+    })
+}
+
+/// Runs `walk` over `prepared` on the runtime's blocking pool and hands both
+/// back.
+///
+/// The read imports run on the one tool-roles thread, and a host directory
+/// tree such as the native one makes its syscalls inline inside its async
+/// fns. Walked here, a slow syscall holds a pool thread, not the thread every
+/// other call in the read group shares. Host search moves its walk the same
+/// way. Outside a runtime there is no other call to hold up, so the walk runs
+/// where it is.
+async fn off_thread<P, R>(
+    prepared: P,
+    walk: impl AsyncFnOnce(&P) -> Result<R, WorkspaceFileError> + Send + 'static,
+) -> Result<(P, R), wit_types::WorkspaceError>
+where
+    P: Send + 'static,
+    R: Send + 'static,
+{
+    // Dropping this future, as cancelling the guest call does, drops `abandon`;
+    // the walk then stops at its next pending point and `prepared` goes with it.
+    let (abandon, abandoned) = futures_channel::oneshot::channel::<()>();
+    let run = move || {
+        let answer = block_on(async {
+            match futures_util::future::select(std::pin::pin!(walk(&prepared)), abandoned).await {
+                futures_util::future::Either::Left((answer, _)) => answer,
+                futures_util::future::Either::Right(_) => Err(WorkspaceFileError::Cancelled),
+            }
+        });
+        answer.map(|answer| (prepared, answer))
+    };
+    let walked = match tokio::runtime::Handle::try_current() {
+        Ok(runtime) => runtime
+            .spawn_blocking(run)
+            .await
+            .unwrap_or(Err(WorkspaceFileError::Failed)),
+        Err(_) => run(),
+    };
+    drop(abandon);
+    walked.map_err(error_to_wit)
+}
+
+/// Runs `run` on the runtime's blocking pool and answers what it returns, or
+/// `None` if the pool dropped it.
+///
+/// A host directory tree may block the thread that polls it (see
+/// [`Directory`]), and the tool-roles worker serves every call in flight on
+/// one thread. Admitting a call's workspace and staging or committing a
+/// change walk the tree here, so a slow syscall holds a pool thread rather
+/// than every other call. `run` is not abandoned when its caller stops
+/// waiting: it finishes on the pool and its answer is dropped. Outside a
+/// runtime there is no other call to hold up, so it runs where it is.
+pub(crate) async fn on_blocking_pool<R: Send + 'static>(run: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        return runtime.spawn_blocking(run).await.ok();
+    }
+    Some(run())
+}
+
+/// Opens each of `names` in turn below `root`, refusing a link on the way.
+async fn walk_directories(root: &dyn Directory, names: &[String]) -> Result<Box<dyn Directory>, WorkspaceFileError> {
+    let mut directory = root.duplicate().await.map_err(map_fs)?;
+    for name in names {
+        directory = match directory.open_child(name).await.map_err(map_fs)? {
+            Child::Directory(directory) => directory,
+            Child::SymLink => return Err(WorkspaceFileError::EscapedRoot),
+        };
+    }
+    Ok(directory)
+}
+
 fn metadata_for_opened(file: &dyn OpenedRegularFile) -> Result<WorkspaceMetadata, WorkspaceFileError> {
     block_on(metadata_for_opened_async(file))
 }
@@ -2319,6 +2730,8 @@ pub(crate) fn map_fs(error: trogonai_harness_host::FsError) -> WorkspaceFileErro
         }
         trogonai_harness_host::FsError::AlreadyExists(_) => WorkspaceFileError::AlreadyExists,
         trogonai_harness_host::FsError::NotEmpty(_) => WorkspaceFileError::NotEmpty,
+        // Out of descriptors is a host ceiling, not a broken file (#2561).
+        trogonai_harness_host::FsError::OutOfDescriptors(_) => WorkspaceFileError::LimitExceeded,
         trogonai_harness_host::FsError::Unsupported | trogonai_harness_host::FsError::Other { .. } => {
             WorkspaceFileError::Failed
         }

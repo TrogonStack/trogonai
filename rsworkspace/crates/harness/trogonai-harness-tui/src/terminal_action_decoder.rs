@@ -116,8 +116,10 @@ impl TerminalActionDecoder {
         } else {
             timeout_ms
         };
-        let started_at = self.started_at.expect("pending sequences have a start time");
-        let elapsed = i128::from(now.as_millis()) - i128::from(started_at.as_millis());
+        // A pending sequence always has a start time; without one, it is flushed now.
+        let elapsed = self.started_at.map_or(i128::MAX, |started_at| {
+            i128::from(now.as_millis()) - i128::from(started_at.as_millis())
+        });
         if elapsed < i128::from(timeout_ms) {
             return ingress;
         }

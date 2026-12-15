@@ -668,9 +668,9 @@ impl crate::runtime_deps::ToolExecutor for ChildCallExecutor<'_> {
 ///
 /// [`ServiceError::Cancelled`] for a turn cancelled before it opened,
 /// [`ServiceError::ToolProgressStalled`] for a turn whose tool steps stopped
-/// producing new evidence, [`ServiceError::StepLimitReached`] and
-/// [`ServiceError::ReportDue`] for a turn that ran out of steps or time before
-/// reporting, [`ServiceError::ProviderFailed`] for every other way
+/// producing new evidence, [`ServiceError::StepLimitReached`],
+/// [`ServiceError::TokenLimitReached`] and [`ServiceError::ReportDue`] for a
+/// turn that ran out of steps, tokens or time before reporting, [`ServiceError::ProviderFailed`] for every other way
 /// the turn can fail to
 /// finish. [`ServiceError::AdmissionFailed`] is not reachable from this
 /// function: nothing here re-runs admission.
@@ -762,6 +762,7 @@ pub async fn run_with_permission_dispatch(
             system_prompt: context.config().system_prompt.clone(),
             custom_tool_guidance: context.config().custom_tool_guidance.clone(),
             skills_section: context.config().skills_prompt_section.clone(),
+            skills_omitted: context.config().skills_omitted,
             explicit_skills_section: context.config().explicit_skills_prompt_section.clone(),
             turn_guidance: context.config().turn_guidance.clone(),
             definition: context.config().definition,
@@ -770,18 +771,22 @@ pub async fn run_with_permission_dispatch(
             context.config().gateway_chat_url.clone(),
             context.config().gateway_retry_count,
         ),
-        advertised_tools_json: context.config().gateway_tools_json.clone(),
         // Nobody watches a child while it runs, and the model that delegated
         // to it learns nothing from a failure, so a child spends its last step
         // telling that model what it got done instead of failing with nothing
         // to show.
         steps: StepBudget::of(context.config().agent_step_limit).wrapping_up(),
+        turn_tokens: context.config().turn_tokens,
+        // The child's own ceiling, when it was given one; its parent's is
+        // enforced through `parent_budget` below.
+        session_tokens: context.config().session_tokens,
+        history: crate::runtime_config::HistoryStrategy::default(),
         tool_progress: crate::runtime_config::ToolProgressPolicy::default(),
         settings: settled_settings,
         cancel: context.cancel().clone(),
         recovery_pause: None,
         review_enabled: false,
-        finish_review: false,
+        finish_review: None,
         project_notes: None,
         session_history_note: None,
         notes_review: None,
@@ -796,6 +801,9 @@ pub async fn run_with_permission_dispatch(
         // the subagent request cannot do yet.
         contract: crate::contract_gate::ContractSlot::default(),
     };
+
+    // What this turn of the child spends, under its own ceiling.
+    let child_spent = crate::session_spend::SessionTokens::default();
 
     let offered_tools = offered_tool_specs(context.admission(), context.config().tool_registry);
     let vision_tool_registered = offered_tools.iter().any(|spec| spec.name.as_str() == VISION_TOOL_NAME);
@@ -997,6 +1005,10 @@ pub async fn run_with_permission_dispatch(
         progress: None,
         semantic: None,
         usage: Some(&context),
+        // A child's replies count against its own tally and are charged to
+        // every session above it, so delegating cannot escape a ceiling.
+        session_spent: Some(&child_spent),
+        parent_budget: context.config().parent_budget.as_ref(),
         rejected: None,
         failed: None,
         full_detail: None,
@@ -1013,6 +1025,8 @@ pub async fn run_with_permission_dispatch(
         context: TraceContext::default(),
         steering: Some(&mut steering_boundary),
         subagent_status_renderer: None,
+        model_call: None,
+        adoptions: None,
     };
 
     let turn_run = TurnRun {
@@ -1054,6 +1068,9 @@ fn child_run_outcome(
         ) => Err(ServiceError::ToolProgressStalled),
         (Some(TurnPresentationOutcome::Failed), Some(crate::finalization::FailedTurnCause::StepLimitReached)) => {
             Err(ServiceError::StepLimitReached)
+        }
+        (Some(TurnPresentationOutcome::Failed), Some(crate::finalization::FailedTurnCause::TokenLimitReached)) => {
+            Err(ServiceError::TokenLimitReached)
         }
         (Some(TurnPresentationOutcome::Failed), Some(crate::finalization::FailedTurnCause::ReportDue)) => {
             Err(ServiceError::ReportDue)

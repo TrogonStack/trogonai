@@ -17,6 +17,8 @@ pub enum ExecutionTerminal {
         code: i64,
         /// Stable error detail.
         message: String,
+        /// The error's `data` member, so a replay keeps what a client matches on.
+        data: Option<Value>,
     },
 }
 

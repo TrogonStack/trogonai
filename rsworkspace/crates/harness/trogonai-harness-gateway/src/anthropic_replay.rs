@@ -11,20 +11,26 @@ pub use constants::REPLAY_FIELD;
 
 /// Writes the replay document for one settled assistant turn.
 ///
-/// `blocks` are `thinking`, `redacted_thinking`, `text` and `tool_use`
-/// reference blocks in wire order. A turn that produced no thinking saves an
-/// empty document: there is nothing to send back, but the record that nothing
-/// was lost keeps later turns' thinking sendable.
+/// `blocks` are `thinking`, `redacted_thinking`, `text`, `fallback`, tool search
+/// (`server_tool_use` and `tool_search_tool_result`) and `tool_use` reference blocks in wire
+/// order. A turn that produced no thinking and ran no tool search saves an empty document: there
+/// is nothing to send back, but the record that nothing was lost keeps later turns' thinking
+/// sendable.
 #[must_use]
 pub(crate) fn write_replay(blocks: Vec<Value>, ids: &[String]) -> String {
-    let thinks = blocks.iter().any(|block| {
+    let only_replay_carries = blocks.iter().any(|block| {
         matches!(
             block.get("type").and_then(Value::as_str),
-            Some("thinking" | "redacted_thinking")
+            Some("thinking" | "redacted_thinking" | "server_tool_use" | "tool_search_tool_result")
         )
     });
-    let kept: &[Value] = if thinks { &blocks } else { &[] };
-    serde_json::to_string(&SavedReplay { blocks: kept, ids }).expect("a replay document serializes")
+    let kept: &[Value] = if only_replay_carries { &blocks } else { &[] };
+    #[expect(
+        clippy::expect_used,
+        reason = "JSON values and strings under string keys always serialize as JSON"
+    )]
+    let encoded = serde_json::to_string(&SavedReplay { blocks: kept, ids }).expect("a replay document serializes");
+    encoded
 }
 
 /// The saved document: the blocks under this route's key and the call ids beside them, under keys

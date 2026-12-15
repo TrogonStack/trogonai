@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { Sandbox, SandboxWsClient, tenantId } from '../dist/index.js';
+import { darwinGuest } from './darwin-target.mjs';
 
 const env = process.env;
 const port = 18080;
@@ -16,7 +17,7 @@ const client = await SandboxWsClient.connect({
 try {
   const sandbox = await Sandbox.create(client, {
     tenant: tenantId(env.SANDBOX_TENANT),
-    guest: { os: 'darwin', architecture: 'arm64', execution_mode: 'native' },
+    guest: darwinGuest(env),
     spec: {
       image: { kind: 'registry', reference: JSON.parse(env.SANDBOX_DARWIN_IMAGE) },
       workspace: { empty: {} },

@@ -17,7 +17,6 @@ use trogonai_harness_tools::result_store::PreparedResult;
 use trogonai_harness_types::{ArgumentIntegrity, Message, ToolCall, ToolName, ToolResultMemory};
 
 use async_trait::async_trait;
-use trogonai_harness_contracts::is_mutation_tool;
 use trogonai_harness_contracts::{DenialReason, DenyingRule, PermissionMode, ScopeKind, is_failure};
 use trogonai_harness_tooling::Registry;
 use trogonai_harness_tooling::command_admission::{PermissionOutcome, ToolExecutionAuthority};
@@ -378,6 +377,8 @@ pub struct GroupDispatchSeams<'a, 'turn> {
     pub trace_context: TraceContext,
     /// How often each stored rule has refused a call this turn.
     pub identical_failure_escalation: &'a mut crate::tool_admission::IdenticalFailureEscalationState,
+    /// The tools this build has, which say which calls change a file.
+    pub registry: &'a Registry,
 }
 
 /// Asks about every member of a run that still needs running.
@@ -422,7 +423,7 @@ pub async fn dispatchable_group(
         if seams.cancel.is_cancelled() {
             return stopped_dispatch(&mut seams, prepared, group, call);
         }
-        if !defer_visible_lifecycle_until_after_permission(&call.name) {
+        if !defer_visible_lifecycle_until_after_permission(seams.registry, &call.name) {
             open_row(&mut seams, group, index, call)?;
         }
         let review = seams.review.for_call(call);
@@ -1215,7 +1216,7 @@ pub async fn call_freshness(
     preparation: Option<&Preparation>,
     config: &PreparationConfig<'_>,
 ) -> CallFreshness {
-    if is_mutation_tool(call.name.as_str()) {
+    if config.judgement.registry.declares_file_mutation(&call.name) {
         let prepared = match prepare_file_mutation_call(
             config.judgement.registry,
             config.mutations,

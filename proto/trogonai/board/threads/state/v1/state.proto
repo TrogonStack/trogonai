@@ -19,7 +19,6 @@ message ThreadStateSnapshot {
   string transfer_fence = 9;
   repeated string closed_transfer_fences = 10;
   repeated trogonai.board.threads.v1.TransferFenceDeclined declined_transfer_fences = 11;
-  trogonai.board.threads.v1.TaskQuarantined task_quarantine = 12;
 }
 
 message MessageEntry {

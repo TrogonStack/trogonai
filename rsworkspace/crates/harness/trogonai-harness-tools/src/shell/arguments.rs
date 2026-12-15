@@ -1,26 +1,17 @@
 //! Rules about what one `shell` call may carry.
 
 use trogonai_harness_terminal::limits::{MAX_COMMAND_BYTES, MAX_WRITE_BYTES};
-use trogonai_harness_tooling::managed_execution_contract::{
-    DEFAULT_WAIT_CEILING_MS, MAX_WAIT_CEILING_MS, MAX_YIELD_TIME_MS,
-};
+use trogonai_harness_tooling::managed_execution_contract::{DEFAULT_WAIT_CEILING_MS, MAX_WAIT_CEILING_MS};
 
 use super::input::{Action, Input};
 
-/// The wait a call keeps after decoding.
-///
-/// A run keeps what it asked for up to the interact ceiling, so the run can say
-/// it waited less than that; [`run_yield_time`] applies the run's own cap.
+/// The wait a call keeps after decoding: a run and an interact both wait what
+/// they asked for, up to the interact ceiling.
 pub(crate) fn bounded_yield_time(action: Action, requested_ms: u32) -> u32 {
     match action {
         Action::Run | Action::Interact => requested_ms.min(MAX_WAIT_CEILING_MS),
         Action::Stop => requested_ms,
     }
-}
-
-/// How long a run observes its command before it returns as running.
-pub(crate) fn run_yield_time(requested_ms: u32) -> u32 {
-    requested_ms.min(MAX_YIELD_TIME_MS)
 }
 
 /// Why a decoded call still cannot run, when anything is wrong.
@@ -69,7 +60,7 @@ pub fn effective_interact_yield_time(has_input: bool, requested_ms: u32) -> u32 
     if !has_input {
         requested_ms.clamp(DEFAULT_WAIT_CEILING_MS, MAX_WAIT_CEILING_MS)
     } else {
-        requested_ms.min(MAX_YIELD_TIME_MS)
+        requested_ms.min(MAX_WAIT_CEILING_MS)
     }
 }
 

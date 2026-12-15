@@ -326,7 +326,7 @@ fn tls_material() -> (Arc<ServerConfig>, Arc<ClientConfig>) {
         .signed_by(&leaf_key, &ca)
         .expect("signed server certificate");
     let private = SecretBytes::new(leaf_key.serialize_der());
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let server = ServerConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .expect("TLS protocols")
@@ -638,6 +638,9 @@ fn runtime() -> tokio::runtime::Runtime {
 
 #[test]
 fn missing_credentials_are_verified_before_withheld_body_or_storage() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     runtime().block_on(async {
         let store = Arc::new(NoAccessStore::default());
         let verifier = verifier();
@@ -667,6 +670,9 @@ fn missing_credentials_are_verified_before_withheld_body_or_storage() {
 
 #[test]
 fn exact_capped_stream_reaches_real_durable_registered_operation() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     runtime().block_on(async {
         let store = seeded().await;
         let verifier = verifier();
@@ -703,6 +709,9 @@ fn exact_capped_stream_reaches_real_durable_registered_operation() {
 
 #[test]
 fn chunked_overflow_refuses_without_waiting_for_withheld_data_or_terminator() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     runtime().block_on(async {
         let store = Arc::new(NoAccessStore::default());
         let verifier = verifier();
@@ -726,6 +735,9 @@ fn chunked_overflow_refuses_without_waiting_for_withheld_data_or_terminator() {
         assert_eq!(result.counters.body_polls_before_auth.load(Ordering::SeqCst), 0);
     });
 }
+
+#[path = "support/direct_environment.rs"]
+mod direct_environment;
 
 #[path = "support/additional_outer_controls_tests.rs"]
 mod additional_outer_controls_tests;

@@ -706,18 +706,37 @@ pub enum MutationInput {
         /// What to write.
         content: String,
     },
-    /// Replace one span of a file's contents.
+    /// Replace spans of a file's contents, in order, all or none.
     Edit {
         /// The path as the model named it.
         path: String,
-        /// The text to find.
-        old_string: String,
-        /// The text to put in its place.
-        new_string: String,
+        /// The replacements, each applied to what the one before left. Never empty.
+        edits: Vec<TextReplacement>,
     },
 }
 
+/// One exact-text replacement within an `edit_file` call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextReplacement {
+    /// The text to find, which must occur exactly once.
+    pub old_string: String,
+    /// The text to put in its place.
+    pub new_string: String,
+}
+
 impl MutationInput {
+    /// An edit that replaces one span, the shape of a single-edit call.
+    #[must_use]
+    pub fn edit(path: impl Into<String>, old_string: impl Into<String>, new_string: impl Into<String>) -> Self {
+        Self::Edit {
+            path: path.into(),
+            edits: vec![TextReplacement {
+                old_string: old_string.into(),
+                new_string: new_string.into(),
+            }],
+        }
+    }
+
     /// The path the call named.
     #[must_use]
     pub fn path(&self) -> &str {
@@ -812,7 +831,12 @@ impl FileApprovalScope {
     }
 }
 
-/// Whether a tool name is one that mutates files.
+/// Whether a tool name is one the builtin components register their file mutations under.
+///
+/// Only for wording and presentation that has a name and nothing else to go on. Whether a
+/// call is a change to a file is answered by its tool's declaration
+/// ([`Tool::file_mutation`](crate::Tool::file_mutation)), never by this: a host tool may
+/// declare a change under any name, and a tool merely called `write_file` declares none.
 #[must_use]
 pub fn is_mutation_tool(tool_name: &str) -> bool {
     tool_name == "write_file" || tool_name == "edit_file"
@@ -820,11 +844,11 @@ pub fn is_mutation_tool(tool_name: &str) -> bool {
 
 /// Whether a persisted tool result records a mutation that changed nothing.
 ///
-/// Both halves are required: the phrase is only meaningful from a tool that
-/// could have changed something, and a different message from the same tool did.
+/// Whether the call was a mutation is the caller's declaration-based answer;
+/// this only reads the sentence.
 #[must_use]
-pub fn result_is_noop(tool_name: &str, output: &str) -> bool {
-    is_mutation_tool(tool_name) && output.starts_with("No changes to ")
+pub fn result_is_noop(output: &str) -> bool {
+    output.starts_with("No changes to ")
 }
 
 /// Who approved a retained file change, as the host that commits it is told.

@@ -15,7 +15,8 @@ use trogonai_proto::connections::connections::v1alpha1::{
     Authentication, AuthorizationRecord, ConnectionConfiguration, ConnectionLifecycle, authentication,
 };
 use trogonai_proto::connections::grants::v1alpha1::{
-    ConnectionGrantAudience, ConnectionGrantLifecycle, ConnectionGrantTerms,
+    ConnectionGrantAudience, ConnectionGrantLifecycle, ConnectionGrantTerms, SessionAttemptHolder,
+    connection_grant_terms,
 };
 use trogonai_proto::connections::provider_apps::v1alpha1::ProviderAppLifecycle;
 use trogonai_proto::connections::types::v1alpha1::{
@@ -298,12 +299,6 @@ pub(crate) fn fixture() -> FakeState {
     let grant = GrantObservation {
         grant_ref: grant_ref(),
         terms: ConnectionGrantTerms {
-            session_id: MessageField::some(SessionId {
-                value: "session-1".to_owned(),
-            }),
-            execution_attempt_id: "attempt-1".to_owned(),
-            agent_revision_ref: MessageField::default(),
-            plan_digest: MessageField::some(digest(5)),
             connection_ref: MessageField::some(connection.clone()),
             authorization_generation: 1,
             authority_ceiling: MessageField::some(AuthorityCeiling {
@@ -318,6 +313,16 @@ pub(crate) fn fixture() -> FakeState {
             proxy_binding: MessageField::some(proxy_binding),
             mcp_binding: MessageField::none(),
             resource_parent: MessageField::some(project(PROJECT)),
+            holder: Some(connection_grant_terms::Holder::SessionAttempt(Box::new(
+                SessionAttemptHolder {
+                    session_id: MessageField::some(SessionId {
+                        value: "session-1".to_owned(),
+                    }),
+                    execution_attempt_id: "attempt-1".to_owned(),
+                    agent_revision_ref: MessageField::default(),
+                    plan_digest: MessageField::some(digest(5)),
+                },
+            ))),
         },
         lifecycle: ConnectionGrantLifecycle::Activated,
         stream_revision: 1,
@@ -388,6 +393,7 @@ pub(crate) fn fixture() -> FakeState {
                 upstream: MessageField::some(destination.clone()),
                 default_for_authentication: true,
                 authentication: Some(api_destination::Authentication::CredentialRole(Box::new(role.clone()))),
+                file_import_rules: MessageField::none(),
             }],
             ..Default::default()
         }),
@@ -467,6 +473,7 @@ pub(crate) fn fixture() -> FakeState {
                     }))),
                 }),
                 modes: Vec::new(),
+                workload_purposes: Vec::new(),
                 ceiling: MessageField::some(ConnectionCeiling {
                     connector_id: MessageField::some(ConnectorId {
                         value: "linear".to_owned(),

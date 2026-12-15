@@ -369,9 +369,6 @@ pub(crate) const FINISH_REVIEW_LIMIT: usize = 3;
 /// checks; long builds are the ones that stop at their first passing smoke test.
 pub(crate) const FINISH_REVIEW_MIN_STEPS: usize = 50;
 
-/// What the model reads when its final answer is sent back for a review.
-pub(crate) const FINISH_REVIEW_GUIDANCE: &str = "Before this run ends, check your work against the original request. Nobody is watching this run, so no one will ask you to continue, and only what you leave behind counts. Re-read the request and every spec or file it points to, and list each requirement, including edge cases and error behavior. Check each one by running it, not by reading code, and check the ones you have not exercised yet first. Treat every failing or surprising result as a bug in your work unless the request itself says otherwise. Fix what is wrong or missing and check it again. When every requirement checks out, give your final answer.";
-
 /// The share of a run's time limit, as one part in this many, left when the
 /// model is told to stop starting changes and leave its work passing.
 pub(crate) const RUN_TIME_WIND_DOWN_SHARE: u32 = 4;
@@ -413,7 +410,7 @@ pub(crate) const MAX_AUTOMATIC_NON_ALLOW_RESPONSE_GROUPS: usize = 3;
 /// What the turn says for itself when it has no step left to say it with.
 pub const PERMISSION_RECOVERY_FALLBACK: &str = "The blocked action was not run. No safe alternative completed within the configured agent step limit. Provide direction to continue.";
 
-/// What the model is told when it gets one last turn and no tools.
+/// What the model is told when it gets one last turn and no tool calls.
 pub const PERMISSION_RECOVERY_FINAL_GUIDANCE: &str = "Permission recovery reached its action limit. Do not call tools. Explain that the blocked action did not run, then ask the user for direction or finish honestly.";
 
 /// The largest question the runtime will ask, in bytes.
@@ -545,9 +542,10 @@ pub const MAX_MALFORMED_RETRIES: u32 = 2;
 
 /// The longest the runtime waits between two provider requests.
 ///
-/// It caps both the wait the runtime chooses and the one an issuer asks for, because a
-/// `Retry-After` of an hour is a server telling the runtime to stop rather than a wait
-/// anybody is willing to sit through.
+/// It caps the wait the runtime chooses, and a wait an issuer asks for on a failure
+/// that spends the prompt's requests. A rate limit's `Retry-After` is believed up to
+/// [`PAUSE_RETRY_AFTER`] instead: a provider at its concurrency limit knows when a
+/// slot frees up, and asking sooner only earns another refusal.
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
 
 /// The longest provider-requested wait that is still worth retrying through.
@@ -558,14 +556,20 @@ pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
 /// per-minute window, which still retries.
 pub const PAUSE_RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
 
-/// How many rate limits in a row a turn waits out before it pauses.
+/// The most a turn waits out one run of rate limits before it pauses.
 ///
 /// A rate-limited request is refused before the provider does any work, so
-/// waiting one out spends none of the prompt's requests; this count is what
-/// bounds it instead. On the backoff schedule twenty refusals take seven
-/// minutes or more, which outlasts a per-minute window many times over; a
-/// provider still refusing after that is telling the person to come back later.
-pub const MAX_RATE_LIMIT_RETRIES: u32 = 20;
+/// waiting one out spends none of the prompt's requests; this total is what
+/// bounds it instead, counted from the waits the runtime decides rather than
+/// how many refusals there were, so a provider that keeps asking for nearly
+/// [`PAUSE_RETRY_AFTER`] cannot hold a turn for an hour or more.
+///
+/// Ten minutes outlasts a per-minute token window many times over and covers
+/// two full five-minute waits a provider asks for; with no wait named, the
+/// backoff schedule fits about two dozen refusals in it. A provider still
+/// refusing after that is telling the person to come back later. It stays
+/// under [`BILLABLE_RETRY_WINDOW`], so a turn pauses before retries throttle.
+pub const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(10 * 60);
 
 /// Past this much total recovery time, billable retries throttle to once a
 /// minute and the UI shows a patient "still trying" state instead of attempt
@@ -589,11 +593,11 @@ pub(crate) const DEFAULT_MAX_REQUEST_IMAGES: usize = 100;
 /// Planning allowance for the note that replaces each withheld image.
 pub(crate) const NOTICE_RESERVE_BYTES: usize = 320;
 
-/// A full-window catalog limit is bounded to at most this many tokens.
-pub(crate) const FULL_WINDOW_OUTPUT_TOKENS: u32 = 32_768;
+/// A reply the catalog does not usefully limit asks for at most this many tokens.
+pub(crate) const BOUNDED_OUTPUT_TOKENS: u32 = 32_768;
 
-/// A full-window catalog limit is bounded to at most this share of the window.
-pub(crate) const FULL_WINDOW_OUTPUT_DIVISOR: u32 = 8;
+/// A reply the catalog does not usefully limit asks for at most this share of the window.
+pub(crate) const BOUNDED_OUTPUT_DIVISOR: u32 = 8;
 
 /// How long the wait goes before it looks at the stop flag again.
 ///
@@ -616,6 +620,45 @@ pub const WORKSPACE_MAX_TIMEOUT: Duration = Duration::from_millis(30_000);
 
 /// What a person is told when a turn used up every step it was allowed.
 pub const DEFAULT_STEP_LIMIT_NOTICE: &str = "Agent step limit reached; continue with a follow-up prompt if needed.";
+
+/// What a person is told when a turn's replies used every token its budget
+/// allows, given that budget.
+#[must_use]
+pub fn token_limit_notice(budget: u64) -> String {
+    format!("Stopped: this turn used its token budget ({budget} tokens).")
+}
+
+/// What a person is told when the session's replies and tools had spent every
+/// token its ceiling allows, given what it spent and the ceiling.
+#[must_use]
+pub fn session_token_limit_notice(spent: u64, ceiling: u64) -> String {
+    format!(
+        "Stopped: this session reached its token ceiling (spent {spent} of {ceiling} tokens). Raise max_session_tokens or start a new session."
+    )
+}
+
+/// What a person is told when a session's ceiling, or that of a session
+/// above it, stopped the turn.
+#[must_use]
+pub fn session_ceiling_notice(reached: crate::session_spend::CeilingReached) -> String {
+    match reached {
+        crate::session_spend::CeilingReached::Own {
+            spent,
+            ceiling,
+            inside_child: false,
+        } => session_token_limit_notice(spent, ceiling),
+        crate::session_spend::CeilingReached::Own {
+            spent,
+            ceiling,
+            inside_child: true,
+        } => format!(
+            "Stopped: this session reached its token ceiling inside a child session (spent {spent} of {ceiling} tokens, its children included). Raise max_session_tokens or start a new session."
+        ),
+        crate::session_spend::CeilingReached::Ancestor { spent, ceiling } => format!(
+            "Stopped: the session that started this one reached its token ceiling (spent {spent} of {ceiling} tokens)."
+        ),
+    }
+}
 
 /// What a step-limited model is told on the step it spends summarizing.
 ///
@@ -858,7 +901,7 @@ pub(crate) const MAX_FAILURE_DETAIL_BYTES: usize = 256;
 /// What a mutation tool's own failure text puts between the name and the cause.
 pub(crate) const FAILURE_PREFIX: &str = " failed: ";
 
-pub(crate) const SHELL_TOOL: &str = "shell";
+pub(crate) const SHELL_TOOL: &str = trogonai_harness_types::command_tool::SHELL_TOOL_NAME;
 
 /// How wide a progress line an MCP server sends is allowed to be.
 pub(crate) const MAX_MCP_PROGRESS_WIDTH: usize = 256;

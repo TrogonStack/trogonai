@@ -524,6 +524,7 @@ fn a_tool_that_says_more_than_a_provider_is_sent_is_cut_short_with_the_rest() {
         input_schema: json!({ "type": "object" }),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     }));
 
     let described = body["tools"][0]["description"].as_str().expect("a description");
@@ -548,6 +549,7 @@ fn an_argument_that_says_more_than_a_provider_is_sent_is_cut_short_too() {
         }),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     }));
 
     let schema = &body["tools"][0]["inputSchema"];

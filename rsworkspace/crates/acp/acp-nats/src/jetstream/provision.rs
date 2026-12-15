@@ -105,7 +105,11 @@ where
     for config in configs {
         let name = config.name.clone();
         let owned = js
-            .create_or_reconcile_stream_if_owned(config, &[ProvisionedStreamField::Subjects], namespace.as_str())
+            .create_or_reconcile_stream_if_owned(
+                config,
+                &[ProvisionedStreamField::Subjects, ProvisionedStreamField::NoAck],
+                namespace.as_str(),
+            )
             .await
             .map_err(|source| ProvisionError::Reconcile {
                 stream: name.clone(),

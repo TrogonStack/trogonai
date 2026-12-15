@@ -49,12 +49,9 @@ impl ProcessSpawn for ReleaseProcess {
     }
 }
 
-pub fn release_host(reported_version: &'static str) -> (OwnedHost, MemoryFileSystem, Arc<ScriptedTransport>) {
-    let clock = Arc::new(FixedClock::new());
-    let timer = Arc::new(FixedTimer::on((*clock).clone()));
-    let files = MemoryFileSystem::new();
-    futures_executor::block_on(files.write(Path::new("/installed/trogonai"), b"old binary"))
-        .expect("the installed binary exists");
+/// The stable tag listing and the release it names, for the published `0.2.11`.
+fn published_release() -> (String, String) {
+    let tag = "trogonai-agent@v0.2.11";
     let platform = trogonai_harness_upgrade::PLATFORM.expect("native fixture has a published platform");
     let assets: Vec<_> = [
         format!("trogonai-{platform}.tar.gz"),
@@ -63,21 +60,36 @@ pub fn release_host(reported_version: &'static str) -> (OwnedHost, MemoryFileSys
     .into_iter()
     .map(|name| {
         serde_json::json!({
-            "browser_download_url": format!("{}/releases/download/0.2.11/{name}", trogonai_harness_upgrade::CDN_BASE),
+            "browser_download_url": format!(
+                "{}/releases/download/trogonai-agent%40v0.2.11/{name}",
+                trogonai_harness_upgrade::CDN_BASE
+            ),
             "name": name,
             "state": "uploaded",
         })
     })
     .collect();
+    let tags = serde_json::json!([{ "ref": format!("refs/tags/{tag}") }]).to_string();
     let release = serde_json::json!({
-        "tag_name": "0.2.11",
+        "tag_name": tag,
         "draft": false,
         "prerelease": false,
         "assets": assets,
     })
     .to_string();
+    (tags, release)
+}
+
+pub fn release_host(reported_version: &'static str) -> (OwnedHost, MemoryFileSystem, Arc<ScriptedTransport>) {
+    let clock = Arc::new(FixedClock::new());
+    let timer = Arc::new(FixedTimer::on((*clock).clone()));
+    let files = MemoryFileSystem::new();
+    futures_executor::block_on(files.write(Path::new("/installed/trogonai"), b"old binary"))
+        .expect("the installed binary exists");
+    let (tags, release) = published_release();
     let http = Arc::new(
         ScriptedTransport::new()
+            .answering(ScriptedReply::json(&tags))
             .answering(ScriptedReply::json(&release))
             .answering(ScriptedReply::json(&release))
             .answering(ScriptedReply::new(200).body(b""))
@@ -128,29 +140,10 @@ pub fn release_host_with_stalled_download(
     let files = MemoryFileSystem::new();
     futures_executor::block_on(files.write(Path::new("/installed/trogonai"), b"old binary"))
         .expect("the installed binary exists");
-    let platform = trogonai_harness_upgrade::PLATFORM.expect("native fixture has a published platform");
-    let assets: Vec<_> = [
-        format!("trogonai-{platform}.tar.gz"),
-        format!("trogonai-{platform}.tar.gz.sha256"),
-    ]
-    .into_iter()
-    .map(|name| {
-        serde_json::json!({
-            "browser_download_url": format!("{}/releases/download/0.2.11/{name}", trogonai_harness_upgrade::CDN_BASE),
-            "name": name,
-            "state": "uploaded",
-        })
-    })
-    .collect();
-    let release = serde_json::json!({
-        "tag_name": "0.2.11",
-        "draft": false,
-        "prerelease": false,
-        "assets": assets,
-    })
-    .to_string();
+    let (tags, release) = published_release();
     let http = Arc::new(
         ScriptedTransport::new()
+            .answering(ScriptedReply::json(&tags))
             .answering(ScriptedReply::json(&release))
             .answering(ScriptedReply::json(&release))
             .answering(ScriptedReply::new(200).pending_body()),
@@ -232,11 +225,14 @@ fn a_native_worker_installs_a_verified_update_without_requesting_a_relaunch() {
             .map(|request| request.url.clone())
             .collect::<Vec<_>>(),
         [
-            "https://api.github.com/repos/TrogonStack/trogonai/releases/latest".to_owned(),
-            "https://api.github.com/repos/TrogonStack/trogonai/releases/tags/0.2.11".to_owned(),
-            format!("https://github.com/TrogonStack/trogonai/releases/download/0.2.11/trogonai-{platform}.tar.gz"),
+            "https://api.github.com/repos/TrogonStack/trogonai/git/matching-refs/tags/trogonai-agent@v".to_owned(),
+            "https://api.github.com/repos/TrogonStack/trogonai/releases/tags/trogonai-agent@v0.2.11".to_owned(),
+            "https://api.github.com/repos/TrogonStack/trogonai/releases/tags/trogonai-agent@v0.2.11".to_owned(),
             format!(
-                "https://github.com/TrogonStack/trogonai/releases/download/0.2.11/trogonai-{platform}.tar.gz.sha256"
+                "https://github.com/TrogonStack/trogonai/releases/download/trogonai-agent%40v0.2.11/trogonai-{platform}.tar.gz"
+            ),
+            format!(
+                "https://github.com/TrogonStack/trogonai/releases/download/trogonai-agent%40v0.2.11/trogonai-{platform}.tar.gz.sha256"
             ),
         ],
     );
@@ -303,7 +299,7 @@ fn a_failed_native_probe_does_not_advertise_an_available_update() {
     assert!(upgrade.stopped());
     assert!(runtime.join.lock().unwrap().is_none());
     http.assert_consumed();
-    assert_eq!(http.sent().len(), 4);
+    assert_eq!(http.sent().len(), 5);
     assert_eq!(upgrade.status_label(), "upgrade failed");
     assert!(upgrade.take_relaunch_request().is_none());
     assert_eq!(

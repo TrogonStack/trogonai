@@ -1,0 +1,993 @@
+{
+  "parameters": {
+    "engineCount": 1,
+    "eventualBoundMs": 30000,
+    "healthyBatch": 20,
+    "leaseTtlMs": 4000,
+    "maxDeliver": null,
+    "measureWindowMs": 10000,
+    "partitions": 2,
+    "probeDurationMs": 6000,
+    "repetitions": 2,
+    "retryTtlMs": 500,
+    "seed": 20261209,
+    "workerCount": 4,
+    "workers": {
+      "flaky": {
+        "concurrency": 4,
+        "tasks": 30
+      },
+      "healthy": {
+        "concurrency": 4
+      },
+      "probe": {
+        "concurrency": 1,
+        "ttlMs": 2000
+      },
+      "slow": {
+        "concurrency": 4,
+        "leaseTtlMs": 1500,
+        "slowMs": 2000,
+        "tasks": 30
+      }
+    }
+  },
+  "scenarios": {
+    "admitted_work_under_request_failures": {
+      "afterDrain": {
+        "observedTaskState": "fulfilled",
+        "observedTaskVersion": 1,
+        "timedOutSettleLaterCommitted": true
+      },
+      "heartbeatAttempts": 3,
+      "heartbeatLatencyMs": {
+        "count": 0,
+        "max": 0.0,
+        "mean": 0.0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0
+      },
+      "heartbeatReplies": 0,
+      "heartbeatTimeouts": 3,
+      "leaseTtlMs": 2000,
+      "settleUnderLoad": {
+        "error": "timed out waiting for task.fulfill reply"
+      },
+      "settleUnderLoadOk": false,
+      "taskGetTimeouts": 3
+    },
+    "baseline": {
+      "noisy": false,
+      "repetitions": [
+        {
+          "completedTotal": 20,
+          "completedWithinWindow": 20,
+          "consumer": {
+            "0": {
+              "ackPending": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "pending": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "redelivered": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "samples": 27
+            },
+            "1": {
+              "ackPending": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "pending": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "redelivered": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "samples": 27
+            }
+          },
+          "flakyAttempts": 0,
+          "healthyCompletionLatencyMs": {
+            "count": 20,
+            "max": 155.572,
+            "mean": 112.057,
+            "p50": 113.132,
+            "p95": 153.25,
+            "p99": 155.572
+          },
+          "healthyStartLatencyMs": {
+            "count": 20,
+            "max": 50.98,
+            "mean": 23.082,
+            "p50": 22.271,
+            "p95": 45.501,
+            "p99": 50.98
+          },
+          "noisyHeartbeatLatencyMs": {
+            "count": 0,
+            "max": 0.0,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0
+          },
+          "probe": {
+            "acquire_ok": true,
+            "heartbeat_attempts": 12,
+            "heartbeat_latency_ms": [
+              11.746667,
+              17.184833,
+              16.545209000000003,
+              11.483417,
+              8.204792000000001,
+              5.14625,
+              5.76475,
+              4.19475,
+              4.470083,
+              5.0287500000000005,
+              4.653167,
+              15.086708000000002
+            ],
+            "heartbeat_timeouts": 0,
+            "lease_lost": false,
+            "lease_lost_after_ms": null,
+            "settle_attempted": true,
+            "settle_latency_ms": 3.88875,
+            "settle_ok": true,
+            "settle_status": 200,
+            "start_latency_ms": 5.373625,
+            "started": true,
+            "still_acquired_checks": 12
+          },
+          "slowCompleted": 0,
+          "slowSettleFailures": 0,
+          "windowMs": 7011.393,
+          "workerErrors": []
+        },
+        {
+          "completedTotal": 20,
+          "completedWithinWindow": 20,
+          "consumer": {
+            "0": {
+              "ackPending": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "pending": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "redelivered": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "samples": 27
+            },
+            "1": {
+              "ackPending": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "pending": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "redelivered": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "samples": 27
+            }
+          },
+          "flakyAttempts": 0,
+          "healthyCompletionLatencyMs": {
+            "count": 20,
+            "max": 166.902,
+            "mean": 125.177,
+            "p50": 124.115,
+            "p95": 163.578,
+            "p99": 166.902
+          },
+          "healthyStartLatencyMs": {
+            "count": 20,
+            "max": 55.648,
+            "mean": 34.138,
+            "p50": 32.108,
+            "p95": 50.487,
+            "p99": 55.648
+          },
+          "noisyHeartbeatLatencyMs": {
+            "count": 0,
+            "max": 0.0,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0
+          },
+          "probe": {
+            "acquire_ok": true,
+            "heartbeat_attempts": 12,
+            "heartbeat_latency_ms": [
+              12.253084,
+              11.814125,
+              11.166208,
+              8.921167,
+              5.28175,
+              8.787208,
+              13.419458,
+              12.376125,
+              10.202709,
+              12.466292,
+              12.143666,
+              12.738042
+            ],
+            "heartbeat_timeouts": 0,
+            "lease_lost": false,
+            "lease_lost_after_ms": null,
+            "settle_attempted": true,
+            "settle_latency_ms": 6.291083,
+            "settle_ok": true,
+            "settle_status": 200,
+            "start_latency_ms": 2.885625,
+            "started": true,
+            "still_acquired_checks": 12
+          },
+          "slowCompleted": 0,
+          "slowSettleFailures": 0,
+          "windowMs": 7004.719,
+          "workerErrors": []
+        }
+      ],
+      "samePartition": true,
+      "summary": {
+        "completedTotal": 40,
+        "completedWithinWindow": 40,
+        "completionRateWithinWindow": 1.0,
+        "flakyAttempts": 0,
+        "healthyCompletionLatencyMs": {
+          "count": 40,
+          "max": 166.902,
+          "mean": 118.617,
+          "p50": 121.403,
+          "p95": 163.465,
+          "p99": 166.902
+        },
+        "healthyStartLatencyMs": {
+          "count": 40,
+          "max": 55.648,
+          "mean": 28.61,
+          "p50": 28.705,
+          "p95": 50.487,
+          "p99": 55.648
+        },
+        "noisyHeartbeatLatencyMs": {
+          "count": 0,
+          "max": 0.0,
+          "mean": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0
+        },
+        "probeHeartbeatTimeouts": 0,
+        "probeLeaseLost": false,
+        "probeSettleOk": true,
+        "slowCompleted": 0,
+        "slowSettleFailures": 0
+      }
+    },
+    "noisy_different_partition": {
+      "noisy": true,
+      "repetitions": [
+        {
+          "completedTotal": 20,
+          "completedWithinWindow": 20,
+          "consumer": {
+            "0": {
+              "ackPending": {
+                "count": 27,
+                "max": 1.0,
+                "mean": 0.037,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 1.0
+              },
+              "pending": {
+                "count": 27,
+                "max": 3.0,
+                "mean": 0.111,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 3.0
+              },
+              "redelivered": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "samples": 27
+            },
+            "1": {
+              "ackPending": {
+                "count": 27,
+                "max": 1.0,
+                "mean": 1.0,
+                "p50": 1.0,
+                "p95": 1.0,
+                "p99": 1.0
+              },
+              "pending": {
+                "count": 27,
+                "max": 31.0,
+                "mean": 6.296,
+                "p50": 3.0,
+                "p95": 25.0,
+                "p99": 31.0
+              },
+              "redelivered": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "samples": 27
+            }
+          },
+          "flakyAttempts": 413,
+          "healthyCompletionLatencyMs": {
+            "count": 20,
+            "max": 289.026,
+            "mean": 193.106,
+            "p50": 188.694,
+            "p95": 284.807,
+            "p99": 289.026
+          },
+          "healthyStartLatencyMs": {
+            "count": 20,
+            "max": 80.496,
+            "mean": 37.358,
+            "p50": 36.797,
+            "p95": 77.399,
+            "p99": 80.496
+          },
+          "noisyHeartbeatLatencyMs": {
+            "count": 24,
+            "max": 217.276,
+            "mean": 78.086,
+            "p50": 32.352,
+            "p95": 214.284,
+            "p99": 217.276
+          },
+          "probe": {
+            "acquire_ok": true,
+            "heartbeat_attempts": 12,
+            "heartbeat_latency_ms": [
+              6.231791,
+              5.92175,
+              5.638417,
+              4.578833,
+              3.758333,
+              4.648166,
+              3.642041,
+              4.78625,
+              5.869167,
+              6.619458,
+              4.657,
+              4.3710830000000005
+            ],
+            "heartbeat_timeouts": 0,
+            "lease_lost": false,
+            "lease_lost_after_ms": null,
+            "settle_attempted": true,
+            "settle_latency_ms": 5.732416,
+            "settle_ok": true,
+            "settle_status": 200,
+            "start_latency_ms": 2.454166,
+            "started": true,
+            "still_acquired_checks": 12
+          },
+          "slowCompleted": 12,
+          "slowSettleFailures": 0,
+          "windowMs": 7016.598,
+          "workerErrors": []
+        },
+        {
+          "completedTotal": 20,
+          "completedWithinWindow": 20,
+          "consumer": {
+            "0": {
+              "ackPending": {
+                "count": 27,
+                "max": 2.0,
+                "mean": 1.037,
+                "p50": 1.0,
+                "p95": 1.0,
+                "p99": 2.0
+              },
+              "pending": {
+                "count": 27,
+                "max": 29.0,
+                "mean": 6.519,
+                "p50": 3.0,
+                "p95": 26.0,
+                "p99": 29.0
+              },
+              "redelivered": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "samples": 27
+            },
+            "1": {
+              "ackPending": {
+                "count": 27,
+                "max": 1.0,
+                "mean": 0.037,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 1.0
+              },
+              "pending": {
+                "count": 27,
+                "max": 3.0,
+                "mean": 0.111,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 3.0
+              },
+              "redelivered": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "samples": 27
+            }
+          },
+          "flakyAttempts": 409,
+          "healthyCompletionLatencyMs": {
+            "count": 20,
+            "max": 292.262,
+            "mean": 195.335,
+            "p50": 205.722,
+            "p95": 289.056,
+            "p99": 292.262
+          },
+          "healthyStartLatencyMs": {
+            "count": 20,
+            "max": 71.359,
+            "mean": 39.096,
+            "p50": 44.992,
+            "p95": 69.159,
+            "p99": 71.359
+          },
+          "noisyHeartbeatLatencyMs": {
+            "count": 25,
+            "max": 235.086,
+            "mean": 43.095,
+            "p50": 32.281,
+            "p95": 62.341,
+            "p99": 235.086
+          },
+          "probe": {
+            "acquire_ok": true,
+            "heartbeat_attempts": 12,
+            "heartbeat_latency_ms": [
+              6.054042,
+              2.894875,
+              4.209541,
+              6.366125,
+              15.5605,
+              6.525584,
+              4.791541,
+              5.483209,
+              3.078875,
+              5.757499999999999,
+              5.712959,
+              5.5120830000000005
+            ],
+            "heartbeat_timeouts": 0,
+            "lease_lost": false,
+            "lease_lost_after_ms": null,
+            "settle_attempted": true,
+            "settle_latency_ms": 6.175042,
+            "settle_ok": true,
+            "settle_status": 200,
+            "start_latency_ms": 2.878,
+            "started": true,
+            "still_acquired_checks": 12
+          },
+          "slowCompleted": 12,
+          "slowSettleFailures": 0,
+          "windowMs": 7007.41,
+          "workerErrors": []
+        }
+      ],
+      "samePartition": false,
+      "summary": {
+        "completedTotal": 40,
+        "completedWithinWindow": 40,
+        "completionRateWithinWindow": 1.0,
+        "flakyAttempts": 822,
+        "healthyCompletionLatencyMs": {
+          "count": 40,
+          "max": 292.262,
+          "mean": 194.221,
+          "p50": 193.912,
+          "p95": 289.026,
+          "p99": 292.262
+        },
+        "healthyStartLatencyMs": {
+          "count": 40,
+          "max": 80.496,
+          "mean": 38.227,
+          "p50": 40.235,
+          "p95": 72.908,
+          "p99": 80.496
+        },
+        "noisyHeartbeatLatencyMs": {
+          "count": 49,
+          "max": 235.086,
+          "mean": 60.233,
+          "p50": 32.281,
+          "p95": 214.284,
+          "p99": 235.086
+        },
+        "probeHeartbeatTimeouts": 0,
+        "probeLeaseLost": false,
+        "probeSettleOk": true,
+        "slowCompleted": 24,
+        "slowSettleFailures": 0
+      }
+    },
+    "noisy_same_partition": {
+      "noisy": true,
+      "repetitions": [
+        {
+          "completedTotal": 20,
+          "completedWithinWindow": 20,
+          "consumer": {
+            "0": {
+              "ackPending": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "pending": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "redelivered": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "samples": 27
+            },
+            "1": {
+              "ackPending": {
+                "count": 27,
+                "max": 2.0,
+                "mean": 1.037,
+                "p50": 1.0,
+                "p95": 1.0,
+                "p99": 2.0
+              },
+              "pending": {
+                "count": 27,
+                "max": 26.0,
+                "mean": 7.074,
+                "p50": 3.0,
+                "p95": 25.0,
+                "p99": 26.0
+              },
+              "redelivered": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "samples": 27
+            }
+          },
+          "flakyAttempts": 376,
+          "healthyCompletionLatencyMs": {
+            "count": 20,
+            "max": 691.991,
+            "mean": 390.037,
+            "p50": 313.276,
+            "p95": 688.287,
+            "p99": 691.991
+          },
+          "healthyStartLatencyMs": {
+            "count": 20,
+            "max": 72.549,
+            "mean": 48.506,
+            "p50": 47.113,
+            "p95": 70.241,
+            "p99": 72.549
+          },
+          "noisyHeartbeatLatencyMs": {
+            "count": 24,
+            "max": 156.859,
+            "mean": 66.454,
+            "p50": 49.89,
+            "p95": 156.806,
+            "p99": 156.859
+          },
+          "probe": {
+            "acquire_ok": true,
+            "heartbeat_attempts": 11,
+            "heartbeat_latency_ms": [
+              49.642375,
+              25.197292,
+              23.626666,
+              156.87658299999998,
+              29.826375,
+              28.564791999999997,
+              39.6185,
+              35.507166,
+              160.436833,
+              27.061,
+              44.276584
+            ],
+            "heartbeat_timeouts": 0,
+            "lease_lost": false,
+            "lease_lost_after_ms": null,
+            "settle_attempted": true,
+            "settle_latency_ms": 32.322292000000004,
+            "settle_ok": true,
+            "settle_status": 200,
+            "start_latency_ms": 24.758042,
+            "started": true,
+            "still_acquired_checks": 11
+          },
+          "slowCompleted": 12,
+          "slowSettleFailures": 0,
+          "windowMs": 7026.115,
+          "workerErrors": []
+        },
+        {
+          "completedTotal": 20,
+          "completedWithinWindow": 20,
+          "consumer": {
+            "0": {
+              "ackPending": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "pending": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "redelivered": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "samples": 27
+            },
+            "1": {
+              "ackPending": {
+                "count": 27,
+                "max": 1.0,
+                "mean": 1.0,
+                "p50": 1.0,
+                "p95": 1.0,
+                "p99": 1.0
+              },
+              "pending": {
+                "count": 27,
+                "max": 27.0,
+                "mean": 5.259,
+                "p50": 3.0,
+                "p95": 18.0,
+                "p99": 27.0
+              },
+              "redelivered": {
+                "count": 27,
+                "max": 0.0,
+                "mean": 0.0,
+                "p50": 0.0,
+                "p95": 0.0,
+                "p99": 0.0
+              },
+              "samples": 27
+            }
+          },
+          "flakyAttempts": 417,
+          "healthyCompletionLatencyMs": {
+            "count": 20,
+            "max": 489.336,
+            "mean": 320.57,
+            "p50": 318.254,
+            "p95": 485.562,
+            "p99": 489.336
+          },
+          "healthyStartLatencyMs": {
+            "count": 20,
+            "max": 75.658,
+            "mean": 51.578,
+            "p50": 53.152,
+            "p95": 73.086,
+            "p99": 75.658
+          },
+          "noisyHeartbeatLatencyMs": {
+            "count": 24,
+            "max": 237.658,
+            "mean": 72.676,
+            "p50": 36.138,
+            "p95": 184.165,
+            "p99": 237.658
+          },
+          "probe": {
+            "acquire_ok": true,
+            "heartbeat_attempts": 11,
+            "heartbeat_latency_ms": [
+              23.986583,
+              28.796542,
+              147.66662499999998,
+              26.586084,
+              31.650375,
+              28.539042,
+              26.987417,
+              35.161208,
+              20.778458,
+              26.254458,
+              24.051333
+            ],
+            "heartbeat_timeouts": 0,
+            "lease_lost": false,
+            "lease_lost_after_ms": null,
+            "settle_attempted": true,
+            "settle_latency_ms": 28.75925,
+            "settle_ok": true,
+            "settle_status": 200,
+            "start_latency_ms": 25.115583,
+            "started": true,
+            "still_acquired_checks": 11
+          },
+          "slowCompleted": 12,
+          "slowSettleFailures": 0,
+          "windowMs": 7008.599,
+          "workerErrors": []
+        }
+      ],
+      "samePartition": true,
+      "summary": {
+        "completedTotal": 40,
+        "completedWithinWindow": 40,
+        "completionRateWithinWindow": 1.0,
+        "flakyAttempts": 793,
+        "healthyCompletionLatencyMs": {
+          "count": 40,
+          "max": 691.991,
+          "mean": 355.304,
+          "p50": 315.194,
+          "p95": 682.691,
+          "p99": 691.991
+        },
+        "healthyStartLatencyMs": {
+          "count": 40,
+          "max": 75.658,
+          "mean": 50.042,
+          "p50": 49.295,
+          "p95": 72.549,
+          "p99": 75.658
+        },
+        "noisyHeartbeatLatencyMs": {
+          "count": 48,
+          "max": 237.658,
+          "mean": 69.565,
+          "p50": 44.856,
+          "p95": 163.028,
+          "p99": 237.658
+        },
+        "probeHeartbeatTimeouts": 0,
+        "probeLeaseLost": false,
+        "probeSettleOk": true,
+        "slowCompleted": 24,
+        "slowSettleFailures": 0
+      }
+    },
+    "overload_replies": {
+      "connectConcurrentError": {
+        "body": "{\"code\":\"unavailable\",\"message\":\"CAS retry limit exceeded\"}",
+        "latency_ms": 457.146,
+        "retry_after": null,
+        "status": 503
+      },
+      "connectConcurrentStatuses": {
+        "200": 63,
+        "503": 1
+      },
+      "connectUnderNatsOverload": {
+        "body": "{\"promise\":{\"id\":\"http-under-nats\",\"state\":\"pending\",\"param\":{},\"value\":{},\"timeoutAt\":\"1796844151413\",\"createdAt\":\"1796843551413\"},\"status\":200}",
+        "latency_ms": 2.713,
+        "retry_after": null,
+        "status": 200
+      },
+      "natsOtherPartition": {
+        "body": {
+          "data": {
+            "promise": {
+              "createdAt": 1796843551409,
+              "id": "nats-other",
+              "param": {
+                "data": "e30="
+              },
+              "state": "pending",
+              "tags": {},
+              "timeoutAt": 1796844147627,
+              "value": {}
+            }
+          },
+          "head": {
+            "corrId": "41eae33c-b8cd-9edd-e440-610d932d5507",
+            "status": 200,
+            "version": "2026-04-01"
+          },
+          "kind": "promise.create"
+        },
+        "latencyMs": 4.097,
+        "status": 200
+      },
+      "natsSamePartition": {
+        "error": "timed out waiting for promise.create reply"
+      }
+    },
+    "request_failure_starvation": {
+      "completedWithin5s": 0,
+      "consumer": {
+        "0": {
+          "ackPending": {
+            "count": 19,
+            "max": 0.0,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0
+          },
+          "pending": {
+            "count": 19,
+            "max": 0.0,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0
+          },
+          "redelivered": {
+            "count": 19,
+            "max": 0.0,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0
+          },
+          "samples": 19
+        },
+        "1": {
+          "ackPending": {
+            "count": 19,
+            "max": 2.0,
+            "mean": 2.0,
+            "p50": 2.0,
+            "p95": 2.0,
+            "p99": 2.0
+          },
+          "pending": {
+            "count": 19,
+            "max": 67.0,
+            "mean": 67.0,
+            "p50": 67.0,
+            "p95": 67.0,
+            "p99": 67.0
+          },
+          "redelivered": {
+            "count": 19,
+            "max": 2.0,
+            "mean": 2.0,
+            "p50": 2.0,
+            "p95": 2.0,
+            "p99": 2.0
+          },
+          "samples": 19
+        }
+      },
+      "healthyBatchSize": 5,
+      "maxAckPending": 2,
+      "startedWithin5s": 0
+    }
+  },
+  "seed": 20261209
+}

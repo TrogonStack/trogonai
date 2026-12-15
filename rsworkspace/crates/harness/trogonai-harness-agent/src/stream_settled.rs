@@ -58,8 +58,8 @@ pub const fn materializes_provider_tools(disposition: Disposition) -> bool {
 /// The pause a turn takes when the attempt sent to account for a tool asked for
 /// another one.
 ///
-/// An attempt that goes out to find out what a call did is sent with no tools
-/// offered. One that comes back asking for a call anyway has not been reconciled
+/// An attempt that goes out to find out what a call did asks for no tool
+/// call. One that comes back asking for a call anyway has not been reconciled
 /// and cannot be: nothing here can say whether the call it is asking about ran,
 /// so the turn stops and a person looks.
 ///

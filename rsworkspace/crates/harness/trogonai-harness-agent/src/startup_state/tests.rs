@@ -38,6 +38,21 @@ fn a_run_with_nothing_configured_takes_every_default() {
     assert!(state.credential.is_none());
     assert_eq!(state.stored_key_status, StoredKeyReadStatus::NotAttempted);
     assert!(state.workspace_access.directories().is_empty());
+    assert!(state.notes_review);
+}
+
+#[test]
+fn the_notes_review_is_on_unless_a_setting_turns_it_off() {
+    let environment = MapEnvironment::new();
+    let steps = trogonai_harness_config::steps::MaxAgentSteps::from_count(40);
+    let unset = Settings::default();
+    let off = Settings {
+        notes_review: Some(false),
+        ..Settings::default()
+    };
+
+    assert!(resolve_preferences(&unset, &environment, steps).notes_review);
+    assert!(!resolve_preferences(&off, &environment, steps).notes_review);
 }
 
 #[test]
@@ -826,6 +841,7 @@ fn a_libtrogonai_startup_state_skips_settings_and_credentials() {
     assert!(!state.context_enabled);
     assert!(!state.auto_upgrade);
     assert!(!state.prompt_history_enabled);
+    assert!(state.notes_review);
 }
 
 #[test]
@@ -871,7 +887,9 @@ fn default_state_for_test() -> StartupState {
         permission_rules_unreadable: false,
         agent_step_limit: trogonai_harness_config::steps::MaxAgentSteps::Unbounded,
         subagent_step_limit: trogonai_harness_config::steps::MaxAgentSteps::Unbounded,
+        turn_tokens: Default::default(),
         running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
+        session_tokens: Default::default(),
         subagent_worktrees: true,
         project_notes: false,
         session_history: false,
@@ -905,4 +923,36 @@ fn default_state_for_test() -> StartupState {
         language_servers: None,
         language_server_timings: Default::default(),
     }
+}
+
+#[test]
+fn an_embedded_run_starts_with_the_session_token_ceiling_its_settings_state() {
+    let state = embedded_state_with_settings(Some(r#"{"max_session_tokens": 1500}"#), None);
+    assert_eq!(
+        state.session_tokens,
+        trogonai_harness_config::MaxSessionTokens::from_count(1500)
+    );
+    let unset = embedded_state_with_settings(None, None);
+    assert_eq!(
+        unset.session_tokens,
+        trogonai_harness_config::MaxSessionTokens::Unbounded
+    );
+}
+
+#[test]
+fn the_session_token_ceiling_environment_override_wins_over_settings() {
+    let settings = trogonai_harness_config::Settings {
+        max_session_tokens: Some(trogonai_harness_config::MaxSessionTokens::from_count(3)),
+        ..trogonai_harness_config::Settings::default()
+    };
+    let environment = MapEnvironment::new().with("TROGONAI_AGENT_MAX_SESSION_TOKENS", "7000");
+    assert_eq!(
+        resolve_preferences(
+            &settings,
+            &environment,
+            trogonai_harness_config::steps::MaxAgentSteps::Unbounded
+        )
+        .session_tokens,
+        trogonai_harness_config::MaxSessionTokens::from_count(7000)
+    );
 }

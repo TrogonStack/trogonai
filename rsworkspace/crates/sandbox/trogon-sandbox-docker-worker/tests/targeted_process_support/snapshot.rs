@@ -406,10 +406,10 @@ impl SnapshotFixture {
                 let id = image.id.context("owned imported image has no canonical ID")?;
                 ensure!(
                     self.imported_id.as_ref().is_none_or(|expected| expected == &id)
-                        && image
-                            .repo_tags
-                            .as_ref()
-                            .is_some_and(|tags| tags == &vec![self.image_tag.clone()]),
+                        && image.repo_tags.as_deref().is_some_and(|tags| {
+                            // Podman reports an unqualified tag fully qualified.
+                            matches!(tags, [tag] if tag.strip_prefix("docker.io/library/").unwrap_or(tag) == self.image_tag)
+                        }),
                     "snapshot fixture refuses changed imported-image ownership"
                 );
                 docker

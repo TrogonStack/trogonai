@@ -3,12 +3,15 @@
 mod configured_fixture;
 mod configured_fixture_startup_error;
 mod configured_fixture_startup_stage_error;
+mod failed_start;
+mod lifeline;
 mod tls_cluster;
 
 pub use configured_fixture::{ConfiguredFixtureError, ConfiguredFixtureOwnership};
 pub use configured_fixture_startup_error::ConfiguredFixtureStartupError;
 pub use configured_fixture_startup_stage_error::ConfiguredFixtureStartupStageError;
 
+pub use lifeline::process_lifeline;
 pub use tls_cluster::TlsJetStreamCluster;
 
 use std::path::PathBuf;
@@ -21,7 +24,8 @@ use rcgen::{
 use tempfile::TempDir;
 use testcontainers_modules::nats::{Nats, NatsServerCmd};
 use testcontainers_modules::testcontainers::{
-    ContainerAsync, ContainerRequest, ImageExt, core::IntoContainerPort, runners::AsyncRunner,
+    ContainerAsync, ContainerRequest, Image, ImageExt, TestcontainersError, core::IntoContainerPort,
+    runners::AsyncRunner,
 };
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
@@ -67,7 +71,7 @@ struct TestServer {
 impl TestServer {
     async fn start(request: ContainerRequest<Nats>) -> Self {
         let request = std::sync::Mutex::new(Some(request));
-        Self::start_attempting(1, || {
+        Self::start_attempting(1, true, || {
             request
                 .lock()
                 .expect("the single attempt's request lock is not poisoned")
@@ -79,40 +83,67 @@ impl TestServer {
 
     /// Starts the server from the request `build` makes, building another and trying again, a bounded number of
     /// times, when Docker answers the create or start with a server error. The daemon of a loaded CI host does
-    /// that now and then, and a request that names no container can simply be sent again.
+    /// that now and then.
     async fn start_retrying(build: impl Fn() -> ContainerRequest<Nats>) -> Self {
-        Self::start_attempting(START_ATTEMPTS, build).await
+        Self::start_attempting(START_ATTEMPTS, true, build).await
     }
 
-    async fn start_attempting(attempts: u32, build: impl Fn() -> ContainerRequest<Nats>) -> Self {
+    /// [`Self::start_retrying`] for a container that is stopped and started again, which Docker must not remove
+    /// when it stops.
+    async fn start_retrying_restartable(build: impl Fn() -> ContainerRequest<Nats>) -> Self {
+        Self::start_attempting(START_ATTEMPTS, false, build).await
+    }
+
+    async fn start_attempting(attempts: u32, remove_on_exit: bool, build: impl Fn() -> ContainerRequest<Nats>) -> Self {
+        Self::start_recovering(attempts, remove_on_exit, build, is_transient_docker_failure).await
+    }
+
+    /// The attempt loop behind every start. What a failed attempt left in Docker is removed before the next
+    /// attempt or the panic (see [`failed_start`]), and `retries` picks the failures worth another attempt.
+    /// Every container goes with the test process, however it ends: see [`lifeline`].
+    async fn start_recovering(
+        attempts: u32,
+        remove_on_exit: bool,
+        build: impl Fn() -> ContainerRequest<Nats>,
+        retries: fn(&TestcontainersError) -> bool,
+    ) -> Self {
         let mut attempt = 1;
         loop {
             let request = build();
             let diagnostics = FixtureDiagnostics::for_request(&request);
-            let started = match &diagnostics {
-                Some(diagnostics) => first_start_gate(diagnostics.try_start(request)).await,
-                None => first_start_gate(request.start()).await,
-            };
-            match started {
-                Ok(container) => return Self::reachable(container, diagnostics).await,
-                Err(error) if attempt < attempts && is_transient_docker_failure(&error) => {
-                    eprintln!(
-                        "start NATS testcontainer attempt {attempt} of {attempts} met a Docker server error; retrying"
-                    );
-                    tokio::time::sleep(START_RETRY_PAUSE * attempt).await;
-                    attempt += 1;
+            // A fixture that keeps failure evidence reads it from the container after it exits, so Docker
+            // must not remove that one on its own.
+            let request = lifeline::tie_to_process(request, remove_on_exit && diagnostics.is_none()).await;
+            let evidence = diagnostics.as_ref();
+            let started = failed_start::start_or_remove(request, |request| async move {
+                match evidence {
+                    Some(evidence) => evidence.try_start(request).await,
+                    None => request.start().await,
                 }
-                Err(error) => match diagnostics {
-                    Some(_) => panic!("start NATS testcontainer failed; retained diagnostics follow"),
-                    None => panic!("start NATS testcontainer: {error}"),
-                },
+            })
+            .await;
+            let error = match started {
+                Ok(container) => return Self::reachable(container, diagnostics).await,
+                Err(error) => error,
+            };
+            if attempt < attempts && retries(&error) {
+                eprintln!(
+                    "start NATS testcontainer attempt {attempt} of {attempts} met a Docker server error; retrying"
+                );
+                tokio::time::sleep(START_RETRY_PAUSE * attempt).await;
+                attempt += 1;
+                continue;
+            }
+            match diagnostics {
+                Some(_) => panic!("start NATS testcontainer failed; retained diagnostics follow"),
+                None => panic!("start NATS testcontainer: {error}"),
             }
         }
     }
 
     async fn reachable(container: ContainerAsync<Nats>, diagnostics: Option<FixtureDiagnostics>) -> Self {
         let host = container.get_host().await.expect("get NATS testcontainer host");
-        let port = published_port(&container).await;
+        let port = published_port(&container, NATS_CLIENT_PORT).await;
         let address = format!("{host}:{port}");
         wait_until_greeted(&address).await;
 
@@ -160,10 +191,10 @@ pub(crate) async fn first_start_gate<T, E>(start: impl std::future::Future<Outpu
 /// Docker reports the published port from its inspect data, which a loaded daemon can still be filling in
 /// when `start` returns, so a lookup right after start can fail with `PortNotExposed`. Retry within the
 /// readiness budget and report the last error.
-async fn published_port(container: &ContainerAsync<Nats>) -> u16 {
+async fn published_port<I: Image>(container: &ContainerAsync<I>, container_port: u16) -> u16 {
     let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
     loop {
-        match container.get_host_port_ipv4(NATS_CLIENT_PORT).await {
+        match container.get_host_port_ipv4(container_port).await {
             Ok(port) => return port,
             Err(error) if tokio::time::Instant::now() >= deadline => {
                 panic!("get NATS testcontainer port: {error}")
@@ -195,6 +226,13 @@ async fn greets(address: &str) -> bool {
         Some(greeting)
     };
     matches!(tokio::time::timeout(CONNECT_TIMEOUT, greeting).await, Ok(Some(greeting)) if &greeting == GREETING)
+}
+
+fn free_loopback_port() -> u16 {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|listener| listener.local_addr())
+        .expect("pick a free host port")
+        .port()
 }
 
 /// An isolated NATS server with JetStream enabled.
@@ -317,6 +355,34 @@ impl CoreTestServer {
     }
 }
 
+/// A NATS server that runs a configuration the test wrote, along with the files that configuration names.
+///
+/// What it enforces is up to the test, so it hands out an address rather than a client.
+pub struct ConfigFileTestServer(TestServer);
+
+impl ConfigFileTestServer {
+    /// Starts the pinned NATS image on `config` and waits until it accepts client connections. Each file is
+    /// copied to its absolute path in the container, so nothing is mounted from the host; the configuration
+    /// itself is in `/etc/nats`, which its relative `include`s start from.
+    pub async fn start(config: &str, files: &[(&str, &[u8])]) -> Self {
+        Self(
+            TestServer::start_retrying(|| {
+                files.iter().fold(
+                    image(["--config", "/etc/nats/test.conf"])
+                        .with_copy_to("/etc/nats/test.conf", config.as_bytes().to_vec()),
+                    |request, (path, contents)| request.with_copy_to(*path, contents.to_vec()),
+                )
+            })
+            .await,
+        )
+    }
+
+    /// The `host:port` this server is reachable on.
+    pub fn address(&self) -> &str {
+        &self.0.address
+    }
+}
+
 /// A NATS server that a test can stop and start again, to see what its
 /// clients do while the server is gone and after it is back.
 ///
@@ -339,11 +405,27 @@ impl RestartableTestServer {
     }
 
     async fn start_with(command: NatsServerCmd) -> Self {
-        let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-            .and_then(|listener| listener.local_addr())
-            .expect("pick a free host port")
-            .port();
-        Self(TestServer::start_retrying(|| image(&command).with_mapped_port(port, NATS_CLIENT_PORT.tcp())).await)
+        // Docker reassigns a dynamic port on every restart, so the port is chosen here, once per start attempt:
+        // a retry after a port conflict (another process took the port between the probe and Docker's bind)
+        // picks a fresh one, and the mapping that finally starts is the one every restart keeps.
+        Self(
+            TestServer::start_retrying_restartable(|| {
+                image(&command)
+                    .with_mapped_port(free_loopback_port(), NATS_CLIENT_PORT.tcp())
+                    // An unauthenticated test broker has no business on the host's other interfaces.
+                    .with_host_config_modifier(|host| {
+                        for mapping in host
+                            .port_bindings
+                            .as_mut()
+                            .into_iter()
+                            .flat_map(|bindings| bindings.values_mut().flatten().flatten())
+                        {
+                            mapping.host_ip = Some("127.0.0.1".to_owned());
+                        }
+                    })
+            })
+            .await,
+        )
     }
 
     /// The `host:port` this server is reachable on, across restarts.

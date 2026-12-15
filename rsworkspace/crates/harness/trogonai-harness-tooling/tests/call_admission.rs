@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use trogonai_harness_contracts::{
-    ApprovalPolicy, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec,
+    ApprovalPolicy, PermissionName, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec,
 };
 use trogonai_harness_tooling::{CallAdmission, CallPermissionIdentity, RUN_COMMAND_TOOL, Registry};
 use trogonai_harness_types::ToolName;
@@ -30,6 +30,7 @@ impl Declared {
                 input_schema: serde_json::json!({}),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             requires_approval: false,
             approval_policy: ApprovalPolicy::Standard,
@@ -57,6 +58,11 @@ impl Declared {
     fn capturing(mut self, action: &'static str, reading: &'static [&'static str]) -> Self {
         self.command_action = Some(action);
         self.reading_actions = reading;
+        self
+    }
+
+    fn filed_under(mut self, category: &str) -> Self {
+        self.spec.permission_category = Some(PermissionName::new(category));
         self
     }
 
@@ -143,6 +149,41 @@ fn a_call_is_judged_under_the_name_and_target_the_tool_declared() {
     assert_eq!(identity.tool_name(), name_of("read_file"));
     assert_eq!(identity.target(), PermissionTarget::PathExisting);
     assert!(!identity.is_command());
+}
+
+#[test]
+fn a_call_is_judged_under_the_category_the_tool_declared() {
+    let registry = registry([
+        Declared::new("write")
+            .targeting(PermissionTarget::PathCreateParent)
+            .filed_under("edit")
+            .into_tool(),
+        Declared::new("draft").into_tool(),
+    ]);
+
+    let declared = CallPermissionIdentity::of(&registry, &name_of("write"), &serde_json::json!({ "path": "a.txt" }));
+    assert_eq!(declared.tool_name(), name_of("write"));
+    assert_eq!(PermissionName::for_tool(&declared).as_str(), "edit");
+
+    let undeclared = CallPermissionIdentity::of(&registry, &name_of("draft"), &serde_json::json!({}));
+    assert_eq!(PermissionName::for_tool(&undeclared).as_str(), "draft");
+}
+
+#[test]
+fn a_command_is_filed_under_the_shell_whatever_its_tool_declares() {
+    let registry = registry([Declared::new("browser_shell")
+        .always_a_command()
+        .filed_under("browser")
+        .into_tool()]);
+
+    let identity = CallPermissionIdentity::of(
+        &registry,
+        &name_of("browser_shell"),
+        &serde_json::json!({ "command": "ls" }),
+    );
+
+    assert!(identity.is_command());
+    assert_eq!(PermissionName::for_tool(&identity).as_str(), "bash");
 }
 
 #[test]

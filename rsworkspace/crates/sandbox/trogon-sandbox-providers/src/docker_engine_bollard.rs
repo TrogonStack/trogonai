@@ -19,7 +19,7 @@ use trogon_std::env::{ReadEnv, SystemEnv};
 use crate::docker::constants::{DEFAULT_DOCKER_SOCKET, REQUEST_TIMEOUT_SECS};
 use crate::{
     CheckpointCreateSpec, CheckpointRestoreSpec, ContainerRunSpec, ContainerStartResult, DockerEngine, DockerError,
-    InspectStatus,
+    InspectStatus, is_missing_container,
 };
 
 /// Whether the daemon failed an image import because a concurrent import of the same name got there first.
@@ -294,9 +294,8 @@ impl DockerEngine for BollardEngine {
         {
             Ok(()) => Ok(()),
             // 409: the container exists but is not running, so there is nothing left to kill.
-            Err(bollard::errors::Error::DockerResponseServerError {
-                status_code: 404 | 409, ..
-            }) => Ok(()),
+            Err(bollard::errors::Error::DockerResponseServerError { status_code: 409, .. }) => Ok(()),
+            Err(error) if is_missing_container(&error, container_id) => Ok(()),
             Err(error) => Err(DockerError::api("kill_container")(error)),
         }
     }
@@ -330,7 +329,7 @@ impl DockerEngine for BollardEngine {
         let options = RemoveContainerOptionsBuilder::default().force(true).build();
         match self.client.remove_container(container_id, Some(options)).await {
             Ok(()) => Ok(()),
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => Ok(()),
+            Err(error) if is_missing_container(&error, container_id) => Ok(()),
             Err(error) => Err(DockerError::api("remove_container")(error)),
         }
     }

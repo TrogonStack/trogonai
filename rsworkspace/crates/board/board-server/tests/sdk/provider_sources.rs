@@ -97,8 +97,8 @@ impl Fixture {
         let broker = common::Server::start().await;
         let auth = Arc::new(SourceAuthority(
             TestAuthority {
-                owner: Ulid::new().to_string(),
-                observer: Ulid::new().to_string(),
+                owner: Ulid::generate().to_string(),
+                observer: Ulid::generate().to_string(),
             },
             owner_id,
         ));
@@ -106,7 +106,7 @@ impl Fixture {
             store: Store::open(broker.jetstream().await).await?,
             auth: auth.clone(),
         };
-        let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+        let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let origin = format!("http://{}", listener.local_addr()?);
         let mount = format!("{origin}/compat/vercel");
@@ -230,9 +230,9 @@ async fn source_access_proves_both_native_identities_and_current_source_admissio
             .send()
             .await?
             .status(),
-        StatusCode::OK
+        StatusCode::FORBIDDEN
     );
-    let ambiguous = fixture
+    let exact_thread = fixture
         .http
         .post(&fixture.native)
         .bearer_auth(&fixture.auth.0.owner)
@@ -242,14 +242,14 @@ async fn source_access_proves_both_native_identities_and_current_source_admissio
         }}}))
         .send()
         .await?;
-    assert_eq!(ambiguous.status(), StatusCode::OK);
+    assert_eq!(exact_thread.status(), StatusCode::OK);
     assert_eq!(
         fixture
             .access("provider-source:C0123ABC:1730000000.000001")
             .send()
             .await?
             .status(),
-        StatusCode::FORBIDDEN
+        StatusCode::OK
     );
     fixture.opt_in(false).await?;
     assert_eq!(fixture.access(EXTERNAL).send().await?.status(), StatusCode::FORBIDDEN);

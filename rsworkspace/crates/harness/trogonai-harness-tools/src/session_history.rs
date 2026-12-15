@@ -111,6 +111,7 @@ impl SessionHistoryTool {
                 .to_value(),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             transcripts: transcripts.into(),
         }

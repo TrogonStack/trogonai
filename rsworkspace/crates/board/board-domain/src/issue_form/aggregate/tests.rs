@@ -41,15 +41,6 @@ fn deleted(revision: u64) -> v1::IssueFormEvent {
     event(IssueFormEventCase::Deleted(Box::new(v1::IssueFormDeleted { revision })))
 }
 
-fn imported(revision: u64, live: Option<IssueForm>, archived: Vec<IssueForm>) -> v1::IssueFormEvent {
-    event(IssueFormEventCase::Imported(Box::new(v1::IssueFormImported {
-        revision,
-        channel: MessageField::some(channel_to_proto(&channel("ops"))),
-        form: live.as_ref().map(v1::IssueForm::from).into(),
-        archived: archived.iter().map(v1::IssueForm::from).collect(),
-    })))
-}
-
 fn save(expected: u64, name: &str) -> SaveIssueForm {
     SaveIssueForm {
         expected,
@@ -61,16 +52,6 @@ fn delete(expected: u64) -> DeleteIssueForm {
     DeleteIssueForm {
         id: "bug".into(),
         expected,
-    }
-}
-
-fn import(revision: u64, live: Option<IssueForm>, archived: Vec<IssueForm>) -> ImportIssueForm {
-    ImportIssueForm {
-        id: "bug".into(),
-        revision,
-        channel: channel("ops"),
-        form: live,
-        archived,
     }
 }
 
@@ -172,42 +153,6 @@ fn delete_rejects_a_stale_revision() {
 }
 
 #[test]
-fn import_seeds_an_empty_stream_from_the_legacy_record() {
-    TestCase::<ImportIssueForm>::new()
-        .given_no_history()
-        .when(import(2, Some(form(2, "Bug report")), vec![form(1, "Bug")]))
-        .then([imported(2, Some(form(2, "Bug report")), vec![form(1, "Bug")])]);
-}
-
-#[test]
-fn import_carries_a_deleted_legacy_record() {
-    TestCase::<ImportIssueForm>::new()
-        .given_no_history()
-        .when(import(2, None, vec![form(1, "Bug")]))
-        .then([imported(2, None, vec![form(1, "Bug")])]);
-}
-
-#[test]
-fn import_is_a_no_op_once_the_stream_has_history() {
-    TestCase::<ImportIssueForm>::new()
-        .given([saved(1, "Bug")])
-        .when(import(1, Some(form(1, "Bug")), Vec::new()))
-        .then_error(IssueError::Invalid(FORM_ALREADY_IMPORTED));
-}
-
-#[test]
-fn import_rejects_inconsistent_legacy_records() {
-    TestCase::<ImportIssueForm>::new()
-        .given_no_history()
-        .when(import(2, Some(form(1, "Bug")), Vec::new()))
-        .then_error(IssueError::Invalid("imported form"));
-    TestCase::<ImportIssueForm>::new()
-        .given_no_history()
-        .when(import(1, Some(form(1, "Bug")), vec![form(1, "Bug")]))
-        .then_error(IssueError::Invalid("imported form"));
-}
-
-#[test]
 fn state_keeps_earlier_revisions_for_retried_submissions() {
     let state = replay(&[saved(1, "Bug"), saved(2, "Bug report"), deleted(3)]);
 
@@ -220,26 +165,10 @@ fn state_keeps_earlier_revisions_for_retried_submissions() {
 }
 
 #[test]
-fn imported_state_continues_with_normal_writes() {
-    let state = replay(&[
-        imported(2, Some(form(2, "Bug report")), vec![form(1, "Bug")]),
-        saved(3, "Bug v3"),
-    ]);
-
-    assert_eq!(state.form(), Some(&form(3, "Bug v3")));
-    assert_eq!(state.form_at(1), Some(&form(1, "Bug")));
-    assert_eq!(state.form_at(2), Some(&form(2, "Bug report")));
-}
-
-#[test]
 fn evolve_rejects_out_of_order_revisions() {
     assert_eq!(
         IssueFormState::default().evolve(&saved(2, "Bug")),
         Err(IssueError::Invalid("saved form revision"))
-    );
-    assert_eq!(
-        replay(&[saved(1, "Bug")]).evolve(&imported(1, Some(form(1, "Bug")), Vec::new())),
-        Err(IssueError::Invalid("imported form over existing history"))
     );
 }
 

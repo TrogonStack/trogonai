@@ -89,6 +89,10 @@ fn estimate(text: &str) -> usize {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn actual_file_reads_fit_the_once_serialized_context_budget() {
     let first = format!("{FIRST_MARKER}\n{}", "alpha bravo charlie delta\n".repeat(120));
     let second = format!("{SECOND_MARKER}\n{}", "echo foxtrot golf hotel\n".repeat(120));
@@ -105,9 +109,13 @@ fn actual_file_reads_fit_the_once_serialized_context_budget() {
     let once = bodies.iter().map(|body| estimate(body)).max().unwrap();
     let usable = once + once / 3 + 128;
     assert!(once + estimate(&first) + estimate(&second) > usable);
-    let caps = Capabilities::for_model(a_model().as_str())
-        .with_context_window(NonZeroU32::new((usable + 1024).try_into().unwrap()))
-        .with_output_limit(NonZeroU32::new(1024).unwrap());
+    let model = Capabilities::for_model(a_model().as_str());
+    let caps = model.clone().merge(Some(&trogonai_harness_gateway::GatewayMetadata {
+        reasoning: model.reasoning().clone(),
+        features: model.features(),
+        context_window: NonZeroU32::new((usable + 1024).try_into().unwrap()),
+        max_output_tokens: NonZeroU32::new(1024),
+    }));
     let bounded = run_reads(Some(caps), 3, &first, &second);
     assert_eq!(bounded.len(), 3, "no phantom overflow or compaction call");
     for request in &bounded {
@@ -126,6 +134,10 @@ fn actual_file_reads_fit_the_once_serialized_context_budget() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn one_provider_attempt_does_not_spend_successful_tool_step_capacity() {
     let requests = run_reads(
         Some(Capabilities::for_model(a_model().as_str())),
@@ -198,9 +210,7 @@ fn empty_or_invalid_compaction_cannot_publish_over_the_original_context() {
         let clock = FixedClock::new();
         let cancel = trogonai_harness_host::CancelToken::new();
         let tracer = Tracer::disabled();
-        let caps = Capabilities::for_model(a_model().as_str())
-            .with_context_window(NonZeroU32::new(100_000))
-            .with_output_limit(NonZeroU32::new(1024).unwrap());
+        let caps = Capabilities::for_model(a_model().as_str()).with_context_window(NonZeroU32::new(100_000));
         let result = futures_executor::block_on(compact_context_transaction(
             provider.as_ref(),
             ContextCompactionTransactionRequest {

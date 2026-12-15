@@ -15,9 +15,6 @@ use crate::mrtr;
 pub use crate::features::common::{CacheScope, Protocol, ProtocolError};
 pub use crate::mrtr::InputRequired;
 
-mod constants;
-use constants::{SERIALIZE_CANNOT_FAIL, TEXT_SERIALIZE_CANNOT_FAIL, VALIDATED_CONTENT, WRITE_CANNOT_FAIL};
-
 /// How much of a prompt catalog this client is willing to read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Limits {
@@ -563,11 +560,10 @@ pub fn build_list_request(
     modern_metadata_json: &str,
 ) -> String {
     let mut out = String::new();
-    write!(
+    let _ = write!(
         out,
         "{{\"jsonrpc\":\"2.0\",\"id\":{request_id},\"method\":\"prompts/list\",\"params\":{{"
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     let mut wrote = false;
     if protocol == Protocol::Modern {
         out.push_str("\"_meta\":");
@@ -602,11 +598,10 @@ pub fn build_get_request(
     request_state_json: Option<&str>,
 ) -> Result<String, Error> {
     let mut out = String::new();
-    write!(
+    let _ = write!(
         out,
         "{{\"jsonrpc\":\"2.0\",\"id\":{request_id},\"method\":\"prompts/get\",\"params\":{{"
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     if protocol == Protocol::Modern {
         out.push_str("\"_meta\":");
         out.push_str(modern_metadata_json);
@@ -723,7 +718,10 @@ fn parse_message(value: &Value, limits: &Limits) -> Result<Message, Error> {
         return Err(Error::InvalidMessage);
     };
     common::validate_prompt_content(content, &limits.common)?;
-    let kind = match content.get("type").and_then(Value::as_str).expect(VALIDATED_CONTENT) {
+    let Some(kind) = content.get("type").and_then(Value::as_str) else {
+        return Err(Error::InvalidMessage);
+    };
+    let kind = match kind {
         "text" => ContentKind::Text,
         "image" => ContentKind::Image,
         "audio" => ContentKind::Audio,
@@ -747,12 +745,12 @@ fn map_common_list_error(error: common::Error) -> Error {
 
 fn push_compact_json(out: &mut String, json: &str, failure: Error) -> Result<(), Error> {
     let parsed: Value = serde_json::from_str(json).map_err(|_| failure)?;
-    out.push_str(&serde_json::to_string(&parsed).expect(SERIALIZE_CANNOT_FAIL));
+    out.push_str(&crate::json_text::value(&parsed));
     Ok(())
 }
 
 fn push_json_string(out: &mut String, value: &str) {
-    out.push_str(&serde_json::to_string(value).expect(TEXT_SERIALIZE_CANNOT_FAIL));
+    out.push_str(&crate::json_text::string(value));
 }
 
 #[cfg(test)]

@@ -1,5 +1,7 @@
 //! Profile mistakes must not disable unrelated servers or disappear on edits.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::path::Path;
 
 use futures_executor::block_on;

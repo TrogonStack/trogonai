@@ -147,6 +147,11 @@ pub(super) async fn publish_completion(
     {
         return Err(CompletionError::InvalidReceipt.into());
     }
+    let authorization = if state.is_workload() {
+        AuditAuthorization::Workload(state.workload_use().cloned().ok_or(CompletionError::InvalidReceipt)?)
+    } else {
+        AuditAuthorization::Granted(grant_ref(key))
+    };
     let query = AuditReadQuery::new(
         NodeId {
             value: key.tenant().to_owned(),
@@ -154,7 +159,7 @@ pub(super) async fn publish_completion(
         InvocationId {
             value: key.invocation().to_owned(),
         },
-        AuditAuthorization::Granted(grant_ref(key)),
+        authorization,
         AuditCorrelationId {
             value: accepted.correlation_id.clone(),
         },

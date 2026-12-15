@@ -250,14 +250,13 @@ pub fn needs_screen(request: &PermissionRequest, layout: Layout, queued_rows: us
 
 /// Paints one complete alternate-screen approval frame.
 pub fn paint(theme: &RenderTheme, input: PaintInput<'_, '_, '_>) -> Result<Paint, ApprovalScreenError> {
-    if input.approval.request().file().is_some() {
-        paint_file_approval(theme, input)
-    } else {
-        paint_command_approval(theme, input)
-    }
+    paint_file_approval(theme, input)
 }
 
 fn paint_file_approval(theme: &RenderTheme, input: PaintInput<'_, '_, '_>) -> Result<Paint, ApprovalScreenError> {
+    let Some(file_request) = input.approval.request().file() else {
+        return paint_command_approval(theme, input);
+    };
     let PaintInput {
         approval,
         screen_state,
@@ -266,8 +265,6 @@ fn paint_file_approval(theme: &RenderTheme, input: PaintInput<'_, '_, '_>) -> Re
         layout,
         clear_display,
     } = input;
-    let request = approval.request();
-    let file_request = request.file().expect("file approval dispatch checked the request");
     validate_layout(layout)?;
 
     let mut out = Vec::new();
@@ -680,10 +677,9 @@ fn file_review_source<'a>(approval: ApprovalProjection<'a, 'a>) -> Result<FileRe
     if let Some(review) = approval.review() {
         return Ok(FileReviewSource::Full(review));
     }
-    let file_request = approval
-        .request()
-        .file()
-        .expect("file approval dispatch checked the request");
+    let Some(file_request) = approval.request().file() else {
+        return Err(ApprovalScreenError::MissingFileReview);
+    };
     match approval.request().origin() {
         RequestOrigin::ActiveSession => Err(ApprovalScreenError::MissingFileReview),
         RequestOrigin::Subagent(_) => Ok(FileReviewSource::Preview(file_request.preview())),
@@ -811,7 +807,7 @@ fn walk_review_rows_range(
                 let remaining = &encoded.as_str()[encoded_offset..];
                 let segment = TerminalSafe::encode(remaining.as_bytes(), usize::MAX);
                 let segment = trogonai_harness_text::terminal::Escaped::new(segment.as_str())
-                    .expect("terminal-safe text")
+                    .ok_or(ApprovalScreenError::ContentDoesNotFit)?
                     .prefix_by_width(available_width);
                 if !remaining.is_empty() && segment.is_empty() {
                     return Err(ApprovalScreenError::ContentDoesNotFit);
@@ -1341,7 +1337,7 @@ const fn review_line_qualifies(op: PreviewOp) -> bool {
 }
 
 fn move_to(out: &mut Vec<u8>, row: u16) {
-    write!(out, "\x1b[{row};1H").expect("writing to a vector cannot fail");
+    let _ = write!(out, "\x1b[{row};1H");
 }
 
 fn push_str(out: &mut Vec<u8>, text: &str) {

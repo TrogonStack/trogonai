@@ -21,22 +21,6 @@ include!("trogonai.policy.holds.v1alpha1.release_hold.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.policy.holds.v1alpha1.hold.__view.rs");
-        include!("trogonai.policy.holds.v1alpha1.hold_placed.__view.rs");
-        include!("trogonai.policy.holds.v1alpha1.hold_released.__view.rs");
-        include!("trogonai.policy.holds.v1alpha1.events.__view.rs");
-        include!("trogonai.policy.holds.v1alpha1.faults.__view.rs");
-        include!("trogonai.policy.holds.v1alpha1.place_hold.__view.rs");
-        include!("trogonai.policy.holds.v1alpha1.release_hold.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.policy.holds.v1alpha1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -56,45 +40,5 @@ pub mod __buffa {
         reg.register_json_any(super::__RELEASE_HOLD_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::HoldNameView;
-#[doc(inline)]
-pub use self::__buffa::view::HoldNameOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::HoldView;
-#[doc(inline)]
-pub use self::__buffa::view::HoldOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::HoldPlacedView;
-#[doc(inline)]
-pub use self::__buffa::view::HoldPlacedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::HoldReleasedView;
-#[doc(inline)]
-pub use self::__buffa::view::HoldReleasedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::HoldEventView;
-#[doc(inline)]
-pub use self::__buffa::view::HoldEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::HoldCommandInvalidErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::HoldCommandInvalidErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::HoldNotPlacedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::HoldNotPlacedErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::HoldSubjectMismatchErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::HoldSubjectMismatchErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PlaceHoldView;
-#[doc(inline)]
-pub use self::__buffa::view::PlaceHoldOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ReleaseHoldView;
-#[doc(inline)]
-pub use self::__buffa::view::ReleaseHoldOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

@@ -305,6 +305,10 @@ fn assert_durable_history(rig: &Rig, expected_outcome: TurnPresentationOutcome) 
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn each_step_receives_real_tool_results_before_successful_completion() {
     for stream_text in [false, true] {
         let (rig, provider) = run_journey(false, stream_text);
@@ -317,6 +321,10 @@ fn each_step_receives_real_tool_results_before_successful_completion() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn completed_tool_steps_do_not_turn_a_later_provider_failure_into_success() {
     let (rig, provider) = run_journey(true, true);
     assert_eq!(provider.requests.lock().unwrap().len(), 3);

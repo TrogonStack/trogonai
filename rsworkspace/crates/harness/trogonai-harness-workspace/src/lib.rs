@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! Which directories a session may reach, and where a path really lands.
 //!
 //! [`FileIndex`] is naming from the other end: somebody types two or three

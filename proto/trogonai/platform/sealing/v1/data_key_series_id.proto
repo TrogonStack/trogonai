@@ -1,0 +1,15 @@
+edition = "2024";
+
+package trogonai.platform.sealing.v1;
+
+import "buf/validate/validate.proto";
+
+// Identifies one series of data key generations as `<tenant>.<store>`, the
+// store being the stream name, `KV_<bucket>` or `OBJ_<bucket>` (ADR#0083
+// Decision 4). An opener refuses an envelope whose series is not its store's.
+message DataKeySeriesId {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+}

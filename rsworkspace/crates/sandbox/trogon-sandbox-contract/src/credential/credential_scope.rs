@@ -23,6 +23,10 @@ pub enum CredentialScope {
     DaytonaApi {
         workspace_id: String,
     },
+    /// A generic API key for calls to `host`.
+    ApiKey {
+        host: String,
+    },
     AzureServicePrincipal {
         resource_id: String,
     },

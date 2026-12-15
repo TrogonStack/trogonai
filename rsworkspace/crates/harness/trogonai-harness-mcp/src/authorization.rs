@@ -39,8 +39,10 @@ use crate::streamable_http::now_ms;
 use crate::uri;
 
 mod constants;
-use constants::{ACKNOWLEDGEMENT, CALLBACK_PATH, CANCEL_POLL, DEAD_GRANT_ERRORS, SERIALIZE_CANNOT_FAIL};
+mod workload;
+use constants::{ACKNOWLEDGEMENT, CALLBACK_PATH, CANCEL_POLL, DEAD_GRANT_ERRORS};
 pub use constants::{AUTOMATED_REDIRECT_URI, INTERACTIVE_CALLBACK_TIMEOUT, REQUEST_TIMEOUT};
+pub use workload::{CommandGrantSource, WorkloadGrantRequest, WorkloadGrantSource};
 
 /// Why an OAuth exchange could not be completed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -144,6 +146,14 @@ pub enum AuthorizationError {
     /// The exchange ran out of time.
     #[error("the OAuth request ran out of time")]
     TimedOut,
+
+    /// The issuer does not accept the RFC 7523 JWT-bearer grant.
+    #[error("the authorization server does not accept a workload authorization grant")]
+    JwtBearerUnsupported,
+
+    /// No workload authorization grant could be had.
+    #[error("no workload authorization grant could be had: {0}")]
+    WorkloadGrantUnavailable(String),
 }
 
 /// Why a token endpoint refused, in its own words (RFC 6749 section 5.2).
@@ -492,7 +502,9 @@ fn validate_authorization_metadata_urls(
     metadata: &AuthorizationMetadata,
     resource: &str,
 ) -> Result<(), AuthorizationError> {
-    validate_oauth_url_for_resource(&metadata.authorization_endpoint, resource)?;
+    if let Some(url) = metadata.authorization_endpoint.as_deref() {
+        validate_oauth_url_for_resource(url, resource)?;
+    }
     validate_contacted_url(&metadata.token_endpoint, resource)?;
     for url in [
         metadata.registration_endpoint.as_deref(),
@@ -674,7 +686,7 @@ struct ClientRegistration {
 /// What a token endpoint handed back.
 #[derive(Debug)]
 struct TokenGrant {
-    client_id: String,
+    client_id: Option<String>,
     client_secret: Option<Credential>,
     access_token: Credential,
     refresh_token: Option<Credential>,
@@ -682,6 +694,32 @@ struct TokenGrant {
     token_type: String,
     token_endpoint_auth_method: String,
     expires_at_ms: i64,
+}
+
+impl TokenGrant {
+    /// The credential this grant is filed as, for `resource` reached at
+    /// `endpoint` and issued by the server `metadata` describes.
+    ///
+    /// Every way of getting a token ends here, so a credential records the
+    /// same things whichever flow produced it.
+    fn into_credentials(self, endpoint: String, resource: String, metadata: AuthorizationMetadata) -> Credentials {
+        Credentials {
+            endpoint,
+            resource,
+            issuer: metadata.issuer,
+            client_id: self.client_id,
+            client_secret: self.client_secret,
+            access_token: self.access_token,
+            refresh_token: self.refresh_token,
+            scope: self.scope,
+            token_type: self.token_type,
+            token_endpoint_auth_method: self.token_endpoint_auth_method,
+            expires_at_ms: self.expires_at_ms,
+            authorization_endpoint: metadata.authorization_endpoint,
+            token_endpoint: metadata.token_endpoint,
+            revocation_endpoint: metadata.revocation_endpoint,
+        }
+    }
 }
 
 /// Everything one authorization-code exchange needs.
@@ -713,14 +751,18 @@ struct AuthorizationUrl<'run> {
 fn authenticate_client(
     form: &mut Form,
     method: &str,
-    client_id: &str,
+    client_id: Option<&str>,
     client_secret: Option<&Credential>,
 ) -> Result<Option<Credential>, AuthorizationError> {
-    match method {
-        "none" => {
+    if method == "none" {
+        // A token traded for a workload grant names no client, and none is sent.
+        if let Some(client_id) = client_id {
             form.append_text("client_id", client_id);
-            Ok(None)
         }
+        return Ok(None);
+    }
+    let client_id = client_id.ok_or(AuthorizationError::ClientSecretMissing)?;
+    match method {
         "client_secret_post" => {
             let secret = client_secret.ok_or(AuthorizationError::ClientSecretMissing)?;
             form.append_text("client_id", client_id);
@@ -834,6 +876,79 @@ async fn discover_resource_metadata(
     Err(AuthorizationError::ResourceMetadataUnavailable)
 }
 
+/// What discovery found for one authorization: whom to ask, and for what.
+struct Discovered {
+    /// The canonical spelling of the endpoint the credential is filed under.
+    endpoint: String,
+    /// The resource the token is requested for, as its metadata names it.
+    resource: String,
+    /// The resource's protected-resource metadata.
+    prm: crate::auth_metadata::ResourceMetadata,
+    /// The authorization server's metadata, already checked against `resource`.
+    metadata: Box<AuthorizationMetadata>,
+}
+
+/// How discovery ended.
+enum Discovery {
+    Found(Box<Discovered>),
+    IssuerMismatch(IssuerMismatch),
+}
+
+/// Walks protected-resource metadata to the authorization server and reads
+/// its metadata: the part every way of authorizing shares.
+async fn discover(
+    wire: Wire<'_>,
+    options: &AuthorizationOptions<'_>,
+    cancel: &CancelToken,
+) -> Result<Discovery, AuthorizationError> {
+    still_wanted(cancel)?;
+    let endpoint = auth::canonical_resource(options.endpoint).map_err(|_| AuthorizationError::Endpoint)?;
+    let resource = match options.config.resource.as_deref() {
+        Some(configured) => auth::canonical_resource(configured).map_err(|_| AuthorizationError::Endpoint)?,
+        None => endpoint.clone(),
+    };
+    let prm = discover_resource_metadata(wire, &resource, options.challenge.resource_metadata.as_deref()).await?;
+    still_wanted(cancel)?;
+    let resource = prm.resource.clone();
+    let issuer = match options.config.issuer.as_deref() {
+        Some(configured) => configured,
+        None => prm
+            .authorization_servers
+            .first()
+            .ok_or(AuthorizationError::ResourceMetadataUnavailable)?,
+    };
+    validate_contacted_url(issuer, &resource)?;
+    let metadata = match discover_authorization_metadata(wire, issuer).await? {
+        AuthorizationMetadataOutcome::Metadata(metadata) => metadata,
+        AuthorizationMetadataOutcome::IssuerMismatch(mismatch) => return Ok(Discovery::IssuerMismatch(mismatch)),
+    };
+    still_wanted(cancel)?;
+    validate_authorization_metadata_urls(&metadata, &resource)?;
+    Ok(Discovery::Found(Box::new(Discovered {
+        endpoint,
+        resource,
+        prm,
+        metadata,
+    })))
+}
+
+/// Reads a token endpoint's answer: a refusal, or the fields every grant
+/// returns.
+fn read_token_response(response: &OAuthResponse) -> Result<(Map<String, Value>, String), AuthorizationError> {
+    if let Some(refusal) = TokenEndpointRefusal::from_body(response.body.expose()) {
+        return Err(AuthorizationError::TokenExchangeRefused(refusal));
+    }
+    if !response.is_ok() {
+        return Err(AuthorizationError::TokenExchangeFailed);
+    }
+    let object = response.json()?;
+    let token_type = optional_text_or(&object, "token_type", "Bearer")?;
+    if !sendable_as_bearer(&token_type) {
+        return Err(AuthorizationError::InvalidTokenResponse);
+    }
+    Ok((object, token_type))
+}
+
 /// Reads what the authorization server publishes about itself.
 async fn discover_authorization_metadata(
     wire: Wire<'_>,
@@ -913,7 +1028,7 @@ async fn resolve_client_registration(
         grant_types,
         token_endpoint_auth_method: method,
     })
-    .expect(SERIALIZE_CANNOT_FAIL);
+    .map_err(|_| AuthorizationError::ClientRegistrationFailed)?;
 
     let response = wire
         .send(
@@ -952,7 +1067,7 @@ async fn exchange_authorization_code(
     let authorization = authenticate_client(
         &mut form,
         &exchange.registration.token_endpoint_auth_method,
-        &exchange.registration.client_id,
+        Some(&exchange.registration.client_id),
         exchange.registration.client_secret.as_ref(),
     )?;
 
@@ -967,19 +1082,9 @@ async fn exchange_authorization_code(
             Redirects::Returned,
         )
         .await?;
-    if let Some(refusal) = TokenEndpointRefusal::from_body(response.body.expose()) {
-        return Err(AuthorizationError::TokenExchangeRefused(refusal));
-    }
-    if !response.is_ok() {
-        return Err(AuthorizationError::TokenExchangeFailed);
-    }
-    let object = response.json()?;
-    let token_type = optional_text_or(&object, "token_type", "Bearer")?;
-    if !sendable_as_bearer(&token_type) {
-        return Err(AuthorizationError::InvalidTokenResponse);
-    }
+    let (object, token_type) = read_token_response(&response)?;
     Ok(TokenGrant {
-        client_id: exchange.registration.client_id.clone(),
+        client_id: Some(exchange.registration.client_id.clone()),
         client_secret: exchange.registration.client_secret.clone(),
         access_token: access_token(&object)?,
         refresh_token: renewal_token(&object)?,
@@ -1005,7 +1110,7 @@ async fn revoke_token(
     let authorization = authenticate_client(
         &mut form,
         &credentials.token_endpoint_auth_method,
-        &credentials.client_id,
+        credentials.client_id.as_deref(),
         credentials.client_secret.as_ref(),
     )?;
     let response = wire
@@ -1135,6 +1240,9 @@ pub struct Authorizer {
     clock: Arc<dyn Clock>,
     timer: Arc<dyn Timer>,
     entropy: Arc<dyn Entropy>,
+    /// Where a workload authorization grant comes from; without one, none
+    /// can be had.
+    workload_grants: Option<Arc<dyn WorkloadGrantSource>>,
 }
 
 impl std::fmt::Debug for Authorizer {
@@ -1157,7 +1265,16 @@ impl Authorizer {
             clock,
             timer,
             entropy,
+            workload_grants: None,
         }
+    }
+
+    /// The same authorizer, getting workload authorization grants from
+    /// `source`.
+    #[must_use]
+    pub fn with_workload_grant_source(mut self, source: Arc<dyn WorkloadGrantSource>) -> Self {
+        self.workload_grants = Some(source);
+        self
     }
 
     /// A request that reads the grant out of the redirect, asking nobody.
@@ -1233,34 +1350,19 @@ impl Authorizer {
         cancel: &CancelToken,
     ) -> Result<AuthorizationResult, AuthorizationError> {
         let wire = self.wire(cancel);
-        still_wanted(cancel)?;
-        let endpoint = auth::canonical_resource(options.endpoint).map_err(|_| AuthorizationError::Endpoint)?;
-        let mut resource = match options.config.resource.as_deref() {
-            Some(configured) => auth::canonical_resource(configured).map_err(|_| AuthorizationError::Endpoint)?,
-            None => endpoint.clone(),
+        let Discovered {
+            endpoint,
+            resource,
+            prm,
+            metadata,
+        } = match discover(wire, options, cancel).await? {
+            Discovery::Found(found) => *found,
+            Discovery::IssuerMismatch(mismatch) => return Ok(AuthorizationResult::IssuerMismatch(mismatch)),
         };
-
-        let prm = discover_resource_metadata(wire, &resource, options.challenge.resource_metadata.as_deref()).await?;
-        still_wanted(cancel)?;
-        if resource != prm.resource {
-            resource = prm.resource.clone();
-        }
-        let issuer = match options.config.issuer.as_deref() {
-            Some(configured) => configured,
-            None => prm
-                .authorization_servers
-                .first()
-                .ok_or(AuthorizationError::ResourceMetadataUnavailable)?,
-        };
-        validate_contacted_url(issuer, &resource)?;
-        let metadata = match discover_authorization_metadata(wire, issuer).await? {
-            AuthorizationMetadataOutcome::Metadata(metadata) => metadata,
-            AuthorizationMetadataOutcome::IssuerMismatch(mismatch) => {
-                return Ok(AuthorizationResult::IssuerMismatch(mismatch));
-            }
-        };
-        still_wanted(cancel)?;
-        validate_authorization_metadata_urls(&metadata, &resource)?;
+        let authorization_endpoint = metadata
+            .authorization_endpoint
+            .as_deref()
+            .ok_or(AuthorizationError::AuthorizationMetadataUnavailable)?;
         if !metadata.supports(Capability::S256) {
             return Err(AuthorizationError::PkceS256Unsupported);
         }
@@ -1285,7 +1387,7 @@ impl Authorizer {
         let state = encode_url_safe_no_pad(&state_entropy);
 
         let authorization_url = build_authorization_url(&AuthorizationUrl {
-            endpoint: &metadata.authorization_endpoint,
+            endpoint: authorization_endpoint,
             client_id: &registration.client_id,
             redirect_uri,
             resource: &resource,
@@ -1329,22 +1431,9 @@ impl Authorizer {
         .await?;
         still_wanted(cancel)?;
 
-        Ok(AuthorizationResult::Credentials(Box::new(Credentials {
-            endpoint,
-            resource,
-            issuer: metadata.issuer.clone(),
-            client_id: grant.client_id,
-            client_secret: grant.client_secret,
-            access_token: grant.access_token,
-            refresh_token: grant.refresh_token,
-            scope: grant.scope,
-            token_type: grant.token_type,
-            token_endpoint_auth_method: grant.token_endpoint_auth_method,
-            expires_at_ms: grant.expires_at_ms,
-            authorization_endpoint: metadata.authorization_endpoint.clone(),
-            token_endpoint: metadata.token_endpoint.clone(),
-            revocation_endpoint: metadata.revocation_endpoint.clone(),
-        })))
+        Ok(AuthorizationResult::Credentials(Box::new(
+            grant.into_credentials(endpoint, resource, *metadata),
+        )))
     }
 
     /// Trades a refresh token for a fresh credential.
@@ -1416,7 +1505,7 @@ impl Authorizer {
         let authorization = authenticate_client(
             &mut form,
             &credentials.token_endpoint_auth_method,
-            &credentials.client_id,
+            credentials.client_id.as_deref(),
             credentials.client_secret.as_ref(),
         )?;
 

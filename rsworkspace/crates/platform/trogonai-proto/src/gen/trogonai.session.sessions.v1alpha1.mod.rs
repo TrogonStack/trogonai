@@ -18,14 +18,6 @@ include!("trogonai.session.sessions.v1alpha1.token_usage.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.session.sessions.v1alpha1.session_id.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.session_ordinal.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.session_position_ref.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.token_usage.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__SESSION_ID_JSON_ANY);
@@ -37,33 +29,5 @@ pub mod __buffa {
         reg.register_json_any(super::__COST_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::SessionIdView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionOrdinalView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionOrdinalOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionPositionRefView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionPositionRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TokenUsageView;
-#[doc(inline)]
-pub use self::__buffa::view::TokenUsageOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ModalityTokenCountView;
-#[doc(inline)]
-pub use self::__buffa::view::ModalityTokenCountOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PriceRateIdView;
-#[doc(inline)]
-pub use self::__buffa::view::PriceRateIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CostView;
-#[doc(inline)]
-pub use self::__buffa::view::CostOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

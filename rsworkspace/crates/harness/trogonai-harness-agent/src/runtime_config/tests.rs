@@ -39,6 +39,7 @@ fn a_preamble_says_its_pieces_in_the_order_a_provider_can_cache() {
         system_prompt: "base".to_owned(),
         custom_tool_guidance: "guidance".to_owned(),
         skills_section: "skills".to_owned(),
+        skills_omitted: false,
         explicit_skills_section: "named".to_owned(),
         turn_guidance: "beside the request".to_owned(),
         definition: None,
@@ -143,13 +144,4 @@ fn a_run_with_a_project_hands_it_over_normalized() {
     config.workspace_root = Some(WorkspaceRoot::new("/work/./repo").expect("an absolute root"));
 
     assert_eq!(config.workspace_root(), Path::new("/work/repo"));
-}
-
-#[test]
-fn a_turn_answering_a_permission_prompt_is_shown_no_tools() {
-    let mut config = a_config();
-    config.advertised_tools_json = r#"[{"name":"read_file"}]"#.to_owned();
-
-    assert_eq!(config.advertised_tools_json(true), "[]");
-    assert_eq!(config.advertised_tools_json(false), r#"[{"name":"read_file"}]"#);
 }

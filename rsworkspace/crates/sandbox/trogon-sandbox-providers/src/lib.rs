@@ -69,6 +69,7 @@ mod local_docker_sidecar_launch;
 mod local_docker_sidecar_ready;
 mod local_docker_snapshot;
 mod local_docker_workspace;
+mod missing_container;
 mod noop_artifact_sink;
 mod process_spawner;
 mod proxy_uid_workload_error;
@@ -174,6 +175,7 @@ pub use lease_spec::{DEFAULT_LEASE_CPUS, lease_cpus, lease_timeout, translate_le
 pub use lease_spec_error::LeaseSpecError;
 pub use local_docker_handle::LocalDockerHandle;
 pub use local_docker_provider::LocalDockerProvider;
+pub use missing_container::is_missing_container;
 pub use noop_artifact_sink::NoopArtifactSink;
 pub use process_spawner::ProcessSpawner;
 pub use proxy_uid_workload_error::ProxyUidWorkloadError;

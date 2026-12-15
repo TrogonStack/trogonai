@@ -45,3 +45,24 @@ fn rejects_invalid_hosts_and_ports() {
 fn rejects_unknown_arguments() {
     assert!(Cli::try_parse_from(["trogon-provider-gateway", "--nats-url", "localhost:4222"]).is_err());
 }
+
+#[test]
+fn model_request_requires_its_own_operator_settings() {
+    assert!(Cli::try_parse_from(["trogon-provider-gateway", "model-request"]).is_err());
+    let cli = Cli::try_parse_from(["trogon-provider-gateway", "model-request", "--settings", "route.toml"]).unwrap();
+    let Some(super::Command::ModelRequest { settings }) = cli.command else {
+        panic!("expected the model request command");
+    };
+    assert_eq!(settings, Path::new("route.toml"));
+    assert!(
+        Cli::try_parse_from([
+            "trogon-provider-gateway",
+            "--port",
+            "8317",
+            "model-request",
+            "--settings",
+            "route.toml",
+        ])
+        .is_err()
+    );
+}

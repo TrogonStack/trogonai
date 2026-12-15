@@ -21,7 +21,7 @@ fn only_unauthorized_is_expected_policy_refusal() {
 }
 
 #[tokio::test]
-async fn broker_readiness_and_refusal_contract_over_nats() {
+async fn broker_readiness_and_refusal_contract_over_nats() -> anyhow::Result<()> {
     fn backend() -> super::GetAccountLimitsResponse {
         super::GetAccountLimitsResponse::Denied(trogon_sandbox_contract::LeaseError::Backend {
             message: "synthetic backend failure".to_owned(),
@@ -50,29 +50,38 @@ async fn broker_readiness_and_refusal_contract_over_nats() {
         timeout: std::time::Duration,
         probe: super::BrokerProbe,
         response_delay: std::time::Duration,
-    ) -> (Result<(), super::DevError>, usize) {
-        let mut requests = client.subscribe(super::TENANT_LIMITS_REQUEST).await.unwrap();
-        client.flush().await.unwrap();
+    ) -> anyhow::Result<(Result<(), super::DevError>, usize)> {
+        let mut requests = client.subscribe(super::TENANT_LIMITS_REQUEST).await?;
+        client.flush().await?;
         let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let observed = count.clone();
         let responder = client.clone();
+        let tenant = super::TenantId::new("fixture-regression")?;
+        let token = super::generate_api_key()?;
         let task = tokio::spawn(async move {
             while let Some(message) = futures::StreamExt::next(&mut requests).await {
                 let index = observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let response = &responses[index.min(responses.len() - 1)];
                 tokio::time::sleep(response_delay).await;
                 responder
-                    .publish(message.reply.unwrap(), serde_json::to_vec(response).unwrap().into())
-                    .await
-                    .unwrap();
+                    .publish(
+                        message
+                            .reply
+                            .ok_or_else(|| anyhow::anyhow!("fixture request missing reply"))?,
+                        serde_json::to_vec(response)?.into(),
+                    )
+                    .await?;
             }
+            anyhow::Ok(())
         });
-        let tenant = super::TenantId::new("fixture-regression").unwrap();
-        let token = super::generate_api_key().unwrap();
         let result = super::wait_for_broker(client, &tenant, timeout, Some(&token), probe).await;
         task.abort();
-        let _ = task.await;
-        (result, count.load(std::sync::atomic::Ordering::SeqCst))
+        match task.await {
+            Ok(result) => result?,
+            Err(error) if error.is_cancelled() => {}
+            Err(error) => return Err(error.into()),
+        }
+        Ok((result, count.load(std::sync::atomic::Ordering::SeqCst)))
     }
 
     let server = trogon_nats::test_support::JetStreamTestServer::start().await;
@@ -84,7 +93,7 @@ async fn broker_readiness_and_refusal_contract_over_nats() {
         super::BrokerProbe::AuthenticatedReadiness,
         std::time::Duration::ZERO,
     )
-    .await;
+    .await?;
     assert!(result.is_ok(), "transient backend response prevented readiness");
     assert_eq!(count, 2);
 
@@ -97,7 +106,7 @@ async fn broker_readiness_and_refusal_contract_over_nats() {
             super::BrokerProbe::AuthenticatedReadiness,
             response_delay,
         )
-        .await;
+        .await?;
         assert!(matches!(result, Err(super::DevError::BrokerDeadline)));
         assert!(count <= 3);
         assert!(started.elapsed() >= std::time::Duration::from_millis(250));
@@ -111,7 +120,7 @@ async fn broker_readiness_and_refusal_contract_over_nats() {
         super::BrokerProbe::ExpectedRefusal,
         std::time::Duration::ZERO,
     )
-    .await;
+    .await?;
     assert!(matches!(result, Err(super::DevError::BrokerBackend)));
     assert_eq!(count, 1);
     for probe in [
@@ -128,8 +137,9 @@ async fn broker_readiness_and_refusal_contract_over_nats() {
             probe,
             std::time::Duration::ZERO,
         )
-        .await;
+        .await?;
         assert!(matches!(result, Err(super::DevError::BrokerRefused)));
         assert_eq!(count, 1);
     }
+    Ok(())
 }

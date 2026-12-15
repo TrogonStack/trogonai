@@ -9,10 +9,7 @@ description = "Everything the person in front of trogonai is in the middle of."
 
 [dependencies]
 async-trait = { workspace = true }
-futures-executor = { workspace = true }
-futures-util = { workspace = true }
 thiserror = { workspace = true }
-trogonai-harness-auth = { workspace = true }
 trogonai-harness-commands = { workspace = true }
 trogonai-harness-gateway = { workspace = true }
 trogonai-harness-config = { workspace = true }
@@ -20,13 +17,11 @@ trogonai-harness-contracts = { workspace = true }
 trogonai-harness-host = { workspace = true }
 trogonai-harness-images = { workspace = true }
 trogonai-harness-input = { workspace = true }
-trogonai-harness-permissions = { workspace = true }
 trogonai-harness-skills = { workspace = true }
 trogonai-harness-session = { workspace = true }
 trogonai-harness-text = { workspace = true }
 trogonai-harness-tooling = { workspace = true }
 trogonai-harness-types = { workspace = true }
-trogonai-harness-upgrade = { workspace = true }
 trogonai-harness-workspace = { workspace = true }
 
 [dev-dependencies]

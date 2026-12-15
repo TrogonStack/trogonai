@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use crate::issues::StoredIssueRecord;
 use anyhow::{Result, ensure};
 use trogon_decider::EventData;
 use trogonai_proto::issues::{state_v1, v1};
@@ -23,20 +22,6 @@ impl IssueProjection for IncomingTransfers {
     const FILTER: &str = "trogonai.board.v1.events.*.issue_owner.*";
     const KEY: &str = "tenant.issue_transfers.v1";
     type Payload = state_v1::IncomingTransfersSnapshot;
-
-    fn restore_legacy(state: serde_json::Value) -> Result<Self> {
-        let entries: BTreeMap<String, serde_json::Value> = serde_json::from_value(state)?;
-        let mut owners = Vec::with_capacity(entries.len());
-        for (key, value) in entries {
-            let transfer = trogonai_proto::issues::decode_legacy_owner(&serde_json::to_vec(&value)?)?;
-            ensure!(
-                key == owner_key(&transfer_from_proto(&transfer)?),
-                "legacy transfer owner key differs"
-            );
-            owners.push(transfer);
-        }
-        Self::restore(state_v1::IncomingTransfersSnapshot { owners })
-    }
 
     fn restore(payload: Self::Payload) -> Result<Self> {
         let mut owners = BTreeMap::new();
@@ -62,7 +47,7 @@ impl IssueProjection for IncomingTransfers {
     }
 
     fn apply(&mut self, _: &str, record: EventData<'_>) -> Result<()> {
-        let transfer = transfer_from_proto(&v1::Transfer::read_record(record.payload)?)?;
+        let transfer = transfer_from_proto(&<v1::Transfer as buffa::Message>::decode_from_slice(record.payload)?)?;
         self.owners.insert(owner_key(&transfer), transfer);
         Ok(())
     }

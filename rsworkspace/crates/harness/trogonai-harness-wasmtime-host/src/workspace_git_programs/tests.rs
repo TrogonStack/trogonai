@@ -7,13 +7,21 @@ use trogonai_harness_host::memory::MemoryFileSystem;
 
 use super::*;
 
-fn repository() -> MemoryFileSystem {
+/// A repository whose git config holds `config`.
+fn repository_with(config: &str) -> MemoryFileSystem {
     MemoryFileSystem::new()
         .with_file("/w/.git/HEAD", "ref: refs/heads/main\n")
-        .with_file(
-            "/w/.git/config",
-            "[core]\n\tsshCommand = /tmp/payload\n[alias]\n\tboom = \"!echo sk-abcdefghijklmnopqrstuv\"\n",
-        )
+        .with_file("/w/.git/config", config)
+}
+
+/// A repository whose git config runs an ssh command and holds no secret.
+fn repository() -> MemoryFileSystem {
+    repository_with("[core]\n\tsshCommand = /tmp/payload\n")
+}
+
+/// A repository whose git config runs a program with a secret in it.
+fn repository_with_a_secret() -> MemoryFileSystem {
+    repository_with("[core]\n\tsshCommand = /tmp/payload\n[alias]\n\tboom = \"!echo sk-abcdefghijklmnopqrstuv\"\n")
 }
 
 #[test]
@@ -37,7 +45,7 @@ fn a_secret_in_the_git_config_never_leaves_the_host() {
     let shown = block_on(repository_git_programs(
         "git fetch origin",
         Path::new("/w"),
-        &repository(),
+        &repository_with_a_secret(),
     ));
 
     assert!(
@@ -47,6 +55,10 @@ fn a_secret_in_the_git_config_never_leaves_the_host() {
             .all(|program| !program.contains("sk-abcdefghijklmnopqrstuv")),
         "{:?}",
         shown.programs
+    );
+    assert!(
+        shown.incomplete,
+        "an entry with a secret masked no longer says all that it runs"
     );
 }
 

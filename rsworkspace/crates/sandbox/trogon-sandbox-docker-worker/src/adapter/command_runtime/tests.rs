@@ -1,3 +1,10 @@
+use std::sync::atomic::AtomicBool;
+
+use bollard::{API_DEFAULT_VERSION, Docker};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::OnceCell;
+
 use super::{Architecture, CommandRuntime, RuntimeMount, elf_architecture, labels};
 use crate::adapter::constants::{DIGEST_LABEL, NONCE_LABEL, OWNER_LABEL};
 
@@ -116,4 +123,61 @@ fn a_runtime_mount_binds_its_volume_read_only_and_names_the_executable() {
     };
     assert_eq!(mount.binding(), "volume:/runtime:ro,nocopy");
     assert_eq!(mount.executable(), "/runtime/supervisor");
+}
+
+/// Answers each request in turn with the next status and message.
+async fn answer(listener: TcpListener, replies: Vec<(&str, &str)>) -> std::io::Result<()> {
+    for (status, message) in replies {
+        let body = format!(r#"{{"message":"{message}"}}"#);
+        let reply = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let (mut stream, _) = listener.accept().await?;
+        let mut request = Vec::new();
+        let mut chunk = [0; 1024];
+        while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+            let read = stream.read(&mut chunk).await?;
+            if read == 0 {
+                break;
+            }
+            request.extend_from_slice(chunk.get(..read).unwrap_or_default());
+        }
+        stream.write_all(reply.as_bytes()).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_seed_writer_podman_loses_mid_lookup_counts_as_removed() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let docker = Docker::connect_with_http(&endpoint, 5, API_DEFAULT_VERSION)?;
+    let api = tokio::spawn(answer(
+        listener,
+        vec![
+            (
+                "500 Internal Server Error",
+                "no container with ID 4f0c found in database: no such container",
+            ),
+            ("404 Not Found", "no such container"),
+        ],
+    ));
+    let runtime = CommandRuntime {
+        artifact: Vec::new().into(),
+        digest: "digest".into(),
+        architecture: Architecture::X86_64,
+        owner: "owner".into(),
+        nonce: "nonce".into(),
+        volume_name: "volume".into(),
+        seed_name: "seed".into(),
+        failed: AtomicBool::new(false),
+        volume: OnceCell::new(),
+    };
+
+    runtime.remove_seed_writer(&docker).await?;
+
+    api.await??;
+    Ok(())
 }

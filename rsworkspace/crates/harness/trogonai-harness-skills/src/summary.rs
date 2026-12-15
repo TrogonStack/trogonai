@@ -2,7 +2,6 @@
 
 use std::fmt::Write as _;
 
-use crate::WRITE_CANNOT_FAIL;
 use crate::skill::{Skill, SkillGroup};
 
 /// How the listing marks up a source label.
@@ -31,19 +30,19 @@ pub fn list_skills_summary_styled(skills: &[Skill], styles: SkillSummaryStyles<'
     }
 
     let mut out = String::new();
-    writeln!(out, "Visible skills ({}):", skills.len()).expect(WRITE_CANNOT_FAIL);
+    let _ = writeln!(out, "Visible skills ({}):", skills.len());
     for group in SkillGroup::ALL {
         let count = skills.iter().filter(|skill| skill.source().group() == group).count();
         if count == 0 {
             continue;
         }
 
-        writeln!(out, "\n{} ({count}):", group.label()).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "\n{} ({count}):", group.label());
         for skill in skills.iter().filter(|skill| skill.source().group() == group) {
             if skill.description().is_empty() {
-                write!(out, "  - {} ", skill.name()).expect(WRITE_CANNOT_FAIL);
+                let _ = write!(out, "  - {} ", skill.name());
             } else {
-                write!(out, "  - {}: {} ", skill.name(), skill.description()).expect(WRITE_CANNOT_FAIL);
+                let _ = write!(out, "  - {}: {} ", skill.name(), skill.description());
             }
             write_styled_source_label(&mut out, styles, skill.source().label());
             out.push('\n');
@@ -54,10 +53,10 @@ pub fn list_skills_summary_styled(skills: &[Skill], styles: SkillSummaryStyles<'
 
 fn write_styled_source_label(out: &mut String, styles: SkillSummaryStyles<'_>, label: &str) {
     if styles.source_label_style.is_empty() {
-        write!(out, "[{label}]").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, "[{label}]");
         return;
     }
-    write!(out, "{}[{label}]{}", styles.source_label_style, styles.reset_style).expect(WRITE_CANNOT_FAIL);
+    let _ = write!(out, "{}[{label}]{}", styles.source_label_style, styles.reset_style);
 }
 
 #[cfg(test)]

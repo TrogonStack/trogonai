@@ -56,6 +56,7 @@ impl KeyRefClaim {
                 .iter()
                 .map(|capability| match capability {
                     KeyCapability::EnvelopeWrapping => pb::KeyCapability::EnvelopeWrapping.to_i32(),
+                    KeyCapability::JwsSigning => pb::KeyCapability::JwsSigning.to_i32(),
                 })
                 .collect(),
             locator: request.locator.encode_to_vec(),

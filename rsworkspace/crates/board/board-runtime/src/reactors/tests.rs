@@ -23,7 +23,6 @@ use tokio::sync::Barrier;
 
 use super::{
     FaultPoint, ProcessManager, ReactorKind,
-    constants::STREAM,
     fault_test_hook::{self, Action, Fault, Pause},
 };
 use crate::{
@@ -375,12 +374,14 @@ async fn a_step_that_read_before_the_schedule_moved_on_never_skips_the_next_occu
 #[tokio::test]
 async fn a_step_refused_because_another_started_the_occurrence_leaves_it_pending() {
     let board = "brd-01jd0000000000000000000a13";
-    let (_server, store, who) = started(board).await;
-    let schedules = due_schedule(&store, board, &who).await;
-    let lapsed = Box::pin(Schedules::open(&store))
-        .await
-        .unwrap()
-        .with_attempt_lease(Duration::ZERO);
+    let (_server, store, who) = Box::pin(started(board)).await;
+    let schedules = Box::new(Box::pin(due_schedule(&store, board, &who)).await);
+    let lapsed = Box::new(
+        Box::pin(Schedules::open(&store))
+            .await
+            .unwrap()
+            .with_attempt_lease(Duration::ZERO),
+    );
     let fault = crash(board, FaultPoint::Issued);
     assert!(
         Box::pin(lapsed.step(board, SCH, async |_| Ok(Some(who.clone()))))
@@ -394,7 +395,7 @@ async fn a_step_refused_because_another_started_the_occurrence_leaves_it_pending
         point: FaultPoint::Observed,
         action: Action::Pause(pause.clone()),
     });
-    let starter = Box::pin(Schedules::open(&store)).await.unwrap();
+    let starter = Box::new(Box::pin(Schedules::open(&store)).await.unwrap());
     // The held step resumes the recorded delivery after the starter started it and crashed
     // before posting, so its Started is refused while the occurrence is live.
     let (held, started) = tokio::join!(
@@ -411,7 +412,7 @@ async fn a_step_refused_because_another_started_the_occurrence_leaves_it_pending
     assert!(started.is_err());
     held.unwrap();
     assert!(schedule_lane(&store, board).await.pending.is_some());
-    let resumed = Box::pin(Schedules::open(&store)).await.unwrap();
+    let resumed = Box::new(Box::pin(Schedules::open(&store)).await.unwrap());
     let view = Box::pin(resumed.step(board, SCH, async |_| Ok(Some(who.clone()))))
         .await
         .unwrap();
@@ -457,6 +458,80 @@ async fn a_step_never_skips_an_attempt_another_step_holds_the_lease_on() {
     let events = reactor_events(&store, board, ReactorKind::Schedules).await;
     assert_eq!(outcomes_of(&events), [Some(v1::StepOutcome::STEP_OUTCOME_SKIPPED)]);
     assert!(schedule_lane(&store, board).await.pending.is_none());
+}
+
+/// Runs one reconciliation tick the way the server does: every due schedule steps once.
+async fn tick(schedules: &Schedules, who: &Caller) {
+    let due = schedules.due().await;
+    assert!(due.is_ok(), "the tick lists due schedules: {due:?}");
+    for (board, id) in due.unwrap_or_default() {
+        let _ = Box::pin(schedules.step(&board, &id, async |_| Ok(Some(who.clone())))).await;
+    }
+}
+
+#[tokio::test]
+async fn a_command_a_crash_left_pending_settles_on_a_later_tick_once_its_lease_lapses() {
+    let board = "brd-01jd0000000000000000000a17";
+    let (_server, store, who) = started(board).await;
+    let schedules = due_schedule(&store, board, &who).await;
+    let lease = Duration::from_secs(1);
+    let crashed = Box::pin(Schedules::open(&store))
+        .await
+        .unwrap()
+        .with_attempt_lease(lease);
+    let fault = crash(board, FaultPoint::Issued);
+    assert!(
+        Box::pin(crashed.step(board, SCH, async |_| Ok(Some(who.clone()))))
+            .await
+            .is_err()
+    );
+    drop(fault);
+    // The owner cancels the occurrence the crashed step recorded a delivery for. A tick inside
+    // the lease cannot tell the crashed step from a slow one, so it leaves the command pending.
+    schedules.cancel(board, SCH, &who).await.unwrap();
+    tick(&schedules, &who).await;
+    tokio::time::sleep(lease).await;
+    tick(&schedules, &who).await;
+    let lane = schedule_lane(&store, board).await;
+    assert!(lane.pending.is_none(), "a tick after the lease settles the command");
+    assert_eq!(lane.outcome, Some(board_domain::reactor::StepOutcome::Skipped));
+    assert_eq!(posts(&store, board, &who).await, 0);
+    tick(&schedules, &who).await;
+    assert!(schedules.due().await.is_ok_and(|due| due.is_empty()));
+}
+
+#[tokio::test]
+async fn a_step_that_read_an_occurrence_before_its_timer_was_retired_never_leaves_a_command_behind() {
+    let board = "brd-01jd0000000000000000000a18";
+    let (_server, store, who) = started(board).await;
+    let slow = due_schedule(&store, board, &who).await;
+    let ticker = Box::pin(Schedules::open(&store)).await.unwrap();
+    let pause = Pause::new();
+    let _paused = fault_test_hook::install(Fault {
+        board: board.to_owned(),
+        point: FaultPoint::Observed,
+        action: Action::Pause(pause.clone()),
+    });
+    // The slow step decided to deliver, then the owner canceled the schedule and a tick retired
+    // its timer before the slow step recorded the delivery. The slow step then crashes right
+    // after recording it, if the lane still lets it record one.
+    let fault = crash(board, FaultPoint::Issued);
+    let (_stepped, ()) = tokio::join!(
+        Box::pin(slow.step(board, SCH, async |_| Ok(Some(who.clone())))),
+        async {
+            pause.reached().await;
+            ticker.cancel(board, SCH, &who).await.unwrap();
+            tick(&ticker, &who).await;
+            pause.resume().await;
+        }
+    );
+    drop(fault);
+    tick(&ticker, &who).await;
+    assert!(
+        schedule_lane(&store, board).await.pending.is_none(),
+        "no command is left pending without a timer to settle it"
+    );
+    assert_eq!(posts(&store, board, &who).await, 0);
 }
 
 /// Registers a watcher whose NATS target a JetStream stream captures, deduplicating on
@@ -796,53 +871,4 @@ async fn a_failed_delivery_backs_off_from_when_it_failed() {
         next_at >= resumed_at + 5000,
         "the retry waits its full backoff after the failure"
     );
-}
-
-#[tokio::test]
-async fn a_new_watcher_lane_resumes_from_its_legacy_delivery_cursor() {
-    let board = "brd-01jd0000000000000000000a06";
-    let (server, store, who) = started(board).await;
-    let mut captured = watched(&server, &store, board, &who).await;
-    let js = server.jetstream().await;
-    let first = Watchers::with_egress(&store, egress()).await.unwrap();
-    assert_eq!(
-        watcher_step(&first, board, &who).await.unwrap(),
-        DeliveryOutcome::Delivered
-    );
-    let events = reactor_events(&store, board, ReactorKind::Watchers).await;
-    let delivered = issued(&events)[0].clone();
-    // An older release kept the cursor in KV; the reactor stream has no lane yet.
-    js.get_stream(STREAM).await.unwrap().purge().await.unwrap();
-    let cursors = js
-        .create_key_value(jetstream::kv::Config {
-            bucket: "board-watcher-state".into(),
-            history: 1,
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    let legacy = serde_json::json!({"after": delivered.step, "retry": null});
-    cursors
-        .put(
-            format!("{board}.{}", delivered.lane),
-            serde_json::to_vec(&legacy).unwrap().into(),
-        )
-        .await
-        .unwrap();
-    let post = ThreadAction::Post {
-        channel: "dev".into(),
-        content: Content::default(),
-        labels: Labels::new(),
-    };
-    store
-        .write_message(board, &who, "thr-01jd0000000000000000000002", None, post)
-        .await
-        .unwrap();
-    let resumed = Watchers::with_egress(&store, egress()).await.unwrap();
-    while watcher_step(&resumed, board, &who).await.unwrap() != DeliveryOutcome::Idle {}
-    let events = reactor_events(&store, board, ReactorKind::Watchers).await;
-    let commands = issued(&events);
-    assert_eq!(commands.len(), 1);
-    assert_ne!(commands[0].step, delivered.step);
-    assert_eq!(captured.info().await.unwrap().state.messages, 2);
 }

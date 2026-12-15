@@ -1,7 +1,11 @@
+use trogonai_harness_agent::runtime_config::{HistoryStrategy, StepPacing};
+use trogonai_harness_config::prompt::{PromptPolicy, PromptScope};
 use trogonai_harness_contracts::provider::ToolChoice;
+use trogonai_harness_host::memory::OfflineTransport;
 
 use super::*;
-use crate::fixture::{Collected, active_session, server_state_writing};
+use crate::fixture::{Collected, active_session, launch_config_over, server_host, server_state_writing};
+use crate::server::ServerState;
 
 fn handles() -> PromptHandles<trogonai_harness_host::memory::OfflineTransport> {
     let mut state = server_state_writing(Collected::default());
@@ -14,8 +18,8 @@ fn sections() -> AgentConfigSections {
         host_instructions: String::new(),
         client_system_prompt: None,
         skills_prompt_section: "skills".to_owned(),
+        skills_omitted: true,
         explicit_skills_prompt_section: "named skill".to_owned(),
-        gateway_tools_json: "[{\"name\":\"bash\"}]".to_owned(),
         custom_tool_guidance: "be careful".to_owned(),
     }
 }
@@ -78,9 +82,9 @@ fn the_preamble_carries_every_section_it_was_handed() {
     let config = build_agent_config(&handles, sections(), None);
 
     assert_eq!("skills", config.preamble.skills_section);
+    assert!(config.preamble.skills_omitted);
     assert_eq!("named skill", config.preamble.explicit_skills_section);
     assert_eq!("be careful", config.preamble.custom_tool_guidance);
-    assert_eq!("[{\"name\":\"bash\"}]", config.advertised_tools_json);
 }
 
 #[test]
@@ -130,10 +134,10 @@ fn read_two_earlier_sessions(handles: &PromptHandles<trogonai_harness_host::memo
         updated_at: trogonai_harness_types::UnixMillis::new(1),
         turns: Vec::new(),
     };
-    *handles.session.earlier_sessions.borrow_mut() = Some(crate::prompt::session_history::EarlierSessions::new(vec![
-        transcript("a"),
-        transcript("b"),
-    ]));
+    *handles.session.earlier_sessions.borrow_mut() = Some(crate::prompt::session_history::EarlierSessions::new(
+        vec![transcript("a"), transcript("b")],
+        true,
+    ));
 }
 
 #[test]
@@ -201,5 +205,66 @@ fn the_preamble_names_the_definition_its_prompt_came_from() {
 
     let config = build_agent_config(&handles, sections(), None);
 
-    assert_eq!(config.preamble.definition, Some(handles.cfg.prompt_policy.digest()));
+    assert_eq!(
+        config.preamble.definition,
+        Some(handles.cfg.prompt_policy.shared().digest())
+    );
+}
+
+#[test]
+fn a_turn_runs_under_its_models_own_prompt_parts() {
+    let mut cfg = crate::fixture::launch_config();
+    // The fixture session runs on gpt-4.
+    let model = trogonai_harness_types::ModelId::new("gpt-4").expect("valid model id");
+    cfg.prompt_policy = PromptPolicy::new("shared prompt").with_variant(
+        PromptScope::Model(model),
+        PromptPolicy::new("this model's prompt").with_turn_guidance("this model's guidance"),
+    );
+    let mut state = crate::server::ServerState::new(cfg, Box::new(Collected::default()), crate::fixture::server_host());
+    state.active_session = Some(active_session());
+    let handles = state.prompt_handles().expect("a session to run in");
+
+    let config = build_agent_config(&handles, sections(), None);
+
+    assert_eq!("this model's prompt", config.preamble.system_prompt);
+    assert_eq!("this model's guidance", config.preamble.turn_guidance);
+    assert_ne!(
+        config.preamble.definition,
+        Some(handles.cfg.prompt_policy.shared().digest())
+    );
+}
+
+#[test]
+fn a_turn_paces_its_steps_and_keeps_its_history_as_it_was_launched() {
+    let defaults = build_agent_config(&handles(), sections(), None);
+    assert_eq!(StepPacing::Announced, defaults.steps.pacing);
+    assert_eq!(HistoryStrategy::Shed, defaults.history);
+
+    let launch = launch_config_over(OfflineTransport)
+        .with_step_pacing(StepPacing::Silent)
+        .with_history_strategy(HistoryStrategy::ReserveTokens(16_384));
+    let mut state = ServerState::new(launch, Box::new(Collected::default()), server_host());
+    state.active_session = Some(active_session());
+    let handles = state.prompt_handles().expect("a session to run in");
+
+    let config = build_agent_config(&handles, sections(), None);
+
+    assert_eq!(StepPacing::Silent, config.steps.pacing);
+    assert_eq!(HistoryStrategy::ReserveTokens(16_384), config.history);
+}
+
+#[test]
+fn a_prompt_policy_given_to_the_session_replaces_the_launch_policy() {
+    let handles = handles();
+    *handles.session.prompt_policy.borrow_mut() =
+        Some(PromptPolicy::new("the embedding host's prompt").with_turn_guidance("its own guidance"));
+
+    let config = build_agent_config(&handles, sections(), None);
+
+    assert_eq!("the embedding host's prompt", config.preamble.system_prompt);
+    assert_eq!("its own guidance", config.preamble.turn_guidance);
+    assert_ne!(
+        config.preamble.definition,
+        Some(handles.cfg.prompt_policy.shared().digest())
+    );
 }

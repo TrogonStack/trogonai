@@ -148,7 +148,6 @@ async fn exercise_pending(mutation: Mutation) -> Result<()> {
                                 ChannelPattern::Exact(issue.data.channel.clone())
                             },
                             permissions: [Permission::Read].into(),
-                            ..grant.clone()
                         }),
                     )
                     .await

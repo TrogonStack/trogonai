@@ -128,8 +128,13 @@ impl AttemptRequest {
                     .then_some(index)
                 })
                 .unwrap_or(current_user_message_index);
+            // Harness text rides beside a tool's output, never inside it: text
+            // in a tool result reads as the tool's own, at the tool's trust.
             match recovery_source_messages.get_mut(carrier) {
-                Some(Message::User { content, .. } | Message::ToolResult { content, .. }) => {
+                Some(Message::ToolResult { .. }) => {
+                    recovery_source_messages.insert(carrier + 1, Message::user(note.render()));
+                }
+                Some(Message::User { content, .. }) => {
                     content.push_str("\n\n");
                     content.push_str(&note.render());
                 }
@@ -146,14 +151,14 @@ impl AttemptRequest {
             provider_image_support: capabilities.image_input_support(),
             tool_result_text_limit: config.settings.result_limit.max_bytes,
             vision_tool_registered,
-            withholds_tools: opening.withholds_tools(),
+            forbids_tool_calls: opening.forbids_tool_calls(),
         })?;
 
         let exposure = StepToolExposure::decide(
             offered_tools,
             &state.selected_dynamic_tools,
             ToolExposureInput {
-                withholds_tools: opening.withholds_tools(),
+                forbids_tool_calls: opening.forbids_tool_calls(),
                 recovery: state.recovery.strategy,
                 first_call: &state.first_call_tool_choice,
                 vision: projected.mode(),
@@ -421,7 +426,7 @@ fn project_model_shell_results(messages: &mut [Message]) {
         match message {
             Message::Assistant { tool_calls, .. } => {
                 for call in tool_calls {
-                    let local_shell = call.name.as_str() == "shell"
+                    let local_shell = trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str())
                         && matches!(call.provenance, trogonai_harness_types::chat::Provenance::Local);
                     calls.insert(
                         call.id.clone(),
@@ -436,7 +441,7 @@ fn project_model_shell_results(messages: &mut [Message]) {
                 ..
             } => {
                 if let Some(rewrite) = calls.remove(tool_call_id).flatten()
-                    && tool_name.as_str() == "shell"
+                    && trogonai_harness_types::command_tool::is_shell_tool(tool_name.as_str())
                     && let Some(projected) = trogonai_harness_tools::shell::model_snapshot_content(content, rewrite)
                 {
                     *content = projected;

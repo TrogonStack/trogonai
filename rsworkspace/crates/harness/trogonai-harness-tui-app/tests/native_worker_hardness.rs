@@ -1,5 +1,7 @@
 //! Native resume and delegated failures reach their public runtime boundaries.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -24,10 +26,11 @@ use trogonai_harness_host::memory::SequentialEntropy;
 use trogonai_harness_host::{CancelToken, Clock, Tracer};
 use trogonai_harness_host_native::clock::{BlockingTimer, SystemClock};
 use trogonai_harness_session::durable_state::{DurableSessionPreferences, DurableSessionState};
-use trogonai_harness_session::event_log::{Event, HistoryTurnCommitted};
+use trogonai_harness_session::event_log::HistoryTurnCommitted;
 use trogonai_harness_session::latest_publish::HeldCommitWait;
 use trogonai_harness_session::layout::WorkspaceRoot;
-use trogonai_harness_session::log::{FailedTailDisposition, Options};
+use trogonai_harness_session::loaded_writable::SessionUpdate;
+use trogonai_harness_session::log::Options;
 use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::root::SessionsRoot;
@@ -50,7 +53,7 @@ fn mcp_configuration(profile: &Profile) -> std::path::PathBuf {
         profile.home().join(".trogonai-agent/mcp.json"),
         json!({"mcp":{"wire":{
             "command":"/usr/bin/python3",
-            "args":["-I","-S",stale_tool_scenarios::fixture(),"stdio-mutable",wire],
+            "args":["-I","-S",stale_tool_scenarios::fixture(),"stdio-mutable-large",wire],
             "required":true
         }}})
         .to_string(),
@@ -71,6 +74,14 @@ fn full_access(profile: &Profile) {
     let path = profile.home().join(".trogonai-agent/settings.json");
     let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     settings["permission_mode"] = json!("yolo");
+    std::fs::write(path, settings.to_string()).unwrap();
+}
+
+/// Leaves the fixture's MCP tools behind search, so a tool is registered only once selected.
+fn defer_mcp_tools(profile: &Profile) {
+    let path = profile.home().join(".trogonai-agent/settings.json");
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    settings["context_limits"] = json!({"mcp_upfront_schema_bytes": 0});
     std::fs::write(path, settings.to_string()).unwrap();
 }
 
@@ -102,6 +113,7 @@ fn a_fresh_native_resume_registers_a_remembered_tool_before_its_first_call() {
         Reply::Text("RESUME_WORKER_DONE"),
     ]);
     let profile = stale_tool_scenarios::prepared_profile("resume-worker-ready", &provider);
+    defer_mcp_tools(&profile);
     provider.retain_requests(&profile);
     let wire = mcp_configuration(&profile);
     let first_deadline = Instant::now() + Duration::from_secs(30);
@@ -130,13 +142,13 @@ fn a_fresh_native_resume_registers_a_remembered_tool_before_its_first_call() {
 
     let requests = provider.requests();
     assert_eq!(requests.len(), 5);
-    assert!(
-        !requests[3]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|tool| tool["function"]["name"] == "mcp_wire_echo_0")
-    );
+    let resumed_tools: Vec<_> = requests[3]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .collect();
+    assert!(resumed_tools.contains(&"mcp_wire_echo_0"), "{resumed_tools:?}");
     let answer = pty_harness::tool_result(&requests[4], "first-after-resume");
     assert!(answer.contains("executed-variant-0"), "{answer}");
     assert_eq!(stale_tool_scenarios::executions(&wire).len(), 2);
@@ -746,7 +758,7 @@ fn commit_wait_keeps_a_real_pty_producer_and_native_history_moving() {
         ready.send(accepted).unwrap();
         std::fs::File::from(slave).write_all(&[b'y'; 65536]).unwrap();
         block_on(session.append_event(
-            Event::HistoryTurnCommitted(HistoryTurnCommitted {
+            SessionUpdate::HistoryTurnCommitted(HistoryTurnCommitted {
                 conversation_language: Default::default(),
                 total_input_tokens: 0,
                 total_output_tokens: 0,
@@ -755,10 +767,8 @@ fn commit_wait_keeps_a_real_pty_producer_and_native_history_moving() {
                     "published after actual PTY output",
                 )))),
             }),
-            UnixMillis::new(2),
-            FailedTailDisposition::RetryExpectedTail,
-            &options,
-            &host,
+            2,
+            host.tracer,
         ))
         .expect("the actual native history publishes after output completes");
     });

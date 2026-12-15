@@ -9,9 +9,6 @@ use std::fmt::Write as _;
 
 use crate::discovery_budget::{DiscoveryCoverage, DiscoveryGap};
 
-mod constants;
-use constants::WRITE_CANNOT_FAIL;
-
 /// The fixed prefix of a pattern, split off from the part that still globs.
 ///
 /// Splitting is what keeps `src/**/*.rs` from walking the whole workspace:
@@ -177,25 +174,23 @@ impl CandidateNotes {
         ] {
             let count = self.coverage.count(gap);
             if count > 0 {
-                writeln!(out, "... discovery may be incomplete; {reason} ({count})").expect(WRITE_CANNOT_FAIL);
+                let _ = writeln!(out, "... discovery may be incomplete; {reason} ({count})");
             }
         }
         if self.coverage.count(DiscoveryGap::CandidateCap) > 0 {
-            writeln!(
+            let _ = writeln!(
                 out,
                 "... candidate list may be incomplete; candidate cap {} reached before all files were discovered",
                 self.candidate_cap
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
         }
         if self.skipped_overlong > 0 {
             let plural = if self.skipped_overlong == 1 { "" } else { "s" };
-            writeln!(
+            let _ = writeln!(
                 out,
                 "... skipped {} overlong candidate path{plural}",
                 self.skipped_overlong
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
         }
     }
 
@@ -217,7 +212,7 @@ impl CandidateNotes {
 pub fn render_glob_count(pattern: &str, match_count: usize, notes: &str, acquired_subset: bool) -> String {
     let mut out = notes.to_owned();
     let qualifier = if acquired_subset { " (acquired subset)" } else { "" };
-    writeln!(out, "[glob] count {match_count} matches for {pattern}{qualifier}").expect(WRITE_CANNOT_FAIL);
+    let _ = writeln!(out, "[glob] count {match_count} matches for {pattern}{qualifier}");
     out
 }
 
@@ -228,15 +223,15 @@ pub fn render_glob_count(pattern: &str, match_count: usize, notes: &str, acquire
 pub fn render_glob_matches(pattern: &str, matches: &[String], truncated: bool, notes: &str) -> String {
     let mut out = notes.to_owned();
     if matches.is_empty() {
-        writeln!(out, "[glob] no matches for {pattern}").expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "[glob] no matches for {pattern}");
         return out;
     }
-    writeln!(out, "[glob] {} matches for {pattern}", matches.len()).expect(WRITE_CANNOT_FAIL);
+    let _ = writeln!(out, "[glob] {} matches for {pattern}", matches.len());
     for entry in matches {
-        writeln!(out, " - {entry}").expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, " - {entry}");
     }
     if truncated {
-        writeln!(out, "... truncated to first {} matches", matches.len()).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "... truncated to first {} matches", matches.len());
     }
     out
 }

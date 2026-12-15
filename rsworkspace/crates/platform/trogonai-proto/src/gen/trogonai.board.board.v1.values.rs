@@ -678,12 +678,6 @@ pub mod channel_pattern {
     };
     #[doc(inline)]
     pub use super::__buffa::oneof::channel_pattern::Kind;
-    #[doc(inline)]
-    pub use super::__buffa::view::channel_pattern::EverywhereView;
-    #[doc(inline)]
-    pub use super::__buffa::view::channel_pattern::EverywhereOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::channel_pattern::Kind as KindView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -1044,8 +1038,6 @@ pub mod principal {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::principal::Kind;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::principal::Kind as KindView;
 }
 /// GithubIdentity is the verified GitHub Actions identity retained for access.
 #[derive(Clone, PartialEq, Default)]
@@ -3256,36 +3248,6 @@ pub mod grantee {
     };
     #[doc(inline)]
     pub use super::__buffa::oneof::grantee::Kind;
-    #[doc(inline)]
-    pub use super::__buffa::view::grantee::AllPeopleView;
-    #[doc(inline)]
-    pub use super::__buffa::view::grantee::AllPeopleOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::grantee::AllWorkloadsView;
-    #[doc(inline)]
-    pub use super::__buffa::view::grantee::AllWorkloadsOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::grantee::EveryoneView;
-    #[doc(inline)]
-    pub use super::__buffa::view::grantee::EveryoneOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::grantee::VercelProjectView;
-    #[doc(inline)]
-    pub use super::__buffa::view::grantee::VercelProjectOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::grantee::VercelProjectsView;
-    #[doc(inline)]
-    pub use super::__buffa::view::grantee::VercelProjectsOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::grantee::VercelAppView;
-    #[doc(inline)]
-    pub use super::__buffa::view::grantee::VercelAppOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::grantee::VercelAppsView;
-    #[doc(inline)]
-    pub use super::__buffa::view::grantee::VercelAppsOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::grantee::Kind as KindView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -3889,12 +3851,6 @@ pub mod grant_can {
     };
     #[doc(inline)]
     pub use super::__buffa::oneof::grant_can::Kind;
-    #[doc(inline)]
-    pub use super::__buffa::view::grant_can::AllView;
-    #[doc(inline)]
-    pub use super::__buffa::view::grant_can::AllOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::grant_can::Kind as KindView;
 }
 /// GrantRule is one entry in the deterministically ordered grant rule map.
 #[derive(Clone, PartialEq, Default)]
@@ -4973,8 +4929,6 @@ pub mod connector_source_change {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::connector_source_change::Change;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::connector_source_change::Change as ChangeView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -5610,10 +5564,6 @@ pub mod event_filter {
         from_json: ::buffa::type_registry::any_from_json::<Label>,
         is_wkt: false,
     };
-    #[doc(inline)]
-    pub use super::__buffa::view::event_filter::LabelView;
-    #[doc(inline)]
-    pub use super::__buffa::view::event_filter::LabelOwnedView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -6092,8 +6042,6 @@ pub mod target {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::target::Target;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::target::Target as TargetView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

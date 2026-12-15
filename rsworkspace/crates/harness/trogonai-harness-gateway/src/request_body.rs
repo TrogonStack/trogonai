@@ -385,17 +385,6 @@ pub(crate) fn tool_name_selected(advertised: &[ToolSpec], expected: &str) -> boo
     advertised.iter().any(|tool| tool.name.as_str() == expected)
 }
 
-/// The tool schemas one turn advertises, serialized once up front.
-///
-/// [`advertised_request_body`] writes the same declarations inline because it
-/// is already building one wire body; a turn's system preamble wants this
-/// array ahead of any particular request being built at all, so this exposes
-/// that same encoding on its own rather than making every caller re-derive it.
-#[must_use]
-pub fn tool_declarations_json(tools: &[ToolSpec]) -> String {
-    Value::Array(tools.iter().map(tool_declaration).collect()).to_string()
-}
-
 fn response_format(format: &StructuredResponseFormat) -> Result<Value, MalformedRequestError> {
     if !format.schema.is_object() {
         return Err(MalformedRequestError::ResponseSchema(format.name.clone()));

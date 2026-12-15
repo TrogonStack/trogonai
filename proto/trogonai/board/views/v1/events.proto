@@ -11,7 +11,6 @@ message ViewCatalogEvent {
     ViewSaved saved = 1;
     ViewRemoved removed = 2;
     ViewPinsReplaced pins_replaced = 3;
-    ViewCatalogImported imported = 4;
   }
 }
 
@@ -30,9 +29,4 @@ message ViewRemoved {
 // ViewPinsReplaced replaces the catalog owner's pinned views.
 message ViewPinsReplaced {
   repeated ViewPin pins = 1;
-}
-
-// ViewCatalogImported copies a legacy stored catalog once into a new stream.
-message ViewCatalogImported {
-  ViewCatalog catalog = 1 [features.field_presence = LEGACY_REQUIRED];
 }

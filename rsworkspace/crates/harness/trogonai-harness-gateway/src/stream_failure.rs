@@ -1,6 +1,7 @@
 //! How a failed provider stream is classified, by HTTP status or by the code
 //! the provider names.
 
+use trogonai_harness_contracts::provider::refuses_for_quota;
 use trogonai_harness_types::HttpStatus;
 
 /// How a non-success HTTP status is classified for a direct Responses turn.
@@ -16,6 +17,8 @@ pub enum StreamFailureKind {
     RequestTooLarge,
     /// The provider asked for a slower rate.
     RateLimited,
+    /// The account is out of credit or over a spend cap, which no wait clears.
+    QuotaExhausted,
     /// The provider failed on its side.
     ServerError,
     /// An upstream the provider depends on failed.
@@ -74,6 +77,29 @@ pub const fn failure_kind(status: HttpStatus) -> StreamFailureKind {
         504 => StreamFailureKind::GatewayTimeout,
         _ => StreamFailureKind::ProviderError,
     }
+}
+
+/// Maps a refused request to the failure kind a stream reports, reading the
+/// body where the status alone would mislead: a gateway that does not know the
+/// model id can answer `502` with code `model_not_found`, and sending the same
+/// request again cannot pass. A `429` whose body names a spend cap or an empty
+/// balance is quota, not pacing, so it never slows the requests after it.
+#[must_use]
+pub(crate) fn refusal_kind(status: HttpStatus, body: &str) -> StreamFailureKind {
+    if refuses_for_quota(status.code(), body) {
+        return StreamFailureKind::QuotaExhausted;
+    }
+    let names_missing_model = serde_json::from_str::<serde_json::Value>(body).is_ok_and(|value| {
+        value.get("error").is_some_and(|error| {
+            ["code", "type"]
+                .iter()
+                .any(|field| error.get(field).and_then(serde_json::Value::as_str) == Some("model_not_found"))
+        })
+    });
+    if names_missing_model {
+        return StreamFailureKind::InvalidRequest;
+    }
+    failure_kind(status)
 }
 
 #[cfg(test)]

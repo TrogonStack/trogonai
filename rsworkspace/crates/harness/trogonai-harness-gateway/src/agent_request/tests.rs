@@ -17,6 +17,7 @@ fn spec(name: &str) -> ToolSpec {
         input_schema: json!({ "type": "object" }),
         risk: ToolRisk::ReadOnly,
         permission_target: PermissionTarget::default(),
+        permission_category: None,
     }
 }
 

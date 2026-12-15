@@ -393,6 +393,9 @@ fn task(task: &v1::Task) -> Value {
     if let Some(kind) = &task.block_kind {
         value.insert("block_kind".into(), Value::String(kind.clone()));
     }
+    if let Some(session) = &task.session {
+        value.insert("session".into(), Value::String(session.clone()));
+    }
     value.insert("status".into(), task_status(task.status()));
     value.insert("attempts".into(), json!(task.attempts));
     value.insert("workload_only".into(), Value::Bool(task.workload_only));
@@ -472,6 +475,10 @@ fn task_event(event: &v1::TaskEvent) -> Value {
         }
         Some(TaskEventCase::Expired(_)) => {
             value.insert("event".into(), Value::String("expired".into()));
+        }
+        Some(TaskEventCase::SessionRecorded(recorded)) => {
+            value.insert("event".into(), Value::String("session_recorded".into()));
+            value.insert("session".into(), Value::String(recorded.session.clone()));
         }
         None => {}
     }
@@ -630,6 +637,9 @@ fn change(change: Option<&v1::ThreadChange>) -> Value {
         Some(ThreadChangeCase::LabelsChanged(_)) => Value::String("labels_changed".into()),
         Some(ThreadChangeCase::TaskCreated(_)) => Value::String("task_created".into()),
         Some(ThreadChangeCase::TaskAttached(_)) => Value::String("task_attached".into()),
+        Some(ThreadChangeCase::AttachmentLinked(_)) => Value::String("attachment_linked".into()),
+        Some(ThreadChangeCase::AttachmentUnavailable(_)) => Value::String("attachment_unavailable".into()),
+        Some(ThreadChangeCase::AttachmentRetried(_)) => Value::String("attachment_retried".into()),
         Some(ThreadChangeCase::Collaboration(collaboration)) => object([(
             "collaboration",
             collaboration
@@ -658,7 +668,6 @@ fn change(change: Option<&v1::ThreadChange>) -> Value {
         )]),
         Some(
             ThreadChangeCase::TransferFenceAcquired(_)
-            | ThreadChangeCase::TaskQuarantined(_)
             | ThreadChangeCase::TransferFenceReleased(_)
             | ThreadChangeCase::TransferFenceDeclined(_),
         )

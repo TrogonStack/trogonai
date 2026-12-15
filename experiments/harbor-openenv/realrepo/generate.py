@@ -31,12 +31,21 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TEMPLATE = HERE / "template"
 
-# Both tasks fail in every arm because the hidden test checks a detail the
-# issue never states, so they measure guessing rather than fixing.
+# Every agent failed these because the hidden test checks a detail the issue
+# never states, so they measure guessing rather than fixing.
 EXCLUDED = {
     "more-itertools-1383": "hidden test expects a deque back; the issue does not say so",
+    "networkx-8813": "hidden test also fixes the subgraph and monomorphism mapping direction; the issue limits itself to full-graph isomorphism",
+    "networkx-8855": "the fix deprecates the module and the test expects the warning; the issue asks for lazy loading",
     "networkx-8936": "hidden test matches an exact error message the issue never gives",
+    "sqlglot-8544": "hidden test needs a new exp.WeightString class and a four-argument form the issue never names",
+    "sqlglot-8642": "hidden test checks the annotator's visited ids after positional and alias rewrites, not the pseudocolumn case the issue describes",
+    "sqlglot-9222": "hidden test pins 'now' round-trips and a DuckDB UTC form the issue never states, and reverses a case the issue calls fine",
+    "sqlglot-9287": "hidden test wants JULIANDAY(a, 'start of day'); the issue suggests JULIANDAY(DATE(a)), which the agents wrote",
     "sqlglot-9330": "hidden test parenthesizes chained comparisons; the issue never mentions them",
+    "sqlglot-9446": "hidden test names an unnamed field in a partly named struct 'col1'; the issue never covers mixed structs",
+    "tomlkit-552": "hidden test expects the opposite order for tables in arrays from the one the issue asks for",
+    "tomlkit-610": "hidden test requires ValueError on whitespace and malformed strings the issue never mentions",
 }
 
 # What grade.py reads from tests/config.json.

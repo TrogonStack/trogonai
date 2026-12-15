@@ -1,4 +1,5 @@
 use super::*;
+use trogon_decider::testing::TestCase;
 use trogonai_proto::board::tasks::v1::{TaskNeedsAbandoned, TaskNeedsCommitted};
 
 fn apply(state: &TaskGraph, event: impl Into<Event>) -> Result<TaskGraph, GraphError> {
@@ -113,14 +114,14 @@ fn redelivering_a_pruned_proposal_preserves_the_latest_edges_and_position() {
         },
     )
     .unwrap();
-    assert!(matches!(
-        TaskGraphCommand::decide(&graph, &TaskGraphCommand(old.clone().into())),
-        Err(GraphError::AlreadyApplied)
-    ));
-    assert!(matches!(
-        TaskGraphCommand::decide(&graph, &TaskGraphCommand(old_commit.clone().into())),
-        Err(GraphError::AlreadyApplied)
-    ));
+    TestCase::new()
+        .given_state(graph.clone())
+        .when(TaskGraphCommand(old.clone().into()))
+        .then_error(GraphError::AlreadyApplied);
+    TestCase::new()
+        .given_state(graph.clone())
+        .when(TaskGraphCommand(old_commit.clone().into()))
+        .then_error(GraphError::AlreadyApplied);
     // A stale pair already present in an older stream must still replay safely.
     let replay = apply(&apply(&graph, old).unwrap(), old_commit).unwrap();
     assert_eq!(graph, replay);

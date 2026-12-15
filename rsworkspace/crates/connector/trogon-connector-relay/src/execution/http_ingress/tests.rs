@@ -5,11 +5,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
+use ed25519_dalek::{Signer as _, SigningKey};
 use nkeys::XKey;
-use trogon_aauth_verify::TimeSource;
+use sha2::{Digest as _, Sha256};
+use trogon_aauth_verify::{TimeSource, jwk_thumbprint};
 use trogon_decider_runtime::InMemoryStore;
 use trogonai_proto::connections::access::v1alpha1::ConnectionProxyFailure;
+use trogonai_proto::connections::access::v1alpha1::ProxyRequestContext;
 use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
 use trogonai_proto::connections::types::v1alpha1::access_expiry::Evidence as AccessExpiryEvidence;
 use trogonai_proto::connections::types::v1alpha1::{
@@ -29,6 +33,8 @@ use trogonai_proto::session::sessions::v1alpha1::SessionId;
 
 use super::*;
 use crate::acquisition::{AcquisitionOutcome, BrokerServiceXkey, ExecutorXkey, RequestDigest, VerifiedCredential};
+use crate::execution::http_admission::StaticHttpGrantResolver;
+use crate::execution::http_admission::{HttpGrantError, HttpGrantResolver, ResolvedHttpGrant};
 use crate::execution::journaled_http::PinnedHttpRequest;
 use crate::execution::{
     AcceptanceAcknowledgement, AcquisitionPort, AttestedConfirmationKey, BrokerOnlyAcquisition, HttpEffectPort,
@@ -113,7 +119,7 @@ fn admission(
     vector: &serde_json::Value,
     journal: DeciderJournal<InMemoryStore>,
     binding: AdmittedHttpBinding,
-) -> HttpAdmission<DeciderJournal<InMemoryStore>> {
+) -> HttpAdmission<DeciderJournal<InMemoryStore>, StaticHttpGrantResolver> {
     let key = AttestedConfirmationKey::from_public_jwk(&artifact["public_jwk"]).unwrap();
     let thumbprint = Digest {
         algorithm: "sha256".to_owned(),
@@ -257,6 +263,7 @@ struct FakeError;
 
 struct FakeAcquisition {
     credential: Mutex<Option<VerifiedCredential>>,
+    reusable: bool,
     calls: AtomicUsize,
 }
 
@@ -264,7 +271,15 @@ impl FakeAcquisition {
     fn new() -> Self {
         Self {
             credential: Mutex::new(Some(credential())),
+            reusable: false,
             calls: AtomicUsize::new(0),
+        }
+    }
+
+    fn reusable() -> Self {
+        Self {
+            reusable: true,
+            ..Self::new()
         }
     }
 }
@@ -274,12 +289,13 @@ impl AcquisitionPort for FakeAcquisition {
 
     async fn acquire(&self, _request: AcquireCredentialRequest) -> Result<AcquisitionOutcome, Self::Error> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        self.credential
-            .lock()
-            .unwrap()
-            .take()
-            .map(AcquisitionOutcome::Credential)
-            .ok_or(FakeError)
+        let mut slot = self.credential.lock().unwrap();
+        let next = match slot.take() {
+            Some(credential) => Some(credential),
+            None if self.reusable => Some(credential()),
+            None => None,
+        };
+        next.map(AcquisitionOutcome::Credential).ok_or(FakeError)
     }
 }
 
@@ -440,7 +456,14 @@ fn ingress_with(
     effect: FakeEffect,
     authority: FakeAuthority,
     budget: Arc<IngressBudget>,
-) -> HttpIngress<DeciderJournal<InMemoryStore>, FakeAcquisition, FakeRevalidator, FakeEffect, FakeAuthority> {
+) -> HttpIngress<
+    DeciderJournal<InMemoryStore>,
+    FakeAcquisition,
+    FakeRevalidator,
+    FakeEffect,
+    FakeAuthority,
+    StaticHttpGrantResolver,
+> {
     let binding = admitted_binding(artifact);
     let journal = DeciderJournal::new(InMemoryStore::new());
     let admission = admission(artifact, vector, journal.clone(), binding.clone());
@@ -454,20 +477,13 @@ fn ingress_with(
     )
     .unwrap();
     let endpoint = TrustedHttpsEndpoint::from_terminated_tls(TrustedHttpsOrigin::parse(RELAY_ORIGIN).unwrap());
-    let config = HttpIngressConfig::new(
-        endpoint,
-        budget.clone(),
-        IngressLimits::default(),
-        vector["grant_expires_at"].as_i64().unwrap(),
-    )
-    .unwrap();
+    let config = HttpIngressConfig::new(endpoint, budget.clone(), IngressLimits::default()).unwrap();
     assert_eq!(config.endpoint().origin().as_str(), RELAY_ORIGIN);
     assert!(Arc::ptr_eq(config.budget(), &budget));
     assert_eq!(
         config.limits().max_request_content(),
         TransportLimits::platform().max_request_content
     );
-    assert_eq!(config.grant_expires_at(), vector["grant_expires_at"].as_i64().unwrap());
     HttpIngress::new(admission, executor, authority, config).unwrap()
 }
 
@@ -1134,5 +1150,285 @@ fn admission_errors_map_to_contract_statuses() {
     assert_eq!(
         credential.result(),
         ConnectionUseResult::CONNECTION_USE_RESULT_CREDENTIAL_RESPONSE_REJECTED
+    );
+}
+
+#[derive(Clone)]
+struct MapResolver {
+    entries: Vec<(ConnectionGrantRef, AdmittedHttpBinding, AttestedConfirmationKey)>,
+}
+
+impl HttpGrantResolver for MapResolver {
+    async fn resolve(&self, context: &ProxyRequestContext) -> Result<ResolvedHttpGrant, HttpGrantError> {
+        let binding_ref = context.binding_ref.as_option().ok_or(HttpGrantError::UnknownGrant)?;
+        let grant_ref = binding_ref.grant_ref.as_option().ok_or(HttpGrantError::UnknownGrant)?;
+        let binding_id = binding_ref
+            .binding_id
+            .as_option()
+            .ok_or(HttpGrantError::BindingMismatch)?;
+        let (_, binding, key) = self
+            .entries
+            .iter()
+            .find(|(candidate, _, _)| candidate == grant_ref)
+            .ok_or(HttpGrantError::UnknownGrant)?;
+        if binding.binding_id() != binding_id {
+            return Err(HttpGrantError::BindingMismatch);
+        }
+        Ok(ResolvedHttpGrant::new(binding.clone(), key.clone()))
+    }
+}
+
+#[derive(Clone)]
+struct FailingResolver(HttpGrantError);
+
+impl HttpGrantResolver for FailingResolver {
+    async fn resolve(&self, _context: &ProxyRequestContext) -> Result<ResolvedHttpGrant, HttpGrantError> {
+        Err(self.0.clone())
+    }
+}
+
+struct TestSigner {
+    signing: SigningKey,
+    public_jwk: serde_json::Value,
+    key_id: String,
+}
+
+impl TestSigner {
+    fn new(seed: u8) -> Self {
+        let signing = SigningKey::from_bytes(&[seed; 32]);
+        let public_jwk = serde_json::json!({
+            "crv": "Ed25519",
+            "kty": "OKP",
+            "x": URL_SAFE_NO_PAD.encode(signing.verifying_key().to_bytes()),
+        });
+        let key_id = jwk_thumbprint(&public_jwk).unwrap();
+        Self {
+            signing,
+            public_jwk,
+            key_id,
+        }
+    }
+
+    fn key(&self) -> AttestedConfirmationKey {
+        AttestedConfirmationKey::from_public_jwk(&self.public_jwk).unwrap()
+    }
+}
+
+fn signed_request(
+    signer: &TestSigner,
+    grant: &ConnectionGrantRef,
+    binding_id: &ProxyBindingId,
+    invocation: &str,
+    created: i64,
+    expires: i64,
+) -> ParsedIngressRequest {
+    let context = ProxyRequestContext {
+        binding_ref: MessageField::some(ProxyBindingRef {
+            grant_ref: MessageField::some(grant.clone()),
+            binding_id: MessageField::some(binding_id.clone()),
+        }),
+        invocation_id: MessageField::some(InvocationId {
+            value: invocation.to_owned(),
+        }),
+        file_import_id: MessageField::none(),
+        provider_account: MessageField::none(),
+    };
+    let context = URL_SAFE_NO_PAD.encode(context.encode_to_vec());
+    let body = br#"{"query":"{ viewer { id } }"}"#;
+    let digest = STANDARD.encode(Sha256::digest(body));
+    let target = format!("{RELAY_ORIGIN}/v1/connection-proxy/graphql");
+    let parameters = format!(
+        "(\"@method\" \"@target-uri\" \"content-digest\" \"trogon-connection-context\" \"accept-encoding\" \"content-type\");created={created};expires={expires};nonce=\"{invocation}\";keyid=\"{}\";alg=\"ed25519\"",
+        signer.key_id
+    );
+    let base = format!(
+        "\"@method\": POST\n\"@target-uri\": {target}\n\"content-digest\": sha-256=:{digest}:\n\"trogon-connection-context\": {context}\n\"accept-encoding\": identity\n\"content-type\": application/json\n\"@signature-params\": {parameters}"
+    );
+    let signature = STANDARD.encode(signer.signing.sign(base.as_bytes()).to_bytes());
+    let head = format!(
+        "POST /v1/connection-proxy/graphql HTTP/1.1\r\nHost: relay.example.invalid\r\nContent-Digest: sha-256=:{digest}:\r\nTrogon-Connection-Context: {context}\r\nAccept-Encoding: identity\r\nContent-Type: application/json\r\nSignature-Input: connection={parameters}\r\nSignature: connection=:{signature}:\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    let endpoint = TrustedHttpsEndpoint::from_terminated_tls(TrustedHttpsOrigin::parse(RELAY_ORIGIN).unwrap());
+    FiniteHttp1Parser::new(&endpoint, &IngressLimits::default())
+        .parse(RawHttpRequest::new(head.as_bytes(), body))
+        .unwrap()
+}
+
+#[derive(Clone)]
+struct PerRequestAuthority;
+
+impl IngressAdmissionPort for PerRequestAuthority {
+    async fn admit(
+        &self,
+        context: IngressAdmissionContext<'_>,
+    ) -> Result<AuthoritativeAdmission, IngressAdmissionError> {
+        let grant = context
+            .binding_ref()
+            .grant_ref
+            .as_option()
+            .cloned()
+            .ok_or(IngressAdmissionError::Internal)?;
+        let binding_id = context
+            .binding_ref()
+            .binding_id
+            .as_option()
+            .cloned()
+            .ok_or(IngressAdmissionError::Internal)?;
+        let granted_use = GrantedUse {
+            session_id: SessionId {
+                value: "session-1".to_owned(),
+            }
+            .into(),
+            execution_attempt_id: "attempt-1".to_owned(),
+            plan_digest: Digest {
+                algorithm: "sha256".to_owned(),
+                value: vec![3; 32],
+            }
+            .into(),
+            grant_ref: MessageField::some(grant.clone()),
+        };
+        let credential_use = ConnectorCredentialUse {
+            binding: Some(connector_credential_use::Binding::HttpProxy(Box::new(
+                ProxyBindingRef {
+                    grant_ref: MessageField::some(grant),
+                    binding_id: MessageField::some(binding_id),
+                },
+            ))),
+        };
+        Ok(AuthoritativeAdmission::new(
+            granted_use,
+            credential_use,
+            AuditCorrelationId {
+                value: "correlation-1".to_owned(),
+            },
+            AcquisitionPurpose {
+                purpose: Some(acquisition_purpose::Purpose::Initial(Box::default())),
+            },
+        ))
+    }
+
+    async fn record_acceptance(
+        &self,
+        context: IngressAdmissionContext<'_>,
+        admission: &AuthoritativeAdmission,
+    ) -> Result<AcceptanceAcknowledgement, IngressAdmissionError> {
+        AcceptanceAcknowledgement::from_durable_ack(
+            "connection-proxy-audit-v1/acceptance",
+            "connection-audit",
+            1,
+            context.invocation_id().clone(),
+            admission.correlation_id().clone(),
+        )
+        .map_err(|_| IngressAdmissionError::Internal)
+    }
+}
+
+fn ingress_for_resolver<R>(
+    resolver: R,
+) -> HttpIngress<DeciderJournal<InMemoryStore>, FakeAcquisition, FakeRevalidator, FakeEffect, PerRequestAuthority, R>
+where
+    R: HttpGrantResolver,
+{
+    let journal = DeciderJournal::new(InMemoryStore::new());
+    let admission = HttpAdmission::with_resolver(journal.clone(), TENANT, resolver)
+        .unwrap()
+        .with_clock(Arc::new(FixedClock(1_000)));
+    let executor = JournaledHttpExecutor::new(
+        journal,
+        BrokerOnlyAcquisition::new(FakeAcquisition::reusable()),
+        FakeRevalidator,
+        FakeEffect::new(EffectMode::Complete),
+        None::<AdmittedHttpBinding>,
+        TENANT,
+    )
+    .unwrap();
+    let endpoint = TrustedHttpsEndpoint::from_terminated_tls(TrustedHttpsOrigin::parse(RELAY_ORIGIN).unwrap());
+    let config =
+        HttpIngressConfig::new(endpoint, Arc::new(IngressBudget::default()), IngressLimits::default()).unwrap();
+    HttpIngress::new(admission, executor, PerRequestAuthority, config).unwrap()
+}
+
+#[tokio::test]
+async fn one_relay_serves_two_grants_with_separate_nonce_namespaces() {
+    let artifact = fixture();
+    let proxy = admitted_binding(&artifact).binding().clone();
+    let mut grant_a = grant_ref(&artifact);
+    grant_a.grant_id = ConnectionGrantId {
+        value: "grant-a".to_owned(),
+    }
+    .into();
+    let mut grant_b = grant_ref(&artifact);
+    grant_b.grant_id = ConnectionGrantId {
+        value: "grant-b".to_owned(),
+    }
+    .into();
+    let binding_a = AdmittedHttpBinding::new(proxy.clone(), grant_a.clone(), 1)
+        .unwrap()
+        .with_grant_expiry(2_000);
+    let binding_b = AdmittedHttpBinding::new(proxy, grant_b.clone(), 1)
+        .unwrap()
+        .with_grant_expiry(2_000);
+    let signer_a = TestSigner::new(1);
+    let signer_b = TestSigner::new(2);
+    let resolver = MapResolver {
+        entries: vec![
+            (grant_a.clone(), binding_a.clone(), signer_a.key()),
+            (grant_b.clone(), binding_b.clone(), signer_b.key()),
+        ],
+    };
+    let ingress = ingress_for_resolver(resolver);
+    let binding_id = binding_a.binding_id().clone();
+
+    let first = ingress
+        .handle(
+            ingress.begin().unwrap(),
+            signed_request(&signer_a, &grant_a, &binding_id, "shared-invocation", 950, 1_010),
+            7,
+        )
+        .await;
+    let second = ingress
+        .handle(
+            ingress.begin().unwrap(),
+            signed_request(&signer_b, &grant_b, &binding_id, "shared-invocation", 950, 1_010),
+            7,
+        )
+        .await;
+
+    assert_eq!(first.status(), 201);
+    assert_eq!(second.status(), 201);
+    assert_eq!(ingress.executor().effect().calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn unknown_and_unavailable_grants_are_refused_before_nonce_consumption() {
+    let artifact = fixture();
+    let grant = grant_ref(&artifact);
+    let binding = admitted_binding(&artifact);
+    let signer = TestSigner::new(3);
+    let request = signed_request(&signer, &grant, binding.binding_id(), "fixture-invocation", 900, 960);
+    let key = binding
+        .journal_key(
+            TENANT,
+            &InvocationId {
+                value: "fixture-invocation".to_owned(),
+            },
+        )
+        .unwrap();
+
+    let unknown = ingress_for_resolver(MapResolver { entries: Vec::new() });
+    let response = unknown.handle(unknown.begin().unwrap(), request.clone(), 7).await;
+    assert_eq!(response.status(), 401);
+    assert_eq!(
+        unknown.executor().journal().load(&key).await.unwrap().phase(),
+        RelayPhase::Missing
+    );
+
+    let revoked = ingress_for_resolver(FailingResolver(HttpGrantError::GrantUnavailable));
+    let response = revoked.handle(revoked.begin().unwrap(), request, 7).await;
+    assert_eq!(response.status(), 409);
+    assert_eq!(
+        revoked.executor().journal().load(&key).await.unwrap().phase(),
+        RelayPhase::Missing
     );
 }

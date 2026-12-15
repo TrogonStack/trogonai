@@ -2,9 +2,6 @@
 
 use std::fmt::Write as _;
 
-mod constants;
-use constants::WRITE_CANNOT_FAIL;
-
 /// Appends `json` to `out` without insignificant whitespace and with raw
 /// control bytes inside string literals escaped.
 pub fn write_compact(out: &mut String, json: &str) {
@@ -24,7 +21,7 @@ pub fn write_compact(out: &mut String, json: &str) {
             continue;
         }
         if (character as u32) < 0x20 {
-            write!(out, "\\u{:04x}", character as u32).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, "\\u{:04x}", character as u32);
             escape_pending = false;
             continue;
         }

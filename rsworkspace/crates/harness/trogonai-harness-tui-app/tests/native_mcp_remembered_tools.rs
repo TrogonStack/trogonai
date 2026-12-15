@@ -1,5 +1,7 @@
 //! Remembered MCP calls still use the current catalog and ordinary permissions.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use serde_json::{Value, json};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -21,7 +23,7 @@ use terminal_acceptance_tests as terminal_acceptance;
 fn configure(profile: &Profile) -> std::path::PathBuf {
     let wire = profile.home().join("remembered-wire.internal.trogonai.md");
     std::fs::write(profile.home().join(".trogonai-agent/mcp.json"), json!({"mcp":{"wire":{
-        "command":"/usr/bin/python3", "args":["-I","-S",stale_tool_scenarios::fixture(),"stdio-mutable",wire],"required":true
+        "command":"/usr/bin/python3", "args":["-I","-S",stale_tool_scenarios::fixture(),"stdio-mutable-large",wire],"required":true
     }}}).to_string()).unwrap();
     wire
 }
@@ -80,12 +82,17 @@ fn a_resumed_ask_executes_a_remembered_mcp_tool_without_another_selection() {
     let _ = ask(&profile, Some(session));
     let requests = provider.requests();
     assert_eq!(requests.len(), 5);
+    let resumed_tools: Vec<_> = requests[3]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .collect();
+    // The server is deferred, so the resumed turn offers selection, and offers the tool only
+    // because the session selected it before. It runs without being selected again.
     assert!(
-        !requests[3]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|tool| tool["function"]["name"] == "mcp_wire_echo_0")
+        resumed_tools.contains(&"mcp_select_tool") && resumed_tools.contains(&"mcp_wire_echo_0"),
+        "{resumed_tools:?}"
     );
     let output = pty_harness::tool_result(&requests[4], "remembered");
     assert!(!output.contains("not selected"), "{output}");

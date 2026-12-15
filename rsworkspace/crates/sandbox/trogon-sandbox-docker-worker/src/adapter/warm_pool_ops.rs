@@ -1,6 +1,7 @@
 use super::deferred_removal::{self, Removal};
 use super::disposal_deadline;
 use super::*;
+use trogon_sandbox_providers::is_missing_container;
 
 impl DockerWorkerProvider {
     pub async fn sweep_warm_pool(&self) {
@@ -447,7 +448,7 @@ impl DockerWorkerProvider {
         let confirmation = async {
             loop {
                 match self.docker.inspect_container(container_id, None).await {
-                    Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => return Ok(()),
+                    Err(error) if is_missing_container(&error, container_id) => return Ok(()),
                     Ok(container) => {
                         anyhow::ensure!(
                             container.id.as_deref() == Some(container_id),

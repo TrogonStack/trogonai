@@ -246,23 +246,25 @@
     "grant": {
       "type": "trogonai.connections.grants.v1alpha1.ConnectionGrantTerms",
       "payload": {
-        "sessionId": {
-          "value": "session"
-        },
-        "executionAttemptId": "attempt",
-        "agentRevisionRef": {
-          "agentId": "agent",
-          "revisionNumber": "1",
-          "configuration": {
-            "configurationDigest": {
-              "algorithm": "sha256",
-              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        "sessionAttempt": {
+          "sessionId": {
+            "value": "session"
+          },
+          "executionAttemptId": "attempt",
+          "agentRevisionRef": {
+            "agentId": "agent",
+            "revisionNumber": "1",
+            "configuration": {
+              "configurationDigest": {
+                "algorithm": "sha256",
+                "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+              }
             }
+          },
+          "planDigest": {
+            "algorithm": "sha256",
+            "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
           }
-        },
-        "planDigest": {
-          "algorithm": "sha256",
-          "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
         },
         "connectionRef": {
           "connectionId": {

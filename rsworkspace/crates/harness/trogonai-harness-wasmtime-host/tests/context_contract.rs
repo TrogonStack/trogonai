@@ -1,5 +1,7 @@
 //! Instruction policy and reconstruction contract regression tests.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 const CONTEXT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../wit/deps/trogonstack-trogonai-context-0.2.0/workspace-context.wit"

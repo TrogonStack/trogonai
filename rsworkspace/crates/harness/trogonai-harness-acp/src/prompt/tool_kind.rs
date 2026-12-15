@@ -42,7 +42,7 @@ pub fn map_tool_kind(tool_name: &ToolName) -> ToolCallKind {
         "write_file" | "edit_file" | "create_folder" => ToolCallKind::Edit,
         "delete_file" => ToolCallKind::Delete,
         "rename_file" | "copy_file" => ToolCallKind::Move,
-        "shell" | "terminal" | "run_command" => ToolCallKind::Execute,
+        name if trogonai_harness_types::command_tool::is_command_tool(name) => ToolCallKind::Execute,
         _ => ToolCallKind::Other,
     }
 }

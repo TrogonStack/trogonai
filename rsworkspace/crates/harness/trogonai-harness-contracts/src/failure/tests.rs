@@ -556,3 +556,12 @@ fn a_count_without_a_rule_to_count_against_is_not_shown() {
 
     assert!(error_of(&body).get("refused_this_turn").is_none());
 }
+
+#[test]
+fn a_refusal_followed_by_a_runtime_note_is_still_a_refusal() {
+    let body = PermissionDenied::new(tool("run_command"), DenialReason::UserDenied).to_json();
+    let noted = format!("{body}\n\n<context-note kind=\"runtime-guidance\">Steps left: 1 of 8.</context-note>");
+
+    assert!(is_permission_denied(&noted));
+    assert!(!is_permission_denied("Steps left: 1 of 8."));
+}

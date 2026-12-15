@@ -8,7 +8,8 @@ use trogonai_harness_types::HttpStatus;
 use trogonai_harness_types::provider::{ProviderId, ProviderSelection};
 
 use crate::anthropic_messages_protocol::{
-    AnthropicMessagesOptions, AnthropicMessagesProtocolError, EncodedRequest, Options, betas, build_request,
+    AnthropicMessagesOptions, AnthropicMessagesProtocolError, EncodedRequest, Options, RefusalFallback, ThinkingMode,
+    betas, build_request,
 };
 use crate::anthropic_messages_reducer::{AnthropicReducer, failure_kind_for_error_type};
 use crate::chat_stream_types::{
@@ -17,10 +18,10 @@ use crate::chat_stream_types::{
 };
 use crate::refusal::read_refusal;
 use crate::stream_decode::{ProtocolReducer, bounded, decode_with};
-use crate::stream_failure::{StreamFailureKind, failure_kind};
+use crate::stream_failure::{StreamFailureKind, failure_kind, refusal_kind};
 
 mod constants;
-use constants::{NO_CREDIT_NEEDLE, REFUSED_THINKING_NEEDLES};
+use constants::REFUSED_THINKING_NEEDLES;
 
 /// Encodes one request for `spec`, with or without saved thinking.
 pub(crate) fn encode(
@@ -31,6 +32,7 @@ pub(crate) fn encode(
     replay_thinking: bool,
 ) -> Result<EncodedRequest, AnthropicMessagesProtocolError> {
     let metadata = spec.model(input.model.as_str());
+    let (thinking, refusal_fallback) = model_settings(spec, input);
     build_request(
         input,
         &Options {
@@ -39,13 +41,25 @@ pub(crate) fn encode(
                 model: input.model.clone(),
             },
             supports_vision: metadata.and_then(|metadata| metadata.supports_vision).unwrap_or(false),
-            thinking: metadata.map(|metadata| metadata.thinking).unwrap_or_default(),
+            thinking,
             thinking_binding: options.thinking_binding,
+            refusal_fallback,
             cache_ttl: options.cache_ttl,
             model_max_tokens: metadata.and_then(|metadata| metadata.max_output_tokens),
+            // Tool search came with the models that think adaptively: one that predates it is
+            // sent every tool loaded.
+            tool_search: thinking == ThinkingMode::Adaptive,
             replay_thinking,
         },
     )
+}
+
+/// What the request's model is set to on this provider: how it thinks, and
+/// whether a refusal falls back to another model.
+fn model_settings(spec: &ConfiguredProviderSpec, input: &RequestData) -> (ThinkingMode, RefusalFallback) {
+    spec.model(input.model.as_str())
+        .map(|metadata| (metadata.thinking, metadata.refusal_fallback))
+        .unwrap_or_default()
 }
 
 fn request(
@@ -108,12 +122,10 @@ pub(crate) async fn open<T: HttpTransport>(
         // depends on are worked out; nothing is encoded to be thrown away.
         Some(payload) => EncodedRequest {
             body: payload.to_owned(),
-            betas: betas(
-                spec.model(input.model.as_str())
-                    .map(|metadata| metadata.thinking)
-                    .unwrap_or_default(),
-                options.thinking_binding,
-            ),
+            betas: {
+                let (thinking, refusal_fallback) = model_settings(spec, input);
+                betas(thinking, options.thinking_binding, refusal_fallback)
+            },
             carries_thinking: false,
         },
         None => encode(spec, options, provider_id, input, true)?,
@@ -161,7 +173,11 @@ pub(crate) async fn open<T: HttpTransport>(
             encoded = encode(spec, options, provider_id, input, false)?;
             continue;
         }
-        if refusal.status.code() == 402 || refusal.raw.contains(NO_CREDIT_NEEDLE) {
+        // 402 is the API's `billing_error`; a spend cap under 429 is read by
+        // the shared quota classifier in `refusal_kind`. An
+        // empty balance the API reports as a 400 stays the bad request it says
+        // it is: its only mark is prose, which the API says not to match.
+        if refusal.status.code() == 402 {
             return Err(ChatStreamError::QuotaExhausted);
         }
         return Ok(OpenChatStream::Refused(ChatStreamFailure {
@@ -180,7 +196,8 @@ fn anthropic_failure_kind(status: HttpStatus, body: &str) -> StreamFailureKind {
         // The API's own overload status.
         529 => StreamFailureKind::Unavailable,
         404 => StreamFailureKind::InvalidRequest,
-        400 | 401 | 403 | 413 | 429 | 500 | 502 | 503 | 504 => failure_kind(status),
+        429 => refusal_kind(status, body),
+        400 | 401 | 403 | 413 | 500 | 502 | 503 | 504 => failure_kind(status),
         _ => serde_json::from_str::<Value>(body)
             .ok()
             .and_then(|value| {

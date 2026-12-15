@@ -1,6 +1,8 @@
 //! An image path pasted into the composer attaches the picture, and the
 //! submitted turn tells a vision model where the saved copy lives. Skips when
 //! tmux is not installed.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 use std::path::PathBuf;

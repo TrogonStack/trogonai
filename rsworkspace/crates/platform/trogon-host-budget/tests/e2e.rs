@@ -99,6 +99,16 @@ impl Daemon {
         });
     }
 
+    /// Waits for the first lease's command to start; returns its pid.
+    fn wait_for_pid(&self) -> i32 {
+        let mut pid = None;
+        wait_until(Duration::from_secs(5), || {
+            pid = self.status()["leases"][0]["pid"].as_i64();
+            pid.is_some()
+        });
+        pid.unwrap() as i32
+    }
+
     fn log(&self) -> Vec<serde_json::Value> {
         std::fs::read_to_string(self.dir.path().join("leases.jsonl"))
             .unwrap_or_default()
@@ -173,12 +183,7 @@ fn never_hands_out_more_cpu_than_it_has() {
 fn a_killed_client_frees_its_budget_and_its_command() {
     let d = Daemon::start(&["--lane", "all=slots", "--cpu", "4", "--mem-mb", "1000"]);
     let mut holder = d.run(&["--cpu", "4"], &["sleep", "30"]);
-    let mut pid = None;
-    wait_until(Duration::from_secs(5), || {
-        pid = d.status()["leases"][0]["pid"].as_i64();
-        pid.is_some()
-    });
-    let pid = pid.unwrap() as i32;
+    let pid = d.wait_for_pid();
     let mut waiter = d.run(&["--cpu", "4"], &["true"]);
     wait_until(Duration::from_secs(5), || {
         d.status()["queued"].as_array().unwrap().len() == 1
@@ -193,6 +198,26 @@ fn a_killed_client_frees_its_budget_and_its_command() {
     wait_until(Duration::from_secs(3), || !alive(pid));
     let log = d.log();
     assert_eq!(log.iter().filter(|l| l["clean"] == false).count(), 1);
+}
+
+/// Killed before its command attaches, the client leaves a launcher that cannot reach
+/// it and ends at once, often before the daemon reads the client's EOF. The lease
+/// still counts as the client's loss.
+#[test]
+fn a_client_killed_before_its_command_attaches_is_logged_unclean() {
+    let d = Daemon::start(&["--lane", "all=slots", "--cpu", "4", "--mem-mb", "1000"]);
+    for round in 1..=50 {
+        let mut client = d.run(&[], &["sleep", "30"]);
+        d.wait_for_pid();
+        client.kill().unwrap();
+        client.wait().unwrap();
+        let mut log = Vec::new();
+        wait_until(Duration::from_secs(5), || {
+            log = d.log();
+            log.len() == round
+        });
+        assert_eq!(log[round - 1]["clean"], false, "round {round}");
+    }
 }
 
 #[test]
@@ -587,6 +612,16 @@ fn a_running_process_holds_a_lease_for_itself_until_it_lets_go() {
     assert_eq!(ballast.len(), 300 << 20);
 }
 
+/// A directory on disk for tests that must not write to a tmpfs. Cargo names one at compile
+/// time; Bazel has no such directory when it compiles, and points `TMPDIR` at its
+/// on-disk `TEST_TMPDIR` when the test runs.
+#[cfg(target_os = "linux")]
+fn on_disk_tmpdir() -> PathBuf {
+    option_env!("CARGO_TARGET_TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+}
+
 /// A build writes a lot of file cache into its target dir. The OS already counts that
 /// cache as free, so the lease must not also count it as memory it has used.
 #[cfg(target_os = "linux")]
@@ -597,14 +632,11 @@ fn file_cache_a_lease_writes_is_not_counted_as_its_use() {
     }
     let d = Daemon::start(&["--lane", "all=slots", "--cpu", "1", "--isolation", "cgroup"]);
     // On disk, not a tmpfs: tmpfs pages are shared memory, which does use the host's memory.
-    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let dir = tempfile::tempdir_in(on_disk_tmpdir()).unwrap();
     let file = dir.path().join("out");
-    let script = format!(
-        "head -c 300000000 /dev/zero > {}; touch {}.done; sleep 30",
-        file.display(),
-        file.display()
-    );
-    let mut lease = d.run(&["--mem-mb", "1000"], &["sh", "-c", &script]);
+    let file = file.to_str().expect("the temp dir path is UTF-8");
+    let script = r#"head -c 300000000 /dev/zero > "$1"; touch "$1.done"; sleep 30"#;
+    let mut lease = d.run(&["--mem-mb", "1000"], &["sh", "-c", script, "sh", file]);
     let cgroup = lease_cgroup(&d);
     wait_until(Duration::from_secs(10), || dir.path().join("out.done").exists());
     let cache_mb = std::fs::read_to_string(cgroup.join("memory.current"))

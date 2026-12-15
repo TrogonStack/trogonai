@@ -22,6 +22,10 @@ async function verify() {
   await mutate({grant: {id: "external-manager", pattern: channel, grantee: {person: "owner"}, permissions: ["PERMISSION_READ", "PERMISSION_POST", "PERMISSION_MANAGE"]}});
   await mutate({grant: {id: "external-connector", pattern: channel, grantee: {workload: "machine"}, permissions: ["PERMISSION_READ", "PERMISSION_POST"]}});
   await mutate({setConnectorSync: {channel, workloadId: "machine", key, enabled: true}});
+  const registered = await fetch(mount + "/watchers", {
+    method: "POST", headers: machineHeaders, body: JSON.stringify({watch: {}, sync: [{key, platform: "slack"}]}),
+  });
+  assert.equal(registered.status, 200, "receipts need the connector's sync registration");
   const imported = await fetch(mount + "/sync/imports", {
     method: "POST", headers: machineHeaders,
     body: JSON.stringify({

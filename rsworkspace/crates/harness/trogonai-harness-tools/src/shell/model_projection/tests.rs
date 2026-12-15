@@ -135,3 +135,57 @@ fn a_running_results_note_and_notice_reach_the_model() {
     assert_eq!(projected["note"], "still running");
     assert_eq!(projected["notice"], "cut");
 }
+
+const HANDLE: &str = "command-replay-0000.bin";
+
+/// A completed result with saved output, with `fields` changed, as the model sees it.
+fn projected_saved(output_delta: &str, rewrite: bool, fields: Value) -> Value {
+    let mut stored: Value = serde_json::from_str(&canonical(output_delta)).expect("json");
+    stored["full_output_handle"] = json!(HANDLE);
+    for (key, value) in fields.as_object().expect("an object") {
+        stored[key] = value.clone();
+    }
+    let body = model_snapshot_content(&stored.to_string(), rewrite).expect("a known envelope");
+    serde_json::from_str(&body).expect("the projection is json")
+}
+
+#[test]
+fn complete_output_reaches_the_model_without_a_handle_or_the_safe_flag() {
+    // History is re-sent on every request, and reading the handle would only
+    // return the text already shown.
+    let view = projected_saved("1 passed\n", true, json!({}));
+    assert!(view.get("full_output_handle").is_none(), "{view}");
+    assert!(view.get("output_terminal_safe").is_none(), "{view}");
+    assert_eq!(view["output_delta"], "1 passed\n");
+}
+
+#[test]
+fn output_the_model_sees_only_part_of_keeps_its_handle() {
+    for fields in [
+        json!({"output_truncated": true}),
+        json!({"output_incomplete": true}),
+        json!({"state": "running", "session_id": "shell-7"}),
+        // The last result of a command first reported as running holds only
+        // what it printed since then.
+        json!({"session_id": "shell-7"}),
+        json!({"state": "stopped"}),
+        json!({"state": "lost"}),
+    ] {
+        let view = projected_saved("tail\n", false, fields.clone());
+        assert_eq!(view["full_output_handle"], HANDLE, "{fields}");
+        assert_eq!(view["output_terminal_safe"], true, "{fields}");
+    }
+}
+
+#[test]
+fn output_with_collapsed_lines_keeps_its_handle() {
+    let view = projected_saved(UNITTEST_VERBOSE, true, json!({}));
+    assert!(view["output_delta"].as_str().unwrap().contains("passing tests omitted"));
+    assert_eq!(view["full_output_handle"], HANDLE);
+}
+
+#[test]
+fn output_that_is_not_terminal_safe_says_so() {
+    let view = projected_saved("x", false, json!({"output_terminal_safe": false}));
+    assert_eq!(view["output_terminal_safe"], false);
+}

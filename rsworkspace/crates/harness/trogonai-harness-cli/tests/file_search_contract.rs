@@ -458,12 +458,27 @@ impl Drop for RestoreReadable {
     }
 }
 
+/// Whether mode `000` stops this user reading a file. It does not stop root, or
+/// anything else that may override file permissions, which is common in
+/// containers and cloud sandboxes.
+fn mode_000_blocks_reads() -> bool {
+    let probe = tempfile::NamedTempFile::new().expect("a probe file");
+    std::fs::set_permissions(probe.path(), std::fs::Permissions::from_mode(0o000)).expect("the probe mode");
+    match std::fs::File::open(probe.path()) {
+        Ok(_) => false,
+        Err(error) => {
+            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied, "{error}");
+            true
+        }
+    }
+}
+
 #[test]
 fn component_file_search_distinguishes_literal_negative_unreadable_and_oversized_outcomes() {
     let Some(served) = Served::components() else {
         return;
     };
-    let calls = [
+    let mut calls = vec![
         (
             "outcome-literal",
             json!({"path":"literal.txt","pattern":"alpha["}),
@@ -475,16 +490,25 @@ fn component_file_search_distinguishes_literal_negative_unreadable_and_oversized
             "success",
         ),
         (
-            "outcome-unreadable",
-            json!({"path":"unreadable.txt","pattern":"alpha["}),
-            "error",
-        ),
-        (
             "outcome-oversized",
             json!({"path":"oversized.txt","pattern":"alpha["}),
             "success",
         ),
     ];
+    // Last, so that the other calls keep their places when it is left out.
+    let unreadable_case = mode_000_blocks_reads();
+    if unreadable_case {
+        calls.push((
+            "outcome-unreadable",
+            json!({"path":"unreadable.txt","pattern":"alpha["}),
+            "error",
+        ));
+    } else {
+        eprintln!(
+            "SKIPPED: the unreadable-file case of this test cannot run as this user, who reads mode 000 files \
+             (root, for example). The literal, negative and oversized cases still run."
+        );
+    }
     let provider = provider(&calls);
     let profile = terminal_acceptance_tests::Profile::new("file-search-outcomes", Some(provider.url()), false);
     let workspace = profile.home().join("workspace");
@@ -493,12 +517,6 @@ fn component_file_search_distinguishes_literal_negative_unreadable_and_oversized
     std::fs::write(&unreadable, "alpha[ PRIVATE_UNREADABLE\n").unwrap();
     let _restore_readable = RestoreReadable(unreadable.clone());
     std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
-    assert_eq!(
-        std::fs::read(&unreadable)
-            .expect_err("the real fixture user cannot read mode000")
-            .kind(),
-        std::io::ErrorKind::PermissionDenied,
-    );
     let mut oversized = vec![b'x'; 10 * 1024 * 1024 + 1];
     let prefix = b"alpha[ PRIVATE_OVERSIZED\n";
     oversized[..prefix.len()].copy_from_slice(prefix);
@@ -508,34 +526,32 @@ fn component_file_search_distinguishes_literal_negative_unreadable_and_oversized
     assert!(bodies[0].contains("literal.txt:1: alpha[ literal"), "{}", bodies[0]);
     assert!(!bodies[0].contains("alphaX"), "the bracket is literal: {}", bodies[0]);
     assert_eq!(bodies[1], "[grep] no matches for NO_SUCH_LITERAL\n");
-    assert!(
-        bodies[2].contains("Operating system denied filesystem access"),
-        "{}",
-        bodies[2]
-    );
-    assert!(bodies[2].contains("AccessDenied"), "{}", bodies[2]);
-    assert!(
-        !trogonai_harness_contracts::is_permission_denied(&bodies[2]),
-        "this is a real read failure after authorization: {}",
-        bodies[2]
-    );
-    assert!(!bodies[2].contains("no matches"), "{}", bodies[2]);
-    assert!(!bodies[2].contains("PRIVATE_UNREADABLE"), "{}", bodies[2]);
     // The host says only that it skipped content, not which file or why, so
     // the component cannot name the size limit.
     let skipped_note = "... results may be incomplete; the search stopped at a host limit or skipped content";
-    assert!(bodies[3].contains(skipped_note), "{}", bodies[3]);
-    assert!(bodies[3].contains("[grep] no matches for alpha["), "{}", bodies[3]);
+    assert!(bodies[2].contains(skipped_note), "{}", bodies[2]);
+    assert!(bodies[2].contains("[grep] no matches for alpha["), "{}", bodies[2]);
     assert!(
-        !bodies[3].contains("PRIVATE_OVERSIZED"),
+        !bodies[2].contains("PRIVATE_OVERSIZED"),
         "the acquired prefix must be rolled back: {}",
-        bodies[3]
+        bodies[2]
     );
     assert!(
-        !bodies[3].contains("could not be read"),
+        !bodies[2].contains("could not be read"),
         "a size omission is not an unreadable file: {}",
-        bodies[3]
+        bodies[2]
     );
+    if unreadable_case {
+        let denied = &bodies[3];
+        assert!(denied.contains("Operating system denied filesystem access"), "{denied}");
+        assert!(denied.contains("AccessDenied"), "{denied}");
+        assert!(
+            !trogonai_harness_contracts::is_permission_denied(denied),
+            "this is a real read failure after authorization: {denied}"
+        );
+        assert!(!denied.contains("no matches"), "{denied}");
+        assert!(!denied.contains("PRIVATE_UNREADABLE"), "{denied}");
+    }
 }
 
 #[test]

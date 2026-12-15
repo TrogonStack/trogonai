@@ -123,7 +123,7 @@ pub(super) fn open_writable_root_and_store(
     ))
     .expect("a fresh in-memory root session starts writable");
     *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-        Some(NativeWritableSession::from_event_log(writable));
+        Some(NativeWritableSession::from_conversation(writable));
     ctx.remember_tool_session_id_from_writable();
 
     store

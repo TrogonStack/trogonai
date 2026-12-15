@@ -16,12 +16,11 @@
 use trogonai_harness_host::Environment;
 
 use crate::auth_challenge::{InvalidChallengeError, parse_challenge};
-use crate::auth_effects::{
-    AuthEffectAccess, AuthRejectionAction, AuthRetryPolicy, auth_rejection_action, automated_authorization_enabled,
-};
+use crate::auth_effects::{AuthEffectAccess, AuthRejectionAction, AuthRetryPolicy, auth_rejection_action};
 use crate::contract::{PrecommitGuard, TransportPrecommit};
 use crate::feature_cache::Digest;
 use crate::server_runtime::auth_challenge_capture::{mark_authentication_required, store_pending_challenge};
+use crate::server_runtime::credential_lifecycle::authorizes_without_a_person;
 use crate::server_runtime::credential_lifecycle::{
     CredentialError, CredentialLifecycle, authorize_for_challenge, resolved_headers_for_post,
 };
@@ -148,7 +147,7 @@ where
             .map_err(|_| CredentialError::NotRemote)?
             .to_owned();
         match auth_rejection_action(
-            automated_authorization_enabled(&endpoint, environment),
+            authorizes_without_a_person(server, &endpoint, environment),
             retry_policy,
             authorization_attempts,
         ) {

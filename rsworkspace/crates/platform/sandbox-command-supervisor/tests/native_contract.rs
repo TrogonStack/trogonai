@@ -49,12 +49,20 @@ impl Harness {
         Self::start_command(Process::new(binary))
     }
 
+    fn start_command(command: Process) -> Self {
+        let mut harness = Self::spawn_command(command);
+        assert!(matches!(harness.next(), Event::Hello { version: VERSION, .. }));
+        harness
+    }
+
+    /// Starts the helper without waiting for hello, for callers that must serve seccomp
+    /// notifications raised before hello, such as the probe's visibility fork.
     #[expect(
         clippy::unwrap_used,
         clippy::expect_used,
         reason = "A failed native fixture or contract assertion must terminate the test immediately"
     )]
-    fn start_command(mut command: Process) -> Self {
+    fn spawn_command(mut command: Process) -> Self {
         let custody = FamilyCustody::enter();
         let execution = ExecutionId::new("contract").unwrap();
         let mut process = command
@@ -78,7 +86,7 @@ impl Harness {
             }
         });
         let input = process.stdin.take();
-        let mut harness = Self {
+        Self {
             process,
             input,
             events,
@@ -87,9 +95,7 @@ impl Harness {
             errors: Vec::new(),
             next_signal: 1,
             custody,
-        };
-        assert!(matches!(harness.next(), Event::Hello { version: VERSION, .. }));
-        harness
+        }
     }
 
     #[expect(
@@ -1420,7 +1426,6 @@ fn refused_pipe_fork_and_session_syscalls_preserve_owned_cleanup_and_never_exec(
     let _custody = TestCustody::enter();
     for (blocked, expected, minimum_reaped) in [
         (libc::SYS_pipe2, ErrorCode::IoFailure, 0),
-        (libc::SYS_clone, ErrorCode::SetupFailed, 0),
         (libc::SYS_setsid, ErrorCode::SetupFailed, 1),
     ] {
         let directory = tempfile::tempdir()?;
@@ -1450,6 +1455,80 @@ fn refused_pipe_fork_and_session_syscalls_preserve_owned_cleanup_and_never_exec(
         assert!(!marker.exists());
         helper.acknowledge();
     }
+    Ok(())
+}
+
+#[test]
+fn refused_spawn_fork_preserves_owned_cleanup_and_never_exec() -> Result<(), Box<dyn std::error::Error>> {
+    let _custody = TestCustody::enter();
+    let directory = tempfile::tempdir()?;
+    let marker = directory.path().join("effect");
+    let mut command = Process::new(env!("CARGO_BIN_EXE_sandbox-command-supervisor"));
+    // The probe's visibility fork is allowed; the root's spawn fork is refused.
+    let pending = syscall_notifications::PendingListener::install(
+        &mut command,
+        syscall_notifications::Syscall::Fork,
+        syscall_notifications::Policy::reject_after(1, libc::EPERM),
+    )?;
+    let mut helper = Harness::spawn_command(command);
+    let listener = pending.start()?;
+    assert!(matches!(helper.next(), Event::Hello { version: VERSION, .. }));
+    helper.send(Command::Init {
+        version: VERSION,
+        execution_id: helper.execution.clone(),
+        argv: vec![
+            env!("CARGO_BIN_EXE_supervisor-test-fixture").into(),
+            "effect".into(),
+            marker.to_string_lossy().into_owned(),
+        ],
+        env: workload_environment(BTreeMap::new()),
+        cwd: None,
+        timeout_ms: None,
+        release_timeout_ms: None,
+    });
+    assert!(matches!(
+        helper.next(),
+        Event::Error {
+            code: ErrorCode::SetupFailed,
+            uncertain: Certainty::Uncertain,
+            ..
+        }
+    ));
+    assert!(matches!(
+        helper.absent(),
+        Event::FamilyAbsent {
+            released: ReleaseState::Held,
+            canceled: Cancellation::Canceled,
+            ..
+        }
+    ));
+    assert!(!marker.exists());
+    helper.acknowledge();
+    let report = listener.finish()?;
+    assert_eq!(report.continued, 1);
+    assert_eq!(report.refused, 1);
+    Ok(())
+}
+
+#[test]
+fn unavailable_process_creation_refuses_startup_before_hello() -> Result<(), Box<dyn std::error::Error>> {
+    let _custody = TestCustody::enter();
+    let mut command = Process::new(env!("CARGO_BIN_EXE_sandbox-command-supervisor"));
+    command
+        .args(["--execution-id", "contract"])
+        .env_clear()
+        .envs(coverage_environment());
+    deny_syscall(&mut command, libc::SYS_clone);
+    let output = command.output()?;
+    assert_eq!(output.status.code(), Some(78));
+    assert!(matches!(
+        read_event(&mut output.stdout.as_slice())?,
+        Some(Event::Error {
+            code: ErrorCode::KernelPrerequisite,
+            uncertain: Certainty::Certain,
+            ..
+        })
+    ));
     Ok(())
 }
 

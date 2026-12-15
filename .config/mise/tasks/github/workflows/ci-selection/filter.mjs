@@ -65,6 +65,16 @@ try {
       files = run('git', ['diff', '--no-renames', '--name-only', '-z', event.before, env.GITHUB_SHA, '--'])
         .split('\0').filter(Boolean);
     }
+  } else if (env.GITHUB_EVENT_NAME === 'merge_group') {
+    // The queue entry is main plus the pull requests ahead of it and this one,
+    // so the range from the base to the head is what this entry adds.
+    stage = 'merge-group-history';
+    const base = event.merge_group?.base_sha;
+    const head = event.merge_group?.head_sha;
+    requireValue(sha(base) && sha(head) && head === env.GITHUB_SHA);
+    run('git', ['rev-parse', '--verify', `${base}^{commit}`]);
+    files = run('git', ['diff', '--no-renames', '--name-only', '-z', base, head, '--'])
+      .split('\0').filter(Boolean);
   } else if (env.GITHUB_EVENT_NAME === 'pull_request') {
     const number = event.number;
     const expectedHead = event.pull_request?.head?.sha;

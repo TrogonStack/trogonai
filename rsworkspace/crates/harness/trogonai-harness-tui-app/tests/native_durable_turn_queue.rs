@@ -1,5 +1,7 @@
 //! Accepted native turns survive a process restart without replaying running work.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::time::{Duration, Instant};
 
 use serde_json::Value;

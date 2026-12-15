@@ -5,6 +5,8 @@
 //! tells a reused result from a fresh run by counting lines, and it fails when
 //! its input contains `bad`, so a test can make a check fail on demand.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;

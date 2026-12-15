@@ -193,6 +193,10 @@ fn assert_input_refused(call: ToolCall, expected: &str) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_oversized_write_is_refused_before_mutation_target_preparation() {
     assert_input_refused(
         call(
@@ -204,6 +208,10 @@ fn an_oversized_write_is_refused_before_mutation_target_preparation() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_oversized_edit_old_string_is_refused_before_target_preparation() {
     assert_input_refused(
         call(
@@ -215,6 +223,10 @@ fn an_oversized_edit_old_string_is_refused_before_target_preparation() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_oversized_edit_new_string_is_refused_before_target_preparation() {
     assert_input_refused(
         call(
@@ -226,6 +238,10 @@ fn an_oversized_edit_new_string_is_refused_before_target_preparation() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn overlimit_mutation_paths_are_argument_failures_before_target_preparation() {
     for call in [
         call(
@@ -245,6 +261,10 @@ fn overlimit_mutation_paths_are_argument_failures_before_target_preparation() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_exact_limit_write_commits_under_the_real_workspace_policy() {
     let files = files();
     let directories = observed(&files);
@@ -277,6 +297,10 @@ fn edit_calls() -> Vec<ToolCall> {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_valid_edit_changes_bytes_and_records_a_committed_receipt() {
     let files = files();
     let journey = run(&files, observed(&files), edit_calls(), false);
@@ -287,6 +311,10 @@ fn a_valid_edit_changes_bytes_and_records_a_committed_receipt() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_denied_edit_preserves_bytes_without_a_committed_receipt() {
     let files = files();
     let journey = run(&files, observed(&files), edit_calls(), true);

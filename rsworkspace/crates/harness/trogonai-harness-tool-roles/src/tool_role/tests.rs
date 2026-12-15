@@ -1,6 +1,8 @@
 use super::*;
 use wasmtime::{Instance, Module};
 
+use crate::{EpochHold, engine};
+
 fn state() -> ToolRoleState {
     ToolRoleState::new(WorkspaceFileLimits::default())
 }
@@ -10,7 +12,7 @@ async fn run_spinning(state: ToolRoleState) -> String {
     let module = Module::new(&engine, r#"(module (func (export "spin") (loop $again (br $again))))"#).expect("module");
     let interruption = state.interruption();
     let mut store = tool_role_store(&engine, state);
-    let _ticker = EpochTicker::start(&engine, Duration::from_millis(1));
+    let _epoch = EpochHold::new(&engine).expect("epoch hold");
     let instance = Instance::new_async(&mut store, &module, &[]).await.expect("instance");
     let spin = instance.get_typed_func::<(), ()>(&mut store, "spin").expect("export");
     interruption.interrupt();
@@ -42,7 +44,7 @@ async fn an_uninterrupted_store_yields_instead_of_trapping() {
     )
     .expect("module");
     let mut store = tool_role_store(&engine, state());
-    let _ticker = EpochTicker::start(&engine, Duration::from_millis(1));
+    let _epoch = EpochHold::new(&engine).expect("epoch hold");
     let instance = Instance::new_async(&mut store, &module, &[]).await.expect("instance");
     let count = instance
         .get_typed_func::<i32, i32>(&mut store, "count")
@@ -75,5 +77,54 @@ async fn the_budget_stops_a_guest_that_grows_memory_past_it() {
         grow.call_async(&mut store, 16).await.expect("refused"),
         -1,
         "growth past the budget must fail inside the guest"
+    );
+}
+
+#[tokio::test]
+async fn a_component_call_does_not_wait_for_an_epoch_tick() {
+    let Some(artifact) = crate::test_artifacts::required_component("trogonai-workspace-read-tool.wasm") else {
+        return;
+    };
+    let engine = engine().expect("engine");
+    let component = load_tool_component(&engine, &artifact).expect("the read tool loads");
+    let workspace = tempfile::tempdir().expect("workspace");
+    std::fs::write(workspace.path().join("one-kib.txt"), "x".repeat(1024)).expect("file");
+    let read = || ToolRoleCall {
+        session: "s".to_owned(),
+        turn: 1,
+        call: "c".to_owned(),
+        workspaces: vec!["main".to_owned()],
+        max_input_bytes: 64 * 1024,
+        max_result_bytes: 1024 * 1024,
+        deadline_after: None,
+        name: "read_file".to_owned(),
+        input_json: r#"{"path":"one-kib.txt"}"#.to_owned(),
+    };
+    let admitted = || {
+        let mut state = state();
+        state.files.admit("main", workspace.path()).expect("workspace admitted");
+        state
+    };
+    // A call that waits for its ticker takes at least one whole tick, because
+    // the ticker sleeps a tick before it can be joined. So a single call that
+    // finishes inside a tick shows that calls do not wait. Load and coverage
+    // builds stall some calls, which a bound on the total time counts against
+    // the test, but they rarely stall all of them.
+    let mut fastest = std::time::Duration::MAX;
+    for _ in 0..50 {
+        let state = admitted();
+        let started = std::time::Instant::now();
+        let run = describe_and_call(&engine, &component, state, read())
+            .await
+            .expect("the call runs");
+        fastest = fastest.min(started.elapsed());
+        run.outcome.expect("the guest answers");
+        if fastest < crate::EPOCH_TICK {
+            break;
+        }
+    }
+    assert!(
+        fastest < crate::EPOCH_TICK,
+        "every call took a whole epoch tick or longer; the fastest took {fastest:?}"
     );
 }

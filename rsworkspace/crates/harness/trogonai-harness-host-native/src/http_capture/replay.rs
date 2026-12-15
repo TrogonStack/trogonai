@@ -109,8 +109,12 @@ impl ReplayHttpTransport {
             exchanges: Mutex::new(
                 order
                     .into_iter()
-                    .map(|index| exchanges.remove(&index).expect("recorded request"))
-                    .collect(),
+                    .map(|index| {
+                        exchanges
+                            .remove(&index)
+                            .ok_or_else(|| invalid("HTTP capture repeats a request"))
+                    })
+                    .collect::<io::Result<_>>()?,
             ),
         })
     }
@@ -174,8 +178,9 @@ impl HttpTransport for ReplayHttpTransport {
                 "request does not match the next HTTP recording".into(),
             ));
         }
-        let exchange = exchanges.pop_front().expect("matched exchange");
-        let head = exchange.response.expect("validated response")?;
+        let missing = || HttpError::InvalidRequest("HTTP recording has no response".into());
+        let exchange = exchanges.pop_front().ok_or_else(missing)?;
+        let head = exchange.response.ok_or_else(missing)??;
         Ok(HttpResponse {
             status: head.status,
             headers: head.headers,

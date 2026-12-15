@@ -17,11 +17,12 @@ use futures_channel::{mpsc, oneshot};
 use futures_util::{SinkExt, StreamExt};
 use trogonai_harness_contracts::{
     AdmittedToolInvocation, ApprovalPolicy, CallPresentation, FileRead, HostToolConcurrency, HostToolEffect,
-    HostToolExecutionPolicy, HostToolReplayPolicy, LabelArgKind, PermissionTarget, RetainedMutation,
+    HostToolExecutionPolicy, HostToolReplayPolicy, LabelArgKind, PermissionName, PermissionTarget, RetainedMutation,
     ToolConcurrencyCapacity, ToolError, ToolOutcome, ToolRisk, ToolSpec,
 };
 use trogonai_harness_host::trace::{TraceContext, Tracer};
 use trogonai_harness_host::{Clock, trace_event};
+use trogonai_harness_tooling::argument_mapping::ArgumentMapping;
 use trogonai_harness_tooling::host_tool_runtime::{
     HostFileMutation, HostToolDefinition, HostToolExecutor, HostToolInvocation, HostToolRuntime, ParseError,
 };
@@ -40,8 +41,11 @@ use crate::tool_types::trogonstack::trogonai_tool::types as wit;
 use crate::{Capability, CapabilityAuthority, ComponentProfile, HostToolCallContext, InvocationRegistry};
 
 mod constants;
-use constants::REQUEST_BACKLOG;
+mod presentation;
 pub use constants::TOOL_COMPONENT_TRACE_SCOPE;
+use constants::{EDIT_PERMISSION, REQUEST_BACKLOG};
+use presentation::PresentedNames;
+pub use presentation::{ToolPresentation, ToolPresentations};
 
 /// Why loaded roles could not be presented as tools.
 #[derive(Debug, thiserror::Error)]
@@ -59,6 +63,12 @@ pub enum ComponentToolError {
     /// The thread that runs role calls could not start.
     #[error("the tool component worker could not start: {0}")]
     Worker(#[source] std::io::Error),
+    /// A presentation names a tool no loaded component serves.
+    #[error("no tool component serves `{0}`, so it cannot be presented")]
+    NotServed(String),
+    /// A component tool was given more than one presentation.
+    #[error("tool component `{0}` already has a presentation")]
+    PresentedTwice(String),
 }
 
 /// Builds the tools `roles` serve, ready to register.
@@ -85,10 +95,43 @@ pub fn component_tools(
     clock: Arc<dyn Clock>,
     tracer: Arc<Tracer>,
 ) -> Result<HostToolRuntime, ComponentToolError> {
+    presented_component_tools(roles, ToolPresentations::default(), clock, tracer)
+}
+
+/// Builds the tools `roles` serve, as [`component_tools`] does, offering each
+/// one `presentations` names in its presentation instead of the way its
+/// component describes it.
+///
+/// A presented tool still runs the component that serves it, under that
+/// component's own name and with arguments in the shape it takes, and keeps
+/// everything that decides what a call may do: its risk, permission target,
+/// approval, execution policy, and declared file change. A tool with no
+/// presentation is built exactly as [`component_tools`] builds it.
+///
+/// # Errors
+///
+/// Returns [`ComponentToolError::NotServed`] when a presentation names a tool
+/// no loaded component serves, and otherwise fails as [`component_tools`]
+/// does.
+pub fn presented_component_tools(
+    roles: NativeToolRoles,
+    presentations: ToolPresentations,
+    clock: Arc<dyn Clock>,
+    tracer: Arc<Tracer>,
+) -> Result<HostToolRuntime, ComponentToolError> {
+    if let Some(unserved) = presentations
+        .components()
+        .find(|component| !roles.described().any(|(definition, _)| definition.name == *component))
+    {
+        return Err(ComponentToolError::NotServed(unserved.to_owned()));
+    }
     let definitions = roles
         .described()
         .map(|(definition, world)| {
-            let mut served = host_definition(definition, world)?;
+            let mut served = match presentations.get(&definition.name) {
+                Some(presentation) => host_definition_with_presentation(definition, world, presentation)?,
+                None => host_definition(definition, world)?,
+            };
             if world == ToolRoleWorld::Check
                 && let Some(checks) = roles.checks()
             {
@@ -98,7 +141,7 @@ pub fn component_tools(
         })
         .collect::<Result<Vec<_>, ComponentToolError>>()?;
     let served = ServedMutations::of(&roles);
-    let executor = ComponentToolExecutor::start(roles, served, clock, tracer)?;
+    let executor = ComponentToolExecutor::start(roles, served, presentations.names(), clock, tracer)?;
     Ok(HostToolRuntime::from_admitted_definitions(
         definitions,
         Arc::new(executor),
@@ -159,7 +202,7 @@ pub fn compile_tool_components(paths: &[ToolComponentPath]) -> anyhow::Result<Ar
 /// Returns why a component was refused or describes a tool another component
 /// already provides.
 pub fn compile_embedded_tool_components(
-    components: &[(&str, &[u8])],
+    components: &[crate::EmbeddedComponent<'_>],
     cache: Option<&Path>,
 ) -> anyhow::Result<Arc<CompiledToolRoles>> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
@@ -173,9 +216,44 @@ const fn reads_only(world: ToolRoleWorld) -> bool {
     matches!(world, ToolRoleWorld::WorkspaceRead | ToolRoleWorld::Search)
 }
 
+/// The permission category a component's file change files its calls under.
+///
+/// A component that writes or edits files plays the role `write_file` and
+/// `edit_file` play, so the `edit` rules a person wrote hold it whatever it is
+/// named. A name that already files under `edit` declares nothing, which keeps
+/// such a component's spec exactly what it was before categories existed.
+fn declared_permission_category(name: &ToolName, file_mutation: Option<HostFileMutation>) -> Option<PermissionName> {
+    match file_mutation {
+        Some(HostFileMutation::Write | HostFileMutation::Edit)
+            if PermissionName::for_tool(name).as_str() != EDIT_PERMISSION =>
+        {
+            Some(PermissionName::new(EDIT_PERMISSION))
+        }
+        _ => None,
+    }
+}
+
 fn host_definition(
     definition: &wit::Definition,
     world: ToolRoleWorld,
+) -> Result<HostToolDefinition, ComponentToolError> {
+    host_definition_with(definition, world, None)
+}
+
+/// The definition of one component tool, offered as `presentation` describes
+/// when it has one.
+fn host_definition_with_presentation(
+    definition: &wit::Definition,
+    world: ToolRoleWorld,
+    offered: &ToolPresentation,
+) -> Result<HostToolDefinition, ComponentToolError> {
+    host_definition_with(definition, world, Some(offered))
+}
+
+fn host_definition_with(
+    definition: &wit::Definition,
+    world: ToolRoleWorld,
+    offered: Option<&ToolPresentation>,
 ) -> Result<HostToolDefinition, ComponentToolError> {
     let invalid = || ComponentToolError::InvalidDefinition(definition.name.clone());
     // A file change is only ever made by a mutation-world component, and a
@@ -209,7 +287,7 @@ fn host_definition(
     } else {
         declared
     };
-    Ok(HostToolDefinition {
+    let mut served = HostToolDefinition {
         spec: ToolSpec {
             name: ToolName::new(definition.name.clone()).map_err(|_| invalid())?,
             description: definition.description.clone(),
@@ -224,6 +302,7 @@ fn host_definition(
                 wit::PermissionTarget::CommandCwd => PermissionTarget::CommandCwd,
                 wit::PermissionTarget::Url => PermissionTarget::Url,
             },
+            permission_category: None,
         },
         approval_policy: match definition.approval_policy {
             wit::ApprovalPolicy::Standard => ApprovalPolicy::Standard,
@@ -241,31 +320,38 @@ fn host_definition(
         guidance: definition.guidance.clone(),
         presentation: presentation(&definition.presentation),
         file_mutation,
-    })
+        arguments: ArgumentMapping::default(),
+    };
+    if let Some(offered) = offered {
+        offered.present(&definition.name, &mut served);
+    }
+    // Read from the name the model is offered, so a component presented as
+    // `write` still answers to the `edit` rules its declared change belongs to.
+    served.spec.permission_category = declared_permission_category(&served.spec.name, file_mutation);
+    Ok(served)
 }
 
 fn execution_policy(policy: Option<&wit::HostExecutionPolicy>) -> Option<HostToolExecutionPolicy> {
     let Some(policy) = policy else {
         return Some(HostToolExecutionPolicy::default());
     };
-    HostToolExecutionPolicy::new(
-        match policy.effect {
-            wit::HostEffect::Unknown => HostToolEffect::Unknown,
-            wit::HostEffect::ReadOnly => HostToolEffect::ReadOnly,
-            wit::HostEffect::Write => HostToolEffect::Write,
-        },
-        match policy.concurrency {
-            wit::HostConcurrency::Serial => HostToolConcurrency::Serial,
-            wit::HostConcurrency::BoundedRead(capacity) => {
-                HostToolConcurrency::BoundedRead(ToolConcurrencyCapacity::new(usize::try_from(capacity).ok()?).ok()?)
-            }
-        },
-        match policy.replay {
-            wit::HostReplayPolicy::Never => HostToolReplayPolicy::Never,
-            wit::HostReplayPolicy::Idempotent => HostToolReplayPolicy::Idempotent,
-        },
-    )
-    .ok()
+    let effect = match policy.effect {
+        wit::HostEffect::Unknown => HostToolEffect::Unknown,
+        wit::HostEffect::ReadOnly => HostToolEffect::ReadOnly,
+        wit::HostEffect::Write => HostToolEffect::Write,
+    };
+    let replay = match policy.replay {
+        wit::HostReplayPolicy::Never => HostToolReplayPolicy::Never,
+        wit::HostReplayPolicy::Idempotent => HostToolReplayPolicy::Idempotent,
+    };
+    let concurrency = match policy.concurrency {
+        None => HostToolConcurrency::host_default(effect, replay),
+        Some(wit::HostConcurrency::Serial) => HostToolConcurrency::Serial,
+        Some(wit::HostConcurrency::BoundedRead(capacity)) => {
+            HostToolConcurrency::BoundedRead(ToolConcurrencyCapacity::new(usize::try_from(capacity).ok()?).ok()?)
+        }
+    };
+    HostToolExecutionPolicy::new(effect, concurrency, replay).ok()
 }
 
 fn presentation(presentation: &wit::Presentation) -> CallPresentation {
@@ -442,6 +528,9 @@ struct ComponentToolExecutor {
     requests: mpsc::Sender<Request>,
     clock: Arc<dyn Clock>,
     served: ServedMutations,
+    /// Which component a call to a presented tool runs, and how to speak of
+    /// what it answers in the names the model was offered.
+    presented: PresentedNames,
     staged: StagedMutations,
     invocations: InvocationRegistry,
     authority: CapabilityAuthority,
@@ -452,6 +541,7 @@ impl ComponentToolExecutor {
     fn start(
         roles: NativeToolRoles,
         served: ServedMutations,
+        presented: PresentedNames,
         clock: Arc<dyn Clock>,
         tracer: Arc<Tracer>,
     ) -> Result<Self, ComponentToolError> {
@@ -505,6 +595,7 @@ impl ComponentToolExecutor {
             requests,
             clock,
             served,
+            presented,
             staged: StagedMutations::new(),
             invocations: InvocationRegistry::default(),
             authority,
@@ -528,9 +619,16 @@ impl HostToolExecutor for ComponentToolExecutor {
     }
 
     async fn stage_file_mutation(&self, invocation: HostToolInvocation) -> Result<Option<RetainedMutation>, ToolError> {
-        if !self.served.changes_files(invocation.name.as_str()) {
+        let Some(component) = self.presented.component_of(&invocation.name) else {
+            return Ok(None);
+        };
+        if !self.served.changes_files(component) {
             return Ok(None);
         }
+        // The component is staged under its own name; the call the change is
+        // retained for keeps the name the model called, so the agent can tell
+        // the change belongs to the call it admitted.
+        let component = component.to_owned();
         let deadline_after = invocation
             .deadline
             .map(|deadline| deadline.remaining(self.clock.as_ref()));
@@ -544,7 +642,7 @@ impl HostToolExecutor for ComponentToolExecutor {
                     session_id: invocation.session_id.as_str().to_owned(),
                     turn_id: invocation.turn_id.get(),
                     id: invocation.call_id.as_str().to_owned(),
-                    name: invocation.name.as_str().to_owned(),
+                    name: component,
                     input_json: invocation.arguments_json.clone(),
                     workspace_ids: invocation.workspace_ids.clone(),
                     input_byte_length: invocation.input_bytes.get(),
@@ -552,7 +650,11 @@ impl HostToolExecutor for ComponentToolExecutor {
                     deadline_after,
                 },
             )
-            .map_err(|error| stage_error(&invocation.name, error))?;
+            .await
+            .map_err(|error| {
+                self.presented
+                    .offered_error(&invocation.name, stage_error(&invocation.name, error))
+            })?;
         let lease = StagedFileMutation::new(
             staged,
             StagedCall {
@@ -577,14 +679,23 @@ impl HostToolExecutor for ComponentToolExecutor {
     }
 
     async fn call_admitted(&self, invocation: HostToolInvocation) -> Result<ToolOutcome, ToolError> {
+        // A component's own name is not a tool the model was offered when a
+        // presentation offers it under another.
+        let Some(component) = self.presented.component_of(&invocation.name) else {
+            return Err(ToolError::InvalidArguments(format!(
+                "no tool is offered as `{}`",
+                invocation.name.as_str()
+            )));
+        };
         // The role that serves a file tool trusts its caller to have approved
         // the exact change; a call that reaches here was never staged, so it
         // carries no approval to hold the role to.
-        if self.served.changes_files(invocation.name.as_str()) {
+        if self.served.changes_files(component) {
             return Err(ToolError::Denied(
                 "a file change runs only as the staged change that was approved".to_owned(),
             ));
         }
+        let component = component.to_owned();
         let (reply, answer) = oneshot::channel();
         let call_id = invocation.call_id.clone();
         let tool_name = invocation.name.clone();
@@ -605,7 +716,7 @@ impl HostToolExecutor for ComponentToolExecutor {
                     session_id: invocation.session_id.as_str().to_owned(),
                     turn_id: invocation.turn_id.get(),
                     id: invocation.call_id.as_str().to_owned(),
-                    name: invocation.name.as_str().to_owned(),
+                    name: component,
                     input_json: invocation.arguments_json,
                     input_byte_length: invocation.input_bytes.get(),
                     approved_read: invocation.approved_read,
@@ -624,7 +735,9 @@ impl HostToolExecutor for ComponentToolExecutor {
             .map_err(|_| ToolError::Failed("the tool component worker stopped".to_owned()))?;
         let answered = match answer.await {
             Ok((Ok(outcome), sent)) => Ok(tool_outcome(outcome).reporting_network_calls(sent)),
-            Ok((Err(error), sent)) => Err(tool_error(error).with_network_calls(sent)),
+            Ok((Err(error), sent)) => Err(self
+                .presented
+                .offered_error(&tool_name, tool_error(error).with_network_calls(sent))),
             Err(oneshot::Canceled) => Err(ToolError::Failed("the tool component worker stopped".to_owned())),
         };
         trace_event!(

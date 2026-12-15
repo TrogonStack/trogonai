@@ -9,6 +9,7 @@
 //! directory they are also written as JSON Lines, and `mise run tla:harness-traces`
 //! has `everystate conform` confirm the model admits each one.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",

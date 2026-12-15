@@ -1,5 +1,7 @@
 //! Interrupted approvals cannot keep a freshly resumed native turn blocked.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::time::{Duration, Instant};
 
 #[path = "../../trogonai-harness-cli/tests/support/pty_harness.rs"]
@@ -12,6 +14,10 @@ use terminal_acceptance_tests as terminal_acceptance;
 use pty_harness::{AcceptancePty, read_master_for, tool_result, write_master};
 use std::io::Read as _;
 use terminal_acceptance::{Profile, Provider, Reply};
+
+/// Tells a stuck delegation from a slow one: a delegating turn syncs about 80
+/// files, which takes over five seconds on a busy encrypted Linux disk.
+const DELEGATION_BUDGET: Duration = Duration::from_secs(30);
 
 #[test]
 fn a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen() {
@@ -41,25 +47,16 @@ fn a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen() {
     first.submit("Save the root session.");
     first.until("MANAGED_SEED");
     let session = profile.only_session_id();
-    let session_id = trogonai_harness_types::SessionId::new(&session).unwrap();
     let session_root = profile.home().join(".trogonai-agent/sessions").join(&session);
-    let directory = trogonai_harness_host_native::open_private_dir(&session_root).unwrap();
-    let load_seed = || {
-        assert!(std::fs::metadata(session_root.join("events.jsonl")).unwrap().len() <= 1024 * 1024);
-        futures_executor::block_on(trogonai_harness_session::migration::load_schema_v3_read_only(
-            directory.as_ref(),
-            &session_id,
-        ))
-    };
-    let has_seed = |import: &trogonai_harness_session::migration::SchemaV3Import| {
-        import.state.history.turns().iter().any(|turn| {
+    let has_seed = |turns: &[trogonai_harness_types::HistoryTurn]| {
+        turns.iter().any(|turn| {
             turn.user().is_some_and(|user| user.text == "Save the root session.")
                 && turn.assistant_text() == Some("MANAGED_SEED")
         })
     };
     let seed_deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        if profile.committed_turn_count() >= 1 && load_seed().as_ref().is_ok_and(has_seed) {
+        if has_seed(&profile.saved_turns()) {
             break;
         }
         assert!(
@@ -71,14 +68,14 @@ fn a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen() {
     assert!(Instant::now() < seed_deadline);
     first.crash();
     let after_crash_started = Instant::now();
-    let after_crash = load_seed().expect("the committed seed remains readable after crash");
+    let after_crash = terminal_acceptance::saved_session_state(&session_root);
     assert!(
-        has_seed(&after_crash),
+        has_seed(after_crash.history.turns()),
         "the exact seed must remain in the authoritative committed prefix after crash"
     );
     assert!(after_crash_started.elapsed() < Duration::from_secs(5));
     let started = Instant::now();
-    let deadline = started + Duration::from_secs(5);
+    let deadline = started + DELEGATION_BUDGET;
     let stdout_path = profile.home().join("headless-delegation-stdout.internal.trogonai.md");
     let stderr_path = profile.home().join("headless-delegation-stderr.internal.trogonai.md");
     #[cfg(target_os = "macos")]
@@ -125,7 +122,7 @@ fn a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen() {
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("the headless delegation must finish and be reaped within five seconds");
+            panic!("the headless delegation must finish and be reaped within {DELEGATION_BUDGET:?}");
         }
         std::thread::sleep(Duration::from_millis(10));
     };
@@ -162,7 +159,7 @@ fn a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen() {
         .len()
     };
     assert_eq!(committed_root_count(), 2);
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(started.elapsed() < DELEGATION_BUDGET);
     let resumed = AcceptancePty::start_with_watchdog(
         TEST,
         &profile,
@@ -172,22 +169,10 @@ fn a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen() {
     );
     assert_eq!(provider.request_count(), 5);
     assert_eq!(committed_root_count(), 2);
-    committed_root(&profile, &resumed, &session, 2);
-    let reopened_events = std::fs::read_to_string(
-        profile
-            .home()
-            .join(".trogonai-agent/sessions")
-            .join(&session)
-            .join("events.jsonl"),
-    )
-    .unwrap();
-    let previous_commits = reopened_events
-        .lines()
-        .filter(|line| line.contains("\"turn_completed\"") || line.contains("\"kind\":\"history_turn_committed\""))
-        .count();
+    committed_root(&profile, &resumed, &session, "PARENT_ASK_REFUSED");
     resumed.submit("Continue without delegating or executing anything.");
     resumed.until("REOPEN_WITHOUT_CHILD_AUTHORITY");
-    committed_root(&profile, &resumed, &session, previous_commits + 1);
+    committed_root(&profile, &resumed, &session, "REOPEN_WITHOUT_CHILD_AUTHORITY");
     resumed.finish();
     assert_eq!(provider.request_count(), 6);
     assert!(!effect.exists());
@@ -224,12 +209,12 @@ fn an_interactive_managed_child_is_refused_without_answer_delivery_on_reopen() {
     committed(&profile, &first, 1);
     let session = profile.only_session_id();
     first.submit("Delegate the fixture command to a child.");
-    let refused_turn = first.until("PARENT_ASK_REFUSED");
+    let refused_turn = first.until_within("PARENT_ASK_REFUSED", DELEGATION_BUDGET);
     assert!(
         !pty_harness::contains(&refused_turn, b"3 deny  (Enter confirms"),
         "an unavailable child answer route must refuse without offering an approval"
     );
-    committed_root(&profile, &first, &session, 2);
+    committed_root(&profile, &first, &session, "PARENT_ASK_REFUSED");
     assert_eq!(provider.request_count(), 5);
     let refused = tool_result(&provider.request(3), "child-ask");
     let refused: serde_json::Value = serde_json::from_str(&refused).unwrap();
@@ -246,43 +231,27 @@ fn an_interactive_managed_child_is_refused_without_answer_delivery_on_reopen() {
         Duration::from_secs(30),
     );
     assert_eq!(provider.request_count(), 5);
-    let reopened_events = std::fs::read_to_string(
-        profile
-            .home()
-            .join(".trogonai-agent/sessions")
-            .join(&session)
-            .join("events.jsonl"),
-    )
-    .unwrap();
-    let previous_commits = reopened_events
-        .lines()
-        .filter(|line| line.contains("\"turn_completed\"") || line.contains("\"kind\":\"history_turn_committed\""))
-        .count();
     resumed.submit("Continue without delegating or executing anything.");
     resumed.until("REOPEN_WITHOUT_CHILD_AUTHORITY");
-    committed_root(&profile, &resumed, &session, previous_commits + 1);
+    committed_root(&profile, &resumed, &session, "REOPEN_WITHOUT_CHILD_AUTHORITY");
     resumed.finish();
     assert_eq!(provider.request_count(), 6);
     assert!(!effect.exists());
     terminal_acceptance::persist_requests(&profile, &provider);
 }
 
-fn committed_root(profile: &Profile, terminal: &AcceptancePty, session: &str, count: usize) {
-    let path = profile
-        .home()
-        .join(".trogonai-agent/sessions")
-        .join(session)
-        .join("events.jsonl");
+/// Waits for a commit at or after the turn's reply. A reopened session
+/// rewrites its log into another format, so counting commits across a reopen
+/// does not work; the reply's position holds in both formats.
+fn committed_root(profile: &Profile, terminal: &AcceptancePty, session: &str, reply: &str) {
+    let path = profile.events_path(session);
     let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let events = std::fs::read_to_string(&path).unwrap();
-        let completed = events
-            .lines()
-            .filter(|line| line.contains("\"turn_completed\"") || line.contains("\"kind\":\"history_turn_committed\""))
-            .count();
-        if completed >= count {
-            return;
-        }
+    while !std::fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .skip_while(|line| !line.contains(reply))
+        .any(terminal_acceptance::is_turn_commit)
+    {
         assert!(Instant::now() < deadline, "the root turn must commit");
         read_master_for(&terminal.master, Duration::from_millis(20));
     }

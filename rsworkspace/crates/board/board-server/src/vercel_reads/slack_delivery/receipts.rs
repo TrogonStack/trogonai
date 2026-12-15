@@ -58,9 +58,9 @@ fn sync_cause<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ConnectorSyn
 }
 
 #[derive(Deserialize)]
-pub(super) struct External {
-    pub thread: String,
-    pub message: String,
+struct External {
+    thread: String,
+    message: String,
 }
 
 #[derive(Default)]
@@ -95,18 +95,6 @@ impl NullableFiles {
 
 fn valid_external(value: &str) -> bool {
     !value.is_empty() && value.encode_utf16().count() <= 300 && !value.contains('\0')
-}
-
-impl Receipt {
-    pub(super) fn legacy_message(&self) -> Option<(&str, &str, &External)> {
-        match &self.action {
-            Action::Message {
-                external,
-                files: SentFiles::Unspecified,
-            } => Some((&self.message, self.target.as_str(), external)),
-            _ => None,
-        }
-    }
 }
 
 impl TryFrom<Receipt> for ConnectorReceiptInput {

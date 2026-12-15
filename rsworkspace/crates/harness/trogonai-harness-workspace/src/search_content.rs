@@ -37,8 +37,8 @@ impl SearchContentLimits {
 impl Default for SearchContentLimits {
     fn default() -> Self {
         Self::new(
-            NonZeroUsize::new(10 * 1024 * 1024).unwrap(),
-            NonZeroUsize::new(160 * 1024 * 1024).unwrap(),
+            const { NonZeroUsize::new(10 * 1024 * 1024).unwrap() },
+            const { NonZeroUsize::new(160 * 1024 * 1024).unwrap() },
         )
     }
 }

@@ -969,6 +969,4 @@ pub mod purpose_custody {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::purpose_custody::Custody;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::purpose_custody::Custody as CustodyView;
 }

@@ -188,10 +188,52 @@ impl Schedules {
                 {
                     due.push((target.board, target.schedule))
                 }
-                _ => self.retire(&target.board, &target.schedule, target.due_at_ms).await?,
+                _ if self.release(&target.board, &target.schedule, target.due_at_ms).await? => {
+                    self.retire(&target.board, &target.schedule, target.due_at_ms).await?
+                }
+                // The lane still holds a command, so the timer stays and keeps the schedule
+                // stepping until a step settles it.
+                _ => {
+                    let entry = (target.board, target.schedule);
+                    if !due.contains(&entry) {
+                        due.push(entry);
+                    }
+                }
             }
         }
         Ok(due)
+    }
+
+    /// Whether the timer of occurrence `due`, which the schedule moved past, may be retired.
+    ///
+    /// The timer is what brings a schedule back to a step, so it outlives any command the lane
+    /// still holds for the schedule: a step that crashed after recording one is settled by a later
+    /// tick once its lease lapses. Before the timer goes, the lane records the occurrence as
+    /// skipped, so a step that read the schedule before it moved past cannot record a command for
+    /// the occurrence after its timer is gone.
+    async fn release(&self, board: &str, id: &str, due: u64) -> Result<bool> {
+        let lane = self.reactor.lane(board, id).await?;
+        if lane.pending.is_none()
+            && lane
+                .after
+                .as_deref()
+                .and_then(|step| step.parse::<u64>().ok())
+                .is_some_and(|after| after >= due)
+        {
+            return Ok(true);
+        }
+        let skipped = self
+            .reactor
+            .settle(
+                board,
+                id,
+                lane.after.as_deref(),
+                &due.to_string(),
+                StepOutcome::Skipped,
+                None,
+            )
+            .await?;
+        Ok(matches!(skipped, Ok(()) | Err(ReactorDecideError::Settled(_))))
     }
 
     pub(crate) async fn load(store: &Store, board: &str, id: &str) -> Result<ScheduleView> {
@@ -238,6 +280,7 @@ impl Schedules {
             return Ok(());
         }
         let create = CreateSchedule {
+            catchup_window: None,
             id: timer_id.parse()?,
             status: ScheduleEventStatus::Scheduled,
             schedule: Schedule::At { at },
@@ -259,7 +302,7 @@ impl Schedules {
     }
 
     pub async fn create(&self, board: &str, id: &str, caller: &Caller, spec: ScheduleSpec) -> Result<ScheduleView> {
-        self.create_with_attachments(board, id, caller, spec, Vec::new()).await
+        Box::pin(self.create_with_attachments(board, id, caller, spec, Vec::new())).await
     }
 
     pub async fn create_with_attachments(
@@ -270,8 +313,7 @@ impl Schedules {
         spec: ScheduleSpec,
         attachment_ids: Vec<String>,
     ) -> Result<ScheduleView> {
-        self.create_with_metadata(board, id, caller, spec, None, attachment_ids)
-            .await
+        Box::pin(self.create_with_metadata(board, id, caller, spec, None, attachment_ids)).await
     }
 
     pub async fn create_vercel(
@@ -287,8 +329,7 @@ impl Schedules {
             author_profile: caller.profile_details.clone(),
             scope: options.scope,
         };
-        self.create_with_metadata(board, id, caller, spec, Some(metadata), options.attachment_ids)
-            .await
+        Box::pin(self.create_with_metadata(board, id, caller, spec, Some(metadata), options.attachment_ids)).await
     }
 
     async fn create_with_metadata(
@@ -303,7 +344,7 @@ impl Schedules {
         ensure!(valid_id(id, "sch-"), "invalid schedule id");
         spec.validate()?;
         if let ScheduleTarget::Reply { thread } = &mut spec.target {
-            *thread = self.store.resolve_thread_id(board, &caller.access, thread).await?;
+            *thread = Box::pin(self.store.resolve_thread_id(board, &caller.access, thread)).await?;
         }
         let channel = match &spec.target {
             ScheduleTarget::Post { channel } => channel.clone(),
@@ -767,6 +808,9 @@ impl Schedules {
             StepCommand::DeliverOccurrence | StepCommand::DeliverEvent | StepCommand::DeadLetterEvent => {
                 anyhow::bail!("{command:?} does not withdraw a schedule occurrence")
             }
+            StepCommand::ImportAttachment | StepCommand::RetryAttachment | StepCommand::AwaitAttachment => {
+                anyhow::bail!("{command:?} does not withdraw a schedule occurrence")
+            }
         };
         let applied = Box::pin(self.apply(occurrence, SCHEDULER_ACTOR, event)).await?;
         reactors::fault(&occurrence.board, FaultPoint::Ran).await?;
@@ -1018,8 +1062,9 @@ fn schedule_pending(occurrence: &Occurrence, command: StepCommand, lease_until_m
         command,
         command_id: occurrence.key.clone(),
         failures: 0,
-        attempt: ulid::Ulid::new().to_string(),
+        attempt: ulid::Ulid::generate().to_string(),
         lease_until_ms,
+        retry_floor: None,
     }
 }
 
@@ -1062,6 +1107,9 @@ fn implied(command: StepCommand) -> StepOutcome {
         StepCommand::CancelOccurrence => StepOutcome::Canceled,
         StepCommand::DeliverOccurrence | StepCommand::DeliverEvent | StepCommand::DeadLetterEvent => {
             StepOutcome::Delivered
+        }
+        StepCommand::ImportAttachment | StepCommand::RetryAttachment | StepCommand::AwaitAttachment => {
+            StepOutcome::Skipped
         }
     }
 }

@@ -12,7 +12,6 @@ fn bound() -> v1::RequestBound {
         thread: "thr-1".into(),
         reply: Some("msg-1".into()),
         fingerprint: vec![7; 32],
-        imported: true,
     }
 }
 

@@ -31,7 +31,7 @@ pub enum TerminalOutcome {
     OutcomeUnknown { reason: String },
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RelayInvocationState {
     phase: RelayPhase,
     key: Option<RelayInvocationKey>,
@@ -39,6 +39,7 @@ pub struct RelayInvocationState {
     owner_fence: u64,
     restore_epoch: u64,
     max_acknowledged_expiry: Option<i64>,
+    workload: bool,
     acceptance: Option<AcceptanceRecorded>,
     terminal_event_id: Option<String>,
     terminal: Option<TerminalOutcome>,
@@ -71,8 +72,17 @@ impl RelayInvocationState {
         self.max_acknowledged_expiry
     }
 
+    #[must_use]
+    pub const fn is_workload(&self) -> bool {
+        self.workload
+    }
+
     pub const fn acceptance(&self) -> Option<&AcceptanceRecorded> {
         self.acceptance.as_ref()
+    }
+
+    pub fn workload_use(&self) -> Option<&trogonai_proto::connections::audit::v1alpha1::WorkloadUse> {
+        self.acceptance.as_ref()?.workload_use.as_ref()
     }
 
     pub fn acceptance_event_id(&self) -> Option<&str> {
@@ -134,6 +144,7 @@ impl RelayInvocationState {
             owner_fence: claimed.owner_fence,
             restore_epoch: claimed.restore_epoch,
             max_acknowledged_expiry: claimed.max_acknowledged_expiry,
+            workload: claimed.workload,
             acceptance: None,
             terminal_event_id: None,
             terminal: None,

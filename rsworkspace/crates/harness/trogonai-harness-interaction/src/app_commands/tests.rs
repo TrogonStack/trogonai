@@ -2,9 +2,6 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use trogonai_harness_host::{ClipboardError, NoClipboard};
-use trogonai_harness_tooling::TRACE_CAPACITY;
-use trogonai_harness_types::history::AssistantHistoryTurn;
-use trogonai_harness_types::{ToolCall, ToolName, UserTurn};
 
 use super::*;
 
@@ -82,41 +79,6 @@ fn trace_notice_distinguishes_file_outcomes_without_a_feedback_cta() {
 }
 
 #[test]
-fn retained_protocol_diagnostics_are_masked_only_for_display() {
-    let raw = "request failed Authorization: Bearer sk-abcdefghijklmnop".to_owned();
-    let displayed = masked_display_diagnostic(raw.clone());
-
-    assert_eq!(displayed, "request failed Authorization: [redacted]");
-    assert!(raw.contains("sk-abcdefghijklmnop"));
-}
-
-#[test]
-fn session_title_summary_reports_retained_generation_outcome() {
-    let idle = write_session_title_summary(SessionTitleGenerationSummary {
-        setting_enabled: Some(true),
-        status: "none",
-        ..SessionTitleGenerationSummary::default()
-    });
-    assert!(idle.contains("setting: true"));
-    assert!(idle.contains("title: (none)"));
-    assert!(idle.contains("generation: status=none"));
-
-    let failed = write_session_title_summary(SessionTitleGenerationSummary {
-        setting_enabled: Some(true),
-        status: "failed",
-        session_id: Some("abc123sess"),
-        model: Some("openai/gpt-5.6-luna"),
-        reason: Some("transport_error"),
-        detail: Some("ConnectionRefused"),
-        elapsed_ms: Some(15_001),
-        ..SessionTitleGenerationSummary::default()
-    });
-    assert!(failed.contains(
-            "generation: status=failed session=abc123sess model=openai/gpt-5.6-luna reason=transport_error detail=ConnectionRefused elapsed=15001ms"
-        ));
-}
-
-#[test]
 fn trace_text_strips_ansi_filters_banners_and_masks_secrets() {
     let rendered = render_timeline_entry_body("\x1b[31mvisible\x1b[0m\r\n░░░\nPASSWORD=abcdefghijklmnop\n---");
     assert!(rendered.contains("visible"));
@@ -142,7 +104,6 @@ struct Admission {
     processing: bool,
     held: bool,
     releases: usize,
-    refreshes: usize,
 }
 
 impl WorkspaceMutationHost for Admission {
@@ -166,27 +127,6 @@ impl WorkspaceMutationHost for Admission {
         self.held = false;
         self.releases += 1;
     }
-}
-
-#[test]
-fn workspace_refresh_waits_for_stream_review_and_processing_to_finish() {
-    for blocked in 0..3 {
-        let mut host = Admission {
-            stream: blocked == 0,
-            review: blocked == 1,
-            processing: blocked == 2,
-            ..Admission::default()
-        };
-        refresh_workspace_availability_for_list(&mut host, |host| host.refreshes += 1);
-        assert_eq!(host.refreshes, 0);
-        assert_eq!(host.releases, 0);
-    }
-
-    let mut idle = Admission::default();
-    refresh_workspace_availability_for_list(&mut idle, |host| host.refreshes += 1);
-    assert_eq!(idle.refreshes, 1);
-    assert_eq!(idle.releases, 1);
-    assert!(!idle.held);
 }
 
 #[derive(Default)]
@@ -360,28 +300,6 @@ fn settings_snapshot_preserves_every_live_field() {
 }
 
 #[test]
-fn settings_changes_update_runtime_before_persisting_and_announce_state() {
-    let mut host = SettingsHost::default();
-    apply_settings_catalog_change(&mut host, Change::CollapseToolCalls(true)).expect("change applies");
-    assert!(host.state.collapse_tool_calls);
-    assert_eq!(host.persisted[0].0, "collapse tool calls");
-    assert_eq!(host.persisted[0].1.collapse_tool_calls, Some(true));
-    assert!(host.persisted[0].2);
-    assert!(host.persisted[0].3);
-    assert_eq!(host.transcript, 1);
-}
-
-#[test]
-fn menu_changes_suppress_routine_save_notices_and_redraw_once() {
-    let mut host = SettingsHost::default();
-    apply_settings_catalog_menu_change(&mut host, Change::StatuslineWorkspace(true)).expect("change applies");
-    assert!(host.state.statusline_workspace);
-    assert!(!host.persisted[0].3);
-    assert!(host.notices.is_empty());
-    assert_eq!(host.footer, 1);
-}
-
-#[test]
 fn sound_choices_persist_canonical_public_values() {
     let mut host = SettingsHost::default();
     handle_notifications_command(&mut host, SoundLevel::Max).expect("sound applies");
@@ -420,46 +338,6 @@ fn copy_routes_exact_reply_bytes_and_reports_missing_or_failed_hosts() {
 }
 
 #[test]
-fn statusline_parser_and_toggle_use_contract_names() {
-    assert_eq!(parse_statusline_item(" context "), Some(StatuslineItem::Context));
-    assert_eq!(parse_statusline_item("unknown"), None);
-    assert_eq!(
-        statusline_item_for_setting(SettingId::StatuslineSession),
-        Some(StatuslineItem::Session)
-    );
-
-    let mut host = SettingsHost {
-        state: SettingsCatalogState {
-            statusline_workspace: true,
-            ..SettingsCatalogState::default()
-        },
-        ..SettingsHost::default()
-    };
-    handle_statusline_slash_command(&mut host, "workspace").expect("toggle applies");
-    assert!(!host.state.statusline_workspace);
-    assert_eq!(host.notices[0].body, "workspace: off");
-}
-
-#[test]
-fn statusline_plan_turns_the_plan_limit_on_and_saves_it_under_plan() {
-    assert_eq!(parse_statusline_item("plan"), Some(StatuslineItem::Plan));
-    assert_eq!(
-        statusline_item_for_setting(SettingId::StatuslinePlan),
-        Some(StatuslineItem::Plan)
-    );
-    let mut host = SettingsHost::default();
-
-    handle_statusline_slash_command(&mut host, "plan").expect("toggle applies");
-
-    assert!(host.state.statusline_plan);
-    assert_eq!(host.notices[0].body, "plan: on");
-    let saved = host.persisted[0].1.statusline_item.expect("a status-line write");
-    assert_eq!(saved.item, StatuslineItem::Plan);
-    assert!(saved.enabled);
-    assert_eq!(saved.item.label(), "plan");
-}
-
-#[test]
 fn statusline_usage_names_the_command_without_a_duplicate_topic() {
     let mut host = SettingsHost::default();
 
@@ -480,70 +358,6 @@ fn trace_text_normalizes_internal_search_aliases() {
     assert_eq!(
         neutralized,
         "name=web_search call_id=web_search_0 fallback=web_search legacy=web_search visible=web_search"
-    );
-}
-
-#[test]
-fn trace_provider_tool_projection_keeps_the_most_recent_bounded_calls() {
-    let call_count = TRACE_CAPACITY + 1;
-    let mut calls = Vec::with_capacity(call_count);
-    for index in 0..call_count {
-        let id = if index == 0 {
-            "oldest"
-        } else if index + 1 == call_count {
-            "newest"
-        } else {
-            "middle"
-        };
-        calls.push(ToolCall::provider_executed(
-            ToolCallId::new(id).expect("call id"),
-            ToolName::new("exa_search").expect("tool name"),
-            "{}".to_owned(),
-            String::new(),
-        ));
-    }
-    let mut turn = AssistantHistoryTurn::new(UserTurn::new("search"), "answer");
-    turn.execution.tool_steps = vec![trogonai_harness_types::ToolExecutionStep::new(calls, Vec::new())];
-    let turn = HistoryTurn::Assistant(Box::new(turn));
-    let mut summaries = vec![
-        ProviderToolCallSummary {
-            call_id: ToolCallId::new("placeholder").expect("call id"),
-            status: None,
-        };
-        TRACE_CAPACITY
-    ];
-    let count = project_provider_tool_calls(std::slice::from_ref(&turn), &mut summaries);
-    assert_eq!(count, TRACE_CAPACITY);
-    assert_eq!(summaries[0].call_id.as_str(), "middle");
-    assert_eq!(summaries[count - 1].call_id.as_str(), "newest");
-}
-
-#[test]
-fn trace_labels_observed_and_billed_search_usage_independently() {
-    assert_eq!(
-        write_search_usage_summary(3, 1),
-        "web_search_requests_total: 3 (observed)\n\
-             billable_web_search_calls: 1 (billed)\n"
-    );
-}
-
-#[test]
-fn mcp_reload_notice_matches_contract_shapes() {
-    assert_eq!(
-        format_mcp_published_reload(McpPublishedReloadNotice {
-            health: McpReloadHealth::Ready,
-            configured_server_count: 0,
-            unavailable_server_names: &[],
-        }),
-        "MCP configuration reloaded. No servers are configured."
-    );
-    assert_eq!(
-        format_mcp_published_reload(McpPublishedReloadNotice {
-            health: McpReloadHealth::Degraded,
-            configured_server_count: 2,
-            unavailable_server_names: &["alpha"],
-        }),
-        "MCP configuration reloaded, but server 'alpha' is unavailable. Run /mcp list for details."
     );
 }
 

@@ -811,6 +811,4 @@ pub mod agent {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::agent::ForkOrigin;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::agent::ForkOrigin as ForkOriginView;
 }
