@@ -8,14 +8,7 @@ use std::task::{Context, Poll};
 use async_nats::{Client, Message, Subscriber};
 use futures::Stream;
 
-use crate::{DispatchVerifier, VerifiedVerbScope};
-
-/// The error body a refused request's sender receives.
-#[derive(serde::Serialize)]
-struct RefusalBody {
-    error: &'static str,
-    message: String,
-}
+use crate::{DispatchAuthRefusal, DispatchVerifier, VerifiedVerbScope};
 
 /// A subscription that refuses unverified signed requests.
 pub struct VerifiedSubscriber {
@@ -43,11 +36,7 @@ impl VerifiedSubscriber {
         };
         if let Some(reply) = message.reply.clone() {
             let client = self.client.clone();
-            let body = serde_json::to_string(&RefusalBody {
-                error: "dispatch_auth",
-                message: error.to_string(),
-            })
-            .unwrap_or_default();
+            let body = serde_json::to_string(&DispatchAuthRefusal::new(error.to_string())).unwrap_or_default();
             tokio::spawn(async move {
                 let _ = client.publish(reply, body.into()).await;
             });

@@ -661,6 +661,11 @@ mod rollback_flow_tests;
     dylint_lib = "trogon_dylint_lints",
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
 )]
+mod cleanup_refusal;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(test_module_naming, reason = "the test module is named for the behavior it covers")
+)]
 mod command_bounds;
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
