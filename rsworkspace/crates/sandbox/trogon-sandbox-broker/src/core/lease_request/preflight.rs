@@ -332,8 +332,10 @@ impl BrokerCore {
             }
 
             // A lease that turned snapshots off is never auto-captured, even
-            // under a name; it still reconnects by name while it runs.
-            if req.persistent.is_persistent()
+            // under a name; it still reconnects by name while it runs. A
+            // request a dormant holder answers creates nothing to persist.
+            if dormant_holder.is_none()
+                && req.persistent.is_persistent()
                 && req.spec.retention().snapshots == SnapshotCaptureAccess::Allowed
                 && matches!(req.spec.image(), SandboxImage::Registry { .. })
                 && req.spec.snapshot_out().is_none()

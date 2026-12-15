@@ -279,6 +279,19 @@ async fn a_name_whose_holder_is_paused_or_dormant_keeps_the_holder() -> TestResu
 }
 
 #[tokio::test]
+async fn a_dormant_holder_answers_before_snapshot_persistence_is_checked() -> TestResult {
+    let (core, holder, _) = ask_for_a_name_whose_holder_is(LeaseStatus::Suspended).await?;
+    // Automatic persistence refuses this provider mix, but a request for a
+    // dormant holder's name creates nothing to persist.
+    let mut request = make_request(vec![ProviderKind::Firecracker, ProviderKind::Mock])?;
+    request.name = Some(LeaseName::new("workspace")?);
+    request.idempotency_key = LeaseRequestKey::new("third-key")?;
+    let response = core.handle_lease_request(request).await;
+    assert!(says_holder_is_not_running(&response, &holder), "{response:?}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_name_whose_holder_is_ending_or_ended_is_taken_over() -> TestResult {
     for status in [LeaseStatus::Cancelling, LeaseStatus::Released, LeaseStatus::Failed] {
         let (core, holder, response) = ask_for_a_name_whose_holder_is(status).await?;
