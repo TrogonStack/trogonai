@@ -112,3 +112,124 @@ fn a_wildcard_matches_within_one_segment() {
     assert!(wildcard("trogonai_*", "trogonai_harness"));
     assert!(!wildcard("trogonai_*", "other"));
 }
+
+#[test]
+fn skills_the_loader_would_skip_are_errors_with_the_loader_reason() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/AGENTS.md", "ok\n")
+        .with_file(
+            "/w/.agents/skills/bad/SKILL.md",
+            "---\nname: unclosed\ndescription: never closes\nbody\n",
+        )
+        .with_file("/w/.agents/skills/noname/SKILL.md", "---\nname: \"\"\n---\nbody\n")
+        .with_file("/w/.agents/skills/good/SKILL.md", "---\nname: good\n---\nbody\n");
+    let report = lint_memory(&fs);
+    assert_eq!(
+        codes(&report),
+        [
+            (".agents/skills/bad/SKILL.md".to_owned(), Code::InvalidSkill),
+            (".agents/skills/noname/SKILL.md".to_owned(), Code::InvalidSkill),
+        ]
+    );
+    assert!(report.has_errors());
+
+    let text = crate::render::text(&report);
+    assert!(
+        text.contains(
+            ".agents/skills/bad/SKILL.md:1:1: error[invalid-skill]: the agent skips this skill because its metadata is invalid (missing_closing_delimiter)"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            ".agents/skills/noname/SKILL.md:1:1: error[invalid-skill]: the agent skips this skill because its metadata is invalid (missing_name)"
+        ),
+        "{text}"
+    );
+
+    let json = crate::render::json(&report);
+    assert_eq!(json["errors"], 2);
+    assert_eq!(json["findings"][0]["path"], ".agents/skills/bad/SKILL.md");
+    assert_eq!(json["findings"][0]["code"], "invalid-skill");
+    assert_eq!(json["findings"][0]["severity"], "error");
+    assert_eq!(json["findings"][1]["path"], ".agents/skills/noname/SKILL.md");
+    assert_eq!(json["findings"][1]["code"], "invalid-skill");
+}
+
+#[test]
+fn a_named_skill_file_the_loader_would_skip_is_an_error() {
+    let fs = MemoryFileSystem::new().with_file("/w/.agents/skills/x/SKILL.md", "---\nname: x\n");
+    let report = block_on(lint_workspace(
+        &fs,
+        Path::new("/w"),
+        &[PathBuf::from("/w/.agents/skills/x/SKILL.md")],
+        Options::default(),
+        GatherLimits::default(),
+    ))
+    .expect("readable");
+    assert_eq!(
+        codes(&report),
+        [(".agents/skills/x/SKILL.md".to_owned(), Code::InvalidSkill)]
+    );
+}
+
+#[test]
+fn a_skill_file_that_is_a_link_is_an_error_because_the_loader_reads_only_regular_files() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/shared/SKILL.md", "---\nname: linked\n---\nbody\n")
+        .with_directory("/w/.agents/skills/linked")
+        .with_link("/w/.agents/skills/linked/SKILL.md", "/w/shared/SKILL.md");
+    let report = lint_memory(&fs);
+    assert_eq!(
+        codes(&report),
+        [(".agents/skills/linked/SKILL.md".to_owned(), Code::InvalidSkill)]
+    );
+    assert!(
+        crate::render::text(&report).contains("SKILL.md is unreadable or not a regular file"),
+        "{}",
+        crate::render::text(&report)
+    );
+
+    let discovery = block_on(trogonai_harness_skills::load_visible_skills(
+        &fs,
+        Some(Path::new("/w")),
+        None,
+        Path::new("/managed"),
+        &trogonai_harness_skills::ROOT_POLICY,
+    ));
+    assert!(discovery.skills.is_empty(), "{discovery:?}");
+    assert_eq!(
+        discovery
+            .diagnostics
+            .iter()
+            .map(|d| (d.path.clone(), d.cause))
+            .collect::<Vec<_>>(),
+        [(
+            PathBuf::from("/w/.agents/skills/linked"),
+            trogonai_harness_skills::SkillDiagnosticCause::Unreadable
+        )]
+    );
+}
+
+#[test]
+fn a_dangling_skill_file_link_is_an_error_and_the_other_skills_are_still_reported() {
+    let fs = MemoryFileSystem::new()
+        .with_directory("/w/.agents/skills/dangling")
+        .with_link("/w/.agents/skills/dangling/SKILL.md", "/w/gone/SKILL.md")
+        .with_file("/w/.agents/skills/noname/SKILL.md", "---\nname: \"\"\n---\nbody\n");
+    let report = lint_memory(&fs);
+    assert_eq!(
+        codes(&report),
+        [
+            (".agents/skills/dangling/SKILL.md".to_owned(), Code::InvalidSkill),
+            (".agents/skills/noname/SKILL.md".to_owned(), Code::InvalidSkill),
+        ]
+    );
+    assert!(
+        crate::render::text(&report).contains(
+            ".agents/skills/dangling/SKILL.md:1:1: error[invalid-skill]: the agent skips this skill because SKILL.md is unreadable or not a regular file"
+        ),
+        "{}",
+        crate::render::text(&report)
+    );
+}

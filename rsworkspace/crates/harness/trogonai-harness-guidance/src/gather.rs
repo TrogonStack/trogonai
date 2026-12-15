@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use trogonai_harness_host::fs::{FileSystem, FsError};
-use trogonai_harness_skills::DEFAULT_SKILL_RESOURCE;
 use trogonai_harness_skills::roots::WORKSPACE_ROOTS;
+use trogonai_harness_skills::{DEFAULT_SKILL_RESOURCE, SkillDiagnosticCause, skill_file_refusal};
 
 use crate::check::{Options, Report, lint, probes};
 use crate::constants::{ALWAYS_IGNORED, MISE_CONFIGS, MISE_TASK_DIRS};
@@ -129,14 +129,26 @@ pub async fn gather(
 
     let mut documents = Vec::new();
     for relative in files {
-        let bytes = fs
-            .read(&root.join(&relative))
-            .await
-            .map_err(|source| GatherError::Unreadable {
-                path: relative.clone(),
-                source,
-            })?;
         let kind = DocumentKind::from_file_name(&file_name(&relative));
+        let refused = match kind {
+            DocumentKind::Skill => skill_refusal(fs, root, &relative).await,
+            _ => None,
+        };
+        let bytes = match (fs.read(&root.join(&relative)).await, refused) {
+            (Ok(bytes), _) => bytes,
+            // A skill the loader refuses is still reported when its body
+            // cannot be read, such as a `SKILL.md` link to nothing.
+            (Err(_), Some(_)) => Vec::new(),
+            (Err(source), None) => {
+                return Err(GatherError::Unreadable {
+                    path: relative.clone(),
+                    source,
+                });
+            }
+        };
+        if let Some(cause) = refused {
+            facts.skipped_skills.insert(relative.clone(), cause);
+        }
         documents.push(Document::from_bytes(relative, kind, bytes));
     }
 
@@ -302,6 +314,13 @@ async fn skill_files(fs: &dyn FileSystem, root: &Path, skill_root: &Path, files:
             files.insert(relative);
         }
     }
+}
+
+/// Why the skill loader would skip the `SKILL.md` at `relative`, judged from
+/// the entry itself before its body is read.
+async fn skill_refusal(fs: &dyn FileSystem, root: &Path, relative: &Path) -> Option<SkillDiagnosticCause> {
+    let fallback_name = file_name(relative.parent().unwrap_or(Path::new("")));
+    skill_file_refusal(fs, &root.join(relative), &fallback_name).await
 }
 
 /// Every mise task the root defines, inline or as a file. Unknown when there
