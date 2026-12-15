@@ -12,11 +12,15 @@ use trogonai_harness_gateway::{Capabilities, ChatUrl, GatewayMetadata, GatewayPr
 use trogonai_harness_host::NoSecretStore;
 use trogonai_harness_host::memory::{MemoryFileSystem, OfflineTransport};
 use trogonai_harness_style::{
-    ComposeInputs, InstructionPlacement, InstructionTrust, OpeningDocs, OpeningModel, OutputShape, SessionFiles, compose, compose_opening, named_reasoning,
+    ComposeInputs, InstructionPlacement, InstructionTrust, OpeningDocs, OpeningModel, OutputShape, SessionFiles,
+    compose, compose_opening, named_reasoning,
 };
 use trogonai_harness_types::{ContentHash, Credential, ModelId, ReasoningEffort};
 
-use super::{PI_INSTRUCTION_FILES, PI_SYSTEM_PROMPT, pi, pi_append_candidates, pi_instructions, pi_opening, pi_replace_candidates, pi_skill_roots};
+use super::{
+    PI_INSTRUCTION_FILES, PI_SYSTEM_PROMPT, pi, pi_append_candidates, pi_instructions, pi_opening,
+    pi_replace_candidates, pi_skill_roots,
+};
 
 #[test]
 fn the_prompt_is_the_identity_and_nothing_else() {
@@ -39,7 +43,11 @@ fn pi_default_sections_match_the_pinned_renderer_with_all_host_facts() {
         docs: Path::new("/package/docs"),
         examples: Path::new("/package/examples"),
     });
-    opening.facts.model = Some(OpeningModel { id: "demo", name: "demo", provider: "local" });
+    opening.facts.model = Some(OpeningModel {
+        id: "demo",
+        name: "demo",
+        provider: "local",
+    });
     let result = block_on(compose_opening(&files, &pi_instructions(cwd), &opening)).unwrap();
     let prompt = result.system_prompt().unwrap();
     assert!(prompt.starts_with(PI_SYSTEM_PROMPT));
@@ -61,7 +69,11 @@ fn pi_replacement_keeps_addendum_context_and_model_in_order_inside_the_grant() {
     let replace = pi_replace_candidates(cwd);
     let append = pi_append_candidates(cwd);
     let mut opening = pi_opening(cwd, &[], &replace, &append);
-    opening.facts.model = Some(OpeningModel { id: "demo", name: "Demo Model", provider: "local" });
+    opening.facts.model = Some(OpeningModel {
+        id: "demo",
+        name: "Demo Model",
+        provider: "local",
+    });
     let mut policy = pi_instructions(cwd);
     policy.trust = InstructionTrust::Trusted;
     let result = block_on(compose_opening(&files, &policy, &opening)).unwrap();
@@ -85,8 +97,14 @@ fn pi_only_lists_skills_when_a_selected_tool_can_read_them() {
     let cwd = Path::new("/project");
     let roots = pi_skill_roots(cwd);
     let files = MemoryFileSystem::new()
-        .with_file(cwd.join(".pi/skills/review/SKILL.md"), "---\nname: review\ndescription: A & <B>\n---\nDetails")
-        .with_file(cwd.join(".pi/skills/hidden/SKILL.md"), "---\nname: hidden\ndescription: hidden\ndisable-model-invocation: true\n---\nDetails");
+        .with_file(
+            cwd.join(".pi/skills/review/SKILL.md"),
+            "---\nname: review\ndescription: A & <B>\n---\nDetails",
+        )
+        .with_file(
+            cwd.join(".pi/skills/hidden/SKILL.md"),
+            "---\nname: hidden\ndescription: hidden\ndisable-model-invocation: true\n---\nDetails",
+        );
     let mut opening = pi_opening(cwd, &roots, &[], &[]);
     opening.facts.tools = &["bash"];
     let result = block_on(compose_opening(&files, &pi_instructions(cwd), &opening)).unwrap();

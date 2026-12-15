@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use futures_executor::block_on;
 use trogonai_harness_acp::resolved_credential::ResolvedCredential;
-use trogonai_harness_agent::builtin_prompt::{AgentDefinition, DefinitionPart};
+use trogonai_harness_agent::builtin_prompt::AgentDefinition;
 use trogonai_harness_agent::launch_config::LaunchConfig;
 use trogonai_harness_agent::model_call_hook::ModelCallHook;
 use trogonai_harness_agent::runtime_config::ResponsesSummary;
@@ -40,7 +40,8 @@ use trogonai_harness_style::{
     SessionFiles, SkillCollision, SkillRoot, Style, StyleSession, StyleSessionError, ToolWording, TranscriptFile,
     compose_with_tools, named_reasoning,
 };
-use trogonai_harness_types::SessionId;
+use trogonai_harness_types::local_time::LocalReading;
+use trogonai_harness_types::{SessionId, UnixMillis};
 
 pub use constants::{
     FREEHAND_KEEP_RECENT, FREEHAND_REASONING, FREEHAND_STEP_LIMIT, FREEHAND_SUMMARY_RESERVE, STYLE_NAME,
@@ -75,12 +76,12 @@ pub fn freehand_skill_roots(workspace: &std::path::Path) -> Vec<SkillRoot> {
 
 /// First-user opening FreeHand composes from the workspace and host cwd.
 ///
-/// Date, OS, shell, git root, home skills and integration names stay unset
-/// until the host supplies them. Opening discovery reads no process environment and does not spawn git.
+/// The caller can supply more facts before composition. [`open`] provides a
+/// local date, platform, shell name and any workspace-local Git root.
 #[must_use]
 pub fn freehand_opening<'a>(workspace: &'a std::path::Path, skill_roots: &'a [SkillRoot]) -> Opening<'a> {
     Opening {
-        kind: OpeningKind::FirstUser,
+        kind: OpeningKind::RenderedFirstUser(wording::first_user),
         collision: SkillCollision::LaterWins,
         max_instruction_chars: Some(40_000),
         facts: OpeningFacts {
@@ -155,18 +156,11 @@ pub fn freehand() -> Style {
 /// What FreeHand tells the model, naming where this session keeps its files.
 #[must_use]
 pub fn system_prompt(paths: &SessionFiles) -> String {
-    format!(
-        "You are working in a software repository through one tool, `bash`, which runs a command in the repository root and returns its output and exit code. Read, edit, build and test by running commands.\n\
-         The whole conversation so far is kept as JSON at {transcript}. You may read it, and you may rewrite it to drop or shorten earlier content you no longer need; the next request is built from your edited copy. If the provider refuses an edited copy, the last accepted one comes back and you are told why.\n\
-         After each completed step the conversation receives a status note with the step number, context size, tokens, cost and elapsed time. A line in {transcript_log} records the same call for the host.\n\
-         When the task is done, reply with a short summary of what you changed and how you checked it, and make no tool call.",
-        transcript = paths.transcript().display(),
-        transcript_log = paths.log().display(),
-    )
+    wording::system(paths.transcript())
 }
 
 fn definition(paths: &SessionFiles) -> AgentDefinition {
-    AgentDefinition::empty().with_part(DefinitionPart::Identity, system_prompt(paths))
+    AgentDefinition::verbatim_system_prompt(system_prompt(paths))
 }
 
 fn bash_only(shape: OutputShape) -> Vec<Arc<dyn Tool>> {
@@ -269,6 +263,23 @@ pub fn launch_with_tools(
     })
 }
 
+fn shell_name(shell: &str) -> &str {
+    std::path::Path::new(shell)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)))
+        .unwrap_or("sh")
+}
+
+async fn workspace_is_repository(files: &dyn FileSystem, workspace: &std::path::Path) -> bool {
+    let marker = workspace.join(".git");
+    matches!(files.read_link(&marker).await, Ok(None))
+        && files
+            .metadata(&marker)
+            .await
+            .is_ok_and(|info| info.is_dir || info.is_file)
+}
+
 /// Opens one FreeHand session for `launch` in the profile's session store.
 ///
 /// It blocks until the session is ready, so call it outside any executor.
@@ -282,7 +293,26 @@ pub fn open(deps: &EntryDeps, launch: Launch) -> Result<StyleSession<Transport>,
         let runtime = opening.await?;
         let discovery = freehand_instructions(&launch.workspace);
         let skills = freehand_skill_roots(&launch.workspace);
-        let opening = freehand_opening(&launch.workspace, &skills);
+        let shell = deps.machine.environment.var("SHELL").unwrap_or_default();
+        let date = UnixMillis::from_system_time(deps.machine.clock.now())
+            .and_then(|now| LocalReading::at(now.as_millis()))
+            .map(|time| time.date().to_string());
+        let mut opening = freehand_opening(&launch.workspace, &skills);
+        opening.facts.shell = Some(shell_name(&shell));
+        opening.facts.date = date.as_deref();
+        opening.facts.os = Some(match std::env::consts::OS {
+            "macos" => "macOS",
+            "linux" => "Linux",
+            "windows" => "Windows",
+            other => other,
+        });
+        opening.facts.arch = Some(match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("macos", "aarch64") => "arm64",
+            (_, arch) => arch,
+        });
+        if workspace_is_repository(deps.machine.files.as_ref(), &launch.workspace).await {
+            opening.facts.git_root = Some(&launch.workspace);
+        }
         let session =
             StyleSession::start_with_opening(&freehand(), runtime, deps.machine.files.clone(), &discovery, &opening)
                 .await?;

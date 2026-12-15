@@ -18,9 +18,7 @@ use trogonai_harness_host::MapEnvironment;
 use trogonai_harness_host_native::{SystemEntropy, open_profile_parent};
 use trogonai_harness_pi::{PI_SYSTEM_PROMPT, launch, pi, pi_instructions, pi_opening};
 use trogonai_harness_session::title_generation::INSTRUCTIONS_TEXT as TITLE_INSTRUCTIONS;
-use trogonai_harness_style::{
-    InstructionGrant, InstructionTrust, Opening, OpeningModel, StyleSession,
-};
+use trogonai_harness_style::{InstructionGrant, InstructionTrust, Opening, OpeningModel, StyleSession};
 use trogonai_harness_types::completion::ProviderCompletion;
 use trogonai_harness_types::{FinishReason, Message, ModelId, Profile, ProviderUsage};
 
@@ -230,7 +228,10 @@ fn a_pi_opening_emits_system_sections_and_names_cwd() {
         assert!(!system.contains("2026-12-13"), "{system}");
         assert!(!system.contains("macos"), "{system}");
         assert!(!system.contains("<preamble>"), "{system}");
-        assert!(system.contains("Reasoner (id: synthetic-reasoner, provider: offline)."), "{system}");
+        assert!(
+            system.contains("Reasoner (id: synthetic-reasoner, provider: offline)."),
+            "{system}"
+        );
         assert_eq!(users(&seen[0]), ["hello"]);
     });
 }

@@ -32,9 +32,9 @@ use trogonai_harness_contracts::provider::{ResponsesCacheFormat, ResponsesPresen
 use trogonai_harness_contracts::{PermissionMode, Tool};
 use trogonai_harness_style::{
     BashPresentation, BashTool, ComposeError, ComposeInputs, EditPresentation, EditTool, InstructionDiscovery,
-    InstructionOrigin, InstructionPlacement, InstructionWalk, Opening, OpeningFacts, OpeningKind, OutputShape,
-    ReadPresentation, ReadTool, Reply, SessionFiles, SessionId, SkillCollision, SkillRoot, Style, StyleSession,
-    StyleSessionError, ToolWording, WritePresentation, WriteTool, compose_with_tools, named_reasoning,
+    InstructionOrigin, InstructionPlacement, InstructionWalk, Opening, OpeningFacts, OpeningKind, OpeningModel,
+    OutputShape, ReadPresentation, ReadTool, Reply, SessionFiles, SessionId, SkillCollision, SkillRoot, Style,
+    StyleSession, StyleSessionError, ToolWording, WritePresentation, WriteTool, compose_with_tools, named_reasoning,
 };
 
 pub use constants::{
@@ -86,7 +86,7 @@ pub fn pi_opening<'a>(
     append_candidates: &'a [std::path::PathBuf],
 ) -> Opening<'a> {
     Opening {
-        kind: OpeningKind::SystemSections,
+        kind: OpeningKind::RenderedSystem(wording::system_prompt),
         collision: SkillCollision::FirstWins,
         max_instruction_chars: None,
         facts: OpeningFacts {
@@ -275,6 +275,7 @@ pub fn reopen(deps: &EntryDeps, launch: Launch, id: &SessionId) -> Result<StyleS
 }
 
 fn open_session(deps: &EntryDeps, launch: Launch, id: Option<&SessionId>) -> Result<StyleSession<Transport>, PiError> {
+    let tools: Vec<_> = launch.cfg.active_tools().names().cloned().collect();
     let runtime = match id {
         Some(id) => block_on(deps.reopen_embedded_session(launch.cfg, launch.credential, id)?)?,
         None => block_on(deps.open_embedded_session(launch.cfg, launch.credential)?)?,
@@ -284,7 +285,13 @@ fn open_session(deps: &EntryDeps, launch: Launch, id: Option<&SessionId>) -> Res
         let skills = pi_skill_roots(&launch.workspace);
         let replace = pi_replace_candidates(&launch.workspace);
         let append = pi_append_candidates(&launch.workspace);
-        let opening = pi_opening(&launch.workspace, &skills, &replace, &append);
+        let names: Vec<_> = tools.iter().map(|name| name.as_str()).collect();
+        let model = runtime.opening_model();
+        let mut opening = pi_opening(&launch.workspace, &skills, &replace, &append);
+        opening.facts.tools = &names;
+        opening.facts.model = model
+            .as_ref()
+            .map(|(id, provider)| OpeningModel { id, name: id, provider });
         let files = deps.machine.files.clone();
         let session = match id {
             Some(_) => StyleSession::resume_with_opening(&pi(), runtime, files, &discovery, &opening).await?,

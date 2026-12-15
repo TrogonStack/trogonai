@@ -9,6 +9,15 @@ from observe import config
 from variants import RESUMES
 
 SESSION_MARKER = b"TROGONAI_SESSION_ID="
+SUMMARY_RESERVE = 16_384
+MODEL_OUTPUT_LIMIT = 64_000
+
+
+def model_output_limit(window):
+    """Leave space for input without treating the compaction trigger as an output cap."""
+    if window <= SUMMARY_RESERVE:
+        raise ValueError("fixture needs input space beyond the summary reserve")
+    return min(MODEL_OUTPUT_LIMIT, max(SUMMARY_RESERVE, window - SUMMARY_RESERVE))
 
 
 def resume_native(cmd, stderr, task):
@@ -82,8 +91,8 @@ def native(binary, home, private, work, api, model, record, env, task):
                     "model_metadata": {
                         model: {
                             "context_window": record["model"]["context_window"],
-                            "max_output_tokens": min(
-                                64000, record["model"]["context_window"] - 16384
+                            "max_output_tokens": model_output_limit(
+                                record["model"]["context_window"]
                             ),
                             "supports_tool_use": True,
                             "supports_vision": record["model"]["supports_images"],

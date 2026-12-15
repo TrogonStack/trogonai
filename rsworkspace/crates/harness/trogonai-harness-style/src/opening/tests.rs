@@ -399,3 +399,32 @@ fn granted_docs_paths_appear_in_the_docs_section() {
     assert!(prompt.contains("/opt/pi/docs"), "{prompt}");
     assert!(prompt.contains("/opt/pi/examples"), "{prompt}");
 }
+
+#[test]
+fn renderers_receive_only_trusted_granted_inputs() {
+    let workspace = Path::new("/synthetic/workspace");
+    let files = MemoryFileSystem::new()
+        .with_file(workspace.join("AGENTS.md"), "project")
+        .with_file(workspace.join("system"), "replacement")
+        .with_file("/ungranted/append", "outside");
+    let mut discovery = trusted_walk(workspace, workspace, &["AGENTS.md"], InstructionWalk::ProjectRootToCwd);
+    let replace = [workspace.join("system")];
+    let append = [PathBuf::from("/ungranted/append")];
+    let mut opening = system_sections(workspace, &[], &replace, &append, None);
+    opening.kind = OpeningKind::RenderedSystem(|_, guidance, _, custom, extra| {
+        assert!(extra.is_none());
+        format!("{} {}", guidance.len(), custom.unwrap_or("default"))
+    });
+    assert_eq!(
+        compose(&files, &discovery, &opening).system_prompt(),
+        Some("1 replacement")
+    );
+    discovery.trust = InstructionTrust::Untrusted;
+    assert_eq!(compose(&files, &discovery, &opening).system_prompt(), Some("0 default"));
+    opening.kind =
+        OpeningKind::RenderedFirstUser(|_, guidance, skills| format!("{}:{} ", guidance.len(), skills.len()));
+    assert_eq!(
+        compose(&files, &discovery, &opening).apply_first_prompt("question"),
+        "0:0 question"
+    );
+}

@@ -86,7 +86,9 @@ fn truncation_counts_characters_after_newline_conversion_and_skills_are_compact(
     let context = futures_executor::block_on(compose_opening(&files, &discovery, &opening)).unwrap();
     let prefix = context.first_user_prefix();
     assert!(prefix.contains("é\n短\n…[truncated; full file: /work/AGENTS.md]\n</project_instructions>\n<skills>"));
-    assert!(prefix.ends_with("- make: Build the product (/work/.agents/skills/build/SKILL.md)\n</skills>\n</context>\n\n"));
+    assert!(
+        prefix.ends_with("- make: Build the product (/work/.agents/skills/build/SKILL.md)\n</skills>\n</context>\n\n")
+    );
 }
 
 #[test]
@@ -247,4 +249,29 @@ fn account_label_uses_host_precedence_and_rejects_instruction_text() {
         assert_eq!(super::account_label(&env.clone().with("LOGNAME", invalid)), None);
     }
     assert_eq!(super::account_label(&MapEnvironment::new()), None);
+}
+
+#[test]
+fn the_shell_label_contains_only_the_name_and_never_instructions() {
+    assert_eq!(super::shell_name("/bin/zsh"), "zsh");
+    for invalid in ["", "/bin/sh\nextra", "/bin/do this", &"a".repeat(65)] {
+        assert_eq!(super::shell_name(invalid), "sh");
+    }
+}
+
+#[test]
+fn the_repository_marker_stays_in_the_workspace() {
+    use futures_executor::block_on;
+    use trogonai_harness_host::memory::MemoryFileSystem;
+
+    let files = MemoryFileSystem::new()
+        .with_directory("/work/.git")
+        .with_file("/linked/.git", "gitdir: /work/.git/worktrees/linked\n")
+        .with_link("/unrelated/.git", "/work/.git");
+    for path in ["/work", "/linked"] {
+        assert!(block_on(super::workspace_is_repository(&files, Path::new(path))));
+    }
+    for path in ["/work/subdirectory", "/unrelated"] {
+        assert!(!block_on(super::workspace_is_repository(&files, Path::new(path))));
+    }
 }

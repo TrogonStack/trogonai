@@ -16,13 +16,25 @@ use crate::instructions::{
 
 use constants::TRUNCATION_MARK;
 
+/// Render a prefix from the host facts, granted guidance and visible skills.
+pub type FirstUserRenderer = fn(&Opening<'_>, &[DiscoveredInstruction], &[ListedSkill]) -> String;
+
+/// Render a system message. The final arguments are the selected replacement
+/// and addendum, each subject to the same trust checks as project guidance.
+pub type SystemRenderer =
+    fn(&Opening<'_>, &[DiscoveredInstruction], &[ListedSkill], Option<&str>, Option<&str>) -> String;
+
 /// Which message the composed opening belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub enum OpeningKind {
     /// A context block in front of the first user message.
     FirstUser,
     /// Independently named sections of the system prompt.
     SystemSections,
+    /// Use a supplied prefix renderer, retaining first-prompt placement.
+    RenderedFirstUser(FirstUserRenderer),
+    /// Use a supplied system renderer, retaining granted file selection.
+    RenderedSystem(SystemRenderer),
 }
 
 /// Which skill keeps a colliding name.
@@ -169,21 +181,46 @@ pub async fn compose_opening(
     let discovered = discover_instructions(files, discovery).await?;
     let skills = collect_skills(files, discovery, opening).await?;
     match opening.kind {
-        OpeningKind::FirstUser => Ok(OpeningContext {
-            first_user: first_user_opening(opening, &discovered, &skills),
-            system_prompt: None,
-        }),
-        OpeningKind::SystemSections => Ok(OpeningContext {
-            first_user: String::new(),
-            system_prompt: Some(system_opening(files, discovery, opening, &discovered, &skills).await?),
-        }),
+        OpeningKind::FirstUser | OpeningKind::RenderedFirstUser(_) => {
+            let render = match opening.kind {
+                OpeningKind::RenderedFirstUser(render) => render,
+                _ => first_user_opening,
+            };
+            Ok(OpeningContext {
+                first_user: render(opening, &discovered, &skills),
+                system_prompt: None,
+            })
+        }
+        OpeningKind::SystemSections | OpeningKind::RenderedSystem(_) => {
+            let replacement = first_granted_text(files, discovery, opening.replace_candidates).await?;
+            let append = first_granted_text(files, discovery, opening.append_candidates).await?;
+            let render = match opening.kind {
+                OpeningKind::RenderedSystem(render) => render,
+                _ => system_opening,
+            };
+            Ok(OpeningContext {
+                first_user: String::new(),
+                system_prompt: Some(render(
+                    opening,
+                    &discovered,
+                    &skills,
+                    replacement.as_deref(),
+                    append.as_deref(),
+                )),
+            })
+        }
     }
 }
 
-struct ListedSkill {
-    name: String,
-    description: String,
-    path: PathBuf,
+/// One enabled skill selected by discovery after grant and collision checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedSkill {
+    /// Name from the skill metadata or its directory.
+    pub name: String,
+    /// Text describing when to use the skill.
+    pub description: String,
+    /// Granted path to the skill instructions.
+    pub path: PathBuf,
 }
 
 fn first_user_opening(opening: &Opening<'_>, discovered: &[DiscoveredInstruction], skills: &[ListedSkill]) -> String {
@@ -303,18 +340,16 @@ fn skill_lines(skill: &ListedSkill, location_label: &str) -> String {
     )
 }
 
-async fn system_opening(
-    files: &dyn FileSystem,
-    discovery: &InstructionDiscovery<'_>,
+fn system_opening(
     opening: &Opening<'_>,
     discovered: &[DiscoveredInstruction],
     skills: &[ListedSkill],
-) -> Result<String, OpeningError> {
-    let replacement = first_granted_text(files, discovery, opening.replace_candidates).await?;
-    let append = first_granted_text(files, discovery, opening.append_candidates).await?;
+    replacement: Option<&str>,
+    append: Option<&str>,
+) -> String {
     let mut prompt = String::new();
     prompt.push_str("<preamble>\n");
-    if let Some(text) = &replacement {
+    if let Some(text) = replacement {
         prompt.push_str(&ensure_trailing_newline(text));
     } else {
         prompt.push_str("Work in the current directory with the tools listed below.\n");
@@ -378,10 +413,10 @@ async fn system_opening(
     prompt.push_str("</cwd>\n");
     if let Some(text) = append {
         prompt.push_str("<addendum>\n");
-        prompt.push_str(&ensure_trailing_newline(&text));
+        prompt.push_str(&ensure_trailing_newline(text));
         prompt.push_str("</addendum>\n");
     }
-    Ok(prompt)
+    prompt
 }
 
 fn lists_skills(opening: &Opening<'_>) -> bool {

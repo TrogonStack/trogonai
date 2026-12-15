@@ -372,7 +372,12 @@ def run(case, binary=None, *, staging=None):
             if binary is None:
                 cmd = reference(style, home, work, api, model, record, env)
             else:
-                from candidate import SESSION_MARKER, native, resume_native
+                from candidate import (
+                    SESSION_MARKER,
+                    model_output_limit,
+                    native,
+                    resume_native,
+                )
 
                 cmd = native(binary, home, private, work, api, model, record, env, TASK)
             if env.get("LOGNAME") != FIXTURE_USER or env.get("USER") != FIXTURE_USER:
@@ -447,6 +452,10 @@ def run(case, binary=None, *, staging=None):
             "answer": out.decode(errors="replace").strip(),
             "error": err.decode(errors="replace")[-1500:] if code else "",
         }
+        if binary is not None:
+            result["model_output_limit"] = model_output_limit(
+                record["model"]["context_window"]
+            )
         if case in {"fh.bash.output-recovery", "pi.bash.tail-recovery"}:
             if binary is None:
                 result["session_recovery"] = recovery_files(
