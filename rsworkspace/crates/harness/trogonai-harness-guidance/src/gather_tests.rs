@@ -210,3 +210,26 @@ fn a_skill_file_that_is_a_link_is_an_error_because_the_loader_reads_only_regular
         )]
     );
 }
+
+#[test]
+fn a_dangling_skill_file_link_is_an_error_and_the_other_skills_are_still_reported() {
+    let fs = MemoryFileSystem::new()
+        .with_directory("/w/.agents/skills/dangling")
+        .with_link("/w/.agents/skills/dangling/SKILL.md", "/w/gone/SKILL.md")
+        .with_file("/w/.agents/skills/noname/SKILL.md", "---\nname: \"\"\n---\nbody\n");
+    let report = lint_memory(&fs);
+    assert_eq!(
+        codes(&report),
+        [
+            (".agents/skills/dangling/SKILL.md".to_owned(), Code::InvalidSkill),
+            (".agents/skills/noname/SKILL.md".to_owned(), Code::InvalidSkill),
+        ]
+    );
+    assert!(
+        crate::render::text(&report).contains(
+            ".agents/skills/dangling/SKILL.md:1:1: error[invalid-skill]: the agent skips this skill because SKILL.md is unreadable or not a regular file"
+        ),
+        "{}",
+        crate::render::text(&report)
+    );
+}
