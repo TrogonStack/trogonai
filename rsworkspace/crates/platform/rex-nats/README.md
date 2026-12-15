@@ -11,7 +11,13 @@ detection. The binary connects NATS and Rex, validates the
 operator-provisioned stream, serves the Protobuf NATS micro service, and runs
 the event pipeline that publishes durable events and updates the in-memory
 projection. Every start and Rex reconnect starts a fresh state epoch and
-rebuilds the projection before it serves snapshots.
+rebuilds the projection before it serves snapshots. The adapter publishes
+`adapter.started` after applying buffered updates for the current connection.
+If the buffer fills, the adapter reads a fresh baseline before going live.
+
+When the Rex socket is unavailable at startup, the adapter retries with
+exponential backoff from 100 ms to 5 seconds. Shutdown interrupts the wait.
+Invalid endpoints and incompatible protocol revisions fail startup.
 
 ## Subject contract
 
@@ -23,6 +29,13 @@ The `{kind}.{id}` request tokens are the caller principal under ADR 0082. The
 optional target is `session.<key>`, `window.<key>`, or `block.<key>`. Input and
 screen reads require an explicit method-and-target grant in addition to NATS
 subject permission.
+
+## Close requests
+
+`CloseSession` and `CloseWindow` forward `undoable` to Rex. Rex controls the
+undo period for blocks. A nonzero `CloseBlock.undoable_for_secs` returns
+`UNIMPLEMENTED` and leaves the block open. Omitting the duration or sending
+zero requests a permanent close.
 
 ## Configuration
 
@@ -56,4 +69,7 @@ nats stream add --config provisioning/rex-events-stream.json
 
 The definition keeps 7 days or 10 GiB of durable events, 1 MiB messages, and a
 2 minute `Nats-Msg-Id` duplicate window. Single-node development clusters can
-change `num_replicas` to 1; the adapter accepts 1 through 3 replicas.
+change `num_replicas` to 1. The adapter accepts 1 through 3 replicas.
+Keep publish acknowledgements enabled and leave `max_msgs` and
+`max_msgs_per_subject` unlimited. The adapter advances the host revision
+only on an acknowledgement from `REX_EVENTS`.

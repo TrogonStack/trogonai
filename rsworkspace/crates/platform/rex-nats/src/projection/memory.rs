@@ -19,7 +19,8 @@ use trogonai_proto::rex::v1::{
 };
 
 use super::{
-    HostRevision, Projection, ProjectionError, ProjectionState, SnapshotId, SnapshotPage, SnapshotRequest, StateEpoch,
+    HostRevision, Projection, ProjectionError, ProjectionState, ProjectionStatus, SnapshotId, SnapshotPage,
+    SnapshotRequest, StateEpoch,
 };
 use crate::constants::{DEFAULT_SNAPSHOT_PAGE_BYTES, SNAPSHOT_CACHE_CAPACITY};
 use crate::event_sink::NormalizedEvent;
@@ -93,7 +94,7 @@ struct SessionState {
     active_window_id: Option<String>,
     view: Option<SessionView>,
     blocks: BTreeMap<String, BlockStateEntry>,
-    resync_required: bool,
+    required_view_revision: Option<u64>,
 }
 
 impl SessionState {
@@ -105,18 +106,21 @@ impl SessionState {
             active_window_id: None,
             view: None,
             blocks: BTreeMap::new(),
-            resync_required: false,
+            required_view_revision: None,
         }
     }
 
-    fn to_public(&self) -> SessionSnapshot {
-        SessionSnapshot {
+    fn to_public(&self) -> Result<SessionSnapshot, ProjectionError> {
+        if self.required_view_revision.is_some() {
+            return Err(ProjectionError::Unavailable);
+        }
+        Ok(SessionSnapshot {
             session_id: Some(self.session_id.clone()),
             display_name: Some(self.display_name.clone()),
             session_revision: Some(self.revision),
             view: self.view.clone().map(MessageField::some).unwrap_or_default(),
             blocks: self.blocks.values().map(BlockStateEntry::to_public).collect(),
-        }
+        })
     }
 }
 
@@ -240,6 +244,10 @@ impl InMemoryProjection {
         self.read().adapter_instance.clone()
     }
 
+    pub(super) fn required_view_revision(&self, session_id: &str) -> Option<u64> {
+        self.read().sessions.get(session_id)?.required_view_revision
+    }
+
     pub fn held_state(&self, session_id: &str, block_id: Option<&str>) -> HeldState {
         let data = self.read();
         let Some(session) = data.sessions.get(session_id) else {
@@ -324,14 +332,23 @@ impl InMemoryProjection {
                 }
             }
             Some(event_envelope::Data::SessionResyncRequired(required)) => {
-                if let Some(session_id) = &required.session_id
-                    && let Some(session) = data.sessions.get_mut(session_id)
-                {
-                    session.resync_required = true;
+                if let Some(session_id) = &required.session_id {
+                    let session = data
+                        .sessions
+                        .entry(session_id.clone())
+                        .or_insert_with(|| SessionState::new(session_id.clone(), String::new()));
+                    let revision = required
+                        .session_revision
+                        .unwrap_or_else(|| session.revision.saturating_add(1));
+                    if session
+                        .view
+                        .as_ref()
+                        .and_then(|view| view.revision)
+                        .is_none_or(|held| held < revision)
+                    {
+                        session.required_view_revision = session.required_view_revision.max(Some(revision));
+                    }
                 }
-                // The notice is scoped to one session: its consumers fetch a
-                // session snapshot, while the host stays live for every
-                // other session.
             }
             Some(event_envelope::Data::WindowCreated(created)) => {
                 let Some(session_id) = &created.session_id else {
@@ -535,7 +552,7 @@ impl InMemoryProjection {
                 let Some(session) = session else {
                     return Err(ProjectionError::SessionNotFound(session_id.clone()));
                 };
-                session.to_public().encode_to_vec()
+                session.to_public()?.encode_to_vec()
             }
             None => {
                 let snapshot = HostSnapshot {
@@ -543,7 +560,11 @@ impl InMemoryProjection {
                     rex_instance_id: Some(data.rex_instance_id.clone()),
                     rex_version: Some(data.rex_version.clone()),
                     api_revision: Some(data.api_revision),
-                    sessions: data.sessions.values().map(SessionState::to_public).collect(),
+                    sessions: data
+                        .sessions
+                        .values()
+                        .map(SessionState::to_public)
+                        .collect::<Result<_, _>>()?,
                 };
                 snapshot.encode_to_vec()
             }
@@ -626,6 +647,15 @@ impl InMemoryProjection {
 
 #[async_trait]
 impl Projection for InMemoryProjection {
+    fn status(&self) -> ProjectionStatus {
+        let data = self.read();
+        ProjectionStatus {
+            state_epoch: data.state_epoch.clone(),
+            host_revision: data.host_revision,
+            state: data.state,
+        }
+    }
+
     fn state(&self) -> ProjectionState {
         self.read().state
     }
@@ -672,8 +702,13 @@ fn apply_view(data: &mut ProjectionData, view: SessionView) {
         .sessions
         .entry(session_id.clone())
         .or_insert_with(|| SessionState::new(session_id.clone(), String::new()));
+    if let Some(required) = session.required_view_revision
+        && view.revision.is_none_or(|revision| revision < required)
+    {
+        return;
+    }
     if let Some(revision) = view.revision {
-        if revision <= session.revision {
+        if revision < session.revision || (revision == session.revision && session.required_view_revision.is_none()) {
             return;
         }
         session.revision = revision;
@@ -697,7 +732,7 @@ fn apply_view(data: &mut ProjectionData, view: SessionView) {
             }
         }
     }
-    session.resync_required = false;
+    session.required_view_revision = None;
     session.view = Some(view);
 }
 

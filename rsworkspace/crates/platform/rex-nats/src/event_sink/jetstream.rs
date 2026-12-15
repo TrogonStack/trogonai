@@ -8,7 +8,7 @@ use bytes::Bytes;
 use trogon_nats::jetstream::{JetStreamPublisher, PublishOutcome, publish_event};
 
 use super::{EventSink, EventSinkError, NormalizedEvent, PublishReceipt};
-use crate::constants::CONTENT_TYPE_PROTOBUF;
+use crate::constants::{CONTENT_TYPE_PROTOBUF, EVENT_STREAM_NAME};
 
 #[derive(Clone, Debug)]
 pub struct JetStreamEventSink<P> {
@@ -35,12 +35,17 @@ where
         let subject = event.subject.to_string();
         let mut headers = trogon_nats::headers_with_trace_context();
         headers.insert(async_nats::header::NATS_MESSAGE_ID, event.event_id());
+        headers.insert(async_nats::header::NATS_EXPECTED_STREAM, EVENT_STREAM_NAME);
         headers.insert("Content-Type", CONTENT_TYPE_PROTOBUF);
         // ADR 0013's Trogon-Origin-Stream-Sequence is deliberately absent:
         // ordinary appends must not claim an origin sequence. Restore or
         // migration tooling sets it when it backfills an event.
         let body = Bytes::from(event.envelope.encode_to_vec());
         match publish_event(&self.publisher, subject, headers, body, self.ack_timeout).await {
+            PublishOutcome::Published(ack) if ack.stream != EVENT_STREAM_NAME => Err(EventSinkError::Ack(format!(
+                "expected stream {EVENT_STREAM_NAME}, received {}",
+                ack.stream
+            ))),
             PublishOutcome::Published(ack) => Ok(PublishReceipt {
                 stream_sequence: ack.sequence,
                 duplicate: ack.duplicate,

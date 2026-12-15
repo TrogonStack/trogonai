@@ -94,6 +94,14 @@ pub struct RebuildOutcome {
     pub snapshot_seq: u64,
 }
 
+/// A baseline whose buffered updates have not yet been applied.
+pub(crate) struct PendingRebuild {
+    state_epoch: StateEpoch,
+    pub(crate) snapshot_seq: u64,
+    rex_version: String,
+    api_revision: u32,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum PipelineError {
     #[error(transparent)]
@@ -193,7 +201,13 @@ where
         let events = self.current_normalizer().normalize(raw, &held, enrichment).await?;
         let mut receipts = Vec::with_capacity(events.len());
         for event in events {
+            let resync = event.subject.event() == EventKind::SessionResyncRequired;
             receipts.push(self.publish_locked(event).await?);
+            if resync {
+                return Err(PipelineError::StateSource(StateSourceError(
+                    "Rex session requires a fresh view".to_owned(),
+                )));
+            }
         }
         Ok(receipts)
     }
@@ -204,6 +218,16 @@ where
     where
         Src: StateSource,
     {
+        let pending = self.prepare_rebuild(reason, source, 0).await?;
+        self.finish_rebuild(pending, || true).await
+    }
+
+    pub(crate) async fn prepare_rebuild<Src: StateSource>(
+        &self,
+        reason: RebuildReason,
+        source: &Src,
+        discarded_through: u64,
+    ) -> Result<PendingRebuild, PipelineError> {
         let state = match source.read_state().await {
             Ok(state) => state,
             Err(error) => {
@@ -212,6 +236,22 @@ where
             }
         };
         let _gate = self.write_gate.lock().await;
+        if state.snapshot_seq < discarded_through {
+            return Err(StateSourceError("Rex baseline predates discarded events".to_owned()).into());
+        }
+        if reason != RebuildReason::RexReconnect {
+            for session in &state.sessions {
+                if let Some(required) = self.projection.required_view_revision(&session.session_id)
+                    && session
+                        .view
+                        .as_ref()
+                        .and_then(|view| view.revision)
+                        .is_none_or(|revision| revision < required)
+                {
+                    return Err(StateSourceError("Rex baseline predates a session resync notice".to_owned()).into());
+                }
+            }
+        }
         let state_epoch = self.projection.begin_epoch();
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let normalizer = self
@@ -240,21 +280,46 @@ where
             self.publish_locked(event).await?;
         }
 
-        let started = normalizer.adapter_started(
+        Ok(PendingRebuild {
+            state_epoch,
+            snapshot_seq: state.snapshot_seq,
+            rex_version: state.rex_version,
+            api_revision: state.api_revision,
+        })
+    }
+
+    pub(crate) async fn finish_rebuild(
+        &self,
+        pending: PendingRebuild,
+        current: impl Fn() -> bool,
+    ) -> Result<RebuildOutcome, PipelineError> {
+        let _gate = self.write_gate.lock().await;
+        if self.projection.state_epoch() != pending.state_epoch || !current() {
+            return Err(ProjectionError::StateEpochMismatch.into());
+        }
+        let started = self.current_normalizer().adapter_started(
             &self.adapter_instance,
-            &state.rex_version,
-            state.api_revision,
+            &pending.rex_version,
+            pending.api_revision,
             ProjectionState::Live,
             self.projection.host_revision(),
         )?;
-        self.publish_locked(started).await?;
-        self.projection.set_live();
-
+        // Only applying the acknowledged started event makes snapshots available.
+        let receipt = self
+            .sink
+            .publish(started.clone())
+            .await
+            .inspect_err(|_| self.projection.mark_resyncing())?;
+        if !current() {
+            self.projection.mark_resyncing();
+            return Err(ProjectionError::StateEpochMismatch.into());
+        }
+        self.projection.apply(&started, receipt.stream_sequence)?;
         Ok(RebuildOutcome {
-            state_epoch,
+            state_epoch: pending.state_epoch,
             host_revision: self.projection.host_revision(),
             sessions: self.projection.session_ids().len(),
-            snapshot_seq: state.snapshot_seq,
+            snapshot_seq: pending.snapshot_seq,
         })
     }
 }
@@ -445,7 +510,7 @@ where
         }
     }
 
-    async fn block_state(&self, session_id: &str, block: BlockSummary) -> RexBlockState {
+    async fn block_state(&self, session_id: &str, block: BlockSummary) -> Result<RexBlockState, RexClientError> {
         let block_id = block.block_id.clone().unwrap_or_default();
         let is_terminal = block.creator_name.as_deref() == Some(TERMINAL_CREATOR);
         let mut state = RexBlockState {
@@ -456,14 +521,15 @@ where
             program_status: Vec::new(),
         };
         if !is_terminal || block_id.is_empty() {
-            return state;
+            return Ok(state);
         }
         let args = Terminal {
             session_id,
             block_id: &block_id,
             args: Empty {},
         };
-        if let Ok(reply) = self.call("com.superlogical.terminal.pwd", args).await {
+        {
+            let reply = self.call_rex("com.superlogical.terminal.pwd", args).await?;
             state.cwd = reply
                 .payload
                 .get("pwd")
@@ -476,7 +542,8 @@ where
                 .and_then(|owner| serde_json::from_value::<ProcessIdentityWire>(owner).ok())
                 .map(process_identity);
         }
-        if let Ok(reply) = self.call("com.superlogical.terminal.program_status", args).await {
+        {
+            let reply = self.call_rex("com.superlogical.terminal.program_status", args).await?;
             state.program_status = reply
                 .payload
                 .get("records")
@@ -497,7 +564,8 @@ where
                 })
                 .unwrap_or_default();
         }
-        if let Ok(reply) = self.call("com.superlogical.terminal.process", args).await {
+        {
+            let reply = self.call_rex("com.superlogical.terminal.process", args).await?;
             state.last_exit = reply
                 .payload
                 .get("last_exit")
@@ -508,7 +576,7 @@ where
                     error: exit.error,
                 });
         }
-        state
+        Ok(state)
     }
 }
 
@@ -551,7 +619,9 @@ where
                 continue;
             };
             snapshot_seq = snapshot_seq.min(view_reply.seq);
-            let view = rex_wire::session_view(&view_reply.payload, &self.connection.host_id);
+            let view = rex_wire::session_view(&view_reply.payload, &self.connection.host_id)
+                .filter(|view| view.session_id.as_deref() == Some(session_id))
+                .ok_or_else(|| StateSourceError("missing session view during rebuild".to_owned()))?;
             let Some(blocks_reply) = self.session_read("session.list_blocks", session_id).await? else {
                 continue;
             };
@@ -559,12 +629,20 @@ where
             let block_values = rex_wire::block_list(&blocks_reply.payload, session_id, &self.connection.host_id);
             let mut blocks = Vec::with_capacity(block_values.len());
             for block in block_values {
-                blocks.push(self.block_state(session_id, block).await);
+                match self.block_state(session_id, block).await {
+                    Ok(state) => blocks.push(state),
+                    Err(RexClientError::Rex { code, .. })
+                        if matches!(code.as_str(), "block_not_found" | "session_not_found" | "not_found") =>
+                    {
+                        continue;
+                    }
+                    Err(error) => return Err(StateSourceError(error.to_string())),
+                }
             }
             state_sessions.push(RexSessionState {
                 session_id: session_id.to_owned(),
                 display_name,
-                view,
+                view: Some(view),
                 blocks,
             });
         }

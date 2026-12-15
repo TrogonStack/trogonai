@@ -665,3 +665,164 @@ fn pending_calls_forget_calls_whose_caller_stopped_waiting() {
     assert_eq!(pending.len(), 1);
     assert!(pending.take("waiting").is_some());
 }
+
+#[tokio::test]
+async fn review_bootstrap_deadline_survives_interleaved_events_and_pings() {
+    let (endpoint, server) = fake_listener(|listener| async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let mut socket = accept_control(stream).await;
+        let _ = read_json(&mut socket).await;
+        send_welcome(&mut socket, "test", false).await;
+        let bootstrap = expect_bootstrap(&mut socket).await;
+        for seq in 1..=30 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let event = json!({"type":"event", "seq":seq, "payload":{}});
+            if socket.send(Message::Ping(Default::default())).await.is_err()
+                || socket.send(Message::Text(event.to_string().into())).await.is_err()
+            {
+                return;
+            }
+        }
+        send_bootstrap_response(&mut socket, &bootstrap, 30).await;
+    });
+    let client = RexControlClient::new(endpoint).with_request_timeout(Duration::from_millis(250));
+    assert_eq!(client.connect().await, Err(RexClientError::Timeout));
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn review_bootstrap_rejects_more_events_than_can_be_replayed() {
+    let (endpoint, server) = fake_listener(|listener| async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let mut socket = accept_control(stream).await;
+        let _ = read_json(&mut socket).await;
+        send_welcome(&mut socket, "test", false).await;
+        let bootstrap = expect_bootstrap(&mut socket).await;
+        for seq in 1..=constants::MAX_REPLAY_EVENTS + 1 {
+            let event = json!({"type":"event", "seq":seq, "payload":{}});
+            if socket.send(Message::Text(event.to_string().into())).await.is_err() {
+                return;
+            }
+        }
+        let response = json!({"type":"response", "id":bootstrap, "seq":0, "payload":{}});
+        let _ = socket.send(Message::Text(response.to_string().into())).await;
+    });
+    let client = RexControlClient::new(endpoint);
+    assert!(matches!(client.connect().await, Err(RexClientError::Connect(_))));
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn review_stalled_control_write_forces_reconnect_without_replaying_the_request() {
+    let (endpoint, server) = fake_listener(|listener| async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let mut stalled = accept_control(stream).await;
+        complete_handshake(&mut stalled, "test", false).await;
+        let (stream, _) = listener.accept().await.expect("reconnect");
+        let mut resumed = accept_control(stream).await;
+        complete_handshake(&mut resumed, "test", true).await;
+        let status = read_json(&mut resumed).await;
+        assert_eq!(status["method"], "server.status");
+        send_json(&mut resumed, json!({"type":"response","id":status["id"],"payload":{}})).await;
+    });
+    let client = RexControlClient::new(endpoint).with_request_timeout(Duration::from_millis(500));
+    let mut reconnects = client.reconnect_signal();
+    client.connect().await.expect("connect");
+    let write = request("block.event", json!({"data":"x".repeat(900 * 1024)}));
+    assert!(matches!(
+        client.call(write).await,
+        Err(RexClientError::Timeout | RexClientError::Connect(_))
+    ));
+    let reconnect = timeout(Duration::from_secs(3), reconnects.next())
+        .await
+        .expect("writer should reconnect even when Rex never reads")
+        .expect("reconnect");
+    assert_eq!(reconnect.generation, 2);
+    client
+        .call(request("server.status", json!({})))
+        .await
+        .expect("new connection");
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn review_dropping_last_client_interrupts_a_stalled_write() {
+    let (release, wait) = tokio::sync::oneshot::channel();
+    let (endpoint, server) = fake_listener(|listener| async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let mut socket = accept_control(stream).await;
+        complete_handshake(&mut socket, "test", false).await;
+        socket.get_ref().readable().await.expect("request started");
+        let _ = wait.await;
+    });
+    let client = RexControlClient::new(endpoint);
+    client.connect().await.expect("connect");
+    let mut reconnects = client.reconnect_signal();
+    let write = request("block.event", json!({"data":"x".repeat(900 * 1024)}));
+    assert!(timeout(Duration::from_millis(200), client.call(write)).await.is_err());
+    drop(client);
+    assert!(
+        timeout(Duration::from_secs(2), reconnects.next())
+            .await
+            .expect("session did not shut down")
+            .is_none()
+    );
+    let _ = release.send(());
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn review_bootstrap_gap_does_not_advance_the_event_baseline() {
+    let (endpoint, server) = fake_listener(|listener| async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let mut socket = accept_control(stream).await;
+        let _ = read_json(&mut socket).await;
+        send_welcome(&mut socket, "test", false).await;
+        let bootstrap = expect_bootstrap(&mut socket).await;
+        send_json(&mut socket, json!({"type":"event", "seq":2, "payload":{}})).await;
+        send_bootstrap_response(&mut socket, &bootstrap, 0).await;
+    });
+    let client = RexControlClient::new(endpoint);
+    assert_eq!(
+        client.connect().await,
+        Err(RexClientError::EventSequence { expected: 1, actual: 2 }),
+    );
+    assert!(client.connection().is_none());
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn review_reconnect_rejects_a_gap_before_announcing_the_new_generation() {
+    let (endpoint, server) = fake_listener(|listener| async move {
+        let (stream, _) = listener.accept().await.expect("first accept");
+        let mut first = accept_control(stream).await;
+        complete_handshake(&mut first, "test", false).await;
+        drop(first);
+        let (stream, _) = listener.accept().await.expect("reconnect");
+        let mut second = accept_control(stream).await;
+        let _ = read_json(&mut second).await;
+        send_welcome(&mut second, "test", true).await;
+        let bootstrap = expect_bootstrap(&mut second).await;
+        send_json(&mut second, json!({"type":"event","seq":2,"payload":{}})).await;
+        send_bootstrap_response(&mut second, &bootstrap, 0).await;
+        let (stream, _) = listener.accept().await.expect("retry");
+        let mut third = accept_control(stream).await;
+        complete_handshake(&mut third, "test", true).await;
+    });
+    let client = RexControlClient::new(endpoint);
+    let mut events = client.subscribe_events().await.expect("event stream");
+    let mut reconnects = client.reconnect_signal();
+    client.connect().await.expect("connect");
+    let dropped = timeout(Duration::from_secs(3), events.next())
+        .await
+        .expect("disconnect");
+    assert!(matches!(dropped, Some(Err(RexClientError::Connect(_)))));
+    let gap = timeout(Duration::from_secs(3), events.next()).await.expect("event gap");
+    assert_eq!(gap, Some(Err(RexClientError::EventSequence { expected: 1, actual: 2 })));
+    let reconnect = timeout(Duration::from_secs(3), reconnects.next())
+        .await
+        .expect("connected")
+        .expect("reconnect");
+    assert_eq!(reconnect.generation, 2);
+    server.finish().await;
+}

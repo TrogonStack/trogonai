@@ -1,15 +1,14 @@
-use buffa::Message;
 use buffa::MessageField;
 use buffa_types::google::protobuf::Struct;
 use grpc_nats_micro::ServiceFault;
 use serde::Serialize;
 use serde_json::Value;
 use trogonai_proto::rex::v1::{
-    __buffa::oneof::layout_node::Node, HostSnapshot, InitialWindow, LayoutNode, ProgramStatusRecord, SessionSnapshot,
-    WindowSummary, WindowView,
+    __buffa::oneof::layout_node::Node, BlockPlacement, BlockSummary, InitialWindow, LayoutNode, ListBlocksRequest,
+    ProgramStatusRecord, SessionSnapshot, WindowSummary, WindowView,
 };
 
-use crate::projection::SnapshotPage;
+use super::fault::request_malformed;
 
 pub(crate) fn json_string(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_owned)
@@ -50,20 +49,25 @@ fn window_summary(view: &WindowView, active_window: Option<&str>) -> WindowSumma
     }
 }
 
-pub(crate) fn block_summaries(snapshot: &SessionSnapshot) -> Vec<trogonai_proto::rex::v1::BlockSummary> {
-    snapshot
+pub(crate) fn block_summaries(
+    snapshot: &SessionSnapshot,
+    request: &ListBlocksRequest,
+) -> Result<Vec<BlockSummary>, ServiceFault> {
+    let window = request.window_id.as_deref().filter(|id| !id.is_empty());
+    let placement = request
+        .placement
+        .as_ref()
+        .map(|value| value.as_known().ok_or_else(request_malformed))
+        .transpose()?
+        .filter(|value| *value != BlockPlacement::BLOCK_PLACEMENT_UNSPECIFIED);
+    Ok(snapshot
         .blocks
         .iter()
-        .filter_map(|state| state.block.as_option().cloned())
-        .collect()
-}
-
-pub(crate) fn session_snapshot_from_page(page: &SnapshotPage) -> Result<SessionSnapshot, ServiceFault> {
-    SessionSnapshot::decode(&mut &page.payload[..]).map_err(|_| super::fault::request_malformed())
-}
-
-pub(crate) fn host_snapshot_from_page(page: &SnapshotPage) -> Result<HostSnapshot, ServiceFault> {
-    HostSnapshot::decode(&mut &page.payload[..]).map_err(|_| super::fault::request_malformed())
+        .filter_map(|state| state.block.as_option())
+        .filter(|block| window.is_none_or(|id| block.window_id.as_deref() == Some(id)))
+        .filter(|block| placement.is_none_or(|value| block.placement == Some(value.into())))
+        .cloned()
+        .collect())
 }
 
 #[derive(Serialize)]

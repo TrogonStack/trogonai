@@ -5,8 +5,8 @@ use bytes::Bytes;
 use sha2::{Digest, Sha256};
 use trogonai_proto::rex::v1::{
     AdapterStarted, AdapterStateReset, BlockCreated, BlockSummary, ChildExited, EventEnvelope, HostSnapshot,
-    ProgramStatusChanged, ProgramStatusKey, ProgramStatusRecord, ProgramStatusRemoved, SessionCreated, SessionSnapshot,
-    SessionView, SessionViewChanged, WindowView, event_envelope,
+    ProgramStatusChanged, ProgramStatusKey, ProgramStatusRecord, ProgramStatusRemoved, SessionCreated,
+    SessionResyncRequired, SessionSnapshot, SessionView, SessionViewChanged, WindowView, event_envelope,
 };
 
 use super::*;
@@ -195,6 +195,55 @@ async fn snapshot_reflects_applied_events_and_host_revision() {
         session.blocks[0].block.as_option().expect("block").block_id.as_deref(),
         Some(BLOCK_ID)
     );
+}
+
+#[tokio::test]
+async fn review_resync_blocks_session_and_host_snapshots_until_the_required_revision() {
+    let projection = projection();
+    projection
+        .apply(&event(adapter_subject(EventKind::AdapterStarted), started()), 1)
+        .expect("started");
+    let view_event = |revision| {
+        event(
+            session_subject(EventKind::SessionViewChanged),
+            view_changed(revision, "work"),
+        )
+    };
+    projection.apply(&view_event(5), 2).expect("initial view");
+    let notice = |revision| {
+        event(
+            session_subject(EventKind::SessionResyncRequired),
+            event_envelope::Data::SessionResyncRequired(Box::new(SessionResyncRequired {
+                session_id: Some(SESSION_ID.to_owned()),
+                session_revision: Some(revision),
+            })),
+        )
+    };
+    projection.apply(&notice(8), 3).expect("resync");
+    let session = || SnapshotRequest {
+        session: Some(session_key()),
+        ..SnapshotRequest::first_page()
+    };
+    for request in [session(), SnapshotRequest::first_page()] {
+        assert!(matches!(
+            projection.snapshot(request).await,
+            Err(ProjectionError::Unavailable)
+        ));
+    }
+
+    projection.apply(&notice(7), 4).expect("older notice");
+    projection.apply(&view_event(7), 5).expect("intermediate view");
+    assert!(matches!(
+        projection.snapshot(session()).await,
+        Err(ProjectionError::Unavailable)
+    ));
+
+    projection.apply(&view_event(8), 6).expect("current view");
+    projection.apply(&notice(8), 7).expect("duplicate notice");
+    let page = projection.snapshot(session()).await.expect("fresh session");
+    let snapshot = SessionSnapshot::decode(&mut &page.payload[..]).expect("session snapshot");
+    assert_eq!(snapshot.session_revision, Some(8));
+    assert_eq!(host_snapshot(&projection).await.sessions, vec![snapshot]);
 }
 
 #[tokio::test]

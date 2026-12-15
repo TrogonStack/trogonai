@@ -79,6 +79,22 @@ async fn a_repeated_message_id_is_acknowledged_as_a_duplicate() {
 }
 
 #[tokio::test]
+async fn review_stream_contract_rejects_a_receipt_from_another_stream() {
+    let publisher = MockJetStreamPublisher::new();
+    let sink = JetStreamEventSink::new(publisher.clone(), Duration::from_secs(1));
+
+    assert!(matches!(sink.publish(event()).await, Err(EventSinkError::Ack(_))));
+    let messages = publisher.published_messages();
+    assert_eq!(
+        messages[0]
+            .headers
+            .get(async_nats::header::NATS_EXPECTED_STREAM)
+            .map(|value| value.as_str()),
+        Some(crate::constants::EVENT_STREAM_NAME)
+    );
+}
+
+#[tokio::test]
 async fn publisher_failures_are_reported() {
     let publisher = MockJetStreamPublisher::new();
     publisher.fail_next_js_publish();

@@ -280,6 +280,16 @@ async fn reconnect_rereads_state_and_starts_a_new_epoch() {
         .expect("second");
 
     assert_ne!(first.state_epoch, second.state_epoch);
+    let published = sink.events();
+    for kind in [EventKind::AdapterStateReset, EventKind::AdapterStarted] {
+        let ids: Vec<_> = published
+            .iter()
+            .filter(|event| event.subject.event() == kind)
+            .map(NormalizedEvent::event_id)
+            .collect();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1], "JetStream must not deduplicate separate epochs");
+    }
     assert_eq!(projection.state(), ProjectionState::Live);
     assert_eq!(projection.session_ids(), vec![OTHER_SESSION_ID.to_owned()]);
     let events = sink.events();

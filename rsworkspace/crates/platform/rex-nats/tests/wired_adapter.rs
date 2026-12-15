@@ -529,7 +529,7 @@ async fn stored_events(jetstream: &async_nats::jetstream::Context, subject: &str
         let Ok(raw) = stream.get_raw_message(sequence).await else {
             continue;
         };
-        if raw.subject.as_str() == subject {
+        if raw.subject.as_str() == subject || subject == ">" {
             events.push(EventEnvelope::decode(&mut &raw.payload[..]).expect("event envelope"));
         }
     }
@@ -614,24 +614,22 @@ async fn wired_adapter_round_trips_requests_and_rebuilds_without_losing_events()
         .await
         .expect("invalidation subscription");
     caller.flush().await.expect("flush");
-    rex.send_event(
-        2,
-        json!({
-            "type": "session_event",
-            "payload": {
-                "session_id": SESSION_ID,
-                "event": {
-                    "type": "block_event",
-                    "payload": {
-                        "block_id": OPENED_BLOCK_ID,
-                        "creator_name": "com.superlogical.terminal",
-                        "name": "screen_invalidated",
-                        "payload": {"content": "never published"}
-                    }
+    let redraw = json!({
+        "type": "session_event",
+        "payload": {
+            "session_id": SESSION_ID,
+            "event": {
+                "type": "block_event",
+                "payload": {
+                    "block_id": OPENED_BLOCK_ID,
+                    "creator_name": "com.superlogical.terminal",
+                    "name": "screen_invalidated",
+                    "payload": {"content": "never published"}
                 }
             }
-        }),
-    );
+        }
+    });
+    rex.send_event(2, redraw.clone());
     let invalidated = timeout(BOUND, invalidations.next())
         .await
         .expect("invalidation timeout")
@@ -657,6 +655,13 @@ async fn wired_adapter_round_trips_requests_and_rebuilds_without_losing_events()
         }),
     );
 
+    // The next live hint confirms the driver saw event 11 before the snapshot resumed.
+    rex.send_event(12, redraw);
+    timeout(BOUND, invalidations.next())
+        .await
+        .expect("redraw while paused")
+        .expect("redraw signal");
+
     let error = call_error::<GetStateSnapshotRequest, GetStateSnapshotResponse>(
         &caller,
         subject(AdapterMethod::GetStateSnapshot),
@@ -666,12 +671,28 @@ async fn wired_adapter_round_trips_requests_and_rebuilds_without_losing_events()
     assert_eq!(error_info(&error).reason, "ADAPTER_RESYNCING");
 
     rex.release_snapshot();
-    wait_for_sessions(&caller, &[SESSION_ID, REBUILD_SESSION_ID]).await;
+    let recovered = wait_for_sessions(&caller, &[SESSION_ID, REBUILD_SESSION_ID]).await;
+    assert_eq!(recovered.sessions.len(), 2, "the old epoch session must be gone");
 
     let resets = wait_for_events(&jetstream, reset_subject, 2).await;
     assert_eq!(resets.len(), 2);
     let second_epoch = resets[1].state_epoch.clone().expect("second epoch");
     assert_ne!(first_epoch, second_epoch);
+    let stored = stored_events(&jetstream, ">").await;
+    assert!(
+        !stored
+            .iter()
+            .any(|event| event.state_epoch.as_ref() == Some(&first_epoch) && event.rex_event_seq == Some(2)),
+        "screen invalidations must never reach the durable stream"
+    );
+    let current: Vec<_> = stored
+        .iter()
+        .filter(|event| event.state_epoch.as_ref() == Some(&second_epoch))
+        .collect();
+    assert_eq!(
+        current.last().expect("current epoch").event_type.as_deref(),
+        Some("started")
+    );
     assert_eq!(
         resets[1].source.as_ref().and_then(|source| source.as_known()),
         Some(trogonai_proto::rex::v1::EventSource::Adapter)
@@ -689,4 +710,71 @@ async fn wired_adapter_round_trips_requests_and_rebuilds_without_losing_events()
         .expect("adapter shutdown")
         .expect("adapter join")
         .expect("adapter run");
+}
+
+async fn startup_server() -> JetStreamTestServer {
+    let server = JetStreamTestServer::start().await;
+    let mut config = expected_stream_config();
+    config.num_replicas = 1;
+    server
+        .jetstream()
+        .await
+        .create_stream(config)
+        .await
+        .expect("create stream");
+    server
+}
+
+#[tokio::test]
+async fn review_startup_recovers_when_rex_socket_appears_late() {
+    let server = startup_server().await;
+    let directory = tempfile::tempdir().expect("tempdir");
+    let socket_path = directory.path().join("delayed.sock");
+    let connect = Adapter::connect(settings(&server, socket_path.clone()));
+    tokio::pin!(connect);
+    assert!(
+        timeout(Duration::from_millis(500), &mut connect).await.is_err(),
+        "exited before Rex became available"
+    );
+    let rex = FakeRex::start();
+    std::os::unix::fs::symlink(&rex.socket_path, &socket_path).expect("expose socket");
+    let adapter = timeout(BOUND, connect)
+        .await
+        .expect("startup timed out")
+        .expect("connect");
+    assert_eq!(adapter.rex_client.connection().expect("connection").host_id, "host-a");
+}
+
+#[tokio::test]
+async fn shutdown_interrupts_rex_startup_during_the_handshake() {
+    let server = startup_server().await;
+    let directory = tempfile::tempdir().expect("tempdir");
+    let socket_path = directory.path().join("startup.sock");
+    let listener = UnixListener::bind(&socket_path).expect("bind");
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let shutdown = async { shutdown_rx.await.expect("shutdown signal") };
+    let startup = Adapter::start_until(settings(&server, socket_path), shutdown);
+    tokio::pin!(startup);
+    let (_peer, _) = tokio::select! {
+        accepted = timeout(BOUND, listener.accept()) => accepted.expect("accept timeout").expect("accept"),
+        result = &mut startup => panic!("unexpected early startup result: {result:?}"),
+    };
+    shutdown_tx.send(()).expect("signal shutdown");
+    timeout(REQUEST_BOUND, startup)
+        .await
+        .expect("startup ignored shutdown")
+        .expect("shutdown");
+}
+
+#[tokio::test]
+async fn invalid_rex_endpoint_stops_startup_without_retry() {
+    let server = startup_server().await;
+    let directory = tempfile::tempdir().expect("tempdir");
+    let socket_path = directory.path().join("startup.sock");
+    let _listener = UnixListener::bind(&socket_path).expect("bind");
+    let invalid = socket_path.join("child.sock");
+    let result = timeout(REQUEST_BOUND, Adapter::connect(settings(&server, invalid)))
+        .await
+        .expect("permanent failure was retried");
+    assert!(matches!(result, Err(rex_nats::AdapterError::Rex(_))));
 }

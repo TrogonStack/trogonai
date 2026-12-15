@@ -14,6 +14,7 @@ mod rebuild;
 
 pub use crate::projection_state::{HostRevision, ProjectionError, ProjectionState, StateEpoch};
 pub use memory::{InMemoryProjection, ProjectionConfig};
+pub(crate) use rebuild::PendingRebuild;
 pub use rebuild::{
     EventPipeline, PipelineError, RebuildOutcome, RebuildReason, RexBlockState, RexClientStateSource, RexSessionState,
     RexState, StateSource, StateSourceError,
@@ -73,6 +74,14 @@ pub struct SnapshotPage {
     pub payload: Bytes,
 }
 
+/// The position and readiness of the projection at a single instant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectionStatus {
+    pub state_epoch: StateEpoch,
+    pub host_revision: HostRevision,
+    pub state: ProjectionState,
+}
+
 /// Serves a consistent projection snapshot.
 ///
 /// Implementations must serialize event publication and projection updates
@@ -83,6 +92,9 @@ pub struct SnapshotPage {
 /// rather than serve a snapshot that cannot be stitched.
 #[async_trait]
 pub trait Projection: Send + Sync {
+    /// Capture the epoch, revision and state under a single read lock.
+    fn status(&self) -> ProjectionStatus;
+
     fn state(&self) -> ProjectionState;
     fn host_revision(&self) -> HostRevision;
     fn state_epoch(&self) -> StateEpoch;

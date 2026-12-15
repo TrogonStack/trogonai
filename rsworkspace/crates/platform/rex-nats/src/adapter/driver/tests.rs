@@ -27,6 +27,9 @@ struct FakeRex {
     events: broadcast::Sender<Result<RexEvent, RexClientError>>,
     reconnects: broadcast::Sender<Reconnect>,
     handler: Mutex<Handler>,
+    pause_list: AtomicBool,
+    resume: tokio::sync::Notify,
+    received: Arc<AtomicU64>,
     calls: Mutex<Vec<String>>,
     reply_seq: AtomicU64,
     connection: Mutex<RexConnection>,
@@ -39,6 +42,9 @@ impl FakeRex {
         let rex = Arc::new(Self {
             events,
             reconnects,
+            pause_list: AtomicBool::new(false),
+            resume: tokio::sync::Notify::new(),
+            received: Arc::new(AtomicU64::new(0)),
             handler: Mutex::new(Arc::new(|_| {
                 Ok(RexReply {
                     seq: 0,
@@ -124,6 +130,9 @@ impl RexClient for FakeRex {
             .lock()
             .expect("calls")
             .push(request.method.as_str().to_owned());
+        if request.method.as_str() == "session.list" && self.pause_list.swap(false, Ordering::SeqCst) {
+            self.resume.notified().await;
+        }
         let handler = self.handler.lock().expect("handler").clone();
         handler(&request).map(|reply| RexReply {
             seq: self.reply_seq.load(Ordering::SeqCst),
@@ -133,13 +142,21 @@ impl RexClient for FakeRex {
 
     async fn subscribe_events(&self) -> Result<RexEventStream, RexClientError> {
         let receiver = self.events.subscribe();
-        Ok(Box::pin(stream::unfold(receiver, |mut receiver| async move {
-            match receiver.recv().await {
-                Ok(item) => Some((item, receiver)),
-                Err(broadcast::error::RecvError::Lagged(_)) => Some((Err(RexClientError::EventStreamEnded), receiver)),
-                Err(broadcast::error::RecvError::Closed) => None,
-            }
-        })))
+        Ok(Box::pin(stream::unfold(
+            (receiver, self.received.clone()),
+            |(mut receiver, received)| async move {
+                match receiver.recv().await {
+                    Ok(item) => {
+                        received.fetch_add(1, Ordering::SeqCst);
+                        Some((item, (receiver, received)))
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        Some((Err(RexClientError::EventStreamEnded), (receiver, received)))
+                    }
+                    Err(broadcast::error::RecvError::Closed) => None,
+                }
+            },
+        )))
     }
 
     fn reconnect_signal(&self) -> ReconnectSignal {
@@ -330,6 +347,10 @@ impl Running {
 }
 
 fn start(rex: Arc<FakeRex>, sink: Arc<FakeSink>) -> Running {
+    start_with_signals(rex, sink, NoSignals)
+}
+
+fn start_with_signals(rex: Arc<FakeRex>, sink: Arc<FakeSink>, signals: impl SignalPublisher + 'static) -> Running {
     let projection = Arc::new(InMemoryProjection::new(
         StateEpoch::new("epoch-0").expect("epoch"),
         "instance-1",
@@ -352,7 +373,7 @@ fn start(rex: Arc<FakeRex>, sink: Arc<FakeSink>) -> Running {
     let driver = EventDriver {
         pipeline,
         rex_client: rex,
-        signals: NoSignals,
+        signals,
         host_alias: HostAlias::new("host-a").expect("host"),
         adapter_instance: "adapter-1".to_owned(),
         rex_version: "1.0.1".to_owned(),
@@ -600,35 +621,39 @@ async fn event_dropped_starts_a_new_epoch() {
 }
 
 #[tokio::test]
-async fn session_resync_required_keeps_snapshots_available() {
+async fn review_session_resync_required_rebuilds_the_stale_view() {
     let rex = FakeRex::new();
     let sink = Arc::new(FakeSink::default());
     let running = start(rex.clone(), sink.clone());
     running.wait_live().await;
-
-    // A view Rex cannot describe in full becomes session.resync_required.
-    rex.set_handler(|request| match request.method.as_str() {
-        "session.view" => Ok(json!({})),
+    let views = AtomicU64::new(0);
+    rex.set_handler(move |request| match request.method.as_str() {
+        "session.view" => match views.fetch_add(1, Ordering::SeqCst) {
+            0 => Ok(json!({})),
+            1 => Ok(view_payload(SESSION_ID, 1)),
+            _ => Ok(view_payload(SESSION_ID, 2)),
+        },
+        "session.list" => Ok(json!({"sessions": [{"session_id": SESSION_ID}]})),
+        "session.list_blocks" => Ok(json!({"blocks": []})),
         _ => Ok(json!({})),
     });
     rex.send(
         1,
         session_event(SESSION_ID, "session_view_changed", json!({"revision": 2})),
     );
-    rex.send(2, session_created(OTHER_SESSION_ID));
     running
-        .wait_until("the event after the resync notice", |projection| {
-            projection.session_ids().contains(&OTHER_SESSION_ID.to_owned())
+        .wait_until("fresh view after the resync notice", |projection| {
+            projection.state() == ProjectionState::Live
+                && projection.held_state(SESSION_ID, None).session_revision == Some(2)
         })
         .await;
     assert_eq!(sink.count("resync_required"), 1);
-
-    assert_eq!(running.projection.state(), ProjectionState::Live);
+    assert_eq!(sink.count("adapter.started"), 2, "no intervening stale epoch");
     running
         .projection
         .snapshot(SnapshotRequest::first_page())
         .await
-        .expect("host snapshot");
+        .expect("fresh host snapshot");
     running
         .projection
         .snapshot(SnapshotRequest {
@@ -637,7 +662,7 @@ async fn session_resync_required_keeps_snapshots_available() {
             part: 0,
         })
         .await
-        .expect("session snapshot");
+        .expect("fresh session snapshot");
     running.stop().await.expect("driver result");
 }
 
@@ -723,4 +748,159 @@ async fn reconnect_to_a_restarted_rex_publishes_its_new_identity() {
     assert_eq!(started.rex_instance_id.as_deref(), Some("instance-2"));
     assert_eq!(started.api_revision, Some(32));
     running.stop().await.expect("driver result");
+}
+
+async fn paused_rebuild() -> (Arc<FakeRex>, Arc<FakeSink>, Running) {
+    let rex = FakeRex::new();
+    rex.pause_list.store(true, Ordering::SeqCst);
+    let sink = Arc::new(FakeSink::default());
+    let running = start(rex.clone(), sink.clone());
+    running
+        .wait_until("paused session.list", |_| rex.calls("session.list") == 1)
+        .await;
+    (rex, sink, running)
+}
+
+#[tokio::test]
+async fn review_rebuild_catches_up_before_publishing_started() {
+    let (rex, sink, running) = paused_rebuild().await;
+    rex.send(1, session_created(OTHER_SESSION_ID));
+    running
+        .wait_until("buffered session", |_| rex.received.load(Ordering::SeqCst) == 1)
+        .await;
+    rex.resume.notify_one();
+    running
+        .wait_until("session and live", |p| {
+            p.state() == ProjectionState::Live && p.session_ids().len() == 2
+        })
+        .await;
+    assert_eq!(
+        sink.events().last().expect("last").subject.event(),
+        crate::subjects::EventKind::AdapterStarted
+    );
+    running.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn review_rebuild_disconnected_during_snapshot_never_announces_old_epoch() {
+    let (rex, sink, running) = paused_rebuild().await;
+    rex.send_error(RexClientError::Connect("dropped".to_owned()));
+    running
+        .wait_until("driver observed disconnect", |_| {
+            rex.received.load(Ordering::SeqCst) == 1
+        })
+        .await;
+    rex.resume.notify_one();
+    rex.reconnect(2);
+    running
+        .wait_until("replacement snapshot", |p| {
+            rex.calls("session.list") >= 2 && p.state() == ProjectionState::Live
+        })
+        .await;
+    assert_eq!(sink.count("adapter.started"), 1);
+    running.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn review_rebuild_buffer_overflow_requires_a_fresh_baseline() {
+    let (rex, sink, running) = paused_rebuild().await;
+    for seq in 1..=257 {
+        rex.send(seq, session_created(OTHER_SESSION_ID));
+        if seq % 64 == 0 || seq == 257 {
+            running
+                .wait_until("driver received batch", |_| rex.received.load(Ordering::SeqCst) == seq)
+                .await;
+        }
+    }
+    rex.resume.notify_one();
+    running
+        .wait_until("a new baseline after overflow", |_| rex.calls("session.list") >= 2)
+        .await;
+    running
+        .wait_until("a retry after a baseline older than the discarded events", |_| {
+            rex.calls("session.list") >= 3
+        })
+        .await;
+    assert_eq!(sink.count("adapter.started"), 0);
+    rex.set_reply_seq(257);
+    running.wait_live().await;
+    assert_eq!(sink.count("adapter.started"), 1);
+    running.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn review_rebuild_retries_transient_terminal_reads_before_announcing_live() {
+    for method in [
+        "com.superlogical.terminal.pwd",
+        "com.superlogical.terminal.process",
+        "com.superlogical.terminal.program_status",
+    ] {
+        let rex = FakeRex::new();
+        let first = AtomicBool::new(true);
+        rex.set_handler(move |request| match request.method.as_str() {
+            "session.list" => Ok(json!({"sessions":[{"session_id":SESSION_ID}]})),
+            "session.view" => Ok(view_payload(SESSION_ID, 1)),
+            "session.list_blocks" => Ok(json!({"blocks":[{"block_id": format!("block:{}",key_part(SESSION_ID)), "creator_name":"com.superlogical.terminal"}]})),
+            name if name==method && first.swap(false,Ordering::SeqCst) => Err(RexClientError::Timeout),
+            _ => Ok(json!({})),
+        });
+        let sink = Arc::new(FakeSink::default());
+        let running = start(rex.clone(), sink.clone());
+        running.wait_live().await;
+        assert_eq!(rex.calls(method), 2, "{method} must retry");
+        assert_eq!(sink.count("adapter.started"), 1);
+        running.stop().await.expect("stop");
+    }
+}
+
+struct StalledSignals;
+#[async_trait]
+impl SignalPublisher for StalledSignals {
+    async fn heartbeat(&self, _: &HostAlias, _: &Heartbeat) -> Result<(), SignalError> {
+        std::future::pending().await
+    }
+    async fn screen_invalidated(&self, _: &HostAlias, _: &ScreenInvalidated) -> Result<(), SignalError> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+async fn review_stalled_signals_do_not_block_durable_events_or_shutdown() {
+    let rex = FakeRex::new();
+    let running = start_with_signals(rex.clone(), Arc::new(FakeSink::default()), StalledSignals);
+    running.wait_live().await;
+    for seq in 1..=100 {
+        rex.send(
+            seq,
+            json!({"type":"screen_invalidated","payload":{"session_id":SESSION_ID,"block_id":"block:one"}}),
+        );
+    }
+    rex.send(101, session_created(OTHER_SESSION_ID));
+    running
+        .wait_until("durable event after stalled signals", |p| p.session_ids().len() == 2)
+        .await;
+    running.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn review_rebuild_skips_a_terminal_that_vanished_during_the_read() {
+    let rex = FakeRex::new();
+    rex.set_handler(|request| match request.method.as_str() {
+        "session.list" => Ok(json!({"sessions":[{"session_id":SESSION_ID}]})),
+        "session.view" => Ok(view_payload(SESSION_ID, 1)),
+        "session.list_blocks" => Ok(json!({"blocks":[{"block_id": format!("block:{}",key_part(SESSION_ID)), "creator_name":"com.superlogical.terminal"}]})),
+        "com.superlogical.terminal.pwd" => Err(RexClientError::Rex{code:"block_not_found".to_owned(),status:404}),
+        _ => Ok(json!({})),
+    });
+    let sink = Arc::new(FakeSink::default());
+    let running = start(rex.clone(), sink.clone());
+    running.wait_live().await;
+    assert_eq!(rex.calls("session.list"), 1);
+    assert!(
+        !sink
+            .events()
+            .iter()
+            .any(|event| event.subject.event() == crate::subjects::EventKind::BlockCreated)
+    );
+    running.stop().await.expect("stop");
 }

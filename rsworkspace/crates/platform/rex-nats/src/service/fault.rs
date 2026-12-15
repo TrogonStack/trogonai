@@ -130,7 +130,7 @@ fn rex_fault_with(error: RexClientError, mut metadata: Vec<(&'static str, String
             metadata.push(("key_index", index.to_string()));
             rex_fault_with(*source, metadata)
         }
-        RexClientError::Protocol(_) => host_internal(metadata),
+        RexClientError::Endpoint(_) | RexClientError::Protocol(_) => host_internal(metadata),
         RexClientError::Rex { code, .. } => rex_code_fault(&code, metadata),
         RexClientError::Call(message) => rex_code_fault(&message, metadata),
     }

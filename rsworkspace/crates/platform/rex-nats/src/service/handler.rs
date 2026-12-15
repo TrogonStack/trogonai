@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use buffa::MessageField;
+use buffa::{Message, MessageField};
 use buffa_types::google::protobuf::Timestamp;
 use grpc_nats_micro::{ContentType, EndpointHandler, ServiceFault};
 use serde::Serialize;
@@ -17,7 +17,7 @@ use trogonai_proto::rex::v1::*;
 
 use crate::authorizer::{AuthorizationRequest, Authorizer, Decision};
 use crate::constants::{DEFAULT_SCREEN_PAGE_BYTES, MAX_INPUT_BYTES};
-use crate::projection::{Projection, ProjectionError, ProjectionState, SnapshotRequest};
+use crate::projection::{Projection, ProjectionError, ProjectionState, SnapshotId, SnapshotPage, SnapshotRequest};
 use crate::rex_client::{RexClient, RexMethod, RexRequest, params};
 use crate::subjects::{AdapterMethod, SessionKey, SubjectTarget};
 
@@ -106,8 +106,7 @@ impl RexHandler {
         _request: ListSessionsRequest,
         _raw: &[u8],
     ) -> Result<ListSessionsResponse, ServiceFault> {
-        let page = self.snapshot(None, None, 0).await?;
-        let snapshot = mapping::host_snapshot_from_page(&page)?;
+        let (snapshot, freshness) = self.read_snapshot::<HostSnapshot>(None).await?;
         let sessions = snapshot
             .sessions
             .iter()
@@ -118,7 +117,7 @@ impl RexHandler {
             .collect();
         Ok(ListSessionsResponse {
             sessions,
-            freshness: MessageField::some(self.freshness()),
+            freshness: MessageField::some(freshness),
         })
     }
 
@@ -161,6 +160,7 @@ impl RexHandler {
         _request: GetHostStatusRequest,
         _raw: &[u8],
     ) -> Result<GetHostStatusResponse, ServiceFault> {
+        let status = self.projection.status();
         Ok(GetHostStatusResponse {
             host_id: Some(self.config.rex_host_id.clone()),
             rex_instance_id: Some(self.config.rex_instance_id.clone()),
@@ -169,9 +169,9 @@ impl RexHandler {
             api_min_revision: Some(self.config.api_min_revision),
             api_server_revision: Some(self.config.api_server_revision),
             adapter_version: Some(self.config.adapter_version.clone()),
-            state_epoch: Some(self.projection.state_epoch().to_string()),
-            projection_state: Some(projection_state(self.projection.state()).into()),
-            host_revision: Some(self.projection.host_revision().get()),
+            state_epoch: Some(status.state_epoch.to_string()),
+            projection_state: Some(projection_state(status.state).into()),
+            host_revision: Some(status.host_revision.get()),
             supported_methods: self.config.supported_methods.clone(),
             observed_at: MessageField::some(now()),
         })
@@ -203,10 +203,11 @@ impl RexHandler {
             .snapshot_id
             .as_deref()
             .filter(|value| !value.is_empty())
-            .map(|value| crate::projection::SnapshotId::new(value).map_err(|_| request_malformed()))
+            .map(|value| SnapshotId::new(value).map_err(|_| request_malformed()))
             .transpose()?;
         let page = self.snapshot(session, snapshot_id, request.part.unwrap_or(0)).await?;
         Ok(GetStateSnapshotResponse {
+            freshness: MessageField::some(snapshot_freshness(&page)),
             snapshot_id: Some(page.snapshot_id.to_string()),
             state_epoch: Some(page.state_epoch.to_string()),
             host_revision: Some(page.host_revision.get()),
@@ -215,7 +216,6 @@ impl RexHandler {
             parts: Some(page.parts),
             sha256: Some(page.sha256),
             payload: Some(page.payload.to_vec()),
-            freshness: MessageField::some(self.freshness()),
         })
     }
 
@@ -226,25 +226,23 @@ impl RexHandler {
     ) -> Result<ListWindowsResponse, ServiceFault> {
         let expected = self.session_target()?;
         self.require_session_target(request.session_id.as_deref(), expected)?;
-        let page = self.snapshot(Some(expected.clone()), None, 0).await?;
-        let snapshot = mapping::session_snapshot_from_page(&page)?;
+        let (snapshot, freshness) = self.read_snapshot::<SessionSnapshot>(Some(expected.clone())).await?;
         Ok(ListWindowsResponse {
             session_id: request.session_id,
             session_revision: snapshot.session_revision,
             windows: mapping::window_summaries(&snapshot),
-            freshness: MessageField::some(self.freshness()),
+            freshness: MessageField::some(freshness),
         })
     }
 
     async fn list_blocks(&self, request: ListBlocksRequest, _raw: &[u8]) -> Result<ListBlocksResponse, ServiceFault> {
         let expected = self.session_target()?;
         self.require_session_target(request.session_id.as_deref(), expected)?;
-        let page = self.snapshot(Some(expected.clone()), None, 0).await?;
-        let snapshot = mapping::session_snapshot_from_page(&page)?;
+        let (snapshot, freshness) = self.read_snapshot::<SessionSnapshot>(Some(expected.clone())).await?;
         Ok(ListBlocksResponse {
+            blocks: mapping::block_summaries(&snapshot, &request)?,
             session_id: request.session_id,
-            blocks: mapping::block_summaries(&snapshot),
-            freshness: MessageField::some(self.freshness()),
+            freshness: MessageField::some(freshness),
         })
     }
 
@@ -314,7 +312,7 @@ impl RexHandler {
             "session.destroy",
             params::SessionDestroy {
                 session_id,
-                undoable: false,
+                undoable: request.undoable.unwrap_or(false),
             },
         )
         .await?;
@@ -357,7 +355,7 @@ impl RexHandler {
                 params::SessionCloseWindow {
                     session_id,
                     window_id,
-                    undoable: false,
+                    undoable: request.undoable.unwrap_or(false),
                 },
             )
             .await?;
@@ -394,6 +392,15 @@ impl RexHandler {
         let session_id = self.require_session_id(request.session_id.as_deref())?;
         let expected = self.block_target()?;
         let block_id = self.require_block_target(request.block_id.as_deref(), expected)?;
+        // Rex chooses its own undo period. Reject a custom duration before closing the block.
+        if request.undoable_for_secs.unwrap_or_default() > 0 {
+            return Err(fault::fault(
+                trogonai_proto::google::rpc::Code::UNIMPLEMENTED,
+                "REX_METHOD_UNSUPPORTED",
+                "Rex cannot honor a custom block undo duration.",
+                [("field", "undoable_for_secs".to_owned())],
+            ));
+        }
         self.call_rex(
             "block.close",
             params::BlockClose {
@@ -561,12 +568,47 @@ impl RexHandler {
         })
     }
 
+    async fn read_snapshot<M: Message>(
+        &self,
+        session: Option<SessionKey>,
+    ) -> Result<(M, ProjectionFreshness), ServiceFault> {
+        let first = self.snapshot(session.clone(), None, 0).await?;
+        if first.part != 0 || first.parts == 0 {
+            return Err(projection_fault(ProjectionError::Unavailable));
+        }
+        let freshness = snapshot_freshness(&first);
+        let mut payload = first.payload;
+        // Pages are slices of one protobuf message and may split a field.
+        if first.parts > 1 {
+            let mut joined = payload.to_vec();
+            for part in 1..first.parts {
+                let next = self
+                    .snapshot(session.clone(), Some(first.snapshot_id.clone()), part)
+                    .await?;
+                if next.snapshot_id != first.snapshot_id
+                    || next.part != part
+                    || next.parts != first.parts
+                    || next.state_epoch != first.state_epoch
+                    || next.host_revision != first.host_revision
+                    || next.rex_instance_id != first.rex_instance_id
+                    || next.sha256 != first.sha256
+                {
+                    return Err(projection_fault(ProjectionError::Unavailable));
+                }
+                joined.extend_from_slice(&next.payload);
+            }
+            payload = joined.into();
+        }
+        let snapshot = M::decode(&mut payload).map_err(|_| projection_fault(ProjectionError::Unavailable))?;
+        Ok((snapshot, freshness))
+    }
+
     async fn snapshot(
         &self,
         session: Option<SessionKey>,
-        snapshot_id: Option<crate::projection::SnapshotId>,
+        snapshot_id: Option<SnapshotId>,
         part: u32,
-    ) -> Result<crate::projection::SnapshotPage, ServiceFault> {
+    ) -> Result<SnapshotPage, ServiceFault> {
         self.projection
             .snapshot(SnapshotRequest {
                 session,
@@ -683,11 +725,10 @@ impl RexHandler {
         let SubjectTarget::Block(block) = &self.target else {
             return Err(permission_denied(self.method));
         };
-        let page = self
-            .snapshot(Some(session.clone()), None, 0)
+        let (snapshot, _) = self
+            .read_snapshot::<SessionSnapshot>(Some(session.clone()))
             .await
             .map_err(|_| permission_denied(self.method))?;
-        let snapshot = mapping::session_snapshot_from_page(&page).map_err(|_| permission_denied(self.method))?;
         let expected_block = format!("block:{block}");
         let block_is_in_session = snapshot.blocks.iter().any(|state| {
             state.block.as_option().and_then(|block| block.block_id.as_deref()) == Some(expected_block.as_str())
@@ -715,11 +756,12 @@ impl RexHandler {
     }
 
     fn freshness(&self) -> ProjectionFreshness {
+        let status = self.projection.status();
         ProjectionFreshness {
-            state_epoch: Some(self.projection.state_epoch().to_string()),
-            host_revision: Some(self.projection.host_revision().get()),
+            state_epoch: Some(status.state_epoch.to_string()),
+            host_revision: Some(status.host_revision.get()),
             observed_at: MessageField::some(now()),
-            resyncing: Some(self.projection.state() != ProjectionState::Live),
+            resyncing: Some(status.state != ProjectionState::Live),
         }
     }
 
@@ -747,6 +789,15 @@ impl RexHandler {
             return Err(projection_fault(ProjectionError::StateEpochMismatch));
         }
         Ok(())
+    }
+}
+
+fn snapshot_freshness(page: &SnapshotPage) -> ProjectionFreshness {
+    ProjectionFreshness {
+        state_epoch: Some(page.state_epoch.to_string()),
+        host_revision: Some(page.host_revision.get()),
+        observed_at: MessageField::some(now()),
+        resyncing: Some(false),
     }
 }
 

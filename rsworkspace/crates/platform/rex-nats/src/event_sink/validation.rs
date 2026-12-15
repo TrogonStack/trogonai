@@ -93,6 +93,15 @@ where
     expect_eq("storage", StorageType::File, config.storage)?;
     expect_eq("max_age", STREAM_MAX_AGE, config.max_age)?;
     expect_eq("max_bytes", STREAM_MAX_BYTES, config.max_bytes)?;
+    for (field, limit) in [
+        ("max_msgs", config.max_messages),
+        ("max_msgs_per_subject", config.max_messages_per_subject),
+    ] {
+        if limit > 0 {
+            return Err(mismatch(field, "unlimited", limit));
+        }
+    }
+    expect_eq("no_ack", false, config.no_ack)?;
     expect_eq("max_msg_size", STREAM_MAX_MSG_SIZE, config.max_message_size)?;
     expect_eq("discard", DiscardPolicy::Old, config.discard)?;
     expect_eq("duplicate_window", STREAM_DUPLICATE_WINDOW, config.duplicate_window)?;

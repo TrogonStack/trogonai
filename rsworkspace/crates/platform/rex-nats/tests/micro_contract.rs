@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,7 +12,8 @@ use grpc_nats_micro::ContentType;
 use grpc_nats_micro::status_codec::{self, ReplyError, ServiceError as ReplyServiceError};
 use rex_nats::authorizer::{Authorizer, DefaultAuthorizer, Grant, GrantSet};
 use rex_nats::projection::{
-    HostRevision, Projection, ProjectionError, ProjectionState, SnapshotId, SnapshotPage, SnapshotRequest, StateEpoch,
+    HostRevision, Projection, ProjectionError, ProjectionState, ProjectionStatus, SnapshotId, SnapshotPage,
+    SnapshotRequest, StateEpoch,
 };
 use rex_nats::rex_client::{
     Reconnect, RexClient, RexClientError, RexConnection, RexEvent, RexEventStream, RexReply, RexRequest,
@@ -124,13 +126,19 @@ impl RexClient for FakeRex {
 }
 
 struct FakeProjection {
+    status_reads: AtomicUsize,
     state_epoch: StateEpoch,
+    session: SessionSnapshot,
+    page_bytes: usize,
 }
 
 impl Default for FakeProjection {
     fn default() -> Self {
         Self {
+            status_reads: AtomicUsize::new(0),
             state_epoch: StateEpoch::new("epoch-1").expect("epoch"),
+            session: session_snapshot(),
+            page_bytes: usize::MAX,
         }
     }
 }
@@ -176,6 +184,15 @@ fn session_snapshot() -> SessionSnapshot {
 
 #[async_trait]
 impl Projection for FakeProjection {
+    fn status(&self) -> ProjectionStatus {
+        self.status_reads.fetch_add(1, Ordering::Relaxed);
+        ProjectionStatus {
+            state_epoch: self.state_epoch(),
+            host_revision: self.host_revision(),
+            state: self.state(),
+        }
+    }
+
     fn state(&self) -> ProjectionState {
         ProjectionState::Live
     }
@@ -190,26 +207,36 @@ impl Projection for FakeProjection {
 
     async fn snapshot(&self, request: SnapshotRequest) -> Result<SnapshotPage, ProjectionError> {
         let payload = if request.session.is_some() {
-            session_snapshot().encode_to_vec()
+            self.session.encode_to_vec()
         } else {
             HostSnapshot {
                 host_id: Some("rex-host-1".to_owned()),
                 rex_instance_id: Some("rex-instance-1".to_owned()),
                 rex_version: Some("1.0.1".to_owned()),
                 api_revision: Some(31),
-                sessions: vec![session_snapshot()],
+                sessions: vec![self.session.clone()],
             }
             .encode_to_vec()
         };
+        let snapshot_id = SnapshotId::new("snapshot-1")?;
+        if request.part > 0 && request.snapshot_id.as_ref() != Some(&snapshot_id) {
+            return Err(ProjectionError::SnapshotExpired);
+        }
+        let mut pages = payload.chunks(self.page_bytes);
+        let parts = u32::try_from(pages.len()).expect("page count");
+        let page = pages.nth(request.part as usize).ok_or(ProjectionError::InvalidPart {
+            part: request.part,
+            parts,
+        })?;
         Ok(SnapshotPage {
-            snapshot_id: SnapshotId::new("snapshot-1")?,
-            state_epoch: self.state_epoch.clone(),
-            host_revision: HostRevision::new(41),
+            snapshot_id,
+            state_epoch: StateEpoch::new("epoch-1")?,
+            host_revision: HostRevision::new(40),
             rex_instance_id: "rex-instance-1".to_owned(),
             part: request.part,
-            parts: 1,
+            parts,
             sha256: "unused-in-tests".to_owned(),
-            payload: Bytes::from(payload),
+            payload: Bytes::copy_from_slice(page),
         })
     }
 }
@@ -1179,5 +1206,226 @@ async fn session_grant_requires_the_block_to_belong_to_that_session() {
     assert_eq!(error.code().code(), Code::PERMISSION_DENIED);
     assert_eq!(error_info(&error).reason, "INPUT_NOT_ALLOWED");
     assert!(rex.calls().is_empty());
+    service.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn service_review_forwards_undoable_session_and_window_closes() {
+    let rex = Arc::new(FakeRex::default());
+    let (server, _service_client, service) =
+        start_service(rex.clone(), Arc::new(FakeProjection::default()), block_grants(&[])).await;
+    let principal = "agent.build-agent";
+    let client = connect(&server, principal).await;
+    let _: CloseWindowResponse = call(
+        &client,
+        subject(principal, &window_suffix(), AdapterMethod::CloseWindow),
+        &CloseWindowRequest {
+            session_id: Some(SESSION_ID.to_owned()),
+            window_id: Some(WINDOW_ID.to_owned()),
+            undoable: Some(true),
+            ..CloseWindowRequest::default()
+        },
+    )
+    .await;
+    let _: CloseSessionResponse = call(
+        &client,
+        subject(principal, &session_suffix(), AdapterMethod::CloseSession),
+        &CloseSessionRequest {
+            session_id: Some(SESSION_ID.to_owned()),
+            undoable: Some(true),
+            ..CloseSessionRequest::default()
+        },
+    )
+    .await;
+    let calls = rex.calls();
+    assert_eq!(calls.len(), 2);
+    for request in calls {
+        assert_eq!(request.payload["undoable"], true, "{}", request.method.as_str());
+    }
+    service.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn service_review_rejects_unsupported_undo_duration_before_closing_block() {
+    let rex = Arc::new(FakeRex::default());
+    let (server, _service_client, service) =
+        start_service(rex.clone(), Arc::new(FakeProjection::default()), block_grants(&[])).await;
+    let principal = "agent.build-agent";
+    let client = connect(&server, principal).await;
+    let error = call_error::<_, CloseBlockResponse>(
+        &client,
+        subject(principal, &block_suffix(), AdapterMethod::CloseBlock),
+        &CloseBlockRequest {
+            session_id: Some(SESSION_ID.to_owned()),
+            block_id: Some(BLOCK_ID.to_owned()),
+            undoable_for_secs: Some(15),
+            ..CloseBlockRequest::default()
+        },
+    )
+    .await;
+    assert_eq!(error.code().code(), Code::UNIMPLEMENTED);
+    assert!(rex.calls().is_empty());
+    service.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn service_review_list_blocks_intersects_window_and_placement() {
+    let mut projection = FakeProjection::default();
+    for (id, window, placement) in [
+        (OTHER_BLOCK_ID, Some(OTHER_WINDOW_ID), BlockPlacement::Placed),
+        ("block:detached", None, BlockPlacement::Detached),
+    ] {
+        projection.session.blocks.push(BlockState {
+            block: buffa::MessageField::some(BlockSummary {
+                block_id: Some(id.to_owned()),
+                window_id: window.map(str::to_owned),
+                placement: Some(placement.into()),
+                ..block_summary()
+            }),
+            ..BlockState::default()
+        });
+    }
+    let (server, _service_client, service) =
+        start_service(Arc::new(FakeRex::default()), Arc::new(projection), block_grants(&[])).await;
+    let principal = "agent.build-agent";
+    let client = connect(&server, principal).await;
+    for (window, placement, expected) in [
+        (Some(WINDOW_ID), None, vec![BLOCK_ID]),
+        (None, Some(BlockPlacement::Detached), vec!["block:detached"]),
+        (
+            Some(OTHER_WINDOW_ID),
+            Some(BlockPlacement::Placed),
+            vec![OTHER_BLOCK_ID],
+        ),
+        (Some(WINDOW_ID), Some(BlockPlacement::Detached), vec![]),
+        (
+            None,
+            Some(BlockPlacement::BlockPlacementUnspecified),
+            vec![BLOCK_ID, OTHER_BLOCK_ID, "block:detached"],
+        ),
+    ] {
+        let response: ListBlocksResponse = call(
+            &client,
+            subject(principal, &session_suffix(), AdapterMethod::ListBlocks),
+            &ListBlocksRequest {
+                session_id: Some(SESSION_ID.to_owned()),
+                window_id: window.map(str::to_owned),
+                placement: placement.map(Into::into),
+                ..ListBlocksRequest::default()
+            },
+        )
+        .await;
+        let ids: Vec<_> = response
+            .blocks
+            .iter()
+            .filter_map(|block| block.block_id.as_deref())
+            .collect();
+        assert_eq!(ids, expected);
+    }
+    service.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn service_review_live_status_reads_one_projection_position() {
+    let projection = Arc::new(FakeProjection::default());
+    let (server, _service_client, service) =
+        start_service(Arc::new(FakeRex::default()), projection.clone(), block_grants(&[])).await;
+    let principal = "agent.build-agent";
+    let client = connect(&server, principal).await;
+    let status: GetHostStatusResponse = call(
+        &client,
+        subject(principal, "", AdapterMethod::GetHostStatus),
+        &GetHostStatusRequest::default(),
+    )
+    .await;
+    assert_eq!(status.host_revision, Some(41));
+    assert_eq!(projection.status_reads.load(Ordering::Relaxed), 1);
+    service.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn service_review_freshness_is_pinned_to_the_requested_snapshot_part() {
+    let projection = FakeProjection {
+        page_bytes: 17,
+        ..FakeProjection::default()
+    };
+    let (server, _service_client, service) =
+        start_service(Arc::new(FakeRex::default()), Arc::new(projection), block_grants(&[])).await;
+    let principal = "agent.build-agent";
+    let client = connect(&server, principal).await;
+    let page: GetStateSnapshotResponse = call(
+        &client,
+        subject(principal, "", AdapterMethod::GetStateSnapshot),
+        &GetStateSnapshotRequest {
+            snapshot_id: Some("snapshot-1".to_owned()),
+            part: Some(1),
+            ..GetStateSnapshotRequest::default()
+        },
+    )
+    .await;
+    assert_eq!(page.part, Some(1));
+    assert_eq!(page.payload.as_ref().expect("payload").len(), 17);
+    let freshness = page.freshness.as_option().expect("freshness");
+    assert_eq!(freshness.host_revision, page.host_revision);
+    assert_eq!(freshness.state_epoch, page.state_epoch);
+    service.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn service_review_reassembles_pinned_pages_for_lists_and_session_grants() {
+    let projection = FakeProjection {
+        page_bytes: 17,
+        ..FakeProjection::default()
+    };
+    let authorizer = Arc::new(DefaultAuthorizer::new(GrantSet::new(vec![grant(
+        AdapterMethod::SendInput,
+        SubjectTarget::Session(SessionKey::new(SESSION_KEY).expect("session")),
+    )])));
+    let (server, _service_client, service) =
+        start_service(Arc::new(FakeRex::default()), Arc::new(projection), authorizer).await;
+    let principal = "agent.build-agent";
+    let client = connect(&server, principal).await;
+    let sessions: ListSessionsResponse = call(
+        &client,
+        subject(principal, "", AdapterMethod::ListSessions),
+        &ListSessionsRequest::default(),
+    )
+    .await;
+    assert_eq!(sessions.sessions.len(), 1);
+    let windows: ListWindowsResponse = call(
+        &client,
+        subject(principal, &session_suffix(), AdapterMethod::ListWindows),
+        &ListWindowsRequest {
+            session_id: Some(SESSION_ID.to_owned()),
+            ..ListWindowsRequest::default()
+        },
+    )
+    .await;
+    assert_eq!(windows.windows.len(), 1);
+    let blocks: ListBlocksResponse = call(
+        &client,
+        subject(principal, &session_suffix(), AdapterMethod::ListBlocks),
+        &ListBlocksRequest {
+            session_id: Some(SESSION_ID.to_owned()),
+            ..ListBlocksRequest::default()
+        },
+    )
+    .await;
+    assert_eq!(blocks.blocks.len(), 1);
+    for freshness in [&sessions.freshness, &windows.freshness, &blocks.freshness] {
+        assert_eq!(freshness.as_option().expect("freshness").host_revision, Some(40));
+    }
+    let input: SendInputResponse = call(
+        &client,
+        subject(principal, &block_suffix(), AdapterMethod::SendInput),
+        &SendInputRequest {
+            session_id: Some(SESSION_ID.to_owned()),
+            block_id: Some(BLOCK_ID.to_owned()),
+            text: Some("ok".to_owned()),
+            ..SendInputRequest::default()
+        },
+    )
+    .await;
+    assert_eq!(input.bytes_written, Some(2));
     service.stop().await.expect("stop");
 }

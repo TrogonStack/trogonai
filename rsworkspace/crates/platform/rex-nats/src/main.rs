@@ -25,10 +25,7 @@ async fn main() -> anyhow::Result<()> {
         "Rex NATS adapter starting"
     );
 
-    let adapter = Adapter::connect(settings)
-        .await
-        .map_err(|error| anyhow::anyhow!("adapter wiring failed: {error}"))?;
-    let result = adapter.run().await;
+    let result = Adapter::start_until(settings, trogon_std::signal::shutdown_signal()).await;
 
     if let Err(error) = trogon_telemetry::shutdown_otel() {
         tracing::warn!(%error, "OpenTelemetry shutdown failed");

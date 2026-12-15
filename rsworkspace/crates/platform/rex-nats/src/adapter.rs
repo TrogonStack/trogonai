@@ -3,6 +3,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use tokio::time::sleep;
 use trogon_nats::ConnectError;
 use trogon_nats::jetstream::NatsJetStreamClient;
 use trogon_std::time::SystemClock;
@@ -11,12 +12,13 @@ use trogonai_proto::rex::v1::Principal;
 use crate::authorizer::{Authorizer, DefaultAuthorizer};
 use crate::config::Settings;
 use crate::constants::{
-    HEARTBEAT_INTERVAL, JETSTREAM_ACK_TIMEOUT, NATS_CONNECT_TIMEOUT, REX_API_REVISION, REX_MIN_API_REVISION,
+    HEARTBEAT_INTERVAL, JETSTREAM_ACK_TIMEOUT, NATS_CONNECT_TIMEOUT, REBUILD_RETRY_INITIAL, REBUILD_RETRY_MAX,
+    REX_API_REVISION, REX_MIN_API_REVISION,
 };
 use crate::event_sink::{JetStreamEventSink, StreamValidationError, validate_event_stream};
 use crate::events::{EventContext, EventNormalizer};
 use crate::projection::{EventPipeline, InMemoryProjection, PipelineError, ProjectionError, StateEpoch};
-use crate::rex_client::{RexClient, RexClientError, RexConnection, RexControlClient, RexEndpoint};
+use crate::rex_client::{RexClient, RexClientError, RexConnection, RexControlClient, RexEndpoint, RexReply};
 use crate::service::{RexAdapterService, RexAdapterServiceConfig, ServiceError as RexAdapterServiceError};
 use crate::signals::CoreSignalPublisher;
 
@@ -46,14 +48,16 @@ impl Adapter {
     /// operator-provisioned event stream before any NATS service starts.
     pub async fn connect(settings: Settings) -> Result<Self, AdapterError> {
         let nats_client = trogon_nats::connect(&settings.nats, NATS_CONNECT_TIMEOUT).await?;
+        let jetstream = NatsJetStreamClient::new(async_nats::jetstream::new(nats_client.clone()));
+        validate_event_stream(&jetstream).await?;
+        let sink = Arc::new(JetStreamEventSink::new(jetstream, JETSTREAM_ACK_TIMEOUT));
+
         let endpoint = RexEndpoint {
             socket_path: settings.rex_socket.clone(),
             api_revision: REX_API_REVISION,
             api_min_revision: REX_MIN_API_REVISION,
         };
-        let rex_client = Arc::new(RexControlClient::new(endpoint));
-        let connection = rex_client.connect().await?;
-        let version = rex_client.server_version().await?;
+        let (rex_client, connection, version) = connect_rex(endpoint).await?;
         let rex_version = version
             .payload
             .get("rex_version")
@@ -68,10 +72,6 @@ impl Adapter {
             .and_then(serde_json::Value::as_u64)
             .and_then(|value| u32::try_from(value).ok())
             .unwrap_or(connection.api_revision);
-
-        let jetstream = NatsJetStreamClient::new(async_nats::jetstream::new(nats_client.clone()));
-        validate_event_stream(&jetstream).await?;
-        let sink = Arc::new(JetStreamEventSink::new(jetstream, JETSTREAM_ACK_TIMEOUT));
 
         let authorizer = authorizer_from_settings(&settings);
         let state_epoch = StateEpoch::fresh();
@@ -128,6 +128,20 @@ impl Adapter {
 
     pub fn projection(&self) -> Arc<InMemoryProjection> {
         self.projection.clone()
+    }
+
+    /// Covers startup as well as the running adapter with the same shutdown signal.
+    pub async fn start_until<F>(settings: Settings, shutdown: F) -> Result<(), AdapterError>
+    where
+        F: Future<Output = ()> + Send,
+    {
+        tokio::pin!(shutdown);
+        let adapter = tokio::select! {
+            biased;
+            () = &mut shutdown => return Ok(()),
+            result = Self::connect(settings) => result?,
+        };
+        adapter.run_until(shutdown).await
     }
 
     pub async fn run(&self) -> Result<(), AdapterError> {
@@ -195,6 +209,36 @@ impl Adapter {
         stop_result?;
         drain_result?;
         Ok(())
+    }
+}
+
+async fn connect_rex(
+    endpoint: RexEndpoint,
+) -> Result<(Arc<RexControlClient>, RexConnection, RexReply), RexClientError> {
+    let mut backoff = REBUILD_RETRY_INITIAL;
+    loop {
+        let client = Arc::new(RexControlClient::new(endpoint.clone()));
+        let attempt = async {
+            let connection = client.connect().await?;
+            let version = client.server_version().await?;
+            Ok((connection, version))
+        }
+        .await;
+        match attempt {
+            Ok((connection, version)) => return Ok((client, connection, version)),
+            Err(
+                error @ (RexClientError::Connect(_)
+                | RexClientError::NotConnected
+                | RexClientError::Timeout
+                | RexClientError::EventSequence { .. }),
+            ) => {
+                drop(client);
+                tracing::warn!(%error, retry_in_ms = backoff.as_millis() as u64, "Rex startup failed, retrying");
+                sleep(backoff).await;
+                backoff = (backoff * 2).min(REBUILD_RETRY_MAX);
+            }
+            Err(error) => return Err(error),
+        }
     }
 }
 

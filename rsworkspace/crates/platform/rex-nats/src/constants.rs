@@ -5,6 +5,8 @@ use std::time::Duration;
 pub(crate) const NATS_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const JETSTREAM_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+pub(crate) const MAX_REBUILD_EVENTS: usize = 256;
+pub(crate) const MAX_PENDING_SIGNALS: usize = 32;
 pub(crate) const REBUILD_RETRY_INITIAL: Duration = Duration::from_millis(100);
 pub(crate) const REBUILD_RETRY_MAX: Duration = Duration::from_secs(5);
 pub(crate) const DEFAULT_SNAPSHOT_PAGE_BYTES: usize = 256 * 1024;

@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 use std::fmt;
+use std::future::Future;
+use std::io::ErrorKind;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
@@ -10,13 +12,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::net::UnixStream;
 use tokio::sync::{broadcast, mpsc, oneshot};
-use tokio::time::{sleep, timeout};
-use tokio_tungstenite::tungstenite::Message;
+use tokio::time::{Instant, sleep, timeout_at};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::error::ProtocolError;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::{Error as SocketError, Message, Utf8Bytes};
 use tokio_tungstenite::{WebSocketStream, client_async};
 
-use super::constants::{CLIENT_DROPPED, CONTROL_PATH, HANDSHAKE_TIMEOUT, MAX_REPLAY_EVENTS, SUBPROTOCOL};
+use super::constants::{
+    CLIENT_DROPPED, CONTROL_PATH, HANDSHAKE_TIMEOUT, MAX_BOOTSTRAP_BYTES, MAX_REPLAY_EVENTS, SUBPROTOCOL,
+};
 use super::{
     Reconnect, ReconnectSignal, RexClient, RexClientError, RexConnection, RexEndpoint, RexEvent, RexEventStream,
     RexReply, RexRequest,
@@ -154,6 +159,7 @@ enum Command {
     Call {
         id: String,
         text: String,
+        deadline: Instant,
         reply: oneshot::Sender<Result<RexReply, RexClientError>>,
     },
 }
@@ -329,22 +335,19 @@ impl RexClient for RexControlClient {
         }
 
         let (reply_tx, reply_rx) = oneshot::channel();
+        let deadline = Instant::now() + self.request_timeout;
         let command = Command::Call {
             id,
             text,
+            deadline,
             reply: reply_tx,
         };
-        match timeout(self.request_timeout, command_tx.send(command)).await {
-            Err(_) => return Err(RexClientError::Timeout),
-            Ok(Err(_)) => return Err(RexClientError::NotConnected),
-            Ok(Ok(())) => {}
-        }
-
-        match timeout(self.request_timeout, reply_rx).await {
-            Err(_) => Err(RexClientError::Timeout),
-            Ok(Err(_)) => Err(RexClientError::NotConnected),
-            Ok(Ok(result)) => result,
-        }
+        before(deadline, command_tx.send(command))
+            .await?
+            .map_err(|_| RexClientError::NotConnected)?;
+        before(deadline, reply_rx)
+            .await?
+            .map_err(|_| RexClientError::NotConnected)?
     }
 
     async fn subscribe_events(&self) -> Result<RexEventStream, RexClientError> {
@@ -379,6 +382,10 @@ impl RexClient for RexControlClient {
     fn connection(&self) -> Option<RexConnection> {
         RexControlClient::connection(self)
     }
+
+    fn connection_generation(&self) -> Option<u64> {
+        lock(&self.shared.state).as_ref().map(|active| active.generation)
+    }
 }
 
 async fn open_session(
@@ -387,10 +394,19 @@ async fn open_session(
     request_timeout: Duration,
     next_request_id: &AtomicU64,
 ) -> Result<OpenedSession, RexClientError> {
-    let stream = timeout(HANDSHAKE_TIMEOUT, UnixStream::connect(&endpoint.socket_path))
-        .await
-        .map_err(|_| RexClientError::Connect("timed out connecting to Rex".to_owned()))?
-        .map_err(|error| RexClientError::Connect(format!("failed to connect to Rex: {error}")))?;
+    let handshake = Instant::now() + HANDSHAKE_TIMEOUT;
+    let stream = before(handshake, UnixStream::connect(&endpoint.socket_path))
+        .await?
+        .map_err(|error| match error.kind() {
+            ErrorKind::NotFound
+            | ErrorKind::ConnectionRefused
+            | ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::Interrupted
+            | ErrorKind::WouldBlock
+            | ErrorKind::TimedOut => RexClientError::Connect(format!("failed to connect to Rex: {error}")),
+            kind => RexClientError::Endpoint(kind),
+        })?;
 
     let uri = format!("ws://localhost{CONTROL_PATH}");
     let mut request = uri
@@ -399,10 +415,9 @@ async fn open_session(
     request
         .headers_mut()
         .insert("Sec-WebSocket-Protocol", HeaderValue::from_static(SUBPROTOCOL));
-    let (mut socket, response) = timeout(HANDSHAKE_TIMEOUT, client_async(request, stream))
-        .await
-        .map_err(|_| RexClientError::Connect("timed out upgrading Rex control connection".to_owned()))?
-        .map_err(|error| RexClientError::Connect(format!("failed to upgrade Rex control connection: {error}")))?;
+    let (mut socket, response) = before(handshake, client_async(request, stream))
+        .await?
+        .map_err(socket_error)?;
     let selected_protocol = response
         .headers()
         .get("sec-websocket-protocol")
@@ -429,9 +444,13 @@ async fn open_session(
     if hello_text.len() >= 512 {
         return Err(RexClientError::Protocol("Rex hello exceeds 512 bytes".to_owned()));
     }
-    send_text(&mut socket, hello_text).await?;
+    before(handshake, socket.send(Message::Text(hello_text.into())))
+        .await?
+        .map_err(socket_error)?;
 
-    let welcome_value = read_json(&mut socket, HANDSHAKE_TIMEOUT).await?;
+    let text = read_text(&mut socket, handshake).await?;
+    let welcome_value: Value = serde_json::from_str(text.as_str())
+        .map_err(|error| RexClientError::Protocol(format!("invalid Rex JSON: {error}")))?;
     if welcome_value.get("type").and_then(Value::as_str) != Some("welcome") {
         return Err(RexClientError::Protocol("Rex did not send welcome first".to_owned()));
     }
@@ -469,17 +488,30 @@ async fn open_session(
             max: welcome.limits.max_message_bytes,
         });
     }
-    send_text(&mut socket, bootstrap_text).await?;
+    let deadline = Instant::now() + request_timeout;
+    before(deadline, socket.send(Message::Text(bootstrap_text.into())))
+        .await?
+        .map_err(socket_error)?;
 
     let mut initial_events = Vec::new();
+    let mut buffered_bytes = 0_usize;
     let response = loop {
-        match read_inbound(&mut socket, request_timeout).await? {
-            Inbound::Event(event) => initial_events.push(RexEvent {
-                seq: event.seq,
-                payload: event.payload,
-            }),
-            Inbound::Response(response) if response.id == bootstrap_id => break response,
-            Inbound::Response(_) => {}
+        let text = read_text(&mut socket, deadline).await?;
+        match parse_inbound(text.as_str())? {
+            Some(Inbound::Event(event)) => {
+                buffered_bytes = buffered_bytes.saturating_add(text.len());
+                if initial_events.len() >= MAX_REPLAY_EVENTS || buffered_bytes > MAX_BOOTSTRAP_BYTES {
+                    return Err(RexClientError::Connect(
+                        "Rex bootstrap event buffer exceeded".to_owned(),
+                    ));
+                }
+                initial_events.push(RexEvent {
+                    seq: event.seq,
+                    payload: event.payload,
+                });
+            }
+            Some(Inbound::Response(response)) if response.id == bootstrap_id => break response,
+            _ => {}
         }
     };
     if let Some(error) = response.error {
@@ -491,6 +523,17 @@ async fn open_session(
 
     initial_events.retain(|event| event.seq > response.seq);
     initial_events.sort_by_key(|event| event.seq);
+    initial_events.dedup_by_key(|event| event.seq);
+    let mut previous = response.seq;
+    for event in &initial_events {
+        if event.seq != previous + 1 {
+            return Err(RexClientError::EventSequence {
+                expected: previous + 1,
+                actual: event.seq,
+            });
+        }
+        previous = event.seq;
+    }
     let server_status = response.payload.get("server_status").unwrap_or(&Value::Null);
     let connection = RexConnection {
         host_id: server_status
@@ -532,9 +575,10 @@ async fn supervise(
     loop {
         let reason = run_session(
             &shared,
-            &mut session.socket,
-            &mut session.command_rx,
+            session.socket,
+            session.command_rx,
             last_event_seq,
+            request_timeout,
             &shutdown,
         )
         .await;
@@ -568,7 +612,12 @@ async fn supervise(
             };
             match opened {
                 Ok(opened) => break opened,
-                Err(_) => backoff = (backoff * 2).min(Duration::from_secs(2)),
+                Err(error) => {
+                    if matches!(error, RexClientError::EventSequence { .. }) {
+                        let _ = shared.events.send(Err(error));
+                    }
+                    backoff = (backoff * 2).min(Duration::from_secs(2));
+                }
             }
         };
 
@@ -599,9 +648,10 @@ async fn supervise(
 
 async fn run_session(
     shared: &Arc<Shared>,
-    socket: &mut WebSocketStream<UnixStream>,
-    command_rx: &mut mpsc::Receiver<Command>,
+    mut socket: WebSocketStream<UnixStream>,
+    mut command_rx: mpsc::Receiver<Command>,
     bootstrap_seq: u64,
+    request_timeout: Duration,
     shutdown: &Weak<Shutdown>,
 ) -> String {
     let mut pending = PendingCalls::default();
@@ -610,10 +660,18 @@ async fn run_session(
         tokio::select! {
             command = command_rx.recv() => {
                 match command {
-                    Some(Command::Call { id, text, reply }) => {
+                    Some(Command::Call { id, text, deadline, reply }) => {
+                        if reply.is_closed() {
+                            continue;
+                        }
+                        if Instant::now() >= deadline {
+                            let _ = reply.send(Err(RexClientError::Timeout));
+                            continue;
+                        }
                         pending.insert(id, reply);
-                        if let Err(error) = socket.send(Message::Text(text.into())).await {
-                            break format!("Rex control send failed: {error}");
+                        let write = socket.send(Message::Text(text.into()));
+                        if let Err(reason) = write_control(write, deadline, shutdown).await {
+                            break reason;
                         }
                     }
                     None => break CLIENT_DROPPED.to_owned(),
@@ -664,8 +722,9 @@ async fn run_session(
                         }
                     }
                     Some(Ok(Message::Ping(_))) => {
-                        if let Err(error) = socket.flush().await {
-                            break format!("Rex control pong failed: {error}");
+                        let deadline = Instant::now() + request_timeout;
+                        if let Err(reason) = write_control(socket.flush(), deadline, shutdown).await {
+                            break reason;
                         }
                     }
                     Some(Ok(Message::Close(_))) => break "Rex control connection closed".to_owned(),
@@ -699,72 +758,60 @@ fn parse_inbound(text: &str) -> Result<Option<Inbound>, RexClientError> {
     }
 }
 
-async fn read_json(socket: &mut WebSocketStream<UnixStream>, wait: Duration) -> Result<Value, RexClientError> {
+// An always-ready stream can win a timeout poll even after the deadline.
+async fn before<T>(deadline: Instant, future: impl Future<Output = T>) -> Result<T, RexClientError> {
+    if Instant::now() >= deadline {
+        return Err(RexClientError::Timeout);
+    }
+    timeout_at(deadline, future).await.map_err(|_| RexClientError::Timeout)
+}
+
+fn socket_error(error: SocketError) -> RexClientError {
+    match error {
+        SocketError::ConnectionClosed
+        | SocketError::AlreadyClosed
+        | SocketError::Io(_)
+        | SocketError::Protocol(ProtocolError::HandshakeIncomplete | ProtocolError::ResetWithoutClosingHandshake) => {
+            RexClientError::Connect(error.to_string())
+        }
+        SocketError::Http(ref response) if response.status().is_server_error() => {
+            RexClientError::Connect(error.to_string())
+        }
+        _ => RexClientError::Protocol(error.to_string()),
+    }
+}
+
+async fn read_text(socket: &mut WebSocketStream<UnixStream>, deadline: Instant) -> Result<Utf8Bytes, RexClientError> {
     loop {
-        match timeout(wait, socket.next()).await {
-            Err(_) => return Err(RexClientError::Timeout),
-            Ok(Some(Ok(Message::Text(text)))) => {
-                return serde_json::from_str(text.as_str())
-                    .map_err(|error| RexClientError::Protocol(format!("invalid Rex JSON: {error}")));
-            }
-            Ok(Some(Ok(Message::Ping(_)))) => {
-                socket
-                    .flush()
-                    .await
-                    .map_err(|error| RexClientError::Connect(format!("Rex pong failed: {error}")))?;
-            }
-            Ok(Some(Ok(Message::Close(_)))) => {
+        match before(deadline, socket.next()).await? {
+            Some(Ok(Message::Text(text))) => return Ok(text),
+            Some(Ok(Message::Ping(_))) => before(deadline, socket.flush()).await?.map_err(socket_error)?,
+            Some(Ok(Message::Close(_))) | None => {
                 return Err(RexClientError::Connect("Rex closed the control connection".to_owned()));
             }
-            Ok(Some(Ok(_))) => {}
-            Ok(Some(Err(error))) => {
-                return Err(RexClientError::Connect(format!(
-                    "Rex control connection failed: {error}"
-                )));
+            Some(Ok(Message::Binary(_))) => {
+                return Err(RexClientError::Protocol("Rex sent a binary control message".to_owned()));
             }
-            Ok(None) => {
-                return Err(RexClientError::Connect("Rex control connection ended".to_owned()));
-            }
+            Some(Ok(_)) => continue,
+            Some(Err(error)) => return Err(socket_error(error)),
         }
     }
 }
 
-async fn read_inbound(socket: &mut WebSocketStream<UnixStream>, wait: Duration) -> Result<Inbound, RexClientError> {
-    loop {
-        let text = match timeout(wait, socket.next()).await {
-            Err(_) => return Err(RexClientError::Timeout),
-            Ok(Some(Ok(Message::Text(text)))) => text,
-            Ok(Some(Ok(Message::Ping(_)))) => {
-                socket
-                    .flush()
-                    .await
-                    .map_err(|error| RexClientError::Connect(format!("Rex pong failed: {error}")))?;
-                continue;
-            }
-            Ok(Some(Ok(Message::Close(_)))) => {
-                return Err(RexClientError::Connect("Rex closed the control connection".to_owned()));
-            }
-            Ok(Some(Ok(_))) => continue,
-            Ok(Some(Err(error))) => {
-                return Err(RexClientError::Connect(format!(
-                    "Rex control connection failed: {error}"
-                )));
-            }
-            Ok(None) => {
-                return Err(RexClientError::Connect("Rex control connection ended".to_owned()));
-            }
-        };
-        if let Some(inbound) = parse_inbound(text.as_str())? {
-            return Ok(inbound);
+async fn write_control(
+    write: impl Future<Output = Result<(), SocketError>>,
+    deadline: Instant,
+    shutdown: &Weak<Shutdown>,
+) -> Result<(), String> {
+    tokio::select! {
+        biased;
+        () = shutdown_signal(shutdown) => Err(CLIENT_DROPPED.to_owned()),
+        result = before(deadline, write) => match result {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(format!("Rex control write failed: {error}")),
+            Err(_) => Err("Rex control write timed out".to_owned()),
         }
     }
-}
-
-async fn send_text(socket: &mut WebSocketStream<UnixStream>, text: String) -> Result<(), RexClientError> {
-    socket
-        .send(Message::Text(text.into()))
-        .await
-        .map_err(|error| RexClientError::Connect(format!("failed to write Rex control message: {error}")))
 }
 
 fn publish_event(shared: &Arc<Shared>, event: RexEvent) {

@@ -128,6 +128,8 @@ pub enum RexClientError {
     Timeout,
     #[error("Rex connection failed: {0}")]
     Connect(String),
+    #[error("invalid Rex socket endpoint: {0}")]
+    Endpoint(std::io::ErrorKind),
     #[error("Rex call failed: {0}")]
     Call(String),
     #[error("Rex call failed with code {code} (status {status})")]
@@ -182,6 +184,11 @@ pub trait RexClient: Send + Sync {
     /// Returns the identity of the current control connection, if one is up.
     fn connection(&self) -> Option<RexConnection> {
         None
+    }
+
+    /// The active control session, including reconnects to the same Rex instance.
+    fn connection_generation(&self) -> Option<u64> {
+        self.connection().map(|_| 1)
     }
 }
 

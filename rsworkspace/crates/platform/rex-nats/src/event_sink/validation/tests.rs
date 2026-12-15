@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use async_nats::jetstream::stream::Config;
 use trogon_nats::jetstream::NatsJetStreamClient;
+use trogon_nats::jetstream::mocks::{MockJetStreamConsumerFactory, mock_stream_info};
 use trogon_nats::test_support::JetStreamTestServer;
 
 use super::*;
@@ -38,6 +39,14 @@ fn single_node_config() -> Config {
     config
 }
 
+fn stream_client(config: Config) -> MockJetStreamConsumerFactory {
+    let client = MockJetStreamConsumerFactory::new();
+    let mut info = mock_stream_info(0, 0);
+    info.config = config;
+    client.set_info(info);
+    client
+}
+
 async fn wait_for_messages(stream: &async_nats::jetstream::stream::Stream, expected: u64) {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
@@ -63,6 +72,40 @@ async fn accepts_the_operator_provisioned_stream_shape() {
     let client = NatsJetStreamClient::new(jetstream);
 
     validate_event_stream(&client).await.expect("valid stream");
+}
+
+#[tokio::test]
+async fn review_stream_contract_requires_publish_acknowledgements() {
+    let mut config = single_node_config();
+    config.no_ack = true;
+
+    assert!(matches!(
+        validate_event_stream(&stream_client(config)).await,
+        Err(StreamValidationError::Mismatch { field: "no_ack", .. })
+    ));
+}
+
+#[tokio::test]
+async fn review_stream_contract_rejects_count_limits_that_shorten_replay() {
+    for limit in [0, -1] {
+        let mut config = single_node_config();
+        config.max_messages = limit;
+        config.max_messages_per_subject = limit;
+
+        validate_event_stream(&stream_client(config))
+            .await
+            .expect("uncapped stream");
+    }
+    for (total, per_subject, field) in [(1, -1, "max_msgs"), (-1, 1, "max_msgs_per_subject")] {
+        let mut config = single_node_config();
+        config.max_messages = total;
+        config.max_messages_per_subject = per_subject;
+
+        assert!(matches!(
+            validate_event_stream(&stream_client(config)).await,
+            Err(StreamValidationError::Mismatch { field: actual, .. }) if actual == field
+        ));
+    }
 }
 
 #[tokio::test]
