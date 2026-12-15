@@ -121,6 +121,7 @@ def codec_projection(crate):
     dto_fields = dict(zip([field["name"] for field in crate.decls[dto.adt]["kind"]["Struct"]], dto.fields, strict=True))
     return {
         "encodeEvent": {field["name"]: show(value) for field, value in zip(fields, result.fields, strict=True)},
+        "encodeEventSource": result,
         "newEntry": {"zeroRevision": zero.variant, "keepsPrepared": accepted.variant == "Ok" and accepted.fields[0].fields[0] == prepared},
         "encoderFields": {"version": dto_fields["version"], "confirmed": show(dto_fields["confirmed"])},
     }

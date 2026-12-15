@@ -134,6 +134,35 @@ def extract_mir(workspace, output):
         raise ValueError("Compiler emitted no MIR")
 
 
+ENCODE_EVENT_MAP = """        let events = self
+            .prepared
+            .events
+            .iter()
+            .map(|event| StoredEvent {
+                id: event.id,
+                r#type: event.r#type.clone(),
+                content: event.content.clone(),
+                headers: event
+                    .headers
+                    .iter()
+                    .map(|(name, value)| (name.as_str().to_owned(), value.as_str().to_owned()))
+                    .collect(),
+            })
+            .collect();
+"""
+ENCODE_EVENT_FINISH = """        serde_json::to_vec(&StoredWakeup {
+            version: 1,
+            command_id: self.prepared.command_id,
+            schedule_id: self.prepared.schedule_id.to_string(),
+            guard,
+            events,
+            confirmed: self.confirmed,
+        })
+        .map_err(|_| WakeupJournalError::InvalidRecord)
+    }
+"""
+
+
 CONTROLS = {
     "headerInsertTwice": (RECORD_FILE, "record", "!names.insert(name)", "{ let _ = names.insert(name); !names.insert(name) }"),
     "eventCloneDropsPayload": (EVENT_FILE, "inspect", "#[derive(Debug, Clone, PartialEq)]\npub struct Event {",
@@ -141,6 +170,12 @@ CONTROLS = {
     "writableConfirmedRoute": (DURABLE_FILE, "mir", "if entry.confirmed().is_some()", "if entry.confirmed().is_none()"),
     "bypassedPreparedReceipt": (DURABLE_FILE, "mir", "confirmed.prepared() != entry.prepared() || ", ""),
     "droppedPayload": (RECORD_FILE, "record", "content: event.content.clone(),", "content: Vec::new(),"),
+    "serializedMapperDropsPayload": (RECORD_FILE, "record", ENCODE_EVENT_MAP + ENCODE_EVENT_FINISH,
+        ENCODE_EVENT_MAP.replace("let events =", "let _original_events: Vec<StoredEvent> =", 1)
+        + "        let events = self.serialized_events();\n" + ENCODE_EVENT_FINISH
+        + "\n    fn serialized_events(&self) -> Vec<StoredEvent> {\n        "
+        + ENCODE_EVENT_MAP.removeprefix("        let events = ").removesuffix(";\n").replace(
+            "content: event.content.clone(),", "content: Vec::new(),") + "\n    }\n"),
     "skippedPayload": (RECORD_FILE, "record", "    content: Vec<u8>,", "    #[serde(skip)]\n    content: Vec<u8>,"),
     "alwaysReject": (RECORD_FILE, "record", "if revision == 0", "if true"),
     "zeroRevision": (RECORD_FILE, "record", "if revision == 0", "if revision == 1"),

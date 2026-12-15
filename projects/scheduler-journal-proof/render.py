@@ -50,6 +50,8 @@ def expression(crate, value, aliases=()):
         _, sequence, projected = value
         if projected.adt != next(i for i, d in enumerate(crate.decls) if d and name(d) == RECORD + "::StoredEvent"):
             raise ValueError("Unexpected source collection mapper")
+        if projected != codec_projection(crate)["encodeEventSource"]:
+            raise ValueError("Encoded event mapper field flow differs from encodeEvent")
         return f"({expression(crate, sequence, aliases)}.map encodeEvent)"
     if isinstance(value, Value):
         if value.variant in {"Err", "Rejected", "InvalidRecord"}:
