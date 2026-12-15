@@ -1,4 +1,5 @@
 use super::*;
+use crate::adapter::CheckpointError;
 use crate::adapter::test_support::{lease_request, spec_parts};
 use crate::config::{BaseRootfs, FirecrackerBinary, KernelImage, StateDir};
 use trogon_sandbox_contract::WorkerCapabilities;
@@ -269,7 +270,6 @@ async fn a_lost_lease_publishes_only_its_failed_lifecycle_event() -> anyhow::Res
 /// (#2867). Each `CheckpointError` goes out with the class `to_wire` gives it.
 #[test]
 fn each_checkpoint_error_is_exported_with_its_own_class() {
-    use crate::adapter::CheckpointError;
     let cases = [
         (
             CheckpointError::NotHeld,
