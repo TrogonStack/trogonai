@@ -24,4 +24,8 @@ testcontainers = "0.20"
 tokio = { version = "1", features = ["full"] }
 wat = "1"
 
+# Removes test containers when a test run is interrupted or times out; Unix-only (signal-hook).
+[target.'cfg(unix)'.dev-dependencies]
+testcontainers = { version = "0.20", features = ["watchdog"] }
+
 [workspace]
