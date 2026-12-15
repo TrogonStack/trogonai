@@ -141,6 +141,7 @@ workspace_crate(
         "prompt_hooks_acp": {"tags": ["manual"]},
         "session_title_route": {"tags": ["manual"]},
         "sessions_local_time": {"tags": ["manual"]},
+        "sessions_resumable_only": {"tags": ["manual"]},
         "shell_approval_state_backend_refusals": {"tags": ["manual"]},
         "shell_output_presentation": {"tags": ["manual"]},
         "shell_startup_snapshot": {"tags": ["manual"]},
