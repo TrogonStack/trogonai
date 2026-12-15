@@ -1,8 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// The `error` code of the reply a worker's verified subscription sends in place of a response when it refuses a
-/// request that is unsigned, signed with the wrong key, expired, or scoped to a different assignment.
-pub const DISPATCH_AUTH_REFUSAL: &str = "dispatch_auth";
+use crate::constants::DISPATCH_AUTH_REFUSAL;
 
 /// A worker's refusal of a request on authority grounds. It replaces the verb's own response, so a sender that
 /// decodes the reply as that response sees a missing field instead of the reason.
@@ -40,23 +38,4 @@ impl DispatchAuthRefusal {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_only_the_dispatch_auth_refusal() -> Result<(), serde_json::Error> {
-        let refusal = DispatchAuthRefusal::new("dispatch is not signed".into());
-        let reply = serde_json::to_vec(&refusal)?;
-
-        assert_eq!(DispatchAuthRefusal::from_reply(&reply), Some(refusal));
-        for other in [
-            &br#"{"error":"something_else","message":"x"}"#[..],
-            br#"{"outcome":"cleaned"}"#,
-            br#"{"error":"dispatch_auth"}"#,
-            b"not json",
-        ] {
-            assert_eq!(DispatchAuthRefusal::from_reply(other), None);
-        }
-        Ok(())
-    }
-}
+mod tests;

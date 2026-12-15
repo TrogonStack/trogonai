@@ -230,8 +230,8 @@ pub use constants::{
 };
 pub use constants::{
     CELESTO_CLEANUP_REPLY_TIMEOUT, COMMAND_REPLY_MARKER_ROOM, CONFIRMATIONS, DEFAULT_CHECK_INTERVAL, DEFAULT_GRACE,
-    DEFAULT_PARTITION_AFTER, DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT, ENV_WORKER_AUTHORITY, INVALID_CLEANUP_SCOPE,
-    LEASE_DELETE_REPLY_TIMEOUT, MAX_LEASES_PER_REQUEST, MAX_LOST_PER_REQUEST, MIN_LEASE_AGE,
+    DEFAULT_PARTITION_AFTER, DISPATCH_AUTH_REFUSAL, DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT, ENV_WORKER_AUTHORITY,
+    INVALID_CLEANUP_SCOPE, LEASE_DELETE_REPLY_TIMEOUT, MAX_LEASES_PER_REQUEST, MAX_LOST_PER_REQUEST, MIN_LEASE_AGE,
     WORKER_CLEANUP_REPLY_TIMEOUT,
 };
 pub use context_verified_subscriber::ContextVerifiedSubscriber;
@@ -248,7 +248,7 @@ pub use destination_matching::{
 };
 pub use detached_exit::DetachedExit;
 pub use dispatch_auth_error::DispatchAuthError;
-pub use dispatch_auth_refusal::{DISPATCH_AUTH_REFUSAL, DispatchAuthRefusal};
+pub use dispatch_auth_refusal::DispatchAuthRefusal;
 pub use dispatch_decode_error::DispatchDecodeError;
 pub use dispatch_fence_location::{register_fence_file, register_state_dir};
 pub use dispatch_global::{announced_dispatch_protocol, check_reassembled, decode_verified, global_verifier};
