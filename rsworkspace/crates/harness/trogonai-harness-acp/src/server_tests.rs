@@ -1722,6 +1722,36 @@ fn initialize_without_a_home_or_credential_override_refuses_for_missing_credenti
 }
 
 #[test]
+fn initialize_for_a_configured_provider_without_its_key_names_the_provider_and_its_variable() {
+    let sink = Collected::default();
+    let mut host = crate::fixture::server_host();
+    host.files = Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new().with_directory("/work"));
+    let mut cfg = crate::fixture::launch_config()
+        .with_home_override(PathBuf::from("/home/ada"))
+        .with_workspace_root_override(PathBuf::from("/work"));
+    cfg.provider_override = Some(ProviderId::parse("openrouter").expect("a configured identity"));
+    let state = ServerState::new(cfg, Box::new(sink.clone()), host);
+    let msg = Message {
+        method: "initialize".to_string(),
+        params: Some(serde_json::json!({ "protocolVersion": 1 })),
+        ..Message::default()
+    };
+
+    block_on(handle_initialize(SessionMethods::ALL, &state, &msg)).expect("answer delivered");
+
+    assert!(!state.initialized());
+    let frames = sink.frames();
+    let frame: serde_json::Value = serde_json::from_str(frames[0].trim_end()).expect("valid json frame");
+    assert_eq!(frame["error"]["code"], serde_json::json!(error_code::INVALID_REQUEST));
+    assert_eq!(
+        frame["error"]["message"],
+        serde_json::json!(
+            "Provider openrouter has no key. Set OPENROUTER_API_KEY, or save a key with trogonai-agent setup openrouter."
+        )
+    );
+}
+
+#[test]
 fn initialize_accepts_host_managed_provider_without_guest_credential_bytes() {
     let sink = Collected::default();
     let cfg = crate::fixture::launch_config().with_stream_provider(Arc::new(HostManagedProvider));

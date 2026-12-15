@@ -8,10 +8,10 @@
 use crate::credential_failure::CredentialFailure;
 use crate::credential_preparation::{preparation_error, preparation_failure_notice};
 use crate::credential_types::{
-    MISSING_CHATGPT_CREDENTIAL_MESSAGE, MISSING_CHATGPT_INTERACTIVE_CREDENTIAL_MESSAGE, MISSING_CREDENTIAL_MESSAGE,
-    MISSING_GROK_CREDENTIAL_MESSAGE, MISSING_GROK_INTERACTIVE_CREDENTIAL_MESSAGE,
-    MISSING_INTERACTIVE_CREDENTIAL_MESSAGE, StoredKeyReadStatus, TrogonaiLoginReadStatus, UNREADABLE_STORE_MESSAGE,
-    source_label, source_refreshable,
+    MISSING_CHATGPT_CREDENTIAL_MESSAGE, MISSING_CHATGPT_INTERACTIVE_CREDENTIAL_MESSAGE,
+    MISSING_CONFIGURED_CREDENTIAL_MESSAGE, MISSING_CREDENTIAL_MESSAGE, MISSING_GROK_CREDENTIAL_MESSAGE,
+    MISSING_GROK_INTERACTIVE_CREDENTIAL_MESSAGE, MISSING_INTERACTIVE_CREDENTIAL_MESSAGE, StoredKeyReadStatus,
+    TrogonaiLoginReadStatus, UNREADABLE_STORE_MESSAGE, source_label, source_refreshable,
 };
 use std::fmt::Write as _;
 use trogonai_harness_types::CredentialSource;
@@ -293,9 +293,7 @@ impl AuthStatus {
                 MissingHelpSurface::Interactive => MISSING_GROK_INTERACTIVE_CREDENTIAL_MESSAGE,
             },
             CredentialSource::HostManaged => automatic_help,
-            CredentialSource::Configured => {
-                "A configured provider is selected but unavailable. Check the providers section of your settings; no other credential was selected."
-            }
+            CredentialSource::Configured => MISSING_CONFIGURED_CREDENTIAL_MESSAGE,
         })
     }
 
