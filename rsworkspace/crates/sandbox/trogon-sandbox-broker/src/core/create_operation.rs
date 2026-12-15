@@ -353,15 +353,13 @@ impl BrokerCore {
         )
         .await;
         match response {
-            LeaseResponse::Granted(grant) => {
-                if ctx.quota_reservation.is_some() && grant.lease_id != lease_id {
-                    Outcome::Unsettled(backend(
-                        "create reconnected another lease while its reservation remains unresolved",
-                    ))
-                } else {
-                    Outcome::Done(Ok(OperationResult::Granted(grant)))
+            LeaseResponse::Granted(grant) => match &ctx.quota_reservation {
+                Some(reservation) if grant.lease_id != lease_id => {
+                    self.release_for_reconnect(operations, token, &ctx, reservation, grant)
+                        .await
                 }
-            }
+                _ => Outcome::Done(Ok(OperationResult::Granted(grant))),
+            },
             LeaseResponse::Denied(error) => {
                 if ctx.quota_release_requested
                     && let Some(reservation) = &ctx.quota_reservation
@@ -397,6 +395,32 @@ impl BrokerCore {
                 }
             }
         }
+    }
+
+    /// A create that reconnected another lease launched nothing under its own
+    /// id, so its reservation goes back before the grant settles. Releasing is
+    /// idempotent, so a redrive that reconnects again settles the same way.
+    async fn release_for_reconnect(
+        &self,
+        operations: &Operations,
+        token: &ClaimToken,
+        ctx: &CreateCtx,
+        reservation: &trogon_sandbox_contract::AttemptQuotaReservation,
+        grant: LeaseGranted,
+    ) -> Outcome {
+        let unresolved = || {
+            Outcome::Unsettled(backend(
+                "create reconnected another lease while its reservation remains unresolved",
+            ))
+        };
+        if ctx.dispatch_unknown || ctx.quota_retry || !matches!(operations.holds(token).await, Ok(true)) {
+            return unresolved();
+        }
+        if let Err(error) = self.quota.release_attempt(reservation, &self.quota_limits()).await {
+            warn!(%error, lease_id = %grant.lease_id, "create quota release before reconnect remains pending");
+            return unresolved();
+        }
+        Outcome::Done(Ok(OperationResult::Granted(grant)))
     }
 
     async fn finish_create_quota_release(
