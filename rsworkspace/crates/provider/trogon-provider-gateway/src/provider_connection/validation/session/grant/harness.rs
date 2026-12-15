@@ -1,6 +1,10 @@
 //! Native backend for one host-assigned operation on a managed primary route.
 
+mod completion;
+
 use std::sync::OnceLock;
+use trogon_decider_runtime::StreamAppend;
+use trogon_session_store::AssistantOutcomeAuthority;
 
 use async_trait::async_trait;
 use futures_util::{StreamExt, stream};
@@ -22,6 +26,8 @@ use super::*;
 /// The host selects a durable turn. The Session supplies the invocation ID.
 pub struct PrimaryHostOperation {
     pub turn_id: String,
+    /// Authenticated Session writer selected by the trusted host.
+    pub outcome_writer: SubjectPrincipal,
     pub installed_driver: ModelDriverRef,
     pub supervisor: Arc<SupervisorReady>,
     pub audience: NatsToken,
@@ -35,6 +41,7 @@ pub struct PrimaryBackend<G> {
     operation: PrimaryHostOperation,
     invocation_id: Uuid,
     submitted: OnceLock<()>,
+    pending: completion::Pending,
 }
 
 impl<S, A, C, E, L, P> PrimaryGrant<S, A, C, E, L, P>
@@ -56,6 +63,7 @@ where
             operation,
             invocation_id,
             submitted: OnceLock::new(),
+            pending: Arc::new(Mutex::new(None)),
         })
     }
 }
@@ -103,9 +111,9 @@ fn encode(request: &ProviderRequest, expected: &ModelId, model: &str) -> Result<
 #[async_trait]
 impl<S, A, C, E, L, P> HostProviderBackend for PrimaryBackend<PrimaryGrant<S, A, C, E, L, P>>
 where
-    S: StreamRead<SessionKey>,
-    A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
-    C: SessionFactCodec,
+    S: StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static,
+    A: AssistantOutcomeAuthority<PlanIdentity = ManagedReadyPlanIdentity> + 'static,
+    C: SessionFactCodec + 'static,
     E: ReadyEvidenceReader,
     L: ReadyLaunchAuthority,
     L::Lease: 'static,
@@ -183,16 +191,25 @@ where
         );
         // The decoder may still hold complete events from an earlier socket read.
         Ok(Box::pin(stream::unfold(
-            Some((events, lifetime)),
+            Some((events, lifetime, completion::Completion::for_backend(self))),
             move |state| async move {
-                let (mut events, lifetime) = state?;
+                let (mut events, lifetime, completion) = state?;
                 let result = timeout_at(deadline, lifetime.while_live(events.next())).await;
                 if deadline <= tokio::time::Instant::now() {
                     return Some((Err(uncertain()), None));
                 }
                 match result {
-                    Ok(Ok(Some(Ok(event @ StreamEvent::Content(_))))) => Some((Ok(event), Some((events, lifetime)))),
-                    Ok(Ok(Some(Ok(event @ StreamEvent::Finished(_))))) => Some((Ok(event), None)),
+                    Ok(Ok(Some(Ok(event @ StreamEvent::Content(_))))) => {
+                        Some((Ok(event), Some((events, lifetime, completion))))
+                    }
+                    Ok(Ok(Some(Ok(StreamEvent::Finished(done))))) => {
+                        let result = timeout_at(deadline, lifetime.while_live(completion.persist(&done))).await;
+                        if matches!(result, Ok(Ok(Ok(())))) && tokio::time::Instant::now() < deadline {
+                            Some((Ok(StreamEvent::Finished(done)), None))
+                        } else {
+                            Some((Err(uncertain()), None))
+                        }
+                    }
                     _ => Some((Err(uncertain()), None)),
                 }
             },

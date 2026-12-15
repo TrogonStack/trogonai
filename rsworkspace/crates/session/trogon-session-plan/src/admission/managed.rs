@@ -3,8 +3,9 @@ use std::sync::Arc;
 use buffa::MessageName;
 use trogon_identity_types::SubjectPrincipal;
 use trogon_session_store::{
-    AssistantStartAdmission, AssistantStartAuthority, ChildAdmission, CreateAdmission, DispatchAdmission,
-    ReadyPlanAdmission, ReadyPlanAuthority, SessionAdmission, SessionKey, UserMessageAdmission, UserMessageAuthority,
+    AssistantOutcomeAdmission, AssistantOutcomeAuthority, AssistantStartAdmission, AssistantStartAuthority,
+    ChildAdmission, CreateAdmission, DispatchAdmission, ReadyPlanAdmission, ReadyPlanAuthority, SessionAdmission,
+    SessionKey, UserMessageAdmission, UserMessageAuthority,
 };
 use trogonai_proto::session_contracts::trogonai::{
     model_access::provider_connections::v1alpha1::ProviderProtocol, projects::projects::v1alpha1::ProjectId,
@@ -224,6 +225,32 @@ impl<O: ManagedAssistantWriter<PlanLease: ManagedPlanSourceLease>> AssistantStar
         self.inner
             .owners
             .authorize_generation(material)
+            .await
+            .map(PlanAdmissionLease::source)
+    }
+}
+
+/// Verify the authenticated runtime result independently of start permission.
+/// A missing or uncertain response does not establish a definitive failure.
+pub trait ManagedOutcomeWriter: PlanOwners {
+    fn authorize_outcome(
+        &self,
+        material: AssistantOutcomeAdmission<'_, ManagedReadyPlanIdentity>,
+    ) -> impl std::future::Future<Output = Result<Self::SourceLease, PlanError>> + Send;
+}
+
+impl<O: ManagedOutcomeWriter<PlanLease: ManagedPlanSourceLease>> AssistantOutcomeAuthority for ManagedPlanAdmission<O> {
+    async fn authorize_assistant_outcome(
+        &self,
+        material: AssistantOutcomeAdmission<'_, Self::PlanIdentity>,
+    ) -> Result<Self::Lease, PlanError> {
+        let model = &material.identity.primary().route.provider_model.value;
+        if material.start.model != format!("openai/{model}") || material.start.settings.is_set() {
+            return Err(PlanError::UnsupportedRuntime);
+        }
+        self.inner
+            .owners
+            .authorize_outcome(material)
             .await
             .map(PlanAdmissionLease::source)
     }

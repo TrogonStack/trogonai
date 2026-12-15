@@ -23,6 +23,10 @@ inputs:
       - proto/trogonai/session/sessions/v1alpha1/user_message_recorded.proto
       - proto/trogonai/session/sessions/v1alpha1/assistant_message_started.proto
       - proto/trogonai/session/sessions/v1alpha1/start_assistant_message.proto
+      - proto/trogonai/session/sessions/v1alpha1/complete_assistant_message.proto
+      - proto/trogonai/session/sessions/v1alpha1/assistant_message_completed.proto
+      - proto/trogonai/session/sessions/v1alpha1/fail_assistant_message.proto
+      - proto/trogonai/session/sessions/v1alpha1/assistant_message_failed.proto
       - proto/trogonai/session/sessions/v1alpha1/operation_reserved.proto
       - proto/trogonai/session/sessions/artifacts/v1alpha1
 plugins:

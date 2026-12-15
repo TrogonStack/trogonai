@@ -8,7 +8,7 @@ use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use trogon_identity_types::SubjectPrincipal;
 use trogon_session_plan::{
-    DelegationOwnerContext, ManagedAssistantWriter, ManagedPlanAdmission, ManagedPlanSourceLease,
+    DelegationOwnerContext, ManagedAssistantWriter, ManagedOutcomeWriter, ManagedPlanAdmission, ManagedPlanSourceLease,
     ManagedReadyPlanIdentity, ManagedUserMessageWriter, PlanError, PlanOwnerContext, PlanOwners, PlanSourceLease,
     RegisteredPlanDecoder, RuntimePlanInterpreter,
     wire::{agent, plan},
@@ -163,6 +163,31 @@ impl PlanOwners for Owners {
 
     async fn authorize_delegation(&self, _: DelegationOwnerContext<'_>) -> Result<Self, PlanError> {
         Err(PlanError::UnsupportedRuntime)
+    }
+}
+
+impl ManagedOutcomeWriter for Owners {
+    async fn authorize_outcome(
+        &self,
+        material: trogon_session_store::AssistantOutcomeAdmission<'_, ManagedReadyPlanIdentity>,
+    ) -> Result<Self, PlanError> {
+        if material.attempt.started.execution_attempt_id != "attempt" {
+            return Err(PlanError::SourceUnavailable);
+        }
+        match material.command {
+            trogon_session_store::AssistantOutcomeCommand::Complete(bytes) => {
+                let result = wire::CompleteAssistantMessage::decode_from_slice(bytes).unwrap();
+                assert_eq!(result.message.usage.input_tokens, Some(3));
+                assert_eq!(result.message.usage.output_tokens, Some(1));
+                assert_eq!(
+                    result.message.content[0].kind,
+                    Some(wire::content_block::Kind::Text("hi".into()))
+                );
+                assert!(matches!(material.start.turn_id.as_str(), "complete" | "recover"));
+            }
+            trogon_session_store::AssistantOutcomeCommand::Fail(_) => assert_eq!(material.start.turn_id, "cancelled"),
+        }
+        self.authorize_source(material.caller, material.key).await
     }
 }
 

@@ -1,3 +1,8 @@
+mod outcome;
+
+pub use outcome::AssistantOutcome;
+pub(crate) use outcome::{OutcomeFact, Outcomes};
+
 use super::*;
 use crate::{AssistantStartAdmission, AssistantStartAuthority, UserMessageAdmission, UserMessageAuthority};
 
@@ -85,6 +90,13 @@ where
 /// The managed profile accepts a single text block with no additional
 /// provider data. Replay and the write boundary use the same projection.
 pub(crate) fn user_text(message: &wire::CanonicalMessage) -> Option<&str> {
+    if message.role.as_known() != Some(wire::MessageRole::User) || message.model.is_some() || message.usage.is_set() {
+        return None;
+    }
+    single_text(message)
+}
+
+fn single_text(message: &wire::CanonicalMessage) -> Option<&str> {
     let [block] = message.content.as_slice() else {
         return None;
     };
@@ -92,10 +104,7 @@ pub(crate) fn user_text(message: &wire::CanonicalMessage) -> Option<&str> {
         return None;
     };
     let timestamp = message.created_at.as_option()?;
-    (message.role.as_known() == Some(wire::MessageRole::User)
-        && message.model.is_none()
-        && !message.usage.is_set()
-        && (-62_135_596_800..=253_402_300_799).contains(&timestamp.seconds)
+    ((-62_135_596_800..=253_402_300_799).contains(&timestamp.seconds)
         && (0..1_000_000_000).contains(&timestamp.nanos)
         && block.citations.is_empty()
         && !text.is_empty())

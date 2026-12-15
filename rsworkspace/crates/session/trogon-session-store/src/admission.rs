@@ -132,3 +132,28 @@ pub trait UserMessageAuthority: ReadyPlanAuthority {
         material: UserMessageAdmission<'_, Self::PlanIdentity>,
     ) -> impl Future<Output = Result<Self::Lease, Self::Error>> + Send;
 }
+
+/// Original command bytes from the trusted runtime. The variants select
+/// different protobuf contracts and separate idempotency namespaces.
+#[derive(Clone, Copy)]
+pub enum AssistantOutcomeCommand<'a> {
+    Complete(&'a [u8]),
+    Fail(&'a [u8]),
+}
+
+pub struct AssistantOutcomeAdmission<'a, I> {
+    pub caller: &'a SubjectPrincipal,
+    pub key: &'a SessionKey,
+    pub identity: &'a I,
+    pub attempt: AttemptSource<'a>,
+    pub start: &'a wire::AssistantMessageStarted,
+    pub command: AssistantOutcomeCommand<'a>,
+}
+
+/// Settlement requires an independent owner of the observed runtime result.
+pub trait AssistantOutcomeAuthority: ReadyPlanAuthority {
+    fn authorize_assistant_outcome(
+        &self,
+        material: AssistantOutcomeAdmission<'_, Self::PlanIdentity>,
+    ) -> impl Future<Output = Result<Self::Lease, Self::Error>> + Send;
+}

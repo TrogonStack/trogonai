@@ -12,8 +12,8 @@ mod source;
 mod variables;
 
 pub use admission::{
-    ManagedAssistantWriter, ManagedPlanAdmission, ManagedPlanSourceLease, ManagedReadyPlanIdentity,
-    ManagedUserMessageWriter, PlanAdmission, ReadyPlanIdentity,
+    ManagedAssistantWriter, ManagedOutcomeWriter, ManagedPlanAdmission, ManagedPlanSourceLease,
+    ManagedReadyPlanIdentity, ManagedUserMessageWriter, PlanAdmission, ReadyPlanIdentity,
 };
 pub use artifact::{
     AgentConfigurationArtifactReadError, AgentConfigurationArtifactReader, AgentConfigurationArtifactStoreConfig,

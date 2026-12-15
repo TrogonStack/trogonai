@@ -1,4 +1,5 @@
 pub(crate) mod messages;
+pub use messages::AssistantOutcome;
 
 use std::{
     sync::Arc,
@@ -51,6 +52,7 @@ pub struct ReadyAttemptEvidence<I> {
     host_artifact_digest: [u8; 32],
     remote_subject: Option<String>,
     attestation: wire::ClaimCheck,
+    outcomes: messages::Outcomes,
     assistant_starts: Vec<wire::AssistantMessageStarted>,
     prompts: std::collections::BTreeMap<String, Option<[u8; 32]>>,
     unbound_turns: std::collections::BTreeSet<String>,
@@ -96,6 +98,22 @@ impl<I> ReadyAttemptEvidence<I> {
         self.assistant_starts
             .iter()
             .filter(|start| !self.unbound_turns.contains(&start.turn_id))
+    }
+
+    /// Only a turn with no settled or disputed generation can be dispatched.
+    /// Filtering individual messages could make a tool loop appear unambiguous.
+    pub fn pending_turn_starts(&self) -> impl Iterator<Item = &wire::AssistantMessageStarted> {
+        self.attempt_bound_turn_starts()
+            .filter(|start| !self.outcomes.blocked_turns.contains(&start.turn_id))
+    }
+
+    /// First joined outcome in stream order. No response content is exposed.
+    pub fn assistant_outcome(&self, message_id: &str) -> Option<AssistantOutcome> {
+        self.outcomes.first.get(message_id).map(|(outcome, _)| *outcome)
+    }
+
+    pub fn has_outcome_anomaly(&self, message_id: &str) -> bool {
+        self.outcomes.anomalies.contains(message_id)
     }
 
     /// SHA-256 of the single recorded user text for this Ready attempt.
@@ -287,6 +305,7 @@ where
             host_artifact_digest,
             remote_subject,
             attestation,
+            outcomes: ready.history.outcomes,
             assistant_starts: ready.history.assistant_starts,
             unbound_turns: ready.history.unbound_turns,
             prompts: ready.history.prompts,

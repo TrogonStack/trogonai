@@ -216,6 +216,8 @@ impl History {
         for turn in [
             "cross-grant",
             "complete",
+            "recover",
+            "cancelled",
             "withdraw",
             "dispatch",
             "wrong-media",
@@ -225,7 +227,7 @@ impl History {
             "no-input",
         ] {
             if turn != "no-input" {
-                let text = if matches!(turn, "complete" | "withdraw") {
+                let text = if matches!(turn, "complete" | "withdraw" | "recover") {
                     "hello"
                 } else {
                     "test"
@@ -239,6 +241,12 @@ impl History {
     }
 
     pub(super) async fn cancel(&mut self) {
+        self.head = self
+            .runtime
+            .verify_ready_attempt(&self.caller, &self.key, "attempt", &self.plan_digest)
+            .await
+            .unwrap()
+            .unwrap();
         self.append(wire::SessionCancelled {
             session_id: self.key.session_id().into(),
             reason: wire::SessionCancellationReason::SESSION_CANCELLATION_REASON_POLICY.into(),

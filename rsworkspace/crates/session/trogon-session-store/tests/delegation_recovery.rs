@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+#[path = "delegation_recovery/assistant_outcome.rs"]
+mod assistant_outcome;
 #[path = "delegation_recovery/assistant_starts.rs"]
 mod assistant_starts;
 #[path = "delegation_recovery/assistant_writer.rs"]

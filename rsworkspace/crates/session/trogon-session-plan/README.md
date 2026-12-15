@@ -58,6 +58,12 @@ return a live policy lease. The managed profile accepts only the pinned
 OpenAI model with provider defaults. Reading a Ready plan alone grants
 no write permission.
 
+Implement `ManagedOutcomeWriter` for the trusted runtime that records
+terminal results. Check the authenticated writer, attempt, original
+command and observed result against the admitted start. The admission
+adapter checks the pinned model and default settings again. A grant to
+start generation alone cannot settle its outcome.
+
 `ManagedReadyPlanIdentity` exposes the Session key, project, Agent revision,
 resolved primary model and SHA-256 digests. The selection and route digests
 cover their original nested protobuf payloads, excluding field tags and length

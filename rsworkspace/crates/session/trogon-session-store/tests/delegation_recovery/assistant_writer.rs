@@ -26,7 +26,7 @@ impl AssistantStartAuthority for FixtureAdmission {
     }
 }
 
-fn command() -> wire::StartAssistantMessage {
+pub(super) fn command() -> wire::StartAssistantMessage {
     wire::StartAssistantMessage {
         session_id: "child".into(),
         message_id: Uuid::new_v4().to_string(),

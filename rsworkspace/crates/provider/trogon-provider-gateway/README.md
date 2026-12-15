@@ -877,15 +877,20 @@ Use `PrimaryGrant::bind_primary` for a Harness turn. The returned backend
 performs conversion, proof and dispatch itself. Keep the grant in an `Arc`
 until the operation ends. Dropping the final grant handle revokes open streams.
 
+1. Attach the Session runtime with `SessionStreamProfile::open_writer`
+   using a workload authorized for this Session. Implement
+   `ManagedOutcomeWriter` to verify the observed result and authorize
+   the trusted writer. Keep this identity outside guest inputs.
 1. Build a `PrimaryHostOperation` with the recorded `turn_id`, the
+   authenticated `outcome_writer` principal, the
    confirmed supervisor, its configured audience, the model service's
    release client and the installed `ModelDriverRef`. Read that reference
    from the independently approved driver release. Copying it from the
    Session would defeat the comparison.
 1. Call `grant.bind_primary(operation)`. It resolves the recorded message
    UUID and checks the audience, exact driver version, definition digest
-   and translation contract. Supply the result as
-   an `Arc<dyn HostProviderBackend>` to the Wasmtime `HostProviderService`.
+   and translation contract. Retain the concrete backend in an `Arc` for
+   recovery. Pass a clone as an `Arc<dyn HostProviderBackend>` to the Wasmtime `HostProviderService`.
    Keep the host lease, scope and policy checks in place.
 1. Send one user text message to `openai/<dated-model>` through the existing
    host provider import. The backend refuses other models, instructions,
@@ -899,9 +904,22 @@ until the operation ends. Dropping the final grant handle revokes open streams.
    calls, reasoning and partial streams. Dropping the event stream cancels
    local reads. A disconnect or uncertain outcome must never trigger a
    transparent retry.
+1. Treat deltas as provisional. The backend emits `Finished` only after
+   confirming the sealed assistant completion, including reported input
+   and output token counts. A failed write yields `OutcomeUnknown`.
+   Call `reconcile_completion()` on the retained backend to retry only
+   the original Session write. This never requests another generation.
+   The pending bytes are in memory and must fit the Session fact limit.
+   A missing pending write gives no assurance about the provider result.
+1. For a confirmed cancellation or other definitive failure, the trusted
+   runtime records `AssistantOutcomeCommand::Fail` through
+   `SessionRuntime::record_assistant_outcome`. Leave uncertain delivery
+   unresolved. Both new and existing grants exclude settled turns on
+   their next live check.
 
 The local Session test uses `SealedSessionFactCodec` with in-memory key
-management. It verifies that a key service outage blocks Ready verification.
+management. It verifies that a key service outage blocks Ready verification
+and that an interrupted completion write recovers without a second release.
 It runs the validator against a TLS provider fixture, checks the receipt
 in JetStream, activates the connection, and sends a streaming request
 through the Rust backend. The validator and model service

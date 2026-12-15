@@ -5,7 +5,7 @@ use sha2::{Digest as _, Sha256};
 use trogon_decider_runtime::{Event, ReadFrom, ReadStreamRequest, StreamPosition, StreamRead};
 use zeroize::Zeroizing;
 
-use crate::runtime::messages::{command_id, user_text};
+use crate::runtime::messages::{OutcomeFact, Outcomes, command_id, user_text};
 use crate::{SessionAdmissionLease, SessionError, SessionFactCodec, SessionKey, lease::guarded, original::Wire, wire};
 
 const MAX_FACTS: usize = 1024;
@@ -30,6 +30,7 @@ pub(crate) struct History {
     pub message_ids: BTreeMap<String, usize>,
     pub turn_ids: BTreeSet<String>,
     pub unbound_turns: BTreeSet<String>,
+    pub outcomes: Outcomes,
     pub assistant_starts: Vec<wire::AssistantMessageStarted>,
 }
 
@@ -113,6 +114,7 @@ where
     let mut last_attempt_id = None;
     let mut last_attempt_number = 0u64;
     let mut reservations = BTreeSet::new();
+    let mut outcomes = Outcomes::default();
     let mut assistant_starts = Vec::new();
     let mut previous_turns = BTreeSet::new();
     let mut prompts = BTreeMap::new();
@@ -127,7 +129,10 @@ where
         }
         let message_event = matches!(
             source.event.r#type.as_str(),
-            wire::AssistantMessageStarted::FULL_NAME | wire::UserMessageRecorded::FULL_NAME
+            wire::AssistantMessageStarted::FULL_NAME
+                | wire::UserMessageRecorded::FULL_NAME
+                | wire::AssistantMessageCompleted::FULL_NAME
+                | wire::AssistantMessageFailed::FULL_NAME
         );
         if source.stream_id != key.to_string()
             || previous.is_some_and(|position| position >= source.stream_position)
@@ -332,8 +337,21 @@ where
                     {
                         unbound_turns.insert(value.turn_id.clone());
                     }
+                    if outcomes.anomalies.contains(&value.message_id) {
+                        outcomes.blocked_turns.insert(value.turn_id.clone());
+                    }
                     assistant_starts.push(value);
                 }
+            }
+            kind @ (wire::AssistantMessageCompleted::FULL_NAME | wire::AssistantMessageFailed::FULL_NAME)
+                if started.is_some() =>
+            {
+                let fact = OutcomeFact::decode(wire, key, kind, &original)?;
+                let current = ready
+                    .as_ref()
+                    .filter(|_| !terminal && !unbound_turns.contains(&fact.turn_id))
+                    .map(|fact| fact.value.execution_attempt_id.as_str());
+                outcomes.observe(fact, key, current, &assistant_starts, source.event.id, index);
             }
             wire::ExecutionAttemptEnded::FULL_NAME if attempt.is_some() => {
                 let value: wire::ExecutionAttemptEnded = wire.decode(&original)?;
@@ -421,6 +439,7 @@ where
         terminal,
         originals,
         assistant_starts,
+        outcomes,
         prompts,
         message_ids,
         turn_ids,

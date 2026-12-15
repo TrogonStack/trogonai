@@ -1,10 +1,12 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::http::Uri;
+use buffa::Message as _;
 use futures_util::StreamExt;
 use tokio::{io::AsyncWriteExt, time::timeout};
 use tokio_rustls::rustls::pki_types::ServerName;
 use trogon_credential_domain::AuditCorrelationId;
+use trogon_session_store::{AssistantOutcome, AssistantOutcomeCommand};
 use trogonai_harness_contracts::provider::{
     ProviderAdmission, ProviderAdmissionError, ProviderError, ProviderRequest, StreamEvent, ToolChoice,
 };
@@ -72,6 +74,7 @@ pub(super) async fn check_backend(
     let grant = issue().await;
     let operation = |turn: &str| PrimaryHostOperation {
         turn_id: turn.to_owned(),
+        outcome_writer: session.history.caller.clone(),
         installed_driver: plan::driver(),
         supervisor: session.supervisor.clone(),
         audience: policy.audience.clone(),
@@ -95,10 +98,68 @@ pub(super) async fn check_backend(
     ));
     custody.assert_only_validation();
 
-    for withdraw in [false, true] {
-        let turn = if withdraw { "withdraw" } else { "complete" };
+    let evidence = async || {
+        session
+            .history
+            .runtime
+            .authorize_ready_evidence(
+                &session.history.caller,
+                &session.history.key,
+                "attempt",
+                &session.digest,
+            )
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let cancelled = grant.primary_invocation_id("cancelled").unwrap();
+    let bytes = wire::FailAssistantMessage {
+        session_id: session.history.key.session_id().into(),
+        message_id: cancelled.to_string(),
+        turn_id: "cancelled".into(),
+        reason: wire::AssistantMessageFailureReason::Cancelled.into(),
+        ..Default::default()
+    }
+    .encode_to_vec();
+    session
+        .history
+        .runtime
+        .record_assistant_outcome(
+            &session.history.caller,
+            &session.history.key,
+            "attempt",
+            &session.digest,
+            AssistantOutcomeCommand::Fail(&bytes),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        evidence().await.assistant_outcome(&cancelled.to_string()),
+        Some(AssistantOutcome::Failed)
+    );
+    let cancelled_request = PrimaryInvocation {
+        id: cancelled,
+        ..invocation()
+    };
+    let proof = session
+        .supervisor
+        .prove_primary(grant.ticket(), policy.audience(), &cancelled_request)
+        .await
+        .unwrap();
+    assert!(matches!(
+        grant.admit(&cancelled_request, &proof).await,
+        Err(GrantError::Denied)
+    ));
+    assert!(matches!(
+        issue().await.primary_invocation_id("cancelled"),
+        Err(GrantError::Denied)
+    ));
+    custody.assert_only_validation();
+
+    for turn in ["complete", "recover", "withdraw"] {
         let id = grant.primary_invocation_id(turn).unwrap();
-        let backend: Arc<dyn HostProviderBackend> = Arc::new(grant.bind_primary(operation(turn)).unwrap());
+        let bound = Arc::new(grant.bind_primary(operation(turn)).unwrap());
+        let backend: Arc<dyn HostProviderBackend> = bound.clone();
         assert_eq!(backend.models().await.unwrap(), vec![prompt().model]);
         let admission = Admission(AtomicUsize::new(0));
         let before = custody.audit.releases().len();
@@ -141,7 +202,7 @@ pub(super) async fn check_backend(
             assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), expected);
             let wire = concat!(
                 "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n",
-                "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"gpt-4.1-2025-04-14\"}}\n\n"
+                "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1},\"model\":\"gpt-4.1-2025-04-14\"}}\n\n"
             );
             let reply = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{wire}",
@@ -168,20 +229,28 @@ pub(super) async fn check_backend(
             releases[before].request().correlation_id(),
             &AuditCorrelationId::new(id.to_string()).unwrap()
         );
-        if withdraw {
+        if turn == "withdraw" {
             grant.revoke();
             assert!(matches!(
                 events.next().await,
                 Some(Err(ProviderError::OutcomeUnknown(_)))
             ));
+        } else if turn == "recover" {
+            session.history.set_sealing_admission(TestAdmission::Paused);
+            assert!(matches!(
+                events.next().await,
+                Some(Err(ProviderError::OutcomeUnknown(_)))
+            ));
+            session.history.set_sealing_admission(TestAdmission::Enabled);
+            assert_eq!(evidence().await.assistant_outcome(&id.to_string()), None);
         } else {
             assert!(
                 matches!(events.next().await, Some(Ok(StreamEvent::Finished(done))) if done.content.as_deref()==Some("hi"))
             );
         }
         assert!(events.next().await.is_none());
-        if !withdraw {
-            // A new backend and a fresh grant have no local record of the completed operation.
+        if turn == "recover" {
+            // A replacement cannot charge again while settlement is unconfirmed.
             let replacement = issue().await;
             assert_eq!(replacement.primary_invocation_id(turn).unwrap(), id);
             let recovered = replacement.bind_primary(operation(turn)).unwrap();
@@ -194,6 +263,20 @@ pub(super) async fn check_backend(
             assert_eq!(admission.0.load(Ordering::SeqCst), 1);
             assert_eq!(custody.audit.releases().len(), before + 1);
             assert_eq!(custody.audit.denials().len(), denials);
+            assert!(bound.reconcile_completion().await.unwrap().is_some());
         }
+        assert!(bound.reconcile_completion().await.unwrap().is_none());
+        let observed = evidence().await.assistant_outcome(&id.to_string());
+        if turn == "withdraw" {
+            assert_eq!(observed, None);
+        } else {
+            assert_eq!(observed, Some(AssistantOutcome::Completed));
+            assert!(backend.models().await.is_err());
+            assert!(matches!(
+                issue().await.primary_invocation_id(turn),
+                Err(GrantError::Denied)
+            ));
+        }
+        assert_eq!(custody.audit.releases().len(), before + 1);
     }
 }

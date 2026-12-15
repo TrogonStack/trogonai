@@ -1,8 +1,8 @@
 mod managed;
 
 pub use managed::{
-    ManagedAssistantWriter, ManagedPlanAdmission, ManagedPlanSourceLease, ManagedReadyPlanIdentity,
-    ManagedUserMessageWriter,
+    ManagedAssistantWriter, ManagedOutcomeWriter, ManagedPlanAdmission, ManagedPlanSourceLease,
+    ManagedReadyPlanIdentity, ManagedUserMessageWriter,
 };
 
 use crate::{
