@@ -55,6 +55,8 @@ mod source_import_tests;
 mod suggestions_tests;
 #[path = "sdk/tenant_definitions.rs"]
 mod tenant_definitions_tests;
+#[path = "sdk/triage.rs"]
+mod triage_tests;
 #[path = "sdk/trogonai_source_backend.rs"]
 mod trogonai_source_backend_tests;
 #[path = "sdk/trogonai_sync_backend.rs"]

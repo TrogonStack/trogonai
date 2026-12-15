@@ -15,6 +15,7 @@ mod shared;
 mod status_history;
 pub mod suggestions;
 pub mod transfers;
+pub mod triage;
 pub mod work;
 mod work_artifacts;
 mod work_link_reactor;
@@ -32,6 +33,7 @@ pub use board_domain::issue_book::{
     TransferSaga, TransferSagaError, TransferSagaEvent, TransferSagaParts,
 };
 use board_domain::issue_catalog::{Catalog, CatalogKind, Definition};
+use board_domain::workflow_step::WorkflowStepId;
 use board_domain::{
     board::{AccessContext, Board, ChannelPath, Permission, Principal},
     issue::{FieldValue, Issue, IssueChange, IssueError, IssueStatus, NewIssue},
@@ -546,6 +548,7 @@ pub(crate) struct IssueEvent {
     pub(crate) work: Option<Box<work::LinkedWork>>,
     approval: Option<Box<suggestions::SuggestionEvent>>,
     pub(crate) duplicate_change: Option<DuplicateChange>,
+    pub(crate) triage: Option<board_domain::triage::TriageEntry>,
     uploads: Vec<board_domain::issue_form::Upload>,
     pub issue: Issue,
     pub actor: String,
@@ -584,6 +587,7 @@ pub(crate) struct Book {
     root_attempts: BTreeMap<String, trogonai_proto::issues::state_v1::IssueRootAttemptEntry>,
     deleted: BTreeMap<String, deletion::DeletedIssue>,
     work: BTreeMap<String, BTreeMap<String, work::LinkedWork>>,
+    triage: BTreeMap<String, board_domain::triage::TriageEntry>,
     transfers: transfers::Transfers,
     suggestions: suggestions::Suggestions,
     catalog: board_domain::issue_catalog::Catalog,
@@ -691,6 +695,7 @@ enum Request {
         digest: [u8; 32],
         uploads: Vec<board_domain::issue_form::Upload>,
         origin: String,
+        triage: Option<triage::Intake>,
     },
     CreateAssigned {
         data: NewIssue,
@@ -973,6 +978,12 @@ impl Mutation {
         if matches!(kind, Kind::Updated) && status_change.is_some() {
             kind = Kind::StatusChanged;
         }
+        let triage = match &cmd.request {
+            Request::CreateForm {
+                triage: Some(intake), ..
+            } => Some(intake.entry(&issue.id, cmd.now)),
+            _ => None,
+        };
         let event = IssueEvent {
             status_change,
             work: None,
@@ -982,6 +993,7 @@ impl Mutation {
             },
             approval: None,
             duplicate_change,
+            triage,
             issue,
             kind,
             actor,
@@ -1310,16 +1322,22 @@ impl Store {
     fn github_automation_edit(
         caller: &Caller,
         operation: &crate::github_automation::TransitionOperation,
-    ) -> (Caller, String, Request) {
+    ) -> Result<(Caller, String, Request)> {
+        let change = match &operation.target.step_id {
+            Some(id) => IssueChange::WorkflowStep(
+                WorkflowStepId::parse(id).map_err(|_| IssueError::Invalid("automation workflow target"))?,
+            ),
+            None => IssueChange::Status(operation.target.base_status.clone()),
+        };
         let mut actor = caller.clone();
         actor.profile = Some(crate::github_automation::AUTOMATION_PROFILE.into());
         let key = format!("board.github-automation.{}", operation.id);
         let request = Request::Update {
             id: operation.issue_id.clone(),
             expected: Some(operation.expected_issue_revision),
-            changes: vec![IssueChange::Status(operation.target.base_status.clone())],
+            changes: vec![change],
         };
-        (actor, key, request)
+        Ok((actor, key, request))
     }
 
     pub(crate) async fn github_automation_applied_revision(
@@ -1328,7 +1346,7 @@ impl Store {
         caller: &Caller,
         operation: &crate::github_automation::TransitionOperation,
     ) -> Result<Option<u64>> {
-        let (actor, key, request) = Self::github_automation_edit(caller, operation);
+        let (actor, key, request) = Self::github_automation_edit(caller, operation)?;
         let book = self.issue_book(board).await?;
         let Some(applied) = book
             .receipts
@@ -1357,7 +1375,7 @@ impl Store {
             !matches!(operation.target.base_status, IssueStatus::Duplicate { .. }),
             IssueError::Invalid("automation cannot mark a duplicate")
         );
-        let (actor, key, request) = Self::github_automation_edit(caller, operation);
+        let (actor, key, request) = Self::github_automation_edit(caller, operation)?;
         Box::pin(self.mutate_issue(board, &actor, request, Some(&key))).await
     }
 

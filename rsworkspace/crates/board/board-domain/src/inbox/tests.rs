@@ -1,3 +1,5 @@
+#![allow(clippy::disallowed_methods)]
+
 use super::*;
 use trogon_decider::evaluate_decision;
 
@@ -43,6 +45,76 @@ where
 }
 
 #[test]
+fn scan_advance_requires_the_matching_predecessor_without_ordering_opaque_tokens() {
+    let state = apply(
+        InboxState::default(),
+        &AdvanceInboxScan {
+            expected_cursor: None,
+            cursor: "zzz-opaque".into(),
+        },
+    );
+    assert_eq!(state.cursor.as_deref(), Some("zzz-opaque"));
+
+    // The successor is deliberately lexicographically smaller. Opaque cursors
+    // are compared by predecessor identity, never by their string order.
+    let state = apply(
+        state,
+        &AdvanceInboxScan {
+            expected_cursor: Some("zzz-opaque".into()),
+            cursor: "aaa-opaque".into(),
+        },
+    );
+    assert_eq!(state.cursor.as_deref(), Some("aaa-opaque"));
+
+    let stale = AdvanceInboxScan {
+        expected_cursor: Some("zzz-opaque".into()),
+        cursor: "mmm-opaque".into(),
+    };
+    assert_eq!(
+        AdvanceInboxScan::decide(&state, &stale).unwrap_err(),
+        InboxError::ScanConflict
+    );
+    assert_eq!(state.cursor.as_deref(), Some("aaa-opaque"));
+}
+
+#[test]
+fn stale_scan_observations_cannot_replay_old_attention() {
+    let state = apply(
+        InboxState::default(),
+        &AdvanceInboxScan {
+            expected_cursor: None,
+            cursor: "scan-1".into(),
+        },
+    );
+    let state = apply(
+        state,
+        &ObserveScannedInbox {
+            expected_cursor: Some("scan-1".into()),
+            observation: observe("event-1", "cursor-1"),
+        },
+    );
+    assert_eq!(state.items["thr-1"].revision, 1);
+
+    let state = apply(
+        state,
+        &AdvanceInboxScan {
+            expected_cursor: Some("scan-1".into()),
+            cursor: "scan-2".into(),
+        },
+    );
+    let before = state.clone();
+    let stale = ObserveScannedInbox {
+        expected_cursor: Some("scan-1".into()),
+        observation: observe("event-2", "cursor-2"),
+    };
+    assert_eq!(
+        ObserveScannedInbox::decide(&state, &stale).unwrap_err(),
+        InboxError::ScanConflict
+    );
+    assert_eq!(state, before);
+}
+
+#[test]
 fn mention_and_subscription_share_one_item_and_one_revision() {
     let state = apply(InboxState::default(), &observe("event-1", "cursor-1"));
     let item = &state.items["thr-1"];
@@ -58,10 +130,10 @@ fn mention_and_subscription_share_one_item_and_one_revision() {
 fn repeated_source_delivery_is_deduplicated() {
     let first = apply(InboxState::default(), &observe("event-1", "cursor-1"));
     let command = observe("event-1", "cursor-1");
-    assert_eq!(
-        ObserveInbox::decide(&first, &command).unwrap_err(),
-        InboxError::AlreadyObserved
-    );
+    assert!(matches!(
+        evaluate_decision(first, &command),
+        Err(trogon_decider::DecisionError::Decide(InboxError::AlreadyObserved))
+    ));
 }
 
 #[test]
@@ -130,6 +202,72 @@ fn dismissal_waits_for_new_activity() {
 }
 
 #[test]
+fn retracted_review_revision_cannot_be_resurrected_by_a_stale_observation() {
+    let owner = owner();
+    let observation = |source_key: &str, revision: u64| ObserveInbox {
+        owner: owner.clone(),
+        issue_id: "thr-1".into(),
+        source_key: source_key.into(),
+        assignees: None,
+        mention_origin: None,
+        mentioned: false,
+        subscribed: false,
+        review: Some(ReviewObservation {
+            source_id: "triage:tre-1".into(),
+            revision,
+            active: true,
+            recipient_actor: owner.actor.clone(),
+            context: ReasonContext {
+                source_id: "triage:tre-1".into(),
+                actor: "owner".into(),
+                comment_id: None,
+                cursor: String::new(),
+                preview: "Review requested".into(),
+                occurred_at_ms: 10,
+            },
+        }),
+        context: context("triage:tre-1", "cursor"),
+    };
+    let mut state = apply(InboxState::default(), &observation("review-4", 4));
+    assert!(state.items["thr-1"].reasons.contains_key("review:triage:tre-1"));
+
+    state = apply(
+        state,
+        &RetractInboxReview {
+            issue_id: "thr-1".into(),
+            source_id: "triage:tre-1".into(),
+            revision: 4,
+        },
+    );
+    assert!(!state.items["thr-1"].reasons.contains_key("review:triage:tre-1"));
+    assert_eq!(state.items["thr-1"].review_revisions.get("triage:tre-1"), Some(&4));
+
+    let retry = RetractInboxReview {
+        issue_id: "thr-1".into(),
+        source_id: "triage:tre-1".into(),
+        revision: 4,
+    };
+    assert!(matches!(
+        evaluate_decision(state.clone(), &retry),
+        Err(trogon_decider::DecisionError::Decide(InboxError::NoAttention))
+    ));
+
+    let stale = observation("review-4-replay", 4);
+    assert!(matches!(
+        evaluate_decision(state.clone(), &stale),
+        Err(trogon_decider::DecisionError::Decide(InboxError::NoAttention))
+    ));
+
+    state = apply(state, &observation("review-5", 5));
+    assert!(matches!(
+        evaluate_decision(state.clone(), &retry),
+        Err(trogon_decider::DecisionError::Decide(InboxError::NoAttention))
+    ));
+    assert!(state.items["thr-1"].reasons.contains_key("review:triage:tre-1"));
+    assert_eq!(state.items["thr-1"].review_revisions.get("triage:tre-1"), Some(&5));
+}
+
+#[test]
 fn reminder_surfaces_once_after_its_due_time() {
     let mut state = InboxState::default();
     state = apply(
@@ -159,8 +297,8 @@ fn reminder_surfaces_once_after_its_due_time() {
         reminder_id: "reminder-1".into(),
         now_ms: 60,
     };
-    assert_eq!(
-        SurfaceInboxReminder::decide(&state, &retry).unwrap_err(),
-        InboxError::ReminderMissing
-    );
+    assert!(matches!(
+        evaluate_decision(state, &retry),
+        Err(trogon_decider::DecisionError::Decide(InboxError::ReminderMissing))
+    ));
 }

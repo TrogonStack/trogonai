@@ -4,6 +4,7 @@ import { mountClone } from "./clone.js";
 import { dashboard } from "./dashboard.js";
 import { inbox } from "./inbox.js";
 import { mountIssueForms } from "./forms.js";
+import { mountTriage } from "./triage.js";
 import { mountSuggestions } from "./suggestions.js";
 import { mountArtifacts } from "./artifacts.js";
 import { mountMetadata } from "./issue-metadata.js";
@@ -285,7 +286,7 @@ async function connectBoard(board, token) {
   $("#edit").elements.channel.value = (repo.channels || [])[0] || "";
   await loadWorkflow(api);
   refreshWorkflowControls();
-  await views(); await load(); mountIssueForms(api, load);
+  await views(); await load(); mountIssueForms(api, load); mountTriage(api, load);
   form.elements.token.value = "";
   $("#connect").hidden = true; $("#workspace").hidden = false;
   $("#attention").hidden = false; $("#inbox").hidden = false; $("#disconnect").hidden = false;

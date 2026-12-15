@@ -107,6 +107,8 @@ fn audit_out(value: &AuditEntry) -> api::GitHubAutomationAudit {
         previous_status: value.previous_status.as_ref().map(|status| status_out(status).into()),
         resulting_status: value.resulting_status.as_ref().map(|status| status_out(status).into()),
         step_id: value.step_id.clone(),
+        previous_step_id: value.previous_step_id.clone(),
+        resulting_step_id: value.resulting_step_id.clone(),
         actor: value.actor.clone(),
         delivery_id: value.delivery_id.clone(),
         observed_at_ms: value.observed_at_ms,

@@ -6,6 +6,8 @@ use trogon_decider::{Decider, Evolve};
 use super::*;
 use crate::board::{AccessContext, Permission, Principal};
 use crate::issue::IssueStatus;
+use crate::workflow::{Workflow, WorkflowIntent, WorkflowUsage};
+use crate::workflow_step::{WorkflowBaseStatus, WorkflowStepId};
 
 fn at(value: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(value).unwrap().with_timezone(&Utc)
@@ -65,6 +67,27 @@ fn observation(trigger: AutomationTransition) -> PullRequestObservation {
 
 fn context(access: AutomationAccess) -> EvaluationContext {
     let link = link();
+    let mut workflow = Workflow::default();
+    for (id, name, base_status, position) in [
+        ("implementing", "Implementing", WorkflowBaseStatus::InProgress, 3),
+        ("review", "Review", WorkflowBaseStatus::InReview, 4),
+        ("done", "Done custom", WorkflowBaseStatus::Done, 5),
+    ] {
+        workflow = workflow
+            .decide(
+                workflow.revision,
+                WorkflowIntent::CreateStep {
+                    step_id: WorkflowStepId::parse(id).unwrap(),
+                    name: name.into(),
+                    base_status,
+                    position: Some(position),
+                    make_default: false,
+                },
+                WorkflowUsage::default(),
+            )
+            .unwrap()
+            .workflow;
+    }
     EvaluationContext {
         issues: BTreeMap::from([(
             link.issue_id.clone(),
@@ -72,12 +95,14 @@ fn context(access: AutomationAccess) -> EvaluationContext {
                 issue_id: link.issue_id.clone(),
                 revision: 3,
                 status: IssueStatus::InProgress,
+                workflow_step_id: Some(WorkflowStepId::parse("wfs-in-progress").unwrap()),
                 assignees: BTreeSet::new(),
                 channel: "eng".into(),
             },
         )]),
         access: BTreeMap::from([(link.issue_id.clone(), access)]),
         maintainer_access: BTreeMap::from([(link.key(), true)]),
+        workflow,
         actor: "workload:connector".into(),
         integration_id: "app".into(),
         repository_bound: true,
@@ -147,6 +172,32 @@ fn ready_for_review_plans_the_configured_target() {
     assert_eq!(operation.target.base_status, IssueStatus::InReview);
     assert_eq!(operation.target.step_id.as_deref(), Some("review"));
     assert_eq!(state.operations.len(), 1);
+}
+
+#[test]
+fn configured_target_already_at_the_current_step_is_a_noop() {
+    let state = observed_state();
+    let mut context = context(write_access());
+    let issue = context.issues.get_mut("issue-1").unwrap();
+    issue.status = IssueStatus::InReview;
+    issue.workflow_step_id = Some(WorkflowStepId::parse("review").unwrap());
+    let (state, events) = run(
+        &state,
+        AutomationIntent::ObservePullRequest {
+            observation: observation(AutomationTransition::ReadyForReview),
+            context,
+        },
+    )
+    .unwrap();
+
+    assert!(state.operations.is_empty());
+    assert!(events.iter().any(|event| matches!(
+        event,
+        GitHubAutomationEvent::AuditRecorded(AuditEntry {
+            reason: Some(AutomationReason::AlreadyInTarget),
+            ..
+        })
+    )));
 }
 
 #[test]
@@ -395,7 +446,11 @@ fn replay_of_another_closing_pull_preserves_a_manual_reopen() {
         &state,
         AutomationIntent::SettleTransition {
             operation_id,
-            outcome: Settlement::Applied { issue_revision: 4 },
+            outcome: Settlement::Applied {
+                issue_revision: 4,
+                previous_step_id: Some("wfs-in-progress".into()),
+                resulting_step_id: Some("done".into()),
+            },
             actor: facts.actor.clone(),
             now_ms: 11,
         },

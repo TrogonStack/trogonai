@@ -189,6 +189,48 @@ service BoardService {
       body: "*"
     };
   }
+  rpc GetIssueTriage(GetIssueTriageRequest) returns (IssueTriageEntry) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/triage"};
+  }
+  rpc ListIssueTriage(ListIssueTriageRequest) returns (IssueTriageEntries) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/triage"};
+  }
+  rpc TakeIssueTriage(TakeIssueTriageRequest) returns (IssueTriageEntry) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:take"
+      body: "*"
+    };
+  }
+  rpc ReassignIssueTriage(ReassignIssueTriageRequest) returns (IssueTriageEntry) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:reassign"
+      body: "*"
+    };
+  }
+  rpc AcceptIssueTriage(AcceptIssueTriageRequest) returns (IssueTriageDecisionResult) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:accept"
+      body: "*"
+    };
+  }
+  rpc DeclineIssueTriage(DeclineIssueTriageRequest) returns (IssueTriageDecisionResult) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:decline"
+      body: "*"
+    };
+  }
+  rpc DuplicateIssueTriage(DuplicateIssueTriageRequest) returns (IssueTriageDecisionResult) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:duplicate"
+      body: "*"
+    };
+  }
+  rpc SnoozeIssueTriage(SnoozeIssueTriageRequest) returns (IssueTriageEntry) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:snooze"
+      body: "*"
+    };
+  }
   rpc SaveIssueMetadata(SaveIssueMetadataRequest) returns (IssueMetadata) {
     option (google.api.http) = {
       put: "/v1/boards/{board_id}/metadata/{id}"
@@ -1212,6 +1254,8 @@ message Issue {
   map<string, string> tenant_option_names = 26;
   // Selected options in catalog display order, including retained retired options.
   map<string, TenantSelectOptions> tenant_selected_options = 27;
+  // Present on the response to an intake form submission.
+  IssueTriageEntry triage_entry = 28;
   // Stable workflow step identity. The base status remains in status for
   // compatibility with status-only clients.
   optional string workflow_step_id = 30;
@@ -2102,6 +2146,8 @@ message GitHubAutomationAudit {
   string delivery_id = 13;
   uint64 observed_at_ms = 14;
   uint64 recorded_at_ms = 15;
+  optional string previous_step_id = 16;
+  optional string resulting_step_id = 17;
 }
 message GitHubAutomationNotification {
   string id = 1;
@@ -2443,6 +2489,18 @@ message IssueFormDefinition {
   optional string issue_type = 10;
   optional string milestone = 11;
   repeated IssueFormElement elements = 12;
+  IssueFormTriage triage = 13;
+}
+
+message IssueFormTriage {
+  bool enabled = 1;
+  repeated IssueFormTriageRule rules = 2;
+}
+
+message IssueFormTriageRule {
+  string id = 1;
+  string label = 2;
+  string reviewer = 3;
 }
 message ListIssueFormsRequest {
   string board_id = 1;
@@ -2476,6 +2534,103 @@ message SubmitIssueFormRequest {
   optional string title = 4;
   map<string, IssueFormAnswer> answers = 5;
   optional string idempotency_key = 6;
+}
+
+message IssueTriageEntry {
+  string id = 1;
+  string issue_id = 2;
+  uint64 revision = 3;
+  string form_id = 4;
+  uint64 form_revision = 5;
+  string submission_id = 6;
+  string rule_id = 7;
+  string requested_reviewer = 8;
+  string reviewer = 9;
+  string state = 10;
+  uint64 snoozed_until_ms = 11;
+  uint64 created_at_ms = 12;
+  uint64 updated_at_ms = 13;
+  IssueTriageDecision decision = 14;
+}
+
+message IssueTriageDecision {
+  string outcome = 1;
+  string classification = 2;
+  string assignee = 3;
+  string reason = 4;
+  string duplicate_of = 5;
+  string decided_by = 6;
+  uint64 decided_at_ms = 7;
+  uint64 issue_revision = 8;
+}
+
+message IssueTriageDecisionResult {
+  IssueTriageEntry entry = 1;
+  IssueTriageDecision decision = 2;
+  bool applied = 3;
+}
+
+message IssueTriageEntries {
+  repeated IssueTriageEntry entries = 1;
+}
+
+message GetIssueTriageRequest {
+  string board_id = 1;
+  string issue_id = 2;
+}
+
+message ListIssueTriageRequest {
+  string board_id = 1;
+  // active, unassigned, snoozed, or all. Empty means active.
+  string view = 2;
+}
+
+message TakeIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  optional string idempotency_key = 4;
+}
+
+message ReassignIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  string reviewer = 4;
+  optional string idempotency_key = 5;
+}
+
+message AcceptIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  string classification = 4;
+  string assignee = 5;
+  optional string idempotency_key = 6;
+}
+
+message DeclineIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  string reason = 4;
+  optional string idempotency_key = 5;
+}
+
+message DuplicateIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  string target = 4;
+  optional string idempotency_key = 5;
+}
+
+message SnoozeIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  uint64 until_ms = 4;
+  optional string idempotency_key = 5;
 }
 
 message ListArtifactVersionsRequest {

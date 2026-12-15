@@ -8,6 +8,8 @@ use sha2::{Digest, Sha256};
 use super::constants::{GITHUB_AUTOMATION_RULE_ID, MAX_REQUIRED_APPROVALS};
 use crate::board::{AccessContext, Permissions, Principal};
 use crate::issue::IssueStatus;
+use crate::workflow::Workflow;
+use crate::workflow_step::{WorkflowBaseStatus, WorkflowStepId};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -172,7 +174,7 @@ impl AutomationRule {
                 || target
                     .step_id
                     .as_ref()
-                    .is_some_and(|step| step.trim().is_empty() || step.len() > 128)
+                    .is_some_and(|step| WorkflowStepId::parse(step).is_err())
             {
                 return Err(GitHubAutomationError::Invalid("workflow target"));
             }
@@ -206,19 +208,99 @@ impl AutomationRule {
     }
 }
 
-/// The narrow mapping boundary for a configurable workflow step. Today Board
-/// only has base statuses; the coordinator can replace this mapper without
-/// changing automation decisions.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ResolvedWorkflowTarget {
+    pub status: IssueStatus,
+    pub step_id: Option<WorkflowStepId>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkflowTargetResolutionError {
+    Invalid,
+    Unavailable,
+}
+
+/// Resolves a configured automation target against the board's current
+/// workflow. A base-only target keeps the legacy default-status behavior.
 pub trait WorkflowTargetMapper {
-    fn issue_status(&self, target: &WorkflowTarget, current: &IssueStatus) -> Option<IssueStatus>;
+    fn resolve(
+        &self,
+        target: &WorkflowTarget,
+        current_status: &IssueStatus,
+        current_step_id: Option<&WorkflowStepId>,
+    ) -> Result<Option<ResolvedWorkflowTarget>, WorkflowTargetResolutionError>;
+
+    fn issue_status(&self, target: &WorkflowTarget, current: &IssueStatus) -> Option<IssueStatus> {
+        self.resolve(target, current, None)
+            .ok()
+            .flatten()
+            .map(|resolved| resolved.status)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BaseStatusTargetMapper;
 
 impl WorkflowTargetMapper for BaseStatusTargetMapper {
-    fn issue_status(&self, target: &WorkflowTarget, current: &IssueStatus) -> Option<IssueStatus> {
-        (current != &target.base_status).then(|| target.base_status.clone())
+    fn resolve(
+        &self,
+        target: &WorkflowTarget,
+        current_status: &IssueStatus,
+        current_step_id: Option<&WorkflowStepId>,
+    ) -> Result<Option<ResolvedWorkflowTarget>, WorkflowTargetResolutionError> {
+        Ok((current_status != &target.base_status).then(|| ResolvedWorkflowTarget {
+            status: target.base_status.clone(),
+            step_id: current_step_id.cloned(),
+        }))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct BoardWorkflowTargetMapper<'a> {
+    pub workflow: &'a Workflow,
+}
+
+impl WorkflowTargetMapper for BoardWorkflowTargetMapper<'_> {
+    fn resolve(
+        &self,
+        target: &WorkflowTarget,
+        current_status: &IssueStatus,
+        current_step_id: Option<&WorkflowStepId>,
+    ) -> Result<Option<ResolvedWorkflowTarget>, WorkflowTargetResolutionError> {
+        let base = WorkflowBaseStatus::from_issue_status(&target.base_status);
+        let step_id = match &target.step_id {
+            Some(raw) => {
+                let id = WorkflowStepId::parse(raw).map_err(|_| WorkflowTargetResolutionError::Invalid)?;
+                let resolved = self
+                    .workflow
+                    .canonical_step_id(&id)
+                    .ok_or(WorkflowTargetResolutionError::Unavailable)?;
+                Some(
+                    self.workflow
+                        .resolve_explicit(&resolved, Some(base))
+                        .map_err(|_| WorkflowTargetResolutionError::Unavailable)?
+                        .id
+                        .clone(),
+                )
+            }
+            None => {
+                if current_status == &target.base_status {
+                    return Ok(None);
+                }
+                Some(
+                    self.workflow
+                        .resolve_status(base, current_step_id)
+                        .map_err(|_| WorkflowTargetResolutionError::Unavailable)?,
+                )
+            }
+        };
+        if current_status == &target.base_status && step_id.as_ref() == current_step_id {
+            return Ok(None);
+        }
+        Ok(Some(ResolvedWorkflowTarget {
+            status: target.base_status.clone(),
+            step_id,
+        }))
     }
 }
 
@@ -487,6 +569,7 @@ pub enum AutomationReason {
     ManualOverride,
     AlreadyApplied,
     AlreadyInTarget,
+    TargetUnavailable,
     NotStarted,
     NotEligible,
     WaitingForClosingPullRequests,
@@ -512,6 +595,7 @@ impl AutomationReason {
             Self::ManualOverride => "manual_override",
             Self::AlreadyApplied => "already_applied",
             Self::AlreadyInTarget => "already_in_target",
+            Self::TargetUnavailable => "target_unavailable",
             Self::NotStarted => "not_started",
             Self::NotEligible => "not_eligible",
             Self::WaitingForClosingPullRequests => "waiting_for_closing_pull_requests",
@@ -538,6 +622,10 @@ pub struct AuditEntry {
     pub previous_status: Option<IssueStatus>,
     pub resulting_status: Option<IssueStatus>,
     pub step_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_step_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resulting_step_id: Option<String>,
     pub actor: String,
     pub delivery_id: String,
     pub observed_at_ms: u64,
@@ -565,10 +653,14 @@ pub struct TransitionOperation {
     pub trigger: AutomationTransition,
     pub expected_issue_revision: u64,
     pub previous_status: IssueStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_step_id: Option<String>,
     pub target: WorkflowTarget,
     pub state: OperationState,
     pub blocked_reason: Option<AutomationReason>,
     pub resulting_issue_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resulting_step_id: Option<String>,
     pub actor: String,
     pub delivery_id: String,
     pub observed_at_ms: u64,
@@ -601,6 +693,7 @@ pub struct IssueAutomationFacts {
     pub issue_id: String,
     pub revision: u64,
     pub status: IssueStatus,
+    pub workflow_step_id: Option<WorkflowStepId>,
     pub assignees: BTreeSet<String>,
     pub channel: String,
 }
@@ -616,6 +709,7 @@ pub struct EvaluationContext {
     pub issues: BTreeMap<String, IssueAutomationFacts>,
     pub access: BTreeMap<String, AutomationAccess>,
     pub maintainer_access: BTreeMap<String, bool>,
+    pub workflow: Workflow,
     pub actor: String,
     pub integration_id: String,
     pub repository_bound: bool,
@@ -688,8 +782,14 @@ pub enum AutomationIntent {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Settlement {
-    Applied { issue_revision: u64 },
-    Skipped { reason: AutomationReason },
+    Applied {
+        issue_revision: u64,
+        previous_step_id: Option<String>,
+        resulting_step_id: Option<String>,
+    },
+    Skipped {
+        reason: AutomationReason,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

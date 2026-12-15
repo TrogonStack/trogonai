@@ -32,6 +32,7 @@ pub mod task_plan;
 pub mod task_reactor;
 pub mod tenant_definitions;
 pub mod thread;
+pub mod triage;
 pub mod view_catalog;
 pub mod watcher;
 pub mod watcher_dead_letter;

@@ -2787,6 +2787,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/trogonai.board.v1.TaskArtifactReceipt'
+  /v1/boards/{boardId}/issues/{issueId}/triage:
+    get:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: GetIssueTriage
+      operationId: trogonai.board.v1.BoardService.GetIssueTriage
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: issueId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: issue_id
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.IssueTriageEntry'
   /v1/boards/{boardId}/issues/{issueId}/work:
     get:
       tags:
@@ -4397,6 +4423,329 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/trogonai.board.v1.WriteResponse'
+  /v1/boards/{boardId}/triage:
+    get:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: ListIssueTriage
+      operationId: trogonai.board.v1.BoardService.ListIssueTriage
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: view
+          in: query
+          description: active, unassigned, snoozed, or all. Empty means active.
+          schema:
+            type: string
+            title: view
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.IssueTriageEntries'
+  /v1/boards/{boardId}/triage/{entryId}:accept:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: AcceptIssueTriage
+      operationId: trogonai.board.v1.BoardService.AcceptIssueTriage
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: entryId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: entry_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ifRevision:
+                  type:
+                    - integer
+                    - string
+                  title: if_revision
+                  format: int64
+                classification:
+                  type: string
+                  title: classification
+                assignee:
+                  type: string
+                  title: assignee
+                idempotencyKey:
+                  type:
+                    - string
+                    - "null"
+                  title: idempotency_key
+              title: AcceptIssueTriageRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.IssueTriageDecisionResult'
+  /v1/boards/{boardId}/triage/{entryId}:decline:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: DeclineIssueTriage
+      operationId: trogonai.board.v1.BoardService.DeclineIssueTriage
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: entryId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: entry_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ifRevision:
+                  type:
+                    - integer
+                    - string
+                  title: if_revision
+                  format: int64
+                reason:
+                  type: string
+                  title: reason
+                idempotencyKey:
+                  type:
+                    - string
+                    - "null"
+                  title: idempotency_key
+              title: DeclineIssueTriageRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.IssueTriageDecisionResult'
+  /v1/boards/{boardId}/triage/{entryId}:duplicate:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: DuplicateIssueTriage
+      operationId: trogonai.board.v1.BoardService.DuplicateIssueTriage
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: entryId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: entry_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ifRevision:
+                  type:
+                    - integer
+                    - string
+                  title: if_revision
+                  format: int64
+                target:
+                  type: string
+                  title: target
+                idempotencyKey:
+                  type:
+                    - string
+                    - "null"
+                  title: idempotency_key
+              title: DuplicateIssueTriageRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.IssueTriageDecisionResult'
+  /v1/boards/{boardId}/triage/{entryId}:reassign:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: ReassignIssueTriage
+      operationId: trogonai.board.v1.BoardService.ReassignIssueTriage
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: entryId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: entry_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ifRevision:
+                  type:
+                    - integer
+                    - string
+                  title: if_revision
+                  format: int64
+                reviewer:
+                  type: string
+                  title: reviewer
+                idempotencyKey:
+                  type:
+                    - string
+                    - "null"
+                  title: idempotency_key
+              title: ReassignIssueTriageRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.IssueTriageEntry'
+  /v1/boards/{boardId}/triage/{entryId}:snooze:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: SnoozeIssueTriage
+      operationId: trogonai.board.v1.BoardService.SnoozeIssueTriage
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: entryId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: entry_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ifRevision:
+                  type:
+                    - integer
+                    - string
+                  title: if_revision
+                  format: int64
+                untilMs:
+                  type:
+                    - integer
+                    - string
+                  title: until_ms
+                  format: int64
+                idempotencyKey:
+                  type:
+                    - string
+                    - "null"
+                  title: idempotency_key
+              title: SnoozeIssueTriageRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.IssueTriageEntry'
+  /v1/boards/{boardId}/triage/{entryId}:take:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: TakeIssueTriage
+      operationId: trogonai.board.v1.BoardService.TakeIssueTriage
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: entryId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: entry_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ifRevision:
+                  type:
+                    - integer
+                    - string
+                  title: if_revision
+                  format: int64
+                idempotencyKey:
+                  type:
+                    - string
+                    - "null"
+                  title: idempotency_key
+              title: TakeIssueTriageRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.IssueTriageEntry'
   /v1/boards/{boardId}/views:
     get:
       tags:
@@ -5537,6 +5886,34 @@ components:
          null, a number, a string, a boolean, a recursive struct value, or a
          list of values. A producer of value is expected to set one of these
          variants. Absence of any variant is an invalid state.
+    trogonai.board.v1.AcceptIssueTriageRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        entryId:
+          type: string
+          title: entry_id
+        ifRevision:
+          type:
+            - integer
+            - string
+          title: if_revision
+          format: int64
+        classification:
+          type: string
+          title: classification
+        assignee:
+          type: string
+          title: assignee
+        idempotencyKey:
+          type:
+            - string
+            - "null"
+          title: idempotency_key
+      title: AcceptIssueTriageRequest
+      additionalProperties: false
     trogonai.board.v1.AccessDecision:
       type: object
       properties:
@@ -6646,6 +7023,31 @@ components:
           title: assignee
       title: CreateTask
       additionalProperties: false
+    trogonai.board.v1.DeclineIssueTriageRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        entryId:
+          type: string
+          title: entry_id
+        ifRevision:
+          type:
+            - integer
+            - string
+          title: if_revision
+          format: int64
+        reason:
+          type: string
+          title: reason
+        idempotencyKey:
+          type:
+            - string
+            - "null"
+          title: idempotency_key
+      title: DeclineIssueTriageRequest
+      additionalProperties: false
     trogonai.board.v1.Delete:
       type: object
       properties:
@@ -6984,6 +7386,31 @@ components:
           type: string
           title: name
       title: DuplicateDashboardViewRequest
+      additionalProperties: false
+    trogonai.board.v1.DuplicateIssueTriageRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        entryId:
+          type: string
+          title: entry_id
+        ifRevision:
+          type:
+            - integer
+            - string
+          title: if_revision
+          format: int64
+        target:
+          type: string
+          title: target
+        idempotencyKey:
+          type:
+            - string
+            - "null"
+          title: idempotency_key
+      title: DuplicateIssueTriageRequest
       additionalProperties: false
     trogonai.board.v1.Edit:
       type: object
@@ -7546,6 +7973,17 @@ components:
           description: Canonical thread ID or decimal issue number within the selected board.
       title: GetIssueRequest
       additionalProperties: false
+    trogonai.board.v1.GetIssueTriageRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        issueId:
+          type: string
+          title: issue_id
+      title: GetIssueTriageRequest
+      additionalProperties: false
     trogonai.board.v1.GetRepositoryBoardRequest:
       type: object
       properties:
@@ -7673,6 +8111,16 @@ components:
             - string
           title: recorded_at_ms
           format: int64
+        previousStepId:
+          type:
+            - string
+            - "null"
+          title: previous_step_id
+        resultingStepId:
+          type:
+            - string
+            - "null"
+          title: resulting_step_id
       title: GitHubAutomationAudit
       additionalProperties: false
     trogonai.board.v1.GitHubAutomationNotification:
@@ -8277,6 +8725,10 @@ components:
             title: value
             $ref: '#/components/schemas/trogonai.board.v1.TenantSelectOptions'
           description: Selected options in catalog display order, including retained retired options.
+        triageEntry:
+          title: triage_entry
+          description: Present on the response to an intake form submission.
+          $ref: '#/components/schemas/trogonai.board.v1.IssueTriageEntry'
         workflowStepId:
           type:
             - string
@@ -8867,6 +9319,9 @@ components:
           items:
             $ref: '#/components/schemas/trogonai.board.v1.IssueFormElement'
           title: elements
+        triage:
+          title: triage
+          $ref: '#/components/schemas/trogonai.board.v1.IssueFormTriage'
       title: IssueFormDefinition
       additionalProperties: false
     trogonai.board.v1.IssueFormElement:
@@ -8974,6 +9429,33 @@ components:
               required:
                 - upload
       title: IssueFormQuestion
+      additionalProperties: false
+    trogonai.board.v1.IssueFormTriage:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          title: enabled
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.IssueFormTriageRule'
+          title: rules
+      title: IssueFormTriage
+      additionalProperties: false
+    trogonai.board.v1.IssueFormTriageRule:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        label:
+          type: string
+          title: label
+        reviewer:
+          type: string
+          title: reviewer
+      title: IssueFormTriageRule
       additionalProperties: false
     trogonai.board.v1.IssueFormUpload:
       type: object
@@ -9563,6 +10045,127 @@ components:
           title: quarantined_edges
       title: IssueTransfer
       additionalProperties: false
+    trogonai.board.v1.IssueTriageDecision:
+      type: object
+      properties:
+        outcome:
+          type: string
+          title: outcome
+        classification:
+          type: string
+          title: classification
+        assignee:
+          type: string
+          title: assignee
+        reason:
+          type: string
+          title: reason
+        duplicateOf:
+          type: string
+          title: duplicate_of
+        decidedBy:
+          type: string
+          title: decided_by
+        decidedAtMs:
+          type:
+            - integer
+            - string
+          title: decided_at_ms
+          format: int64
+        issueRevision:
+          type:
+            - integer
+            - string
+          title: issue_revision
+          format: int64
+      title: IssueTriageDecision
+      additionalProperties: false
+    trogonai.board.v1.IssueTriageDecisionResult:
+      type: object
+      properties:
+        entry:
+          title: entry
+          $ref: '#/components/schemas/trogonai.board.v1.IssueTriageEntry'
+        decision:
+          title: decision
+          $ref: '#/components/schemas/trogonai.board.v1.IssueTriageDecision'
+        applied:
+          type: boolean
+          title: applied
+      title: IssueTriageDecisionResult
+      additionalProperties: false
+    trogonai.board.v1.IssueTriageEntries:
+      type: object
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.IssueTriageEntry'
+          title: entries
+      title: IssueTriageEntries
+      additionalProperties: false
+    trogonai.board.v1.IssueTriageEntry:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        issueId:
+          type: string
+          title: issue_id
+        revision:
+          type:
+            - integer
+            - string
+          title: revision
+          format: int64
+        formId:
+          type: string
+          title: form_id
+        formRevision:
+          type:
+            - integer
+            - string
+          title: form_revision
+          format: int64
+        submissionId:
+          type: string
+          title: submission_id
+        ruleId:
+          type: string
+          title: rule_id
+        requestedReviewer:
+          type: string
+          title: requested_reviewer
+        reviewer:
+          type: string
+          title: reviewer
+        state:
+          type: string
+          title: state
+        snoozedUntilMs:
+          type:
+            - integer
+            - string
+          title: snoozed_until_ms
+          format: int64
+        createdAtMs:
+          type:
+            - integer
+            - string
+          title: created_at_ms
+          format: int64
+        updatedAtMs:
+          type:
+            - integer
+            - string
+          title: updated_at_ms
+          format: int64
+        decision:
+          title: decision
+          $ref: '#/components/schemas/trogonai.board.v1.IssueTriageDecision'
+      title: IssueTriageEntry
+      additionalProperties: false
     trogonai.board.v1.IssueView:
       type: object
       properties:
@@ -9949,6 +10552,18 @@ components:
             - "null"
           title: action
       title: ListIssueSuggestionsRequest
+      additionalProperties: false
+    trogonai.board.v1.ListIssueTriageRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        view:
+          type: string
+          title: view
+          description: active, unassigned, snoozed, or all. Empty means active.
+      title: ListIssueTriageRequest
       additionalProperties: false
     trogonai.board.v1.ListIssueViewsRequest:
       type: object
@@ -10875,6 +11490,31 @@ components:
           title: limit
       title: ReadIssueNotificationsRequest
       additionalProperties: false
+    trogonai.board.v1.ReassignIssueTriageRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        entryId:
+          type: string
+          title: entry_id
+        ifRevision:
+          type:
+            - integer
+            - string
+          title: if_revision
+          format: int64
+        reviewer:
+          type: string
+          title: reviewer
+        idempotencyKey:
+          type:
+            - string
+            - "null"
+          title: idempotency_key
+      title: ReassignIssueTriageRequest
+      additionalProperties: false
     trogonai.board.v1.RecentMessageFilter:
       type: object
       properties:
@@ -11734,6 +12374,34 @@ components:
           format: int64
       title: SnoozeInboxItemRequest
       additionalProperties: false
+    trogonai.board.v1.SnoozeIssueTriageRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        entryId:
+          type: string
+          title: entry_id
+        ifRevision:
+          type:
+            - integer
+            - string
+          title: if_revision
+          format: int64
+        untilMs:
+          type:
+            - integer
+            - string
+          title: until_ms
+          format: int64
+        idempotencyKey:
+          type:
+            - string
+            - "null"
+          title: idempotency_key
+      title: SnoozeIssueTriageRequest
+      additionalProperties: false
     trogonai.board.v1.SubmitIssueFormRequest:
       type: object
       properties:
@@ -11858,6 +12526,28 @@ components:
           title: filter
           $ref: '#/components/schemas/trogonai.board.v1.Filter'
       title: TailRequest
+      additionalProperties: false
+    trogonai.board.v1.TakeIssueTriageRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        entryId:
+          type: string
+          title: entry_id
+        ifRevision:
+          type:
+            - integer
+            - string
+          title: if_revision
+          format: int64
+        idempotencyKey:
+          type:
+            - string
+            - "null"
+          title: idempotency_key
+      title: TakeIssueTriageRequest
       additionalProperties: false
     trogonai.board.v1.Task:
       type: object

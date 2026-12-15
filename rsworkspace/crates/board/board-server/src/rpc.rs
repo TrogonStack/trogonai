@@ -7,6 +7,7 @@ use board_domain::gateway_ingress::GatewayIngressError;
 use board_domain::issue::IssueError;
 use board_domain::schedule::ScheduleError;
 use board_domain::schedule::{ScheduleSpec, ScheduleStatus, ScheduleTarget};
+use board_domain::triage::TriageError;
 use board_domain::watcher::{Target, Watcher};
 use board_domain::workflow::WorkflowError;
 use board_runtime::schema::SchemaError;
@@ -101,6 +102,21 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 WorkflowError::RevisionConflict | WorkflowError::ReferenceCountMismatch { .. } => ErrorCode::Aborted,
                 WorkflowError::ReplacementRequired { .. } => ErrorCode::FailedPrecondition,
                 _ => ErrorCode::InvalidArgument,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<TriageError>() {
+            let code = match e {
+                TriageError::Missing => ErrorCode::NotFound,
+                TriageError::RevisionConflict | TriageError::AlreadyDecided => ErrorCode::Aborted,
+                TriageError::Invalid(_) => ErrorCode::InvalidArgument,
+                TriageError::Denied => ErrorCode::PermissionDenied,
+                TriageError::Issue(IssueError::Invalid(_)) => ErrorCode::InvalidArgument,
+                TriageError::Issue(IssueError::Missing) => ErrorCode::NotFound,
+                TriageError::Issue(IssueError::RevisionConflict | IssueError::AdmissionCancelled) => ErrorCode::Aborted,
+                TriageError::Issue(IssueError::KeyConflict) => ErrorCode::AlreadyExists,
+                TriageError::Issue(IssueError::DuplicateCycle) => ErrorCode::FailedPrecondition,
+                TriageError::Issue(IssueError::TransferLocked { .. }) => ErrorCode::NotFound,
             };
             return ConnectError::new(code, e.to_string());
         }

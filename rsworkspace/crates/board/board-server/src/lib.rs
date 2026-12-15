@@ -306,6 +306,10 @@ impl Gateway {
                 axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/forms.js"))),
             )
             .route(
+                "/triage.js",
+                axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/triage.js"))),
+            )
+            .route(
                 "/markdown.js",
                 axum::routing::get(async || {
                     (

@@ -256,8 +256,54 @@ pub struct Store {
     skip_link_reconcile: bool,
     #[cfg(feature = "test-support")]
     fail_deletion_catch_up: bool,
+    #[cfg(feature = "test-support")]
+    fail_inbox_source: bool,
+    #[cfg(feature = "test-support")]
+    fail_inbox_subscription: bool,
+    #[cfg(feature = "test-support")]
+    inbox_sync_pause: Option<std::sync::Arc<InboxSyncPause>>,
     board_stores: Option<std::sync::Arc<board_stores::BoardStores>>,
     shared: std::sync::Arc<StoreHandles>,
+}
+
+#[cfg(feature = "test-support")]
+pub struct InboxSyncPause {
+    arrived: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+    armed: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(feature = "test-support")]
+impl InboxSyncPause {
+    pub fn new() -> Self {
+        Self {
+            arrived: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+            armed: std::sync::atomic::AtomicBool::new(true),
+        }
+    }
+
+    pub async fn arrived(&self) {
+        self.arrived.notified().await;
+    }
+
+    pub fn release(&self) {
+        self.release.notify_one();
+    }
+
+    async fn wait(&self) {
+        if self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.arrived.notify_one();
+            self.release.notified().await;
+        }
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl Default for InboxSyncPause {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// The NATS streams, buckets and projections every clone of a [`Store`] shares. Only
@@ -385,6 +431,12 @@ impl Store {
             skip_link_reconcile: false,
             #[cfg(feature = "test-support")]
             fail_deletion_catch_up: false,
+            #[cfg(feature = "test-support")]
+            fail_inbox_source: false,
+            #[cfg(feature = "test-support")]
+            fail_inbox_subscription: false,
+            #[cfg(feature = "test-support")]
+            inbox_sync_pause: None,
             board_stores: None,
             shared: std::sync::Arc::new(shared),
         })

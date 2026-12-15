@@ -52,6 +52,7 @@ fn write_event(
         receipt: None,
         approval: None,
         duplicate_change: None,
+        triage: None,
     })
 }
 

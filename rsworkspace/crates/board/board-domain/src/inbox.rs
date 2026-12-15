@@ -145,6 +145,12 @@ pub struct ObserveInbox {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObserveScannedInbox {
+    pub expected_cursor: Option<String>,
+    pub observation: ObserveInbox,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcknowledgeInbox {
     pub issue_id: String,
     pub through_revision: Option<u64>,
@@ -194,6 +200,7 @@ pub struct RetractInboxReview {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdvanceInboxScan {
+    pub expected_cursor: Option<String>,
     pub cursor: String,
 }
 
@@ -213,6 +220,8 @@ pub enum InboxError {
     Snoozed,
     #[error("inbox item revision changed")]
     RevisionConflict,
+    #[error("inbox scan changed")]
+    ScanConflict,
     #[error("invalid {0}")]
     Invalid(&'static str),
 }
@@ -378,7 +387,11 @@ impl Evolve<v1::InboxEvent> for InboxState {
                     {
                         return Ok(self);
                     }
-                    item.review_revisions.remove(&retracted.source_id);
+                    // Keep the retracted revision as a floor. A delayed
+                    // observation from an older snapshot must not resurrect a
+                    // request that was already retracted.
+                    item.review_revisions
+                        .insert(retracted.source_id.clone(), retracted.revision);
                     item.reasons.retain(|_, reason| {
                         reason.kind != InboxReasonKind::ReviewRequest || reason.source_id != retracted.source_id
                     });
@@ -494,6 +507,30 @@ impl Decider for ObserveInbox {
         Ok(Decision::event(attention_event(
             command, revision, reasons, wake, review,
         )))
+    }
+}
+
+#[allow(clippy::disallowed_methods)]
+impl Decider for ObserveScannedInbox {
+    type StreamId = str;
+    type State = InboxState;
+    type Event = v1::InboxEvent;
+    type DecideError = InboxError;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+
+    fn stream_id(&self) -> &str {
+        &self.observation.issue_id
+    }
+
+    fn decide(state: &InboxState, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        if state.cursor != command.expected_cursor {
+            return Err(InboxError::ScanConflict);
+        }
+        match ObserveInbox::decide(state, &command.observation)? {
+            Decision::Events(events) => Ok(Decision::Events(events)),
+            Decision::Act(_) => Err(InboxError::Invalid("inbox act intent")),
+            _ => Err(InboxError::Invalid("inbox decision")),
+        }
     }
 }
 
@@ -694,14 +731,15 @@ impl Decider for RetractInboxReview {
 
     fn decide(state: &InboxState, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let item = state.items.get(&command.issue_id).ok_or(InboxError::Missing)?;
-        let known = match item.review_revisions.get(&command.source_id) {
-            Some(revision) => *revision <= command.revision,
-            None => item
-                .reasons
-                .values()
-                .any(|reason| reason.kind == InboxReasonKind::ReviewRequest && reason.source_id == command.source_id),
+        let active = item
+            .reasons
+            .values()
+            .any(|reason| reason.kind == InboxReasonKind::ReviewRequest && reason.source_id == command.source_id);
+        let should_retract = match item.review_revisions.get(&command.source_id) {
+            Some(revision) => *revision < command.revision || (*revision == command.revision && active),
+            None => active,
         };
-        if !known {
+        if !should_retract {
             return Err(InboxError::NoAttention);
         }
         Ok(Decision::event(review_retracted_event(
@@ -726,6 +764,9 @@ impl Decider for AdvanceInboxScan {
     fn decide(state: &InboxState, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if command.cursor.is_empty() {
             return Err(InboxError::Invalid("inbox scan cursor"));
+        }
+        if state.cursor != command.expected_cursor {
+            return Err(InboxError::ScanConflict);
         }
         if state.cursor.as_deref() == Some(command.cursor.as_str()) {
             return Err(InboxError::NoAttention);

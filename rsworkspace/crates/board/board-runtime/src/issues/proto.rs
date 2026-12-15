@@ -1,3 +1,5 @@
+pub(super) mod triage;
+
 use super::*;
 use board_domain::{
     Assignments,
@@ -1109,6 +1111,7 @@ fn issue_mutation_to_proto(event: &IssueEvent) -> v1::IssueMutation {
         issue: issue_to_proto(&event.issue).into(),
         actor: event.actor.clone(),
         receipt: event.receipt.as_ref().map(receipt_to_proto).into(),
+        triage: event.triage.as_ref().map(triage::entry_to_proto).into(),
     }
 }
 
@@ -1137,6 +1140,7 @@ fn issue_mutation_from_proto(value: &v1::IssueMutation, kind: Kind) -> Result<Is
         actor: value.actor.clone(),
         kind,
         receipt: value.receipt.as_option().map(receipt_from_proto).transpose()?,
+        triage: value.triage.as_option().map(triage::entry_from_proto).transpose()?,
     })
 }
 
@@ -1343,6 +1347,11 @@ impl Book {
                     ))
                 })
                 .collect::<Result<_, IssueCodecError>>()?,
+            triage: state
+                .triage_entries
+                .iter()
+                .map(|entry| Ok((entry.id.clone(), triage::entry_from_proto(entry)?)))
+                .collect::<Result<_, IssueCodecError>>()?,
             transfers: transfers_from_state(state.transfers.as_option())?,
             suggestions: suggestions_from_state(state.suggestions.as_option())?,
             catalog: state
@@ -1426,6 +1435,7 @@ impl Book {
                         .collect(),
                 })
                 .collect(),
+            triage_entries: self.triage.values().map(triage::entry_to_proto).collect(),
             transfers: transfers_to_state(&self.transfers).into(),
             suggestions: suggestions_to_state(&self.suggestions).into(),
             catalog: catalog_to_proto(&self.catalog).into(),
@@ -1793,6 +1803,9 @@ fn apply_issue(book: &mut Book, mutation: &v1::IssueMutation, kind: Kind) -> Res
     book.suggestions.on_issue(book.issues.get(&issue.id), &event);
     book.numbers.insert(issue.number, issue.id.clone());
     book.issues.insert(issue.id.clone(), issue.clone());
+    if let Some(entry) = &event.triage {
+        triage::apply_entry(book, entry.clone())?;
+    }
     if let Some(receipt) = &event.receipt {
         book.receipts.entry(event.actor.clone()).or_default().insert(
             receipt.key.clone(),
@@ -1833,6 +1846,10 @@ impl Evolve<LedgerEvent> for Book {
                     });
                 }
                 self.suggestions.apply(&event);
+            }
+            Some(IssueBookEventCase::TriageChanged(event)) => {
+                let entry = triage::entry_from_proto(required(event.entry.as_option(), "triage event")?)?;
+                triage::apply_entry(&mut self, entry)?;
             }
             Some(IssueBookEventCase::SuggestionTransferred(event)) => {
                 let suggestion =
