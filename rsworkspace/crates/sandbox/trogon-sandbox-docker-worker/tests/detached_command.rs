@@ -4,6 +4,7 @@
 //! cargo test -p trogon-sandbox-docker-worker detached_command
 //! ```
 
+mod cpu_limit_support;
 mod docker_support;
 
 use docker_support::{TestResult, build_provider, fresh_lease_id, lease_request, wait_completed};
@@ -20,6 +21,9 @@ fn bare_lease_request() -> TestResult<LeaseRequest> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn detached_command_reports_running_then_completed_with_output() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("detached_command").await?;
 
     let req = bare_lease_request()?;

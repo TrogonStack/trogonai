@@ -4,6 +4,7 @@
 //! cargo test -p trogon-sandbox-docker-worker file_tracking
 //! ```
 
+mod cpu_limit_support;
 mod docker_support;
 
 use docker_support::{TestResult, build_provider, fresh_lease_id, lease_request};
@@ -50,6 +51,9 @@ fn bare_lease_request() -> TestResult<LeaseRequest> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn checkpoint_changes_and_watch_follow_container_files() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("file_tracking").await?;
     let lease = fresh_lease_id();
     provider.lease(&bare_lease_request()?, &lease).await?;
@@ -188,6 +192,9 @@ async fn checkpoint_changes_and_watch_follow_container_files() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_watch_overflow_lands_on_the_lease_evidence_subject() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("file_tracking").await?;
     let nats = async_nats::connect(provider.server.address()).await?;
     let lease = fresh_lease_id();
