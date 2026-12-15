@@ -691,6 +691,17 @@ async fn append_ready(
     command: &session::CreateSession,
     initial: trogon_decider_runtime::StreamPosition,
 ) -> trogon_decider_runtime::StreamPosition {
+    let (started, ready) = attempt_facts(command);
+    let facts = [
+        (session::ExecutionAttemptStarted::FULL_NAME, started.encode_to_vec()),
+        (session::ExecutionAttemptReady::FULL_NAME, ready.encode_to_vec()),
+    ];
+    append_facts(store, codec, key, initial, facts).await
+}
+
+fn attempt_facts(
+    command: &session::CreateSession,
+) -> (session::ExecutionAttemptStarted, session::ExecutionAttemptReady) {
     let digest = command.execution_plan.plan_digest.as_option().unwrap();
     let claim = session::ClaimCheck {
         storage_ref: session::StorageLocator {
@@ -733,11 +744,17 @@ async fn append_ready(
         }
         .into(),
     };
+    (started, ready)
+}
+
+async fn append_facts<const N: usize>(
+    store: &JetStreamStore<SessionSubjectResolver>,
+    codec: &FixtureCodec,
+    key: &SessionKey,
+    initial: trogon_decider_runtime::StreamPosition,
+    facts: [(&str, Vec<u8>); N],
+) -> trogon_decider_runtime::StreamPosition {
     let write = CommandId::new(uuid::Uuid::new_v4());
-    let facts = [
-        (session::ExecutionAttemptStarted::FULL_NAME, started.encode_to_vec()),
-        (session::ExecutionAttemptReady::FULL_NAME, ready.encode_to_vec()),
-    ];
     let mut events = Vec::new();
     for (index, (kind, bytes)) in facts.into_iter().enumerate() {
         let id = write.event_id(index);

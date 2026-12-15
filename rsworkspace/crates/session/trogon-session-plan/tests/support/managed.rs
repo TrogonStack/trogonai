@@ -356,33 +356,56 @@ async fn managed_session_history_only_returns_the_current_ready_attempt() {
             if matches!(error.downcast_ref::<PlanError>(), Some(PlanError::OriginalSourceMismatch))
     ));
 
-    let terminal = session::SessionCancelled {
+    let ended = session::ExecutionAttemptEnded {
         session_id: command.session_id.clone(),
-        reason: session::SessionCancellationReason::SESSION_CANCELLATION_REASON_POLICY.into(),
+        execution_attempt_id: "attempt".into(),
+        outcome: session::AttemptOutcome::ATTEMPT_OUTCOME_FAILED.into(),
+        ended_at: buffa_types::google::protobuf::Timestamp {
+            seconds: 3,
+            ..Default::default()
+        }
+        .into(),
         ..Default::default()
     };
-    let id = CommandId::new(uuid::Uuid::new_v4()).event_id(0);
-    let kind = session::SessionCancelled::FULL_NAME;
-    store
-        .append_stream(AppendStreamRequest {
-            stream_id: &key,
-            stream_write_precondition: StreamWritePrecondition::At(head),
-            events: vec![Event {
-                id,
-                r#type: kind.into(),
-                content: codec.seal(&key, id, kind, &terminal.encode_to_vec()).await.unwrap(),
-                headers: Headers::empty(),
-            }],
-        })
-        .await
-        .unwrap();
-    assert!(
-        runtime
-            .authorize_ready_attempt(&caller, &key, "attempt", digest)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    let (mut started, mut ready) = attempt_facts(&command);
+    started.previous_attempt_id = Some(ended.execution_attempt_id.clone());
+    started.execution_attempt_id = "replacement".into();
+    started.attempt_number = 2;
+    started.started_at.get_or_insert_default().seconds = 4;
+    ready.execution_attempt_id = started.execution_attempt_id.clone();
+    ready.ready_at.get_or_insert_default().seconds = 5;
+    let claim = ready.ready_attestation_ref.get_or_insert_default();
+    claim.storage_ref.get_or_insert_default().value = "replacement-ready".into();
+    claim.digest.get_or_insert_default().value = Sha256::digest(b"replacement evidence").to_vec();
+
+    let pending = append_facts(
+        &store,
+        &codec,
+        &key,
+        head,
+        [
+            (session::ExecutionAttemptEnded::FULL_NAME, ended.encode_to_vec()),
+            (session::ExecutionAttemptStarted::FULL_NAME, started.encode_to_vec()),
+        ],
+    )
+    .await;
+    for attempt in ["attempt", "replacement"] {
+        assert!(
+            runtime
+                .authorize_ready_evidence(&caller, &key, attempt, digest)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+    let head = append_facts(
+        &store,
+        &codec,
+        &key,
+        pending,
+        [(session::ExecutionAttemptReady::FULL_NAME, ready.encode_to_vec())],
+    )
+    .await;
     assert!(
         runtime
             .authorize_ready_evidence(&caller, &key, "attempt", digest)
@@ -390,10 +413,48 @@ async fn managed_session_history_only_returns_the_current_ready_attempt() {
             .unwrap()
             .is_none()
     );
+    let current = runtime
+        .authorize_ready_evidence(&caller, &key, "replacement", digest)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.position(), head);
+    assert_eq!(current.locator().value, "replacement-ready");
+    assert_eq!(current.identity().route_digest(), evidence.identity().route_digest());
+    assert!(current.matches_attestation(b"replacement evidence"));
+    assert!(!current.matches_attestation(b"ready evidence"));
+
+    let terminal = session::SessionCancelled {
+        session_id: command.session_id.clone(),
+        reason: session::SessionCancellationReason::SESSION_CANCELLATION_REASON_POLICY.into(),
+        ..Default::default()
+    };
+    append_facts(
+        &store,
+        &codec,
+        &key,
+        head,
+        [(session::SessionCancelled::FULL_NAME, terminal.encode_to_vec())],
+    )
+    .await;
+    assert!(
+        runtime
+            .authorize_ready_attempt(&caller, &key, "replacement", digest)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        runtime
+            .authorize_ready_evidence(&caller, &key, "replacement", digest)
+            .await
+            .unwrap()
+            .is_none()
+    );
     live.send_replace(false);
     assert!(
         runtime
-            .authorize_ready_attempt(&caller, &key, "attempt", digest)
+            .authorize_ready_attempt(&caller, &key, "replacement", digest)
             .await
             .is_err()
     );
