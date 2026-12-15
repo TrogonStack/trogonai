@@ -129,7 +129,17 @@ fn managed_text_reaches_wit_only_as_deltas_and_a_confirmed_completion() {
 
     let failed = r#"{"type":"response.failed","response":{"error":{"message":"upstream-only"}}}"#;
     let completed = r#"{"type":"response.completed","response":{"id":"upstream-only","status":"completed","usage":{"output_tokens":2}}}"#;
-    for (terminal, complete) in [(None, false), (Some(failed), false), (Some(completed), true)] {
+    let excess_usage =
+        r#"{"type":"response.completed","response":{"status":"completed","usage":{"output_tokens":4097}}}"#;
+    let excess_text =
+        serde_json::json!({"type":"response.output_text.delta","delta":"x".repeat(64 * 1024 - 1)}).to_string();
+    for (terminal, complete) in [
+        (None, false),
+        (Some(failed), false),
+        (Some(excess_usage), false),
+        (Some(excess_text.as_str()), false),
+        (Some(completed), true),
+    ] {
         let mut wire = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n".to_owned();
         if let Some(terminal) = terminal {
             wire.push_str("data: ");

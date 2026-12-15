@@ -142,8 +142,53 @@ fn transport_errors_are_opaque_even_before_a_delta() {
 #[test]
 fn event_and_text_limits_are_independent() {
     assert_unknown(&decode([Bytes::from(vec![b'x'; MAX_EVENT_BYTES + 1])]));
-    let wire = DELTA.replace("hello", &"x".repeat(MAX_TEXT_BYTES + 1));
+    let wire = DELTA.replace("hello", &"x".repeat(PRIMARY_MAX_TEXT_BYTES + 1));
     assert_unknown(&decode([Bytes::from(wire)]));
+}
+
+#[test]
+fn accepts_exact_text_limit_across_deltas_without_usage() {
+    let prefix = "x".repeat(64 * 1024 - "é".len());
+    let events = decode([
+        Bytes::from(DELTA.replace("hello", &prefix)),
+        Bytes::from(DELTA.replace("hello", "é")),
+        Bytes::from_static(b"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"),
+    ]);
+    assert!(matches!(events.as_slice(),
+        [Ok(StreamEvent::Content(first)), Ok(StreamEvent::Content(last)), Ok(StreamEvent::Finished(done))]
+            if first == &prefix && last == "é" && done.content.as_ref().is_some_and(|text| text.len() == PRIMARY_MAX_TEXT_BYTES)
+                && done.usage == ProviderUsage::default()
+    ));
+}
+
+#[test]
+fn rejects_entire_utf8_delta_that_would_exceed_remaining_byte_budget() {
+    let prefix = "x".repeat(PRIMARY_MAX_TEXT_BYTES - 1);
+    let events = decode([
+        Bytes::from(DELTA.replace("hello", &prefix)),
+        Bytes::from(DELTA.replace("hello", "é")),
+        Bytes::from_static(COMPLETED.as_bytes()),
+    ]);
+    assert!(matches!(events.first(), Some(Ok(StreamEvent::Content(text))) if text == &prefix));
+    assert_unknown(&events[1..]);
+}
+
+#[test]
+fn reported_output_tokens_must_fit_the_managed_limit() {
+    let reported = |tokens| {
+        let event = serde_json::json!({
+            "type": "response.completed",
+            "response": {"status": "completed", "usage": {"input_tokens": 5000, "output_tokens": tokens}}
+        });
+        decode([Bytes::from(format!("{DELTA}data: {event}\n\n"))])
+    };
+    assert!(matches!(reported(4096).as_slice(),
+        [Ok(StreamEvent::Content(_)), Ok(StreamEvent::Finished(done))]
+            if done.usage.output_tokens == Some(PRIMARY_MAX_OUTPUT_TOKENS) && done.usage.input_tokens == Some(5000)
+    ));
+    let events = reported(4097);
+    assert!(matches!(events.first(), Some(Ok(StreamEvent::Content(_)))));
+    assert_unknown(&events[1..]);
 }
 
 struct OnDrop(Arc<AtomicBool>);

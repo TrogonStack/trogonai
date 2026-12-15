@@ -134,7 +134,7 @@ pub use openai_codex_models::{
     TITLE_MODEL as CODEX_TITLE_MODEL,
 };
 pub use openai_responses_error::OpenaiResponsesProtocolError;
-pub use primary_responses::primary_text_stream;
+pub use primary_responses::{PRIMARY_MAX_OUTPUT_TOKENS, PRIMARY_MAX_TEXT_BYTES, primary_text_stream};
 pub use provider::{
     Attempts, CredentialSeam, DEFAULT_MODEL, GatewayAuthorization, GatewayKeyCheck, GatewayProvider,
     PreparedCompletion, TITLE_MODEL,

@@ -839,10 +839,13 @@ still apply.
    the live route after policy lookup.
 1. Resolve the invocation UUID with `grant.primary_invocation_id(turn_id)`.
    Convert the request once. The body must be a JSON object with exactly
-   the pinned `model`, nonempty string `input`, `stream: true` and
-   `store: false`. The decoded `input` must match the exact UTF-8 text
-   of the recorded prompt, including whitespace. The JSON body limit is
-   4 MiB. Each original Session fact must fit within 131,072 bytes.
+   the pinned `model`, nonempty string `input`, `stream: true`, `store: false`
+   and `max_output_tokens: 4096`. The decoded `input` must match the exact
+   UTF-8 text of the recorded prompt, including whitespace. The JSON body
+   limit is 4 MiB. Each original Session fact must fit within 131,072 bytes.
+   Upgrade the trusted request builder and grant verifier together. Older
+   requests omit the output limit and fail admission. Changing the body
+   after signing invalidates the proof.
 1. The trusted supervisor calls `SupervisorReady::prove_primary` with the
    opaque ticket, its configured audience and the invocation. The proof
    binds the grant, audience, Ready measurements, selection, route, operation
@@ -900,8 +903,10 @@ until the operation ends. Dropping the final grant handle revokes open streams.
    Session would defeat the comparison.
 1. Call `grant.bind_primary(operation)`. It resolves the recorded message
    UUID and checks the audience, exact driver version, definition digest
-   and translation contract. Retain the concrete backend in an `Arc` for
-   recovery. Pass a clone as an `Arc<dyn HostProviderBackend>` to the Wasmtime `HostProviderService`.
+   and translation contract. It also checks that the model name, 64 KiB
+   of answer text and 1 KiB of metadata fit in one Session fact.
+   Retain the concrete backend in an `Arc` for recovery. Pass a clone as an
+   `Arc<dyn HostProviderBackend>` to the Wasmtime `HostProviderService`.
    Keep the host lease, scope and policy checks in place.
 1. Send one user text message to `openai/<dated-model>` through the existing
    host provider import. The backend refuses other models, instructions,
@@ -912,9 +917,12 @@ until the operation ends. Dropping the final grant handle revokes open streams.
 1. Consume text deltas and the final completion. The driver requires a
    nonempty text delta and a successful `response.completed` event. It
    validates final text and model identity when supplied. It rejects tool
-   calls, reasoning and partial streams. Dropping the event stream cancels
-   local reads. A disconnect or uncertain outcome must never trigger a
-   transparent retry.
+   calls, reasoning and partial streams. The host requests at most 4,096
+   output tokens. The driver independently counts UTF-8 bytes across all
+   deltas. It withholds the entire delta that would exceed 64 KiB. Excess
+   text or reported output usage above 4,096 tokens ends the stream with
+   `OutcomeUnknown` and leaves the turn unresolved. Dropping the event
+   stream cancels local reads. Never retry uncertain delivery automatically.
 1. Treat deltas as provisional. The backend emits `Finished` only after
    confirming the sealed assistant completion, including reported input
    and output token counts. A failed write yields `OutcomeUnknown`.

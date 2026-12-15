@@ -15,7 +15,7 @@ use trogon_std::time::SystemClock;
 use trogonai_harness_contracts::provider::{
     EventStream, ProviderAdmission, ProviderError, ProviderRequest, RequestOptions, StreamEvent, ToolChoice,
 };
-use trogonai_harness_gateway::{HostProviderBackend, primary_text_stream};
+use trogonai_harness_gateway::{HostProviderBackend, PRIMARY_MAX_TEXT_BYTES, primary_text_stream};
 use trogonai_harness_host::http::HttpError;
 use trogonai_harness_types::{Message, ModelId};
 
@@ -57,6 +57,14 @@ where
             return Err(GrantError::Denied);
         }
         let model = ModelId::new(format!("openai/{}", route.provider_model.value)).map_err(|_| GrantError::Denied)?;
+        // Session and turn IDs are each at most 128 bytes. Reserve space for
+        // both, the message UUID, timestamp, usage and protobuf framing.
+        const METADATA_BYTES: usize = 1024;
+        if model.as_str().len() + PRIMARY_MAX_TEXT_BYTES + METADATA_BYTES
+            > trogon_session_store::MAX_SESSION_FACT_PLAINTEXT_BYTES
+        {
+            return Err(GrantError::Denied);
+        }
         Ok(PrimaryBackend {
             grant: self.clone(),
             model,
@@ -99,7 +107,8 @@ fn encode(request: &ProviderRequest, expected: &ModelId, model: &str) -> Result<
         return Err(unsupported());
     }
     let bytes = serde_json::to_vec(&serde_json::json!({
-        "model": model, "input": content, "stream": true, "store": false
+        "model": model, "input": content, "stream": true, "store": false,
+        "max_output_tokens": PRIMARY_MAX_OUTPUT_TOKENS
     }))
     .map_err(|_| unsupported())?;
     if bytes.len() > MAX_BODY_BYTES {

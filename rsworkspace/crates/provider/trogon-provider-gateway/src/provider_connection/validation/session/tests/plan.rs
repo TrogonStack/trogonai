@@ -178,12 +178,15 @@ impl ManagedOutcomeWriter for Owners {
             trogon_session_store::AssistantOutcomeCommand::Complete(bytes) => {
                 let result = wire::CompleteAssistantMessage::decode_from_slice(bytes).unwrap();
                 assert_eq!(result.message.usage.input_tokens, Some(3));
-                assert_eq!(result.message.usage.output_tokens, Some(1));
-                assert_eq!(
-                    result.message.content[0].kind,
-                    Some(wire::content_block::Kind::Text("hi".into()))
+                let (expected, tokens) = match material.start.turn_id.as_str() {
+                    "complete" => (format!("hi{}", "x".repeat(64 * 1024 - 2)), 4096),
+                    "recover" => ("hi".to_owned(), 1),
+                    _ => panic!("unexpected completion"),
+                };
+                assert_eq!(result.message.usage.output_tokens, Some(tokens));
+                assert!(
+                    matches!(&result.message.content[0].kind, Some(wire::content_block::Kind::Text(text)) if text == &expected)
                 );
-                assert!(matches!(material.start.turn_id.as_str(), "complete" | "recover"));
             }
             trogon_session_store::AssistantOutcomeCommand::Fail(_) => assert_eq!(material.start.turn_id, "cancelled"),
         }

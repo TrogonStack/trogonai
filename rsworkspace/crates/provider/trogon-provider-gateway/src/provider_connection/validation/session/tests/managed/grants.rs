@@ -39,7 +39,7 @@ impl PrimaryGrantAuthority for Policy {
 fn invocation() -> PrimaryInvocation<'static> {
     PrimaryInvocation {
         id: Uuid::new_v4(),
-        body: br#"{"model":"gpt-4.1-2025-04-14","stream":true,"input":"test","store":false}"#,
+        body: br#"{"model":"gpt-4.1-2025-04-14","stream":true,"input":"test","store":false,"max_output_tokens":4096}"#,
     }
 }
 
@@ -119,7 +119,7 @@ pub(super) async fn check_grants(
     // The same JSON value with different bytes is a different signed request.
     let reformatted = PrimaryInvocation {
         id: request.id,
-        body: br#"{"model":"gpt-4.1-2025-04-14", "stream":true,"input":"test","store":false}"#,
+        body: br#"{"model":"gpt-4.1-2025-04-14", "stream":true,"input":"test","store":false,"max_output_tokens":4096}"#,
     };
     assert!(matches!(
         grant.admit(&reformatted, &proof).await,
@@ -131,7 +131,7 @@ pub(super) async fn check_grants(
     ));
     let wrong_model = PrimaryInvocation {
         id: request.id,
-        body: br#"{"model":"other","stream":true,"input":"test","store":false}"#,
+        body: br#"{"model":"other","stream":true,"input":"test","store":false,"max_output_tokens":4096}"#,
     };
     let wrong_proof = session
         .supervisor
@@ -143,11 +143,30 @@ pub(super) async fn check_grants(
         Err(GrantError::Request)
     ));
 
+    // A signed request cannot raise the host limit or spend the invocation on refusal.
+    let oversized = PrimaryInvocation {
+        id: request.id,
+        body: br#"{"model":"gpt-4.1-2025-04-14","stream":true,"input":"test","store":false,"max_output_tokens":4097}"#,
+    };
+    let signed = session
+        .supervisor
+        .prove_primary(grant.ticket(), policy.audience(), &oversized)
+        .await
+        .unwrap();
+    assert!(matches!(
+        grant
+            .dispatch_using(&oversized, &signed, custody.client(), async {
+                panic!("invalid output budget reached preflight")
+            })
+            .await,
+        Err(DispatchError::Admission(GrantError::Request))
+    ));
+
     // Even a valid signature cannot substitute different user text for the
     // recorded input. Refusal leaves the authorized invocation unconsumed.
     let substituted = PrimaryInvocation {
         id: request.id,
-        body: br#"{"model":"gpt-4.1-2025-04-14","stream":true,"input":"different","store":false}"#,
+        body: br#"{"model":"gpt-4.1-2025-04-14","stream":true,"input":"different","store":false,"max_output_tokens":4096}"#,
     };
     let signed = session
         .supervisor

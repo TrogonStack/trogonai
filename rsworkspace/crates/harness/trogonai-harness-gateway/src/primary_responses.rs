@@ -12,7 +12,11 @@ use trogonai_harness_types::{FinishReason, ProviderCompletion, ProviderUsage, js
 use crate::responses_reducer::{StreamLimits, checked_accumulated_size};
 
 const MAX_EVENT_BYTES: usize = 4 * 1024 * 1024;
-const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
+
+/// Maximum accumulated UTF-8 text the managed primary stream may emit.
+pub const PRIMARY_MAX_TEXT_BYTES: usize = 64 * 1024;
+/// Maximum output tokens allowed for a managed primary response.
+pub const PRIMARY_MAX_OUTPUT_TOKENS: u64 = 4096;
 
 /// Decode a managed Responses body, yielding only text and one confirmed completion.
 ///
@@ -211,7 +215,7 @@ impl Message {
             }
             "response.output_text.delta" if self.phase <= Phase::Text => {
                 let delta = event["delta"].as_str().ok_or(Invalid)?;
-                checked_accumulated_size(self.text.len(), delta.len(), MAX_TEXT_BYTES).map_err(|_| Invalid)?;
+                checked_accumulated_size(self.text.len(), delta.len(), PRIMARY_MAX_TEXT_BYTES).map_err(|_| Invalid)?;
                 self.text.push_str(delta);
                 self.phase = Phase::Text;
                 return Ok((!delta.is_empty()).then(|| StreamEvent::Content(delta.to_owned())));
@@ -238,12 +242,16 @@ impl Message {
                     return Err(Invalid);
                 }
                 let count = |key: &str| usage.get(key).map(|n| n.as_u64().ok_or(Invalid)).transpose();
+                let output_tokens = count("output_tokens")?;
+                if output_tokens.is_some_and(|tokens| tokens > PRIMARY_MAX_OUTPUT_TOKENS) {
+                    return Err(Invalid);
+                }
                 return Ok(Some(StreamEvent::Finished(Box::new(ProviderCompletion {
                     content: Some(mem::take(&mut self.text)),
                     finish_reason: Some(FinishReason::Stop),
                     usage: ProviderUsage {
                         input_tokens: count("input_tokens")?,
-                        output_tokens: count("output_tokens")?,
+                        output_tokens,
                         ..ProviderUsage::default()
                     },
                     ..ProviderCompletion::default()

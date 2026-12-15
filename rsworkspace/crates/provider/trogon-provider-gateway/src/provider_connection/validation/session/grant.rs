@@ -24,6 +24,7 @@ use trogon_session_plan::{CombinedLease, ManagedReadyPlanIdentity};
 use trogon_session_store::{
     ReadyPlanAuthority, SessionAdmissionLease, SessionFactCodec, SessionKey, SessionRuntime, wire,
 };
+use trogonai_harness_gateway::PRIMARY_MAX_OUTPUT_TOKENS;
 use uuid::Uuid;
 
 use super::{
@@ -94,13 +95,19 @@ impl PrimaryInvocation<'_> {
             stream: bool,
             store: bool,
             input: String,
+            max_output_tokens: u64,
         }
         // Serde also accepts positional arrays for structs. Responses requires an object.
         if self.body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
             return Err(GrantError::Request);
         }
         let request: TextRequest = serde_json::from_slice(self.body).map_err(|_| GrantError::Request)?;
-        if request.model != model || !request.stream || request.store || request.input.is_empty() {
+        if request.model != model
+            || !request.stream
+            || request.store
+            || request.input.is_empty()
+            || request.max_output_tokens != PRIMARY_MAX_OUTPUT_TOKENS
+        {
             return Err(GrantError::Request);
         }
         Ok(Sha256::digest(request.input.as_bytes()).into())
@@ -357,14 +364,18 @@ mod tests {
             }
             .check_profile("pinned")
         };
-        check(br#" {"model":"pinned","stream":true,"store":false,"input":"ok"}"#).unwrap();
+        check(br#" {"model":"pinned","stream":true,"store":false,"input":"ok","max_output_tokens":4096}"#).unwrap();
         for invalid in [
-            r#"["pinned",true,false,"ok"]"#,
-            r#"{"model":"pinned","stream":false,"store":false,"input":"ok"}"#,
-            r#"{"model":"pinned","stream":true,"store":true,"input":"ok"}"#,
-            r#"{"model":"pinned","stream":true,"store":false,"input":""}"#,
-            r#"{"model":"pinned","stream":true,"store":false,"input":"ok","tools":[]}"#,
-            r#"{"model":"pinned","stream":true,"store":false,"input":"ok","model":"other"}"#,
+            r#"{"model":"pinned","stream":true,"store":false,"input":"ok"}"#,
+            r#"{"model":"pinned","stream":true,"store":false,"input":"ok","max_output_tokens":4097}"#,
+            r#"{"model":"pinned","stream":true,"store":false,"input":"ok","max_output_tokens":0}"#,
+            r#"{"model":"pinned","stream":true,"store":false,"input":"ok","max_output_tokens":4096,"max_output_tokens":4096}"#,
+            r#"["pinned",true,false,"ok",4096]"#,
+            r#"{"model":"pinned","stream":false,"store":false,"input":"ok","max_output_tokens":4096}"#,
+            r#"{"model":"pinned","stream":true,"store":true,"input":"ok","max_output_tokens":4096}"#,
+            r#"{"model":"pinned","stream":true,"store":false,"input":"","max_output_tokens":4096}"#,
+            r#"{"model":"pinned","stream":true,"store":false,"input":"ok","tools":[],"max_output_tokens":4096}"#,
+            r#"{"model":"pinned","stream":true,"store":false,"input":"ok","model":"other","max_output_tokens":4096}"#,
         ] {
             assert!(matches!(check(invalid.as_bytes()), Err(GrantError::Request)));
         }

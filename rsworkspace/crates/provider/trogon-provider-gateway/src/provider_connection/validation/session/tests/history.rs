@@ -217,6 +217,7 @@ impl History {
             "cross-grant",
             "complete",
             "recover",
+            "oversize",
             "cancelled",
             "withdraw",
             "dispatch",
@@ -227,7 +228,7 @@ impl History {
             "no-input",
         ] {
             if turn != "no-input" {
-                let text = if matches!(turn, "complete" | "withdraw" | "recover") {
+                let text = if matches!(turn, "complete" | "withdraw" | "recover" | "oversize") {
                     "hello"
                 } else {
                     "test"

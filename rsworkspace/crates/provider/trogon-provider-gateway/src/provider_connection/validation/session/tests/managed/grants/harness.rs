@@ -156,7 +156,7 @@ pub(super) async fn check_backend(
     ));
     custody.assert_only_validation();
 
-    for turn in ["complete", "recover", "withdraw"] {
+    for turn in ["complete", "recover", "oversize", "withdraw"] {
         let id = grant.primary_invocation_id(turn).unwrap();
         let bound = Arc::new(grant.bind_primary(operation(turn)).unwrap());
         let backend: Arc<dyn HostProviderBackend> = bound.clone();
@@ -193,17 +193,31 @@ pub(super) async fn check_backend(
             connector,
             Duration::from_secs(10),
         ));
+        let suffix = match turn {
+            "complete" => "x".repeat(64 * 1024 - 2),
+            "oversize" => "x".repeat(64 * 1024 - 1),
+            _ => String::new(),
+        };
         let upstream = async {
             let (socket, _) = listener.accept().await.unwrap();
             let mut stream = acceptor.accept(socket).await.unwrap();
-            let expected =
-                serde_json::json!({"model":"gpt-4.1-2025-04-14","stream":true,"input":"hello","store":false});
+            let expected = serde_json::json!({"model":"gpt-4.1-2025-04-14","stream":true,"input":"hello","store":false,"max_output_tokens":4096});
             let (_, body) = read_request(&mut stream, serde_json::to_vec(&expected).unwrap().len()).await;
             assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), expected);
-            let wire = concat!(
-                "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n",
-                "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1},\"model\":\"gpt-4.1-2025-04-14\"}}\n\n"
-            );
+            let mut wire = String::from("data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n");
+            if !suffix.is_empty() {
+                let event = serde_json::json!({"type":"response.output_text.delta","delta":suffix});
+                wire.push_str(&format!("data: {event}\n\n"));
+            }
+            let terminal = serde_json::json!({
+                "type":"response.completed",
+                "response":{
+                    "status":"completed",
+                    "usage":{"input_tokens":3,"output_tokens":if suffix.is_empty() {1} else {4096}},
+                    "model":"gpt-4.1-2025-04-14"
+                }
+            });
+            wire.push_str(&format!("data: {terminal}\n\n"));
             let reply = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{wire}",
                 wire.len()
@@ -229,7 +243,11 @@ pub(super) async fn check_backend(
             releases[before].request().correlation_id(),
             &AuditCorrelationId::new(id.to_string()).unwrap()
         );
-        if turn == "withdraw" {
+        if turn == "oversize" {
+            assert!(
+                matches!(events.next().await, Some(Err(error @ ProviderError::OutcomeUnknown(_))) if !error.is_retryable())
+            );
+        } else if turn == "withdraw" {
             grant.revoke();
             assert!(matches!(
                 events.next().await,
@@ -244,8 +262,9 @@ pub(super) async fn check_backend(
             session.history.set_sealing_admission(TestAdmission::Enabled);
             assert_eq!(evidence().await.assistant_outcome(&id.to_string()), None);
         } else {
+            assert!(matches!(events.next().await, Some(Ok(StreamEvent::Content(text))) if text == suffix));
             assert!(
-                matches!(events.next().await, Some(Ok(StreamEvent::Finished(done))) if done.content.as_deref()==Some("hi"))
+                matches!(events.next().await, Some(Ok(StreamEvent::Finished(done))) if done.content == Some(format!("hi{suffix}")))
             );
         }
         assert!(events.next().await.is_none());
@@ -267,7 +286,7 @@ pub(super) async fn check_backend(
         }
         assert!(bound.reconcile_completion().await.unwrap().is_none());
         let observed = evidence().await.assistant_outcome(&id.to_string());
-        if turn == "withdraw" {
+        if matches!(turn, "withdraw" | "oversize") {
             assert_eq!(observed, None);
         } else {
             assert_eq!(observed, Some(AssistantOutcome::Completed));
