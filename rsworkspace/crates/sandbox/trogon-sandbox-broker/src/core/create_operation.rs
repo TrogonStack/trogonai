@@ -150,7 +150,8 @@ impl BrokerCore {
                     reservation: Some(reservation),
                     ..
                 }
-                | CreateQuotaStep::Releasing { reservation, .. } => reservation,
+                | CreateQuotaStep::Releasing { reservation, .. }
+                | CreateQuotaStep::Reconnecting { reservation, .. } => reservation,
                 _ => {
                     return Outcome::Unsettled(backend("canceled create quota has no exact releasable reservation"));
                 }
@@ -284,6 +285,15 @@ impl BrokerCore {
                 }
                 return self.finish_create_quota_release(reservation, error).await;
             }
+            Some(CreateQuotaStep::Reconnecting { reservation, grant }) => {
+                if reservation.tenant != tenant
+                    || reservation.attempt_id != attempt_id
+                    || reservation.created_at != record.requested_at
+                {
+                    return Outcome::Unsettled(backend("create reconnect receipt does not match the operation"));
+                }
+                return self.finish_reconnect_release(reservation, grant).await;
+            }
             _ => None,
         };
 
@@ -398,8 +408,9 @@ impl BrokerCore {
     }
 
     /// A create that reconnected another lease launched nothing under its own
-    /// id, so its reservation goes back before the grant settles. Releasing is
-    /// idempotent, so a redrive that reconnects again settles the same way.
+    /// id, so its reservation goes back before the grant settles. The grant is
+    /// saved first: a redrive after the release replays it instead of trying to
+    /// reserve the released attempt again.
     async fn release_for_reconnect(
         &self,
         operations: &Operations,
@@ -413,14 +424,35 @@ impl BrokerCore {
                 "create reconnected another lease while its reservation remains unresolved",
             ))
         };
-        if ctx.dispatch_unknown || ctx.quota_retry || !matches!(operations.holds(token).await, Ok(true)) {
+        if ctx.dispatch_unknown || ctx.quota_retry {
             return unresolved();
         }
+        let grant = Box::new(grant);
+        let step = CreateQuotaStep::Reconnecting {
+            reservation: reservation.clone(),
+            grant: grant.clone(),
+        };
+        match operations.save_quota_step(token, Some(step)).await {
+            Ok(true) => self.finish_reconnect_release(reservation, &grant).await,
+            other => {
+                warn!(result = ?other, lease_id = %grant.lease_id, "could not retain the reconnect grant before quota release");
+                unresolved()
+            }
+        }
+    }
+
+    async fn finish_reconnect_release(
+        &self,
+        reservation: &trogon_sandbox_contract::AttemptQuotaReservation,
+        grant: &LeaseGranted,
+    ) -> Outcome {
         if let Err(error) = self.quota.release_attempt(reservation, &self.quota_limits()).await {
             warn!(%error, lease_id = %grant.lease_id, "create quota release before reconnect remains pending");
-            return unresolved();
+            return Outcome::Unsettled(backend(
+                "create reconnected another lease while its reservation remains unresolved",
+            ));
         }
-        Outcome::Done(Ok(OperationResult::Granted(grant)))
+        Outcome::Done(Ok(OperationResult::Granted(grant.clone())))
     }
 
     async fn finish_create_quota_release(

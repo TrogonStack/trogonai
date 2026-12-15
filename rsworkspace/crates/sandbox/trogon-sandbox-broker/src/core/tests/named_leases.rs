@@ -383,7 +383,7 @@ async fn a_retry_whose_own_lease_is_paused_or_dormant_does_not_provision_over_it
 /// A name store whose reads have not caught up with its claims, so preflight
 /// never sees a holder and every named request reaches `claim_lease_name`: what
 /// a request sees when the holder starts running between the two.
-struct NameReadsLag(crate::named_lease::InMemoryNamedLeaseStore);
+pub(super) struct NameReadsLag(pub(super) crate::named_lease::InMemoryNamedLeaseStore);
 
 #[async_trait::async_trait]
 impl NamedLeaseStore for NameReadsLag {
@@ -438,7 +438,7 @@ impl NamedLeaseStore for NameReadsLag {
     }
 }
 
-fn named_request(key: &str) -> anyhow::Result<LeaseRequest> {
+pub(super) fn named_request(key: &str) -> anyhow::Result<LeaseRequest> {
     let mut request = make_request(vec![ProviderKind::Mock])?;
     request.name = Some(LeaseName::new("workspace")?);
     request.persistent = LeasePersistence::from(false);
