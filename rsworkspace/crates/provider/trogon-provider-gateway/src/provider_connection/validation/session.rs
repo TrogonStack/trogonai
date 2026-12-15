@@ -4,6 +4,7 @@
 mod attestation;
 mod constants;
 mod grant;
+mod invocations;
 mod object_store;
 mod supervisor;
 
@@ -12,6 +13,7 @@ pub use grant::{
     DispatchError, GrantError, PrimaryBackend, PrimaryGrant, PrimaryGrantAuthority, PrimaryGrantTicket,
     PrimaryHostOperation, PrimaryInvocation, PrimaryProof, PrimaryStream,
 };
+pub use invocations::{PRIMARY_INVOCATIONS_STREAM, PRIMARY_INVOCATIONS_SUBJECTS, PrimaryInvocationLedger};
 pub use object_store::{JetStreamReadyEvidencePublisher, JetStreamReadyEvidenceReader, ready_evidence_object_name};
 pub use supervisor::{AttemptConfirmationKey, SupervisorReady};
 
@@ -52,14 +54,21 @@ pub trait ReadyEvidenceReader: Send + Sync {
     ) -> impl Future<Output = std::io::Result<Option<Self::Body>>> + Send;
 }
 
+/// The model service reads the connection, validation and custody stores
+/// and writes only its own invocation claims.
+pub struct SessionProviderStores {
+    pub history: ProviderConnectionHistory,
+    pub receipts: ProviderValidationReceipts,
+    pub inventory: ProviderCustodyInventory,
+    pub invocations: PrimaryInvocationLedger,
+}
+
 /// The deployment binds one Session namespace to a tenant account. Neither
 /// comes from the model request or its route.
 pub struct SessionRoutes<E, L> {
     tenant: TenantAccount,
     namespace: NatsToken,
-    history: ProviderConnectionHistory,
-    receipts: ProviderValidationReceipts,
-    inventory: ProviderCustodyInventory,
+    stores: SessionProviderStores,
     evidence: E,
     launches: L,
 }
@@ -118,18 +127,14 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
     pub fn new(
         tenant: TenantAccount,
         namespace: NatsToken,
-        history: ProviderConnectionHistory,
-        receipts: ProviderValidationReceipts,
-        inventory: ProviderCustodyInventory,
+        stores: SessionProviderStores,
         evidence: E,
         launches: L,
     ) -> Self {
         Self {
             tenant,
             namespace,
-            history,
-            receipts,
-            inventory,
+            stores,
             evidence,
             launches,
         }
@@ -235,7 +240,8 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
         let connection = ProviderConnectionId::parse(&route.connection_id.value).map_err(|_| Error::Route)?;
         let binding = CredentialBindingId::parse(&route.credential_binding_id.value).map_err(|_| Error::Route)?;
         let current = || async {
-            self.history
+            self.stores
+                .history
                 .load_active(&self.tenant, &connection)
                 .await
                 .map_err(|_| Error::Unavailable)?
@@ -244,6 +250,7 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
         let (state, receipt) = current().await?;
         match_route(project, route, &state)?;
         let pin = self
+            .stores
             .receipts
             .active_credential_pin(&self.tenant, &state, &receipt)
             .await
@@ -251,6 +258,7 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
             .ok_or(Error::Credential)?;
         let key = ModelCredentialBinding::new(self.tenant.clone(), connection.clone(), binding);
         let mappings = self
+            .stores
             .inventory
             .resolve(&key, &state)
             .await

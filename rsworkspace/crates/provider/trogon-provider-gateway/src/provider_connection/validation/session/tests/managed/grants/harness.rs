@@ -54,19 +54,22 @@ pub(super) async fn check_backend(
     policy: &Policy,
     custody: &SessionCustody,
 ) {
-    let grant = Arc::new(
-        routes
-            .issue_primary(
-                &session.history.runtime,
-                &session.history.caller,
-                &session.history.key,
-                "attempt",
-                &session.digest,
-                policy,
-            )
-            .await
-            .unwrap(),
-    );
+    let issue = async || {
+        Arc::new(
+            routes
+                .issue_primary(
+                    &session.history.runtime,
+                    &session.history.caller,
+                    &session.history.key,
+                    "attempt",
+                    &session.digest,
+                    policy,
+                )
+                .await
+                .unwrap(),
+        )
+    };
+    let grant = issue().await;
     let operation = |id| PrimaryHostOperation {
         invocation_id: id,
         installed_driver: plan::driver(),
@@ -171,5 +174,19 @@ pub(super) async fn check_backend(
             );
         }
         assert!(events.next().await.is_none());
+        if !withdraw {
+            // A new backend and a fresh grant have no local record of the completed operation.
+            let replacement = issue().await;
+            let recovered = replacement.bind_primary(operation(id)).unwrap();
+            let admission = Admission(AtomicUsize::new(0));
+            let denials = custody.audit.denials().len();
+            assert!(matches!(
+                recovered.stream_admitted(prompt(), &admission).await,
+                Err(error @ ProviderError::OutcomeUnknown(_)) if !error.is_retryable()
+            ));
+            assert_eq!(admission.0.load(Ordering::SeqCst), 1);
+            assert_eq!(custody.audit.releases().len(), before + 1);
+            assert_eq!(custody.audit.denials().len(), denials);
+        }
     }
 }

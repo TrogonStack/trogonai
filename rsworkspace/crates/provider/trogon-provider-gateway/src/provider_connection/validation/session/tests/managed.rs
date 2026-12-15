@@ -127,9 +127,12 @@ impl ManagedSession {
         let routes = SessionRoutes::new(
             tenant.clone(),
             namespace,
-            provider,
-            ProviderValidationReceipts::open(js).await.unwrap(),
-            ProviderCustodyInventory::open(js).await.unwrap(),
+            SessionProviderStores {
+                history: provider,
+                receipts: ProviderValidationReceipts::open(js).await.unwrap(),
+                inventory: ProviderCustodyInventory::open(js).await.unwrap(),
+                invocations: PrimaryInvocationLedger::open(js).await.unwrap(),
+            },
             reader,
             LaunchOwner {
                 launch,

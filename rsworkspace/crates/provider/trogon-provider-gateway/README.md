@@ -769,6 +769,28 @@ OpenAI Responses route with empty selection parameters. The model service
 owns the grant, its replay history and both authority leases. Keep them
 outside the guest.
 
+### Provision the primary invocation stream
+
+Before enabling managed dispatch, provision `PROVIDER_PRIMARY_INVOCATIONS`
+in the model service's JetStream account. Use exactly the subject filter
+`model-access.invocations.primary.*.*`. Use file storage, synchronous
+persistence, acknowledgements, atomic publish and limits retention. Deny
+deletes and purges. Disable expiry, rollups, transforms, message counters,
+mirrors, sources and republishing. Leave per-subject message counts unlimited.
+If you bound total bytes or messages, discard new writes when full. Monitor
+capacity since every invocation adds a permanent record.
+
+Give the model service stream INFO access and permission to publish to
+`model-access.invocations.primary.<tenant>.*` for its tenants, with replies
+on its own inbox. Keep stream administration separate. Open the existing
+stream with `PrimaryInvocationLedger::open`. Pass it alongside the connection
+history, validation receipts and custody inventory in `SessionProviderStores`
+to `SessionRoutes::new`. All replicas and replacement grants must use the
+same history. Stop dispatch if that history is lost. Opening a fresh stream
+cannot recover earlier claims.
+
+### Dispatch a signed request
+
 1. Keep the routes and Session runtime in `Arc` handles. The model service
    calls `SessionRoutes::issue_primary` with the runtime, authenticated
    principal, Session key, attempt, plan digest and a
@@ -785,13 +807,20 @@ outside the guest.
    and exact body bytes to the attempt key. Preserve those bytes.
 1. The model service calls `PrimaryGrant::dispatch` with that invocation,
    proof and the deployment's native release client. Dispatch already calls
-   `admit`. Calling it separately consumes the invocation ID. Only one
-   concurrent submission can succeed per grant.
+   `admit`. Calling it separately consumes the invocation ID. Reuse the
+   original ID across redeliveries, including after an attempt change.
 1. Pass `PrimaryStream::chunk()` to the trusted Responses driver. The stream
    exposes event bytes only. Require a successful terminal event before
    reporting completion. Dropping the stream stops the local connection.
    An interrupted send or read can leave the upstream outcome unknown.
    Do not retry automatically or issue a replacement ID for the same call.
+
+Admission conditionally writes a fixed marker to the tenant and invocation
+UUID subject before preflight or custody release. The expected last subject
+sequence is zero. Only a confirmed first write permits dispatch. The marker
+records no prompt, response or credential data. Even a changed request body
+or a new grant cannot reuse the ID. An unconfirmed claim stops dispatch.
+An existing claim cannot tell you whether the provider received the request.
 
 Dispatch checks the current Session, provider and leases, pins public DNS
 results for `https://api.openai.com/v1/responses`, then resolves the active
@@ -805,9 +834,10 @@ content type opens a stream.
 
 A grant expires at the earliest original lease deadline or after 60 seconds.
 The service can revoke it earlier with `revoke()`. Expiry and withdrawal
-also interrupt pending stream reads. A grant retains up to 1,024 admitted IDs
-and refuses further admissions without evicting entries. A new grant needs
-fresh approval. An old proof fails against a new ticket.
+also interrupt pending stream reads. Each grant reserves up to 1,024 IDs
+locally, including unsuccessful claim attempts. It refuses further IDs
+without evicting entries. A new grant needs fresh approval. An old proof
+fails against a new ticket.
 
 ### Bind a managed Harness turn
 
@@ -847,9 +877,9 @@ recovery from a previously completed validation command.
 Hosted acceptance still requires installing the backend in the deployed
 Wasmtime host, exercising the guest import and cancellation, and verifying
 deployment-backed owners, signer, driver provenance and policy.
-The in-process ticket has no remote wire format, renewal service or
-cross-grant replay history. The operator `model-request` command supplies no
-Session authority.
+The in-process ticket has no remote wire format or renewal service.
+The host still needs to persist the operation ID before first submission.
+The operator `model-request` command supplies no Session authority.
 
 ## Telemetry
 

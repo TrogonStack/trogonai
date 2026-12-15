@@ -49,6 +49,8 @@ pub enum GrantError {
     Request,
     #[error("this model invocation has already been admitted")]
     Replay,
+    #[error("the primary invocation claim could not be confirmed")]
+    ClaimUnconfirmed,
     #[error("the primary grant has reached its invocation limit")]
     Exhausted,
     #[error("model access authority is unavailable")]
@@ -303,14 +305,20 @@ where
         proof::verify(&self.ticket, invocation, &launch.confirmation_key, &proof.0)?;
         invocation.check_profile(&self.route.identity.primary().route.provider_model.value)?;
         self.revalidate().await?;
-        let mut used = self.used.lock().map_err(|_| GrantError::Unavailable)?;
-        self.lifetime.require_live()?;
-        if used.len() >= MAX_INVOCATIONS {
-            return Err(GrantError::Exhausted);
+        {
+            let mut used = self.used.lock().map_err(|_| GrantError::Unavailable)?;
+            self.lifetime.require_live()?;
+            if used.contains(&invocation.id) {
+                return Err(GrantError::Replay);
+            }
+            if used.len() >= MAX_INVOCATIONS {
+                return Err(GrantError::Exhausted);
+            }
+            used.insert(invocation.id);
         }
-        if !used.insert(invocation.id) {
-            return Err(GrantError::Replay);
-        }
+        self.lifetime
+            .while_live(self.routes.stores.invocations.claim(&self.routes.tenant, invocation.id))
+            .await??;
         Ok(())
     }
 }

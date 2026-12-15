@@ -37,6 +37,7 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
     for (name, subject) in [
         (stream, format!("{prefix}.*.*")),
         (CUSTODY_STREAM, CUSTODY_SUBJECTS.into()),
+        (PRIMARY_INVOCATIONS_STREAM, PRIMARY_INVOCATIONS_SUBJECTS.into()),
         (PROVIDER_VALIDATION_STREAM, PROVIDER_VALIDATION_SUBJECTS.into()),
     ] {
         js.create_stream(Config {
@@ -106,7 +107,7 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
     .unwrap();
     let validator = OpenAiResponsesValidator::new(
         management.clone(),
-        routes.receipts.clone(),
+        routes.stores.receipts.clone(),
         custody.validator(ModelCredentialMappings::new([mapping]).unwrap()),
         approved,
     );
@@ -120,6 +121,7 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
     assert!(management.read(&tenant, &connection).await.unwrap() == pending);
     assert!(matches!(session.verify(&routes).await, Err(SessionRouteError::Route)));
     let verified = routes
+        .stores
         .receipts
         .verify(&tenant, &pending.state, revision, &receipt)
         .await
@@ -141,7 +143,7 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
         session.verify(&routes).await,
         Err(SessionRouteError::Credential)
     ));
-    routes.inventory.publish(serde_json::from_value(serde_json::json!({
+    routes.stores.inventory.publish(serde_json::from_value(serde_json::json!({
         "tenant":tenant.as_str(),"secret_ref":reference,"parent_node_id":project,"provider_id":"openai",
         "base_url":"https://api.openai.com/v1","credential_owner":project,"credential_id":credential.credential_id().to_string()
     })).unwrap()).await.unwrap();

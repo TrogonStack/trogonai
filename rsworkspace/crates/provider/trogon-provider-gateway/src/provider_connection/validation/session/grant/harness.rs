@@ -154,7 +154,7 @@ where
             .await
             .map_err(|_| uncertain())?
             .map_err(|error| match error {
-                DispatchError::Admission(GrantError::Replay)
+                DispatchError::Admission(GrantError::Replay | GrantError::ClaimUnconfirmed)
                 | DispatchError::OutcomeUnknown
                 | DispatchError::Response => uncertain(),
                 _ => denied(),

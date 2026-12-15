@@ -131,6 +131,44 @@ pub(super) async fn check_grants(
         (Ok(()), Err(GrantError::Replay)) | (Err(GrantError::Replay), Ok(()))
     ));
 
+    // Both proofs are valid for their own tickets. Only one grant may claim the operation.
+    let shared = invocation();
+    let first = session
+        .supervisor
+        .prove_primary(grant.ticket(), policy.audience(), &shared)
+        .await
+        .unwrap();
+    let second = session
+        .supervisor
+        .prove_primary(other.ticket(), policy.audience(), &shared)
+        .await
+        .unwrap();
+    let results = tokio::join!(grant.admit(&shared, &first), other.admit(&shared, &second));
+    assert!(matches!(
+        results,
+        (Ok(()), Err(GrantError::Replay)) | (Err(GrantError::Replay), Ok(()))
+    ));
+
+    let replacement = issue(&policy).await.unwrap();
+    let changed = PrimaryInvocation {
+        id: shared.id,
+        body: br#"{"model":"gpt-4.1-2025-04-14","stream":true,"input":"different","store":false}"#,
+    };
+    let proof = session
+        .supervisor
+        .prove_primary(replacement.ticket(), policy.audience(), &changed)
+        .await
+        .unwrap();
+    assert!(matches!(
+        replacement
+            .dispatch_using(&changed, &proof, custody.client(), async {
+                panic!("replacement grant replay reached preflight")
+            })
+            .await,
+        Err(DispatchError::Admission(GrantError::Replay))
+    ));
+    custody.assert_only_validation();
+
     let request = invocation();
     let proof = session
         .supervisor
