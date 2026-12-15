@@ -334,6 +334,17 @@ async fn managed_session_history_only_returns_the_current_ready_attempt() {
         .unwrap()
         .unwrap();
     assert_eq!(position, head);
+    let evidence = runtime
+        .authorize_ready_evidence(&caller, &key, "attempt", digest)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(evidence.position(), head);
+    assert_eq!(evidence.locator().value, "fixture-ready");
+    assert!(evidence.matches_attestation(b"ready evidence"));
+    assert!(!evidence.matches_attestation(b"ready evidence!"));
+    assert!(!evidence.matches_attestation(&command.execution_plan.plan_bytes));
+    assert_eq!(evidence.identity().session_key(), &key);
     assert_eq!(identity.session_key(), &key);
     assert_eq!(identity.primary(), &primary());
     let mut replacement = source;
@@ -368,6 +379,13 @@ async fn managed_session_history_only_returns_the_current_ready_attempt() {
     assert!(
         runtime
             .authorize_ready_attempt(&caller, &key, "attempt", digest)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        runtime
+            .authorize_ready_evidence(&caller, &key, "attempt", digest)
             .await
             .unwrap()
             .is_none()

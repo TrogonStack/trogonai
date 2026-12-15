@@ -4,6 +4,7 @@ use std::{
 };
 
 use buffa::{Message, MessageName};
+use sha2::{Digest, Sha256};
 use trogon_decider_runtime::{
     AppendFailure, AppendStreamRequest, CommandId, Event, Headers, ReadFrom, ReadStreamRequest, StreamAppend,
     StreamPosition, StreamRead, StreamWritePrecondition,
@@ -37,6 +38,40 @@ pub struct RecordedDispatch {
     pub ordinal: u64,
     pub position: StreamPosition,
     pub inserted: bool,
+}
+
+/// An authorized snapshot of the plan and its current attempt's claim check.
+/// The locator is opaque. Resolve it only through the deployment's evidence store.
+pub struct ReadyAttemptEvidence<I> {
+    position: StreamPosition,
+    identity: I,
+    attestation: wire::ClaimCheck,
+}
+
+impl<I> ReadyAttemptEvidence<I> {
+    pub fn position(&self) -> StreamPosition {
+        self.position
+    }
+
+    pub fn identity(&self) -> &I {
+        &self.identity
+    }
+
+    pub fn into_identity(self) -> I {
+        self.identity
+    }
+
+    pub fn locator(&self) -> &wire::StorageLocator {
+        &self.attestation.storage_ref
+    }
+
+    /// Checks byte integrity only. The attestation still needs an independent
+    /// signature, attempt, configuration and confirmation key check.
+    pub fn matches_attestation(&self, original: &[u8]) -> bool {
+        !original.is_empty()
+            && self.attestation.digest.algorithm == "sha256"
+            && self.attestation.digest.value.as_slice() == Sha256::digest(original).as_slice()
+    }
 }
 
 struct ReadyAttemptHistory<L> {
@@ -132,6 +167,21 @@ where
         execution_attempt_id: &str,
         plan_digest: &wire::Digest,
     ) -> Result<Option<(StreamPosition, A::PlanIdentity)>, SessionError> {
+        Ok(self
+            .authorize_ready_evidence(caller, key, execution_attempt_id, plan_digest)
+            .await?
+            .map(|ready| (ready.position, ready.identity)))
+    }
+
+    /// Reads the claim check from the same history whose head was reconfirmed
+    /// under both source and plan leases.
+    pub async fn authorize_ready_evidence(
+        &self,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        execution_attempt_id: &str,
+        plan_digest: &wire::Digest,
+    ) -> Result<Option<ReadyAttemptEvidence<A::PlanIdentity>>, SessionError> {
         let Some(ready) = self
             .read_ready_attempt(caller, key, execution_attempt_id, plan_digest)
             .await?
@@ -166,12 +216,21 @@ where
         .await?;
         let retained_head = ready.history.originals.last().map(|(event, _, _)| event.id);
         let confirmed_head = confirmed.events.first().map(|event| event.event.id);
-        Ok(
-            (confirmed.current_position == Some(position)
-                && retained_head.is_some()
-                && retained_head == confirmed_head)
-                .then_some((position, identity)),
-        )
+        if confirmed.current_position != Some(position) || retained_head.is_none() || retained_head != confirmed_head {
+            return Ok(None);
+        }
+        let attestation = ready
+            .history
+            .ready
+            .as_ref()
+            .and_then(|fact| fact.value.ready_attestation_ref.as_option())
+            .ok_or(SessionError::UnsupportedHistory)?
+            .clone();
+        Ok(Some(ReadyAttemptEvidence {
+            position,
+            identity,
+            attestation,
+        }))
     }
 }
 

@@ -31,6 +31,8 @@ pub struct SessionRoutes {
 pub enum SessionRouteError {
     #[error("the requested Session attempt is not currently authorized")]
     Attempt,
+    #[error("the supplied attestation bytes do not match the Ready attempt")]
+    Attestation,
     #[error("the managed route does not match the current provider connection")]
     Route,
     #[error("the current provider binding lacks matching validation and custody evidence")]
@@ -56,7 +58,8 @@ impl SessionRoutes {
         }
     }
 
-    /// The caller supplies the authenticated Session reader. Use the result
+    /// Resolve the locator from SessionRuntime::authorize_ready_evidence through
+    /// the trusted evidence store and supply its original bytes. Use the result
     /// only for comparing grant claims. The supervisor's Ready attestation,
     /// proof key, active grant, and current credential version still need
     /// independent checks at dispatch.
@@ -67,6 +70,7 @@ impl SessionRoutes {
         key: &SessionKey,
         attempt: &str,
         digest: &wire::Digest,
+        attestation_bytes: &[u8],
     ) -> Result<(ManagedReadyPlanIdentity, ValidatedCredentialPin), SessionRouteError>
     where
         S: StreamRead<SessionKey>,
@@ -78,12 +82,16 @@ impl SessionRoutes {
         }
         let current = || async {
             sessions
-                .authorize_ready_attempt(reader, key, attempt, digest)
+                .authorize_ready_evidence(reader, key, attempt, digest)
                 .await
                 .map_err(|_| SessionRouteError::Unavailable)?
                 .ok_or(SessionRouteError::Attempt)
         };
-        let (position, identity) = current().await?;
+        let observed = current().await?;
+        if !observed.matches_attestation(attestation_bytes) {
+            return Err(SessionRouteError::Attestation);
+        }
+        let identity = observed.identity();
         if identity.session_key() != key
             || digest.algorithm != "sha256"
             || identity.plan_digest().as_slice() != digest.value
@@ -93,11 +101,18 @@ impl SessionRoutes {
         let pin = self
             .check_binding(&identity.project_id().value, &identity.primary().route)
             .await?;
-        let (confirmed, live) = current().await?;
-        if confirmed != position || live.session_key() != key || live.plan_digest() != identity.plan_digest() {
+        let confirmed = current().await?;
+        if confirmed.position() != observed.position()
+            || confirmed.locator() != observed.locator()
+            || !confirmed.matches_attestation(attestation_bytes)
+            || confirmed.identity().session_key() != key
+            || confirmed.identity().plan_digest() != identity.plan_digest()
+            || confirmed.identity().route_digest() != identity.route_digest()
+            || confirmed.identity().selection_digest() != identity.selection_digest()
+        {
             return Err(SessionRouteError::Attempt);
         }
-        Ok((live, pin))
+        Ok((confirmed.into_identity(), pin))
     }
 
     async fn check_binding(

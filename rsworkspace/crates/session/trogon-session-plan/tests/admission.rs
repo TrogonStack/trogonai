@@ -709,7 +709,7 @@ async fn append_ready(
             ..Default::default()
         }
         .into(),
-        host_artifact_ref: claim.clone().into(),
+        host_artifact_ref: claim.into(),
         ..Default::default()
     };
     let ready = session::ExecutionAttemptReady {
@@ -720,7 +720,18 @@ async fn append_ready(
             ..Default::default()
         }
         .into(),
-        ready_attestation_ref: claim.into(),
+        ready_attestation_ref: session::ClaimCheck {
+            storage_ref: session::StorageLocator {
+                value: "fixture-ready".into(),
+            }
+            .into(),
+            digest: session::Digest {
+                algorithm: "sha256".into(),
+                value: Sha256::digest(b"ready evidence").to_vec(),
+            }
+            .into(),
+        }
+        .into(),
     };
     let write = CommandId::new(uuid::Uuid::new_v4());
     let facts = [
