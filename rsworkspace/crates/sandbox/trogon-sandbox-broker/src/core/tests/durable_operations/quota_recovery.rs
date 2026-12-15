@@ -1,3 +1,4 @@
+use super::super::named_leases::{NameReadsLag, named_request};
 use super::*;
 use crate::operations::NatsKvOperationStore;
 use crate::quota::NatsKvQuotaStore;
@@ -561,7 +562,6 @@ async fn durable_quota_nats_replay_and_release_preserve_the_exact_receipt() -> T
 
 #[tokio::test]
 async fn a_create_that_reconnected_a_named_holder_settles_after_a_crash_before_its_receipt() -> TestResult {
-    use super::super::named_leases::{NameReadsLag, named_request};
     let operation = "reconnect-crash";
     let fault = InterruptedQuotaStepStore::new(operation, QuotaStepCut::Cleared, 1)?;
     let store: Arc<dyn OperationStore> = fault.clone();
