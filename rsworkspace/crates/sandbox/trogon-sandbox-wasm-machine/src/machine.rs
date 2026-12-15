@@ -212,6 +212,22 @@ impl Machine {
         }
         self.store.set_fuel(self.fuel)?;
         self.with_input(state, |m, p, n| {
+            if state.starts_with(b"TRGARM25") {
+                return Err(MachineError::CheckpointFormat);
+            }
+            if state.starts_with(b"TRGARM26") {
+                let mut seed = Zeroizing::new([0_u8; 32]);
+                getrandom::fill(&mut *seed)?;
+                if seed.iter().all(|byte| *byte == 0) {
+                    return Err(MachineError::BootEntropy);
+                }
+                let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros();
+                let epoch = u64::try_from(now).map_err(|_| MachineError::ManagedBootClock)?;
+                return m.with_input(&*seed, |m, sp, sn| {
+                    let code = m.call("vm_restore_clone", (p, n, epoch, sp, sn))?;
+                    m.check(code)
+                });
+            }
             let code = m.call("vm_restore_snapshot", (p, n))?;
             m.check(code)
         })

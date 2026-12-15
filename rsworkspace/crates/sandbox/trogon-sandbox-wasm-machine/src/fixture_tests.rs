@@ -30,6 +30,7 @@ mod cold_exception;
 #[cfg(feature = "exception-retirement-observation")]
 mod cold_pc;
 mod cold_wait;
+mod ram_clone;
 use cold_wait::{ColdWait, ColdWaitJournal, WaitDriver, WaitEvidence};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -344,7 +345,7 @@ fn first_party_wasmtime_cold_shell_persists_a_file() -> TestResult {
                 memory_mib: NonZeroU32::new(512).ok_or("memory budget")?,
                 kernel: &read_limited(&dir.join("kernel"), 256 << 20)?,
                 initrd: Initrd::Gzip(&read_limited(&dir.join("initrd.cpio.gz"), 512 << 20)?),
-                arguments: "serial=3 rd=disk0s2 -s",
+                arguments: "serial=3 rd=disk0s2 -s -trgclone",
                 entropy: BootEntropy::DarwinXnuRandomSeed,
             },
         )?)
@@ -400,6 +401,7 @@ fn first_party_wasmtime_cold_shell_persists_a_file() -> TestResult {
             await_receipt_observed(&mut guest, checksum, evidence)
         })
     })?;
+    ram_clone::verify_pair(&runtime, &disk, &mut guest)?;
     let saved = phases.run(ColdPhase::Capture, || Ok(guest.checkpoint()?))?;
     drop(guest);
     let other_disk = changed_base_disk(&dir)?;

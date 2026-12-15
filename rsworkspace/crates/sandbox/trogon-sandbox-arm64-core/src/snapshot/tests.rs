@@ -24,6 +24,7 @@ fn earlier_snapshots_restore_new_system_registers_to_reset_values() -> Result<()
         net: Default::default(),
         gpu: None,
         board_clock: Default::default(),
+        clone_gate: Default::default(),
     };
     let current = machine.snapshot();
     let restored = Machine::restore(&current)?;

@@ -216,6 +216,13 @@ pub extern "C" fn vm_save_snapshot(mode: u32) -> i32 {
             s.checkpoint = machine.block.disk_snapshot();
             return Ok(());
         }
+        if s.network
+            .as_ref()
+            .is_some_and(|network| network.busy() || machine.network_tx_pending())
+        {
+            return Err(Fault::Snapshot);
+        }
+        let parked = machine.park_for_clone()?;
         if let Some(network) = &mut s.network {
             if network.busy() || machine.network_tx_pending() {
                 return Err(Fault::Snapshot);
@@ -226,6 +233,9 @@ pub extern "C" fn vm_save_snapshot(mode: u32) -> i32 {
             s.checkpoint = snapshot?;
         } else {
             s.checkpoint = machine.try_snapshot()?;
+        }
+        if parked {
+            s.checkpoint[..8].copy_from_slice(b"TRGARM26");
         }
         Ok(())
     })
@@ -246,7 +256,31 @@ pub extern "C" fn vm_snapshot_clear() {
 pub extern "C" fn vm_restore_snapshot(p: u32, n: u32) -> i32 {
     check(|s| {
         let m = Machine::restore(s.input(p, n)?)?;
+        if m.board_clock == crate::board_clock::BoardClockSource::DarwinGenericOneGhz {
+            return Err(Fault::Snapshot);
+        }
         s.install(m, true)
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn vm_restore_clone(p: u32, n: u32, epoch_us: u64, sp: u32, sn: u32) -> i32 {
+    use zeroize::{Zeroize, Zeroizing};
+    check(|s| {
+        let mut seed = Zeroizing::new([0_u8; 32]);
+        let input = s.buffers.get_mut(&sp).ok_or(Fault::Snapshot)?;
+        if sn != 32 || input.len() != 32 || s.machine.is_some() {
+            input.zeroize();
+            return Err(Fault::Snapshot);
+        }
+        seed.copy_from_slice(input);
+        input.zeroize();
+        let machine = Machine::decode_state(s.input(p, n)?, true)?;
+        s.install(machine, true)?;
+        // A failed resume must never leave a step-able machine in this instance.
+        let mut machine = s.machine.take().ok_or(Fault::Snapshot)?;
+        machine.resume_clone(epoch_us, seed)?;
+        s.machine = Some(machine);
+        Ok(())
     })
 }
 #[unsafe(no_mangle)]
@@ -421,6 +455,8 @@ pub extern "C" fn vm_metal_compile_metallib(
 mod boot_entropy_tests;
 #[cfg(test)]
 mod disk_snapshot_tests;
+#[cfg(test)]
+mod ram_clone_tests;
 
 #[cfg(feature = "boot-observation")]
 #[unsafe(no_mangle)]

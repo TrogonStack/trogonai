@@ -35,11 +35,27 @@ For scripted work, pass the machine options before `boot` or `restore`. Use `--w
 printf 'uname -s -m\r' | ./trogon-sandbox-console \
   --module "$CORE" --disk packed/disk.json --disk-sha256 "$DISK_SHA256" \
   --wait-for '# ' --expect 'Darwin arm64' --timeout-seconds 300 \
-  --save shell.checkpoint boot --kernel "$KERNEL" --initrd "$INITRD" \
+  --save shell.checkpoint boot --darwin-ram-clones --kernel "$KERNEL" --initrd "$INITRD" \
   --memory-mib 512 --boot-args 'serial=3 rd=disk0s2 -s'
 ```
 
 Piped input requires an expected result. A timeout or missing result fails the command. Saving requires a new path. Checkpoints contain guest RAM and disk changes and are saved with private permissions. Restore verifies the core, base disk and checkpoint contents by digest. Use a trusted source for each checkpoint.
+
+## Clone a Darwin RAM checkpoint
+
+Use a trusted single-CPU guest with a seed-scrubbing loader and the matching ARM64 core. In the guest build, after applying the platform patches and before compiling XNU, run this command from the machine host crate.
+
+```sh
+python3 guest/darwin/install.py "$GUEST_WORK/kernel/puredarwin"
+```
+
+Rebuild the kernel collection and initrd. For the interactive acceptance fixture, also compile [clone_probe.c](guest/darwin/clone_probe.c) against the guest libSystem with the same linker flags as the guest's `cksum`. Install it at `/usr/bin/clone-probe` before packing the test disk. The probe is unnecessary for normal console use.
+
+Start the console with `boot --darwin-ram-clones` as in the scripted example. This supplies host UTC, an independent XNU boot seed and `-trgclone`. Library callers should use `BootEntropy::DarwinXnuRandomSeed` and include `-trgclone` in the boot arguments. Close live network streams and release GPU work before saving. Restore the same checkpoint repeatedly to get independent machines.
+
+Saving advances the guest to a kernel thread call. The parent continues from that point. On each restore the host supplies 32 fresh CSPRNG bytes and UTC microseconds. XNU reseeds its kernel generator and updates the calendar before acknowledging the restore. The host refuses a missing checkpoint boundary or acknowledgement, an early return to user mode and old `TRGARM25` Darwin snapshots. Cold boot the updated image to create a new `TRGARM26` checkpoint. Legacy firmware and Linux snapshots keep their original format.
+
+RAM includes user-space generator state, keys and session credentials. Take checkpoints before starting authenticated applications. Keep managed lease restores on the disk-only cold boot path. Only restore private checkpoints from trusted custody, since a matching digest alone cannot authenticate the guest kernel.
 
 ## Worker launch
 

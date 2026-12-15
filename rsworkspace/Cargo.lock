@@ -13307,6 +13307,7 @@ dependencies = [
  "smoltcp",
  "thiserror 2.0.21",
  "trogon-std",
+ "zeroize",
 ]
 
 [[package]]

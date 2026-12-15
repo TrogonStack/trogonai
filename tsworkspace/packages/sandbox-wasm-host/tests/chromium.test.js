@@ -147,6 +147,7 @@ for (const [engine, binary] of [
           assert.deepEqual(receipts, [
             {
               boot: 'cold',
+              ramClones: 3,
               guest: 'Darwin arm64',
               moduleSha256: assets.module.sha256,
               original: '4134529375 20 /tmp/first-party-browser-state',

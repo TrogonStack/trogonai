@@ -6,6 +6,8 @@ impl Machine {
         let dst = usize::from(dst);
         let bad = || Fault::Instruction { pc, op };
         match op {
+            #[cfg(any(target_arch = "wasm32", test))]
+            _ if matches!(op & !31, 0xd538_fa00 | 0xd538_fa20 | 0xd518_fa40) && self.clone_register(op, dst)? => {}
             _ if matches!(op & 0xfff0_0000, 0xd530_0000 | 0xd510_0000) && self.interrupt_register(op, dst) => {}
             _ if op & 0xffff_ffe0 == 0xd53b_4400 => self.cpu.write(dst, false, self.cpu.fpcr),
             _ if op & 0xffff_ffe0 == 0xd53b_4420 => self.cpu.write(dst, false, self.cpu.fpsr),

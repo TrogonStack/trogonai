@@ -28,6 +28,8 @@ mod network;
 #[cfg(test)]
 mod physical_read_tests;
 mod processor_mode;
+#[cfg(any(target_arch = "wasm32", test))]
+mod ram_clone;
 mod reservation;
 mod rom;
 mod simd;
@@ -76,6 +78,8 @@ pub struct Machine {
     gic: gic::Gic,
     uart: uart::Uart,
     board_clock: board_clock::BoardClockSource,
+    #[cfg(any(target_arch = "wasm32", test))]
+    clone_gate: ram_clone::CloneGate,
 }
 
 pub use constants::UART;
@@ -121,6 +125,8 @@ impl Machine {
             gic: Default::default(),
             uart: Default::default(),
             board_clock: Default::default(),
+            #[cfg(any(target_arch = "wasm32", test))]
+            clone_gate: Default::default(),
         })
     }
 

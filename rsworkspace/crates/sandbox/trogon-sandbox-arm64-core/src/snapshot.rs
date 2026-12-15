@@ -130,9 +130,17 @@ impl Machine {
         result
     }
 
-    pub fn restore(mut source: &[u8]) -> Result<Self, Fault> {
+    pub fn restore(source: &[u8]) -> Result<Self, Fault> {
+        Self::decode_state(source, false)
+    }
+
+    pub(crate) fn decode_state(mut source: &[u8], clone: bool) -> Result<Self, Fault> {
         let magic = take(&mut source, LEGACY_MAGIC.len())?;
+        if clone != (magic == b"TRGARM26") {
+            return Err(Fault::Snapshot);
+        }
         let version = match magic {
+            b"TRGARM26" => 26,
             b"TRGARM05" => 5,
             b"TRGARM06" => 6,
             b"TRGARM07" => 7,
@@ -380,6 +388,8 @@ impl Machine {
             net,
             gpu,
             board_clock,
+            #[cfg(any(target_arch = "wasm32", test))]
+            clone_gate: Default::default(),
         })
     }
 }

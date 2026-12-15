@@ -44,6 +44,7 @@ fn quiet_darwin_machine() -> Machine {
         net: Default::default(),
         gpu: None,
         board_clock: BoardClockSource::DarwinGenericOneGhz,
+        clone_gate: Default::default(),
     }
 }
 

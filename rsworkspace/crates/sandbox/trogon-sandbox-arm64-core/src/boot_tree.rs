@@ -170,6 +170,9 @@ impl Machine {
         self.board_clock = BoardClockSource::LegacyOneMhz;
         if darwin {
             self.board_clock = BoardClockSource::DarwinGenericOneGhz;
+            if args.split(u8::is_ascii_whitespace).any(|token| token == b"-trgclone") {
+                self.clone_gate = crate::ram_clone::CloneGate::Ready;
+            }
         }
         let mut raw = Vec::new();
         let initrd = if gzip {
