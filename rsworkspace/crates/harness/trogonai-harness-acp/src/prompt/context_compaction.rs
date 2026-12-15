@@ -318,13 +318,19 @@ pub(crate) async fn summarize_active_prefix<T: trogonai_harness_host::http::Http
     request_summary(handles, messages, None).await.ok()
 }
 
-fn summary_options<T>(handles: &crate::prompt_seam::PromptHandles<T>) -> (ProviderOptions, Option<u32>) {
+fn summary_options<T>(
+    handles: &crate::prompt_seam::PromptHandles<T>,
+) -> (
+    ProviderOptions,
+    Option<u32>,
+    Option<trogonai_harness_agent::runtime_config::SummaryPrompt>,
+) {
     use super::agent_config::{cache_partition, configured_responses};
     use trogonai_harness_contracts::provider::ResponsesOutputLimit;
 
     let policy = handles.cfg.turn_policy;
     let Some(summary) = policy.responses_summary.filter(|_| configured_responses(handles)) else {
-        return (ProviderOptions::default(), Some(2048));
+        return (ProviderOptions::default(), Some(2048), None);
     };
     let settings = handles.session.settings();
     let capabilities = handles
@@ -340,7 +346,7 @@ fn summary_options<T>(handles: &crate::prompt_seam::PromptHandles<T>) -> (Provid
     options.prompt_cache_key = cache_partition(options.responses.session_cache, handles.session.session_id.as_str());
     let limit = trogonai_harness_agent::request_shape::request_max_output_tokens(&capabilities)
         .map(|budget| summary.ceiling.map_or(budget, |cap| cap.min(budget)).get());
-    (options, limit)
+    (options, limit, summary.prompt)
 }
 
 async fn request_summary<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
@@ -367,12 +373,13 @@ async fn request_summary<T: trogonai_harness_host::http::HttpTransport + Clone +
         .telemetry
         .as_ref()
         .map(|sink| crate::prompt::trace_context::session_telemetry(handles, sink).detached());
-    let (provider_options, max_output_tokens) = summary_options(handles);
+    let (provider_options, max_output_tokens, summary_prompt) = summary_options(handles);
     let compacted = compact(
         &provider,
         messages,
         &mut ResultStorage::Unavailable,
         ContextCompactionRequest {
+            summary_prompt,
             cooperative_pulse: None,
             model: settings.model,
             retry_count: 0,

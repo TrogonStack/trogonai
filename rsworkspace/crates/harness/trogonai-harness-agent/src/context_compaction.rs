@@ -65,6 +65,9 @@ pub struct ContextCompactionRequest<'a> {
     pub deadline: Option<Duration>,
     /// Optional compactor input budget used to chunk semantic source text.
     pub compactor_input_tokens: Option<usize>,
+    /// Optional wording for standalone legacy summaries. Source selection,
+    /// quoting, output validation and the handoff budget remain runtime-owned.
+    pub summary_prompt: Option<crate::runtime_config::SummaryPrompt>,
     /// Provider knobs the summary call carries.
     pub provider_options: ProviderOptions,
     /// Whether compaction uses legacy or assistant-first framing.
@@ -317,7 +320,11 @@ pub async fn compact(
 
             stage = "summarize";
             let cached = match (policy.as_ref(), request.cached_prefix) {
-                (None, Some(prefix)) if prefix.model == request.model && !semantic_messages.is_empty() => {
+                (None, Some(prefix))
+                    if request.summary_prompt.is_none()
+                        && prefix.model == request.model
+                        && !semantic_messages.is_empty() =>
+                {
                     cached_prefix_summary(provider, &request, prefix, &semantic_messages, summary_budget).await?
                 }
                 _ => None,
@@ -1012,11 +1019,19 @@ fn summary_provider_request(
     source_text: &str,
     attempt: usize,
 ) -> ProviderRequest {
-    let summary_input = format!("{source_text}{SUMMARY_TASK_REMINDER}");
-    let system = if matches!(request.policy, CompactionPolicy::AssistantFirst { .. }) {
-        compaction_policy::INSTRUCTIONS
-    } else {
-        summary_system_prompt()
+    let (system, summary_input) = match (&request.policy, request.summary_prompt) {
+        (CompactionPolicy::Legacy, Some(prompt)) => (
+            prompt.system,
+            format!("<conversation>\n{source_text}\n</conversation>\n\n{}", prompt.task),
+        ),
+        (policy, _) => {
+            let system = if matches!(policy, CompactionPolicy::AssistantFirst { .. }) {
+                compaction_policy::INSTRUCTIONS
+            } else {
+                summary_system_prompt()
+            };
+            (system, format!("{source_text}{SUMMARY_TASK_REMINDER}"))
+        }
     };
     ProviderRequest {
         model: request.model.clone(),

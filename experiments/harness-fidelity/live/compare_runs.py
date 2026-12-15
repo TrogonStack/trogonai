@@ -154,6 +154,8 @@ def request_diagnostics(left, right):
     common = min(len(left), len(right))
     tail = left[common:] or right[common:]
     return {
+        "paired_requests": common,
+        "exact_requests": sum(first_diff(a, b) is None for a, b in zip(left, right)),
         "body_fields": fields,
         "envelope_fields": envelope,
         "declaration_paths": declarations,

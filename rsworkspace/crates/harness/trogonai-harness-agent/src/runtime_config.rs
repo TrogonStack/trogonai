@@ -139,10 +139,21 @@ pub struct ReplyPolicy {
     pub continue_cutoff: bool,
 }
 
+/// Instructions around the runtime's quoted transcript for standalone summaries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SummaryPrompt {
+    /// System instructions for a summarizer with no tools.
+    pub system: &'static str,
+    /// Summary format requested after the quoted conversation.
+    pub task: &'static str,
+}
+
 /// How a tool-free summary uses the configured Responses endpoint.
 /// The model's ceiling and the accepted handoff size remain independent bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResponsesSummary {
+    /// Optional style wording for a standalone summary.
+    pub prompt: Option<SummaryPrompt>,
     /// Optional upper bound within the model's output budget.
     pub ceiling: Option<std::num::NonZeroU32>,
     /// Whether a summary shares the session's prompt cache.

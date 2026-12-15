@@ -276,3 +276,17 @@ fn the_repository_marker_stays_in_the_workspace() {
         assert!(!block_on(super::workspace_is_repository(&files, Path::new(path))));
     }
 }
+
+#[test]
+fn summary_wording_matches_the_pinned_source() {
+    let prompt = super::freehand().turn_policy.responses_summary.unwrap().prompt.unwrap();
+    let digest = |value: &str| trogonai_harness_types::ContentHash::of(value.as_bytes()).to_string();
+    assert_eq!(
+        digest(prompt.system),
+        "c37b545b3a3af957cccc694ee5195b5f3b8e9fbeaabe2ef1edc42ca9a975c5dc"
+    );
+    assert_eq!(
+        digest(prompt.task),
+        "35e31a845c4384f3f27548fb1302a60088ca2d36dab0e7b1127baff303331be6"
+    );
+}

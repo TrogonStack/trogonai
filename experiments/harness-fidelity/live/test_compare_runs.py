@@ -56,6 +56,17 @@ def capture(side):
 
 
 class CompareTests(unittest.TestCase):
+    def test_different_session_partitions_are_never_exact_requests(self):
+        from compare_runs import request_diagnostics
+
+        left = {"body": {"prompt_cache_key": "private-a"}}
+        right = {"body": {"prompt_cache_key": "private-b"}}
+        result = request_diagnostics([left, left], [left, right])
+        self.assertEqual(result["exact_requests"], 1)
+        self.assertEqual(result["paired_requests"], 2)
+        self.assertEqual(result["body_fields"], {"prompt_cache_key": 2})
+        self.assertNotIn("private", json.dumps(result))
+
     def test_request_diagnostics_find_later_changes_and_unpaired_requests(self):
         from compare_runs import request_diagnostics
 
@@ -77,6 +88,8 @@ class CompareTests(unittest.TestCase):
         )
         self.assertEqual(result["envelope_fields"], {"path": 2})
         self.assertEqual(result["declaration_paths"], {"tools[0]": 2})
+        self.assertEqual(result["exact_requests"], 1)
+        self.assertEqual(result["paired_requests"], 3)
         self.assertEqual(result["left_only_requests"], 1)
         self.assertEqual(result["right_only_requests"], 0)
         self.assertEqual(result["unpaired_body_fields"], ["instructions"])
@@ -127,6 +140,7 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(
             result["envelope_fields"], {"body_sha256": 1, "input_count": 1}
         )
+        self.assertEqual(result["exact_requests"], 0)
         self.assertFalse(result["body_fields"])
         self.assertNotIn("private", json.dumps(result))
 

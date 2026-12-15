@@ -151,6 +151,7 @@ fn request<'a>(
     tracer: &'a Tracer,
 ) -> ContextCompactionRequest<'a> {
     ContextCompactionRequest {
+        summary_prompt: None,
         cooperative_pulse: None,
         model: provider_model,
         retry_count: 0,
@@ -840,4 +841,49 @@ fn a_prefix_sent_on_another_model_is_not_reused() {
 
     assert!(*provider.saw_no_tools.lock().expect("lock"));
     assert!(*provider.saw_only_summary_prompt.lock().expect("lock"));
+}
+
+#[test]
+fn a_standalone_summary_uses_style_wording_without_replaying_the_tools_or_changing_limits() {
+    let cancel = CancelToken::new();
+    let clock = FixedClock::new();
+    let tracer = Tracer::disabled();
+    let mut req = request(ModelId::new("compactor").expect("model"), &cancel, &clock, &tracer);
+    let source = render_semantic_messages(&[Message::user("continue")]);
+    let ordinary = summary_provider_request(&req, &source, 0);
+    assert_eq!(ordinary.messages[0], Message::system(summary_system_prompt()));
+    req.summary_prompt = Some(crate::runtime_config::SummaryPrompt {
+        system: "Summarize.",
+        task: "List decisions.",
+    });
+    let sent = summary_provider_request(&req, &source, 0);
+    assert_eq!(
+        sent.messages,
+        vec![
+            Message::system("Summarize."),
+            Message::user(format!("<conversation>\n{source}\n</conversation>\n\nList decisions."))
+        ]
+    );
+    assert!(sent.tools.is_empty());
+    assert_eq!(sent.tool_choice, ToolChoice::None);
+    assert_eq!(sent.options.max_output_tokens, ordinary.options.max_output_tokens);
+}
+
+#[test]
+fn standalone_wording_prevents_reuse_of_a_tool_bearing_cached_prefix() {
+    let provider = FakeProvider::new("The parser was fixed.");
+    let prefix = session_request("provider/session");
+    let (cancel, clock, tracer) = (CancelToken::new(), FixedClock::new(), Tracer::disabled());
+    let mut req = request(prefix.model.clone(), &cancel, &clock, &tracer);
+    req.cached_prefix = Some(&prefix);
+    req.summary_prompt = Some(crate::runtime_config::SummaryPrompt {
+        system: "Summarize.",
+        task: "List decisions.",
+    });
+    block_on(compact(&provider, &session_history(), &mut unavailable_storage(), req)).expect("compacts");
+    let requests = provider.requests.lock().expect("lock");
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].tools.is_empty());
+    assert_eq!(requests[0].messages[0], Message::system("Summarize."));
+    assert!(requests[0].messages[1].content().unwrap().ends_with("List decisions."));
 }

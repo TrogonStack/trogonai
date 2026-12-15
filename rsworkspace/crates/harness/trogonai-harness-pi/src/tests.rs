@@ -274,3 +274,17 @@ fn stock_wording_covers_every_pi_tool_and_nested_edit_parameters() {
             .contains("unique in the original file")
     );
 }
+
+#[test]
+fn summary_wording_matches_the_pinned_source() {
+    let prompt = super::pi().turn_policy.responses_summary.unwrap().prompt.unwrap();
+    let digest = |value: &str| trogonai_harness_types::ContentHash::of(value.as_bytes()).to_string();
+    assert_eq!(
+        digest(prompt.system),
+        "c464889dcfa60441e642f291445b49523f263e6fb2725d0c25075543a2ec3f8f"
+    );
+    assert_eq!(
+        digest(prompt.task),
+        "9b00aa68df1a64279bc36e9093367f638701d48ec82e3d08436f65092a515f9b"
+    );
+}
