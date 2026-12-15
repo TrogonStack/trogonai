@@ -33,6 +33,7 @@ pub use board_domain::issue_book::{
     TransferSaga, TransferSagaError, TransferSagaEvent, TransferSagaParts,
 };
 use board_domain::issue_catalog::{Catalog, CatalogKind, Definition};
+use board_domain::workflow_step::WorkflowStepId;
 use board_domain::{
     board::{AccessContext, Board, ChannelPath, Permission, Principal},
     issue::{FieldValue, Issue, IssueChange, IssueError, IssueStatus, NewIssue},
@@ -1321,16 +1322,22 @@ impl Store {
     fn github_automation_edit(
         caller: &Caller,
         operation: &crate::github_automation::TransitionOperation,
-    ) -> (Caller, String, Request) {
+    ) -> Result<(Caller, String, Request)> {
+        let change = match &operation.target.step_id {
+            Some(id) => IssueChange::WorkflowStep(
+                WorkflowStepId::parse(id).map_err(|_| IssueError::Invalid("automation workflow target"))?,
+            ),
+            None => IssueChange::Status(operation.target.base_status.clone()),
+        };
         let mut actor = caller.clone();
         actor.profile = Some(crate::github_automation::AUTOMATION_PROFILE.into());
         let key = format!("board.github-automation.{}", operation.id);
         let request = Request::Update {
             id: operation.issue_id.clone(),
             expected: Some(operation.expected_issue_revision),
-            changes: vec![IssueChange::Status(operation.target.base_status.clone())],
+            changes: vec![change],
         };
-        (actor, key, request)
+        Ok((actor, key, request))
     }
 
     pub(crate) async fn github_automation_applied_revision(
@@ -1339,7 +1346,7 @@ impl Store {
         caller: &Caller,
         operation: &crate::github_automation::TransitionOperation,
     ) -> Result<Option<u64>> {
-        let (actor, key, request) = Self::github_automation_edit(caller, operation);
+        let (actor, key, request) = Self::github_automation_edit(caller, operation)?;
         let book = self.issue_book(board).await?;
         let Some(applied) = book
             .receipts
@@ -1368,7 +1375,7 @@ impl Store {
             !matches!(operation.target.base_status, IssueStatus::Duplicate { .. }),
             IssueError::Invalid("automation cannot mark a duplicate")
         );
-        let (actor, key, request) = Self::github_automation_edit(caller, operation);
+        let (actor, key, request) = Self::github_automation_edit(caller, operation)?;
         Box::pin(self.mutate_issue(board, &actor, request, Some(&key))).await
     }
 

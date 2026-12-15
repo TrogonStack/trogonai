@@ -8111,6 +8111,16 @@ components:
             - string
           title: recorded_at_ms
           format: int64
+        previousStepId:
+          type:
+            - string
+            - "null"
+          title: previous_step_id
+        resultingStepId:
+          type:
+            - string
+            - "null"
+          title: resulting_step_id
       title: GitHubAutomationAudit
       additionalProperties: false
     trogonai.board.v1.GitHubAutomationNotification:

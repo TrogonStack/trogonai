@@ -33,6 +33,10 @@ pub enum GitHubAutomationEvent {
         state: OperationState,
         reason: Option<AutomationReason>,
         resulting_issue_revision: Option<u64>,
+        #[serde(default)]
+        previous_step_id: Option<String>,
+        #[serde(default)]
+        resulting_step_id: Option<String>,
         settled_at_ms: u64,
     },
     TransitionBlocked {
@@ -165,6 +169,8 @@ impl Evolve<GitHubAutomationEvent> for GitHubAutomationState {
                 state,
                 reason,
                 resulting_issue_revision,
+                previous_step_id,
+                resulting_step_id,
                 settled_at_ms,
             } => {
                 let operation = self
@@ -174,6 +180,10 @@ impl Evolve<GitHubAutomationEvent> for GitHubAutomationState {
                 operation.state = *state;
                 operation.blocked_reason = *reason;
                 operation.resulting_issue_revision = *resulting_issue_revision;
+                if previous_step_id.is_some() {
+                    operation.previous_step_id = previous_step_id.clone();
+                }
+                operation.resulting_step_id = resulting_step_id.clone();
                 operation.settled_at_ms = Some(*settled_at_ms);
                 if let Some(link) = self.links.get_mut(&operation.link_key) {
                     if *state == OperationState::Applied

@@ -5,6 +5,11 @@ use board_domain::board::{Board, Principal};
 use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation};
 use board_domain::issue::IssueError;
 use board_domain::thread::{Content, ThreadAction, ThreadCommand};
+use board_domain::workflow::{
+    GITHUB_AUTOMATION_REFERENCE_KIND, GITHUB_AUTOMATION_REFERENCE_PREFIX, Workflow, WorkflowError, WorkflowIntent,
+    WorkflowReference, github_automation_reference_id,
+};
+use board_domain::workflow_step::{WorkflowBaseStatus, WorkflowStepId};
 
 use super::{
     AutomationAccess, AutomationReason, AutomationRule, EvaluationContext, GitHubAutomationInbound,
@@ -17,6 +22,37 @@ use crate::clock::clock_ms;
 use crate::gateway_ingress::GatewayCommandContext;
 
 mod recovery;
+
+fn validate_rule_targets(workflow: &Workflow, rule: &AutomationRule) -> Result<()> {
+    for target in [&rule.draft_target, &rule.review_target, &rule.merge_target] {
+        let Some(raw) = &target.step_id else {
+            continue;
+        };
+        let step_id = WorkflowStepId::parse(raw)
+            .map_err(|_| board_domain::github_automation::GitHubAutomationError::Invalid("workflow target"))?;
+        workflow
+            .resolve_explicit(
+                &step_id,
+                Some(WorkflowBaseStatus::from_issue_status(&target.base_status)),
+            )
+            .map_err(|_| board_domain::github_automation::GitHubAutomationError::Invalid("workflow target"))?;
+    }
+    Ok(())
+}
+
+fn desired_rule_references(rule: &AutomationRule) -> Vec<WorkflowReference> {
+    rule.target_references()
+        .into_iter()
+        .filter_map(|reference| {
+            let step_id = WorkflowStepId::parse(reference.step_id?).ok()?;
+            Some(WorkflowReference {
+                id: github_automation_reference_id(&reference.rule_id, &reference.transition),
+                kind: GITHUB_AUTOMATION_REFERENCE_KIND.into(),
+                step_id,
+            })
+        })
+        .collect()
+}
 
 fn require_board_maintainer(board: &Board, caller: &Caller) -> Result<()> {
     ensure!(
@@ -129,6 +165,8 @@ impl Store {
         let board_state = self.board_state(board).await?;
         require_board_maintainer(&board_state, caller)?;
         rule.validate()?;
+        let workflow = self.board_workflow_snapshot(board).await?;
+        validate_rule_targets(&workflow, &rule)?;
         if rule.enabled {
             let integration = GatewayIntegration::new("github", &rule.integration_id)?;
             let location = ProviderLocation::github_repository(rule.repository_id.get())?;
@@ -141,7 +179,63 @@ impl Store {
         let state = self
             .run_github_automation_intent(board, super::intent::save_rule(expected_revision, rule))
             .await?;
-        state.rule.context("automation rule was not saved")
+        let saved = state.rule.context("automation rule was not saved")?;
+        self.sync_github_automation_references(board, caller, &saved).await?;
+        Ok(saved)
+    }
+
+    async fn sync_github_automation_references(
+        &self,
+        board: &str,
+        caller: &Caller,
+        rule: &AutomationRule,
+    ) -> Result<()> {
+        let desired = desired_rule_references(rule);
+        let desired_ids: BTreeSet<_> = desired.iter().map(|reference| reference.id.clone()).collect();
+        let prefix = format!("{GITHUB_AUTOMATION_REFERENCE_PREFIX}{}:", rule.id);
+        for _ in 0..10 {
+            let workflow = self.board_workflow_snapshot(board).await?;
+            let existing: Vec<String> = workflow
+                .references
+                .values()
+                .filter(|reference| {
+                    reference.kind == GITHUB_AUTOMATION_REFERENCE_KIND && reference.id.starts_with(&prefix)
+                })
+                .map(|reference| reference.id.clone())
+                .collect();
+            let remove: Vec<String> = existing.into_iter().filter(|id| !desired_ids.contains(id)).collect();
+            let set: Vec<WorkflowReference> = desired
+                .iter()
+                .filter(|reference| workflow.references.get(&reference.id) != Some(*reference))
+                .cloned()
+                .collect();
+            if remove.is_empty() && set.is_empty() {
+                return Ok(());
+            }
+            match self
+                .change_workflow(
+                    board,
+                    caller,
+                    workflow.revision,
+                    WorkflowIntent::SyncReferences { remove, set },
+                )
+                .await
+            {
+                Ok(_) => return Ok(()),
+                Err(error)
+                    if error.chain().any(|cause| {
+                        matches!(
+                            cause.downcast_ref::<WorkflowError>(),
+                            Some(WorkflowError::RevisionConflict)
+                        )
+                    }) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        anyhow::bail!("workflow references changed repeatedly")
     }
 
     pub async fn save_github_automation_link(
@@ -382,6 +476,7 @@ impl Store {
         repository_bound: bool,
     ) -> Result<EvaluationContext> {
         let board_state = self.board_state(board).await?;
+        let workflow = self.board_workflow_snapshot(board).await?;
         let mut issues = BTreeMap::new();
         let mut access = BTreeMap::new();
         let mut maintainer_access = BTreeMap::new();
@@ -413,12 +508,14 @@ impl Store {
                     .permissions
                     .contains(&board_domain::board::Permission::Manage);
             maintainer_access.insert(link.key(), maintainer);
+            let workflow_step_id = workflow.effective_step_id(&issue);
             issues.insert(
                 issue.id.clone(),
                 IssueAutomationFacts {
                     issue_id: issue.id,
                     revision: issue.revision,
                     status: issue.data.status,
+                    workflow_step_id,
                     assignees: issue.data.assignees,
                     channel: issue.data.channel.as_str().to_owned(),
                 },
@@ -428,6 +525,7 @@ impl Store {
             issues,
             access,
             maintainer_access,
+            workflow,
             actor,
             integration_id,
             repository_bound,
@@ -478,7 +576,15 @@ impl Store {
             {
                 self.run_github_automation_intent(
                     board,
-                    super::intent::settle(operation.id, Settlement::Applied { issue_revision }, clock_ms()?),
+                    super::intent::settle(
+                        operation.id,
+                        Settlement::Applied {
+                            issue_revision,
+                            previous_step_id: operation.previous_step_id,
+                            resulting_step_id: operation.target.step_id,
+                        },
+                        clock_ms()?,
+                    ),
                 )
                 .await?;
                 continue;
@@ -493,6 +599,8 @@ impl Store {
                                     operation.id.clone(),
                                     Settlement::Applied {
                                         issue_revision: issue.revision,
+                                        previous_step_id: operation.previous_step_id.clone(),
+                                        resulting_step_id: issue.workflow_step_id.as_ref().map(ToString::to_string),
                                     },
                                     clock_ms()?,
                                 ),
@@ -580,6 +688,7 @@ impl Store {
         operation: &super::TransitionOperation,
     ) -> Result<recovery::RecoveryContext<'a>> {
         let link = state.links.get(&operation.link_key);
+        let workflow = self.board_workflow_snapshot(board).await?;
         let mut issue_facts = None;
         let mut issue_denied = false;
         let mut access = AutomationAccess::default();
@@ -605,6 +714,7 @@ impl Store {
                             .contains(&board_domain::board::Permission::Manage);
                 }
                 issue_facts = Some(IssueAutomationFacts {
+                    workflow_step_id: workflow.effective_step_id(&issue),
                     issue_id: issue.id,
                     revision: issue.revision,
                     status: issue.data.status,
@@ -623,6 +733,7 @@ impl Store {
             None => false,
         };
         Ok(recovery::RecoveryContext {
+            workflow,
             state,
             rule: state.rule.as_ref(),
             link,

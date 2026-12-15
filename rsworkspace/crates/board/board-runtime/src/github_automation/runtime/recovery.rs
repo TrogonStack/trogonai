@@ -2,11 +2,15 @@ use std::collections::BTreeSet;
 
 use anyhow::Error;
 use board_domain::github_automation::{
-    AutomationAccess, AutomationReason, AutomationRule, AutomationTransition, GitHubAutomationState,
-    IssueAutomationFacts, IssueLink, IssueLinkRole, NotificationRecord, OperationState, PullRequestFacts,
-    PullRequestNumber, RepositoryId, TransitionOperation, WorkflowTarget, pull_key,
+    AutomationAccess, AutomationReason, AutomationRule, AutomationTransition, BoardWorkflowTargetMapper,
+    GitHubAutomationState, IssueAutomationFacts, IssueLink, IssueLinkRole, NotificationRecord, OperationState,
+    PullRequestFacts, PullRequestNumber, RepositoryId, TransitionOperation, WorkflowTarget, WorkflowTargetMapper,
+    pull_key,
 };
 use board_domain::issue::{IssueError, IssueStatus};
+
+use board_domain::workflow::Workflow;
+use board_domain::workflow_step::WorkflowStepId;
 
 use super::AccessError;
 
@@ -89,6 +93,7 @@ pub(super) enum RecoveryDecision {
 }
 
 pub(super) struct RecoveryContext<'a> {
+    pub(super) workflow: Workflow,
     pub(super) state: &'a GitHubAutomationState,
     pub(super) rule: Option<&'a AutomationRule>,
     pub(super) link: Option<&'a IssueLink>,
@@ -152,8 +157,26 @@ pub(super) fn decide(operation: &TransitionOperation, context: RecoveryContext<'
     let Some(action) = current_action(facts) else {
         return RecoveryDecision::Skip(AutomationReason::StaleObservation);
     };
-    if target_for(rule, action) != Some(&operation.target) {
+    let Some(target) = target_for(rule, action) else {
         return RecoveryDecision::Skip(AutomationReason::StaleObservation);
+    };
+    if target.base_status != operation.target.base_status {
+        return RecoveryDecision::Skip(AutomationReason::StaleObservation);
+    }
+    if let Some(planned) = &operation.target.step_id {
+        let mapper = BoardWorkflowTargetMapper {
+            workflow: &context.workflow,
+        };
+        let previous = operation
+            .previous_step_id
+            .as_deref()
+            .and_then(|id| WorkflowStepId::parse(id).ok());
+        let Ok(Some(resolved)) = mapper.resolve(target, &operation.previous_status, previous.as_ref()) else {
+            return RecoveryDecision::Skip(AutomationReason::TargetUnavailable);
+        };
+        if resolved.step_id.as_ref().map(WorkflowStepId::as_str) != Some(planned.as_str()) {
+            return RecoveryDecision::Skip(AutomationReason::StaleObservation);
+        }
     }
     if !issue.is_open() {
         return RecoveryDecision::Skip(AutomationReason::IssueClosed);

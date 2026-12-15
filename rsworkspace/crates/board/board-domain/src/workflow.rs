@@ -5,6 +5,19 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use trogonai_proto::issues::v1 as proto;
 
+/// Reference ids with this prefix are owned by GitHub automation. The
+/// public workflow API must not let clients clear or replace them.
+pub const GITHUB_AUTOMATION_REFERENCE_PREFIX: &str = "github-automation:";
+pub const GITHUB_AUTOMATION_REFERENCE_KIND: &str = "github_automation";
+
+pub fn github_automation_reference_id(rule_id: &str, transition: &str) -> String {
+    format!("{GITHUB_AUTOMATION_REFERENCE_PREFIX}{rule_id}:{transition}")
+}
+
+pub fn is_github_automation_reference_id(id: &str) -> bool {
+    id.starts_with(GITHUB_AUTOMATION_REFERENCE_PREFIX)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkflowStep {
     pub id: WorkflowStepId,
@@ -102,6 +115,13 @@ pub enum WorkflowIntent {
         kind: String,
         step_id: WorkflowStepId,
     },
+    /// Replace a subsystem-owned set of references in one revision. `remove`
+    /// names references the subsystem no longer owns; `set` is the complete
+    /// desired state for the references it still owns.
+    SyncReferences {
+        remove: Vec<String>,
+        set: Vec<WorkflowReference>,
+    },
     ClearReference {
         reference_id: String,
     },
@@ -114,7 +134,7 @@ impl WorkflowIntent {
             | Self::UpdateStep { step_id, .. }
             | Self::RetireStep { step_id, .. }
             | Self::SetReference { step_id, .. } => Some(step_id),
-            Self::ClearReference { .. } => None,
+            Self::SyncReferences { .. } | Self::ClearReference { .. } => None,
         }
     }
 }
@@ -541,6 +561,25 @@ impl Workflow {
                     return Err(WorkflowError::InvalidReference);
                 }
                 next.references.remove(&reference_id);
+            }
+            WorkflowIntent::SyncReferences { remove, set } => {
+                let mut seen = BTreeSet::new();
+                for reference_id in remove {
+                    if !valid_reference_id(&reference_id) {
+                        return Err(WorkflowError::InvalidReference);
+                    }
+                    next.references.remove(&reference_id);
+                }
+                for reference in set {
+                    if !seen.insert(reference.id.clone())
+                        || !valid_reference_id(&reference.id)
+                        || !valid_reference_kind(&reference.kind)
+                        || next.active_step(&reference.step_id).is_none()
+                    {
+                        return Err(WorkflowError::InvalidReference);
+                    }
+                    next.references.insert(reference.id.clone(), reference);
+                }
             }
         }
         next.revision = self.revision.checked_add(1).ok_or(WorkflowError::InvalidState)?;

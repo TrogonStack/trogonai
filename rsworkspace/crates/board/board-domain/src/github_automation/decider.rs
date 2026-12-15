@@ -366,15 +366,27 @@ fn settle(
     if operation.state != OperationState::Pending {
         return Err(GitHubAutomationError::AlreadyApplied);
     }
-    let (settled_state, reason, revision) = match outcome {
-        Settlement::Applied { issue_revision } => (OperationState::Applied, None, Some(*issue_revision)),
-        Settlement::Skipped { reason } => (OperationState::Skipped, Some(*reason), None),
+    let (settled_state, reason, revision, previous_step_id, resulting_step_id) = match outcome {
+        Settlement::Applied {
+            issue_revision,
+            previous_step_id,
+            resulting_step_id,
+        } => (
+            OperationState::Applied,
+            None,
+            Some(*issue_revision),
+            previous_step_id.clone(),
+            resulting_step_id.clone(),
+        ),
+        Settlement::Skipped { reason } => (OperationState::Skipped, Some(*reason), None, None, None),
     };
     let mut events = vec![GitHubAutomationEvent::TransitionSettled {
         operation_id: operation_id.to_owned(),
         state: settled_state,
         reason,
         resulting_issue_revision: revision,
+        previous_step_id,
+        resulting_step_id,
         settled_at_ms: now_ms,
     }];
     let mut view = state.clone();
@@ -435,6 +447,8 @@ fn block(
             previous_status: Some(operation.previous_status.clone()),
             resulting_status: None,
             step_id: operation.target.step_id.clone(),
+            previous_step_id: operation.previous_step_id.clone(),
+            resulting_step_id: None,
             actor: operation.actor.clone(),
             delivery_id: operation.delivery_id.clone(),
             observed_at_ms: operation.observed_at_ms,
@@ -497,6 +511,12 @@ impl Planner {
         if state.audit_keys.contains(dedupe) || !self.audits.insert(dedupe.to_owned()) {
             return;
         }
+        let current_step_id = context
+            .issues
+            .get(&link.issue_id)
+            .and_then(|issue| issue.workflow_step_id.as_ref())
+            .map(ToString::to_string);
+        let resulting_step_id = (outcome == AuditOutcome::Applied).then(|| step_id.clone()).flatten();
         self.events.push(GitHubAutomationEvent::AuditRecorded(AuditEntry {
             sequence: state.sequence.saturating_add(self.events.len() as u64 + 1),
             issue_id: link.issue_id.clone(),
@@ -509,6 +529,8 @@ impl Planner {
             previous_status,
             resulting_status,
             step_id,
+            previous_step_id: current_step_id,
+            resulting_step_id,
             actor: context.actor.clone(),
             delivery_id: delivery_id.to_owned(),
             observed_at_ms: observed_at.timestamp_millis().max(0) as u64,
@@ -605,10 +627,12 @@ impl Planner {
                 trigger,
                 expected_issue_revision: issue.revision,
                 previous_status: issue.status.clone(),
+                previous_step_id: issue.workflow_step_id.as_ref().map(ToString::to_string),
                 target,
                 state: OperationState::Pending,
                 blocked_reason: None,
                 resulting_issue_revision: None,
+                resulting_step_id: None,
                 actor: context.actor.clone(),
                 delivery_id: delivery_id.to_owned(),
                 observed_at_ms: observed_at.timestamp_millis().max(0) as u64,
@@ -640,7 +664,16 @@ impl Planner {
             reason,
             previous_status: Some(operation.previous_status.clone()),
             resulting_status: (outcome == AuditOutcome::Applied).then(|| operation.target.base_status.clone()),
-            step_id: operation.target.step_id.clone(),
+            step_id: operation
+                .resulting_step_id
+                .clone()
+                .or_else(|| operation.target.step_id.clone()),
+            previous_step_id: operation.previous_step_id.clone(),
+            resulting_step_id: operation.resulting_step_id.clone().or_else(|| {
+                (outcome == AuditOutcome::Applied)
+                    .then(|| operation.target.step_id.clone())
+                    .flatten()
+            }),
             actor: operation.actor.clone(),
             delivery_id: operation.delivery_id.clone(),
             observed_at_ms: operation.observed_at_ms,
@@ -899,7 +932,7 @@ fn draft_transition(
     if !require_write_access(planner, state, link, rule, issue, &access, context, trigger, facts) {
         return;
     }
-    if issue.status == IssueStatus::InProgress {
+    if target_is_current(context, issue, &rule.draft_target) {
         planner.audit(
             state,
             link,
@@ -925,18 +958,32 @@ fn draft_transition(
                 && operation.state == OperationState::Applied
                 && operation.resulting_issue_revision == Some(issue.revision)
         });
-    if !undo {
+    if issue.status == IssueStatus::InReview && !undo {
         planner.audit(
             state,
             link,
             rule.revision,
             trigger,
             AuditOutcome::Skipped,
-            Some(if issue.status == IssueStatus::InReview {
-                AutomationReason::NotEligible
-            } else {
-                AutomationReason::NotStarted
-            }),
+            Some(AutomationReason::NotEligible),
+            Some(issue.status.clone()),
+            None,
+            None,
+            context,
+            &facts.order.delivery_id,
+            facts.updated_at,
+            &format!("draft-ineligible:{}:{}", rule.revision, link.key()),
+        );
+        return;
+    }
+    if issue.status != IssueStatus::InProgress && issue.status != IssueStatus::InReview {
+        planner.audit(
+            state,
+            link,
+            rule.revision,
+            trigger,
+            AuditOutcome::Skipped,
+            Some(AutomationReason::NotStarted),
             Some(issue.status.clone()),
             None,
             None,
@@ -977,7 +1024,7 @@ fn ready_transition(
     if !require_write_access(planner, state, link, rule, issue, &access, context, trigger, facts) {
         return;
     }
-    if issue.status == IssueStatus::InReview {
+    if target_is_current(context, issue, &rule.review_target) {
         planner.audit(
             state,
             link,
@@ -995,7 +1042,7 @@ fn ready_transition(
         );
         return;
     }
-    if issue.status != IssueStatus::InProgress {
+    if issue.status != IssueStatus::InProgress && issue.status != IssueStatus::InReview {
         planner.audit(
             state,
             link,
@@ -1321,6 +1368,14 @@ fn merge_gate(
     );
 }
 
+fn target_is_current(context: &EvaluationContext, issue: &IssueAutomationFacts, target: &WorkflowTarget) -> bool {
+    BoardWorkflowTargetMapper {
+        workflow: &context.workflow,
+    }
+    .resolve(target, &issue.status, issue.workflow_step_id.as_ref())
+    .is_ok_and(|resolved| resolved.is_none())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn plan_transition(
     planner: &mut Planner,
@@ -1335,23 +1390,52 @@ fn plan_transition(
     observed_at: DateTime<chrono::Utc>,
     dedupe: String,
 ) {
-    let Some(mapped) = BaseStatusTargetMapper.issue_status(&target, &issue.status) else {
-        planner.audit(
-            state,
-            link,
-            rule.revision,
-            trigger,
-            AuditOutcome::Skipped,
-            Some(AutomationReason::AlreadyInTarget),
-            Some(issue.status.clone()),
-            Some(issue.status.clone()),
-            target.step_id,
-            context,
-            delivery_id,
-            observed_at,
-            &format!("target-current:{}:{}", rule.revision, link.key()),
-        );
-        return;
+    let mapper = BoardWorkflowTargetMapper {
+        workflow: &context.workflow,
+    };
+    let mapped = match mapper.resolve(&target, &issue.status, issue.workflow_step_id.as_ref()) {
+        Ok(Some(mapped)) => mapped,
+        Ok(None) => {
+            planner.audit(
+                state,
+                link,
+                rule.revision,
+                trigger,
+                AuditOutcome::Skipped,
+                Some(AutomationReason::AlreadyInTarget),
+                Some(issue.status.clone()),
+                Some(issue.status.clone()),
+                target.step_id,
+                context,
+                delivery_id,
+                observed_at,
+                &format!("target-current:{}:{}", rule.revision, link.key()),
+            );
+            return;
+        }
+        Err(_) => {
+            planner.audit(
+                state,
+                link,
+                rule.revision,
+                trigger,
+                AuditOutcome::Skipped,
+                Some(AutomationReason::TargetUnavailable),
+                Some(issue.status.clone()),
+                None,
+                target.step_id,
+                context,
+                delivery_id,
+                observed_at,
+                &format!("target-unavailable:{}:{}", rule.revision, link.key()),
+            );
+            return;
+        }
+    };
+    let mapped_status = mapped.status.clone();
+    let target = WorkflowTarget {
+        base_status: mapped.status,
+        step_id: mapped.step_id.map(|id| id.to_string()),
     };
     let operation_id = fingerprint(std::slice::from_ref(&dedupe));
     if let Some(existing) = state.operations.get(&operation_id) {
@@ -1388,7 +1472,7 @@ fn plan_transition(
             AuditOutcome::Skipped,
             Some(reason),
             Some(issue.status.clone()),
-            Some(mapped),
+            Some(mapped_status),
             target.step_id,
             context,
             delivery_id,

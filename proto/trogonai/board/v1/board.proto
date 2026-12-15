@@ -2146,6 +2146,8 @@ message GitHubAutomationAudit {
   string delivery_id = 13;
   uint64 observed_at_ms = 14;
   uint64 recorded_at_ms = 15;
+  optional string previous_step_id = 16;
+  optional string resulting_step_id = 17;
 }
 message GitHubAutomationNotification {
   string id = 1;

@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use anyhow::Result;
 use board_domain::board::{
@@ -14,10 +14,10 @@ use uuid::Uuid;
 use super::*;
 use crate::gateway_ingress::GatewayDeliveryId;
 use crate::github_automation::{
-    AutomationAccess, AutomationReason, AutomationRule, AutomationTransition, EvaluationContext,
-    GITHUB_AUTOMATION_RULE_ID, GitHubAutomationInbound, GitHubAutomationState, IssueAutomationFacts, IssueLink,
-    IssueLinkRole, OperationState, PendingVerification, PullRequestNumber, PullRequestObservation, RepositoryId,
-    ReviewObservation, ReviewState, TransitionOperation, WorkflowTarget,
+    AutomationReason, AutomationRule, AutomationTransition, EvaluationContext, GITHUB_AUTOMATION_RULE_ID,
+    GitHubAutomationInbound, GitHubAutomationState, IssueLink, IssueLinkRole, OperationState, PendingVerification,
+    PullRequestNumber, PullRequestObservation, RepositoryId, ReviewObservation, ReviewState, TransitionOperation,
+    WorkflowTarget,
 };
 use crate::test_support::Server;
 
@@ -84,6 +84,28 @@ impl Fixture {
         store
             .bind_gateway_location(&manager, integration(), location(), BOARD)
             .await?;
+        let mut revision = 0;
+        for (id, base_status) in [
+            ("implementing", WorkflowBaseStatus::InProgress),
+            ("review-step", WorkflowBaseStatus::InReview),
+            ("done-step", WorkflowBaseStatus::Done),
+        ] {
+            revision = store
+                .change_workflow(
+                    BOARD,
+                    &manager,
+                    revision,
+                    WorkflowIntent::CreateStep {
+                        step_id: WorkflowStepId::parse(id)?,
+                        name: id.into(),
+                        base_status,
+                        position: None,
+                        make_default: false,
+                    },
+                )
+                .await?
+                .revision;
+        }
         Ok(Self {
             broker,
             store,
@@ -162,50 +184,9 @@ impl Fixture {
     }
 
     async fn evaluation(&self, caller: &Caller, links: &[IssueLink]) -> Result<EvaluationContext> {
-        let board = self.store.board_state(BOARD).await?;
-        let mut issues = BTreeMap::new();
-        let mut access = BTreeMap::new();
-        let mut maintainer_access = BTreeMap::new();
-        for link in links {
-            let issue = self.store.get_issue(BOARD, caller, &link.issue_id).await?;
-            let rights = board.resolve(&caller.access, &issue.data.channel).permissions;
-            access.insert(
-                issue.id.clone(),
-                AutomationAccess {
-                    can_read: rights.contains(&Permission::Read),
-                    can_post: rights.contains(&Permission::Post),
-                    can_manage: rights.contains(&Permission::Manage),
-                },
-            );
-            let authority = link.confirmed_by.access_context();
-            maintainer_access.insert(
-                link.key(),
-                link.confirmed_by.role_cap.contains(&Permission::Manage)
-                    && board
-                        .resolve(&authority, &issue.data.channel)
-                        .permissions
-                        .contains(&Permission::Manage),
-            );
-            issues.insert(
-                issue.id.clone(),
-                IssueAutomationFacts {
-                    issue_id: issue.id,
-                    revision: issue.revision,
-                    status: issue.data.status,
-                    assignees: issue.data.assignees,
-                    channel: issue.data.channel.as_str().to_owned(),
-                },
-            );
-        }
-        Ok(EvaluationContext {
-            issues,
-            access,
-            maintainer_access,
-            actor: caller.actor(),
-            integration_id: INTEGRATION.into(),
-            repository_bound: true,
-            now_ms: 1,
-        })
+        self.store
+            .evaluation_context(BOARD, caller, links, caller.actor(), INTEGRATION.into(), true)
+            .await
     }
 
     async fn plan_pull(&self, caller: &Caller, observation: PullRequestObservation) -> Result<()> {
@@ -720,6 +701,7 @@ async fn recovery_receipt_records_a_merge_committed_before_settlement() -> Resul
         .apply_github_automation_status(BOARD, &fixture.manager, &operation)
         .await?;
     assert_eq!(applied.data.status, IssueStatus::Done);
+    assert_eq!(applied.workflow_step_id.as_ref().unwrap().as_str(), "done-step");
     assert_eq!(pending_operation(&fixture, &issue.id).await.id, operation.id);
     let reopened_store = Store::open(fixture.broker.jetstream().await).await?;
     reopened_store.settle_github_automation(BOARD, &fixture.manager).await?;
@@ -776,6 +758,8 @@ async fn recovery_receipt_preserves_a_later_manual_change_after_rule_disable() -
     let settled = &state.operations[&operation.id];
     assert_eq!(settled.state, OperationState::Applied, "{:?}", settled.blocked_reason);
     assert_eq!(settled.resulting_issue_revision, Some(applied.revision));
+    assert_eq!(settled.previous_step_id.as_deref(), Some("wfs-in-progress"));
+    assert_eq!(settled.resulting_step_id.as_deref(), Some("review-step"));
     Ok(())
 }
 
@@ -834,6 +818,8 @@ async fn recovery_receipt_for_a_merge_does_not_credit_an_older_review_transition
                 merge.id.clone(),
                 Settlement::Applied {
                     issue_revision: applied.revision,
+                    previous_step_id: merge.previous_step_id.clone(),
+                    resulting_step_id: merge.target.step_id.clone(),
                 },
                 clock_ms()?,
             ),
