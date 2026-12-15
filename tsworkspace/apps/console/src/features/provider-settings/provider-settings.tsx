@@ -12,9 +12,18 @@ import { Textarea } from '@/components/ui/textarea';
 import type { SecretRefId } from '@/features/secrets/domain/secret-ref';
 
 import { openAI } from './directory';
+import { RegistrationControls } from './registration-controls';
 import { useDirectory } from './use-directory';
 
-function ReferenceRow({ reference }: { reference: SecretRefId }) {
+function ReferenceRow({
+  reference,
+  selected,
+  onSelect,
+}: {
+  reference: SecretRefId;
+  selected: boolean;
+  onSelect: (reference: SecretRefId) => void;
+}) {
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
   const copyReference = async () => {
     try {
@@ -27,8 +36,17 @@ function ReferenceRow({ reference }: { reference: SecretRefId }) {
   return (
     <li className="flex flex-col gap-2 p-4">
       <div className="flex flex-wrap items-center gap-3">
-        <KeyRoundIcon aria-hidden="true" className="text-muted-foreground size-4" />
-        <code className="min-w-0 flex-1 text-[13px] break-all select-all">{reference}</code>
+        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+          <input
+            type="radio"
+            name="eligible-credential"
+            autoComplete="off"
+            checked={selected}
+            onChange={() => onSelect(reference)}
+            className="accent-primary size-4 shrink-0"
+          />
+          <code className="text-[13px] break-all select-all">{reference}</code>
+        </label>
         <Button type="button" variant="outline" size="sm" onClick={copyReference}>
           {copy === 'copied' ? <CheckIcon /> : <CopyIcon />}
           {copy === 'copied' ? 'Copied' : 'Copy reference'}
@@ -111,7 +129,7 @@ function ConnectionStatusCard({ directory }: { directory: ReturnType<typeof useD
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Connection status</CardTitle>
+        <CardTitle>Provider connection</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         <form
@@ -170,6 +188,7 @@ function ConnectionStatusCard({ directory }: { directory: ReturnType<typeof useD
             </>
           ) : null}
         </div>
+        <RegistrationControls directory={directory} />
         <RevocationControls directory={directory} />
       </CardContent>
     </Card>
@@ -224,7 +243,7 @@ export default function ProviderSettings() {
         <PageHeader
           eyebrow="Model access"
           title="Provider settings"
-          description="Find or enroll OpenAI credentials and check or revoke a provider connection for your project."
+          description="Find an eligible OpenAI credential to register a connection, or check an existing connection by ID."
         />
         <Card>
           <CardHeader className="justify-start">
@@ -290,11 +309,21 @@ export default function ProviderSettings() {
                 <span className="text-muted-foreground font-mono text-xs">{state.references.length}</span>
               </CardHeader>
               {state.references.length ? (
-                <ul className="divide-border divide-y">
-                  {state.references.map((reference) => (
-                    <ReferenceRow reference={reference} key={reference} />
-                  ))}
-                </ul>
+                <fieldset>
+                  <legend className="text-muted-foreground px-4 text-sm">
+                    Choose a credential to register a connection.
+                  </legend>
+                  <ul className="divide-border divide-y">
+                    {state.references.map((reference) => (
+                      <ReferenceRow
+                        reference={reference}
+                        key={reference}
+                        selected={state.selected === reference}
+                        onSelect={directory.selectCredential}
+                      />
+                    ))}
+                  </ul>
+                </fieldset>
               ) : (
                 <CardContent className="text-muted-foreground text-sm">
                   No OpenAI credentials are available for this project. Check the project ID or enroll an approved
@@ -304,6 +333,7 @@ export default function ProviderSettings() {
             </Card>
           ) : null}
         </section>
+        {!signedOut && !signingOut ? <ConnectionStatusCard directory={directory} /> : null}
         {!signedOut && !signingOut ? (
           <Card>
             <CardHeader>
@@ -362,7 +392,6 @@ export default function ProviderSettings() {
             </CardContent>
           </Card>
         ) : null}
-        {!signedOut && !signingOut ? <ConnectionStatusCard directory={directory} /> : null}
       </main>
     </ThemeProvider>
   );

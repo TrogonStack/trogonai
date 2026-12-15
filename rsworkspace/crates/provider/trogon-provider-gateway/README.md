@@ -355,6 +355,45 @@ requested project and returns the IDs, lifecycle and exact revision.
 Missing connections and connections registered to another project produce
 the same result.
 
+### Allow registration
+
+Give a separate writer read access to the custody inventory and the
+status reader's replay permissions. Allow NATS micro discovery, bounded
+replies and requests on
+`*.model_access.v1.person.*.ProviderRegistrationService.RegisterConnection`.
+Limit event publication to the approved
+`model-access.events.provider-connections.<tenant account>.<connection ID>`
+subjects. The writer needs no credential release, enrollment or validator
+permissions.
+
+Create `registrations.toml` with one approval per tenant, person and
+connection ID. Use the enrolled reference and the approved catalog
+definition for the exact dated OpenAI model.
+
+```toml
+[[registrations]]
+tenant = "<tenant NATS account public key>"
+person = "<person subject token>"
+project = "<credential project ID>"
+connection_id = "<new connection ID>"
+binding_id = "<initial binding ID>"
+secret_ref = "<43-character reference from the plan>"
+served_model = "<exact approved dated OpenAI model>"
+catalog_model_id = "<approved catalog model ID>"
+catalog_version = "<approved catalog version>"
+catalog_definition_sha256 = "<64 hexadecimal digits>"
+```
+
+```sh
+trogon-provider-gateway serve-provider-registrations --access registrations.toml
+```
+
+The writer fixes the route to managed OpenAI Responses at
+`https://api.openai.com/v1`. It checks the reference against the project's
+custody inventory and rechecks the entire approval after replay and before
+replying. Replace the file atomically to change access. Removing an approval
+leaves committed connections in place.
+
 ### Allow permanent revocation
 
 Use a separate writer for the approved connections. Give its NATS identity
@@ -399,9 +438,10 @@ query strings, cookies and redirect locations from proxy logs.
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService/ListEligibleCredentials`
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderConnectionStatusService/GetConnectionStatus` for status
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderEnrollmentService/EnrollApprovedCredential` for enrollment
+- `POST /trogonai.model_access.provider_management.v1alpha1.ProviderRegistrationService/RegisterConnection` for registration
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderRevocationService/RevokeConnection` for revocation
 
-Allow enough time for enrollment and revocation. The browser waits up to
+Allow enough time for enrollment, registration and revocation. The browser waits up to
 45 seconds, the relay up to 40 seconds and each writer up to 30 seconds.
 
 Register a public OIDC client with the exact callback URI
@@ -419,6 +459,8 @@ For status, grant publish to
 `{tenant}.model_access.v1.person.*.ProviderConnectionStatusService.GetConnectionStatus`.
 For enrollment, grant publish to
 `{tenant}.model_access.v1.person.*.ProviderEnrollmentService.EnrollApprovedCredential`.
+For registration, grant publish to
+`{tenant}.model_access.v1.person.*.ProviderRegistrationService.RegisterConnection`.
 For revocation, grant publish to
 `{tenant}.model_access.v1.person.*.ProviderRevocationService.RevokeConnection`.
 Keep custody writes, stream access and secret exchange on separate identities.
@@ -441,6 +483,14 @@ matching inventory entry without reading the mounted key again. It refuses
 to overwrite a conflicting record. The demo's connection editor still uses
 local data.
 
+To register a connection, select an eligible credential, enter the approved
+connection ID and dated model, then select **Register connection**. The
+receipt shows the binding ID and revision when the connection entered
+Pending. If confirmation is lost, **Retry registration** resends the same
+command from memory. A retry can confirm an earlier registration even after
+revocation. It cannot reopen the connection. Check the current status after
+a reload or account change.
+
 To inspect a registered connection, enter the project and connection IDs
 and select **Check connection**. The revision identifies the last committed
 transition. Check again after an operator changes the connection. An active
@@ -462,7 +512,13 @@ provider controls its own sign-in session.
 
 ### Register, validate, and activate
 
-In the separate Console demo connection editor, configure one managed OpenAI Responses
+If you registered in signed-in Provider Settings, skip the operator
+registration command. Use the connection ID, binding ID and model from
+that registration in the route settings. Continue with the independent
+validator and operator activation steps below.
+
+For operator registration, use the separate Console demo connection
+editor to configure one managed OpenAI Responses
 offering with a dated model name and its approved catalog pin. On the bearer
 binding, import `provider-credential.json` or enter the opaque reference. The
 import must match the connection's parent, provider, and endpoint. Use

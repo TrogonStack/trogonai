@@ -8,16 +8,13 @@ use buffa::Message;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 use trogon_credential_domain::RuntimeServiceId;
-use trogon_decider::{Decider, evaluate_decision};
 use trogon_decider_runtime::{CommandId, StreamPosition};
 use trogon_nats::NatsConfig;
 use trogon_provider_gateway::provider_connection::commands::domain::ProviderValidationId;
 use trogon_provider_gateway::provider_connection::commands::{
-    ActivateProviderConnection, ProviderConnectionState, RegisterProviderConnection, RevokeProviderConnection,
+    ActivateProviderConnection, RegisterProviderConnection, RevokeProviderConnection,
 };
-use trogon_provider_gateway::provider_connection::credential_release::{
-    ModelCredentialMappings, ModelCredentialValidation,
-};
+use trogon_provider_gateway::provider_connection::credential_release::ModelCredentialValidation;
 use trogon_provider_gateway::provider_connection::custody_inventory::{CustodyEntry, ProviderCustodyInventory};
 use trogon_provider_gateway::provider_connection::management::{
     ProviderConnectionManagement, ProviderConnectionManagementError,
@@ -31,9 +28,7 @@ use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as stat
 
 use crate::cli::ProviderConnectionOperation;
 use crate::constants::{MAX_CONTROL_RECORD_BYTES, MAX_REGISTRATION_BYTES, NATS_TIMEOUT, VALIDATOR_TIMEOUT};
-use crate::model_request::{
-    CredentialSource, ModelRequestError, Route, Settings, configured_responses_uri, connect_operator, digest,
-};
+use crate::model_request::{CredentialSource, ModelRequestError, Route, Settings, connect_operator, digest};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ProviderConnectionCliError {
@@ -47,8 +42,8 @@ pub(crate) enum ProviderConnectionCliError {
     RegistrationTooLarge,
     #[error("the registration is not a valid RegisterProviderConnection protobuf")]
     InvalidRegistration,
-    #[error("the registration does not match the configured connection")]
-    ConnectionMismatch,
+    #[error(transparent)]
+    Pending(#[from] crate::model_request::PendingRouteError),
     #[error("the registration does not match the approved custody mapping")]
     CredentialMappingDenied,
     #[error("could not read or validate the scoped operator record")]
@@ -208,9 +203,9 @@ async fn execute(
         } => {
             let command = read_registration(&registration)?;
             let command_id = non_nil(command_id)?;
-            let pending = preview_registration(&command, route)?;
+            let pending = route.preview_registration(&command)?;
             let mappings = credentials.resolve(jetstream, route, &pending).await?;
-            check_pending_route(&pending, route, &mappings)?;
+            route.check_pending(&pending, &mappings)?;
             let revision = management.register(&route.tenant, command_id, command).await?;
             Ok(CommandResult::new(Some(revision), "pending"))
         }
@@ -255,7 +250,7 @@ async fn execute(
             }
             let requires_pin = credentials.requires_pin();
             let mappings = credentials.resolve(jetstream, route, &snapshot.state).await?;
-            check_pending_route(&snapshot.state, route, &mappings)?;
+            route.check_pending(&snapshot.state, &mappings)?;
             let receipts = ProviderValidationReceipts::open(jetstream)
                 .await
                 .map_err(|_| ProviderConnectionCliError::ValidationDenied)?;
@@ -323,7 +318,7 @@ async fn validate(
     .map_err(|_| ProviderConnectionCliError::InvalidControlRecord)?;
     let snapshot = management.read(&route.tenant, &route.connection_id).await?;
     let mappings = credentials.resolve(jetstream, route, &snapshot.state).await?;
-    check_pending_route(&snapshot.state, route, &mappings)?;
+    route.check_pending(&snapshot.state, &mappings)?;
     let release = ReleaseClient::new(
         client,
         SystemClock,
@@ -342,29 +337,6 @@ async fn validate(
     let mut result = CommandResult::new(snapshot.revision, "pending");
     result.validation_id = Some(validation_id.to_string());
     Ok(result)
-}
-
-fn preview_registration(
-    command: &RegisterProviderConnection,
-    route: &Route,
-) -> Result<ProviderConnectionState, ProviderConnectionCliError> {
-    if command.stream_id() != &route.connection_id {
-        return Err(ProviderConnectionCliError::ConnectionMismatch);
-    }
-    let (pending, _) = evaluate_decision(ProviderConnectionState::default(), command)
-        .map_err(|_| ProviderConnectionCliError::InvalidRegistration)?;
-    Ok(pending)
-}
-
-fn check_pending_route(
-    pending: &ProviderConnectionState,
-    route: &Route,
-    mappings: &ModelCredentialMappings,
-) -> Result<(), ProviderConnectionCliError> {
-    let uri = configured_responses_uri(pending, &route.model)?;
-    mappings
-        .verify_pending_binding(&route.binding, pending, &uri)
-        .map_err(|_| ProviderConnectionCliError::CredentialMappingDenied)
 }
 
 fn read_registration(path: &Path) -> Result<RegisterProviderConnection, ProviderConnectionCliError> {

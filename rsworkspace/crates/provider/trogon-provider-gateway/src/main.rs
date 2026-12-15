@@ -13,6 +13,7 @@ mod credential_directory;
 mod error;
 mod model_request;
 mod provider_connection_cli;
+mod registration;
 mod revocation;
 mod server;
 mod settings_rpc;
@@ -45,6 +46,9 @@ async fn main() -> Result<(), error::Error> {
                 settings_rpc::run(access, connection_status::serve)
                     .await
                     .map_err(Into::into)
+            }
+            cli::Command::ServeProviderRegistrations { access } => {
+                settings_rpc::run(access, registration::serve).await.map_err(Into::into)
             }
             cli::Command::ServeProviderRevocations { access } => {
                 settings_rpc::run(access, revocation::serve).await.map_err(Into::into)

@@ -324,7 +324,8 @@ pub(super) async fn publish_receipt(
     Ok(id)
 }
 
-fn is_dated_model(model: &str) -> bool {
+/// Accept only model identifiers ending in a real calendar date.
+pub fn is_dated_model(model: &str) -> bool {
     let mut parts = model.rsplitn(4, '-');
     let (Some(day), Some(month), Some(year), Some(name)) = (parts.next(), parts.next(), parts.next(), parts.next())
     else {

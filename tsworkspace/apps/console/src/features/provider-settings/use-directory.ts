@@ -6,12 +6,17 @@ import { parseSecretRefId, type SecretRefId } from '@/features/secrets/domain/se
 
 import {
   type ConnectionStatus,
+  type Registration,
+  type RegistrationReceipt,
   type Revocation,
   enrollReference,
+  invalidConnectionToken,
   listReferences,
   readConnectionStatus,
+  registerConnection,
   revokeConnection,
   signOut,
+  validDatedModel,
 } from './directory';
 
 type State =
@@ -22,6 +27,7 @@ type State =
         | 'enrolling'
         | 'enrolled'
         | 'checking'
+        | 'registering'
         | 'revoking'
         | 'signing-out'
         | 'signed-out'
@@ -30,7 +36,35 @@ type State =
   | { kind: 'failed' | 'enrollment-failed' | 'status-failed'; message: string }
   | { kind: 'checked' | 'confirming'; status: ConnectionStatus }
   | { kind: 'unconfirmed'; command: Revocation }
-  | { kind: 'loaded'; references: SecretRefId[] };
+  | { kind: 'loaded'; references: SecretRefId[]; selected?: SecretRefId; servedModel: string }
+  | { kind: 'registration-unconfirmed'; command: Registration }
+  | { kind: 'registered'; receipt: RegistrationReceipt };
+
+function registrationFailed(error: unknown, command: Registration): State {
+  switch (ConnectError.from(error).code) {
+    case Code.Unauthenticated:
+      return { kind: 'sign-in' };
+    case Code.PermissionDenied:
+      return {
+        kind: 'status-failed',
+        message:
+          'You need permission to register a connection for this project. Find credentials again after requesting access.',
+      };
+    case Code.Aborted:
+    case Code.AlreadyExists:
+      return {
+        kind: 'status-failed',
+        message: 'The connection already exists or has changed. Check the connection for its current status.',
+      };
+    case Code.InvalidArgument:
+    case Code.NotFound:
+    case Code.FailedPrecondition:
+    case Code.OutOfRange:
+      return { kind: 'status-failed', message: 'Check the approved model and project, then find credentials again.' };
+    default:
+      return { kind: 'registration-unconfirmed', command };
+  }
+}
 
 function revocationFailed(error: unknown, command: Revocation): State {
   switch (ConnectError.from(error).code) {
@@ -120,8 +154,7 @@ export function useDirectory() {
   const channel = useRef<BroadcastChannel | null>(null);
   const parentNodeId = project.trim();
   const invalidProject = new TextEncoder().encode(parentNodeId).length > 256 || /\p{Cs}/u.test(parentNodeId);
-  const invalidConnection =
-    new TextEncoder().encode(connectionId).length > 256 || /[\s\p{Cc}\p{Cs}.*>]/u.test(connectionId);
+  const invalidConnection = invalidConnectionToken(connectionId);
   const secretRef = parseSecretRefId(reference);
   const signedOut = state.kind === 'sign-in' || state.kind === 'signed-out';
   const checkedConnection =
@@ -129,15 +162,20 @@ export function useDirectory() {
     state.kind === 'confirming' ||
     state.kind === 'revoking' ||
     state.kind === 'unconfirmed';
+  const registration =
+    state.kind === 'registering' || state.kind === 'registration-unconfirmed' || state.kind === 'registered';
   const busy =
     state.kind === 'signing-out' ||
     state.kind === 'enrolling' ||
     state.kind === 'loading' ||
     state.kind === 'checking' ||
+    state.kind === 'registering' ||
     state.kind === 'revoking';
   const canLookup = !!parentNodeId && !invalidProject && !busy;
   const canEnroll = canLookup && !signedOut && !!secretRef;
   const canCheck = canLookup && !signedOut && !!connectionId && !invalidConnection;
+  const validModel = state.kind === 'loaded' && validDatedModel(state.servedModel);
+  const canRegister = canCheck && validModel && !!state.selected && state.references.includes(state.selected);
 
   const clear = useCallback((nextProject = '') => {
     current.current?.abort();
@@ -181,7 +219,7 @@ export function useDirectory() {
   }, [clear]);
 
   const run = async (
-    kind: 'loading' | 'enrolling' | 'checking' | 'revoking',
+    kind: 'loading' | 'enrolling' | 'checking' | 'registering' | 'revoking',
     operation: (signal: AbortSignal) => Promise<State>,
     failure: (error: unknown) => State,
   ) => {
@@ -205,17 +243,58 @@ export function useDirectory() {
     if (!canLookup) return;
     return run(
       'loading',
-      async (signal) => ({ kind: 'loaded', references: await listReferences(parentNodeId, signal) }),
+      async (signal) => ({ kind: 'loaded', references: await listReferences(parentNodeId, signal), servedModel: '' }),
       failed,
     );
   };
 
   const editConnection = (value: string) => {
     setConnectionId(value);
-    if (state.kind === 'checking' || state.kind === 'revoking') current.current?.abort();
-    if (checkedConnection || state.kind === 'checking' || state.kind === 'status-failed') {
+    if (state.kind === 'checking' || state.kind === 'revoking' || state.kind === 'registering') {
+      current.current?.abort();
+    }
+    if (checkedConnection || registration || state.kind === 'checking' || state.kind === 'status-failed') {
       setState({ kind: 'idle' });
     }
+  };
+
+  const selectCredential = (selected: SecretRefId) => {
+    setState((previous) =>
+      previous.kind === 'loaded' && previous.references.includes(selected) ? { ...previous, selected } : previous,
+    );
+  };
+
+  const editModel = (servedModel: string) => {
+    setState((previous) => (previous.kind === 'loaded' ? { ...previous, servedModel } : previous));
+  };
+
+  const register = () => {
+    let command: Registration;
+    if (state.kind === 'registration-unconfirmed') {
+      command = state.command;
+    } else if (state.kind === 'loaded' && canRegister && state.selected) {
+      if (typeof globalThis.crypto?.randomUUID !== 'function') {
+        setState({
+          kind: 'status-failed',
+          message: 'Registration requires a secure browser connection. Find credentials again over HTTPS.',
+        });
+        return;
+      }
+      command = {
+        parentNodeId,
+        connectionId,
+        secretRef: state.selected,
+        servedModel: state.servedModel,
+        commandId: crypto.randomUUID(),
+      };
+    } else {
+      return;
+    }
+    return run(
+      'registering',
+      async (signal) => ({ kind: 'registered', receipt: await registerConnection(command, signal) }),
+      (error) => registrationFailed(error, command),
+    );
   };
 
   const reviewRevocation = () => {
@@ -298,6 +377,11 @@ export function useDirectory() {
     invalidConnection,
     canCheck,
     editConnection,
+    canRegister,
+    validModel,
+    selectCredential,
+    editModel,
+    register,
     check,
     reviewRevocation,
     cancelRevocation,
@@ -305,7 +389,7 @@ export function useDirectory() {
     reference,
     invalidReference: !!reference && !secretRef,
     signedOut,
-    canSwitchAccount: checkedConnection || state.kind === 'loaded' || state.kind === 'enrolled',
+    canSwitchAccount: checkedConnection || registration || state.kind === 'loaded' || state.kind === 'enrolled',
     canLookup,
     canEnroll,
     clear,

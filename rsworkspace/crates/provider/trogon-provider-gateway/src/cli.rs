@@ -61,6 +61,12 @@ pub(crate) enum Command {
         #[arg(long)]
         access: PathBuf,
     },
+    /// Register approved OpenAI Responses routes using custody inventory metadata.
+    ServeProviderRegistrations {
+        /// Operator-managed registration grants and catalog pins.
+        #[arg(long)]
+        access: PathBuf,
+    },
     /// Serve approved connection revocations with a dedicated writer identity.
     ServeProviderRevocations {
         /// Operator-managed revocation grants, independent of status access.

@@ -57,11 +57,8 @@ fn failed(error: Error) -> ServiceFault {
 }
 
 pub(crate) fn parse(request: &Request) -> Option<(CommandId, StreamPosition)> {
-    let id = request.command_id.parse::<CommandId>().ok()?;
-    if id.as_uuid().is_nil()
-        || id.to_string() != request.command_id
-        || !valid_scope(&request.parent_node_id, &request.connection_id)
-    {
+    let id = settings_rpc::command_id(&request.command_id)?;
+    if !valid_scope(&request.parent_node_id, &request.connection_id) {
         return None;
     }
     Some((id, StreamPosition::new(NonZeroU64::new(request.expected_revision)?)))

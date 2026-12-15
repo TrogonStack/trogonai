@@ -7,11 +7,12 @@ use axum::http::{Request, Uri};
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use trogon_credential_domain::{AuditCorrelationId, CredentialId, CredentialKey, CredentialOwnerId, RuntimeServiceId};
+use trogon_decider::{Decider, evaluate_decision};
 use trogon_nats::{NatsAuth, NatsConfig, NatsTls};
-use trogon_provider_gateway::provider_connection::commands::ProviderConnectionState;
 use trogon_provider_gateway::provider_connection::commands::domain::{
     CredentialBindingId, ProviderConnectionId, Sha256Digest,
 };
+use trogon_provider_gateway::provider_connection::commands::{ProviderConnectionState, RegisterProviderConnection};
 use trogon_provider_gateway::provider_connection::credential_release::{
     ModelCredentialBinding, ModelCredentialMapping, ModelCredentialMappings, ModelCredentialRelease,
 };
@@ -53,6 +54,43 @@ pub(crate) struct Route {
     pub(crate) connection_id: ProviderConnectionId,
     pub(crate) binding: ModelCredentialBinding,
     pub(crate) model: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum PendingRouteError {
+    #[error("the registration does not match the configured connection")]
+    ConnectionMismatch,
+    #[error("the registration cannot produce a pending connection")]
+    InvalidRegistration,
+    #[error(transparent)]
+    Settings(#[from] ModelRequestError),
+    #[error("the registration does not match the approved custody mapping")]
+    CredentialMappingDenied,
+}
+
+impl Route {
+    pub(crate) fn preview_registration(
+        &self,
+        command: &RegisterProviderConnection,
+    ) -> Result<ProviderConnectionState, PendingRouteError> {
+        if command.stream_id() != &self.connection_id {
+            return Err(PendingRouteError::ConnectionMismatch);
+        }
+        let (pending, _) = evaluate_decision(ProviderConnectionState::default(), command)
+            .map_err(|_| PendingRouteError::InvalidRegistration)?;
+        Ok(pending)
+    }
+
+    pub(crate) fn check_pending(
+        &self,
+        pending: &ProviderConnectionState,
+        mappings: &ModelCredentialMappings,
+    ) -> Result<(), PendingRouteError> {
+        let uri = configured_responses_uri(pending, &self.model)?;
+        mappings
+            .verify_pending_binding(&self.binding, pending, &uri)
+            .map_err(|_| PendingRouteError::CredentialMappingDenied)
+    }
 }
 
 pub(crate) enum CredentialSource {

@@ -56,6 +56,11 @@ pub(crate) async fn load_policy<T: DeserializeOwned>(path: &Path) -> Result<T, S
     toml::from_str(&text).map_err(|_| SettingsError::Policy)
 }
 
+pub(crate) fn command_id(raw: &str) -> Option<trogon_decider_runtime::CommandId> {
+    let id = raw.parse::<trogon_decider_runtime::CommandId>().ok()?;
+    (!id.as_uuid().is_nil() && id.to_string() == raw).then_some(id)
+}
+
 pub(crate) struct Caller {
     pub(crate) tenant: TenantAccount,
     pub(crate) person: SubjectPrincipal,

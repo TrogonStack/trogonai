@@ -1,25 +1,19 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import {
   EnrollApprovedCredentialRequestSchema,
   EnrollApprovedCredentialResponseSchema,
   GetConnectionStatusRequestSchema,
-  GetConnectionStatusResponseSchema,
   ListEligibleCredentialsRequestSchema,
-  ListEligibleCredentialsResponseSchema,
   ProviderConnectionLifecycle,
   RevokeConnectionRequestSchema,
   RevokeConnectionResponseSchema,
-  type GetConnectionStatusResponse,
   type RevokeConnectionResponse,
 } from '@trogonai/proto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import ProviderSettings from './provider-settings';
+import { first, second, statusReply, success, failure, setup, pending, mockSessionChange } from './test-support';
 
-const first = 'a'.repeat(43);
-const second = 'b'.repeat(43);
 const listPath =
   '/trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService/ListEligibleCredentials';
 const enrollPath =
@@ -44,52 +38,12 @@ function revocationReply(init?: RequestInit, overrides: Partial<RevokeConnection
   return new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
 }
 
-function statusReply(overrides: Partial<GetConnectionStatusResponse> = {}) {
-  const body = toBinary(
-    GetConnectionStatusResponseSchema,
-    create(GetConnectionStatusResponseSchema, {
-      parentNodeId: 'project-a',
-      connectionId: 'connection-a',
-      lifecycle: ProviderConnectionLifecycle.ACTIVE,
-      revision: 18446744073709551615n,
-      ...overrides,
-    }),
-  );
-  return new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
-}
-
 function confirmed(secretRef: string) {
   const body = toBinary(
     EnrollApprovedCredentialResponseSchema,
     create(EnrollApprovedCredentialResponseSchema, { secretRef }),
   );
   return new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
-}
-
-function success(...secretRefs: string[]) {
-  const body = toBinary(
-    ListEligibleCredentialsResponseSchema,
-    create(ListEligibleCredentialsResponseSchema, { secretRefs }),
-  );
-  return new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
-}
-
-function failure(status: number, code: string) {
-  return Response.json({ code, message: 'private upstream detail' }, { status });
-}
-
-function setup() {
-  const user = userEvent.setup();
-  const request = vi.fn<typeof fetch>();
-  vi.stubGlobal('fetch', request);
-  render(<ProviderSettings />);
-  const project = screen.getByRole('textbox', { name: 'Project ID' });
-  const search = async (value = 'project-a') => {
-    await user.clear(project);
-    await user.type(project, value);
-    await user.click(screen.getByRole('button', { name: 'Find credentials' }));
-  };
-  return { user, request, project, search };
 }
 
 function enrollmentForm() {
@@ -116,14 +70,6 @@ async function beginRevocation(lifecycle = ProviderConnectionLifecycle.ACTIVE) {
   await context.user.click(await screen.findByRole('button', { name: 'Revoke connection' }));
   const confirm = screen.getByRole('button', { name: 'Confirm revocation' });
   return { ...context, confirm };
-}
-
-function pending() {
-  let resolve!: (response: Response) => void;
-  const response = new Promise<Response>((complete) => {
-    resolve = complete;
-  });
-  return { response, resolve };
 }
 
 afterEach(() => {
@@ -678,17 +624,7 @@ describe('authenticated provider settings', () => {
   });
 
   it('clears references on session change, page hide and back/forward restoration', async () => {
-    let invalidate!: () => void;
-    vi.stubGlobal(
-      'BroadcastChannel',
-      class {
-        set onmessage(callback: () => void) {
-          invalidate = callback;
-        }
-        postMessage() {}
-        close() {}
-      },
-    );
+    const invalidate = mockSessionChange();
     const { request, search, project } = setup();
     request.mockImplementation(async () => success(first));
     for (const reset of [

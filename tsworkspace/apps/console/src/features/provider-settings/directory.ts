@@ -5,7 +5,10 @@ import {
   ProviderConnectionStatusService,
   ProviderCredentialService,
   ProviderEnrollmentService,
+  ProviderRegistrationService,
   ProviderRevocationService,
+  type RegisterConnectionRequest,
+  type RegisterConnectionResponse,
   type RevokeConnectionRequest,
 } from '@trogonai/proto';
 
@@ -25,15 +28,51 @@ const transport = createConnectTransport({
 const directory = createClient(ProviderCredentialService, transport);
 const enrollment = createClient(ProviderEnrollmentService, transport);
 const connections = createClient(ProviderConnectionStatusService, transport);
+const registrations = createClient(ProviderRegistrationService, transport);
 const revocations = createClient(ProviderRevocationService, transport);
 
 export type ConnectionStatus = { lifecycle: 'Pending' | 'Active' | 'Revoked'; revision: bigint };
+export type Registration = Readonly<
+  Pick<RegisterConnectionRequest, 'parentNodeId' | 'connectionId' | 'commandId' | 'servedModel'> & {
+    secretRef: SecretRefId;
+  }
+>;
+export type RegistrationReceipt = Pick<RegisterConnectionResponse, 'bindingId' | 'revision' | 'servedModel'>;
 export type Revocation = Readonly<
   Pick<RevokeConnectionRequest, 'parentNodeId' | 'connectionId' | 'expectedRevision' | 'commandId'>
 >;
 
 function validRevision(revision: bigint) {
   return typeof revision === 'bigint' && revision > 0n && revision <= 0xffff_ffff_ffff_ffffn;
+}
+
+export function invalidConnectionToken(value: string): boolean {
+  return new TextEncoder().encode(value).length > 256 || /[\s\p{Cc}\p{Cs}.*>]/u.test(value);
+}
+
+export function validDatedModel(model: string): boolean {
+  if (model.length > 256) return false;
+  const date = /^[A-Za-z0-9._-]+-(\d{4}-\d{2}-\d{2})$/.exec(model)?.[1];
+  if (!date || date.startsWith('0000')) return false;
+  const timestamp = Date.parse(date);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === date;
+}
+
+export async function registerConnection(command: Registration, signal: AbortSignal): Promise<RegistrationReceipt> {
+  const reply = await registrations.registerConnection(command, { signal, timeoutMs: 45_000 });
+  const { bindingId, revision, servedModel } = reply;
+  if (
+    reply.parentNodeId !== command.parentNodeId ||
+    reply.connectionId !== command.connectionId ||
+    reply.commandId !== command.commandId ||
+    servedModel !== command.servedModel ||
+    !bindingId ||
+    invalidConnectionToken(bindingId) ||
+    !validRevision(revision)
+  ) {
+    throw new ConnectError('Invalid registration receipt', Code.DataLoss);
+  }
+  return { bindingId, revision, servedModel };
 }
 
 export async function revokeConnection(command: Revocation, signal: AbortSignal): Promise<ConnectionStatus> {

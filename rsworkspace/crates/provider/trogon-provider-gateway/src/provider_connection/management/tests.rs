@@ -66,6 +66,12 @@ async fn persists_and_recovers_exact_lifecycle_deliveries_after_reopening() {
     let connection = register.stream_id().clone();
     let revoke = RevokeProviderConnection::new(connection.clone());
 
+    assert!(matches!(
+        management
+            .register_checked(&tenant, command_id(1), register.clone(), std::future::ready(false))
+            .await,
+        Err(ProviderConnectionManagementError::Denied)
+    ));
     let missing = management.read(&tenant, &connection).await.unwrap();
     assert_eq!(missing.revision, None);
     assert_eq!(lifecycle(&missing), None);
@@ -74,6 +80,12 @@ async fn persists_and_recovers_exact_lifecycle_deliveries_after_reopening() {
         .register(&tenant, command_id(1), register.clone())
         .await
         .unwrap();
+    assert!(matches!(
+        management
+            .register_checked(&tenant, command_id(1), register.clone(), std::future::ready(false))
+            .await,
+        Err(ProviderConnectionManagementError::Denied)
+    ));
     let pending = management.read(&tenant, &connection).await.unwrap();
     assert_eq!(pending.revision, Some(registered));
     assert_eq!(

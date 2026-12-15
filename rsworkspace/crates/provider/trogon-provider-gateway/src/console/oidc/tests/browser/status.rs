@@ -1,9 +1,6 @@
 use super::*;
 use crate::connection_status::{self, PREFIX, STREAM};
-use trogon_decider_runtime::CommandId;
-use trogon_provider_gateway::provider_connection::commands::RegisterProviderConnection;
-use trogon_provider_gateway::provider_connection::management::ProviderConnectionManagement;
-use trogonai_proto::model_access::provider_connections::v1alpha1::{self, ProviderConnectionLifecycle as Lifecycle};
+use trogonai_proto::model_access::provider_connections::v1alpha1::ProviderConnectionLifecycle as Lifecycle;
 use trogonai_proto::model_access::provider_management::v1alpha1::{
     GetConnectionStatusRequest as Query, GetConnectionStatusResponse as View,
 };
@@ -42,7 +39,6 @@ pub(super) async fn check_history(
     })
     .await
     .unwrap();
-    let management = ProviderConnectionManagement::open(js, STREAM, PREFIX).await.unwrap();
     let access = tempfile::NamedTempFile::new().unwrap();
     let grant = |project: &str| {
         format!(
@@ -50,14 +46,14 @@ pub(super) async fn check_history(
             person.id()
         )
     };
-    std::fs::write(access.path(), grant("node_1")).unwrap();
+    std::fs::write(access.path(), grant("project-a")).unwrap();
     let service = connection_status::serve(client, access.path().to_owned())
         .await
         .unwrap();
-    let query = || request(active, "node_1", "connection-1");
+    let query = || request(active, "project-a", "connection-1");
     send(
         app,
-        request("other=1", "node_1", "connection-1"),
+        request("other=1", "project-a", "connection-1"),
         StatusCode::UNAUTHORIZED,
     )
     .await;
@@ -65,47 +61,45 @@ pub(super) async fn check_history(
     foreign.headers_mut().remove(header::ORIGIN);
     send(app, foreign, StatusCode::FORBIDDEN).await;
     for connection in ["", "a.b", "*", ">", "a b", &"x".repeat(257)] {
-        send(app, request(active, "node_1", connection), StatusCode::BAD_REQUEST).await;
+        send(app, request(active, "project-a", connection), StatusCode::BAD_REQUEST).await;
     }
-    send(app, request(active, "node_1", "other"), StatusCode::FORBIDDEN).await;
+    send(app, request(active, "project-a", "other"), StatusCode::FORBIDDEN).await;
     send(app, query(), StatusCode::NOT_FOUND).await;
 
-    let command = RegisterProviderConnection::try_from(v1alpha1::RegisterProviderConnection {
-        registration: crate::test_registration::registration().into(),
-    })
-    .unwrap();
-    let command_id = || CommandId::new(uuid::Uuid::new_v4());
-    let position = management.register(tenant, command_id(), command).await.unwrap();
+    let registration = super::registration::check_register(app, client, active, tenant, person).await;
+    let position = registration.revision;
     let check = async |lifecycle: Lifecycle, revision: u64| {
         let response = send(app, query(), StatusCode::OK).await;
         let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
         assert_eq!(
             View::decode_from_slice(&bytes).unwrap(),
             View {
-                parent_node_id: "node_1".into(),
+                parent_node_id: "project-a".into(),
                 connection_id: "connection-1".into(),
                 revision,
                 lifecycle: lifecycle.into()
             }
         );
     };
-    check(Lifecycle::Pending, position.as_u64()).await;
-    std::fs::write(access.path(), grant("node_2")).unwrap();
+    check(Lifecycle::Pending, position).await;
+    std::fs::write(access.path(), grant("project-b")).unwrap();
     send(app, query(), StatusCode::FORBIDDEN).await;
-    send(app, request(active, "node_2", "connection-1"), StatusCode::NOT_FOUND).await;
-    let revoked = super::revocation::check_revoke(app, client, active, tenant, person, position.as_u64()).await;
-    std::fs::write(access.path(), grant("node_1")).unwrap();
+    send(app, request(active, "project-b", "connection-1"), StatusCode::NOT_FOUND).await;
+    let revoked = super::revocation::check_revoke(app, client, active, tenant, person, position).await;
+    std::fs::write(access.path(), grant("project-a")).unwrap();
+    registration.confirm_again(app, active).await;
     check(Lifecycle::Revoked, revoked).await;
+    registration.worker.stop().await.unwrap();
     std::fs::write(access.path(), "connections = []").unwrap();
     send(app, query(), StatusCode::FORBIDDEN).await;
     for wrong_grant in [
-        grant("node_1").replace(person.id().as_str(), "other"),
-        grant("node_1").replace(tenant.as_str(), &KeyPair::new_account().public_key()),
+        grant("project-a").replace(person.id().as_str(), "other"),
+        grant("project-a").replace(tenant.as_str(), &KeyPair::new_account().public_key()),
     ] {
         std::fs::write(access.path(), wrong_grant).unwrap();
         send(app, query(), StatusCode::FORBIDDEN).await;
     }
-    std::fs::write(access.path(), grant("node_1").replace("connection-1", "*")).unwrap();
+    std::fs::write(access.path(), grant("project-a").replace("connection-1", "*")).unwrap();
     send(app, query(), StatusCode::SERVICE_UNAVAILABLE).await;
     service.stop().await.unwrap();
 }

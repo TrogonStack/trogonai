@@ -12,17 +12,19 @@ use trogon_secrets_client::TenantAccount;
 use trogonai_proto::model_access::provider_management::v1alpha1::{
     EnrollApprovedCredentialRequest as Enrollment, EnrollApprovedCredentialResponse as Confirmation,
     GetConnectionStatusRequest as Query, GetConnectionStatusResponse as View, ListEligibleCredentialsRequest as Lookup,
-    ListEligibleCredentialsResponse as References, RevokeConnectionRequest as Revocation,
+    ListEligibleCredentialsResponse as References, RegisterConnectionRequest as Registration,
+    RegisterConnectionResponse as Registered, RevokeConnectionRequest as Revocation,
     RevokeConnectionResponse as Revoked,
 };
 
 use super::{Sessions, same_origin};
 use crate::constants::{MAX_CONTROL_RECORD_BYTES, NATS_TIMEOUT};
 use crate::credential_directory::METHOD;
-use crate::{connection_status, revocation};
+use crate::{connection_status, registration, revocation};
 
 const RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService";
 
+const REGISTRATION_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderRegistrationService";
 const REVOCATION_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderRevocationService";
 const STATUS_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderConnectionStatusService";
 const ENROLLMENT_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderEnrollmentService";
@@ -82,6 +84,11 @@ impl Relay {
             let observer = observer.clone();
             async move { observer.status(ctx, query).await }
         });
+        let registrar = browser.clone();
+        let register = handler_fn(move |ctx: RequestContext, request: Registration| {
+            let registrar = registrar.clone();
+            async move { registrar.register(ctx, request).await }
+        });
         let writer = browser.clone();
         let revoke = handler_fn(move |ctx: RequestContext, request: Revocation| {
             let writer = writer.clone();
@@ -99,6 +106,8 @@ impl Relay {
             .with_route_limits(&format!("{RPC}/{METHOD}"), limits)
             .route(STATUS_RPC, connection_status::METHOD, status)
             .with_route_limits(&format!("{STATUS_RPC}/{}", connection_status::METHOD), limits)
+            .route(REGISTRATION_RPC, registration::METHOD, register)
+            .with_route_limits(&format!("{REGISTRATION_RPC}/{}", registration::METHOD), limits)
             .route(REVOCATION_RPC, revocation::METHOD, revoke)
             .with_route_limits(&format!("{REVOCATION_RPC}/{}", revocation::METHOD), limits)
             .route(ENROLLMENT_RPC, ENROLL, enroll)
@@ -161,6 +170,30 @@ impl BrowserRelay {
             return Err(ConnectError::new(ErrorCode::DataLoss, "unexpected connection status"));
         }
         Response::ok(view)
+    }
+
+    async fn register(&self, ctx: RequestContext, request: Registration) -> ServiceResult<Registered> {
+        if registration::parse(&request).is_none() {
+            return Err(ConnectError::new(
+                ErrorCode::InvalidArgument,
+                "invalid registration command",
+            ));
+        }
+        let confirmation: Registered = self
+            .request(
+                ctx,
+                "ProviderRegistrationService.RegisterConnection",
+                request.encode_to_vec(),
+                Duration::from_secs(40),
+            )
+            .await?;
+        if !registration::matches(&request, &confirmation) {
+            return Err(ConnectError::new(
+                ErrorCode::DataLoss,
+                "unexpected registration confirmation",
+            ));
+        }
+        Response::ok(confirmation)
     }
 
     async fn revoke(&self, ctx: RequestContext, request: Revocation) -> ServiceResult<Revoked> {

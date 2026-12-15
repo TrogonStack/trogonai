@@ -145,3 +145,14 @@ fn revocation_writer_requires_an_explicit_policy_file() {
         Some(super::Command::ServeProviderRevocations { access }) if access == Path::new("revocations.toml")
     ));
 }
+
+#[test]
+fn registration_writer_requires_an_explicit_policy_file() {
+    let args = ["trogon-provider-gateway", "serve-provider-registrations"];
+    assert!(Cli::try_parse_from(args).is_err());
+    let cli = Cli::try_parse_from(args.into_iter().chain(["--access", "registrations.toml"])).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(super::Command::ServeProviderRegistrations { access }) if access == Path::new("registrations.toml")
+    ));
+}

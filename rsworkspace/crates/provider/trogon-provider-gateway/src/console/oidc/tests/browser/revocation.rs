@@ -16,7 +16,7 @@ fn post_revoke(cookie: &str, command: &Command) -> Request<Body> {
 
 fn command(revision: u64) -> Command {
     Command {
-        parent_node_id: "node_1".into(),
+        parent_node_id: "project-a".into(),
         connection_id: "connection-1".into(),
         expected_revision: revision,
         command_id: uuid::Uuid::new_v4().to_string(),
@@ -32,7 +32,7 @@ pub(super) async fn check_revoke(
     expected: u64,
 ) -> u64 {
     let grant = format!(
-        "[[revocations]]\ntenant = '{tenant}'\nperson = '{}'\nproject = 'node_1'\nconnection_id = 'connection-1'\n",
+        "[[revocations]]\ntenant = '{tenant}'\nperson = '{}'\nproject = 'project-a'\nconnection_id = 'connection-1'\n",
         person.id()
     );
     let access = tempfile::NamedTempFile::new().unwrap();
@@ -61,7 +61,7 @@ pub(super) async fn check_revoke(
         grant.replace(person.id().as_str(), "another"),
         grant.replace(tenant.as_str(), &KeyPair::new_account().public_key()),
         grant.replace("connection-1", "other"),
-        grant.replace("node_1", "other"),
+        grant.replace("project-a", "other"),
     ] {
         write(&denied);
         send(app, revoke(), StatusCode::FORBIDDEN).await;

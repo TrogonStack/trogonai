@@ -110,7 +110,20 @@ impl ProviderConnectionManagement {
         command_id: CommandId,
         command: RegisterProviderConnection,
     ) -> Result<StreamPosition, ProviderConnectionManagementError> {
-        self.execute(tenant, command_id, None, None, &command, |_| std::future::ready(true))
+        self.register_checked(tenant, command_id, command, std::future::ready(true))
+            .await
+    }
+
+    /// Recheck the caller's exact registration grant after replay and before
+    /// deciding a new transition or confirming an earlier delivery.
+    pub async fn register_checked(
+        &self,
+        tenant: &TenantAccount,
+        command_id: CommandId,
+        command: RegisterProviderConnection,
+        authorize: impl Future<Output = bool>,
+    ) -> Result<StreamPosition, ProviderConnectionManagementError> {
+        self.execute(tenant, command_id, None, None, &command, |_| authorize)
             .await
     }
 
