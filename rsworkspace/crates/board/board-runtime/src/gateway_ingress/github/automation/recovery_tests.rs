@@ -194,7 +194,7 @@ impl Fixture {
         let links: Vec<_> = state.links_for_pull(&observation.key()).cloned().collect();
         let context = self.evaluation(caller, &links).await?;
         self.store
-            .run_github_automation_intent(BOARD, super::super::intent::observe_pull_request(observation, context))
+            .run_github_automation_intent(BOARD, intent::observe_pull_request(observation, context))
             .await?;
         Ok(())
     }
@@ -204,7 +204,7 @@ impl Fixture {
         let links: Vec<_> = state.links_for_pull(&review.key()).cloned().collect();
         let context = self.evaluation(caller, &links).await?;
         self.store
-            .run_github_automation_intent(BOARD, super::super::intent::observe_review(review, context))
+            .run_github_automation_intent(BOARD, intent::observe_review(review, context))
             .await?;
         Ok(())
     }
@@ -814,7 +814,7 @@ async fn recovery_receipt_for_a_merge_does_not_credit_an_older_review_transition
         .store
         .run_github_automation_intent(
             BOARD,
-            super::super::intent::settle(
+            intent::settle(
                 merge.id.clone(),
                 Settlement::Applied {
                     issue_revision: applied.revision,
