@@ -33,6 +33,11 @@ Decider and its outgoing protobuf representation.
 mapping and codec branches into `Source.lean`. The persisted field names,
 types and supported Serde attributes are checked against compiler metadata.
 Unsupported fields, attributes, calls and control flow require review.
+Stored DTO Serde implementations require compiler-retained derive provenance,
+including their trait and method links to the derive tokens. Manual
+implementations are rejected even when they carry a derive marker. The
+compiler's attribution of derive expansions and Serde library semantics
+remain trusted.
 The header uniqueness projection requires a fresh set for each decoded
 event and the expected insertion callback; additional set effects are
 rejected. [event_clone.py](event_clone.py) checks the compiled `Event::clone`
@@ -97,14 +102,16 @@ and Cargo home enters the identity, including configuration outside the
 repository. External locations are represented by opaque fingerprints.
 Active Cargo configuration includes are unsupported and rejected. Changes
 to inherited configuration inside the repository select verification;
-configuration symlinks conservatively select the gate for any change. Inherited
-`CARGO_BUILD_RUSTFLAGS` also affects the identity.
+configuration symlinks conservatively select the gate for any change. Effective
+Cargo profile overrides and inherited `CARGO_BUILD_RUSTFLAGS` enter the identity.
 
 After publishing the artifacts, the gate refreshes the input identity before
 its final validation. A mismatch or validation failure removes the completed
 receipt, so failed publication cannot leave a receipt claiming success.
 
 Mutations run against disposable source copies with the properties fixed.
+Controls restore the original Rust bytes, including line endings, before the
+final input comparison.
 A compiler failure is not evidence that a property caught a regression.
 The control must reach extraction and then fail its intended projection
 check or Lean obligation. Checker controls separately reject unfinished
