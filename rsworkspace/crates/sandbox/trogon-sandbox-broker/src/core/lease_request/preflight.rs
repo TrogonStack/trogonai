@@ -266,6 +266,7 @@ impl BrokerCore {
         // creation below, where it gets overwritten once the new lease is
         // granted; the snapshot-tag mechanism (not the active-lease store)
         // carries resumability across that gap.
+        let mut dormant_holder = None;
         if let Some(name) = &req.name {
             match self.resolve_named_lease(&req.tenant, name.as_str()).await {
                 Ok(Some(existing_lease_id)) => match self.active_leases.get(&existing_lease_id).await {
@@ -304,7 +305,8 @@ impl BrokerCore {
                         return Err(LeaseResponse::Granted(granted));
                     }
                     // A paused or dormant holder keeps its name: the request
-                    // gets what a verb on it would, before any quota is taken.
+                    // gets what a verb on it would, before any quota is taken,
+                    // unless it is a retry the idempotency cache answers below.
                     Ok(Some(record))
                         if matches!(
                             record.status,
@@ -314,7 +316,7 @@ impl BrokerCore {
                                 | LeaseStatus::Waking
                         ) && !self.purge_pending(&existing_lease_id).await =>
                     {
-                        return Err(LeaseResponse::Denied(self.named_holder_not_running(&record).await));
+                        dormant_holder = Some(record);
                     }
                     Ok(_) => {}
                     Err(e) => {
@@ -418,6 +420,10 @@ impl BrokerCore {
             Err(e) => {
                 warn!(error = %e, "idempotency store read error; proceeding without cache");
             }
+        }
+
+        if let Some(record) = dormant_holder {
+            return Err(LeaseResponse::Denied(self.named_holder_not_running(&record).await));
         }
 
         Ok(drive_records)

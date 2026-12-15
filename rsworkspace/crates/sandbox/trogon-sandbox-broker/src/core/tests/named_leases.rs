@@ -297,6 +297,32 @@ async fn a_name_whose_holder_is_ending_or_ended_is_taken_over() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_retry_with_a_cached_grant_replays_it_while_the_lease_is_paused() -> TestResult {
+    let core = make_core(mock_provider_response()?)?;
+    let mut request = make_request(vec![ProviderKind::Mock])?;
+    request.name = Some(LeaseName::new("workspace")?);
+    request.persistent = LeasePersistence::from(false);
+    request.idempotency_key = LeaseRequestKey::new("same-key")?;
+    let LeaseResponse::Granted(first) = core.handle_lease_request(request.clone()).await else {
+        return Err("first create must be granted".into());
+    };
+    let mut record = core
+        .active_leases
+        .get(&first.lease_id)
+        .await?
+        .ok_or("the granted lease is missing")?;
+    record.status = LeaseStatus::Paused;
+    core.active_leases.put(&record).await?;
+    let response = core.handle_lease_request(request).await;
+    let LeaseResponse::Granted(replayed) = response else {
+        return Err(format!("the cached grant must be replayed: {response:?}").into());
+    };
+    assert_eq!(replayed.lease_id, first.lease_id);
+    assert_eq!(core.active_leases.all().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_retry_whose_own_lease_is_paused_or_dormant_does_not_provision_over_it() -> TestResult {
     for status in [
         LeaseStatus::Paused,
