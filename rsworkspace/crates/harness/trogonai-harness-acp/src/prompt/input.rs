@@ -528,7 +528,7 @@ pub async fn parse_prompt_input_with_first_image_id(
         pending_images,
         ..ParsedPromptInput::default()
     };
-    // A prompt with no block at all is how version 1 carries a resume, so
+    // Version 1 still reads a prompt with no block as an empty message, so
     // only blocks that turned out to say nothing are refused here.
     if !blocks.is_empty() && !continue_recovery && parsed.says_nothing() {
         return Err(PromptInputFailure::BlankPrompt);
