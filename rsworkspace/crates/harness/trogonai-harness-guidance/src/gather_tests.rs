@@ -172,3 +172,41 @@ fn a_named_skill_file_the_loader_would_skip_is_an_error() {
         [(".agents/skills/x/SKILL.md".to_owned(), Code::InvalidSkill)]
     );
 }
+
+#[test]
+fn a_skill_file_that_is_a_link_is_an_error_because_the_loader_reads_only_regular_files() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/shared/SKILL.md", "---\nname: linked\n---\nbody\n")
+        .with_directory("/w/.agents/skills/linked")
+        .with_link("/w/.agents/skills/linked/SKILL.md", "/w/shared/SKILL.md");
+    let report = lint_memory(&fs);
+    assert_eq!(
+        codes(&report),
+        [(".agents/skills/linked/SKILL.md".to_owned(), Code::InvalidSkill)]
+    );
+    assert!(
+        crate::render::text(&report).contains("SKILL.md is unreadable or not a regular file"),
+        "{}",
+        crate::render::text(&report)
+    );
+
+    let discovery = block_on(trogonai_harness_skills::load_visible_skills(
+        &fs,
+        Some(Path::new("/w")),
+        None,
+        Path::new("/managed"),
+        &trogonai_harness_skills::ROOT_POLICY,
+    ));
+    assert!(discovery.skills.is_empty(), "{discovery:?}");
+    assert_eq!(
+        discovery
+            .diagnostics
+            .iter()
+            .map(|d| (d.path.clone(), d.cause))
+            .collect::<Vec<_>>(),
+        [(
+            PathBuf::from("/w/.agents/skills/linked"),
+            trogonai_harness_skills::SkillDiagnosticCause::Unreadable
+        )]
+    );
+}
