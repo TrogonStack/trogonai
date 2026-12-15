@@ -3602,6 +3602,204 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/trogonai.board.v1.MilestoneLabels'
+  /v1/boards/{boardId}/projects:
+    get:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: ListBoardProjects
+      operationId: trogonai.board.v1.BoardService.ListBoardProjects
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.BoardProjects'
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: CreateBoardProject
+      operationId: trogonai.board.v1.BoardService.CreateBoardProject
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectId:
+                  type:
+                    - string
+                    - "null"
+                  title: project_id
+                  description: Supply a stable bpr- identifier when retrying a creation.
+                name:
+                  type: string
+                  title: name
+                outcome:
+                  type: string
+                  title: outcome
+                leadId:
+                  type: string
+                  title: lead_id
+                startDate:
+                  type:
+                    - string
+                    - "null"
+                  title: start_date
+                targetDate:
+                  type:
+                    - string
+                    - "null"
+                  title: target_date
+              title: CreateBoardProjectRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.BoardProject'
+  /v1/boards/{boardId}/projects/{projectId}:
+    get:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: GetBoardProject
+      operationId: trogonai.board.v1.BoardService.GetBoardProject
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.BoardProject'
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: ChangeBoardProject
+      operationId: trogonai.board.v1.BoardService.ChangeBoardProject
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - properties:
+                    ifRevision:
+                      type:
+                        - integer
+                        - string
+                      title: if_revision
+                      format: int64
+                - oneOf:
+                    - type: object
+                      properties:
+                        details:
+                          title: details
+                          $ref: '#/components/schemas/trogonai.board.v1.ProjectDetails'
+                      title: details
+                      required:
+                        - details
+                    - type: object
+                      properties:
+                        healthUpdate:
+                          title: health_update
+                          $ref: '#/components/schemas/trogonai.board.v1.PostProjectHealth'
+                      title: health_update
+                      required:
+                        - healthUpdate
+                    - type: object
+                      properties:
+                        lifecycle:
+                          type: string
+                          title: lifecycle
+                          description: active, completed or archived
+                      title: lifecycle
+                      required:
+                        - lifecycle
+                    - type: object
+                      properties:
+                        link:
+                          title: link
+                          $ref: '#/components/schemas/trogonai.board.v1.ProjectLinks'
+                      title: link
+                      required:
+                        - link
+                    - type: object
+                      properties:
+                        removeMilestone:
+                          type: string
+                          title: remove_milestone
+                      title: remove_milestone
+                      required:
+                        - removeMilestone
+                    - type: object
+                      properties:
+                        saveMilestone:
+                          title: save_milestone
+                          $ref: '#/components/schemas/trogonai.board.v1.ProjectMilestone'
+                      title: save_milestone
+                      required:
+                        - saveMilestone
+                    - type: object
+                      properties:
+                        unlink:
+                          title: unlink
+                          $ref: '#/components/schemas/trogonai.board.v1.ProjectIssueRef'
+                      title: unlink
+                      required:
+                        - unlink
+              title: ChangeBoardProjectRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.BoardProject'
   /v1/boards/{boardId}/schedules:
     get:
       tags:
@@ -6140,6 +6338,82 @@ components:
           format: int64
       title: ChannelActivityEntry
       additionalProperties: false
+    trogonai.board.v1.BoardProject:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        homeBoardId:
+          type: string
+          title: home_board_id
+        revision:
+          type:
+            - integer
+            - string
+          title: revision
+          format: int64
+        name:
+          type: string
+          title: name
+        outcome:
+          type: string
+          title: outcome
+        leadId:
+          type: string
+          title: lead_id
+        startDate:
+          type:
+            - string
+            - "null"
+          title: start_date
+        targetDate:
+          type:
+            - string
+            - "null"
+          title: target_date
+        lifecycle:
+          type: string
+          title: lifecycle
+        canEdit:
+          type: boolean
+          title: can_edit
+        milestones:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.ProjectMilestone'
+          title: milestones
+        healthUpdates:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.ProjectHealthUpdate'
+          title: health_updates
+        latestHealthUpdateId:
+          type:
+            - string
+            - "null"
+          title: latest_health_update_id
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.ProjectMember'
+          title: members
+          description: Every row and count is scoped to issues the caller can read.
+        progress:
+          title: progress
+          $ref: '#/components/schemas/trogonai.board.v1.ProjectProgress'
+      title: BoardProject
+      additionalProperties: false
+    trogonai.board.v1.BoardProjects:
+      type: object
+      properties:
+        projects:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.BoardProject'
+          title: projects
+      title: BoardProjects
+      additionalProperties: false
     trogonai.board.v1.BoardWorkflow:
       type: object
       properties:
@@ -6225,6 +6499,82 @@ components:
           type: string
           title: schedule_id
       title: CancelScheduleRequest
+      additionalProperties: false
+    trogonai.board.v1.ChangeBoardProjectRequest:
+      type: object
+      allOf:
+        - properties:
+            boardId:
+              type: string
+              title: board_id
+            projectId:
+              type: string
+              title: project_id
+            ifRevision:
+              type:
+                - integer
+                - string
+              title: if_revision
+              format: int64
+        - oneOf:
+            - type: object
+              properties:
+                details:
+                  title: details
+                  $ref: '#/components/schemas/trogonai.board.v1.ProjectDetails'
+              title: details
+              required:
+                - details
+            - type: object
+              properties:
+                healthUpdate:
+                  title: health_update
+                  $ref: '#/components/schemas/trogonai.board.v1.PostProjectHealth'
+              title: health_update
+              required:
+                - healthUpdate
+            - type: object
+              properties:
+                lifecycle:
+                  type: string
+                  title: lifecycle
+                  description: active, completed or archived
+              title: lifecycle
+              required:
+                - lifecycle
+            - type: object
+              properties:
+                link:
+                  title: link
+                  $ref: '#/components/schemas/trogonai.board.v1.ProjectLinks'
+              title: link
+              required:
+                - link
+            - type: object
+              properties:
+                removeMilestone:
+                  type: string
+                  title: remove_milestone
+              title: remove_milestone
+              required:
+                - removeMilestone
+            - type: object
+              properties:
+                saveMilestone:
+                  title: save_milestone
+                  $ref: '#/components/schemas/trogonai.board.v1.ProjectMilestone'
+              title: save_milestone
+              required:
+                - saveMilestone
+            - type: object
+              properties:
+                unlink:
+                  title: unlink
+                  $ref: '#/components/schemas/trogonai.board.v1.ProjectIssueRef'
+              title: unlink
+              required:
+                - unlink
+      title: ChangeBoardProjectRequest
       additionalProperties: false
     trogonai.board.v1.ChangeIssueCollaborationRequest:
       type: object
@@ -6810,6 +7160,39 @@ components:
           title: attachments
           description: Responses include descriptors for attachments visible to the reader.
       title: Content
+      additionalProperties: false
+    trogonai.board.v1.CreateBoardProjectRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        projectId:
+          type:
+            - string
+            - "null"
+          title: project_id
+          description: Supply a stable bpr- identifier when retrying a creation.
+        name:
+          type: string
+          title: name
+        outcome:
+          type: string
+          title: outcome
+        leadId:
+          type: string
+          title: lead_id
+        startDate:
+          type:
+            - string
+            - "null"
+          title: start_date
+        targetDate:
+          type:
+            - string
+            - "null"
+          title: target_date
+      title: CreateBoardProjectRequest
       additionalProperties: false
     trogonai.board.v1.CreateBoardWorkflowStepRequest:
       type: object
@@ -7831,6 +8214,17 @@ components:
           type: string
           title: cursor
       title: GetBoardEventRequest
+      additionalProperties: false
+    trogonai.board.v1.GetBoardProjectRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        projectId:
+          type: string
+          title: project_id
+      title: GetBoardProjectRequest
       additionalProperties: false
     trogonai.board.v1.GetBoardRequest:
       type: object
@@ -10426,6 +10820,14 @@ components:
           title: page_size
       title: ListArtifactVersionsRequest
       additionalProperties: false
+    trogonai.board.v1.ListBoardProjectsRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+      title: ListBoardProjectsRequest
+      additionalProperties: false
     trogonai.board.v1.ListGatewayBindingsRequest:
       type: object
       properties:
@@ -11315,6 +11717,24 @@ components:
           title: value
       title: LabelsEntry
       additionalProperties: false
+    trogonai.board.v1.PostProjectHealth:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        health:
+          type: string
+          title: health
+          description: on_track, at_risk or off_track
+        explanation:
+          type: string
+          title: explanation
+        occurredOn:
+          type: string
+          title: occurred_on
+      title: PostProjectHealth
+      additionalProperties: false
     trogonai.board.v1.PrepareIssueCloneRequest:
       type: object
       properties:
@@ -11343,6 +11763,171 @@ components:
             - "null"
           title: from
       title: PreviousIssueStateReason
+      additionalProperties: false
+    trogonai.board.v1.ProjectDetails:
+      type: object
+      properties:
+        name:
+          type:
+            - string
+            - "null"
+          title: name
+        outcome:
+          type:
+            - string
+            - "null"
+          title: outcome
+        leadId:
+          type:
+            - string
+            - "null"
+          title: lead_id
+        startDate:
+          type:
+            - string
+            - "null"
+          title: start_date
+          description: Omit to keep a date, or send an empty string to clear it.
+        targetDate:
+          type:
+            - string
+            - "null"
+          title: target_date
+      title: ProjectDetails
+      additionalProperties: false
+    trogonai.board.v1.ProjectHealthUpdate:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        author:
+          type: string
+          title: author
+        health:
+          type: string
+          title: health
+        explanation:
+          type: string
+          title: explanation
+        occurredOn:
+          type: string
+          title: occurred_on
+        createdAtMs:
+          type:
+            - integer
+            - string
+          title: created_at_ms
+          format: int64
+      title: ProjectHealthUpdate
+      additionalProperties: false
+    trogonai.board.v1.ProjectIssueRef:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        issueId:
+          type: string
+          title: issue_id
+        plannedStartDate:
+          type:
+            - string
+            - "null"
+          title: planned_start_date
+        plannedTargetDate:
+          type:
+            - string
+            - "null"
+          title: planned_target_date
+      title: ProjectIssueRef
+      additionalProperties: false
+    trogonai.board.v1.ProjectLinks:
+      type: object
+      properties:
+        issues:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.ProjectIssueRef'
+          title: issues
+      title: ProjectLinks
+      additionalProperties: false
+    trogonai.board.v1.ProjectMember:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        issueId:
+          type: string
+          title: issue_id
+        number:
+          type:
+            - integer
+            - string
+          title: number
+          format: int64
+        title:
+          type: string
+          title: title
+        status:
+          title: status
+          $ref: '#/components/schemas/trogonai.board.v1.IssueStatus'
+        workflowStepId:
+          type:
+            - string
+            - "null"
+          title: workflow_step_id
+        plannedStartDate:
+          type:
+            - string
+            - "null"
+          title: planned_start_date
+        plannedTargetDate:
+          type:
+            - string
+            - "null"
+          title: planned_target_date
+      title: ProjectMember
+      additionalProperties: false
+    trogonai.board.v1.ProjectMilestone:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        name:
+          type: string
+          title: name
+        date:
+          type: string
+          title: date
+        position:
+          type: integer
+          title: position
+      title: ProjectMilestone
+      additionalProperties: false
+    trogonai.board.v1.ProjectProgress:
+      type: object
+      properties:
+        calculationScope:
+          type: string
+          title: calculation_scope
+        visibleMembers:
+          type: integer
+          title: visible_members
+        eligibleMembers:
+          type: integer
+          title: eligible_members
+        completedMembers:
+          type: integer
+          title: completed_members
+        percentCompleted:
+          type:
+            - integer
+            - "null"
+          title: percent_completed
+      title: ProjectProgress
       additionalProperties: false
     trogonai.board.v1.ProposeIssueSuggestionRequest:
       type: object

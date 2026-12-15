@@ -7,7 +7,7 @@
 <label>Board ID<input name="board" required placeholder="brd-…" autocomplete="off"></label>
 <label>Access token<input name="token" type="password" required autocomplete="off"></label>
 <button class="primary">Connect</button><button id="connectInbox" type="button">Open my issues</button></form></section>
-<section id="workspace" hidden><div class="heading"><div><p class="eyebrow">Workspace</p><h1>Issues</h1></div><button class="primary" id="new">New issue</button></div>
+<section id="workspace" hidden><div class="heading"><div><p class="eyebrow">Workspace</p><h1>Issues</h1></div><div class="actions"><button id="projects">Projects</button><button class="primary" id="new">New issue</button></div></div>
 <div id="repositoryLayout"><aside id="viewSidebar"><button id="toggleViews" type="button" aria-controls="views" aria-expanded="true">Collapse saved views</button><nav aria-label="Saved issue views" id="views"></nav></aside><div class="repository-content">
 <div class="tools"><form id="search"><input name="query" aria-label="Filter issues" placeholder="Search issues" type="search"><button>Search</button></form><label for="layout">Layout</label><select id="layout"><option value="board">Board</option><option value="list">List</option></select><button id="configure" type="button">View options</button><button id="githubAutomation" type="button">GitHub automation</button><button id="workflow" type="button" hidden>Workflow</button><button id="save">Save view</button><button id="pinView" type="button" hidden>Pin view</button><button id="remove" hidden>Delete view</button></div>
 <form id="bulk" hidden><strong id="selection"></strong>
@@ -36,6 +36,13 @@
 <div class="actions"><button type="button" data-close>Cancel</button><button class="primary">Apply options</button></div>
 </form></dialog>
 <dialog id="viewEditor"><form id="viewForm"><h2>Save view</h2><label>Name<input name="name" required maxlength="160"></label><label>Visibility<select name="scope"><option value="personal">Personal</option><option value="shared">Shared with this board</option></select></label><div class="actions"><button type="button" data-close>Cancel</button><button class="primary">Save</button></div></form></dialog>
+<dialog id="projectsDialog" aria-labelledby="projectsHeading">
+  <div class="heading"><h2 id="projectsHeading">Projects</h2><div class="actions">
+    <button type="button" id="refreshProjects">Refresh</button><button type="button" data-close>Close</button>
+  </div></div>
+  <div class="tools"><select id="projectPicker" aria-label="Project"></select><button type="button" id="newProject">New project</button></div>
+  <div id="projectPanel"></div>
+</dialog>
 <dialog id="workflowEditor" aria-labelledby="workflowHeading"><h2 id="workflowHeading">Workflow</h2><p id="workflowRevision"></p><div id="workflowSteps"></div>
 <form id="workflowAdd"><h3>Add a step</h3><label>Step name<input name="name" required maxlength="128"></label><label>Base status<select name="baseStatus"><option value="ISSUE_STATUS_BACKLOG">Backlog</option><option value="ISSUE_STATUS_TODO">Todo</option><option value="ISSUE_STATUS_IN_PROGRESS">In progress</option><option value="ISSUE_STATUS_IN_REVIEW">In review</option><option value="ISSUE_STATUS_DONE">Done</option><option value="ISSUE_STATUS_NOT_PLANNED">Not planned</option><option value="ISSUE_STATUS_DUPLICATE">Duplicate</option></select></label><label>Position<input name="position" type="number" min="0" value="0" required></label><label class="inline"><input name="makeDefault" type="checkbox">Default for this base status</label><div class="actions"><button type="button" data-close>Close</button><button class="primary">Add step</button></div></form>
 <details id="retiredWorkflow" hidden><summary>Retired steps</summary><div id="retiredSteps"></div></details></dialog>

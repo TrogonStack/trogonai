@@ -213,6 +213,15 @@ impl Gateway {
                 axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/board.js"))),
             )
             .route(
+                "/projects.js",
+                axum::routing::get(async || {
+                    (
+                        [("content-type", "text/javascript")],
+                        include_str!("../web/projects.js"),
+                    )
+                }),
+            )
+            .route(
                 "/github-automation.js",
                 axum::routing::get(async || {
                     (

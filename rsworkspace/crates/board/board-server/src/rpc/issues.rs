@@ -29,7 +29,7 @@ fn status_in(value: buffa::EnumValue<api::IssueStatus>) -> RpcResult<IssueStatus
     })
 }
 
-fn status_out(value: &IssueStatus) -> api::IssueStatus {
+pub(super) fn status_out(value: &IssueStatus) -> api::IssueStatus {
     match value {
         IssueStatus::Backlog => api::IssueStatus::Backlog,
         IssueStatus::Todo => api::IssueStatus::Todo,
