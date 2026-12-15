@@ -26,6 +26,7 @@ struct ToolInvocationFailure {
 struct BoardTools {
     client: BoardClient,
     tools: Vec<Tool>,
+    default_board: Option<String>,
 }
 include!(concat!(env!("OUT_DIR"), "/methods.rs"));
 
@@ -51,7 +52,26 @@ fn rewrite_refs(value: &mut Value, refs: &mut BTreeSet<String>) {
     }
 }
 
-fn tools() -> Result<Vec<Tool>> {
+const BOARD_ID_FORMAT: &str =
+    "`brd-` followed by 26 lowercase ULID characters, such as `brd-01hzx3k5m7n9p1q3r5s7t9v0w2`";
+
+/// Whether a tool addresses one board: its `boardId` is a plain string, not the optional filter some tools take.
+fn takes_board(schema: &Map<String, Value>) -> bool {
+    schema
+        .get("properties")
+        .and_then(|properties| properties.get("boardId"))
+        .and_then(|board| board.get("type"))
+        .is_some_and(|kind| kind == "string")
+}
+
+fn board_id_help(default_board: Option<&str>) -> String {
+    match default_board {
+        Some(board) => format!("The board ID: {BOARD_ID_FORMAT}. Optional here: defaults to `{board}`."),
+        None => format!("Required. The board ID: {BOARD_ID_FORMAT}."),
+    }
+}
+
+fn tools(default_board: Option<&str>) -> Result<Vec<Tool>> {
     let doc: Value = serde_yaml_ng::from_str(include_str!("../../board-client/openapi.yaml"))?;
     let schemas = doc
         .pointer("/components/schemas")
@@ -76,15 +96,58 @@ fn tools() -> Result<Vec<Tool>> {
             if !defs.is_empty() {
                 schema.insert("$defs".into(), serde_json::to_value(defs)?);
             }
+            if takes_board(&schema)
+                && let Some(Value::Object(board)) = schema.get_mut("properties").and_then(|p| p.get_mut("boardId"))
+            {
+                board.insert("description".into(), board_id_help(default_board).into());
+            }
             Ok(Tool::new(name, description, schema))
         })
         .collect()
 }
 
+fn instructions(default_board: Option<&str>) -> String {
+    let board = match default_board {
+        Some(board) => format!("The default board is `{board}`: leave boardId out and every board tool uses it."),
+        None => format!(
+            "This server has no default board, so pass boardId ({BOARD_ID_FORMAT}) on every call; \
+             the operator can set BOARD_ID to make one the default."
+        ),
+    };
+    format!(
+        "{board} To work on tasks: board_get_board lists the board's channels (board_list_tasks with channel `*` \
+         shows tasks in all of them); board_claim_next with a channel claims a ready task and returns its \
+         threadId and lease epoch; do the work; then board_change_task with that threadId and the epoch, as \
+         complete, completeWithReply or fail. Then board_wait after the last cursor for more work."
+    )
+}
+
+impl BoardTools {
+    /// Fill a missing `boardId` from the default board, or say how to find one.
+    fn with_board(&self, tool: &Tool, args: &mut Map<String, Value>) -> Result<()> {
+        if !takes_board(&tool.input_schema)
+            || args
+                .get("boardId")
+                .and_then(Value::as_str)
+                .is_some_and(|b| !b.is_empty())
+        {
+            return Ok(());
+        }
+        let board = self.default_board.as_deref().with_context(|| {
+            format!(
+                "boardId is required: this server has no default board. Pass the board ID ({BOARD_ID_FORMAT}); \
+                 ask the operator which board to use, or have them set BOARD_ID on the Board MCP server"
+            )
+        })?;
+        args.insert("boardId".into(), board.into());
+        Ok(())
+    }
+}
+
 impl ServerHandler for BoardTools {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_instructions("Read a channel, claim ready work, report its outcome with the lease epoch, then wait after the last cursor.")
+            .with_instructions(instructions(self.default_board.as_deref()))
     }
     async fn list_tools(
         &self,
@@ -98,13 +161,15 @@ impl ServerHandler for BoardTools {
         params: CallToolRequestParams,
         _: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        if !self.tools.iter().any(|t| t.name == params.name) {
+        let Some(tool) = self.tools.iter().find(|t| t.name == params.name) else {
             return Err(ErrorData::invalid_params("unknown Board tool", None));
-        }
-        let result = match self
-            .invoke(&params.name, Value::Object(params.arguments.unwrap_or_default()))
-            .await
-        {
+        };
+        let mut args = params.arguments.unwrap_or_default();
+        let outcome = match self.with_board(tool, &mut args) {
+            Ok(()) => self.invoke(&params.name, Value::Object(args)).await,
+            Err(error) => Err(error),
+        };
+        let result = match outcome {
             Ok(value) => CallToolResult::structured(value),
             Err(error) => CallToolResult::structured_error(
                 serde_json::to_value(ToolInvocationFailure {
@@ -128,9 +193,11 @@ async fn main() -> Result<()> {
         SystemEnv.var("BOARD_TOKEN").ok().as_deref(),
         SystemEnv.var("BOARD_PROFILE").ok().as_deref(),
     )?;
+    let default_board = SystemEnv.var("BOARD_ID").ok().filter(|board| !board.is_empty());
     BoardTools {
         client,
-        tools: tools()?,
+        tools: tools(default_board.as_deref())?,
+        default_board,
     }
     .serve(rmcp::transport::stdio())
     .await?

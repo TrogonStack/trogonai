@@ -52,6 +52,7 @@ impl Authority for AuthorityFixture {
 }
 
 struct Mcp {
+    instructions: String,
     process: Child,
     input: ChildStdin,
     output: Lines<BufReader<ChildStdout>>,
@@ -59,7 +60,15 @@ struct Mcp {
 
 impl Mcp {
     async fn open(endpoint: &str, credential: &str) -> Result<Self> {
-        let mut process = Command::new(env!("CARGO_BIN_EXE_board-mcp"))
+        Self::open_on(endpoint, credential, None).await
+    }
+    async fn open_on(endpoint: &str, credential: &str, default_board: Option<&str>) -> Result<Self> {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_board-mcp"));
+        match default_board {
+            Some(board) => command.env("BOARD_ID", board),
+            None => command.env_remove("BOARD_ID"),
+        };
+        let mut process = command
             .env("BOARD_ENDPOINT", endpoint)
             .env("BOARD_TOKEN", credential)
             .env_remove("BOARD_PROFILE")
@@ -70,9 +79,15 @@ impl Mcp {
             .spawn()?;
         let input = process.stdin.take().context("MCP stdin")?;
         let output = BufReader::new(process.stdout.take().context("MCP stdout")?).lines();
-        let mut mcp = Self { process, input, output };
+        let mut mcp = Self {
+            instructions: String::new(),
+            process,
+            input,
+            output,
+        };
         let init=mcp.request(1,"initialize",json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"board-test","version":"1"}})).await?;
         assert_eq!(init["protocolVersion"], "2025-11-25");
+        mcp.instructions = init["instructions"].as_str().context("server instructions")?.to_owned();
         mcp.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
             .await?;
         Ok(mcp)
@@ -350,11 +365,92 @@ async fn stdio_discovery_and_authorized_tools_use_real_gateway_and_jetstream() -
     );
     let matches = authorized.request(33,"tools/call",json!({"name":"board_discover_issues","arguments":{"filter":{"tenantFields":{"zones":{"multiSelect":{"values":["b"]}}}}}})).await?;
     assert_eq!(matches["structuredContent"]["issues"][0]["boardId"], board);
+    let mut defaulted = Mcp::open_on(&endpoint, &fixture.0, Some(&board)).await?;
+    assert!(defaulted.instructions.contains(&format!("default board is `{board}`")));
+    assert!(authorized.instructions.contains("no default board"));
+    let list = defaulted.request(2, "tools/list", json!({})).await?;
+    let claim = list["tools"]
+        .as_array()
+        .and_then(|tools| tools.iter().find(|tool| tool["name"] == "board_claim_next"))
+        .context("claim tool")?;
+    assert!(claim["description"].as_str().is_some_and(|d| d.contains("lease epoch")));
+    assert!(
+        claim["inputSchema"]["properties"]["boardId"]["description"]
+            .as_str()
+            .is_some_and(|d| d.contains(&format!("defaults to `{board}`")))
+    );
+    assert!(
+        claim["inputSchema"]["properties"]["channel"]["description"]
+            .as_str()
+            .is_some_and(|d| d.contains("Required"))
+    );
+    let found = defaulted
+        .request(3, "tools/call", json!({"name":"board_get_board","arguments":{}}))
+        .await?;
+    assert_eq!(found["structuredContent"]["name"], "MCP board");
+    assert!(
+        found["structuredContent"]["channels"]
+            .as_array()
+            .is_some_and(|c| !c.is_empty())
+    );
+    let no_channel = defaulted
+        .request(
+            4,
+            "tools/call",
+            json!({"name":"board_claim_next","arguments":{"waitMs":"0"}}),
+        )
+        .await?;
+    assert_eq!(no_channel["isError"], true);
+    let message = no_channel["structuredContent"]["error"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("invalid channel path") && message.contains("channel `*`"),
+        "{message}"
+    );
+    let claimed = defaulted
+        .request(
+            5,
+            "tools/call",
+            json!({"name":"board_claim_next","arguments":{"channel":"work","waitMs":"0"}}),
+        )
+        .await?;
+    // The default board reached the server: nothing rejected the call locally for its board ID.
+    let claimed_error = claimed["structuredContent"]["error"].as_str().unwrap_or_default();
+    assert!(
+        !claimed_error.contains("boardId is required") && !claimed_error.contains("invalid board id"),
+        "{claimed}"
+    );
+    let no_board = authorized
+        .request(
+            34,
+            "tools/call",
+            json!({"name":"board_claim_next","arguments":{"channel":"work"}}),
+        )
+        .await?;
+    assert_eq!(no_board["isError"], true);
+    let message = no_board["structuredContent"]["error"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("boardId is required") && message.contains("BOARD_ID"),
+        "{message}"
+    );
+    let bad_board = authorized
+        .request(
+            35,
+            "tools/call",
+            json!({"name":"board_claim_next","arguments":{"boardId":"brd-1767225600","channel":"work"}}),
+        )
+        .await?;
+    assert_eq!(bad_board["isError"], true);
+    let message = bad_board["structuredContent"]["error"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("`brd-` followed by 26 lowercase ULID characters"),
+        "{message}"
+    );
     let mut untrusted = Mcp::open(&endpoint, &Ulid::generate().to_string()).await?;
     let denied = untrusted.request(2, "tools/call", params).await?;
     assert_eq!(denied["isError"], true);
     assert!(denied["structuredContent"].get("name").is_none());
     authorized.close().await?;
+    defaulted.close().await?;
     untrusted.close().await?;
     service.abort();
     Ok(())

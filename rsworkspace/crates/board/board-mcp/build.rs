@@ -4,22 +4,40 @@ mod descriptor;
 use anyhow::{Context, Result};
 use heck::ToSnakeCase;
 use prost::Message;
-use prost_types::FileDescriptorSet;
+use prost_types::{FileDescriptorProto, FileDescriptorSet};
 use std::fs;
+
+/// The leading comment of an RPC, on one line.
+fn description(file: &FileDescriptorProto, service: usize, method: usize) -> Option<String> {
+    // Field numbers of FileDescriptorProto.service and ServiceDescriptorProto.method.
+    let path = [6, i32::try_from(service).ok()?, 2, i32::try_from(method).ok()?];
+    let location = file
+        .source_code_info
+        .as_ref()?
+        .location
+        .iter()
+        .find(|l| l.path == path)?;
+    let text = location
+        .leading_comments()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!text.is_empty()).then_some(text)
+}
 
 fn main() -> Result<()> {
     let out = descriptor::output_directory()?;
     let descriptor = descriptor::board_descriptor()?;
     let set = FileDescriptorSet::decode(fs::read(descriptor)?.as_slice())?;
-    let service = set
+    let (file, service_index, service) = set
         .file
         .iter()
-        .flat_map(|f| &f.service)
-        .find(|s| s.name() == "BoardService")
+        .flat_map(|f| f.service.iter().enumerate().map(move |(i, s)| (f, i, s)))
+        .find(|(_, _, s)| s.name() == "BoardService")
         .context("missing BoardService descriptor")?;
     let mut methods = Vec::new();
     let mut arms = Vec::new();
-    for method in &service.method {
+    for (method_index, method) in service.method.iter().enumerate() {
         // A delegated credential belongs to an SDK transport, never a tool result.
         if method.name() == "NarrowHandle" {
             continue;
@@ -32,11 +50,9 @@ fn main() -> Result<()> {
             .context("missing input message name")?
             .1;
         let schema = method.input_type().trim_start_matches('.');
-        let help = if method.server_streaming() {
-            "Returns the next event on the feed. Continue from its cursor."
-        } else {
-            method.name()
-        };
+        // A tool is only as useful as its description: the proto comment on the RPC is the single source.
+        let help = description(file, service_index, method_index)
+            .with_context(|| format!("RPC {} needs a leading comment describing it", method.name()))?;
         methods.push(format!("({name:?},{schema:?},{help:?})"));
         let request = format!("serde_json::from_value::<api::{input}>(args)?");
         if method.server_streaming() {

@@ -97,13 +97,29 @@ fn valid_id(value: &str, prefix: &str) -> bool {
 pub struct InvalidRequestError(pub &'static str);
 pub use InvalidRequestError as InvalidRequest;
 
+macro_rules! ulid_form {
+    () => {
+        "26 lowercase ULID characters (digits and letters except i, l, o, u; the first is 0-7)"
+    };
+}
+const INVALID_BOARD_ID: &str = concat!(
+    "invalid board id: expected `brd-` followed by ",
+    ulid_form!(),
+    ", such as brd-01hzx3k5m7n9p1q3r5s7t9v0w2. Use the board ID you were given; a guessed one never matches"
+);
+const INVALID_THREAD_ID: &str = concat!(
+    "invalid thread id: expected `thr-` followed by ",
+    ulid_form!(),
+    ", such as thr-01hzx3k5m7n9p1q3r5s7t9v0w2. ListTasks or ListThreads returns the thread IDs of a board"
+);
+
 pub fn board_id(value: &str) -> Result<()> {
-    ensure!(valid_id(value, "brd-"), InvalidRequest("invalid board id"));
+    ensure!(valid_id(value, "brd-"), InvalidRequest(INVALID_BOARD_ID));
     Ok(())
 }
 
 pub(crate) fn thread_id(value: &str) -> Result<()> {
-    ensure!(valid_id(value, "thr-"), InvalidRequest("invalid thread id"));
+    ensure!(valid_id(value, "thr-"), InvalidRequest(INVALID_THREAD_ID));
     Ok(())
 }
 
