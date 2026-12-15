@@ -85,10 +85,10 @@ impl Fixture {
             .bind_gateway_location(&manager, integration(), location(), BOARD)
             .await?;
         let mut revision = 0;
-        for (id, base_status) in [
-            ("implementing", WorkflowBaseStatus::InProgress),
-            ("review-step", WorkflowBaseStatus::InReview),
-            ("done-step", WorkflowBaseStatus::Done),
+        for (id, base_status, position) in [
+            ("implementing", WorkflowBaseStatus::InProgress, 3),
+            ("review-step", WorkflowBaseStatus::InReview, 4),
+            ("done-step", WorkflowBaseStatus::Done, 5),
         ] {
             revision = store
                 .change_workflow(
@@ -99,7 +99,7 @@ impl Fixture {
                         step_id: WorkflowStepId::parse(id)?,
                         name: id.into(),
                         base_status,
-                        position: None,
+                        position: Some(position),
                         make_default: false,
                     },
                 )
