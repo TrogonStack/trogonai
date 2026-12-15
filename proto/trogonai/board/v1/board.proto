@@ -403,6 +403,39 @@ service BoardService {
   rpc ReadIssueNotifications(ReadIssueNotificationsRequest) returns (ReadEventsResponse) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/notifications"};
   }
+  rpc ReadInbox(ReadInboxRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/inbox"};
+  }
+  rpc MarkInboxRead(MarkInboxReadRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/inbox:markRead"
+      body: "*"
+    };
+  }
+  rpc AcknowledgeInbox(MarkInboxReadRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/inbox:acknowledge"
+      body: "*"
+    };
+  }
+  rpc DismissInboxItem(DismissInboxItemRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/inbox:dismiss"
+      body: "*"
+    };
+  }
+  rpc SnoozeInboxItem(SnoozeInboxItemRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/inbox:snooze"
+      body: "*"
+    };
+  }
+  rpc SetInboxReminder(SetInboxReminderRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/inbox:remind"
+      body: "*"
+    };
+  }
   rpc NarrowHandle(NarrowHandleRequest) returns (NarrowHandleResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/handles:narrow"
@@ -1836,6 +1869,78 @@ message ReadIssueNotificationsRequest {
   string issue_id = 2;
   optional string after = 3;
   uint32 limit = 4;
+}
+
+message ReadInboxRequest {
+  string board_id = 1;
+  bool include_read = 2;
+  bool include_snoozed = 3;
+  bool include_dismissed = 4;
+  uint32 limit = 5;
+}
+
+message MarkInboxReadRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  // Acknowledge only attention through this recipient-local revision.
+  optional uint64 through_revision = 3;
+  // Optional optimistic-concurrency guard on the item's current revision.
+  optional uint64 if_revision = 4;
+}
+
+message DismissInboxItemRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  optional uint64 through_revision = 3;
+  optional uint64 if_revision = 4;
+}
+
+message SnoozeInboxItemRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  // Zero clears the snooze.
+  uint64 until_ms = 3;
+  optional uint64 if_revision = 4;
+}
+
+message SetInboxReminderRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  // Stable retry identity. When omitted, the server derives one from the
+  // issue and requested time.
+  optional string reminder_id = 3;
+  uint64 remind_at_ms = 4;
+}
+
+message InboxReason {
+  string kind = 1;
+  string source_id = 2;
+  string actor = 3;
+  optional string comment_id = 4;
+  string cursor = 5;
+  string preview = 6;
+  uint64 occurred_at_ms = 7;
+  uint64 revision = 8;
+}
+
+message InboxItem {
+  string issue_id = 1;
+  uint64 issue_number = 2;
+  string title = 3;
+  uint64 revision = 4;
+  bool unread = 5;
+  bool dismissed = 6;
+  optional uint64 snooze_until_ms = 7;
+  string preview = 8;
+  string link = 9;
+  string thread_id = 10;
+  optional string comment_id = 11;
+  repeated InboxReason reasons = 12;
+}
+
+message ReadInboxResponse {
+  uint64 unread_count = 1;
+  repeated InboxItem items = 2;
 }
 
 enum MetadataKind {

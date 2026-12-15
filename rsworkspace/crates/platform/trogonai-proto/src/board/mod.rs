@@ -3,6 +3,7 @@ mod codec;
 pub mod forms;
 pub mod gateway_ingress;
 pub mod handles;
+pub mod inbox;
 pub mod pull_watchers;
 pub mod reactors;
 pub mod relationships;

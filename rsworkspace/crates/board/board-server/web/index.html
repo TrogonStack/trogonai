@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Issues · Board</title><link rel="stylesheet" href="/board.css"><script src="/board.js" type="module"></script></head>
 <body>
-<header><strong class="brand">Board</strong><span class="divider">/</span><span id="repository">Issues</span><a id="channelInspector" href="/board/inspect">Channels</a><button id="inbox" hidden>My issues</button><button id="disconnect" hidden>Disconnect</button></header>
+<header><strong class="brand">Board</strong><span class="divider">/</span><span id="repository">Issues</span><a id="channelInspector" href="/board/inspect">Channels</a><button id="attention" aria-label="Inbox" hidden>Inbox <span id="attentionCount" aria-hidden="true" hidden></span></button><button id="inbox" hidden>My issues</button><button id="disconnect" hidden>Disconnect</button></header>
 <main>
 <section id="connect"><h1>Open a board</h1><form id="credentials">
 <label>Board ID<input name="board" required placeholder="brd-…" autocomplete="off"></label>
@@ -52,4 +52,7 @@
   <div id="githubAutomationBody"></div>
   <div class="actions"><button type="button" data-close>Close</button></div>
 </dialog>
+<dialog id="inboxPanel" aria-labelledby="attentionTitle"><h2 id="attentionTitle">Inbox</h2>
+<p id="inboxSummary" role="status"></p><ul id="inboxItems" class="inbox-items"></ul>
+<div class="actions"><button type="button" id="refreshInbox">Refresh</button><button type="button" data-close>Close</button></div></dialog>
 </body></html>

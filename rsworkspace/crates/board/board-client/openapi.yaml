@@ -653,6 +653,280 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/trogonai.board.v1.NarrowHandleResponse'
+  /v1/boards/{boardId}/inbox:
+    get:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: ReadInbox
+      operationId: trogonai.board.v1.BoardService.ReadInbox
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: includeRead
+          in: query
+          schema:
+            type: boolean
+            title: include_read
+        - name: includeSnoozed
+          in: query
+          schema:
+            type: boolean
+            title: include_snoozed
+        - name: includeDismissed
+          in: query
+          schema:
+            type: boolean
+            title: include_dismissed
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            title: limit
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.ReadInboxResponse'
+  /v1/boards/{boardId}/inbox:acknowledge:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: AcknowledgeInbox
+      operationId: trogonai.board.v1.BoardService.AcknowledgeInbox
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                issueId:
+                  type: string
+                  title: issue_id
+                throughRevision:
+                  type:
+                    - integer
+                    - string
+                    - "null"
+                  title: through_revision
+                  format: int64
+                  description: Acknowledge only attention through this recipient-local revision.
+                ifRevision:
+                  type:
+                    - integer
+                    - string
+                    - "null"
+                  title: if_revision
+                  format: int64
+                  description: Optional optimistic-concurrency guard on the item's current revision.
+              title: MarkInboxReadRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.ReadInboxResponse'
+  /v1/boards/{boardId}/inbox:dismiss:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: DismissInboxItem
+      operationId: trogonai.board.v1.BoardService.DismissInboxItem
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                issueId:
+                  type: string
+                  title: issue_id
+                throughRevision:
+                  type:
+                    - integer
+                    - string
+                    - "null"
+                  title: through_revision
+                  format: int64
+                ifRevision:
+                  type:
+                    - integer
+                    - string
+                    - "null"
+                  title: if_revision
+                  format: int64
+              title: DismissInboxItemRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.ReadInboxResponse'
+  /v1/boards/{boardId}/inbox:markRead:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: MarkInboxRead
+      operationId: trogonai.board.v1.BoardService.MarkInboxRead
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                issueId:
+                  type: string
+                  title: issue_id
+                throughRevision:
+                  type:
+                    - integer
+                    - string
+                    - "null"
+                  title: through_revision
+                  format: int64
+                  description: Acknowledge only attention through this recipient-local revision.
+                ifRevision:
+                  type:
+                    - integer
+                    - string
+                    - "null"
+                  title: if_revision
+                  format: int64
+                  description: Optional optimistic-concurrency guard on the item's current revision.
+              title: MarkInboxReadRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.ReadInboxResponse'
+  /v1/boards/{boardId}/inbox:remind:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: SetInboxReminder
+      operationId: trogonai.board.v1.BoardService.SetInboxReminder
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                issueId:
+                  type: string
+                  title: issue_id
+                reminderId:
+                  type:
+                    - string
+                    - "null"
+                  title: reminder_id
+                  description: |-
+                    Stable retry identity. When omitted, the server derives one from the
+                     issue and requested time.
+                remindAtMs:
+                  type:
+                    - integer
+                    - string
+                  title: remind_at_ms
+                  format: int64
+              title: SetInboxReminderRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.ReadInboxResponse'
+  /v1/boards/{boardId}/inbox:snooze:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: SnoozeInboxItem
+      operationId: trogonai.board.v1.BoardService.SnoozeInboxItem
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                issueId:
+                  type: string
+                  title: issue_id
+                untilMs:
+                  type:
+                    - integer
+                    - string
+                  title: until_ms
+                  format: int64
+                  description: Zero clears the snooze.
+                ifRevision:
+                  type:
+                    - integer
+                    - string
+                    - "null"
+                  title: if_revision
+                  format: int64
+              title: SnoozeInboxItemRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.ReadInboxResponse'
   /v1/boards/{boardId}/issue-comments:
     get:
       tags:
@@ -6649,6 +6923,31 @@ components:
              record. When unset, the current record is used.
       title: DismissGatewayPoisonRecordRequest
       additionalProperties: false
+    trogonai.board.v1.DismissInboxItemRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        issueId:
+          type: string
+          title: issue_id
+        throughRevision:
+          type:
+            - integer
+            - string
+            - "null"
+          title: through_revision
+          format: int64
+        ifRevision:
+          type:
+            - integer
+            - string
+            - "null"
+          title: if_revision
+          format: int64
+      title: DismissInboxItemRequest
+      additionalProperties: false
     trogonai.board.v1.DismissedGatewayPoisonRecord:
       type: object
       properties:
@@ -7749,6 +8048,98 @@ components:
           type: boolean
           title: closed
       title: HierarchyIssue
+      additionalProperties: false
+    trogonai.board.v1.InboxItem:
+      type: object
+      properties:
+        issueId:
+          type: string
+          title: issue_id
+        issueNumber:
+          type:
+            - integer
+            - string
+          title: issue_number
+          format: int64
+        title:
+          type: string
+          title: title
+        revision:
+          type:
+            - integer
+            - string
+          title: revision
+          format: int64
+        unread:
+          type: boolean
+          title: unread
+        dismissed:
+          type: boolean
+          title: dismissed
+        snoozeUntilMs:
+          type:
+            - integer
+            - string
+            - "null"
+          title: snooze_until_ms
+          format: int64
+        preview:
+          type: string
+          title: preview
+        link:
+          type: string
+          title: link
+        threadId:
+          type: string
+          title: thread_id
+        commentId:
+          type:
+            - string
+            - "null"
+          title: comment_id
+        reasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.InboxReason'
+          title: reasons
+      title: InboxItem
+      additionalProperties: false
+    trogonai.board.v1.InboxReason:
+      type: object
+      properties:
+        kind:
+          type: string
+          title: kind
+        sourceId:
+          type: string
+          title: source_id
+        actor:
+          type: string
+          title: actor
+        commentId:
+          type:
+            - string
+            - "null"
+          title: comment_id
+        cursor:
+          type: string
+          title: cursor
+        preview:
+          type: string
+          title: preview
+        occurredAtMs:
+          type:
+            - integer
+            - string
+          title: occurred_at_ms
+          format: int64
+        revision:
+          type:
+            - integer
+            - string
+          title: revision
+          format: int64
+      title: InboxReason
       additionalProperties: false
     trogonai.board.v1.InitializeTenantIssueDefinitionsRequest:
       type: object
@@ -9819,6 +10210,33 @@ components:
           title: canonical
       title: MarkDuplicate
       additionalProperties: false
+    trogonai.board.v1.MarkInboxReadRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        issueId:
+          type: string
+          title: issue_id
+        throughRevision:
+          type:
+            - integer
+            - string
+            - "null"
+          title: through_revision
+          format: int64
+          description: Acknowledge only attention through this recipient-local revision.
+        ifRevision:
+          type:
+            - integer
+            - string
+            - "null"
+          title: if_revision
+          format: int64
+          description: Optional optimistic-concurrency guard on the item's current revision.
+      title: MarkInboxReadRequest
+      additionalProperties: false
     trogonai.board.v1.Message:
       type: object
       properties:
@@ -10401,6 +10819,42 @@ components:
           type: string
           title: cursor
       title: ReadEventsResponse
+      additionalProperties: false
+    trogonai.board.v1.ReadInboxRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        includeRead:
+          type: boolean
+          title: include_read
+        includeSnoozed:
+          type: boolean
+          title: include_snoozed
+        includeDismissed:
+          type: boolean
+          title: include_dismissed
+        limit:
+          type: integer
+          title: limit
+      title: ReadInboxRequest
+      additionalProperties: false
+    trogonai.board.v1.ReadInboxResponse:
+      type: object
+      properties:
+        unreadCount:
+          type:
+            - integer
+            - string
+          title: unread_count
+          format: int64
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.InboxItem'
+          title: items
+      title: ReadInboxResponse
       additionalProperties: false
     trogonai.board.v1.ReadIssueNotificationsRequest:
       type: object
@@ -11180,6 +11634,31 @@ components:
           title: enabled
       title: SetConnectorSync
       additionalProperties: false
+    trogonai.board.v1.SetInboxReminderRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        issueId:
+          type: string
+          title: issue_id
+        reminderId:
+          type:
+            - string
+            - "null"
+          title: reminder_id
+          description: |-
+            Stable retry identity. When omitted, the server derives one from the
+             issue and requested time.
+        remindAtMs:
+          type:
+            - integer
+            - string
+          title: remind_at_ms
+          format: int64
+      title: SetInboxReminderRequest
+      additionalProperties: false
     trogonai.board.v1.SetIssueSubscriptionRequest:
       type: object
       properties:
@@ -11229,6 +11708,31 @@ components:
             - "null"
           title: before
       title: SetParent
+      additionalProperties: false
+    trogonai.board.v1.SnoozeInboxItemRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        issueId:
+          type: string
+          title: issue_id
+        untilMs:
+          type:
+            - integer
+            - string
+          title: until_ms
+          format: int64
+          description: Zero clears the snooze.
+        ifRevision:
+          type:
+            - integer
+            - string
+            - "null"
+          title: if_revision
+          format: int64
+      title: SnoozeInboxItemRequest
       additionalProperties: false
     trogonai.board.v1.SubmitIssueFormRequest:
       type: object

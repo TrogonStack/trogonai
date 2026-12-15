@@ -6,6 +6,9 @@ pub(crate) const ORIGINAL_RECORDED_AT: &str = "transfer-original-recorded-at";
 
 /// Each thread subscription is one subject under this scope, keyed by its owner and thread digest.
 pub(crate) const SUBSCRIPTIONS_SCOPE: &str = "trogonai.board.v1.events.tenant.subscriptions";
+/// Each recipient's durable inbox is one subject under this scope, keyed by board and identity.
+pub(crate) const INBOX_SCOPE: &str = "trogonai.board.v1.events.tenant.inbox";
+pub(crate) const INBOX_SCAN_PAGE: usize = 256;
 /// Each idempotent request binding is one subject under this scope, keyed by its slot digest.
 pub(crate) const REQUESTS_SCOPE: &str = "trogonai.board.v1.events.tenant.requests";
 /// Each saved view catalog is one subject under this scope, keyed by its catalog path.
