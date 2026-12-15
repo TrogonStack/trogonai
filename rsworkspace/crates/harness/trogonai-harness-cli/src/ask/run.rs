@@ -2958,7 +2958,11 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         }
 
         if !options.continue_recovery && startup.credential.is_none() {
-            return missing_credential_result(&options.deps.write_stderr, startup.active_provider);
+            return missing_credential_result(
+                &options.deps.write_stderr,
+                startup.active_provider,
+                &startup.configured_providers,
+            );
         }
 
         let workspace_root = startup.workspace_root.as_path().to_path_buf();
@@ -3188,7 +3192,8 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         let credential = match resumed_credential.or_else(|| startup.credential.clone()) {
             Some(credential) => credential,
             None => {
-                let result = missing_credential_result(&ctx.deps.write_stderr, active_provider);
+                let result =
+                    missing_credential_result(&ctx.deps.write_stderr, active_provider, &startup.configured_providers);
                 ctx.shutdown().await;
                 return result;
             }
@@ -3866,10 +3871,14 @@ async fn resolve_client_version<T: HttpTransport + Clone + 'static>(
 /// # Errors
 ///
 /// Returns whatever the underlying write failed with.
-fn missing_credential_result(write_stderr: &WriteFn, provider: ProviderId) -> io::Result<PromptRunResult> {
+fn missing_credential_result(
+    write_stderr: &WriteFn,
+    provider: ProviderId,
+    configured: &dyn trogonai_harness_auth::configured_credentials::ConfiguredProviderCredentials,
+) -> io::Result<PromptRunResult> {
     write_stderr(&format!(
         "trogonai-agent ask: {}\n",
-        trogonai_harness_auth::missing_credential_message(provider)
+        trogonai_harness_auth::configured_credentials::missing_credential_help(provider, configured)
     ))?;
     Ok(PromptRunResult {
         final_verification: None,

@@ -1054,6 +1054,53 @@ fn a_run_with_no_resolvable_credential_never_starts_a_turn_through_the_shipped_e
 }
 
 #[test]
+fn a_configured_provider_without_its_key_is_named_with_the_variable_it_reads() {
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let environment = trogonai_harness_host::MapEnvironment::new();
+    let paths = ConfigPaths::in_home("/home/ada", "/w").expect("an absolute workspace root");
+    let files: Arc<dyn trogonai_harness_host::FileSystem> =
+        Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new());
+    let mut startup = futures_executor::block_on(trogonai_harness_agent::startup_state::load_startup_state(
+        &paths,
+        None,
+        files,
+        &environment,
+        "model",
+        MaxAgentSteps::from_count(4),
+        &resolver,
+    ))
+    .expect("resolving startup state with nothing configured is not itself an error");
+    startup.active_provider = ProviderId::parse("openrouter").expect("the built-in openrouter provider");
+    assert!(startup.credential.is_none());
+
+    let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> =
+        Rc::new(|_ctx, _sink, _lifecycle, _runtime_config, _prompt| {
+            Box::pin(async move {
+                panic!("a run with no key for its provider must never reach the turn loop");
+                #[allow(unreachable_code)]
+                Ok(())
+            }) as Pin<Box<dyn std::future::Future<Output = Result<(), ProcessQueuedPromptError>>>>
+        });
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(process);
+    deps.load_startup_state = Rc::new(move |_model, _steps, _run| Ok(startup.clone()));
+    let (write_stderr, stderr) = capturing_write();
+    deps.write_stderr = write_stderr;
+
+    let code = run_with_deps(&["hello".to_owned()], config_deps.config(&resolver), deps)
+        .expect("a missing key is a reported result, not a raised error");
+
+    assert_eq!(code, 3);
+    assert_eq!(
+        stderr
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_str(),
+        "trogonai-agent ask: Provider openrouter has no key. Set OPENROUTER_API_KEY, or save a key with trogonai-agent setup openrouter.\n"
+    );
+}
+
+#[test]
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     expect(
