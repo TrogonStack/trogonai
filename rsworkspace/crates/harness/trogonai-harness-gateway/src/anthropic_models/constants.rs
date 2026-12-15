@@ -13,3 +13,6 @@ pub(crate) const DESCRIBE_TIMEOUT: std::time::Duration = std::time::Duration::fr
 
 /// The effort levels the API names, weakest first.
 pub(super) const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// The digits in the `YYYYMMDD` date that ends a dated model id.
+pub(super) const RELEASE_DATE_DIGITS: usize = 8;
