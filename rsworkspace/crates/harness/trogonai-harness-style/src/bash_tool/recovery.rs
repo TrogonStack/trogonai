@@ -59,7 +59,7 @@ async fn save_in(
             Ok(false) => continue,
             Err(error) => return Recovery::Failed(error.to_string()),
         }
-        prune_private(handle, &name).await;
+        prune_private(handle, &name, preferred).await;
         return Recovery::Path(path.join(name.as_str()).display().to_string());
     }
     Recovery::Failed("could not allocate a unique recovery file".to_owned())
@@ -82,14 +82,23 @@ async fn write_new(handle: &dyn PrivateDirHandle, name: &LeafName, output: &str)
     Ok(true)
 }
 
-async fn prune_private(handle: &dyn PrivateDirHandle, keep: &LeafName) {
+async fn prune_private(handle: &dyn PrivateDirHandle, keep: &LeafName, preferred: Option<&LeafName>) {
     let Ok(entries) = handle.children().await else {
         return;
     };
+    // A collision may belong to another writer. Count the preferred slot
+    // without granting cleanup permission over that file.
+    let mut slots = RECOVERY_FILE_LIMIT - 1;
     let mut owned = Vec::new();
     for name in entries {
-        if name != *keep
-            && owned_name(Path::new(name.as_str()))
+        if name == *keep {
+            continue;
+        }
+        if Some(&name) == preferred {
+            slots -= 1;
+            continue;
+        }
+        if owned_name(Path::new(name.as_str()))
             && let Ok(Some(stat)) = handle.stat_child(&name).await
             && stat.is_private_file()
         {
@@ -97,7 +106,7 @@ async fn prune_private(handle: &dyn PrivateDirHandle, keep: &LeafName) {
         }
     }
     owned.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.as_str().cmp(a.1.as_str())));
-    for (_, name) in owned.into_iter().skip(RECOVERY_FILE_LIMIT - 1) {
+    for (_, name) in owned.into_iter().skip(slots) {
         let _ = handle.remove_child(&name).await;
     }
 }

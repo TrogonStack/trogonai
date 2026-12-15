@@ -71,3 +71,31 @@ fn a_preferred_leaf_is_exclusive_and_never_replaces_a_previous_file() {
     assert_eq!(directory.read("first.log").unwrap(), b"first");
     assert_eq!(directory.names().len(), 2);
 }
+
+#[test]
+fn preferred_recovery_counts_toward_the_limit_without_deleting_a_collision() {
+    for preexisting in [false, true] {
+        let directory = MemoryPrivateDir::new();
+        let leaf = LeafName::new("first.log").unwrap();
+        if preexisting {
+            directory.put_file(leaf.as_str(), b"original", Mode::PRIVATE_FILE);
+        }
+        for i in 0..RECOVERY_FILE_LIMIT + 2 {
+            let output = format!("captured {i}");
+            let Recovery::Path(path) = block_on(save_in(
+                directory.as_ref(),
+                Path::new("session"),
+                "call",
+                &output,
+                Some(&leaf),
+            )) else {
+                panic!("private output should have been saved");
+            };
+            let latest = path.strip_prefix("session/").unwrap();
+            assert_eq!(directory.read(latest).unwrap(), output.as_bytes());
+        }
+        let first = if preexisting { "original" } else { "captured 0" };
+        assert_eq!(directory.read(leaf.as_str()).unwrap(), first.as_bytes());
+        assert_eq!(directory.names().len(), RECOVERY_FILE_LIMIT);
+    }
+}
