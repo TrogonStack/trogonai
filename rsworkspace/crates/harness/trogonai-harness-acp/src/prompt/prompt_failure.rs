@@ -19,6 +19,11 @@ pub enum PromptInputFailureError {
     /// an empty message; version 2 requires at least one block.
     #[error("A prompt requires at least one content block")]
     EmptyPrompt,
+    /// A prompt whose blocks carry no text but whitespace and nothing else.
+    /// Run as a turn, the model would pick a task of its own; both versions
+    /// refuse it.
+    #[error("The prompt is empty")]
+    BlankPrompt,
     /// A version 2 prompt carried a block of a type this agent did not
     /// advertise. Version 1 skips such a block; version 2 refuses the prompt.
     #[error("Unsupported prompt content type")]
