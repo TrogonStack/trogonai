@@ -264,3 +264,43 @@ async fn a_lost_lease_publishes_only_its_failed_lifecycle_event() -> anyhow::Res
     );
     Ok(())
 }
+
+/// A checkpoint that cannot succeed is reported as such, so a caller that retries `Transient` does not retry it
+/// (#2867). Each `CheckpointError` goes out with the class `to_wire` gives it.
+#[test]
+fn each_checkpoint_error_is_exported_with_its_own_class() {
+    use crate::adapter::CheckpointError;
+    let cases = [
+        (
+            CheckpointError::NotHeld,
+            SnapshotExportError::Permanent {
+                message: "this worker does not hold the lease".into(),
+            },
+        ),
+        (
+            CheckpointError::Failed("disk full".into()),
+            SnapshotExportError::Permanent {
+                message: "checkpointing the microVM failed: disk full".into(),
+            },
+        ),
+        (
+            CheckpointError::Unsupported("no store".into()),
+            SnapshotExportError::Unsupported {
+                message: "no store".into(),
+            },
+        ),
+    ];
+    for (error, expected) in cases {
+        assert_eq!(export_error(&anyhow::Error::from(error)), expected);
+    }
+}
+
+#[test]
+fn an_export_failure_with_no_class_stays_transient() {
+    assert_eq!(
+        export_error(&anyhow::anyhow!("nats timed out")),
+        SnapshotExportError::Transient {
+            message: "nats timed out".into()
+        }
+    );
+}
