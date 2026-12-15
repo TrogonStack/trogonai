@@ -73,12 +73,12 @@ changes made since that audit.
 
 | Behavior | FreeHand reference | TrogonAI FreeHand style |
 | --- | --- | --- |
-| Opening message | Environment, user guidance, eligible skills and integration notes. Trusted projects contribute instructions from the repository root through the working directory. | A custom system prompt names the transcript and log. The first user message includes the working directory, workspace skills and guidance, preferring `AGENTS.md` over `CLAUDE.md`. |
+| Opening message | Environment, user guidance, eligible skills and integration notes. Trusted projects contribute instructions from the repository root through the working directory. | The pinned system prompt names the session transcript. The first user message includes environment facts, workspace skills and guidance, preferring `AGENTS.md` over `CLAUDE.md`. |
 | Model settings | Prefers high reasoning effort. The headless loop defaults to 1,000 iterations. | Requests high reasoning and sets a 1,000-step limit. |
 | Bash declaration | Only `bash`. Its schema requires `command` and `description`. | Only `bash`. Both fields are required in the schema. The runtime accepts a missing description. |
 | Command timeout | `timeout_s` defaults to 120 seconds and accepts up to 86,400. | Same default and upper bound. |
 | Command output | Keeps the beginning and end at a 40,000-character limit and names a saved output file. A timeout preserves partial output. | Keeps the beginning and end. The native host retains output captured before timeout and saves a bounded copy of long output in the session directory. |
-| After a step | Sends a developer message with context usage and cumulative totals. | Sends a separate status note on the user role. The host still receives its own per-call notice. |
+| After a step | Sends a developer message with context usage and cumulative totals. | Configured Responses sends each runtime status as a developer message. The host still receives its own per-call notice. |
 | Long conversations | The model can edit its transcript. Fallback compaction can still run near a known window limit or after overflow. | The transcript hook imports edits. `HistoryStrategy::Fallback` can summarize older context before another call or retry an eligible overflow once. |
 
 For example, after a long build, the model can ask Bash to search the
@@ -92,7 +92,7 @@ Suppose the first request asks Bash to print `ready`. The next request
 contains the Bash result followed by a status note. The note reports
 the step number, current context usage, cumulative input and output
 tokens and elapsed minutes. It includes the context window, cached tokens
-and cost when available. The model can read the note without opening the
+and cost when available. Missing token counts contribute zero. The model can read the note without opening the
 log. The host receives a separate `[call N]` notice for each answered call.
 
 The two counters have different purposes. An attempted call can fail
@@ -102,10 +102,14 @@ note after the answer when the session rebuilds history. Appending that
 note to the preceding Bash result would change the request prefix the
 provider had already seen.
 
-The reference sends the status as a developer message. TrogonAI uses
-the conversation's user role with a `step-status` context envelope.
-Reopening a session restores previous notes, but the new hook starts
-its counters from zero.
+On the configured Responses route, FreeHand opts into
+`ResponsesPresentation.developer_status`. The runtime tracks which
+messages originated as step or answer notes. The encoder uses the
+original note text only when the carrier at that position is unchanged
+and has no images. A user typing the same text, a pasted context tag
+or an imported transcript cannot acquire the developer role this way.
+Other routes keep the user-role envelope. Reopening a session restores
+previous notes, but the new hook starts its counters from zero.
 
 ### When a transcript edit is refused
 
@@ -147,7 +151,7 @@ offer `read`, `bash`, `edit` and `write`.
 
 | Behavior | Pi reference | TrogonAI Pi style |
 | --- | --- | --- |
-| System prompt | Builds sections for tools, rules, documentation, eligible project guidance and skills, model and working directory. Supports replacement and appended instructions. | Builds system sections with tools, rules, workspace guidance, skills and the working directory. Supports workspace replacement and append files. |
+| System prompt | Builds sections for tools, rules, documentation, eligible project guidance and skills, model and working directory. Supports replacement and appended instructions. | Builds sections with tools, rules, workspace guidance, skills, model, provider and working directory. Documentation paths require explicit host input. Supports workspace replacement and append files. |
 | Guidance discovery | Considers the agent directory and ancestor directories, including `AGENTS.override.md`. | Prefers `AGENTS.override.md` at the workspace root. A host can grant access to the agent directory and ancestors. |
 | Reasoning | Defaults to medium thinking where supported. | Requests medium reasoning where supported. |
 | Bash | Optional `timeout` in seconds with no default. Uses a non-login shell. | Uses a non-login shell and optional `timeout` with no default. |
@@ -208,21 +212,30 @@ domain-separated digest of the session ID. Reopening a session keeps the
 partition. Starting another session changes it.
 
 `TurnPolicy.responses_summary` selects the model's supported effort and
-an optional ceiling for compaction. The model budget still applies, and
+an optional ceiling for compaction. Its `SummaryPrompt` supplies system
+instructions and the requested checkpoint format. When a turn is still
+in progress, `active_prompt` asks for the earlier steps needed to
+understand the retained work. The two styles use a standalone request
+with no tools. The runtime still selects and quotes
+the history, so the text inside the conversation can differ. The model
+budget still applies, and
 the harness still accepts at most 2,048 tokens of handoff text. Extra
 output allowance can cover reasoning. A reduced limit near a full
 window can differ from the reference and counts as a request mismatch.
 
 ### Tool descriptions and schemas
 
-Each style keeps its pinned tool and parameter descriptions in its own
+Each style keeps its pinned prompts, tool and parameter descriptions in its own
 `src/wording.rs`. FreeHand draws from
 [the Bash declaration](https://github.com/microsoft/FreeHand/blob/67a968330f376e5b3791e2778caf27cd908c5781/src/freehand/runtime/agent.py#L273-L318).
 Pi draws from [the default file and shell tools](https://github.com/badlogic/pi-mono/tree/7cf495dd7a90b837afe3ca5eaf35180f561e4b8f/packages/coding-agent/src/core/tools).
 The two wording modules carry the MIT terms in `LICENSES/MIT.txt`.
 The root license remains Apache-2.0. Run either binary with `--licenses`
-to print both texts without opening a profile. System prompts remain
-independently written.
+to print both texts without opening a profile. The opening renderers use
+[FreeHand's prompt](https://github.com/microsoft/FreeHand/blob/67a968330f376e5b3791e2778caf27cd908c5781/src/freehand/prompt.md)
+and [Pi's system sections](https://github.com/badlogic/pi-mono/blob/7cf495dd7a90b837afe3ca5eaf35180f561e4b8f/packages/coding-agent/src/core/system-prompt.ts).
+A session supplies its own paths. A source digest test with fixed inputs
+checks the wording independently of the live request comparison.
 
 FreeHand sends a login label to the model in the Bash description. The
 launch reads the first nonempty host value in `LOGNAME`, `USER`, `LNAME`,
@@ -383,12 +396,21 @@ locations.
 - Pi builds system sections and lists skills from `.pi/skills`. The first
   skill with a given name wins. A granted `.pi/SYSTEM.md` replaces the
   default preamble, tool list and rules. Guidance and the working directory
-  still appear. `.pi/APPEND_SYSTEM.md` adds a final section.
+  still appear. `.pi/APPEND_SYSTEM.md` adds an addendum before project guidance.
 
-The host must supply extra facts such as the date, shell, platform,
-repository root, integration names, model identity and documentation paths.
-The stock binaries leave these unset. The discovery-only constructors
-retain the simpler guidance placement for existing callers.
+FreeHand uses the host date, OS family, architecture and shell basename.
+It checks for a file or directory named `.git` in the workspace. It does
+not search parents for a repository or infer trust from that marker.
+Pi reads the selected model ID and provider label from the open session.
+User directories, documentation paths and integration names still need
+explicit host input. The stock launchers do not grant these directories.
+
+To change formatting without changing which files the host may read,
+supply `OpeningKind::RenderedFirstUser` or `OpeningKind::RenderedSystem`.
+The functions receive the selected files and visible skills. A disabled
+skill still wins a name collision under the selected precedence rule,
+so an older copy cannot silently reappear. Discovery-only constructors
+retain the simpler guidance placement.
 
 ### Reading a long file
 
@@ -586,15 +608,11 @@ continuations explicitly.
 
 ### What the paired runs showed
 
-The audited rerun used collector `2fbbe11f14` and stock binaries from
-`a6f7fc270d`. Each reference received one verified fixture without a
-host directory mount. Both recorders checked the full JSON body before
-redaction, including the input arrays later discarded in the budget case.
-All 9,032 bodies passed the configured checks. The stock binaries matched
-the ordered declarations on all 4,516 request pairs. The comparison
-includes descriptions, nested schemas,
-summary calls with no tools and the distinction between an omitted list
-and an empty one. Each case counts once and must match on every repeat.
+At `3929a8c33d`, the stock binaries matched the ordered tool
+declarations in all 4,516 request pairs. This includes nested schemas
+and the distinction between absent tools and an empty list. All 9,032
+request bodies passed the configured pre-redaction checks. Each case
+below counts once and must match on every repeat.
 
 | Exact comparison across four trials | FreeHand | Pi |
 | --- | ---: | ---: |
@@ -602,16 +620,21 @@ and an empty one. Each case counts once and must match on every repeat.
 | Both completed the critical script | 12/12 | 11/11 |
 | Same workspace files, final answer, exit and request count | 28/28 | 23/23 |
 | Same ordered tool declarations on every request | 28/28 | 23/23 |
-| Same follow-up tool output items | 8/18 | 13/15 |
+| Same follow-up tool output items | 13/18 | 13/15 |
 | Same entire request sequence | 0/28 | 0/23 |
 
-Both styles saved the expected recovery bytes in all four trials. Absolute
-paths, session identifiers, environment order and FreeHand elapsed times
-can differ in tool results. A fresh cache key also changes the raw request, including when
-rerunning the same reference. System prompts, guidance, status roles,
-retained history and one fallback budget still differ between implementations.
-See `experiments/harness-fidelity/live/results.md` for the individual
-differences and the limits of scripted replay.
+No individual request matched exactly. In 4,504 pairs the cache keys
+differed. The other 12 pairs were Pi summaries with different inputs.
+Neither reference repeated its own full request sequence across fresh
+sessions. Sharing a fixed cache key would change session isolation.
+
+The FreeHand status probe matched the developer message on every run.
+All 20 summary calls matched their reference system instructions,
+checkpoint task and output ceiling. The history inside the request
+still differs. The stock launchers also lack user and ancestor grants,
+and the untrusted FreeHand fixture did not reach the launcher as a
+trust decision. See `experiments/harness-fidelity/live/results.md` for
+the measured differences, conditions and limits of the comparison.
 
 ### Earlier comparison of tool results
 
@@ -686,10 +709,10 @@ resumed sessions and unexpected extra calls.
 
 Pin the scenario list and expected behavior independently of the TrogonAI
 implementation. Each scenario gets one verdict. Match only when every
-required observation agrees. Normalize volatile values such as temporary
-roots and generated IDs with a consistent mapping that preserves references.
-Compare timing and cost values separately while checking that the status
-fields appear in the right message. Keep prompt wording, message order,
+required observation agrees. Keep temporary roots, elapsed times and
+generated IDs in the exact request comparison. If a separate diagnostic
+maps these fields, report it separately and preserve repeated references
+to the same value. Check that status fields appear in the right message. Keep prompt wording, message order,
 tool arguments, defaults and missing fields observable.
 
 | Measure | Calculation or observation | Why it matters |
@@ -699,7 +722,7 @@ tool arguments, defaults and missing fields observable.
 | Prompt and request equality | Compare exact text, roles, ordering, tool schemas, provider settings and number of requests. Report the first different field. | Exposes differences before a tool executes. |
 | Tool behavior | Compare accepted and rejected inputs, result bytes, error flags, output recovery and filesystem changes. | Catches a correct-looking schema with different effects. |
 | Recovery and completion | Compare summaries, retries, transcript state after restart, duplicate actions and stop reasons. | Catches failures that only appear after several calls. |
-| Efficiency | Report input, cached and output tokens, model and tool calls, time to first tool, elapsed time, peak memory and cost when available. | Quantifies the cost of a behavior independently of its fidelity. |
+| Efficiency | Report input, cached and output tokens, model and tool calls, time to first tool, elapsed time, peak memory and cost when available. Missing token counts contribute zero. | Quantifies the cost of a behavior independently of its fidelity. |
 
 The goal is **100% strict matches for each style and protocol**, with
 complete coverage and every critical case passing. Critical

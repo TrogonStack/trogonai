@@ -127,6 +127,16 @@ description text can describe a different host or capability. Runtime
 limits and permissions still come from the native tools. Report these
 runs separately from stock, with the binary digests in each report.
 
+## Native model settings
+
+Candidate captures record `model_output_limit` separately from each
+request's effective `max_output_tokens`. The synthetic catalog allows
+up to 64,000 tokens. For a smaller context window the ceiling is the
+larger of 16,384 and the window minus 16,384. The driver rejects windows
+of 16,384 or less. A 32,000-token fixture can therefore request the full
+16,384-token summary. The runtime still lowers output limits when input
+consumes the remaining space. Compare the actual request fields.
+
 ## Read the evidence
 
 - `styles` and `families` count each case once across all repeats.
@@ -153,7 +163,11 @@ runs separately from stock, with the binary digests in each report.
   every request in every paired trial. An omitted list differs from an
   empty list. Inspect `both_completed` separately for truncated scripts.
 - `request_diagnostics` gives the first one-based request number where
-  each body field, envelope field or declaration path differs. Tool array
+  each body field, envelope field or declaration path differs.
+  `exact_requests` counts identical request payloads in the aligned
+  prefix of `paired_requests`. Check both unpaired tail counts too.
+  This count includes the cache key, envelope and any budget digest.
+  A single difference still fails `same_requests` for that trial. Tool array
   indices start at zero. Unpaired tails are counted separately.
   `request_variation` compares each repeat to the first run on that same
   side. A changing reference value still counts in the raw comparison.

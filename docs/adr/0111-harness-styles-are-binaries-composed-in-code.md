@@ -86,8 +86,7 @@ skills and the working directory.
 It can summarize completed steps during a turn and compact older turns.
 
 These choices describe the local binaries. The pinned FreeHand reference
-supplies additional environment facts and sends status with the developer
-role. It reads user
+supplies additional environment facts. It reads user
 guidance from `~/.freehand/AGENTS.md` and can collect instructions from
 a trusted repository root down to the working directory. See the
 [style comparison](../architecture/harness/styles.md) for the remaining
@@ -133,7 +132,8 @@ pieces more than one style can use:
   Without a trust decision the binaries retain workspace-only discovery.
 - `Opening` selects first-user placement or system sections, host facts,
   skill roots, name precedence and optional prompt files. Discovery grants
-  still bound access. A resumed session skips the first-user prefix.
+  still bound access. A style can supply a renderer over the selected
+  inputs. A resumed session skips the first-user prefix.
 - `Meter` and `MeterLine`: one line per model call with the call number,
   context and total tokens, cost and elapsed time.
 - `Style`: a plain value naming a style's agent definition, tools, output
@@ -170,7 +170,13 @@ tool choices and reduced output bounds. Only same-route replay may carry
 provider item identities. A replay identity MUST NOT introduce another
 tool call or supply its arguments. The default policy keeps the ordinary
 gateway behavior. A style can opt into a distinct summary request budget
-without increasing the accepted handoff size.
+without increasing the accepted handoff size. A standalone summary prompt
+uses the quoted transcript without replaying a tool-bearing cached prefix.
+
+A style MAY opt into developer-role status messages on configured Responses
+routes. The encoder MUST require a matching runtime-authored note. An
+imported transcript or user message MUST NOT gain authority by matching
+a status prefix or a context tag.
 
 The file tools are new rather than the harness's `read_file`, `edit_file` and
 `write_file` under other names. Those are WASM components, and their names
@@ -285,8 +291,10 @@ Rules for these and any later seam:
 ### 5. A style's prompt is built from agent definition parts
 
 A style builds its system prompt as an `AgentDefinition`
-(`AgentDefinition::empty()` with the parts it wants), never as a string
-assembled outside the definition. The definition digest is then computed and
+using `AgentDefinition::empty()` with selected parts or
+`AgentDefinition::verbatim_system_prompt` for a complete rendered identity
+whose final newline matters. Adding another system part restores normal
+section joining. The definition digest is then computed and
 recorded the same way as the default harness's, and the turn's telemetry
 carries it next to the resolved model profile
 ([ADR#0103](./0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md)
@@ -311,7 +319,7 @@ placement, through its project context provider, is not used.
 The Pi style prefers `AGENTS.override.md`, then `AGENTS.md` or `AGENTS.MD`,
 then `CLAUDE.md` or `CLAUDE.MD`. It strips a leading byte-order mark and
 includes the selected file and path in the system prompt. An opening
-built with `OpeningKind::SystemSections` uses a `<project_context>`
+built with Pi's `OpeningKind::RenderedSystem` uses a `<project_context>`
 section. Discovery-only callers retain the `# Project context` heading.
 The session prompt policy includes the guidance. Its cached prefix can
 therefore differ between workspaces and stays fixed during a session.

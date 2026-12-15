@@ -1,4 +1,88 @@
-# Paired FreeHand and Pi runs on 2026-12-14
+# Paired FreeHand and Pi runs
+
+## Opening and summary requests at `3929a8c33d`
+
+On 2026-12-15 from 02:12 to 02:16 UTC, four collectors per
+side ran concurrently. Each ran all 51 cases serially. The question was
+whether the stock binaries now send the same entire requests as the
+pinned references, including follow-ups and summaries. Each case must
+match in all four trials. No paths, cache keys, text, roles, numbers or
+timestamps were rewritten.
+
+| Exact comparison across four trials | FreeHand | Pi |
+| --- | ---: | ---: |
+| Both completed the script | 28/28 | 23/23 |
+| Both completed the critical script | 12/12 | 11/11 |
+| Same workspace files, final answer, exit and request count | 28/28 | 23/23 |
+| Same ordered tool declarations on every request | 28/28 | 23/23 |
+| Same follow-up tool output items | 13/18 | 13/15 |
+| Same entire request sequence | 0/28 | 0/23 |
+
+Of 4,516 aligned requests, **zero matched exactly**. The ordered
+declarations matched on all 4,280 FreeHand and 236 Pi request pairs.
+Both recorders checked complete JSON bodies before redaction. All
+9,032 passed the configured checks, including 8,000 budget requests
+whose input arrays were then discarded. These checks cover known
+patterns in JSON. They cannot rule out every disclosure or assess HTTP
+headers.
+
+### Where the requests diverge
+
+- In 4,504 pairs the agents sent different session cache keys. Each side
+  used 204 distinct keys, with no overlap. Neither reference reproduced
+  its own request sequence on any case in four fresh sessions. The
+  remaining 12 pairs were Pi summaries without cache keys. Their input
+  still differed.
+- The FreeHand status probe matched the entire developer item on all
+  four trials. A difference in elapsed Bash time can still change the
+  preceding tool result. Imported transcript text remains user content.
+- All 20 summary pairs matched on system instructions, active checkpoint
+  instructions and output ceiling. The quoted history and subsequent
+  handoff still differ. In the preceding sweep at `48b38ba243fcd73db7c2ef352c01305b78f58fc1`, all 20
+  used completed-history instructions for an active turn. The additional
+  check compares the task after the conversation delimiter, separately
+  from the source text. It never changes the exact request comparison.
+- The 32,000-token fallback fixture now advertises a candidate ceiling of
+  16,384. An isolated old/new/new/old probe with the same binary changed
+  the summary ceiling from 15,616 to 16,384 and preserved the lower
+  per-request limits where required. In the final sweep one follow-up
+  per trial still included a reduced output bound that FreeHand omitted.
+- The stock launchers use workspace-only grants. Both missed user and
+  repository guidance in the nested probes. FreeHand also read workspace
+  guidance in the untrusted probe because its launcher received no trust
+  decision. Pi omitted the reference installation's documentation paths.
+  Environment facts, session directories and retained messages also differ.
+
+### Output and history details
+
+Three FreeHand cases differed only in elapsed Bash seconds in at least
+one repeat. These covered parallel calls, notes and the status line. The
+session and recovery paths differed in both styles. All 16 recovery
+files matched the expected bytes. These diagnostics leave the table
+unchanged.
+
+Across the 50 cases with retained input, five FreeHand cases differed
+in message role or item order during notes, image rejection, cutoff,
+tool-pair repair and transcript restore. All three Pi compaction and
+overflow probes also differed. The budget digest cannot locate an
+individual message difference.
+
+### Reproduction
+
+The Linux arm64 reference image was
+`sha256:37b1a0d20113db206ce2d987cffb1a24b17711d581e326f7080d400335885db6`.
+The macOS arm64 candidates used a locked debug build. Each pair used the
+same fixture digest, scripted replies, synthetic login and loopback
+Responses protocol. No external model ran. Builds shared the machine,
+so elapsed times provide no performance estimate. See the
+[run instructions](README.md) for isolation and model settings.
+
+| Stock binary | SHA-256 |
+| --- | --- |
+| FreeHand | `4e8f94a38cad838052d8b6a45c288ac3a1541c6038797ee3a830d0b761d4a67c` |
+| Pi | `739647ac1cf0e6e188eed4cdd1dd75264400677f7ea0958a2a4afcf6665134f1` |
+
+## Earlier runs on 2026-12-14
 
 ## Audited rerun with collector `2fbbe11f14`
 
