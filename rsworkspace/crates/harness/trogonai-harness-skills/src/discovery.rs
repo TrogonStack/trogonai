@@ -377,6 +377,26 @@ enum Inspection {
     Oversized,
 }
 
+/// Why discovery would skip the skill file at `path`, or `None` when it would
+/// load it.
+///
+/// This is the verdict discovery itself reaches for one `SKILL.md`, so a
+/// checker that reports skipped skills cannot disagree with the loader about
+/// which ones are skipped or why. `fallback_name` is the candidate directory's
+/// own name.
+pub async fn skill_file_refusal(
+    files: &dyn FileSystem,
+    path: &Path,
+    fallback_name: &str,
+) -> Option<SkillDiagnosticCause> {
+    match inspect_skill_file(files, path, fallback_name).await {
+        Inspection::Valid { .. } => None,
+        Inspection::Invalid(cause) => Some(SkillDiagnosticCause::InvalidMetadata(cause)),
+        Inspection::Unreadable => Some(SkillDiagnosticCause::Unreadable),
+        Inspection::Oversized => Some(SkillDiagnosticCause::Oversized),
+    }
+}
+
 /// Reads only as much of a skill file as its frontmatter needs.
 ///
 /// `fallback_name` is the candidate directory's own name, which is what a file

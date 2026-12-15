@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use trogonai_harness_host::fs::{FileSystem, FsError};
-use trogonai_harness_skills::DEFAULT_SKILL_RESOURCE;
 use trogonai_harness_skills::roots::WORKSPACE_ROOTS;
+use trogonai_harness_skills::{DEFAULT_SKILL_RESOURCE, skill_file_refusal};
 
 use crate::check::{Options, Report, lint, probes};
 use crate::constants::{ALWAYS_IGNORED, MISE_CONFIGS, MISE_TASK_DIRS};
@@ -138,6 +138,14 @@ pub async fn gather(
             })?;
         let kind = DocumentKind::from_file_name(&file_name(&relative));
         documents.push(Document::from_bytes(relative, kind, bytes));
+    }
+
+    for document in documents.iter().filter(|d| d.kind == DocumentKind::Skill) {
+        let skill_dir = document.directory();
+        let fallback_name = file_name(skill_dir);
+        if let Some(cause) = skill_file_refusal(fs, &root.join(&document.path), &fallback_name).await {
+            facts.skipped_skills.insert(document.path.clone(), cause);
+        }
     }
 
     for probe in probes(&documents) {

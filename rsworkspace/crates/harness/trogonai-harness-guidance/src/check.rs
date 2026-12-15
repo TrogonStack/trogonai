@@ -51,6 +51,8 @@ pub enum Code {
     InstructionTruncated,
     /// A `CLAUDE.md` with no `AGENTS.md` beside it, which this agent never reads.
     UnreadInstructions,
+    /// A `SKILL.md` the skill loader refuses, so the skill never loads.
+    InvalidSkill,
 }
 
 impl Code {
@@ -66,6 +68,7 @@ impl Code {
             Self::ConflictingInstructions => "conflicting-instructions",
             Self::InstructionTruncated => "instruction-truncated",
             Self::UnreadInstructions => "unread-instructions",
+            Self::InvalidSkill => "invalid-skill",
         }
     }
 
@@ -73,9 +76,11 @@ impl Code {
     #[must_use]
     pub const fn severity(self) -> Severity {
         match self {
-            Self::BrokenLink | Self::MissingTask | Self::MissingCargoPackage | Self::InstructionTruncated => {
-                Severity::Error
-            }
+            Self::BrokenLink
+            | Self::MissingTask
+            | Self::MissingCargoPackage
+            | Self::InstructionTruncated
+            | Self::InvalidSkill => Severity::Error,
             Self::MissingPath | Self::LockfileConflict | Self::ConflictingInstructions | Self::UnreadInstructions => {
                 Severity::Warning
             }
@@ -190,6 +195,7 @@ pub fn lint(documents: &[Document], facts: &WorkspaceFacts, options: Options) ->
 
         size_findings(document, options, &mut findings);
         unread_findings(document, facts, &mut findings);
+        skipped_skill_findings(document, facts, &mut findings);
 
         for reference in &document.references {
             match reference {
@@ -327,6 +333,19 @@ fn unread_findings(document: &Document, facts: &WorkspaceFacts, findings: &mut V
             "rename it to {} and symlink CLAUDE.md to it, so every agent reads one file",
             sibling.display()
         )),
+    });
+}
+
+fn skipped_skill_findings(document: &Document, facts: &WorkspaceFacts, findings: &mut Vec<Finding>) {
+    let Some(cause) = facts.skipped_skills.get(&document.path) else {
+        return;
+    };
+    findings.push(Finding {
+        path: document.path.clone(),
+        at: Position { line: 1, column: 1 },
+        code: Code::InvalidSkill,
+        message: format!("the agent skips this skill because {}", cause.reason()),
+        hint: None,
     });
 }
 

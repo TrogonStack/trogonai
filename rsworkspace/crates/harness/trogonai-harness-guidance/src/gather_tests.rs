@@ -112,3 +112,63 @@ fn a_wildcard_matches_within_one_segment() {
     assert!(wildcard("trogonai_*", "trogonai_harness"));
     assert!(!wildcard("trogonai_*", "other"));
 }
+
+#[test]
+fn skills_the_loader_would_skip_are_errors_with_the_loader_reason() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/AGENTS.md", "ok\n")
+        .with_file(
+            "/w/.agents/skills/bad/SKILL.md",
+            "---\nname: unclosed\ndescription: never closes\nbody\n",
+        )
+        .with_file("/w/.agents/skills/noname/SKILL.md", "---\nname: \"\"\n---\nbody\n")
+        .with_file("/w/.agents/skills/good/SKILL.md", "---\nname: good\n---\nbody\n");
+    let report = lint_memory(&fs);
+    assert_eq!(
+        codes(&report),
+        [
+            (".agents/skills/bad/SKILL.md".to_owned(), Code::InvalidSkill),
+            (".agents/skills/noname/SKILL.md".to_owned(), Code::InvalidSkill),
+        ]
+    );
+    assert!(report.has_errors());
+
+    let text = crate::render::text(&report);
+    assert!(
+        text.contains(
+            ".agents/skills/bad/SKILL.md:1:1: error[invalid-skill]: the agent skips this skill because its metadata is invalid (missing_closing_delimiter)"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            ".agents/skills/noname/SKILL.md:1:1: error[invalid-skill]: the agent skips this skill because its metadata is invalid (missing_name)"
+        ),
+        "{text}"
+    );
+
+    let json = crate::render::json(&report);
+    assert_eq!(json["errors"], 2);
+    assert_eq!(json["findings"][0]["path"], ".agents/skills/bad/SKILL.md");
+    assert_eq!(json["findings"][0]["code"], "invalid-skill");
+    assert_eq!(json["findings"][0]["severity"], "error");
+    assert_eq!(json["findings"][1]["path"], ".agents/skills/noname/SKILL.md");
+    assert_eq!(json["findings"][1]["code"], "invalid-skill");
+}
+
+#[test]
+fn a_named_skill_file_the_loader_would_skip_is_an_error() {
+    let fs = MemoryFileSystem::new().with_file("/w/.agents/skills/x/SKILL.md", "---\nname: x\n");
+    let report = block_on(lint_workspace(
+        &fs,
+        Path::new("/w"),
+        &[PathBuf::from("/w/.agents/skills/x/SKILL.md")],
+        Options::default(),
+        GatherLimits::default(),
+    ))
+    .expect("readable");
+    assert_eq!(
+        codes(&report),
+        [(".agents/skills/x/SKILL.md".to_owned(), Code::InvalidSkill)]
+    );
+}
