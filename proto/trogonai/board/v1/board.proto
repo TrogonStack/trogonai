@@ -318,6 +318,9 @@ service BoardService {
   rpc ListIssues(ListIssuesRequest) returns (IssuePage) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues"};
   }
+  rpc GetBoardInsights(GetBoardInsightsRequest) returns (BoardInsights) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/insights"};
+  }
   rpc DiscoverIssues(DiscoverIssuesRequest) returns (DiscoveredIssuePage) {
     option (google.api.http) = {
       post: "/v1/issues:search"
@@ -1414,6 +1417,46 @@ message ListIssuesRequest {
   optional string channel = 8;
   uint32 page_size = 9;
   optional string page_token = 10;
+}
+message GetBoardInsightsRequest {
+  string board_id = 1;
+  // Inclusive UTC calendar date, formatted as YYYY-MM-DD.
+  string start_date = 2;
+  // Exclusive UTC calendar date, formatted as YYYY-MM-DD.
+  string end_date = 3;
+}
+message InsightExcludedCounts {
+  uint64 missing_start = 1;
+  uint64 inconsistent_timestamps = 2;
+  uint64 reopened = 3;
+  uint64 not_planned = 4;
+  uint64 duplicate = 5;
+}
+message InsightIssue {
+  string id = 1;
+  uint64 number = 2;
+  string title = 3;
+  uint64 completed_at_ms = 4;
+  optional uint64 started_at_ms = 5;
+  optional uint64 cycle_time_ms = 6;
+  string exclusion_reason = 7;
+}
+message BoardInsights {
+  string board_id = 1;
+  string start_date = 2;
+  string end_date = 3;
+  uint64 start_at_ms = 4;
+  uint64 end_at_ms = 5;
+  uint64 throughput = 6;
+  optional uint64 median_cycle_time_ms = 7;
+  uint64 eligible_sample_size = 8;
+  InsightExcludedCounts excluded = 9;
+  uint64 excluded_count = 10;
+  repeated InsightIssue issues = 11;
+  optional uint64 last_processed_event_at_ms = 12;
+  bool complete = 13;
+  // Issues that left Done before the end of the range.
+  repeated InsightIssue excluded_completions = 14;
 }
 message SearchIssuesRequest {
   string board_id = 1;

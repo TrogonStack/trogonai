@@ -222,6 +222,15 @@ impl Gateway {
                 }),
             )
             .route(
+                "/insights.js",
+                axum::routing::get(async || {
+                    (
+                        [("content-type", "text/javascript")],
+                        include_str!("../web/insights.js"),
+                    )
+                }),
+            )
+            .route(
                 "/workflow.js",
                 axum::routing::get(async || {
                     (
