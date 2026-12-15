@@ -40,7 +40,11 @@ fn command() -> wire::StartAssistantMessage {
     }
 }
 
-async fn seed_ready(harness: &Harness, key: &SessionKey, session: &wire::SessionStarted) -> StreamWritePrecondition {
+pub(super) async fn seed_ready(
+    harness: &Harness,
+    key: &SessionKey,
+    session: &wire::SessionStarted,
+) -> StreamWritePrecondition {
     let (attempt, ready) = first_attempt(session);
     append(
         harness,

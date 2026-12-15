@@ -68,7 +68,7 @@ fn uncertain() -> ProviderError {
     ProviderError::OutcomeUnknown("managed provider delivery interrupted".into())
 }
 
-fn encode(request: &ProviderRequest, expected: &ModelId, model: &str) -> Result<Vec<u8>, ProviderError> {
+fn encode(request: &ProviderRequest, expected: &ModelId, model: &str) -> Result<(Vec<u8>, [u8; 32]), ProviderError> {
     let unsupported = || ProviderError::BadRequest("expected a single managed text prompt".into());
     let [Message::User { content, images }] = request.messages.as_slice() else {
         return Err(unsupported());
@@ -97,7 +97,7 @@ fn encode(request: &ProviderRequest, expected: &ModelId, model: &str) -> Result<
     if bytes.len() > MAX_BODY_BYTES {
         return Err(unsupported());
     }
-    Ok(bytes)
+    Ok((bytes, Sha256::digest(content.as_bytes()).into()))
 }
 
 #[async_trait]
@@ -128,7 +128,7 @@ where
         let lifetime = grant.lifetime.clone();
         let budget = request.options.deadline.unwrap_or(MAX_LIFETIME).min(MAX_LIFETIME);
         let deadline = tokio::time::Instant::from_std(lifetime.deadline.min(Instant::now() + budget));
-        let body = encode(
+        let (body, digest) = encode(
             &request,
             &self.model,
             &grant.route.identity.primary().route.provider_model.value,
@@ -138,6 +138,11 @@ where
             id: self.invocation_id,
             body: &body,
         };
+        // Reject a different prompt before consuming the host admission or
+        // requesting a signature. Grant admission checks the signed body again.
+        if !grant.route.turns.matches_prompt(invocation.id, digest) {
+            return Err(denied());
+        }
         let proof = timeout_at(
             deadline,
             op.supervisor.prove_primary(grant.ticket(), &op.audience, &invocation),

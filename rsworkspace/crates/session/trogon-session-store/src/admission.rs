@@ -115,3 +115,20 @@ pub trait AssistantStartAuthority: ReadyPlanAuthority {
         material: AssistantStartAdmission<'_, Self::PlanIdentity>,
     ) -> impl Future<Output = Result<Self::Lease, Self::Error>> + Send;
 }
+
+/// A user prompt is a separate write from starting a provider generation.
+pub struct UserMessageAdmission<'a, I> {
+    pub caller: &'a SubjectPrincipal,
+    pub key: &'a SessionKey,
+    pub identity: &'a I,
+    pub command: &'a wire::RecordUserMessage,
+    pub original_command: &'a [u8],
+    pub attempt: AttemptSource<'a>,
+}
+
+pub trait UserMessageAuthority: ReadyPlanAuthority {
+    fn authorize_user_message(
+        &self,
+        material: UserMessageAdmission<'_, Self::PlanIdentity>,
+    ) -> impl Future<Output = Result<Self::Lease, Self::Error>> + Send;
+}

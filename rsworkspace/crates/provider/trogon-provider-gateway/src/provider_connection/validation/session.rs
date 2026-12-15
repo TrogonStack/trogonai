@@ -230,6 +230,7 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
                 turns: turns::PrimaryTurns::from_starts(
                     confirmed.attempt_bound_turn_starts(),
                     &identity.primary().route.provider_model.value,
+                    |turn| confirmed.prompt_digest(turn),
                 ),
                 identity: confirmed.into_identity(),
                 credential: binding.pin,

@@ -143,6 +143,33 @@ impl History {
             .await
     }
 
+    async fn prompt(&self, turn: &str, text: &str) -> Result<StreamPosition, SessionError> {
+        let mut message = wire::CanonicalMessage {
+            message_id: Uuid::new_v4().to_string(),
+            role: wire::MessageRole::User.into(),
+            content: vec![wire::ContentBlock {
+                kind: Some(wire::content_block::Kind::Text(text.to_owned())),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        message.created_at.get_or_insert_default().seconds = 3;
+        let command = wire::RecordUserMessage {
+            session_id: self.key.session_id().into(),
+            turn_id: turn.into(),
+            message: message.into(),
+        };
+        self.runtime
+            .record_user_message(
+                &self.caller,
+                &self.key,
+                "attempt",
+                &self.plan_digest,
+                &command.encode_to_vec(),
+            )
+            .await
+    }
+
     pub(super) async fn write_turns(&mut self, model: &str) {
         let mut command = wire::StartAssistantMessage {
             session_id: self.key.session_id().into(),
@@ -171,6 +198,11 @@ impl History {
                 Err(SessionError::Admission(_))
             ));
         }
+        assert!(matches!(
+            self.prompt("no-input", "test").await,
+            Err(SessionError::Admission(_))
+        ));
+        self.prompt(&command.turn_id, "test").await.unwrap();
         self.head = self.write("attempt", &self.plan_digest, &command).await.unwrap();
         assert_eq!(
             self.write("attempt", &self.plan_digest, &command).await.unwrap(),
@@ -190,7 +222,16 @@ impl History {
             "interrupted",
             "revoked",
             "rotated",
+            "no-input",
         ] {
+            if turn != "no-input" {
+                let text = if matches!(turn, "complete" | "withdraw") {
+                    "hello"
+                } else {
+                    "test"
+                };
+                self.prompt(turn, text).await.unwrap();
+            }
             command.turn_id = turn.into();
             command.message_id = Uuid::new_v4().to_string();
             self.head = self.write("attempt", &self.plan_digest, &command).await.unwrap();

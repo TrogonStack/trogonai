@@ -102,7 +102,7 @@ pub(super) async fn check_backend(
         assert_eq!(backend.models().await.unwrap(), vec![prompt().model]);
         let admission = Admission(AtomicUsize::new(0));
         let before = custody.audit.releases().len();
-        for mutation in 0..5 {
+        for mutation in 0..6 {
             let mut request = prompt();
             match mutation {
                 0 => request.model = ModelId::new("openai/other").unwrap(),
@@ -111,7 +111,13 @@ pub(super) async fn check_backend(
                 }),
                 2 => request.options.max_output_tokens = Some(20),
                 3 => request.tool_choice = ToolChoice::Required,
-                _ => request.options.deadline = Some(Duration::ZERO),
+                4 => request.options.deadline = Some(Duration::ZERO),
+                _ => {
+                    request.messages = vec![Message::User {
+                        content: "different".into(),
+                        images: vec![],
+                    }]
+                }
             }
             assert!(backend.stream_admitted(request, &admission).await.is_err());
         }

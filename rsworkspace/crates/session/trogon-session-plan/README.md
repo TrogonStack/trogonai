@@ -48,6 +48,10 @@ and resolve the route independently against the approved catalog, driver,
 connection and credential binding. The lease must cover that policy and those
 sources until the operation completes. The plan must match the entire result.
 
+Implement `ManagedUserMessageWriter` for prompt submission. Its lease
+must authorize this caller to supply this user message for the current
+attempt. Grant this permission independently from generation authority.
+
 To record a generation, implement `ManagedAssistantWriter` on the plan
 owner. Authorize the caller for the current attempt and generation, and
 return a live policy lease. The managed profile accepts only the pinned

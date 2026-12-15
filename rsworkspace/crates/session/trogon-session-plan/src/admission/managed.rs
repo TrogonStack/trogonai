@@ -4,7 +4,7 @@ use buffa::MessageName;
 use trogon_identity_types::SubjectPrincipal;
 use trogon_session_store::{
     AssistantStartAdmission, AssistantStartAuthority, ChildAdmission, CreateAdmission, DispatchAdmission,
-    ReadyPlanAdmission, ReadyPlanAuthority, SessionAdmission, SessionKey,
+    ReadyPlanAdmission, ReadyPlanAuthority, SessionAdmission, SessionKey, UserMessageAdmission, UserMessageAuthority,
 };
 use trogonai_proto::session_contracts::trogonai::{
     model_access::provider_connections::v1alpha1::ProviderProtocol, projects::projects::v1alpha1::ProjectId,
@@ -179,6 +179,27 @@ impl<O: PlanOwners<PlanLease: ManagedPlanSourceLease>> ReadyPlanAuthority for Ma
         let plan = self.inner.decode_ready(&material)?;
         let (identity, lease) = self.admit(material.caller, material.key, &plan).await?;
         Ok((identity, PlanAdmissionLease::plan(lease)))
+    }
+}
+
+/// The authenticated user input owner is independent of the generation writer.
+pub trait ManagedUserMessageWriter: PlanOwners {
+    fn authorize_prompt(
+        &self,
+        material: UserMessageAdmission<'_, ManagedReadyPlanIdentity>,
+    ) -> impl std::future::Future<Output = Result<Self::SourceLease, PlanError>> + Send;
+}
+
+impl<O: ManagedUserMessageWriter<PlanLease: ManagedPlanSourceLease>> UserMessageAuthority for ManagedPlanAdmission<O> {
+    async fn authorize_user_message(
+        &self,
+        material: UserMessageAdmission<'_, Self::PlanIdentity>,
+    ) -> Result<Self::Lease, PlanError> {
+        self.inner
+            .owners
+            .authorize_prompt(material)
+            .await
+            .map(PlanAdmissionLease::source)
     }
 }
 

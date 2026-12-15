@@ -14,6 +14,8 @@ pub enum SessionError {
     AuthorityWithdrawn,
     #[error("Session creation conflicts with original evidence")]
     CreationConflict,
+    #[error("User message conflicts with recorded evidence")]
+    UserMessageConflict,
     #[error("Assistant message conflicts with recorded evidence")]
     AssistantMessageConflict,
     #[error("Session source changed before the guarded transition")]

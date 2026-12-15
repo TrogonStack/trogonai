@@ -5,6 +5,7 @@ use sha2::{Digest as _, Sha256};
 use trogon_decider_runtime::{Event, ReadFrom, ReadStreamRequest, StreamPosition, StreamRead};
 use zeroize::Zeroizing;
 
+use crate::runtime::messages::{command_id, user_text};
 use crate::{SessionAdmissionLease, SessionError, SessionFactCodec, SessionKey, lease::guarded, original::Wire, wire};
 
 const MAX_FACTS: usize = 1024;
@@ -25,6 +26,7 @@ pub(crate) struct History {
     pub originals: Vec<(Event, Zeroizing<Vec<u8>>, StreamPosition)>,
     pub attempt: Option<OriginalFact<wire::ExecutionAttemptStarted>>,
     pub ready: Option<OriginalFact<wire::ExecutionAttemptReady>>,
+    pub prompts: BTreeMap<String, Option<[u8; 32]>>,
     pub message_ids: BTreeMap<String, usize>,
     pub turn_ids: BTreeSet<String>,
     pub unbound_turns: BTreeSet<String>,
@@ -113,6 +115,7 @@ where
     let mut reservations = BTreeSet::new();
     let mut assistant_starts = Vec::new();
     let mut previous_turns = BTreeSet::new();
+    let mut prompts = BTreeMap::new();
     let mut message_ids = BTreeMap::new();
     let mut turn_ids = BTreeSet::new();
     let mut unbound_turns = BTreeSet::new();
@@ -122,16 +125,20 @@ where
         if total > MAX_HISTORY_BYTES || source.event.content.len() > 262144 {
             return Err(SessionError::Limit);
         }
+        let message_event = matches!(
+            source.event.r#type.as_str(),
+            wire::AssistantMessageStarted::FULL_NAME | wire::UserMessageRecorded::FULL_NAME
+        );
         if source.stream_id != key.to_string()
             || previous.is_some_and(|position| position >= source.stream_position)
-            || (terminal && source.event.r#type != wire::AssistantMessageStarted::FULL_NAME)
+            || (terminal && !message_event)
         {
             return Err(SessionError::UnsupportedHistory);
         }
         let duplicate = ids.insert(source.event.id, index);
         if let Some(first) = duplicate {
             let prior = &originals[first].0;
-            if prior.r#type != wire::AssistantMessageStarted::FULL_NAME || source.event.r#type != prior.r#type {
+            if !message_event || source.event.r#type != prior.r#type {
                 return Err(SessionError::UnsupportedHistory);
             }
         }
@@ -144,10 +151,14 @@ where
         })
         .await?;
         // Authenticate each physical delivery before collapsing a repeated
-        // assistant fact. Keep every physical position for bounded replay.
+        // message fact. Keep every physical position for bounded replay.
         if let Some(first) = duplicate {
             if originals[first].1 != original {
-                return Err(SessionError::AssistantMessageConflict);
+                return Err(if source.event.r#type == wire::UserMessageRecorded::FULL_NAME {
+                    SessionError::UserMessageConflict
+                } else {
+                    SessionError::AssistantMessageConflict
+                });
             }
             originals.push((source.event, original, source.stream_position));
             previous = Some(source.stream_position);
@@ -264,6 +275,35 @@ where
                     ordinal,
                 });
             }
+            wire::UserMessageRecorded::FULL_NAME if !ready_attempts.is_empty() => {
+                let value: wire::UserMessageRecorded = wire.decode(&original)?;
+                let message = value.message.as_option().ok_or(SessionError::UnsupportedHistory)?;
+                let text = user_text(message).ok_or(SessionError::UnsupportedHistory)?;
+                if value.session_id != key.session_id()
+                    || !valid_id(&value.turn_id)
+                    || message_ids.insert(message.message_id.clone(), index).is_some()
+                {
+                    return Err(SessionError::UnsupportedHistory);
+                }
+                let bound_to = |attempt: &str| {
+                    command_id::<wire::RecordUserMessage>(key, attempt, &message.message_id)
+                        .is_some_and(|id| id.event_id(0) == source.event.id)
+                };
+                let current = !terminal
+                    && ready
+                        .as_ref()
+                        .is_some_and(|fact| bound_to(&fact.value.execution_attempt_id));
+                if !current && !ready_attempts.iter().any(|attempt| bound_to(attempt)) {
+                    return Err(SessionError::UnsupportedHistory);
+                }
+                // Keep only the digest in Ready evidence. Competing prompts for
+                // the same turn are ambiguous regardless of arrival order.
+                let digest = current.then(|| Sha256::digest(text.as_bytes()).into());
+                prompts
+                    .entry(value.turn_id)
+                    .and_modify(|entry| *entry = None)
+                    .or_insert(digest);
+            }
             wire::AssistantMessageStarted::FULL_NAME if !ready_attempts.is_empty() => {
                 let value: wire::AssistantMessageStarted = wire.decode(&original)?;
                 if value.session_id != key.session_id()
@@ -276,7 +316,7 @@ where
                 }
                 turn_ids.insert(value.turn_id.clone());
                 let bound_to = |attempt: &str| {
-                    crate::runtime::assistant::command_id(key, attempt, &value.message_id)
+                    command_id::<wire::StartAssistantMessage>(key, attempt, &value.message_id)
                         .is_some_and(|id| id.event_id(0) == source.event.id)
                 };
                 if terminal || ready.is_none() {
@@ -319,6 +359,9 @@ where
                 ready = None;
                 previous_turns.extend(assistant_starts.drain(..).map(|start| start.turn_id));
                 unbound_turns.clear();
+                for prompt in prompts.values_mut() {
+                    *prompt = None;
+                }
             }
             wire::OperationReserved::FULL_NAME if started.is_some() => {
                 let value: wire::OperationReserved = wire.decode(&original)?;
@@ -378,6 +421,7 @@ where
         terminal,
         originals,
         assistant_starts,
+        prompts,
         message_ids,
         turn_ids,
         unbound_turns,

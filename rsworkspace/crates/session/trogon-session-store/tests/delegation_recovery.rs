@@ -6,6 +6,8 @@ mod assistant_starts;
 mod assistant_writer;
 #[path = "delegation_recovery/lifecycle_history_tests.rs"]
 mod lifecycle_history_tests;
+#[path = "delegation_recovery/user_writer.rs"]
+mod user_writer;
 
 use std::{
     sync::{

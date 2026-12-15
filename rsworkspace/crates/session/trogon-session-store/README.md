@@ -1,7 +1,7 @@
-# Session creation, delegation and assistant messages
+# Session creation, delegation and turn messages
 
-This crate records Session creation, child delegation and assistant message
-starts using the canonical Session protobuf facts and the decider stream
+This crate records Session creation, child delegation, user messages and
+assistant message starts using the canonical Session protobuf facts and the decider stream
 read and append traits. The caller owns execution launch and child scheduling.
 
 `SessionRuntime` requires a `SessionAdmission` owner and a `SessionFactCodec`.
@@ -50,8 +50,8 @@ force. Reauthorization cannot extend an already-held lease or the operation's
 
 The supported history contains Session genesis, optional creation-time parent
 lineage, delegation dispatches, child-delegation reservations, ordinary attempt
-start, Ready and end facts, assistant message starts after Ready, and Session
-terminal facts. Attempt fold checks preserve the monotonic attempt number,
+start, Ready and end facts, user messages and assistant message starts
+after Ready, and Session terminal facts. Attempt fold checks preserve the monotonic attempt number,
 exact predecessor, immutable plan and Ready-after-start relationship. The
 admission owner receives the original attempt and Ready bytes. A Ready
 reference alone cannot establish attestation.
@@ -65,7 +65,21 @@ make it a new turn. Use `attempt_bound_turn_starts()` for managed dispatch.
 It excludes turns with any start whose authenticated event ID does not
 match the current attempt, even if the fact arrived after replacement.
 
-## Record an assistant message
+## Record a single text turn
+
+After Ready, call `SessionRuntime::record_user_message` with the authenticated
+principal, Session key, current attempt ID, plan digest and original
+`RecordUserMessage` bytes. The input requires a `UserMessageAuthority`
+lease. Supply one nonempty text block, a user role, a creation timestamp
+and a canonical non-nil message UUID. Omit citations, model and token usage.
+Wait for confirmation before starting the generation with the same turn ID
+and a distinct assistant message UUID.
+
+`ReadyAttemptEvidence::prompt_digest(turn_id)` returns SHA-256 of the
+exact UTF-8 text. The projection preserves whitespace and excludes
+unrecorded turns, prior attempts and competing prompts, even if distinct
+messages carry identical text. Keep this digest inside the authorization
+boundary. A short prompt can be guessed from its digest.
 
 Call `SessionRuntime::start_assistant_message` with the authenticated
 principal, Session key, current attempt ID, plan digest and original
@@ -79,7 +93,7 @@ The event ID binds the Session subject, command type, issuing attempt,
 message UUID and batch index. The writer appends with `Any` and reads
 back the authenticated bytes under the same leases. Retry an uncertain
 write with the same attempt and exact original bytes. Changed bytes or a
-second generation on a known turn conflict. Concurrent distinct starts
+second message of the same role on a known turn conflict. Concurrent distinct starts
 can both reach storage under `Any`. The single-prompt gateway refuses
 ambiguous turns. Identical deliveries collapse on replay, and a delayed
 write after the attempt ends cannot establish a new generation.

@@ -75,6 +75,10 @@ pub(super) async fn check_grants(
 
     let grant = issue(&policy).await.unwrap();
     let other = issue(&policy).await.unwrap();
+    assert!(matches!(
+        grant.primary_invocation_id("no-input"),
+        Err(GrantError::Denied)
+    ));
     let unrecorded = invocation();
     let unrecorded_proof = session
         .supervisor
@@ -139,6 +143,23 @@ pub(super) async fn check_grants(
         Err(GrantError::Request)
     ));
 
+    // Even a valid signature cannot substitute different user text for the
+    // recorded input. Refusal leaves the authorized invocation unconsumed.
+    let substituted = PrimaryInvocation {
+        id: request.id,
+        body: br#"{"model":"gpt-4.1-2025-04-14","stream":true,"input":"different","store":false}"#,
+    };
+    let signed = session
+        .supervisor
+        .prove_primary(grant.ticket(), policy.audience(), &substituted)
+        .await
+        .unwrap();
+    assert!(matches!(
+        grant.admit(&substituted, &signed).await,
+        Err(GrantError::Denied)
+    ));
+    custody.assert_only_validation();
+
     let results = tokio::join!(grant.admit(&request, &proof), grant.admit(&request, &proof));
     assert!(matches!(
         results,
@@ -167,18 +188,14 @@ pub(super) async fn check_grants(
     ));
 
     let replacement = issue(&policy).await.unwrap();
-    let changed = PrimaryInvocation {
-        id: shared.id,
-        body: br#"{"model":"gpt-4.1-2025-04-14","stream":true,"input":"different","store":false}"#,
-    };
     let proof = session
         .supervisor
-        .prove_primary(replacement.ticket(), policy.audience(), &changed)
+        .prove_primary(replacement.ticket(), policy.audience(), &shared)
         .await
         .unwrap();
     assert!(matches!(
         replacement
-            .dispatch_using(&changed, &proof, custody.client(), async {
+            .dispatch_using(&shared, &proof, custody.client(), async {
                 panic!("replacement grant replay reached preflight")
             })
             .await,

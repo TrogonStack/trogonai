@@ -1,4 +1,4 @@
-pub(crate) mod assistant;
+pub(crate) mod messages;
 
 use std::{
     sync::Arc,
@@ -52,6 +52,7 @@ pub struct ReadyAttemptEvidence<I> {
     remote_subject: Option<String>,
     attestation: wire::ClaimCheck,
     assistant_starts: Vec<wire::AssistantMessageStarted>,
+    prompts: std::collections::BTreeMap<String, Option<[u8; 32]>>,
     unbound_turns: std::collections::BTreeSet<String>,
 }
 
@@ -95,6 +96,12 @@ impl<I> ReadyAttemptEvidence<I> {
         self.assistant_starts
             .iter()
             .filter(|start| !self.unbound_turns.contains(&start.turn_id))
+    }
+
+    /// SHA-256 of the single recorded user text for this Ready attempt.
+    /// Missing, ambiguous and stale inputs cannot establish a prompt.
+    pub fn prompt_digest(&self, turn: &str) -> Option<[u8; 32]> {
+        self.prompts.get(turn).copied().flatten()
     }
 
     pub fn locator(&self) -> &wire::StorageLocator {
@@ -282,6 +289,7 @@ where
             attestation,
             assistant_starts: ready.history.assistant_starts,
             unbound_turns: ready.history.unbound_turns,
+            prompts: ready.history.prompts,
         }))
     }
 }
@@ -636,12 +644,13 @@ where
         &self,
         key: &SessionKey,
         command_id: CommandId,
-        originals: &[(&str, Vec<u8>)],
+        originals: &[(&str, impl AsRef<[u8]> + Sync)],
         leases: &[&A::Lease],
         deadline: Instant,
     ) -> Result<Vec<Event>, SessionError> {
         let mut events = Vec::new();
         for (index, (event_type, original)) in originals.iter().enumerate() {
+            let original = original.as_ref();
             if original.len() > 131072 {
                 return Err(SessionError::Limit);
             }

@@ -4,10 +4,20 @@ use std::collections::BTreeMap;
 use trogon_session_store::wire::AssistantMessageStarted;
 use uuid::Uuid;
 
-pub(super) struct PrimaryTurns(BTreeMap<String, Option<Uuid>>);
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Generation {
+    id: Uuid,
+    prompt: [u8; 32],
+}
+
+pub(super) struct PrimaryTurns(BTreeMap<String, Option<Generation>>);
 
 impl PrimaryTurns {
-    pub(super) fn from_starts<'a>(starts: impl IntoIterator<Item = &'a AssistantMessageStarted>, model: &str) -> Self {
+    pub(super) fn from_starts<'a>(
+        starts: impl IntoIterator<Item = &'a AssistantMessageStarted>,
+        model: &str,
+        prompt: impl Fn(&str) -> Option<[u8; 32]>,
+    ) -> Self {
         let expected = format!("openai/{model}");
         let mut turns = BTreeMap::new();
         for start in starts {
@@ -17,22 +27,32 @@ impl PrimaryTurns {
                     && start.model == expected
                     && !start.settings.is_set()
             });
+            let generation = id
+                .zip(prompt(&start.turn_id))
+                .map(|(id, prompt)| Generation { id, prompt });
             turns
                 .entry(start.turn_id.clone())
                 .and_modify(|slot| *slot = None)
-                .or_insert(id);
+                .or_insert(generation);
         }
         Self(turns)
     }
 
     pub(super) fn resolve(&self, turn: &str) -> Option<Uuid> {
-        self.0.get(turn).copied().flatten()
+        self.0.get(turn).copied().flatten().map(|generation| generation.id)
+    }
+
+    pub(super) fn matches_prompt(&self, id: Uuid, prompt: [u8; 32]) -> bool {
+        self.0
+            .values()
+            .flatten()
+            .any(|generation| generation.id == id && generation.prompt == prompt)
     }
 
     pub(super) fn retained(&self, id: Uuid, current: &Self) -> bool {
-        self.0
-            .iter()
-            .any(|(turn, recorded)| *recorded == Some(id) && current.resolve(turn) == Some(id))
+        self.0.iter().any(|(turn, recorded)| {
+            recorded.is_some_and(|generation| generation.id == id) && current.0.get(turn) == Some(recorded)
+        })
     }
 }
 
@@ -54,9 +74,15 @@ mod tests {
     fn a_turn_requires_one_canonical_generation_with_the_exact_model_and_defaults() {
         let original = start();
         let id = Uuid::parse_str(&original.message_id).unwrap();
-        let issued = PrimaryTurns::from_starts(std::slice::from_ref(&original), "pinned");
+        let issued = PrimaryTurns::from_starts(std::slice::from_ref(&original), "pinned", |_| Some([1; 32]));
         assert_eq!(issued.resolve("turn"), Some(id));
         assert_eq!(issued.resolve("missing"), None);
+        assert!(issued.matches_prompt(id, [1; 32]));
+        assert!(!issued.matches_prompt(id, [2; 32]));
+        let missing = PrimaryTurns::from_starts(std::slice::from_ref(&original), "pinned", |_| None);
+        assert_eq!(missing.resolve("turn"), None);
+        let changed = PrimaryTurns::from_starts(std::slice::from_ref(&original), "pinned", |_| Some([2; 32]));
+        assert!(!issued.retained(id, &changed));
         for mutation in 0..6 {
             let mut changed = original.clone();
             match mutation {
@@ -67,15 +93,15 @@ mod tests {
                 4 => changed.turn_id = "different".into(),
                 _ => changed.message_id = "invalid".into(),
             }
-            let current = PrimaryTurns::from_starts(&[changed], "pinned");
+            let current = PrimaryTurns::from_starts(&[changed], "pinned", |_| Some([1; 32]));
             assert_eq!(current.resolve("turn"), None);
             assert!(!issued.retained(id, &current));
         }
         let mut another = start();
         another.turn_id = "another".into();
-        let current = PrimaryTurns::from_starts(&[original.clone(), another], "pinned");
+        let current = PrimaryTurns::from_starts(&[original.clone(), another], "pinned", |_| Some([1; 32]));
         assert!(issued.retained(id, &current));
-        let ambiguous = PrimaryTurns::from_starts(&[original, start()], "pinned");
+        let ambiguous = PrimaryTurns::from_starts(&[original, start()], "pinned", |_| Some([1; 32]));
         assert!(!issued.retained(id, &ambiguous));
         assert_eq!(ambiguous.resolve("turn"), None);
     }

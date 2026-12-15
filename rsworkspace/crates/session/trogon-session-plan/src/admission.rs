@@ -1,6 +1,9 @@
 mod managed;
 
-pub use managed::{ManagedAssistantWriter, ManagedPlanAdmission, ManagedPlanSourceLease, ManagedReadyPlanIdentity};
+pub use managed::{
+    ManagedAssistantWriter, ManagedPlanAdmission, ManagedPlanSourceLease, ManagedReadyPlanIdentity,
+    ManagedUserMessageWriter,
+};
 
 use crate::{
     decoder::{DecodedPlan, RegisteredPlanDecoder},

@@ -789,26 +789,33 @@ to `SessionRoutes::new`. All replicas and replacement grants must use the
 same history. Stop dispatch if that history is lost. Opening a fresh stream
 cannot recover earlier claims.
 
-### Record the generation
+### Record the user prompt and generation
 
-After Ready, call `SessionRuntime::start_assistant_message` with the
+After Ready, call `SessionRuntime::record_user_message` with the
+authenticated caller, Session key, attempt ID, plan digest and original
+`RecordUserMessage` bytes. Implement `ManagedUserMessageWriter` to
+authorize prompt submission. Supply one user text block, a creation
+timestamp and a canonical non-nil message UUID. Wait for confirmation.
+
+Call `SessionRuntime::start_assistant_message` with the
 authenticated caller, Session key, attempt ID, plan digest and original
 `StartAssistantMessage` bytes. The deployment must implement
 `ManagedAssistantWriter` to authorize this caller and generation under a
 live lease. Wait for confirmation before requesting a grant.
 
-Use the Session ID, the durable turn ID, a canonical lowercase
+Use the same Session and turn IDs, a distinct canonical lowercase
 hyphenated non-nil UUID as `message_id`, and `openai/<dated-model>` as
 `model`. Leave `settings` unset. Preserve this identity across redelivery.
 The single-prompt driver cannot select a generation from a tool loop.
 
-The message UUID identifies the invocation. The model service checks the
+The assistant message UUID identifies the invocation. The model service checks the
 sealed Session history at grant issuance, admission and again before sending.
 It refuses a turn with multiple starts, a turn continued from an earlier
 attempt, a delayed write issued by a different attempt, or a start that
-disagrees with the pinned model. The Session fact
-provides identity only. The launch, model policy and custody checks still
-apply.
+disagrees with the pinned model. The same attempt must have exactly one
+recorded user prompt on that turn. A valid signature over a different
+prompt cannot authorize it. The launch, model policy and custody checks
+still apply.
 
 ### Dispatch a signed request
 
@@ -822,7 +829,9 @@ apply.
 1. Resolve the invocation UUID with `grant.primary_invocation_id(turn_id)`.
    Convert the request once. The body must be a JSON object with exactly
    the pinned `model`, nonempty string `input`, `stream: true` and
-   `store: false`. The limit is 4 MiB.
+   `store: false`. The decoded `input` must match the exact UTF-8 text
+   of the recorded prompt, including whitespace. The JSON body limit is
+   4 MiB. Each original Session fact must fit within 131,072 bytes.
 1. The trusted supervisor calls `SupervisorReady::prove_primary` with the
    opaque ticket, its configured audience and the invocation. The proof
    binds the grant, audience, Ready measurements, selection, route, operation

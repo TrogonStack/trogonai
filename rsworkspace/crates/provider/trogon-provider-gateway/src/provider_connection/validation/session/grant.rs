@@ -15,6 +15,7 @@ use std::{
 };
 
 use ed25519_dalek::Signature;
+use sha2::{Digest as _, Sha256};
 use tokio_util::sync::CancellationToken;
 use trogon_decider_runtime::StreamRead;
 use trogon_identity_types::SubjectPrincipal;
@@ -85,7 +86,7 @@ impl PrimaryInvocation<'_> {
         Ok(())
     }
 
-    fn check_profile(&self, model: &str) -> Result<(), GrantError> {
+    fn check_profile(&self, model: &str) -> Result<[u8; 32], GrantError> {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct TextRequest {
@@ -102,7 +103,7 @@ impl PrimaryInvocation<'_> {
         if request.model != model || !request.stream || request.store || request.input.is_empty() {
             return Err(GrantError::Request);
         }
-        Ok(())
+        Ok(Sha256::digest(request.input.as_bytes()).into())
     }
 }
 
@@ -320,8 +321,11 @@ where
         invocation.check_size()?;
         let launch = &self.route.launch;
         proof::verify(&self.ticket, invocation, &launch.confirmation_key, &proof.0)?;
-        invocation.check_profile(&self.route.identity.primary().route.provider_model.value)?;
+        let prompt = invocation.check_profile(&self.route.identity.primary().route.provider_model.value)?;
         self.revalidate_invocation(invocation.id).await?;
+        if !self.route.turns.matches_prompt(invocation.id, prompt) {
+            return Err(GrantError::Denied);
+        }
         {
             let mut used = self.used.lock().map_err(|_| GrantError::Unavailable)?;
             self.lifetime.require_live()?;

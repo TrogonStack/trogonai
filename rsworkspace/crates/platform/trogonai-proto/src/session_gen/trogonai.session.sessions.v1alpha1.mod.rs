@@ -26,11 +26,16 @@ include!("trogonai.session.sessions.v1alpha1.checkpoint.rs");
 include!("trogonai.session.sessions.v1alpha1.execution_attempt_started.rs");
 include!("trogonai.session.sessions.v1alpha1.operation_reserved.rs");
 include!("trogonai.session.sessions.v1alpha1.parent_linked.rs");
+include!("trogonai.session.sessions.v1alpha1.citation.rs");
+include!("trogonai.session.sessions.v1alpha1.tool_call.rs");
+include!("trogonai.session.sessions.v1alpha1.message.rs");
+include!("trogonai.session.sessions.v1alpha1.record_user_message.rs");
 include!("trogonai.session.sessions.v1alpha1.session_cancelled.rs");
 include!("trogonai.session.sessions.v1alpha1.session_closed.rs");
 include!("trogonai.session.sessions.v1alpha1.session_failed.rs");
 include!("trogonai.session.sessions.v1alpha1.session_started.rs");
 include!("trogonai.session.sessions.v1alpha1.start_assistant_message.rs");
+include!("trogonai.session.sessions.v1alpha1.user_message_recorded.rs");
 #[allow(
     non_camel_case_types,
     dead_code,
@@ -50,6 +55,9 @@ pub mod __buffa {
         use super::*;
         include!("trogonai.session.sessions.v1alpha1.compacted.__oneof.rs");
         include!("trogonai.session.sessions.v1alpha1.artifact.__oneof.rs");
+        include!("trogonai.session.sessions.v1alpha1.citation.__oneof.rs");
+        include!("trogonai.session.sessions.v1alpha1.tool_call.__oneof.rs");
+        include!("trogonai.session.sessions.v1alpha1.message.__oneof.rs");
     }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
@@ -91,11 +99,27 @@ pub mod __buffa {
         reg.register_json_any(super::__EXECUTION_ATTEMPT_STARTED_JSON_ANY);
         reg.register_json_any(super::__OPERATION_RESERVED_JSON_ANY);
         reg.register_json_any(super::__PARENT_LINKED_JSON_ANY);
+        reg.register_json_any(super::__CITATION_JSON_ANY);
+        reg.register_json_any(super::__TEXT_SPAN_JSON_ANY);
+        reg.register_json_any(super::__CITED_ARTIFACT_JSON_ANY);
+        reg.register_json_any(super::__PAGE_RANGE_JSON_ANY);
+        reg.register_json_any(super::__CITED_URL_JSON_ANY);
+        reg.register_json_any(super::__CITED_TOOL_RESULT_JSON_ANY);
+        reg.register_json_any(super::__TOOL_CALL_RESULT_JSON_ANY);
+        reg.register_json_any(super::__TEXT_TOOL_RESULT_JSON_ANY);
+        reg.register_json_any(super::__CANONICAL_MESSAGE_JSON_ANY);
+        reg.register_json_any(super::__CONTENT_BLOCK_JSON_ANY);
+        reg.register_json_any(super::__PROVIDER_BLOCK_JSON_ANY);
+        reg.register_json_any(super::__THINKING_BLOCK_JSON_ANY);
+        reg.register_json_any(super::__TOOL_USE_BLOCK_JSON_ANY);
+        reg.register_json_any(super::__TOOL_RESULT_BLOCK_JSON_ANY);
+        reg.register_json_any(super::__RECORD_USER_MESSAGE_JSON_ANY);
         reg.register_json_any(super::__SESSION_CANCELLED_JSON_ANY);
         reg.register_json_any(super::__SESSION_CLOSED_JSON_ANY);
         reg.register_json_any(super::__SESSION_FAILED_JSON_ANY);
         reg.register_json_any(super::__SESSION_STARTED_JSON_ANY);
         reg.register_json_any(super::__START_ASSISTANT_MESSAGE_JSON_ANY);
+        reg.register_json_any(super::__USER_MESSAGE_RECORDED_JSON_ANY);
     }
 }
 #[doc(inline)]
