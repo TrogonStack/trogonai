@@ -29,6 +29,7 @@ fn moved(home: &str, source: &str, destination: &str, revision: u64) -> Result<T
         actor: identity.actor,
         key: identity.key,
         expected: None,
+        destination_step_id: None,
     })
 }
 

@@ -39,6 +39,7 @@ tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt-multi-thr
 jsonschema = { workspace = true }
 
 reqwest = { workspace = true }
+url = { workspace = true }
 
 trogon-scheduler = { workspace = true }
 trogon-scheduler-domain = { workspace = true }

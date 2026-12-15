@@ -17,8 +17,8 @@ use trogon_sandbox_contract::{
 /// Not done, and therefore reported as absent: warm pools and volumes. The worker refuses to
 /// start without the jailer unless `--insecure-dev` is given, so a worker serving leases has
 /// its VMM confined by a chroot, cgroups and a per-guest UID (the one exception is a worker
-/// started with `--insecure-dev`, which runs the VMM as its own user). Snapshots are added by [`for_worker`] only for a
-/// worker that keeps them.
+/// started with `--insecure-dev`, which runs the VMM as its own user). [`for_worker`] withholds running
+/// checkpoints from a worker without a snapshot dir.
 pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| {
     let on = CapabilitySupport::Supported;
     let off = CapabilitySupport::Unsupported;
@@ -136,30 +136,26 @@ pub fn with_network(profile: &mut ProviderCapabilityProfile, config: &crate::con
     profile.isolation.supports_secret_substitution = config.injects_credentials().into();
 }
 
-/// The profile a worker advertises. One started with a snapshot dir checkpoints running
-/// leases without stopping them and restores new leases from those checkpoints, but only
-/// leases without a network device, and only on the host that took the snapshot: nothing is
-/// pushed to a registry.
+/// The profile a worker advertises.
+///
+/// Every worker exports released leases to the registry, where the snapshot builder signs
+/// them, and restores signed registry snapshots, so `can_snapshot` and `can_restore` hold
+/// either way. Only a worker started with a snapshot dir checkpoints running leases: it keeps
+/// the checkpoint on this host and boots forks from that held copy, which is not signature
+/// checked. Without one a checkpoint could only be pushed unsigned, nothing signs it before the
+/// fork restores it, and restore refuses it, so `can_checkpoint_running` is withheld.
 pub fn for_worker(networked: bool, snapshots: bool) -> ProviderCapabilityProfile {
     let mut profile = if networked {
         NETWORKED_PROFILE.clone()
     } else {
         PROFILE.clone()
     };
-    if !snapshots {
-        profile.snapshot.can_snapshot = CapabilitySupport::Unsupported;
-        profile.snapshot.can_checkpoint_running = CapabilitySupport::Unsupported;
-        profile.snapshot.can_restore = CapabilitySupport::Unsupported;
-        profile.snapshot.supported_artifact_types.clear();
-    }
     if snapshots {
-        profile.snapshot.can_snapshot = CapabilitySupport::Supported;
-        profile.snapshot.can_checkpoint_running = CapabilitySupport::Supported;
-        profile.snapshot.can_restore = CapabilitySupport::Supported;
-        profile.snapshot.supported_artifact_types = vec![ArtifactType::FirecrackerSnapshotV1];
-        // Measured on billy for a 256 MiB guest: sparse rootfs copy, snapshot load, and the
+        // Measured for a 256 MiB guest: sparse rootfs copy, snapshot load, and the
         // agent answering with its new identity.
         profile.performance.cold_restore_p50_ms = 250;
+    } else {
+        profile.snapshot.can_checkpoint_running = CapabilitySupport::Unsupported;
     }
     profile
 }

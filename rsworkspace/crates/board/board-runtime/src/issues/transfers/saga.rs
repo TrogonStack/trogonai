@@ -8,15 +8,6 @@ use trogonai_proto::issues::v1::TransferStep;
 
 use super::constants::TRANSFER_LOCK_TIMEOUT_MS;
 
-#[derive(Clone, Copy)]
-struct TransferRequest<'a> {
-    board: &'a str,
-    destination: &'a str,
-    input: &'a str,
-    expected: Option<u64>,
-    key: &'a str,
-}
-
 pub(super) fn rejection_error(rejection: &TransferRejection) -> anyhow::Error {
     match rejection.reason.as_str() {
         "enrolled" => TransferError::Enrolled.into(),
@@ -26,6 +17,7 @@ pub(super) fn rejection_error(rejection: &TransferRejection) -> anyhow::Error {
         "unreadable" => IssueError::Missing.into(),
         "access_denied" => AccessError::Denied.into(),
         "invalid" => IssueError::Invalid("destination issue is not valid for this board").into(),
+        "workflow_mapping_required" => IssueError::Invalid("transfer workflow mapping").into(),
         "key_conflict" => IssueError::KeyConflict.into(),
         other => TransferError::Rejected(other.to_owned()).into(),
     }
@@ -44,7 +36,23 @@ fn saga_error(error: TransferSagaError) -> anyhow::Error {
     IssueError::from(error).into()
 }
 
-fn request_matches(identity: &TransferIdentity, input: &str, destination: &str, expected: Option<u64>) -> bool {
+fn request_matches(
+    transfer: &Transfer,
+    input: &str,
+    destination: &str,
+    expected: Option<u64>,
+    destination_step_id: Option<&str>,
+) -> bool {
+    let identity = &transfer.identity();
+    let source = &identity.source;
+    let input_matches = input == source.id || input.trim_start_matches('#').parse::<u64>().ok() == Some(source.number);
+    input_matches
+        && identity.destination_board == destination
+        && identity.expected == expected
+        && transfer.destination_step_id.as_deref() == destination_step_id
+}
+
+fn identity_matches(identity: &TransferIdentity, input: &str, destination: &str, expected: Option<u64>) -> bool {
     let source = &identity.source;
     let input_matches = input == source.id || input.trim_start_matches('#').parse::<u64>().ok() == Some(source.number);
     input_matches && identity.destination_board == destination && identity.expected == expected
@@ -205,26 +213,23 @@ enum DestinationPlan {
 impl Store {
     pub(super) async fn apply_transfer(
         &self,
-        board: &str,
         callers: &impl BoardCallers,
-        input: &str,
-        destination: &str,
-        expected: Option<u64>,
-        key: &str,
+        request: TransferRequest<'_>,
     ) -> Result<TransferReceipt> {
+        let TransferRequest {
+            board,
+            input,
+            destination,
+            expected,
+            key,
+            destination_step_id,
+        } = request;
         crate::board_id(board)?;
         crate::board_id(destination)?;
         ensure!(
             board != destination && !key.trim().is_empty() && key.len() <= 512,
             IssueError::Invalid("issue transfer destination or key")
         );
-        let request = TransferRequest {
-            board,
-            destination,
-            input,
-            expected,
-            key,
-        };
         let source = self.for_board(board).await?;
         let target = self.for_board(destination).await?;
         let from = callers.caller(board).await?.ok_or(AccessError::Denied)?;
@@ -245,7 +250,7 @@ impl Store {
             .and_then(|receipts| receipts.get(key))
         {
             ensure!(
-                request_matches(&transfer.identity(), input, destination, expected),
+                request_matches(transfer, input, destination, expected, destination_step_id),
                 IssueError::KeyConflict
             );
             self.ensure_transfer_readable(source, target, callers, transfer).await?;
@@ -317,6 +322,15 @@ impl Store {
                     || (board.to_owned(), issue.number),
                     |transfer| (transfer.home, transfer.home_number),
                 );
+            let explicit_step = destination_step_id
+                .map(board_domain::workflow_step::WorkflowStepId::parse)
+                .transpose()
+                .map_err(|_| IssueError::Invalid("transfer destination step"))?;
+            let base = board_domain::workflow_step::WorkflowBaseStatus::from_issue_status(&issue.data.status);
+            target_book
+                .workflow
+                .resolve_transfer_step(issue.workflow_step_id.as_ref(), base, explicit_step.as_ref())
+                .map_err(|_| IssueError::Invalid("transfer workflow mapping"))?;
             let lock = TransferLock::new(
                 identity,
                 issue.clone(),
@@ -324,6 +338,8 @@ impl Store {
                 home.1,
                 clock_ms()?.saturating_add(TRANSFER_LOCK_TIMEOUT_MS),
             )
+            .map_err(saga_error)?
+            .with_destination_step(destination_step_id.map(str::to_owned))
             .map_err(saga_error)?;
             if super::ledger::commit_transfer_at(source, board, &actor, TransferCommand::Lock(lock.clone()), head)
                 .await?
@@ -354,14 +370,21 @@ impl Store {
         match retry {
             TransferRetry::Pending(lock) => {
                 ensure!(
-                    request_matches(&lock.identity, request.input, destination, request.expected),
+                    identity_matches(&lock.identity, request.input, destination, request.expected)
+                        && lock.destination_step_id.as_deref() == request.destination_step_id,
                     IssueError::KeyConflict
                 );
                 self.resume_lock(source, target, callers, &lock).await
             }
             TransferRetry::Accepted(transfer) => {
                 ensure!(
-                    request_matches(&transfer.identity(), request.input, destination, request.expected),
+                    request_matches(
+                        &transfer,
+                        request.input,
+                        destination,
+                        request.expected,
+                        request.destination_step_id
+                    ),
                     IssueError::KeyConflict
                 );
                 self.ensure_transfer_readable(source, target, callers, &transfer)
@@ -380,7 +403,13 @@ impl Store {
             }
             TransferRetry::Departed(transfer) => {
                 ensure!(
-                    request_matches(&transfer.identity(), request.input, destination, request.expected),
+                    request_matches(
+                        &transfer,
+                        request.input,
+                        destination,
+                        request.expected,
+                        request.destination_step_id
+                    ),
                     IssueError::KeyConflict
                 );
                 self.ensure_transfer_readable(source, target, callers, &transfer)
@@ -398,7 +427,7 @@ impl Store {
             }
             TransferRetry::Rejected(rejection) => {
                 ensure!(
-                    request_matches(&rejection.identity, request.input, destination, request.expected),
+                    identity_matches(&rejection.identity, request.input, destination, request.expected),
                     IssueError::KeyConflict
                 );
                 self.finish_rejected(source, &rejection).await?;
@@ -406,7 +435,7 @@ impl Store {
             }
             TransferRetry::Unlocked(rejection) => {
                 ensure!(
-                    request_matches(&rejection.identity, request.input, destination, request.expected),
+                    identity_matches(&rejection.identity, request.input, destination, request.expected),
                     IssueError::KeyConflict
                 );
                 retry_content(|| {

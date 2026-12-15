@@ -48,6 +48,32 @@ pub enum TransferError {
     Rejected(String),
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TransferDestination<'a> {
+    pub board: &'a str,
+    pub step_id: Option<&'a str>,
+}
+
+impl<'a> TransferDestination<'a> {
+    pub fn new(board: &'a str) -> Self {
+        Self { board, step_id: None }
+    }
+
+    pub fn with_step(board: &'a str, step_id: Option<&'a str>) -> Self {
+        Self { board, step_id }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct TransferRequest<'a> {
+    pub(super) board: &'a str,
+    pub(super) input: &'a str,
+    pub(super) destination: &'a str,
+    pub(super) expected: Option<u64>,
+    pub(super) key: &'a str,
+    pub(super) destination_step_id: Option<&'a str>,
+}
+
 impl Book {
     pub(super) fn next_number(&self) -> Result<u64, IssueError> {
         self.numbers
@@ -178,7 +204,35 @@ impl Store {
         expected: Option<u64>,
         key: &str,
     ) -> Result<TransferReceipt> {
-        Box::pin(self.apply_transfer(board, callers, input, destination, expected, key)).await
+        self.transfer_issue_to_step(
+            board,
+            callers,
+            input,
+            TransferDestination::new(destination),
+            expected,
+            key,
+        )
+        .await
+    }
+
+    pub async fn transfer_issue_to_step(
+        &self,
+        board: &str,
+        callers: &impl BoardCallers,
+        input: &str,
+        destination: TransferDestination<'_>,
+        expected: Option<u64>,
+        key: &str,
+    ) -> Result<TransferReceipt> {
+        let request = TransferRequest {
+            board,
+            input,
+            destination: destination.board,
+            expected,
+            key,
+            destination_step_id: destination.step_id,
+        };
+        Box::pin(self.apply_transfer(callers, request)).await
     }
 
     pub async fn reconcile_issue_transfers(&self) -> Result<()> {

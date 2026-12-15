@@ -2,6 +2,7 @@ use super::*;
 
 #[test]
 fn as_str_returns_expected_values() {
+    assert_eq!(ServiceName::T3CodeScheduler.as_str(), "t3code-scheduler");
     assert_eq!(ServiceName::A2aGateway.as_str(), "a2a-gateway");
     assert_eq!(ServiceName::AcpNatsStdio.as_str(), "acp-nats-stdio");
     assert_eq!(ServiceName::AcpNatsServer.as_str(), "acp-nats-server");

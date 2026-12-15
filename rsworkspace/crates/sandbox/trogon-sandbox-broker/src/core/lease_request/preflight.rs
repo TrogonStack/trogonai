@@ -262,10 +262,11 @@ impl BrokerCore {
 
         // Named-lease reconnect: if `name` already maps to a still-Running
         // lease, hand that lease back instead of creating a new one. A stale
-        // (not-found or not-Running) index entry falls through to normal
+        // (not-found, pending or ending) index entry falls through to normal
         // creation below, where it gets overwritten once the new lease is
         // granted; the snapshot-tag mechanism (not the active-lease store)
         // carries resumability across that gap.
+        let mut dormant_holder = None;
         if let Some(name) = &req.name {
             match self.resolve_named_lease(&req.tenant, name.as_str()).await {
                 Ok(Some(existing_lease_id)) => match self.active_leases.get(&existing_lease_id).await {
@@ -303,6 +304,20 @@ impl BrokerCore {
                         }
                         return Err(LeaseResponse::Granted(granted));
                     }
+                    // A paused or dormant holder keeps its name: the request
+                    // gets what a verb on it would, before any quota is taken,
+                    // unless it is a retry the idempotency cache answers below.
+                    Ok(Some(record))
+                        if matches!(
+                            record.status,
+                            LeaseStatus::Paused
+                                | LeaseStatus::Suspending
+                                | LeaseStatus::Suspended
+                                | LeaseStatus::Waking
+                        ) && !self.purge_pending(&existing_lease_id).await =>
+                    {
+                        dormant_holder = Some(record);
+                    }
                     Ok(_) => {}
                     Err(e) => {
                         warn!(error = %e, tenant = %req.tenant, name = %name, "lease request denied: active lease lookup failed during named reconnect check");
@@ -317,8 +332,10 @@ impl BrokerCore {
             }
 
             // A lease that turned snapshots off is never auto-captured, even
-            // under a name; it still reconnects by name while it runs.
-            if req.persistent.is_persistent()
+            // under a name; it still reconnects by name while it runs. A
+            // request a dormant holder answers creates nothing to persist.
+            if dormant_holder.is_none()
+                && req.persistent.is_persistent()
                 && req.spec.retention().snapshots == SnapshotCaptureAccess::Allowed
                 && matches!(req.spec.image(), SandboxImage::Registry { .. })
                 && req.spec.snapshot_out().is_none()
@@ -405,6 +422,10 @@ impl BrokerCore {
             Err(e) => {
                 warn!(error = %e, "idempotency store read error; proceeding without cache");
             }
+        }
+
+        if let Some(record) = dormant_holder {
+            return Err(LeaseResponse::Denied(self.named_holder_not_running(&record).await));
         }
 
         Ok(drive_records)

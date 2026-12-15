@@ -213,6 +213,46 @@ impl Gateway {
                 axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/board.js"))),
             )
             .route(
+                "/projects.js",
+                axum::routing::get(async || {
+                    (
+                        [("content-type", "text/javascript")],
+                        include_str!("../web/projects.js"),
+                    )
+                }),
+            )
+            .route(
+                "/github-automation.js",
+                axum::routing::get(async || {
+                    (
+                        [("content-type", "text/javascript")],
+                        include_str!("../web/github-automation.js"),
+                    )
+                }),
+            )
+            .route(
+                "/insights.js",
+                axum::routing::get(async || {
+                    (
+                        [("content-type", "text/javascript")],
+                        include_str!("../web/insights.js"),
+                    )
+                }),
+            )
+            .route(
+                "/workflow.js",
+                axum::routing::get(async || {
+                    (
+                        [("content-type", "text/javascript")],
+                        include_str!("../web/workflow.js"),
+                    )
+                }),
+            )
+            .route(
+                "/inbox.js",
+                axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/inbox.js"))),
+            )
+            .route(
                 "/issue-metadata.js",
                 axum::routing::get(async || {
                     (
@@ -282,6 +322,10 @@ impl Gateway {
             .route(
                 "/forms.js",
                 axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/forms.js"))),
+            )
+            .route(
+                "/triage.js",
+                axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/triage.js"))),
             )
             .route(
                 "/markdown.js",

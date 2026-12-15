@@ -83,6 +83,7 @@ fn questionnaire() -> IssueForm {
             element("files", "Evidence", Input::Artifacts, false, None),
             element("upload", "Upload evidence", Input::Upload, false, None),
         ],
+        triage: Default::default(),
     }
 }
 

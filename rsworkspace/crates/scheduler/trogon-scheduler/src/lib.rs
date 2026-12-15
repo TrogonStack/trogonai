@@ -23,6 +23,8 @@ pub mod nats;
 pub mod processor;
 mod projections;
 pub mod queries;
+#[cfg(feature = "command-host")]
+pub mod query_host;
 mod schedule_owner;
 pub mod store;
 pub(crate) mod telemetry;
