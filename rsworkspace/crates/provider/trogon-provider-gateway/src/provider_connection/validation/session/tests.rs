@@ -70,6 +70,10 @@ async fn live_route_requires_matching_project_catalog_binding_and_active_credent
         ProviderConnectionHistory::new(js.get_stream(stream).await.unwrap(), prefix).unwrap(),
         ProviderValidationReceipts::open(&js).await.unwrap(),
         ProviderCustodyInventory::open(&js).await.unwrap(),
+        EvidenceStore {
+            tenant: tenant.clone(),
+            reply: Reply::Missing,
+        },
     );
     let route: ResolvedModelRoute = serde_json::from_value(serde_json::json!({
         "providerModel":{"value":model},
@@ -151,4 +155,184 @@ async fn live_route_requires_matching_project_catalog_binding_and_active_credent
         routes.check_binding(project, &route).await,
         Err(SessionRouteError::Route)
     ));
+}
+
+enum Reply {
+    Bytes(Vec<u8>),
+    Missing,
+    Unavailable,
+    StalledOpen,
+    StalledBody,
+    Unbounded,
+}
+
+struct EvidenceStore {
+    tenant: TenantAccount,
+    reply: Reply,
+}
+
+struct StalledBody;
+
+impl AsyncRead for StalledBody {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        _: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Pending
+    }
+}
+
+impl ReadyEvidenceReader for EvidenceStore {
+    type Body = Box<dyn AsyncRead + Send + Unpin>;
+
+    async fn open(
+        &self,
+        tenant: &TenantAccount,
+        key: &SessionKey,
+        attempt: &str,
+        locator: &wire::StorageLocator,
+    ) -> std::io::Result<Option<Self::Body>> {
+        if tenant != &self.tenant
+            || key.namespace().as_str() != "workspace"
+            || key.session_id() != "session"
+            || attempt != "attempt"
+            || locator.value != "ready-claim"
+        {
+            return Ok(None);
+        }
+        match &self.reply {
+            Reply::Bytes(bytes) => Ok(Some(Box::new(std::io::Cursor::new(bytes.clone())))),
+            Reply::Missing => Ok(None),
+            Reply::Unavailable => Err(std::io::ErrorKind::NotConnected.into()),
+            Reply::StalledOpen => std::future::pending().await,
+            Reply::StalledBody => Ok(Some(Box::new(std::io::Cursor::new(b"original").chain(StalledBody)))),
+            Reply::Unbounded => Ok(Some(Box::new(tokio::io::repeat(0)))),
+        }
+    }
+}
+
+fn session_key() -> SessionKey {
+    SessionKey::new(NatsToken::new("workspace").unwrap(), "session").unwrap()
+}
+
+fn ready_locator() -> wire::StorageLocator {
+    wire::StorageLocator {
+        value: "ready-claim".into(),
+    }
+}
+
+#[tokio::test]
+async fn evidence_resolution_binds_the_tenant_session_attempt_and_opaque_locator() {
+    let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
+    let other = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
+    let store = EvidenceStore {
+        tenant: tenant.clone(),
+        reply: Reply::Bytes(b"original".to_vec()),
+    };
+    let session = session_key();
+    let other_session = SessionKey::new(session.namespace().clone(), "another").unwrap();
+    let other_namespace = SessionKey::new(NatsToken::new("another").unwrap(), "session").unwrap();
+    let locator = ready_locator();
+    let other_locator = wire::StorageLocator {
+        value: "another-claim".into(),
+    };
+    let bytes = read_attestation(
+        &store,
+        &tenant,
+        &session,
+        "attempt",
+        &locator,
+        ATTESTATION_TIMEOUT,
+        |bytes| bytes == b"original",
+    )
+    .await
+    .unwrap();
+    assert!(bytes == b"original");
+    for (account, key, attempt, location) in [
+        (&other, &session, "attempt", &locator),
+        (&tenant, &other_session, "attempt", &locator),
+        (&tenant, &other_namespace, "attempt", &locator),
+        (&tenant, &session, "replacement", &locator),
+        (&tenant, &session, "attempt", &other_locator),
+    ] {
+        let result = read_attestation(&store, account, key, attempt, location, ATTESTATION_TIMEOUT, |_| true).await;
+        assert!(matches!(result, Err(SessionRouteError::Attestation)));
+    }
+}
+
+#[tokio::test]
+async fn evidence_resolution_requires_original_bytes_and_a_bounded_complete_body() {
+    use sha2::{Digest as _, Sha256};
+
+    let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
+    let original = vec![0; MAX_ATTESTATION_BYTES];
+    let digest = Sha256::digest(&original);
+    let mut altered = original.clone();
+    altered[0] ^= 1;
+    for reply in [
+        Reply::Missing,
+        Reply::Bytes(Vec::new()),
+        Reply::Bytes(altered),
+        Reply::Bytes(original[1..].to_vec()),
+        Reply::Bytes(vec![0; MAX_ATTESTATION_BYTES + 1]),
+        Reply::Unbounded,
+    ] {
+        let store = EvidenceStore {
+            tenant: tenant.clone(),
+            reply,
+        };
+        let result = read_attestation(
+            &store,
+            &tenant,
+            &session_key(),
+            "attempt",
+            &ready_locator(),
+            ATTESTATION_TIMEOUT,
+            |bytes| {
+                assert!((1..=MAX_ATTESTATION_BYTES).contains(&bytes.len()));
+                Sha256::digest(bytes) == digest
+            },
+        )
+        .await;
+        assert!(matches!(result, Err(SessionRouteError::Attestation)));
+    }
+    let store = EvidenceStore {
+        tenant: tenant.clone(),
+        reply: Reply::Bytes(original),
+    };
+    let read = read_attestation(
+        &store,
+        &tenant,
+        &session_key(),
+        "attempt",
+        &ready_locator(),
+        ATTESTATION_TIMEOUT,
+        |bytes| Sha256::digest(bytes) == digest,
+    )
+    .await
+    .unwrap();
+    assert_eq!(read.len(), MAX_ATTESTATION_BYTES);
+}
+
+#[tokio::test]
+async fn evidence_resolution_bounds_open_and_read_and_suppresses_store_failures() {
+    let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
+    for reply in [Reply::Unavailable, Reply::StalledOpen, Reply::StalledBody] {
+        let store = EvidenceStore {
+            tenant: tenant.clone(),
+            reply,
+        };
+        let result = read_attestation(
+            &store,
+            &tenant,
+            &session_key(),
+            "attempt",
+            &ready_locator(),
+            Duration::from_millis(10),
+            |_| true,
+        )
+        .await;
+        assert!(matches!(result, Err(SessionRouteError::Unavailable)));
+    }
 }

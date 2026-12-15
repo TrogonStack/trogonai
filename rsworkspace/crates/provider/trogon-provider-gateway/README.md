@@ -458,12 +458,17 @@ catalog pin, connection and binding configuration digests, validation receipt
 and custody key identity. It rechecks the provider history and Session head
 before returning the plan identity and validated credential pin.
 
-Call `SessionRuntime::authorize_ready_evidence` with the authenticated reader,
-Session key, attempt ID and plan digest. Resolve its opaque locator through
-the configured evidence store. Supply the original bytes to `verify_ready`.
-It compares their SHA-256 digest to the Ready claim before and after provider
-lookup. This checks byte integrity. The supervisor signature, configuration,
-attempt and confirmation key still need independent verification.
+Configure `SessionRoutes` with a trusted `ReadyEvidenceReader`. The gateway
+calls `SessionRuntime::authorize_ready_evidence` and uses the opaque locator
+from that authorized Session history. The reader must scope the lookup to
+the tenant, Session key and execution attempt and stream the entire object.
+Opening and reading share a five-second deadline. Empty objects and objects
+larger than 64 KiB fail verification.
+
+The gateway compares the original bytes against the Ready claim's SHA-256
+digest before and after provider lookup. This checks byte integrity. A
+deployment still needs a production evidence reader and independent checks
+of the supervisor signature, configuration, attempt and confirmation key.
 
 The result is evidence for grant verification. A host still needs a registered
 runtime and model owner, supervisor attestation, a live sender-bound grant,

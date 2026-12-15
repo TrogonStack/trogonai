@@ -1,6 +1,11 @@
 //! Reconcile a Ready Session's primary route with live provider authority.
 //! This check neither issues a grant nor releases a credential.
 
+mod constants;
+
+use std::time::Duration;
+
+use tokio::io::{AsyncRead, AsyncReadExt};
 use trogon_decider_runtime::StreamRead;
 use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::NatsToken;
@@ -8,6 +13,7 @@ use trogon_session_plan::{ManagedReadyPlanIdentity, wire::plan::ResolvedModelRou
 use trogon_session_store::{ReadyPlanAuthority, SessionFactCodec, SessionKey, SessionRuntime, wire};
 use trogonai_proto::session_contracts::trogonai::model_access::provider_connections::v1alpha1::ProviderProtocol;
 
+use self::constants::{ATTESTATION_TIMEOUT, MAX_ATTESTATION_BYTES};
 use super::super::{
     credential_release::ModelCredentialBinding, custody_inventory::ProviderCustodyInventory,
     history::ProviderConnectionHistory,
@@ -17,21 +23,38 @@ use super::{
     TenantAccount, ValidatedCredentialPin, issuer::ApprovedOpenAiModel, responses_route, state_v1, v1alpha1,
 };
 
+/// Deployment-owned access to the original Ready attestation. Resolve the
+/// opaque locator only inside the authorized tenant, Session and attempt.
+/// Return `Ok(None)` for missing evidence. Stream the complete object so the
+/// gateway can enforce the size limit without accepting a truncated prefix.
+pub trait ReadyEvidenceReader: Send + Sync {
+    type Body: AsyncRead + Unpin + Send;
+
+    fn open(
+        &self,
+        tenant: &TenantAccount,
+        key: &SessionKey,
+        attempt: &str,
+        locator: &wire::StorageLocator,
+    ) -> impl Future<Output = std::io::Result<Option<Self::Body>>> + Send;
+}
+
 /// The deployment binds one Session namespace to a tenant account. Neither
 /// comes from the model request or its route.
-pub struct SessionRoutes {
+pub struct SessionRoutes<E> {
     tenant: TenantAccount,
     namespace: NatsToken,
     history: ProviderConnectionHistory,
     receipts: ProviderValidationReceipts,
     inventory: ProviderCustodyInventory,
+    evidence: E,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionRouteError {
     #[error("the requested Session attempt is not currently authorized")]
     Attempt,
-    #[error("the supplied attestation bytes do not match the Ready attempt")]
+    #[error("the Ready attestation is missing or does not match the authorized attempt")]
     Attestation,
     #[error("the managed route does not match the current provider connection")]
     Route,
@@ -41,13 +64,14 @@ pub enum SessionRouteError {
     Unavailable,
 }
 
-impl SessionRoutes {
+impl<E: ReadyEvidenceReader> SessionRoutes<E> {
     pub fn new(
         tenant: TenantAccount,
         namespace: NatsToken,
         history: ProviderConnectionHistory,
         receipts: ProviderValidationReceipts,
         inventory: ProviderCustodyInventory,
+        evidence: E,
     ) -> Self {
         Self {
             tenant,
@@ -55,14 +79,14 @@ impl SessionRoutes {
             history,
             receipts,
             inventory,
+            evidence,
         }
     }
 
-    /// Resolve the locator from SessionRuntime::authorize_ready_evidence through
-    /// the trusted evidence store and supply its original bytes. Use the result
-    /// only for comparing grant claims. The supervisor's Ready attestation,
-    /// proof key, active grant, and current credential version still need
-    /// independent checks at dispatch.
+    /// Resolve the authorized history's locator through the configured reader.
+    /// Digest equality checks byte integrity only. The supervisor signature,
+    /// attempt and configuration binding, proof key, grant and current
+    /// credential version still require independent verification.
     pub async fn verify_ready<S, A, C>(
         &self,
         sessions: &SessionRuntime<S, A, C>,
@@ -70,7 +94,6 @@ impl SessionRoutes {
         key: &SessionKey,
         attempt: &str,
         digest: &wire::Digest,
-        attestation_bytes: &[u8],
     ) -> Result<(ManagedReadyPlanIdentity, ValidatedCredentialPin), SessionRouteError>
     where
         S: StreamRead<SessionKey>,
@@ -88,9 +111,6 @@ impl SessionRoutes {
                 .ok_or(SessionRouteError::Attempt)
         };
         let observed = current().await?;
-        if !observed.matches_attestation(attestation_bytes) {
-            return Err(SessionRouteError::Attestation);
-        }
         let identity = observed.identity();
         if identity.session_key() != key
             || digest.algorithm != "sha256"
@@ -98,13 +118,23 @@ impl SessionRoutes {
         {
             return Err(SessionRouteError::Attempt);
         }
+        let attestation = read_attestation(
+            &self.evidence,
+            &self.tenant,
+            key,
+            attempt,
+            observed.locator(),
+            ATTESTATION_TIMEOUT,
+            |bytes| observed.matches_attestation(bytes),
+        )
+        .await?;
         let pin = self
             .check_binding(&identity.project_id().value, &identity.primary().route)
             .await?;
         let confirmed = current().await?;
         if confirmed.position() != observed.position()
             || confirmed.locator() != observed.locator()
-            || !confirmed.matches_attestation(attestation_bytes)
+            || !confirmed.matches_attestation(&attestation)
             || confirmed.identity().session_key() != key
             || confirmed.identity().plan_digest() != identity.plan_digest()
             || confirmed.identity().route_digest() != identity.route_digest()
@@ -152,6 +182,38 @@ impl SessionRoutes {
         }
         Ok(pin)
     }
+}
+
+async fn read_attestation(
+    evidence: &impl ReadyEvidenceReader,
+    tenant: &TenantAccount,
+    key: &SessionKey,
+    attempt: &str,
+    locator: &wire::StorageLocator,
+    timeout: Duration,
+    matches: impl FnOnce(&[u8]) -> bool,
+) -> Result<Vec<u8>, SessionRouteError> {
+    use SessionRouteError::{Attestation, Unavailable};
+
+    let bytes = tokio::time::timeout(timeout, async {
+        let body = evidence
+            .open(tenant, key, attempt, locator)
+            .await
+            .map_err(|_| Unavailable)?
+            .ok_or(Attestation)?;
+        let mut bytes = Vec::new();
+        body.take(MAX_ATTESTATION_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|_| Unavailable)?;
+        Ok::<_, SessionRouteError>(bytes)
+    })
+    .await
+    .map_err(|_| Unavailable)??;
+    if bytes.is_empty() || bytes.len() > MAX_ATTESTATION_BYTES || !matches(&bytes) {
+        return Err(Attestation);
+    }
+    Ok(bytes)
 }
 
 fn match_route(
