@@ -138,6 +138,76 @@ pair. A missing session record or digest fails the corresponding check.
 These checks never change the exact counts, request bodies or trace
 files. Neither count establishes that every tool behavior matches.
 
+### Run with paired host inputs
+
+Use this experiment to ask whether the agents produce exactly the same
+tool results when given the same session names, file locations, clock
+resolution and shell family. Keep the normal run above for measuring
+what an installed command produces with its own defaults.
+
+On macOS arm64 install Homebrew Bash 5 in the standard prefix. The
+candidate sandbox grants read access to the resolved executable and
+the four library files listed in `candidate.py`. The Linux reference
+image already contains Bash 5. Use the same reference pins, image,
+fixture and provider setup as for stock runs.
+
+From the repository root, use a separate private directory for the
+examples and captures. Run the following in Bash.
+
+```bash
+set -e
+umask 077
+live=experiments/harness-fidelity/live
+runs=$(mktemp -d)
+revision=$(git rev-parse HEAD)
+mise exec -- python3 -B "$live/build_controlled.py" "$runs/bins"
+args=()
+for i in 1 2 3 4; do
+  pair=$(mise exec -- python3 -c 'import secrets; print(secrets.token_hex(16))')
+  sides=(reference candidate)
+  if (( i % 2 == 0 )); then sides=(candidate reference); fi
+  for side in "${sides[@]}"; do
+    mise exec -- python3 -B "$live/collect.py" "$side" "$runs/$side-$i" \
+      --tool-outputs --pair "$pair" --bin-dir "$runs/bins" --revision "$revision"
+  done
+  args+=(--reference "$runs/reference-$i" --candidate "$runs/candidate-$i")
+done
+mise exec -- python3 -B "$live/compare_runs.py" --tool-outputs "${args[@]}" > "$runs/report.json"
+```
+
+The collector derives new inputs from the pair label and case ID
+before either process runs. The same absolute directory name refers
+to separate filesystems, one inside container memory and one in the
+native sandbox. Both must start empty. The reference receives only
+its own fixture, the label and the runner modules. Neither agent
+receives the other agent's output.
+
+- The examples use the regular entry points with a host entropy source
+  that supplies the first nine-byte draw for the session name. Other
+  draws use the original source. Each session must have the expected
+  identity and working directory on disk. The private store still
+  creates files exclusively. A preferred recovery name that already
+  exists falls back to normal allocation.
+- FreeHand's test bootstrap supplies its session directory, naming
+  inputs and output directory. The original allocator still determines
+  the output basename. Both FreeHand implementations measure each
+  command in completed whole seconds before the usual footer formatter
+  runs. The clock can advance during a command. The timeout and
+  cancellation mechanisms still use real time.
+- Pi starts with an empty session log containing only a fixture header
+  via `--session`. The collector requires a user message written by Pi.
+  The output allocator gets a single filename entropy draw and a private
+  temporary directory. Both shells execute through a Bash 5 link at the
+  same path. The command, environment export order and output are left
+  to Bash and the system utilities.
+
+The comparator rejects mismatched labels, repeated labels across
+trials and combinations of stock and controlled captures. Look for
+`paired-host-inputs-v1` in each build record. Use `same_output_items`
+for the exact result. Require `both_completed` and inspect session and
+recovery evidence too. The experiment does not measure fractional
+timing accuracy, random name generation or the default file layouts.
+
 ## Compare descriptions from local source trees
 
 The stock binaries include the pinned descriptions. The standard runs

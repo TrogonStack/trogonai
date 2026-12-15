@@ -370,6 +370,15 @@ newest recovery files in that session directory. It leaves older flat
 files and other sessions alone. These limits apply per session, so a
 profile containing many sessions can accumulate more files.
 
+Use `launch_with_bash` to configure the stock style's Bash tool.
+`with_command_timer` starts a new stopwatch for each command's
+elapsed-time footer. It leaves the timeout and cancellation clocks
+alone. `with_preferred_recovery_name` tries one filename in the
+granted private directory. A collision falls back to a unique name.
+While present, the preferred file occupies one of the eight slots.
+Cleanup leaves it in place because it may belong to another writer.
+The installed binaries keep the host clock and generated filenames.
+
 ### Guidance and trust
 
 `freehand_instructions` selects a walk from a supplied project root to
@@ -614,6 +623,18 @@ fields before updating expectations. Count partial variants and missing
 continuations explicitly.
 
 ### How closely do tool outputs match?
+
+With paired host inputs at `40b1872f7d`, the complete ordered output
+items matched in 18/18 FreeHand and 15/15 Pi cases on every one of four
+trials. Each side used separate files under the same absolute names.
+The test launchers supplied session identities and recovery names before
+execution. FreeHand measured elapsed time in completed seconds and Pi
+used Bash 5 on both hosts. The comparator kept every field, including
+the printed paths, environment order and duration.
+
+This measures the tool results under those conditions. It leaves
+fractional timing, default session layouts and full request equality
+as separate questions.
 
 At `e94166ad72`, the exact output items matched in 13/18 FreeHand
 cases and 13/15 Pi cases on all four repeats. Both styles printed their

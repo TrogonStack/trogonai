@@ -1,5 +1,90 @@
 # Paired FreeHand and Pi runs
 
+## Exact tool outputs with paired host inputs
+
+When both hosts supply the same names, clock resolution and shell
+family, do the agents send the same ordered tool results? At
+`e95a23d57e` on 2026-12-15 from 05:32 to 05:36 UTC, all 33 cases
+with observable tool results matched in all four trials.
+
+| Exact comparison across four controlled trials | FreeHand | Pi |
+| --- | ---: | ---: |
+| Cases matching every time | 18/18 | 15/15 |
+| Paired runs with equal tool results | 72/72 | 60/60 |
+| Matching output items, including repeated history | 420/420 | 236/236 |
+| Matching complete request sequences | 0/18 | 0/15 |
+
+We checked each request's ordered `function_call_output` items again
+from the captures, including empty positions, call IDs, paths, durations,
+line endings and image data. The comparison ignores JSON object key
+order. It makes no substitutions in the output. All 264 runs completed.
+The 16 recovery files contained the expected bytes. The recorders
+checked 872 JSON bodies before redaction and blocked none. Headers
+are outside that check. The provider was a loopback script.
+
+As a negative control, we changed one candidate item at a time in
+memory, appending a character to a string or a text part to an array.
+The exact check rejected all 656 changes. Restoring each original
+result restored equality. No capture files changed.
+
+We used the [paired host inputs](README.md#run-with-paired-host-inputs)
+with one collector at a time and alternated which side ran first.
+Each repeat had a fresh label. Each case started with separate
+filesystems, matching absolute paths and a new session identity.
+The FreeHand test bootstrap and candidate example used completed
+whole seconds for each command's footer. This hides differences
+shorter than a second within the same interval. It leaves real process
+deadlines in place. Pi used Bash 5.2.15 on Linux and 5.3.20 on macOS.
+The test launchers also controlled recovery filenames before execution.
+Neither agent received the other's result.
+
+### Stock check on the same revision
+
+One fresh stock trial at `e95a23d57e` from 05:43 to 05:44 UTC
+matched 15/18 FreeHand and 13/15 Pi cases. The earlier stock attempt
+stopped before completing a pair and contributes no observations.
+All 66 runs in the fresh trial completed, and all 218 request bodies
+passed the recorder check. FreeHand printed its own session and
+recovery paths. The recovery and transcript write probes also differed
+in elapsed time. Pi printed its own session ID, session and recovery
+paths, and a different environment order. All 33 passed the separate
+run-dependent checks.
+
+The controlled result measures the combined settings. It cannot
+establish fractional timing accuracy, default filename or session
+layout equivalence, or the effect of any single setting. Host load
+varied and a build overlapped the stock trial. Use the four-trial
+stock baseline below for repeatability. The other 18 inventory cases
+have no retained follow-up outputs and are outside both measurements.
+
+Both runs used the pinned references, fixtures, model settings and
+architecture pair below. The Linux reference image ID was
+`sha256:37b1a0d20113db206ce2d987cffb1a24b17711d581e326f7080d400335885db6`.
+
+| macOS arm64 locked debug build at `e95a23d57e` | SHA-256 |
+| --- | --- |
+| FreeHand example | `c6e3caacb2bd0f6daddfae92869ad1c97bd40f83ae3840fdfd2c2b53b557b22e` |
+| Pi example | `b0c94dbaf70cd88f99181a46bb61b96620fa8df088b6a6160322766a3e138065` |
+| Stock FreeHand | `10346831a15c0ba706ee7d677f54c552f6cb200b0e25786a3ad3152440067233` |
+| Stock Pi | `f0a8f7fb70109a12737e645a90088358fad7d4a5ff84a02f595fe575c47ae700` |
+
+### Repeat after recovery retention changed
+
+At `40b1872f7d` from 05:45 to 05:49 UTC on the same date, we
+rebuilt both examples and repeated all four controlled trials with
+fresh labels. The table above held again, including all 656 output
+items. The negative control rejected every change. All 872 request
+bodies passed the recorder check and all 16 recovery files matched
+the expected bytes. Other builds shared the machine. The cases only
+need one recovery file per session. A separate Rust regression test
+exercised the eight-file limit with and without a pre-existing file
+at the preferred path.
+
+| Rebuilt example | SHA-256 |
+| --- | --- |
+| FreeHand | `04b462da1b1565435135e9fc9118e795e235f35b0da734c7a6cbeb30ca679960` |
+| Pi | `f5916d9047ee55d72e75bc67da3782ca48ff6d3a6e78651ac9acfef60283b2dd` |
+
 ## Follow-up tool outputs at `e94166ad72`
 
 Do the stock agents return the same ordered tool results to the model?
