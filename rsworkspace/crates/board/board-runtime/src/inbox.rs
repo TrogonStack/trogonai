@@ -30,7 +30,7 @@ use trogon_decider::{Decider, Decision, WritePrecondition};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
 use trogonai_proto::board::inbox::v1;
 
-const SCAN_PAGE: usize = 256;
+use crate::constants::INBOX_SCAN_PAGE;
 
 /// Per-scan lookup cache. Read paths still re-check current visibility; this
 /// only avoids reloading the same issue and subscription for every feed event.
@@ -258,7 +258,7 @@ impl Store {
                     &caller.access,
                     after.as_ref(),
                     &EventFilter::default(),
-                    SCAN_PAGE,
+                    INBOX_SCAN_PAGE,
                 )
                 .await?;
             if scanned.is_empty() {
@@ -278,7 +278,7 @@ impl Store {
             if let Some(cursor) = &next {
                 self.advance_inbox_scan(board, &recipient, &cursor.0).await?;
             }
-            let complete = scanned.len() < SCAN_PAGE;
+            let complete = scanned.len() < INBOX_SCAN_PAGE;
             after = next;
             if complete {
                 break;
