@@ -11,15 +11,18 @@ use trogon_nats::{DottedNatsToken, NatsConfig, connect_once_with_inbox_prefix};
 use trogon_secrets_client::TenantAccount;
 use trogonai_proto::model_access::provider_management::v1alpha1::{
     EnrollApprovedCredentialRequest as Enrollment, EnrollApprovedCredentialResponse as Confirmation,
-    ListEligibleCredentialsRequest as Lookup, ListEligibleCredentialsResponse as References,
+    GetConnectionStatusRequest as Query, GetConnectionStatusResponse as View, ListEligibleCredentialsRequest as Lookup,
+    ListEligibleCredentialsResponse as References,
 };
 
 use super::{Sessions, same_origin};
+use crate::connection_status;
 use crate::constants::{MAX_CONTROL_RECORD_BYTES, NATS_TIMEOUT};
 use crate::credential_directory::METHOD;
 
 const RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService";
 
+const STATUS_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderConnectionStatusService";
 const ENROLLMENT_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderEnrollmentService";
 const ENROLL: &str = "EnrollApprovedCredential";
 
@@ -72,6 +75,11 @@ impl Relay {
             let reader = reader.clone();
             async move { reader.list(ctx, query).await }
         });
+        let observer = browser.clone();
+        let status = handler_fn(move |ctx: RequestContext, query: Query| {
+            let observer = observer.clone();
+            async move { observer.status(ctx, query).await }
+        });
         let enroll = handler_fn(move |ctx: RequestContext, request: Enrollment| {
             let browser = browser.clone();
             async move { browser.enroll(ctx, request).await }
@@ -82,6 +90,8 @@ impl Relay {
         Router::new()
             .route(RPC, METHOD, lookup)
             .with_route_limits(&format!("{RPC}/{METHOD}"), limits)
+            .route(STATUS_RPC, connection_status::METHOD, status)
+            .with_route_limits(&format!("{STATUS_RPC}/{}", connection_status::METHOD), limits)
             .route(ENROLLMENT_RPC, ENROLL, enroll)
             .with_route_limits(&format!("{ENROLLMENT_RPC}/{ENROLL}"), limits)
     }
@@ -121,6 +131,27 @@ impl BrowserRelay {
             return Err(unauthenticated());
         }
         result.map_err(|_| unavailable())?
+    }
+
+    async fn status(&self, ctx: RequestContext, query: Query) -> ServiceResult<View> {
+        if !connection_status::valid_scope(&query.parent_node_id, &query.connection_id) {
+            return Err(ConnectError::new(
+                ErrorCode::InvalidArgument,
+                "invalid connection status request",
+            ));
+        }
+        let view: View = self
+            .request(
+                ctx,
+                "ProviderConnectionStatusService.GetConnectionStatus",
+                query.encode_to_vec(),
+                NATS_TIMEOUT,
+            )
+            .await?;
+        if !connection_status::matches(&query, &view) {
+            return Err(ConnectError::new(ErrorCode::DataLoss, "unexpected connection status"));
+        }
+        Response::ok(view)
     }
 
     async fn enroll(&self, ctx: RequestContext, request: Enrollment) -> ServiceResult<Confirmation> {

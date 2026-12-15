@@ -55,6 +55,12 @@ pub(crate) enum Command {
         #[arg(long)]
         access: PathBuf,
     },
+    /// Serve scoped connection lifecycle and revision reads on NATS.
+    ServeProviderConnectionStatus {
+        /// Operator-managed connection read grants. Reloaded for every lookup.
+        #[arg(long)]
+        access: PathBuf,
+    },
     /// Publish an enrolled key reference and print its Provider Settings metadata.
     PublishProviderCredential {
         /// Non-secret custody entry JSON.

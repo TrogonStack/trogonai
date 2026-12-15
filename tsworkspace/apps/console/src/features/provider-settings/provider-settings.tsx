@@ -43,7 +43,78 @@ function ReferenceRow({ reference }: { reference: SecretRefId }) {
   );
 }
 
+function ConnectionStatusCard({ directory }: { directory: ReturnType<typeof useDirectory> }) {
+  const { project, connectionId, invalidConnection, editConnection, check, canCheck, state } = directory;
+  const checking = state.kind === 'checking';
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Connection status</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void check();
+          }}
+        >
+          <Label htmlFor="connection-id">Connection ID</Label>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Textarea
+              id="connection-id"
+              rows={1}
+              className="min-h-8 flex-1 resize-none py-1 font-mono"
+              placeholder="Enter the connection ID for this project"
+              required
+              autoComplete="off"
+              spellCheck={false}
+              autoCapitalize="none"
+              disabled={!project.trim()}
+              aria-invalid={invalidConnection}
+              aria-describedby={invalidConnection ? 'connection-id-error' : undefined}
+              value={connectionId}
+              onChange={(event) => editConnection(event.currentTarget.value)}
+            />
+            <Button type="submit" variant="outline" disabled={!canCheck}>
+              <SearchIcon /> {checking ? 'Checking…' : 'Check connection'}
+            </Button>
+          </div>
+          {invalidConnection ? (
+            <p id="connection-id-error" role="alert" className="text-danger-ink text-sm">
+              Use up to 256 bytes without whitespace, control characters, periods, asterisks or greater-than signs.
+            </p>
+          ) : null}
+        </form>
+        {state.kind === 'status-failed' ? (
+          <p role="alert" className="text-danger-ink text-sm">
+            {state.message}
+          </p>
+        ) : null}
+        <div aria-live="polite" aria-busy={checking} className="empty:hidden">
+          {state.kind === 'checked' ? (
+            <>
+              <dl className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
+                <div>
+                  <dt className="text-muted-foreground text-xs">Lifecycle</dt>
+                  <dd className="font-medium">{state.status.lifecycle}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground text-xs">Revision</dt>
+                  <dd className="font-mono">{state.status.revision.toString()}</dd>
+                </div>
+              </dl>
+              <p className="text-muted-foreground mt-2 text-xs">Session readiness is checked separately.</p>
+            </>
+          ) : null}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function ProviderSettings() {
+  const directory = useDirectory();
   const {
     state,
     project,
@@ -58,7 +129,7 @@ export default function ProviderSettings() {
     editReference,
     enroll,
     logout,
-  } = useDirectory();
+  } = directory;
   const signingOut = state.kind === 'signing-out';
   const enrolling = state.kind === 'enrolling';
   return (
@@ -75,7 +146,9 @@ export default function ProviderSettings() {
           {!signingOut ? (
             <form action="/auth/login" method="post" onSubmit={() => clear()}>
               <Button type="submit" variant="outline">
-                {state.kind === 'loaded' || state.kind === 'enrolled' ? 'Switch account' : 'Sign in'}
+                {state.kind === 'loaded' || state.kind === 'enrolled' || state.kind === 'checked'
+                  ? 'Switch account'
+                  : 'Sign in'}
               </Button>
             </form>
           ) : null}
@@ -90,7 +163,7 @@ export default function ProviderSettings() {
         <PageHeader
           eyebrow="Model access"
           title="Provider settings"
-          description="Find OpenAI credentials for a project or enroll an approved reference for your provider connection."
+          description="Find or enroll OpenAI credentials and check a provider connection for your project."
         />
         <Card>
           <CardHeader className="justify-start">
@@ -128,7 +201,7 @@ export default function ProviderSettings() {
               </div>
               {invalidProject ? (
                 <p role="alert" className="text-danger-ink text-sm">
-                  Project IDs must fit within 256 bytes.
+                  Project IDs must be valid UTF-8 and fit within 256 bytes.
                 </p>
               ) : null}
             </form>
@@ -146,7 +219,7 @@ export default function ProviderSettings() {
           ) : null}
           {signedOut ? (
             <p role="status" className="text-sm">
-              {state.kind === 'signed-out' ? 'Signed out. ' : null}Sign in to view or enroll project credentials.
+              {state.kind === 'signed-out' ? 'Signed out. ' : null}Sign in to view provider settings for this project.
             </p>
           ) : null}
           {state.kind === 'loaded' ? (
@@ -228,6 +301,7 @@ export default function ProviderSettings() {
             </CardContent>
           </Card>
         ) : null}
+        {!signedOut && !signingOut ? <ConnectionStatusCard directory={directory} /> : null}
       </main>
     </ThemeProvider>
   );

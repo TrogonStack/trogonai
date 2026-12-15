@@ -4,8 +4,12 @@ import userEvent from '@testing-library/user-event';
 import {
   EnrollApprovedCredentialRequestSchema,
   EnrollApprovedCredentialResponseSchema,
+  GetConnectionStatusRequestSchema,
+  GetConnectionStatusResponseSchema,
   ListEligibleCredentialsRequestSchema,
   ListEligibleCredentialsResponseSchema,
+  ProviderConnectionLifecycle,
+  type GetConnectionStatusResponse,
 } from '@trogonai/proto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,6 +21,22 @@ const listPath =
   '/trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService/ListEligibleCredentials';
 const enrollPath =
   '/trogonai.model_access.provider_management.v1alpha1.ProviderEnrollmentService/EnrollApprovedCredential';
+const statusPath =
+  '/trogonai.model_access.provider_management.v1alpha1.ProviderConnectionStatusService/GetConnectionStatus';
+
+function statusReply(overrides: Partial<GetConnectionStatusResponse> = {}) {
+  const body = toBinary(
+    GetConnectionStatusResponseSchema,
+    create(GetConnectionStatusResponseSchema, {
+      parentNodeId: 'project-a',
+      connectionId: 'connection-a',
+      lifecycle: ProviderConnectionLifecycle.ACTIVE,
+      revision: 18446744073709551615n,
+      ...overrides,
+    }),
+  );
+  return new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
+}
 
 function confirmed(secretRef: string) {
   const body = toBinary(
@@ -59,6 +79,16 @@ function enrollmentForm() {
   return { input, submit, enter };
 }
 
+function statusForm() {
+  const context = setup();
+  const input = screen.getByRole('textbox', { name: 'Connection ID' });
+  const submit = screen.getByRole('button', { name: 'Check connection' });
+  const enter = (value: string) => fireEvent.change(input, { target: { value } });
+  fireEvent.change(context.project, { target: { value: ' project-a ' } });
+  enter('connection-a');
+  return { ...context, input, submit, enter };
+}
+
 function pending() {
   let resolve!: (response: Response) => void;
   const response = new Promise<Response>((complete) => {
@@ -71,6 +101,137 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   window.history.replaceState(null, '', '/');
+});
+
+describe('connection status', () => {
+  it.each([
+    [ProviderConnectionLifecycle.ACTIVE, 'Active'],
+    [ProviderConnectionLifecycle.PENDING, 'Pending'],
+    [ProviderConnectionLifecycle.REVOKED, 'Revoked'],
+  ] as const)('checks lifecycle %s with exact uint64 revision and project scope', async (lifecycle, label) => {
+    const { request, submit, user, enter } = statusForm();
+    request.mockResolvedValueOnce(statusReply({ lifecycle }));
+    expect(request).not.toHaveBeenCalled();
+    await user.click(submit);
+    expect(await screen.findByText(label)).toBeInTheDocument();
+    expect(screen.getByText('18446744073709551615')).toBeInTheDocument();
+    expect(screen.getByText(/Session readiness is checked separately/)).toBeInTheDocument();
+    expect(request).toHaveBeenCalledTimes(1);
+    const [url, init] = request.mock.calls[0]!;
+    expect(url).toBe(window.location.origin + statusPath);
+    expect(init).toMatchObject({
+      method: 'POST',
+      credentials: 'same-origin',
+      mode: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+    });
+    const headers = new Headers(init?.headers);
+    expect(headers.get('content-type')).toBe('application/proto');
+    expect(headers.has('authorization')).toBe(false);
+    expect(fromBinary(GetConnectionStatusRequestSchema, init?.body as Uint8Array)).toEqual(
+      create(GetConnectionStatusRequestSchema, { parentNodeId: 'project-a', connectionId: 'connection-a' }),
+    );
+    enter('connection-b');
+    expect(screen.queryByText(label)).not.toBeInTheDocument();
+  });
+
+  it('requires a concrete connection ID and limits both identifiers by UTF-8 bytes', () => {
+    const { request, project, input, enter, submit } = statusForm();
+    for (const value of ['', 'a.b', 'a*', 'a>', ' a', 'a ', 'a\nb', 'a\t', 'a\u0001', 'a\u0085', 'é'.repeat(129)]) {
+      enter(value);
+      expect(submit).toBeDisabled();
+      fireEvent.submit(input.closest('form')!);
+    }
+    enter('é'.repeat(128));
+    expect(submit).toBeEnabled();
+    for (const value of ['   ', 'é'.repeat(129), '\ud800']) {
+      fireEvent.change(project, { target: { value } });
+      enter('connection-a');
+      expect(submit).toBeDisabled();
+      fireEvent.submit(input.closest('form')!);
+    }
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { parentNodeId: 'project-b' },
+    { connectionId: 'connection-b' },
+    { revision: 0n },
+    { lifecycle: ProviderConnectionLifecycle.UNSPECIFIED },
+    { lifecycle: 99 as ProviderConnectionLifecycle },
+  ])('rejects malformed or mismatched status %o', async (fields) => {
+    const { request, submit, user } = statusForm();
+    request.mockResolvedValueOnce(statusReply(fields));
+    await user.click(submit);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not check the connection');
+    expect(screen.queryByText('Active')).not.toBeInTheDocument();
+    expect(screen.queryByText('18446744073709551615')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [403, 'permission_denied'],
+    [404, 'not_found'],
+    [503, 'unavailable'],
+  ] as const)('clears the previous status and hides upstream details after %s', async (code, reason) => {
+    const { request, submit, user } = statusForm();
+    request.mockResolvedValueOnce(statusReply()).mockResolvedValueOnce(failure(code, reason));
+    await user.click(submit);
+    await screen.findByText('Active');
+    await user.click(submit);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      code === 503 ? 'Could not check the connection' : 'Connection unavailable for this project',
+    );
+    expect(screen.queryByText('Active')).not.toBeInTheDocument();
+    expect(screen.queryByText(/private upstream/)).not.toBeInTheDocument();
+  });
+
+  it('clears connection and enrollment inputs when a status check detects session expiry', async () => {
+    const { request, submit, user, search } = statusForm();
+    enrollmentForm().enter(first);
+    request.mockResolvedValueOnce(failure(401, 'unauthenticated')).mockResolvedValueOnce(success());
+    await user.click(submit);
+    expect(await screen.findByText(/Sign in to view/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Check connection' })).not.toBeInTheDocument();
+    await search();
+    await screen.findByText(/No OpenAI credentials/);
+    expect(screen.getByRole('textbox', { name: 'Connection ID' })).toHaveValue('');
+    expect(enrollmentForm().input).toHaveValue('');
+  });
+
+  it.each(['connection', 'project', 'logout', 'pagehide', 'account'])(
+    'drops in-flight status on %s change',
+    async (change) => {
+      const { request, user, submit, enter, project } = statusForm();
+      const previous = pending();
+      request.mockReturnValueOnce(previous.response);
+      await user.click(submit);
+      expect(submit).toBeDisabled();
+      if (change === 'connection') {
+        enter('connection-b');
+        request.mockResolvedValueOnce(
+          statusReply({ connectionId: 'connection-b', lifecycle: ProviderConnectionLifecycle.REVOKED, revision: 1n }),
+        );
+        await user.click(submit);
+        await screen.findByText('Revoked');
+      }
+      if (change === 'project') await user.type(project, 'b');
+      if (change === 'logout') {
+        request.mockResolvedValueOnce(new Response(null, { status: 204 }));
+        await user.click(screen.getByRole('button', { name: 'Sign out' }));
+      }
+      if (change === 'pagehide')
+        act(() => {
+          window.dispatchEvent(new PageTransitionEvent('pagehide'));
+        });
+      if (change === 'account') fireEvent.submit(screen.getByRole('button', { name: 'Sign in' }).closest('form')!);
+      expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      await act(async () => previous.resolve(statusReply()));
+      expect(screen.queryByText('Active')).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue('connection-a')).not.toBeInTheDocument();
+      if (change === 'connection') expect(screen.getByText('Revoked')).toBeInTheDocument();
+    },
+  );
 });
 
 describe('authenticated provider settings', () => {

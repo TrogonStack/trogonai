@@ -1,8 +1,12 @@
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
+#[cfg(test)]
+mod test_registration;
+
 mod cli;
 mod config;
+mod connection_status;
 mod console;
 mod constants;
 mod credential_directory;
@@ -10,6 +14,7 @@ mod error;
 mod model_request;
 mod provider_connection_cli;
 mod server;
+mod settings_reader;
 mod telemetry;
 
 use clap::Parser;
@@ -33,7 +38,14 @@ async fn main() -> Result<(), error::Error> {
                 .await
                 .map_err(Into::into),
             cli::Command::ServeProviderCredentials { access } => {
-                credential_directory::run(access).await.map_err(Into::into)
+                settings_reader::run(access, credential_directory::serve)
+                    .await
+                    .map_err(Into::into)
+            }
+            cli::Command::ServeProviderConnectionStatus { access } => {
+                settings_reader::run(access, connection_status::serve)
+                    .await
+                    .map_err(Into::into)
             }
             cli::Command::ModelRequest { settings } => model_request::run(&settings).await.map_err(Into::into),
             cli::Command::PublishProviderCredential { entry } => provider_connection_cli::publish_credential(&entry)

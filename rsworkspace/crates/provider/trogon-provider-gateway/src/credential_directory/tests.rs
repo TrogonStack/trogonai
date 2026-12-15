@@ -1,7 +1,7 @@
 use super::*;
 use async_nats::jetstream;
 use buffa::Message;
-use grpc_nats_micro::{ReplyError, status_codec::decode_reply};
+use grpc_nats_micro::{ReplyError, RequestMetadata, status_codec::decode_reply};
 use nkeys::KeyPair;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_provider_gateway::provider_connection::custody_inventory::CustodyEntry;
@@ -23,7 +23,9 @@ fn admission_requires_a_tenant_person_and_their_own_inbox() {
     let tenant = KeyPair::new_account().public_key();
     let expected = subject(&tenant, "alice");
     let inbox = format!("_INBOX.{tenant}.person.alice.connection.nonce");
-    let admits = |subject: &str, reply: Option<&str>| Caller::parse(RequestMetadata { subject, reply }).is_some();
+    let admits = |subject: &str, reply: Option<&str>| {
+        Caller::parse(SERVICE, METHOD, RequestMetadata { subject, reply }).is_some()
+    };
     assert!(admits(&expected, Some(&inbox)));
     assert!(!admits(&expected, None));
     for reply in [

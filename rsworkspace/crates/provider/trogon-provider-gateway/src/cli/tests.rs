@@ -123,3 +123,14 @@ fn console_requires_a_dedicated_origin_issuer_client_and_tenant() {
         Some(super::Command::ServeProviderConsole { port: 8081, .. })
     ));
 }
+
+#[test]
+fn status_reader_requires_a_dedicated_access_file() {
+    let args = ["trogon-provider-gateway", "serve-provider-connection-status"];
+    assert!(Cli::try_parse_from(args).is_err());
+    let cli = Cli::try_parse_from(args.into_iter().chain(["--access", "connections.toml"])).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(super::Command::ServeProviderConnectionStatus { access }) if access == Path::new("connections.toml")
+    ));
+}

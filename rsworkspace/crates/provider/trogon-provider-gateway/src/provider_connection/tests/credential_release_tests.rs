@@ -24,6 +24,7 @@ use crate::provider_connection::credential_release::{
     ModelCredentialBinding, ModelCredentialMapping, ModelCredentialMappingError, ModelCredentialMappings,
     ModelCredentialRelease, ModelCredentialReleaseError, ModelCredentialValidation,
 };
+use crate::test_registration::{binding, binding_configuration};
 
 const CUSTODY_REF: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const HOST: &str = "model-provider.example";

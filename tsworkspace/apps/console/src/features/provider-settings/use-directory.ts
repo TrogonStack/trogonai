@@ -4,12 +4,28 @@ import { flushSync } from 'react-dom';
 
 import { parseSecretRefId, type SecretRefId } from '@/features/secrets/domain/secret-ref';
 
-import { enrollReference, listReferences, signOut } from './directory';
+import { type ConnectionStatus, enrollReference, listReferences, readConnectionStatus, signOut } from './directory';
 
 type State =
-  | { kind: 'idle' | 'loading' | 'enrolling' | 'enrolled' | 'signing-out' | 'signed-out' | 'sign-in' }
-  | { kind: 'failed' | 'enrollment-failed'; message: string }
+  | { kind: 'idle' | 'loading' | 'enrolling' | 'enrolled' | 'checking' | 'signing-out' | 'signed-out' | 'sign-in' }
+  | { kind: 'failed' | 'enrollment-failed' | 'status-failed'; message: string }
+  | { kind: 'checked'; status: ConnectionStatus }
   | { kind: 'loaded'; references: SecretRefId[] };
+
+function statusFailed(error: unknown): State {
+  switch (ConnectError.from(error).code) {
+    case Code.Unauthenticated:
+      return { kind: 'sign-in' };
+    case Code.PermissionDenied:
+    case Code.NotFound:
+      return {
+        kind: 'status-failed',
+        message: 'Connection unavailable for this project. Check the IDs and your access.',
+      };
+    default:
+      return { kind: 'status-failed', message: 'Could not check the connection. Try again.' };
+  }
+}
 
 function enrollmentFailed(error: unknown): State {
   switch (ConnectError.from(error).code) {
@@ -54,21 +70,27 @@ function failed(error: unknown): State {
 export function useDirectory() {
   const [project, setProject] = useState('');
   const [reference, setReference] = useState('');
+  const [connectionId, setConnectionId] = useState('');
   const [state, setState] = useState<State>({ kind: 'idle' });
   const current = useRef<AbortController | null>(null);
   const channel = useRef<BroadcastChannel | null>(null);
   const parentNodeId = project.trim();
-  const invalidProject = new TextEncoder().encode(parentNodeId).length > 256;
+  const invalidProject = new TextEncoder().encode(parentNodeId).length > 256 || /\p{Cs}/u.test(parentNodeId);
+  const invalidConnection =
+    new TextEncoder().encode(connectionId).length > 256 || /[\s\p{Cc}\p{Cs}.*>]/u.test(connectionId);
   const secretRef = parseSecretRefId(reference);
   const signedOut = state.kind === 'sign-in' || state.kind === 'signed-out';
-  const busy = state.kind === 'signing-out' || state.kind === 'enrolling' || state.kind === 'loading';
+  const busy =
+    state.kind === 'signing-out' || state.kind === 'enrolling' || state.kind === 'loading' || state.kind === 'checking';
   const canLookup = !!parentNodeId && !invalidProject && !busy;
   const canEnroll = canLookup && !signedOut && !!secretRef;
+  const canCheck = canLookup && !signedOut && !!connectionId && !invalidConnection;
 
   const clear = useCallback((nextProject = '') => {
     current.current?.abort();
     setProject(nextProject);
     setReference('');
+    setConnectionId('');
     setState((previous) =>
       previous.kind === 'signing-out' || previous.kind === 'signed-out' || previous.kind === 'sign-in'
         ? previous
@@ -105,21 +127,51 @@ export function useDirectory() {
     };
   }, [clear]);
 
-  const lookup = async () => {
-    if (!canLookup) return;
+  const run = async (
+    kind: 'loading' | 'enrolling' | 'checking',
+    operation: (signal: AbortSignal) => Promise<State>,
+    failure: (error: unknown) => State,
+  ) => {
     current.current?.abort();
     const request = new AbortController();
     current.current = request;
-    setState({ kind: 'loading' });
+    setState({ kind });
+    let next: State;
     try {
-      const references = await listReferences(parentNodeId, request.signal);
-      if (!request.signal.aborted) setState({ kind: 'loaded', references });
+      next = await operation(request.signal);
     } catch (error) {
-      if (request.signal.aborted) return;
-      const next = failed(error);
-      if (next.kind === 'sign-in') setReference('');
-      setState(next);
+      next = failure(error);
     }
+    if (request.signal.aborted) return;
+    if (next.kind === 'sign-in') setConnectionId('');
+    if (next.kind === 'sign-in' || next.kind === 'enrolled') setReference('');
+    setState(next);
+  };
+
+  const lookup = () => {
+    if (!canLookup) return;
+    return run(
+      'loading',
+      async (signal) => ({ kind: 'loaded', references: await listReferences(parentNodeId, signal) }),
+      failed,
+    );
+  };
+
+  const editConnection = (value: string) => {
+    setConnectionId(value);
+    if (state.kind === 'checking') current.current?.abort();
+    if (state.kind === 'checking' || state.kind === 'checked' || state.kind === 'status-failed') {
+      setState({ kind: 'idle' });
+    }
+  };
+
+  const check = () => {
+    if (!canCheck) return;
+    return run(
+      'checking',
+      async (signal) => ({ kind: 'checked', status: await readConnectionStatus(parentNodeId, connectionId, signal) }),
+      statusFailed,
+    );
   };
 
   const editReference = (value: string) => {
@@ -127,22 +179,16 @@ export function useDirectory() {
     if (state.kind === 'enrolled' || state.kind === 'enrollment-failed') setState({ kind: 'idle' });
   };
 
-  const enroll = async () => {
+  const enroll = () => {
     if (!canEnroll || !secretRef) return;
-    const request = new AbortController();
-    current.current = request;
-    setState({ kind: 'enrolling' });
-    try {
-      await enrollReference(parentNodeId, secretRef, request.signal);
-      if (request.signal.aborted) return;
-      setReference('');
-      setState({ kind: 'enrolled' });
-    } catch (error) {
-      if (request.signal.aborted) return;
-      const next = enrollmentFailed(error);
-      if (next.kind === 'sign-in') setReference('');
-      setState(next);
-    }
+    return run(
+      'enrolling',
+      async (signal) => {
+        await enrollReference(parentNodeId, secretRef, signal);
+        return { kind: 'enrolled' };
+      },
+      enrollmentFailed,
+    );
   };
 
   const logout = async () => {
@@ -162,6 +208,11 @@ export function useDirectory() {
     state,
     project,
     invalidProject,
+    connectionId,
+    invalidConnection,
+    canCheck,
+    editConnection,
+    check,
     reference,
     invalidReference: !!reference && !secretRef,
     signedOut,

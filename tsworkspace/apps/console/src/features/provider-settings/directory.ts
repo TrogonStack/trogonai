@@ -1,6 +1,11 @@
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
 import { createConnectTransport } from '@connectrpc/connect-web';
-import { ProviderCredentialService, ProviderEnrollmentService } from '@trogonai/proto';
+import {
+  ProviderConnectionLifecycle,
+  ProviderConnectionStatusService,
+  ProviderCredentialService,
+  ProviderEnrollmentService,
+} from '@trogonai/proto';
 
 import { parseSecretRefId, type SecretRefId } from '@/features/secrets/domain/secret-ref';
 
@@ -17,6 +22,37 @@ const transport = createConnectTransport({
 });
 const directory = createClient(ProviderCredentialService, transport);
 const enrollment = createClient(ProviderEnrollmentService, transport);
+const connections = createClient(ProviderConnectionStatusService, transport);
+
+export type ConnectionStatus = { lifecycle: 'Pending' | 'Active' | 'Revoked'; revision: bigint };
+
+export async function readConnectionStatus(
+  parentNodeId: string,
+  connectionId: string,
+  signal: AbortSignal,
+): Promise<ConnectionStatus> {
+  const reply = await connections.getConnectionStatus({ parentNodeId, connectionId }, { signal });
+  const { revision, lifecycle } = reply;
+  if (
+    reply.parentNodeId !== parentNodeId ||
+    reply.connectionId !== connectionId ||
+    typeof revision !== 'bigint' ||
+    revision <= 0n ||
+    revision > 0xffff_ffff_ffff_ffffn
+  ) {
+    throw new ConnectError('Invalid connection status', Code.DataLoss);
+  }
+  switch (lifecycle) {
+    case ProviderConnectionLifecycle.PENDING:
+      return { lifecycle: 'Pending', revision };
+    case ProviderConnectionLifecycle.ACTIVE:
+      return { lifecycle: 'Active', revision };
+    case ProviderConnectionLifecycle.REVOKED:
+      return { lifecycle: 'Revoked', revision };
+    default:
+      throw new ConnectError('Unknown connection lifecycle', Code.DataLoss);
+  }
+}
 
 export async function enrollReference(
   parentNodeId: string,

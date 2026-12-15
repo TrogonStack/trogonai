@@ -324,6 +324,37 @@ rechecks approval, ownership and release scope during enrollment. Withdrawal
 does not undo an earlier write or revoke an active credential. If a write
 remains pending, have the custodian reconcile it before proceeding.
 
+### Serve connection status
+
+Run the status reader with its own NATS identity. Grant the read and replay
+permissions listed under [Run an enrolled model connection](#run-an-enrolled-model-connection)
+for `PROVIDER_CONNECTIONS` with prefix `model-access.events.provider-connections`.
+Allow NATS micro discovery, bounded replies and request handling on
+`*.model_access.v1.person.*.ProviderConnectionStatusService.GetConnectionStatus`.
+Keep event publishing, custody access and validator permissions off this identity.
+
+In `connections.toml`, scope each grant to a tenant, person, project and
+connection. Use the same principal token format as the credential directory.
+An enrollment approval or directory grant does not grant status access.
+
+```toml
+[[connections]]
+tenant = "<tenant NATS account public key>"
+person = "<person subject token>"
+project = "<registered parent node ID>"
+connection_id = "<registered connection ID>"
+```
+
+```sh
+trogon-provider-gateway serve-provider-connection-status --access connections.toml
+```
+
+Replace the file atomically to change grants. The reader checks access
+before and after replay. It verifies the registered parent against the
+requested project and returns the IDs, lifecycle and exact revision.
+Missing connections and connections registered to another project produce
+the same result.
+
 ### Connect signed-in Provider Settings
 
 Serve the Console production build at a dedicated HTTPS origin. Serve its
@@ -336,6 +367,7 @@ query strings, cookies and redirect locations from proxy logs.
 - `GET /auth/callback`
 - `POST /auth/logout`
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService/ListEligibleCredentials`
+- `POST /trogonai.model_access.provider_management.v1alpha1.ProviderConnectionStatusService/GetConnectionStatus` for status
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderEnrollmentService/EnrollApprovedCredential` for enrollment
 
 Allow the proxy enough time for enrollment. The browser waits up to 45
@@ -352,7 +384,9 @@ Run a separate relay process for the tenant. Configure authenticated TLS to
 the platform NATS account with a dedicated relay identity. Grant publish to
 `{tenant}.model_access.v1.person.*.ProviderCredentialService.ListEligibleCredentials`
 and subscribe to `_INBOX.{tenant}.person.*.>`. Pin the tenant in both grants.
-For enrollment, also grant the relay permission to publish to
+For status, grant publish to
+`{tenant}.model_access.v1.person.*.ProviderConnectionStatusService.GetConnectionStatus`.
+For enrollment, grant publish to
 `{tenant}.model_access.v1.person.*.ProviderEnrollmentService.EnrollApprovedCredential`.
 Keep custody writes, stream access and secret exchange on separate identities.
 
@@ -373,6 +407,11 @@ The writer can recover an active initial version and confirm or publish its
 matching inventory entry without reading the mounted key again. It refuses
 to overwrite a conflicting record. The demo's connection editor still uses
 local data.
+
+To inspect a registered connection, enter the project and connection IDs
+and select **Check connection**. The revision identifies the last committed
+transition. Check again after an operator changes the connection. An active
+connection still requires separate Session authorization for inference.
 
 Run a single relay instance or keep a browser on the same instance. Login
 state and sessions live in memory and disappear on restart. A login expires

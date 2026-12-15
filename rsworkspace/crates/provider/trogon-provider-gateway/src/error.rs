@@ -3,7 +3,7 @@ pub(crate) enum Error {
     #[error(transparent)]
     Console(#[from] crate::console::ConsoleError),
     #[error(transparent)]
-    CredentialDirectory(#[from] crate::credential_directory::DirectoryError),
+    SettingsReader(#[from] crate::settings_reader::ReaderError),
     #[error(transparent)]
     ModelRequest(#[from] crate::model_request::ModelRequestError),
     #[error(transparent)]
