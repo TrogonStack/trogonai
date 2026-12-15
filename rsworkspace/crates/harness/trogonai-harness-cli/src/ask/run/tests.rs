@@ -10256,3 +10256,78 @@ fn optional_credential_field_equal_treats_absent_fields_as_equal() {
     assert!(!optional_credential_field_equal(Some("only-left"), None));
 }
 mod cancellation_acceptance_tests;
+
+/// What one run writes to stderr when its only tool call opens a "Reading note.txt" row,
+/// drawn by the same provisional-row code a streamed `read_file` call goes through.
+fn stderr_of_a_reading_row(output_mode: OutputMode, stderr_is_tty: bool, color_enabled: bool) -> String {
+    let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> =
+        Rc::new(|ctx, _sink, _lifecycle, _runtime_config, _prompt| {
+            Box::pin(async move {
+                let tool_name = trogonai_harness_types::ToolName::new("read_file").expect("a tool name");
+                trogonai_harness_agent::tool_presentation::ProvisionalToolStatuses::new()
+                    .publish(
+                        ctx,
+                        &trogonai_harness_host::Tracer::disabled(),
+                        trogonai_harness_types::TurnId::new(1),
+                        trogonai_harness_agent::tool_presentation::ProvisionalRow {
+                            tool_id: "q-call",
+                            tool_name: &tool_name,
+                            activity_kind: trogonai_harness_types::lifecycle::ToolActivityKind::Read,
+                            action_label: "Reading",
+                            label_value: Some("note.txt"),
+                        },
+                    )
+                    .expect("the row is published");
+                Ok(())
+            }) as Pin<Box<dyn std::future::Future<Output = Result<(), ProcessQueuedPromptError>>>>
+        });
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(process);
+    deps.initialize_session_stores = test_session_stores_holding(None);
+    let (write_stderr, stderr) = capturing_write();
+    deps.write_stderr = write_stderr;
+    deps.stderr_is_tty = Rc::new(move || stderr_is_tty);
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let options = RunOptions {
+        output_mode,
+        color_enabled,
+        ..run_options_for(deps, false, false)
+    };
+
+    run_prompt_internal("read note.txt", None, config_deps.config(&resolver), options, None).expect("the turn runs");
+
+    stderr.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+#[test]
+fn tool_progress_on_a_redirected_stderr_carries_no_ansi_sequences() {
+    for output_mode in [OutputMode::Raw, OutputMode::Terminal] {
+        let stderr = stderr_of_a_reading_row(output_mode, false, true);
+
+        assert!(
+            stderr.contains("● Reading note.txt"),
+            "{output_mode:?} stderr: {stderr:?}"
+        );
+        assert!(!stderr.contains('\x1b'), "{output_mode:?} stderr: {stderr:?}");
+    }
+}
+
+#[test]
+fn tool_progress_with_no_color_on_a_terminal_stderr_carries_no_ansi_sequences() {
+    for output_mode in [OutputMode::Raw, OutputMode::TerminalNoColor] {
+        let stderr = stderr_of_a_reading_row(output_mode, true, false);
+
+        assert!(
+            stderr.contains("● Reading note.txt"),
+            "{output_mode:?} stderr: {stderr:?}"
+        );
+        assert!(!stderr.contains('\x1b'), "{output_mode:?} stderr: {stderr:?}");
+    }
+}
+
+#[test]
+fn tool_progress_on_a_colour_terminal_stderr_keeps_its_styling() {
+    let stderr = stderr_of_a_reading_row(OutputMode::Terminal, true, true);
+
+    assert!(stderr.contains("● Reading\x1b[0m"), "stderr: {stderr:?}");
+}

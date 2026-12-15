@@ -9,6 +9,7 @@
 
 mod constants;
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -24,6 +25,7 @@ use trogonai_harness_types::notice::SemanticNotice;
 struct RunOutput {
     stdout: super::run::WriteFn,
     stderr: super::run::WriteFn,
+    stderr_color: bool,
 }
 
 #[async_trait(?Send)]
@@ -35,7 +37,19 @@ impl PresenterOutput for RunOutput {
 
     fn write_stderr(&self, bytes: &[u8]) -> Result<(), PresenterError> {
         let text = std::str::from_utf8(bytes).map_err(|error| PresenterError::WriteFailed(error.to_string()))?;
-        (self.stderr)(text).map_err(|error| PresenterError::WriteFailed(error.to_string()))
+        (self.stderr)(&shown_on_stderr(self.stderr_color, text))
+            .map_err(|error| PresenterError::WriteFailed(error.to_string()))
+    }
+}
+
+/// `text` as stderr may show it: as styled on a colour terminal, and without
+/// ANSI sequences anywhere else, so a log or a script reading stderr gets
+/// plain text.
+pub(crate) fn shown_on_stderr(stderr_color: bool, text: &str) -> Cow<'_, str> {
+    if stderr_color {
+        Cow::Borrowed(text)
+    } else {
+        trogonai_harness_acp::prompt::text::strip_ansi(text)
     }
 }
 
@@ -111,8 +125,12 @@ pub struct RawPresenter {
 }
 
 impl RawPresenter {
-    pub(crate) fn for_run(stdout: super::run::WriteFn, stderr: super::run::WriteFn) -> Self {
-        Self::new(Rc::new(RunOutput { stdout, stderr }))
+    pub(crate) fn for_run(stdout: super::run::WriteFn, stderr: super::run::WriteFn, stderr_color: bool) -> Self {
+        Self::new(Rc::new(RunOutput {
+            stdout,
+            stderr,
+            stderr_color,
+        }))
     }
 
     /// Builds a presenter that writes through `output`.

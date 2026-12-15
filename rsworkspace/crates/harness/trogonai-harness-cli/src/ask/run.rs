@@ -1177,6 +1177,10 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) typed_error_code: RefCell<Option<String>>,
     pub(crate) auth_failure: RefCell<Option<FailureSnapshot>>,
     pub(crate) output_mode: OutputMode,
+    /// Whether text written to stderr may keep its colours: on a live turn,
+    /// whose stderr is the interactive transcript, or on a terminal without
+    /// `--no-color`.
+    pub(crate) stderr_color: bool,
     /// Whether JSON and quiet runs may prompt for permission when stdin is a tty.
     pub(crate) prompt_permissions: bool,
     /// Where a restarted JSON preview started in `assistant_output`.
@@ -1381,6 +1385,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             typed_error_code: RefCell::new(None),
             auth_failure: RefCell::new(None),
             output_mode: OutputMode::Raw,
+            stderr_color: false,
             prompt_permissions: false,
             response_output_start: std::cell::Cell::new(0),
             response_restart_pending: std::cell::Cell::new(false),
@@ -1764,9 +1769,9 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         (self.deps.write_stdout)(text)
     }
 
-    /// Writes to this run's stderr.
+    /// Writes to this run's stderr, without ANSI sequences when stderr may not show colours.
     pub(crate) fn write_stderr(&self, text: &str) -> io::Result<()> {
-        (self.deps.write_stderr)(text)
+        (self.deps.write_stderr)(&super::presenter::shown_on_stderr(self.stderr_color, text))
     }
 
     /// Writes one line to this run's stderr.
@@ -2977,6 +2982,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
                 let _ = write_stderr(&format!("trogonai-agent: {notice}\n"));
             },
         );
+        ctx.stderr_color = live.is_some() || (options.color_enabled && (ctx.deps.stderr_is_tty)());
         if let Some(live) = live {
             ctx.install_live_turn_state(live, &startup).await?;
         }
@@ -2987,6 +2993,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             ctx.presenter = Some(Box::new(super::presenter::RawPresenter::for_run(
                 Arc::clone(&ctx.deps.write_stdout),
                 Arc::clone(&ctx.deps.write_stderr),
+                ctx.stderr_color,
             )));
         }
         ctx.prompt_permissions = options.prompt_permissions;
