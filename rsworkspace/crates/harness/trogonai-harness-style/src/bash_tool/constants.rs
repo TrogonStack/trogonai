@@ -82,3 +82,6 @@ pub(super) const RECOVERY_FILE_LIMIT: usize = 8;
 
 /// The most bytes one recovery file keeps.
 pub(super) const RECOVERY_MAX_BYTES: usize = 4_000_000;
+
+/// Maximum attempts to choose a new recovery file name.
+pub(super) const ALLOCATE_ATTEMPTS: u8 = 32;

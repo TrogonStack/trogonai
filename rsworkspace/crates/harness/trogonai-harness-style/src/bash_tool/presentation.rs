@@ -8,27 +8,11 @@ use trogonai_harness_host::{ExitStatus, OutputCompleteness, ProcessError, Proces
 use crate::duration_text::{seconds, tenths};
 use crate::output_shape::OutputShape;
 
+use super::BashPresentation;
 use super::constants::{LOGIN_OUTPUT_SCRIPT, NONLOGIN_OUTPUT_SCRIPT, PI_NO_OUTPUT};
 use super::input::BashInput;
 use super::recovery::Recovery;
 use super::shown;
-
-/// The presentation a `bash` tool uses.
-///
-/// Presentation owns the public schema, argument decoding, shell invocation
-/// and result text. It does not own authorization, the workspace root, or how
-/// long output is kept; those stay on the tool and [`OutputShape`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BashPresentation {
-    /// The original shared schema: `timeout_s` defaulting to 120 seconds, a
-    /// login shell, and an exit footer on every result.
-    Shared,
-    /// FreeHand: a required `description`, `timeout_s`, and a login shell.
-    FreeHand,
-    /// Pi: an optional `timeout` with no default, no `description`, and a
-    /// non-login shell.
-    Pi,
-}
 
 impl BashPresentation {
     pub(super) const fn description(self) -> &'static str {

@@ -2,6 +2,7 @@
 
 use crate::active_session::ActiveSessionState;
 use crate::jsonrpc::{RpcError, error_code};
+use crate::prompt::agent_config::{cache_partition, configured_responses};
 use crate::prompt::context::AcpContext;
 use crate::prompt::handle_prompt::SharedTurn;
 use crate::prompt::history_turn::give_up_kept_turn;
@@ -12,7 +13,7 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use trogonai_harness_agent::context_compaction::{CompactionPolicy, ContextCompactionRequest, ResultStorage, compact};
 use trogonai_harness_agent::runtime_deps::{CompactionCommitError, ContextCompactionCommitEffect};
-use trogonai_harness_contracts::provider::{ProviderOptions, ProviderRequest};
+use trogonai_harness_contracts::provider::{ProviderOptions, ProviderRequest, ResponsesOutputLimit};
 use trogonai_harness_host::trace::TraceContext;
 use trogonai_harness_types::history::{
     AssistantHistoryTurn, CompactedSummaryHistoryTurn, ContextHistoryCut, HistoryTurn,
@@ -335,9 +336,6 @@ fn summary_options<T>(
     Option<u32>,
     Option<trogonai_harness_agent::runtime_config::SummaryPrompt>,
 ) {
-    use super::agent_config::{cache_partition, configured_responses};
-    use trogonai_harness_contracts::provider::ResponsesOutputLimit;
-
     let policy = handles.cfg.turn_policy;
     let Some(summary) = policy.responses_summary.filter(|_| configured_responses(handles)) else {
         return (ProviderOptions::default(), Some(2048), None);

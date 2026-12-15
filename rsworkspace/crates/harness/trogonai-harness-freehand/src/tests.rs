@@ -1,6 +1,10 @@
 //! Unit tests for the FreeHand style.
 
+use futures_executor::block_on;
 use std::path::{Path, PathBuf};
+use trogonai_harness_host::MapEnvironment;
+use trogonai_harness_host::memory::MemoryFileSystem;
+use trogonai_harness_style::{InstructionGrant, InstructionOrigin, InstructionTrust, SkillRoot, compose_opening};
 
 use serde_json::json;
 use trogonai_harness_agent::launch_config::LaunchConfig;
@@ -37,9 +41,6 @@ fn the_headless_prompt_preserves_the_source_bytes_and_fills_both_transcript_path
 
 #[test]
 fn the_opening_renders_supplied_facts_then_trimmed_instructions_and_the_task() {
-    use trogonai_harness_host::memory::MemoryFileSystem;
-    use trogonai_harness_style::{InstructionGrant, InstructionTrust, compose_opening};
-
     let work = Path::new("/work");
     let user = Path::new("/personal/AGENTS.md");
     let files = MemoryFileSystem::new()
@@ -69,9 +70,6 @@ fn the_opening_renders_supplied_facts_then_trimmed_instructions_and_the_task() {
 
 #[test]
 fn truncation_counts_characters_after_newline_conversion_and_skills_are_compact() {
-    use trogonai_harness_host::memory::MemoryFileSystem;
-    use trogonai_harness_style::compose_opening;
-
     let work = Path::new("/work");
     let files = MemoryFileSystem::new()
         .with_file("/work/AGENTS.md", "é\r\n短more")
@@ -238,8 +236,6 @@ fn stock_wording_uses_the_freehand_account_fallback_and_description_guidance() {
 
 #[test]
 fn account_label_uses_host_precedence_and_rejects_instruction_text() {
-    use trogonai_harness_host::MapEnvironment;
-
     let env = MapEnvironment::new().with("USER", "dev-1").with("LOGNAME", "");
     assert_eq!(super::account_label(&env).as_deref(), Some("dev-1"));
     assert_eq!(
@@ -262,9 +258,6 @@ fn the_shell_label_contains_only_the_name_and_never_instructions() {
 
 #[test]
 fn the_repository_marker_stays_in_the_workspace() {
-    use futures_executor::block_on;
-    use trogonai_harness_host::memory::MemoryFileSystem;
-
     let files = MemoryFileSystem::new()
         .with_directory("/work/.git")
         .with_file("/linked/.git", "gitdir: /work/.git/worktrees/linked\n")
@@ -314,9 +307,6 @@ fn summary_wording_matches_the_pinned_source() {
 
 #[test]
 fn personal_skill_directories_must_resolve_inside_the_grant_and_outside_untrusted_projects() {
-    use trogonai_harness_host::memory::MemoryFileSystem;
-    use trogonai_harness_style::{InstructionGrant, InstructionOrigin, InstructionTrust, SkillRoot, compose_opening};
-
     let workspace = Path::new("/project");
     let link = Path::new("/personal/skills");
     let roots = [SkillRoot {

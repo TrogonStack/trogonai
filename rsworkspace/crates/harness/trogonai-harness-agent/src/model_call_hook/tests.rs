@@ -1,5 +1,6 @@
 use super::*;
 use crate::tool_batch::tests::call;
+use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
 
 fn replies(count: u64) -> NonZeroU64 {
     NonZeroU64::new(count).expect("a reply count")
@@ -156,8 +157,6 @@ fn messages_that_serialize_alike_are_the_same_request() {
 
 #[test]
 fn replay_keeps_only_live_status_origins_even_when_an_imported_user_copies_the_same_text() {
-    use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
-
     let status = ContextNote {
         kind: ContextNoteKind::StepStatus,
         sources: vec![],

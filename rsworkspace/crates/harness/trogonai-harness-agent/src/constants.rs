@@ -80,6 +80,9 @@ pub(crate) const LOG_EVENT_NAME: &str = "log";
 
 pub(crate) const PROVIDER_DETAIL_PREVIEW_BYTES: usize = 240;
 
+/// Unicode scalars or UTF-16 code units per tool result, depending on the transcript format.
+pub(crate) const SUMMARY_TOOL_RESULT_UNITS: usize = 2_000;
+
 /// Tokens reserved for the summary system prompt when chunking source text.
 pub(crate) const SUMMARY_PROMPT_RESERVE_TOKENS: usize = 512;
 

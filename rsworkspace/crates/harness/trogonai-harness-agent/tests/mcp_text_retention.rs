@@ -5,6 +5,7 @@
 use futures_executor::block_on;
 use serde_json::{Value, json};
 use trogonai_harness_agent::runtime_execution_memory::retain_durable_tool_text;
+use trogonai_harness_agent::runtime_execution_memory::retain_tool_text_with_display;
 use trogonai_harness_agent::runtime_execution_memory::{
     ToolOutputConfig, merge_execution_result_memory, prepare_tool_execution_output,
 };
@@ -223,8 +224,6 @@ fn a_complete_skill_keeps_its_whole_body_inline() {
 
 #[test]
 fn inline_display_keeps_a_durable_copy_and_respects_the_byte_limit() {
-    use trogonai_harness_agent::runtime_execution_memory::retain_tool_text_with_display;
-
     block_on(async {
         let mut store = SessionChildCapability::init(MemoryPrivateDir::new(), "/session", Mode::Writable)
             .await

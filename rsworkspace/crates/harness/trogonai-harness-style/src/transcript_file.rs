@@ -9,6 +9,7 @@
 //! disk and in the request. A later call that only carries that accepted
 //! transcript is not restored when the provider refuses it.
 
+mod constants;
 mod notes;
 #[cfg(test)]
 mod refusal_tests;

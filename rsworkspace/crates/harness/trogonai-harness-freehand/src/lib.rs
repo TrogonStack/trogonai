@@ -133,8 +133,8 @@ pub fn freehand() -> Style {
                 developer_status: true,
             },
             responses_summary: Some(ResponsesSummary {
-                prompt: Some(&wording::SUMMARY),
-                active_prompt: Some(&wording::ACTIVE_SUMMARY),
+                prompt: Some(&constants::SUMMARY),
+                active_prompt: Some(&constants::ACTIVE_SUMMARY),
                 ceiling: std::num::NonZeroU32::new(16_384),
                 share_cache: true,
             }),

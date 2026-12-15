@@ -1,6 +1,7 @@
 use serde_json::json;
 
-use trogonai_harness_types::chat::{Message, ToolCall};
+use trogonai_harness_images::VerifiedSnapshot;
+use trogonai_harness_types::chat::{ImageAttachment, Message, ToolCall};
 use trogonai_harness_types::provider::{ProviderId, ProviderSelection};
 use trogonai_harness_types::{ToolCallId, ToolImage, ToolName, ToolResultMemory, ToolStatus};
 
@@ -17,9 +18,6 @@ fn write_input(messages: &[Message], limits: ReplayLimits) -> Result<Value, Resp
 
 #[test]
 fn unresolved_attachments_and_misplaced_snapshots_stop_the_request() {
-    use trogonai_harness_images::VerifiedSnapshot;
-    use trogonai_harness_types::chat::ImageAttachment;
-
     let prompt = Message::User {
         content: "check".to_owned(),
         images: vec![ImageAttachment {

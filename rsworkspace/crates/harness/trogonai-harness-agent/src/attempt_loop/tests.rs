@@ -1,5 +1,6 @@
 use std::time::SystemTime;
 
+use trogonai_harness_contracts::provider::ResponsesOutputLimit::{Explicit, OmitModelDefault, ProviderWindow};
 use trogonai_harness_contracts::provider::{Delivery, NetworkFailure, NetworkFailureCause};
 use trogonai_harness_gateway::{NetworkCallKind, TracedNetworkCall};
 
@@ -125,7 +126,6 @@ fn a_failed_answer_speaks_for_itself_where_it_said_anything() {
 
 #[test]
 fn only_a_provider_managed_catalog_ceiling_can_stay_implicit_after_a_cut() {
-    use trogonai_harness_contracts::provider::ResponsesOutputLimit::{Explicit, OmitModelDefault, ProviderWindow};
     for policy in [Explicit, OmitModelDefault] {
         assert_eq!(fit_reply(policy, Some(100), Some(100), 30), Some(30));
     }

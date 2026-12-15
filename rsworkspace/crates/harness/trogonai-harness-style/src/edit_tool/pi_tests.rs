@@ -123,7 +123,10 @@ fn a_later_replacement_is_not_matched_against_an_earlier_one() {
     )
     .expect_err("second match is absent from the original");
 
-    assert!(error.to_string().contains("was not found"), "{}", error);
+    assert!(
+        matches!(&error, ToolError::Failed(message) if message == "`edits[1].oldText` was not found in a.txt"),
+        "{error:?}"
+    );
     assert_eq!(contents(&files, "/w/a.txt"), "alpha\nbeta\n");
 }
 
@@ -143,7 +146,10 @@ fn a_missing_replacement_leaves_the_file_alone() {
     )
     .expect_err("second match is missing");
 
-    assert!(error.to_string().contains("was not found"), "{}", error);
+    assert!(
+        matches!(&error, ToolError::Failed(message) if message == "`edits[1].oldText` was not found in a.txt"),
+        "{error:?}"
+    );
     assert_eq!(contents(&files, "/w/a.txt"), "alpha\nbeta\ngamma\n");
 }
 
@@ -183,7 +189,10 @@ fn an_ambiguous_replacement_leaves_the_file_alone() {
     )
     .expect_err("ambiguous");
 
-    assert!(error.to_string().contains("more than one"), "{}", error);
+    assert!(
+        matches!(&error, ToolError::Failed(message) if message == "`oldText` matches more than one place in a.txt"),
+        "{error:?}"
+    );
     assert_eq!(contents(&files, "/w/a.txt"), "foo foo foo");
 }
 
@@ -193,7 +202,10 @@ fn an_empty_replacement_list_is_refused() {
 
     assert!(tool().validate(&json!({"path": "a.txt", "edits": []})).is_err());
     let error = edit(&files, json!({"path": "a.txt", "edits": []})).expect_err("empty");
-    assert!(error.to_string().contains("at least one"), "{}", error);
+    assert!(
+        matches!(&error, ToolError::InvalidArguments(message) if message == "`edits` must contain at least one replacement"),
+        "{error:?}"
+    );
     assert_eq!(contents(&files, "/w/a.txt"), "hello\n");
 }
 
@@ -207,7 +219,10 @@ fn a_call_that_would_leave_the_file_unchanged_is_refused() {
     )
     .expect_err("unchanged");
 
-    assert!(error.to_string().contains("unchanged"), "{}", error);
+    assert!(
+        matches!(&error, ToolError::Failed(message) if message == "the replacements left a.txt unchanged"),
+        "{error:?}"
+    );
     assert_eq!(contents(&files, "/w/a.txt"), "hello\n");
 }
 
@@ -374,7 +389,10 @@ fn two_places_that_match_only_after_normalization_are_ambiguous() {
     )
     .expect_err("fuzzy duplicates");
 
-    assert!(error.to_string().contains("more than one"), "{}", error);
+    assert!(
+        matches!(&error, ToolError::Failed(message) if message == "`oldText` matches more than one place in a.txt"),
+        "{error:?}"
+    );
     assert_eq!(contents(&files, "/w/a.txt"), "hello world   \nhello world\n");
 }
 

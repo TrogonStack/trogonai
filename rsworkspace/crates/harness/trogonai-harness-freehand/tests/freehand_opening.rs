@@ -13,13 +13,13 @@ use trogonai_harness_acp::jsonrpc::{AsyncByteSource, FrameSink};
 use trogonai_harness_cli::entry::embedded::Transport;
 use trogonai_harness_cli::entry::{AcpStandardStreams, EntryDeps, Machine, ProfileSeams};
 use trogonai_harness_contracts::provider::{EventStream, ProviderError, ProviderRequest, StreamEvent, StreamProvider};
-use trogonai_harness_freehand::{Launch, freehand, freehand_instructions, launch};
+use trogonai_harness_freehand::{Launch, freehand, freehand_instructions, launch, open_with_host};
 use trogonai_harness_gateway::BASE_URL_ENV;
 use trogonai_harness_host::MapEnvironment;
 use trogonai_harness_host_native::{SystemEntropy, open_profile_parent};
 use trogonai_harness_session::title_generation::INSTRUCTIONS_TEXT as TITLE_INSTRUCTIONS;
 use trogonai_harness_style::{
-    InstructionGrant, InstructionTrust, Opening, OpeningFacts, OpeningKind, SkillCollision, StyleSession,
+    InstructionGrant, InstructionTrust, Opening, OpeningFacts, OpeningHost, OpeningKind, SkillCollision, StyleSession,
 };
 use trogonai_harness_types::completion::ProviderCompletion;
 use trogonai_harness_types::{FinishReason, Message, ModelId, Profile, ProviderUsage, SessionId};
@@ -298,9 +298,6 @@ fn a_resumed_freehand_session_does_not_repeat_the_first_user_opening() {
 
 #[test]
 fn a_host_supplies_the_repository_boundary_and_honors_the_project_trust_decision() {
-    use trogonai_harness_freehand::open_with_host;
-    use trogonai_harness_style::OpeningHost;
-
     on_big_stack(|| {
         let rig = rig(&[("CLAUDE.md", "Nested guidance")]);
         let root = rig.work.parent().unwrap();

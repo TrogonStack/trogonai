@@ -133,8 +133,8 @@ pub fn pi() -> Style {
                 ..Default::default()
             },
             responses_summary: Some(ResponsesSummary {
-                prompt: Some(&wording::SUMMARY),
-                active_prompt: Some(&wording::ACTIVE_SUMMARY),
+                prompt: Some(&constants::SUMMARY),
+                active_prompt: Some(&constants::ACTIVE_SUMMARY),
                 ceiling: None,
                 share_cache: false,
             }),

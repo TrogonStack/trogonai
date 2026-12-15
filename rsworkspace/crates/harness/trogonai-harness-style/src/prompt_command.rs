@@ -1,5 +1,6 @@
 //! One prompt in a new or explicitly named style session.
 
+mod constants;
 #[cfg(test)]
 mod tests;
 
@@ -10,12 +11,10 @@ use std::path::Path;
 use futures_executor::block_on;
 use trogonai_harness_host::http::HttpTransport;
 use trogonai_harness_host::{LeafName, PrivateStore};
-use trogonai_harness_types::{Profile, SessionId};
+use trogonai_harness_types::SessionId;
 
+use self::constants::{MARKER, SESSIONS};
 use crate::{Reply, StyleSession};
-
-const SESSIONS: LeafName = LeafName::from_static(Profile::SESSIONS_DIR);
-const MARKER: LeafName = LeafName::from_static("style-session.json");
 
 /// The leading CLI options and the prompt, with no implicit session selection.
 pub struct PromptCommand {

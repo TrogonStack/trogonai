@@ -12,6 +12,7 @@ use trogonai_harness_contracts::{PermissionMode, Tool};
 use trogonai_harness_gateway::{Capabilities, ChatUrl, GatewayMetadata, GatewayProvider, Reasoning, ReasoningEfforts};
 use trogonai_harness_host::NoSecretStore;
 use trogonai_harness_host::memory::OfflineTransport;
+use trogonai_harness_tooling::Registry;
 use trogonai_harness_types::{Credential, ModelId, ReasoningEffort, ToolName};
 
 use super::{
@@ -366,8 +367,6 @@ fn replacing_only_bash_presentation_changes_declaration_decoding_and_keeps_ident
 
 #[test]
 fn composed_tools_keep_factory_order_without_changing_the_ordinary_registry() {
-    use trogonai_harness_tooling::Registry;
-
     let mut selected = composed(&mixed_style("Mixed", mixed_pi_tools)).tool_registry;
     let mut ordinary = Registry::new();
     for tool in mixed_pi_tools(OutputShape::pi()) {

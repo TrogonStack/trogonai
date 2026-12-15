@@ -8,10 +8,9 @@ use trogonai_harness_contracts::ToolResultStore;
 use trogonai_harness_host::FileSystem;
 use trogonai_harness_host::private_state::{HostFailureError, LeafName, Mode, Opened, PrivateDirHandle};
 
-use super::constants::{RECOVERY_DIR, RECOVERY_FILE_LIMIT, RECOVERY_MAX_BYTES};
+use super::constants::{ALLOCATE_ATTEMPTS, RECOVERY_DIR, RECOVERY_FILE_LIMIT, RECOVERY_MAX_BYTES};
 
 static NEXT_RECOVERY: AtomicU64 = AtomicU64::new(1);
-const ALLOCATE_ATTEMPTS: u8 = 32;
 
 /// Where a truncated command's combined output was saved, or why it was not.
 pub(super) enum Recovery {

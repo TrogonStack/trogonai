@@ -16,9 +16,9 @@ use trogonai_harness_contracts::provider::{EventStream, ProviderError, ProviderR
 use trogonai_harness_gateway::BASE_URL_ENV;
 use trogonai_harness_host::MapEnvironment;
 use trogonai_harness_host_native::{SystemEntropy, open_profile_parent};
-use trogonai_harness_pi::{PI_SYSTEM_PROMPT, launch, pi, pi_instructions, pi_opening};
+use trogonai_harness_pi::{PI_SYSTEM_PROMPT, launch, open_with_host, pi, pi_instructions, pi_opening};
 use trogonai_harness_session::title_generation::INSTRUCTIONS_TEXT as TITLE_INSTRUCTIONS;
-use trogonai_harness_style::{InstructionGrant, InstructionTrust, Opening, OpeningModel, StyleSession};
+use trogonai_harness_style::{InstructionGrant, InstructionTrust, Opening, OpeningHost, OpeningModel, StyleSession};
 use trogonai_harness_types::completion::ProviderCompletion;
 use trogonai_harness_types::{FinishReason, Message, ModelId, Profile, ProviderUsage};
 
@@ -238,9 +238,6 @@ fn a_pi_opening_emits_system_sections_and_names_cwd() {
 
 #[test]
 fn granted_agent_files_and_documentation_are_part_of_the_pi_opening() {
-    use trogonai_harness_pi::open_with_host;
-    use trogonai_harness_style::OpeningHost;
-
     on_big_stack(|| {
         let rig = rig(&[("AGENTS.md", "Project guidance")]);
         let personal = tempfile::tempdir().unwrap();

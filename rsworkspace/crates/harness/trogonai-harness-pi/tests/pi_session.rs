@@ -19,8 +19,11 @@ use trogonai_harness_gateway::BASE_URL_ENV;
 use trogonai_harness_gateway::model_catalog::{CatalogEntry, CatalogFailureError, CatalogRequest, CatalogSource};
 use trogonai_harness_host::MapEnvironment;
 use trogonai_harness_host_native::{SystemEntropy, open_profile_parent};
-use trogonai_harness_pi::{PI_SUMMARY_RESERVE, PI_SYSTEM_PROMPT, launch, open};
+use trogonai_harness_pi::{
+    PI_SUMMARY_RESERVE, PI_SYSTEM_PROMPT, PiError, STYLE_NAME, launch, open, pi, pi_instructions, pi_opening, reopen,
+};
 use trogonai_harness_session::title_generation::INSTRUCTIONS_TEXT as TITLE_INSTRUCTIONS;
+use trogonai_harness_style::{InstructionGrant, InstructionTrust, PromptCommand, StyleSession};
 use trogonai_harness_types::completion::ProviderCompletion;
 use trogonai_harness_types::service_tier::PremiumLatencyCapability;
 use trogonai_harness_types::{FinishReason, Message, ModelId, Profile, ProviderUsage, ToolCall, ToolCallId, ToolName};
@@ -1131,9 +1134,6 @@ fn pi_prefers_the_workspace_override_and_strips_its_bom() {
 
 #[test]
 fn explicit_grants_and_project_trust_control_the_system_message() {
-    use trogonai_harness_pi::{pi, pi_instructions, pi_opening};
-    use trogonai_harness_style::{InstructionGrant, InstructionTrust, StyleSession};
-
     on_big_stack(|| {
         for trust in [InstructionTrust::Trusted, InstructionTrust::Untrusted] {
             let rig = rig(&[("AGENTS.md", "child guidance")]);
@@ -1304,9 +1304,6 @@ fn a_reopened_pi_session_continues_the_named_conversation() {
                 input: BELOW,
             },
         ]);
-        use trogonai_harness_pi::{PiError, STYLE_NAME, reopen};
-        use trogonai_harness_style::PromptCommand;
-
         let store = &rig.deps.profile.store;
         let mut stderr = Vec::new();
         let first =

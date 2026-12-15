@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use trogonai_harness_agent::runtime_config::SummaryPrompt;
 use trogonai_harness_style::{DiscoveredInstruction, ListedSkill, Opening, OpeningDocs, OpeningModel};
 
 pub(super) fn read() -> crate::ToolWording<'static> {
@@ -65,7 +66,9 @@ pub(super) fn write() -> crate::ToolWording<'static> {
     }
 }
 
-pub(super) const PREAMBLE: &str = "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.";
+pub(super) const fn preamble() -> &'static str {
+    "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code."
+}
 
 fn contribution(tool: &str) -> Option<(&'static str, &'static [&'static str])> {
     match tool {
@@ -195,7 +198,7 @@ pub(super) fn system_prompt(
     if let Some(text) = replacement.and_then(prompt_file) {
         sections.push(text.to_owned());
     } else {
-        sections.push(PREAMBLE.to_owned());
+        sections.push(preamble().to_owned());
         sections.extend(tool_sections(facts.tools));
         if let Some(paths) = facts.docs {
             sections.push(documentation(paths));
@@ -229,8 +232,8 @@ pub(super) fn system_prompt(
     sections.join("\n\n")
 }
 
-pub(super) const SUMMARY: trogonai_harness_agent::runtime_config::SummaryPrompt =
-    trogonai_harness_agent::runtime_config::SummaryPrompt {
+pub(super) const fn summary() -> SummaryPrompt {
+    SummaryPrompt {
         split: None,
         system: "You are a context summarization assistant. Your task is to read a conversation between a user and an AI assistant, then produce a structured summary following the exact format specified.
 
@@ -268,10 +271,11 @@ Use this EXACT format:
 - [Or "(none)" if not applicable]
 
 Keep each section concise. Preserve exact file paths, function names, and error messages."#,
-    };
+    }
+}
 
-pub(super) const ACTIVE_SUMMARY: trogonai_harness_agent::runtime_config::SummaryPrompt =
-    trogonai_harness_agent::runtime_config::SummaryPrompt {
+pub(super) const fn active_summary() -> SummaryPrompt {
+    SummaryPrompt {
         split: Some(trogonai_harness_agent::runtime_config::SplitSummary {
             transcript: trogonai_harness_agent::runtime_config::SummaryTranscript::NamedArguments,
             prefix: "The conversation history before this point was compacted into the following summary:\n\n<summary>\nNo prior history.\n\n---\n\n**Turn Context (split turn):**\n\n",
@@ -292,5 +296,6 @@ Create a concise checkpoint of the user's request and the progress shown above. 
 - [Information from these messages needed to understand the later work]
 
 Only summarize information explicitly present above. Do not infer or recreate later messages.",
-        ..SUMMARY
-    };
+        ..summary()
+    }
+}

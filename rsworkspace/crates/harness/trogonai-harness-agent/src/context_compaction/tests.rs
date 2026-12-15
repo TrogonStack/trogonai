@@ -14,6 +14,7 @@ use trogonai_harness_types::completion::ProviderCompletion;
 use trogonai_harness_types::{FinishReason, ToolCall, ToolCallId, ToolName};
 
 use super::*;
+use crate::runtime_config::{SplitSummary, SummaryFraming, SummaryPrompt, SummaryTranscript};
 
 struct FakeProvider {
     response: String,
@@ -907,8 +908,6 @@ fn standalone_wording_prevents_reuse_of_a_tool_bearing_cached_prefix() {
 
 #[test]
 fn split_summary_uses_the_selected_transcript_and_bounded_continuation() {
-    use crate::runtime_config::{SplitSummary, SummaryFraming, SummaryPrompt, SummaryTranscript};
-
     const PROMPT: SummaryPrompt = SummaryPrompt {
         framing: SummaryFraming::Headings,
         split: Some(SplitSummary {

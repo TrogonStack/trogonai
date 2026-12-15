@@ -417,7 +417,10 @@ fn a_file_over_the_byte_cap_is_refused_without_loading_it() {
 
     let error = read(files, json!({"path": "huge.txt"})).expect_err("too large");
 
-    assert!(error.to_string().contains("more than the"), "{}", error);
+    assert!(
+        matches!(&error, ToolError::Failed(message) if message == "huge.txt holds 16777217 bytes, more than the 16777216-byte read limit"),
+        "{error:?}"
+    );
 }
 
 #[test]

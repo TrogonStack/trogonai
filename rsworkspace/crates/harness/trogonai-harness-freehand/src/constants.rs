@@ -1,3 +1,5 @@
+use trogonai_harness_agent::runtime_config::SummaryPrompt;
+
 /// What the style is called.
 pub const STYLE_NAME: &str = "FreeHand";
 
@@ -13,3 +15,6 @@ pub const FREEHAND_SUMMARY_RESERVE: u32 = 16_384;
 
 /// Recent tokens FreeHand keeps unsummarized when fallback compaction runs.
 pub const FREEHAND_KEEP_RECENT: u32 = 20_000;
+
+pub(super) const SUMMARY: SummaryPrompt = crate::wording::summary();
+pub(super) const ACTIVE_SUMMARY: SummaryPrompt = crate::wording::active_summary();

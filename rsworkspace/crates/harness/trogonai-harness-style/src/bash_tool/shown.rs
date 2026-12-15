@@ -2,7 +2,7 @@
 
 use crate::output_shape::{OutputShape, pi_size};
 
-use super::presentation::BashPresentation;
+use super::BashPresentation;
 use super::recovery::Recovery;
 
 /// The body a native presentation shows, and whether a recovery file is needed.

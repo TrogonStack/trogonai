@@ -2,18 +2,10 @@
 
 use std::collections::BTreeSet;
 
+use super::constants::{MISSING_OUTPUT, MISSING_PAIR_ERRORS};
 use super::notes;
 use trogonai_harness_contracts::ProviderError;
 use trogonai_harness_types::{Message, Provenance, ToolStatus};
-
-const MISSING_OUTPUT: &str = "[harness] this tool call has no result: the agent process stopped before it returned";
-const MISSING_PAIR_ERRORS: &[&str] = &[
-    "no tool output found for function call",
-    "must be followed by tool messages responding to each",
-    "`tool_use` ids were found without `tool_result` blocks",
-    "number of function response parts",
-    "not the same number of function calls and responses",
-];
 
 pub(super) fn correct(error: &ProviderError, sent: &[Message], response_notes: bool) -> Option<Vec<Message>> {
     let (status, detail) = match error {
