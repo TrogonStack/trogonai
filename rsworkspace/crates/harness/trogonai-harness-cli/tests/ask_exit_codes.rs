@@ -150,6 +150,37 @@ fn an_ask_mode_run_that_needs_approval_stops_at_the_first_call_and_exits_1() {
 }
 
 #[test]
+fn an_ask_mode_stop_streams_an_ending_for_every_call_it_streamed_as_started() {
+    let provider = Provider::new(vec![
+        Reply::Shell {
+            id: "s1",
+            command: "touch made.txt",
+        },
+        Reply::Text("done"),
+    ]);
+    let profile = Profile::new("exit-ask-permission-stream", Some(provider.url()), false);
+    let output = ask(&profile, &["--output-format", "stream-json", "--no-save"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    assert_eq!(code(&output), 1, "stderr={}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(result(&output)["error"], "NonInteractivePermissionRequired");
+    let events: Vec<Value> = stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect();
+    let calls = |kind: &str| -> Vec<Value> {
+        events
+            .iter()
+            .filter(|envelope| envelope["event"]["type"] == kind)
+            .map(|envelope| envelope["event"]["call_id"].clone())
+            .collect()
+    };
+    assert_eq!(calls("tool_started"), vec![json!("s1")], "{stdout}");
+    assert_eq!(calls("tool_finished"), calls("tool_started"), "{stdout}");
+    assert!(!profile.workspace().join("made.txt").exists());
+}
+
+#[test]
 fn a_run_longer_than_max_duration_is_stopped_and_exits_124() {
     let provider = Provider::new(vec![Reply::PendingStream("the answer starts and never ends")]);
     let profile = Profile::new("exit-max-duration", Some(provider.url()), false);

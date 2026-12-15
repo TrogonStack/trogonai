@@ -42,7 +42,7 @@ use crate::step_run::{
     RevalidationFailedError, RevalidationRequest, SettledVisionAttempts, StoppedStepSeams, TerminalCallSeams,
     admit_parallel_group, call_freshness, dispatchable_group, open_row_for_allowed_call, read_live_authority,
     revalidate_under_live_authority, run_admitted_call, run_admitted_group, settle_blocked_call, settle_denied_call,
-    settle_rejected_call, settle_stopped_call, settle_stopped_step, settle_terminal_call,
+    settle_rejected_call, settle_stopped_call, settle_stopped_step, settle_terminal_call, settle_undecided_call,
 };
 use crate::tool_admission::{
     PermissionRequestFailedError, PermissionTrace, SequentialRejection, TargetClass, TerminalValidationRetryState,
@@ -880,7 +880,10 @@ async fn dispatch_one_call(
                     drop(failure);
                     return stopped_serial_call(seams, state, start, call);
                 }
-                Err(failure) => return Err(failure.into()),
+                Err(failure) => {
+                    settle_undecided_call(seams.rows, state.statuses, start, call)?;
+                    return Err(failure.into());
+                }
             }
         }
     };

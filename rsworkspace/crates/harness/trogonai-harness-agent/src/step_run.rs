@@ -433,7 +433,7 @@ pub async fn dispatchable_group(
                 drop(failure);
                 return stopped_dispatch(&mut seams, prepared, group, call);
             }
-            Err(failure) => return Err(failure.into()),
+            Err(failure) => return undecided_dispatch(&mut seams, prepared, group, index, call, failure),
         };
         if seams.cancel.is_cancelled() {
             return stopped_dispatch(&mut seams, prepared, group, call);
@@ -1039,6 +1039,34 @@ fn stopped_dispatch(
     let rows = group.rows(prepared);
     finish_pending_parallel_cancelled(seams.statuses, seams.rows, seams.output, &rows)?;
     Ok(GroupDispatch::Stopped(Box::new(call.clone())))
+}
+
+/// Closes the rows a run had opened when a decision about one member never
+/// came back, then hands the failure on.
+///
+/// The turn ends on that failure, so nothing later closes them: a row left open
+/// here is a call shown as started that never finishes. The member being asked
+/// about ends as refused for want of permission, the rest as never run. A row
+/// never opened stays shut, so nothing new is shown.
+fn undecided_dispatch(
+    seams: &mut GroupDispatchSeams<'_, '_>,
+    prepared: &[PreparedToolCall],
+    group: &mut ParallelGroup,
+    index: usize,
+    call: &ToolCall,
+    failure: PermissionRequestFailedError,
+) -> Result<GroupDispatch, GroupDispatchError> {
+    if settle_undecided_call(seams.rows, seams.statuses, group.start(index), call)? {
+        group.closed(index);
+    }
+    let opened: Vec<BatchCall<'_>> = group.rows(prepared).into_iter().filter(was_opened).collect();
+    finish_pending_parallel_cancelled(seams.statuses, seams.rows, seams.output, &opened)?;
+    Err(failure.into())
+}
+
+/// Whether a member's row was shown as started.
+fn was_opened(row: &BatchCall<'_>) -> bool {
+    row.start == AuthoritativeStart::Published
 }
 
 /// Closes the rows of a run a person stopped before it was dispatched.
@@ -1712,6 +1740,36 @@ pub fn settle_stopped_call(
 ) -> Result<(), LifecycleDeliveryFailedError> {
     statuses.finish_denied_call(rows, call, start, None, label)?;
     Ok(())
+}
+
+/// Closes the row of a call no permission decision came back about.
+///
+/// The turn ends on that failure instead of settling the call, so nothing else
+/// closes the row: one opened before the asking would stay started with no
+/// ending. It closes as refused for want of permission, because the call never
+/// got one. A row never opened stays shut.
+///
+/// Returns whether a row was closed.
+///
+/// # Errors
+///
+/// Returns [`LifecycleDeliveryFailedError`] when the ending could not be published.
+pub fn settle_undecided_call(
+    rows: &StatusRowContext<'_>,
+    statuses: &mut ProvisionalToolStatuses,
+    start: AuthoritativeStart,
+    call: &ToolCall,
+) -> Result<bool, LifecycleDeliveryFailedError> {
+    match start {
+        AuthoritativeStart::Published => statuses.finish_denied_call(
+            rows,
+            call,
+            start,
+            None,
+            &DeniedStatusLabel::Denied(permission_denied_status_label(DenialReason::PermissionRequired).to_owned()),
+        ),
+        AuthoritativeStart::Withheld => Ok(false),
+    }
 }
 
 /// Everything a step closes when the turn is stopped between two calls.
