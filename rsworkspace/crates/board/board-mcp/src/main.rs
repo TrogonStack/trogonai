@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
 use board_client::{BoardClient, trogonai::board::v1 as api};
-use constants::METHODS;
+use constants::{BOARD_ID_FORMAT, METHODS};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
     model::{
@@ -53,9 +53,6 @@ fn rewrite_refs(value: &mut Value, refs: &mut BTreeSet<String>) {
         _ => {}
     }
 }
-
-const BOARD_ID_FORMAT: &str =
-    "`brd-` followed by 26 lowercase ULID characters, such as `brd-01hzx3k5m7n9p1q3r5s7t9v0w2`";
 
 /// Where a tool's plain-string `boardId` input sits in its schema (a JSON pointer), or none for a tool that
 /// does not address one board: some take an optional board filter, whose type is nullable. Requests that
