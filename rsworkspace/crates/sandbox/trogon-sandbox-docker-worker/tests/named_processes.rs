@@ -5,6 +5,7 @@
 //! cargo test -p trogon-sandbox-docker-worker named_processes
 //! ```
 
+mod cpu_limit_support;
 mod docker_support;
 
 use docker_support::{TestResult, build_provider, fresh_lease_id, lease_request};
@@ -50,6 +51,9 @@ fn bare_lease_request() -> TestResult<LeaseRequest> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn same_name_start_returns_the_running_execution_and_lists_it() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("named_processes").await?;
     let lease_id = fresh_lease_id();
     provider.lease(&bare_lease_request()?, &lease_id).await?;
@@ -75,6 +79,9 @@ async fn same_name_start_returns_the_running_execution_and_lists_it() -> TestRes
 
 #[tokio::test(flavor = "multi_thread")]
 async fn output_probe_becomes_ready_and_exit_before_ready_fails() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("named_processes").await?;
     let lease_id = fresh_lease_id();
     provider.lease(&bare_lease_request()?, &lease_id).await?;
@@ -142,6 +149,9 @@ async fn output_probe_becomes_ready_and_exit_before_ready_fails() -> TestResult 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn tcp_probe_becomes_ready_once_the_port_listens() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("named_processes").await?;
     let lease_id = fresh_lease_id();
     provider.lease(&bare_lease_request()?, &lease_id).await?;
