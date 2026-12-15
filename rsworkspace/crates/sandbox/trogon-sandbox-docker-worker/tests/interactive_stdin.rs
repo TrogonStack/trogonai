@@ -4,6 +4,7 @@
 //! cargo test -p trogon-sandbox-docker-worker interactive_stdin
 //! ```
 
+mod cpu_limit_support;
 mod docker_support;
 
 use docker_support::{TestResult, build_provider, fresh_lease_id, lease_request, wait_completed};
@@ -50,6 +51,9 @@ fn bare_lease_request() -> TestResult<LeaseRequest> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn write_stdin_reaches_process_and_eof_completes_it() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("interactive_stdin").await?;
     let lease_id = lease(&provider).await?;
     let execution_id = start_cat(&provider, &lease_id, StdinMode::Interactive).await?;
@@ -100,6 +104,9 @@ async fn write_stdin_reaches_process_and_eof_completes_it() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn duplicate_write_is_not_applied_twice() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("interactive_stdin").await?;
     let lease_id = lease(&provider).await?;
     let execution_id = start_cat(&provider, &lease_id, StdinMode::Interactive).await?;
@@ -147,6 +154,9 @@ async fn duplicate_write_is_not_applied_twice() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn out_of_order_writes_are_applied_in_order() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("interactive_stdin").await?;
     let lease_id = lease(&provider).await?;
     let execution_id = start_cat(&provider, &lease_id, StdinMode::Interactive).await?;
@@ -194,6 +204,9 @@ async fn out_of_order_writes_are_applied_in_order() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn write_stdin_after_eof_reports_stdin_closed() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("interactive_stdin").await?;
     let lease_id = lease(&provider).await?;
     let execution_id = provider
@@ -233,6 +246,9 @@ async fn write_stdin_after_eof_reports_stdin_closed() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn write_stdin_with_wrong_lease_reports_not_found() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("interactive_stdin").await?;
     let lease_id = lease(&provider).await?;
     let execution_id = start_cat(&provider, &lease_id, StdinMode::Interactive).await?;
@@ -264,6 +280,9 @@ async fn write_stdin_with_wrong_lease_reports_not_found() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn write_stdin_to_non_interactive_command_reports_not_interactive() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("interactive_stdin").await?;
     let lease_id = lease(&provider).await?;
     let execution_id = provider
@@ -312,6 +331,9 @@ async fn write_stdin_to_unknown_execution_reports_not_found() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn stream_only_retention_keeps_no_stdout() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("interactive_stdin").await?;
     let lease_id = lease(&provider).await?;
     let execution_id = provider

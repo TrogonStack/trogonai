@@ -4,6 +4,7 @@
 //! cargo test -p trogon-sandbox-docker-worker kill_command
 //! ```
 
+mod cpu_limit_support;
 mod docker_support;
 
 use docker_support::{TestResult, build_provider, fresh_lease_id, lease_request, wait_completed};
@@ -22,6 +23,9 @@ fn bare_lease_request() -> TestResult<LeaseRequest> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn kill_command_signals_running_process_and_it_completes() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("kill_command").await?;
 
     let req = bare_lease_request()?;
@@ -78,6 +82,9 @@ async fn kill_command_signals_running_process_and_it_completes() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn kill_command_returns_already_completed_for_finished_execution() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("kill_command").await?;
 
     let req = bare_lease_request()?;
@@ -129,6 +136,9 @@ async fn kill_command_returns_not_found_for_unknown_execution_id() -> TestResult
 
 #[tokio::test(flavor = "multi_thread")]
 async fn kill_command_also_kills_child_processes() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("kill_command").await?;
 
     let req = bare_lease_request()?;
@@ -206,6 +216,9 @@ async fn kill_command_also_kills_child_processes() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn lease_deadline_command_outlives_timeout_seconds_until_killed() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("kill_command").await?;
 
     let req = bare_lease_request()?;
@@ -254,6 +267,9 @@ async fn lease_deadline_command_outlives_timeout_seconds_until_killed() -> TestR
 
 #[tokio::test(flavor = "multi_thread")]
 async fn synchronous_timeout_kills_the_exec_and_reports_timed_out() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("kill_command").await?;
 
     let req = bare_lease_request()?;
@@ -309,6 +325,9 @@ async fn synchronous_timeout_kills_the_exec_and_reports_timed_out() -> TestResul
 
 #[tokio::test(flavor = "multi_thread")]
 async fn synchronous_output_over_the_cap_is_truncated() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("kill_command").await?;
 
     let req = bare_lease_request()?;

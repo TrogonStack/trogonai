@@ -144,6 +144,12 @@ In GitHub Actions, select **Docker live checkpoint restore** using the `docker_c
 **Sandbox Live Verification** workflow. Set the repository variable `SANDBOX_LIVE_DOCKER_CHECKPOINT` to
 `true` to include the same test in its nightly run.
 
+The worker asks the daemon for a CPU limit (`NanoCPUs`) on every container it creates, and a daemon without the CPU CFS
+scheduler or the cgroup `cpu` controller refuses all of them. That is common on rootless Docker, where systemd does
+not delegate the `cpu` controller by default. The Docker-backed tests probe for it once and, on such a daemon, print
+`skipped:` and pass without checking anything, so a green run there proves less. Make the controller available (for
+example, delegate `cpu` to the user's systemd slice) to run them.
+
 | Test target | Needs |
 | --- | --- |
 | `live_checkpoint` | Docker in experimental mode, CRIU, and a local zot registry. |
