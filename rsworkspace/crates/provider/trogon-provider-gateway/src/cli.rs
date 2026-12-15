@@ -27,6 +27,22 @@ pub(crate) struct Cli {
 
 #[derive(clap::Subcommand, Debug)]
 pub(crate) enum Command {
+    /// Serve signed-in Provider Settings behind a same-origin HTTPS proxy.
+    ServeProviderConsole {
+        /// Canonical public HTTPS origin, without a trailing slash.
+        #[arg(long)]
+        origin: String,
+        #[arg(long)]
+        issuer: String,
+        #[arg(long)]
+        client_id: String,
+        /// Tenant pinned by this relay's NATS grant.
+        #[arg(long)]
+        tenant: String,
+        /// Loopback port for the HTTPS proxy.
+        #[arg(long)]
+        port: u16,
+    },
     /// Run one pinned OpenAI Responses request from standard input.
     ModelRequest {
         /// Operator-provisioned model route and custody mapping.

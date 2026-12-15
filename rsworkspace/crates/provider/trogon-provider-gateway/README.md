@@ -284,12 +284,53 @@ The protobuf request supplies `parent_node_id`, `provider_id` and `base_url`.
 The response contains sorted opaque references only. The directory refuses
 partial lists when the tenant has more than 256 entries, the inventory contains
 invalid or duplicate records, or the lookup exceeds its deadline. A listed
-reference conveys no permission to release a key. The Console demo continues
-to use its local inventory until a browser gateway supplies a signed-in session.
+reference conveys no permission to release a key.
+
+### Connect signed-in Provider Settings
+
+Serve the Console production build at a dedicated HTTPS origin. Serve its
+entry document at `/provider-settings` and its static assets under the same
+origin. Keep demo routes off this origin. Forward these paths to the relay on
+loopback, preserving the browser's Origin and cookie headers. Exclude callback
+query strings, cookies and redirect locations from proxy logs.
+
+- `POST /auth/login`
+- `GET /auth/callback`
+- `POST /auth/logout`
+- `POST /trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService/ListEligibleCredentials`
+
+Register a public OIDC client with the exact callback URI
+`https://console.example/auth/callback`, substituting the deployed origin.
+The issuer must advertise code flow and S256 PKCE. Its authorization, token
+and JWKS endpoints must share the issuer's HTTPS origin. Use the person ID
+derived by the auth callout for this issuer, subject and tenant in the
+directory access file.
+
+Run a separate relay process for the tenant. Configure authenticated TLS to
+the platform NATS account with a dedicated relay identity. Grant publish to
+`{tenant}.model_access.v1.person.*.ProviderCredentialService.ListEligibleCredentials`
+and subscribe to `_INBOX.{tenant}.person.*.>`. Pin the tenant in both grants.
+Keep custody writes, stream access and secret exchange on separate identities.
+
+```sh
+trogon-provider-gateway serve-provider-console \
+  --origin https://console.example --issuer "$OIDC_ISSUER" \
+  --client-id "$OIDC_CLIENT_ID" --tenant "$TENANT_ACCOUNT" --port 8081
+```
+
+Open `/provider-settings`, sign in, enter the project ID and select
+**Find credentials**. The page lists eligible OpenAI references. Enrollment
+still uses the custody writer. The demo's connection editor uses local data.
+
+Run a single relay instance or keep a browser on the same instance. Login
+state and sessions live in memory and disappear on restart. A login expires
+after five minutes. The session expires at the earlier of the ID token
+deadline and one hour. Signing out ends the local session. The identity
+provider controls its own sign-in session.
 
 ### Register, validate, and activate
 
-In the Console's Provider Settings, configure one managed OpenAI Responses
+In the separate Console demo connection editor, configure one managed OpenAI Responses
 offering with a dated model name and its approved catalog pin. On the bearer
 binding, import `provider-credential.json` or enter the opaque reference. The
 import must match the connection's parent, provider, and endpoint. Use
@@ -364,6 +405,13 @@ It checks the current attempt and plan digest, project, dated OpenAI model,
 catalog pin, connection and binding configuration digests, validation receipt
 and custody key identity. It rechecks the provider history and Session head
 before returning the plan identity and validated credential pin.
+
+Call `SessionRuntime::authorize_ready_evidence` with the authenticated reader,
+Session key, attempt ID and plan digest. Resolve its opaque locator through
+the configured evidence store. Supply the original bytes to `verify_ready`.
+It compares their SHA-256 digest to the Ready claim before and after provider
+lookup. This checks byte integrity. The supervisor signature, configuration,
+attempt and confirmation key still need independent verification.
 
 The result is evidence for grant verification. A host still needs a registered
 runtime and model owner, supervisor attestation, a live sender-bound grant,

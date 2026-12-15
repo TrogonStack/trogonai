@@ -3,6 +3,7 @@
 
 mod cli;
 mod config;
+mod console;
 mod constants;
 mod credential_directory;
 mod error;
@@ -22,6 +23,15 @@ async fn main() -> Result<(), error::Error> {
     if let Some(command) = cli.command {
         init_runtime();
         let result: Result<(), error::Error> = match command {
+            cli::Command::ServeProviderConsole {
+                origin,
+                issuer,
+                client_id,
+                tenant,
+                port,
+            } => console::run(&origin, &issuer, &client_id, &tenant, port)
+                .await
+                .map_err(Into::into),
             cli::Command::ServeProviderCredentials { access } => {
                 credential_directory::run(access).await.map_err(Into::into)
             }

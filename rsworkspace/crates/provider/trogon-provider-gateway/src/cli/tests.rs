@@ -99,3 +99,27 @@ fn provider_connection_mutations_require_command_identity_and_positive_revision(
     let zero = ["revoke", "--expected-revision", "0"];
     assert!(Cli::try_parse_from(prefix.into_iter().chain(zero).chain(arguments)).is_err());
 }
+
+#[test]
+fn console_requires_a_dedicated_origin_issuer_client_and_tenant() {
+    let args = [
+        "trogon-provider-gateway",
+        "serve-provider-console",
+        "--origin",
+        "https://console.example",
+        "--issuer",
+        "https://login.example",
+        "--client-id",
+        "console",
+        "--port",
+        "8081",
+        "--tenant",
+        "account",
+    ];
+    assert!(Cli::try_parse_from(&args[..10]).is_err());
+    let cli = Cli::try_parse_from(args).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(super::Command::ServeProviderConsole { port: 8081, .. })
+    ));
+}

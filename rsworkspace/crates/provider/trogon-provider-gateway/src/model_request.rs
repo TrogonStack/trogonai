@@ -169,7 +169,7 @@ pub(crate) async fn connect_operator(nats: &NatsConfig) -> Result<async_nats::Cl
         .map_err(|_| ModelRequestError::NatsConnect)
 }
 
-fn validate_nats_security(settings: &NatsConfig) -> Result<(), ModelRequestError> {
+pub(crate) fn validate_nats_security(settings: &NatsConfig) -> Result<(), ModelRequestError> {
     let Ok(NatsTls::Enabled { client_cert, .. }) = &settings.tls else {
         return Err(ModelRequestError::NatsSecurity);
     };

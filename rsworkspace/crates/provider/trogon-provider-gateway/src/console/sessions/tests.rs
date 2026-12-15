@@ -1,0 +1,200 @@
+use super::*;
+
+fn person() -> SubjectPrincipal {
+    SubjectPrincipal::from_tokens("person", "alice").unwrap()
+}
+
+fn headers(cookie: &HeaderValue) -> HeaderMap {
+    assert!(cookie.is_sensitive());
+    let mut parts = cookie.to_str().unwrap().split("; ");
+    let pair = parts.next().unwrap();
+    let attributes = parts.collect::<Vec<_>>();
+    for flag in ["Secure", "HttpOnly", "Path=/", "SameSite=Lax"] {
+        assert!(attributes.contains(&flag));
+    }
+    assert!(!attributes.iter().any(|item| item.starts_with("Domain=")));
+    assert!(pair.starts_with("__Host-"));
+    let mut headers = HeaderMap::new();
+    let mut value = HeaderValue::from_str(pair).unwrap();
+    value.set_sensitive(true);
+    headers.insert(COOKIE, value);
+    headers
+}
+
+fn exchange(sessions: &Sessions) -> (HeaderMap, Pending) {
+    let login = sessions.begin(&HeaderMap::new()).unwrap();
+    let browser = headers(&login.cookie);
+    let pending = sessions.consume(&browser, &login.state).unwrap();
+    (browser, pending)
+}
+
+fn establish(sessions: &Sessions, pending: Pending) -> HeaderValue {
+    sessions
+        .establish(pending, person(), SystemTime::now() + SESSION_TTL)
+        .unwrap()
+}
+
+#[test]
+fn login_binds_the_browser_nonce_and_s256_verifier_and_rotates_the_cookie() {
+    let sessions = Sessions::default();
+    let login = sessions.begin(&HeaderMap::new()).unwrap();
+    let browser = headers(&login.cookie);
+    for value in [&login.nonce, &login.state, &login.challenge] {
+        assert_eq!(URL_SAFE_NO_PAD.decode(value).unwrap().len(), RANDOM_BYTES);
+    }
+    assert!(login.nonce != login.state);
+    assert!(sessions.authenticate(&browser).is_none());
+    let other = sessions.begin(&HeaderMap::new()).unwrap();
+    assert!(sessions.consume(&headers(&other.cookie), &login.state).is_none());
+    assert!(sessions.consume(&browser, &other.state).is_none());
+    let pending = sessions.consume(&browser, &login.state).unwrap();
+    assert!(pending.nonce == login.nonce);
+    assert_eq!(pending.verifier.len(), 43);
+    assert!(URL_SAFE_NO_PAD.encode(Sha256::digest(pending.verifier.as_bytes())) == login.challenge);
+    assert!(sessions.consume(&browser, &login.state).is_none());
+    assert!(sessions.authenticate(&browser).is_none());
+    let mut authenticated = headers(&establish(&sessions, pending));
+    authenticated.append(COOKIE, HeaderValue::from_static("other=ignored"));
+    assert_eq!(sessions.authenticate(&authenticated), Some(person()));
+    assert!(sessions.authenticate(&browser).is_none());
+    assert!(sessions.consume(&browser, &login.state).is_none());
+    let cleared = sessions.logout(&authenticated);
+    assert!(cleared.to_str().unwrap().contains("Max-Age=0"));
+    assert!(sessions.authenticate(&authenticated).is_none());
+}
+
+#[test]
+fn logout_or_relogin_cancels_an_in_flight_exchange_and_invalidates_prior_sessions() {
+    let sessions = Sessions::default();
+    let (browser, pending) = exchange(&sessions);
+    let _ = sessions.logout(&browser);
+    assert!(
+        sessions
+            .establish(pending, person(), SystemTime::now() + SESSION_TTL)
+            .is_none()
+    );
+    let (browser, pending) = exchange(&sessions);
+    let replacement = sessions.begin(&browser).unwrap();
+    assert!(
+        sessions
+            .establish(pending, person(), SystemTime::now() + SESSION_TTL)
+            .is_none()
+    );
+    let pending = sessions
+        .consume(&headers(&replacement.cookie), &replacement.state)
+        .unwrap();
+    let current = headers(&establish(&sessions, pending));
+    assert_eq!(sessions.authenticate(&current), Some(person()));
+    assert!(sessions.begin(&current).is_some());
+    assert!(sessions.authenticate(&current).is_none());
+}
+
+#[test]
+fn logout_with_the_login_cookie_also_cancels_a_completed_exchange_before_cookie_delivery() {
+    let sessions = Sessions::default();
+    let (browser, pending) = exchange(&sessions);
+    let authenticated = headers(&establish(&sessions, pending));
+    let _ = sessions.logout(&browser);
+    assert!(sessions.authenticate(&authenticated).is_none());
+}
+
+#[test]
+fn duplicate_or_malformed_cookies_do_not_authorize_login_or_session_use() {
+    let sessions = Sessions::default();
+    let login = sessions.begin(&HeaderMap::new()).unwrap();
+    let mut browser = headers(&login.cookie);
+    browser.append(COOKIE, browser[COOKIE].clone());
+    assert!(sessions.begin(&browser).is_none());
+    assert!(sessions.consume(&browser, &login.state).is_none());
+    let pending = sessions.consume(&headers(&login.cookie), &login.state).unwrap();
+    let authenticated = headers(&establish(&sessions, pending));
+    let mut repeated = authenticated.clone();
+    repeated.append(COOKIE, authenticated[COOKIE].clone());
+    assert!(sessions.authenticate(&repeated).is_none());
+    let pair = authenticated[COOKIE].to_str().unwrap();
+    for extra in [pair, COOKIE_NAME, &format!("{COOKIE_NAME}=invalid")] {
+        let mut ambiguous = HeaderMap::new();
+        ambiguous.insert(COOKIE, HeaderValue::from_str(&format!("{pair}; {extra}")).unwrap());
+        assert!(sessions.authenticate(&ambiguous).is_none());
+        assert!(sessions.begin(&ambiguous).is_none());
+    }
+    assert_eq!(sessions.authenticate(&authenticated), Some(person()));
+}
+
+#[test]
+fn only_unexpired_person_grants_establish_a_session() {
+    let sessions = Sessions::default();
+    let (_, pending) = exchange(&sessions);
+    assert!(sessions.establish(pending, person(), SystemTime::UNIX_EPOCH).is_none());
+    let (_, pending) = exchange(&sessions);
+    let service = SubjectPrincipal::from_tokens("service", "worker").unwrap();
+    assert!(
+        sessions
+            .establish(pending, service, SystemTime::now() + SESSION_TTL)
+            .is_none()
+    );
+    let (_, pending) = exchange(&sessions);
+    let expires = SystemTime::now() + Duration::from_secs(45);
+    let cookie = sessions.establish(pending, person(), expires).unwrap();
+    let seconds: u64 = cookie
+        .to_str()
+        .unwrap()
+        .split_once("Max-Age=")
+        .unwrap()
+        .1
+        .parse()
+        .unwrap();
+    assert!((1..=45).contains(&seconds));
+    let Browser::Known(id) = Browser::parse(&headers(&cookie)).unwrap() else {
+        panic!("missing session cookie")
+    };
+    assert_eq!(sessions.entries.lock().unwrap()[&id].expires, expires);
+    let (_, pending) = exchange(&sessions);
+    let cookie = sessions
+        .establish(pending, person(), SystemTime::now() + SESSION_TTL * 2)
+        .unwrap();
+    assert!(
+        cookie
+            .to_str()
+            .unwrap()
+            .ends_with(&format!("Max-Age={}", SESSION_TTL.as_secs()))
+    );
+}
+
+#[test]
+fn expiry_is_checked_at_consumption_exchange_completion_and_each_use() {
+    let sessions = Sessions::default();
+    let login = sessions.begin(&HeaderMap::new()).unwrap();
+    let (browser, pending) = exchange(&sessions);
+    let (_, active) = exchange(&sessions);
+    let authenticated = headers(&establish(&sessions, active));
+    for entry in sessions.entries.lock().unwrap().values_mut() {
+        entry.deadline = Instant::now();
+    }
+    assert!(sessions.consume(&headers(&login.cookie), &login.state).is_none());
+    assert!(
+        sessions
+            .establish(pending, person(), SystemTime::now() + SESSION_TTL)
+            .is_none()
+    );
+    assert!(sessions.authenticate(&browser).is_none());
+    assert!(sessions.authenticate(&authenticated).is_none());
+}
+
+#[test]
+fn capacity_rejects_new_logins_without_evicting_live_entries_and_reclaims_expired_slots() {
+    let sessions = Sessions::default();
+    let (_, pending) = exchange(&sessions);
+    let active = headers(&establish(&sessions, pending));
+    for _ in 1..MAX_ENTRIES {
+        assert!(sessions.begin(&HeaderMap::new()).is_some());
+    }
+    assert!(sessions.begin(&HeaderMap::new()).is_none());
+    assert_eq!(sessions.authenticate(&active), Some(person()));
+    for entry in sessions.entries.lock().unwrap().values_mut() {
+        entry.expires = SystemTime::UNIX_EPOCH;
+    }
+    assert!(sessions.authenticate(&active).is_none());
+    assert!(sessions.begin(&HeaderMap::new()).is_some());
+    assert_eq!(sessions.entries.lock().unwrap().len(), 1);
+}

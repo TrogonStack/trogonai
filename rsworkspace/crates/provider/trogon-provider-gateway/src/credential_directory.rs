@@ -29,8 +29,8 @@ use trogonai_proto::nats::micro::v1alpha1::{ContentType as WireType, ServiceOpti
 use crate::constants::{MAX_CONTROL_RECORD_BYTES, NATS_TIMEOUT};
 use crate::model_request::connect_operator;
 
-const SERVICE: &str = "ProviderCredentialService";
-const METHOD: &str = "ListEligibleCredentials";
+pub(crate) const SERVICE: &str = "ProviderCredentialService";
+pub(crate) const METHOD: &str = "ListEligibleCredentials";
 const MAX_ACCESS_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, thiserror::Error)]
@@ -210,7 +210,10 @@ fn unavailable() -> ServiceFault {
     fault(Code::UNAVAILABLE, "provider credential directory unavailable")
 }
 
-async fn serve(client: &async_nats::Client, access: PathBuf) -> Result<async_nats::service::Service, DirectoryError> {
+pub(crate) async fn serve(
+    client: &async_nats::Client,
+    access: PathBuf,
+) -> Result<async_nats::service::Service, DirectoryError> {
     Policy::load(&access).await?;
     let inventory = ProviderCustodyInventory::open(&async_nats::jetstream::new(client.clone()))
         .await

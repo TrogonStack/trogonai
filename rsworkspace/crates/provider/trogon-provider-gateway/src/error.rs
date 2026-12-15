@@ -1,6 +1,8 @@
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
     #[error(transparent)]
+    Console(#[from] crate::console::ConsoleError),
+    #[error(transparent)]
     CredentialDirectory(#[from] crate::credential_directory::DirectoryError),
     #[error(transparent)]
     ModelRequest(#[from] crate::model_request::ModelRequestError),
