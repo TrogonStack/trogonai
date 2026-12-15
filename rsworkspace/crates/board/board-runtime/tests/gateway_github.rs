@@ -891,6 +891,21 @@ async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -
         .await?;
     assert!(private.items.is_empty());
     assert_eq!(private.unread_count, 0);
+
+    let range = board_domain::insights::UtcDateRange::parse("2020-01-01", "2999-01-01")?;
+    let insights = reopened.board_insights(BOARD, &fixture.manager, range).await?;
+    assert!(insights.complete);
+    assert_eq!(insights.report.throughput, 1);
+    assert_eq!(insights.report.eligible_sample_size, 1);
+    assert_eq!(insights.report.issues[0].id, issue.id);
+    assert_eq!(insights.report.issues[0].started_at_ms, started_at);
+    let hidden = reopened.board_insights(BOARD, &outsider, range).await?;
+    assert_eq!(hidden.report.throughput, 0);
+    assert_eq!(hidden.report.eligible_sample_size, 0);
+    assert_eq!(hidden.report.excluded.total(), 0);
+    assert!(hidden.report.issues.is_empty());
+    assert!(hidden.report.excluded_completions.is_empty());
+    assert_eq!(hidden.last_processed_event_at_ms, None);
     ingress.shutdown().await?;
     Ok(())
 }
