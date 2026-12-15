@@ -12,7 +12,7 @@ use super::super::testkit::{
 };
 use super::*;
 use crate::commands::domain::{
-    Delivery, MessageContent, MessageEnvelope, Schedule, ScheduleEventDelivery, ScheduleEventSchedule,
+    CatchupWindow, Delivery, MessageContent, MessageEnvelope, Schedule, ScheduleEventDelivery, ScheduleEventSchedule,
     ScheduleEventStatus, ScheduleHeaders, ScheduleMessage, ScheduleOccurrenceSequence,
 };
 use crate::processor::execution::checkpoints::{ReconcileOutcome, ScheduleCheckpointStore, ScheduleStatus};
@@ -1455,7 +1455,6 @@ async fn corrupt_create_with_invalid_delivery_is_poisoned_on_schedule_request() 
 
 #[tokio::test]
 async fn catchup_window_dispatches_due_and_expired_slots_using_the_recorded_time() {
-    use crate::commands::domain::CatchupWindow;
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c15";
     let limit = chrono::Duration::minutes(10);
     for (late_by, expired) in [
@@ -1545,8 +1544,6 @@ async fn resuming_an_overdue_one_shot_expires_only_when_completion_is_processed(
 
 #[tokio::test]
 async fn catchup_window_recovers_delayed_creation_without_synthesizing_earlier_slots() {
-    use crate::commands::domain::CatchupWindow;
-
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c15";
     let due = now() + chrono::Duration::minutes(1);
     let processing = now() + chrono::Duration::minutes(12);

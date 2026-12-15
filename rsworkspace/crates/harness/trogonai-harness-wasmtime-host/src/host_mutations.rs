@@ -175,7 +175,7 @@ fn tool_error(error: StagedMutationError) -> ToolError {
         StagedMutationError::Denied => ToolError::Denied,
         StagedMutationError::Cancelled => ToolError::Cancelled,
         StagedMutationError::Deadline => ToolError::Deadline,
-        StagedMutationError::Failed => ToolError::Failed,
+        StagedMutationError::Stale | StagedMutationError::Failed => ToolError::Failed,
     }
 }
 

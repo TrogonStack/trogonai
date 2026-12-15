@@ -600,7 +600,7 @@ async fn retained_exports_and_exact_receipts_survive_worker_restart() -> TestRes
     stop(original).await?;
     let restarted = provider(root.path(), &registry).await?;
     let receipt = restarted.snapshot_to(&lease, &target(&registry)).await?;
-    assert!(restarted.checkpoint_to(&lease, &target(&registry)).await.is_err());
+    assert!(restarted.checkpoint_inner(&lease).await.is_err());
     stop(restarted).await?;
     let again = provider(root.path(), &registry).await?;
     assert_eq!(again.snapshot_to(&lease, &target(&registry)).await?, receipt);

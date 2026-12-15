@@ -32,6 +32,7 @@ use trogonai_harness_permissions::FileTargetPreparer;
 use trogonai_harness_text::FileChangePreview;
 use trogonai_harness_tooling::mutation::{MutationBinding, PrepareFailure};
 use trogonai_harness_tooling::mutation_change::MutationChange;
+use trogonai_harness_tooling::mutation_preimage::UNREADABLE_PREIMAGE;
 use trogonai_harness_tooling::mutation_prepare::{approved_change, prepared_mutation};
 use trogonai_harness_types::{ContentHash, SessionId, ToolCall};
 use trogonai_harness_workspace::WorkspaceRoot;
@@ -75,7 +76,11 @@ pub enum StagedMutationError {
     /// The invocation's deadline passed.
     #[error("the change did not finish in time")]
     Deadline,
-    /// The workspace no longer matches what was approved, or the host failed.
+    /// The workspace no longer matches what was previewed, so the approval
+    /// does not cover what a commit would now do.
+    #[error("the file changed since the preview; read it again before retrying")]
+    Stale,
+    /// The host failed.
     #[error("the change failed")]
     Failed,
 }
@@ -533,8 +538,10 @@ impl StagedChange {
     ///
     /// # Errors
     ///
-    /// Returns [`StagedMutationError::Failed`] when the target, its preimage,
-    /// or the contents it would get changed since the preview, and
+    /// Returns [`StagedMutationError::Stale`] when the target, its preimage,
+    /// or the contents it would get changed since the preview,
+    /// [`StagedMutationError::Refused`] when the target can no longer be read,
+    /// [`StagedMutationError::Failed`] when the host could not look, and
     /// [`StagedMutationError::Denied`] when the change was never approved,
     /// already started, or the tool changed since staging.
     ///
@@ -565,20 +572,23 @@ impl StagedChange {
     ) -> Result<StagedCommit, StagedMutationError> {
         self.validate().await?;
         let targets = trogonai_harness_permissions::authorize_prepared(self.proof.clone());
-        // Prepared again against the workspace as it now stands: a change
-        // that no longer applies, such as an edit whose `old_string` another
-        // writer removed, is refused in the words the native preparation gives.
+        // Prepared again against the workspace as it now stands. The same input
+        // prepared when it was staged, so a refusal now, such as an edit whose
+        // `old_string` another writer removed, means the file changed. A file
+        // that cannot be read is the exception: permission to read it can go
+        // while its contents stay, so it keeps the native wording.
         let (_, current) = change_against(Arc::clone(&self.workspace.directories), self.input.clone(), targets).await?;
         let current = current.map_err(|error| match error {
-            trogonai_harness_tooling::mutation::PrepareFailure::Refused(reason) => {
-                StagedMutationError::Refused(reason.to_string())
+            trogonai_harness_tooling::mutation::PrepareFailure::Refused(refusal)
+                if refusal.message() == UNREADABLE_PREIMAGE =>
+            {
+                StagedMutationError::Refused(refusal.message().to_owned())
             }
+            trogonai_harness_tooling::mutation::PrepareFailure::Refused(_) => StagedMutationError::Stale,
             trogonai_harness_tooling::mutation::PrepareFailure::Host(_) => StagedMutationError::Failed,
         })?;
-        // The workspace no longer matches what was approved: the change
-        // fails, as the native commit's stale preimage does.
         if current.preimage() != self.change.preimage() || current.after_content() != self.change.after_content() {
-            return Err(StagedMutationError::Failed);
+            return Err(StagedMutationError::Stale);
         }
         let approval = Arc::new(self.component_approval(approver)?);
         let context = HostToolCallContext {
@@ -610,12 +620,19 @@ impl StagedChange {
         let root = WorkspaceRoot::new(self.workspace.root.clone()).map_err(|_| StagedMutationError::Denied)?;
         let current = target_proof(Arc::clone(&self.workspace.directories), root, self.input.clone())
             .await?
-            .map_err(|_| StagedMutationError::Denied)?;
+            .map_err(|error| match error {
+                // The path resolved when it was staged, so a walk that can no
+                // longer reach it, such as after a delete, is stale too.
+                ResolutionError::NotFound | ResolutionError::NotDirectory | ResolutionError::StateChanged => {
+                    StagedMutationError::Stale
+                }
+                _ => StagedMutationError::Denied,
+            })?;
         // The target is still admissible but no longer the one approved, such
         // as a file created or replaced since the preview: the change fails as
         // stale rather than being refused.
         if current != self.proof {
-            return Err(StagedMutationError::Failed);
+            return Err(StagedMutationError::Stale);
         }
         Ok(())
     }
