@@ -278,7 +278,9 @@ async fn startup_sweep_removes_only_this_scope() -> TestResult {
         .scope_checkpoint_images(scope.clone());
     let mine = format!("trogon-sandbox-live:{scope}-{}", fresh_id());
     let other = format!("trogon-sandbox-live:{}-{}", fresh_id(), fresh_id());
-    for tag in [&mine, &other] {
+    // Podman's reference filter matches on the short name, so it lists this one too.
+    let elsewhere = format!("registry.example.com/trogon-sandbox-live:{scope}-{}", fresh_id());
+    for tag in [&mine, &other, &elsewhere] {
         docker(&["tag", ALPINE_IMAGE, tag]).await?;
     }
     let result = async {
@@ -288,10 +290,11 @@ async fn startup_sweep_removes_only_this_scope() -> TestResult {
             "own leftover tag survived"
         );
         docker(&["image", "inspect", &other]).await?;
+        docker(&["image", "inspect", &elsewhere]).await?;
         TestResult::Ok(())
     }
     .await;
     let _ = docker(&["rmi", &mine]).await;
-    docker(&["rmi", &other]).await?;
+    docker(&["rmi", &other, &elsewhere]).await?;
     result
 }

@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use buffa::{EnumValue, MessageField};
 use chrono::TimeZone;
 use trogon_decider::testing::TestCase;
@@ -349,8 +351,6 @@ fn rejects_malformed_state_values() {
 
 #[test]
 fn recurring_activation_skips_precreation_and_paused_slots_without_losing_progress() {
-    use std::time::Duration;
-
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c15";
     let last = Utc.with_ymd_and_hms(2026, 6, 3, 0, 0, 0).unwrap();
     let now = last + chrono::Duration::seconds(183);

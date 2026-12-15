@@ -321,6 +321,15 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
             )
             .await
         }
+    } else if path.ends_with("/info") {
+        json_reply(&mut stream, "200 OK", serde_json::json!({"ExperimentalBuild":true})).await
+    } else if path.ends_with("/containers/probe-source/exec") {
+        json_reply(
+            &mut stream,
+            "503 Service Unavailable",
+            serde_json::json!({"message":"probe exec unavailable"}),
+        )
+        .await
     } else if path.ends_with("/containers/sidecar-fixture/json") {
         json_reply(
             &mut stream,
@@ -894,5 +903,6 @@ async fn accepted_container_kill_retains_custody_until_exact_resource_absence() 
     Ok(())
 }
 
+mod checkpoint_probe_tests;
 mod targeted_cleanup_tests;
 mod teardown_tests;

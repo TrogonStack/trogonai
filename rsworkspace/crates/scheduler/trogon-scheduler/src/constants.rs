@@ -25,6 +25,8 @@ pub const EVENTS_DUPLICATE_WINDOW: DuplicateWindow = match DuplicateWindow::try_
 pub const EVENTS_SUBJECT_PREFIX: &str = "scheduler.schedules.events.";
 pub const EVENTS_SUBJECT_PATTERN: &str = "scheduler.schedules.events.>";
 pub const COMMAND_SNAPSHOT_BUCKET: &str = "scheduler_command_snapshots";
+#[cfg(feature = "command-host")]
+pub(crate) const COMMAND_FINGERPRINT: &str = "scheduler-command-digest";
 
 // reconciliation::request: scheduler-owned NATS header names.
 pub(crate) const NATS_SCHEDULE_HEADER: &str = "Nats-Schedule";
