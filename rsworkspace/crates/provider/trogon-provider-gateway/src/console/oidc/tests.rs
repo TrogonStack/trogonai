@@ -304,4 +304,4 @@ fn signed_login(issuer: &Issuer, nonce: &str, subject: &str) -> (String, Value, 
     (token, jwks, now)
 }
 
-mod browser;
+mod browser_tests;

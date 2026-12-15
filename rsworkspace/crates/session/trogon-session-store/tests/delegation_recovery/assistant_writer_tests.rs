@@ -1,4 +1,4 @@
-use super::assistant_starts::{append, replacement};
+use super::assistant_starts_tests::{append, replacement};
 use super::*;
 use trogon_session_store::{AssistantStartAdmission, AssistantStartAuthority, SessionError};
 

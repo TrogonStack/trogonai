@@ -69,7 +69,7 @@ pub(super) async fn check_grants(
             Err(GrantError::Request)
         ));
         let id = grant.primary_invocation_id("same-grant").unwrap();
-        let body = bedrock::request_body("different", 4096);
+        let body = bedrock::request_body("different", 4096).unwrap();
         let changed = PrimaryInvocation { id, body: &body };
         let proof = session
             .supervisor
@@ -79,7 +79,7 @@ pub(super) async fn check_grants(
         assert!(matches!(grant.admit(&changed, &proof).await, Err(GrantError::Denied)));
         custody.assert_only_validation();
         harness::check_backend(session, routes, &policy, custody).await;
-        let body = bedrock::request_body("test", 4096);
+        let body = bedrock::request_body("test", 4096).unwrap();
         let request = PrimaryInvocation { id, body: &body };
         let proof = session
             .supervisor

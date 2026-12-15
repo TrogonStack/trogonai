@@ -271,7 +271,9 @@ where
         let converse = route.provider == "bedrock";
         let (uri, request) = if converse {
             let uri = bedrock::converse_uri(route.base_url, route.served_model).ok_or(ProviderProbeError::Request)?;
-            let request = json_request(&uri, bedrock::request_body("Reply with OK.", MAX_OUTPUT_TOKENS.into()))?;
+            let payload = bedrock::request_body("Reply with OK.", MAX_OUTPUT_TOKENS.into())
+                .map_err(|_| ProviderProbeError::Request)?;
+            let request = json_request(&uri, payload)?;
             (uri, request)
         } else {
             let uri = OPENAI_RESPONSES_URI.parse().map_err(|_| ProviderProbeError::Request)?;

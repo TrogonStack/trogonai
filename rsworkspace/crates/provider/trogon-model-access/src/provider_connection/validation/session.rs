@@ -9,7 +9,6 @@ mod grant;
 mod invocations;
 mod journal;
 mod object_store;
-mod supervisor;
 mod turns;
 
 pub use attestation::{ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadyLaunchAuthority, ReadySignatures};
@@ -17,13 +16,12 @@ pub use authority::{ApprovalLease, ApprovedLaunch, ApprovedPrimaryAccess};
 pub use constants::{PRIMARY_COMPLETIONS_STREAM, PRIMARY_INVOCATIONS_STREAM, PRIMARY_INVOCATIONS_SUBJECTS};
 pub use execute::{TurnError, TurnHost, TurnReply, TurnRequest};
 pub use grant::{
-    DispatchError, GrantError, PrimaryBackend, PrimaryGrant, PrimaryGrantAuthority, PrimaryGrantTicket,
-    PrimaryHostOperation, PrimaryInvocation, PrimaryProof, PrimaryStream,
+    AttemptConfirmationKey, DispatchError, PrimaryBackend, PrimaryGrant, PrimaryGrantAuthority, PrimaryGrantTicket,
+    PrimaryHostOperation, PrimaryInvocation, PrimaryProof, PrimaryStream, SupervisorReady,
 };
 pub use invocations::PrimaryInvocationLedger;
 pub use journal::{PrimaryCompletionJournal, primary_completion_subjects};
 pub use object_store::{JetStreamReadyEvidencePublisher, JetStreamReadyEvidenceReader, ready_evidence_object_name};
-pub use supervisor::{AttemptConfirmationKey, SupervisorReady};
 
 use std::time::Duration;
 
@@ -141,6 +139,30 @@ pub enum SessionRouteError {
     #[error("the current provider binding lacks matching validation and custody evidence")]
     Credential,
     #[error("provider route authority is unavailable")]
+    Unavailable,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum GrantError {
+    #[error(transparent)]
+    Route(#[from] SessionRouteError),
+    #[error("the model service denied this primary grant")]
+    Denied,
+    #[error("the primary grant expired")]
+    Expired,
+    #[error("the primary grant or its authority was withdrawn")]
+    Revoked,
+    #[error("the request proof does not match the primary grant")]
+    Proof,
+    #[error("the primary request does not match the admitted provider profile")]
+    Request,
+    #[error("this model invocation has already been admitted")]
+    Replay,
+    #[error("the primary invocation claim could not be confirmed")]
+    ClaimUnconfirmed,
+    #[error("the primary grant has reached its invocation limit")]
+    Exhausted,
+    #[error("model access authority is unavailable")]
     Unavailable,
 }
 
@@ -265,16 +287,17 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
     }
 
     async fn check_binding(&self, project: &str, route: &ResolvedModelRoute) -> Result<LiveBinding, SessionRouteError> {
-        use SessionRouteError as Error;
-        let connection = ProviderConnectionId::parse(&route.connection_id.value).map_err(|_| Error::Route)?;
-        let binding = CredentialBindingId::parse(&route.credential_binding_id.value).map_err(|_| Error::Route)?;
+        let connection =
+            ProviderConnectionId::parse(&route.connection_id.value).map_err(|_| SessionRouteError::Route)?;
+        let binding =
+            CredentialBindingId::parse(&route.credential_binding_id.value).map_err(|_| SessionRouteError::Route)?;
         let current = || async {
             self.stores
                 .history
                 .load_active(&self.tenant, &connection)
                 .await
-                .map_err(|_| Error::Unavailable)?
-                .ok_or(Error::Route)
+                .map_err(|_| SessionRouteError::Unavailable)?
+                .ok_or(SessionRouteError::Route)
         };
         let (state, receipt) = current().await?;
         let target = match_route(project, route, &state)?;
@@ -283,21 +306,21 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
             .receipts
             .active_credential_pin(&self.tenant, &state, &receipt)
             .await
-            .map_err(|_| Error::Credential)?
-            .ok_or(Error::Credential)?;
+            .map_err(|_| SessionRouteError::Credential)?
+            .ok_or(SessionRouteError::Credential)?;
         let key = ModelCredentialBinding::new(self.tenant.clone(), connection.clone(), binding);
         let mappings = self
             .stores
             .inventory
             .resolve(&key, &state)
             .await
-            .map_err(|_| Error::Credential)?;
+            .map_err(|_| SessionRouteError::Credential)?;
         if !mappings.matches_credential(&key, pin.credential_digest()) {
-            return Err(Error::Credential);
+            return Err(SessionRouteError::Credential);
         }
         let (confirmed, confirmed_receipt) = current().await?;
         if confirmed != state || confirmed_receipt != receipt {
-            return Err(Error::Route);
+            return Err(SessionRouteError::Route);
         }
         Ok(LiveBinding {
             target,
@@ -318,25 +341,23 @@ async fn read_attestation(
     timeout: Duration,
     matches: impl FnOnce(&[u8]) -> bool,
 ) -> Result<Vec<u8>, SessionRouteError> {
-    use SessionRouteError::{Attestation, Unavailable};
-
     let bytes = tokio::time::timeout(timeout, async {
         let body = evidence
             .open(tenant, key, attempt, locator)
             .await
-            .map_err(|_| Unavailable)?
-            .ok_or(Attestation)?;
+            .map_err(|_| SessionRouteError::Unavailable)?
+            .ok_or(SessionRouteError::Attestation)?;
         let mut bytes = Vec::new();
         body.take(MAX_ATTESTATION_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
             .await
-            .map_err(|_| Unavailable)?;
+            .map_err(|_| SessionRouteError::Unavailable)?;
         Ok::<_, SessionRouteError>(bytes)
     })
     .await
-    .map_err(|_| Unavailable)??;
+    .map_err(|_| SessionRouteError::Unavailable)??;
     if bytes.is_empty() || bytes.len() > MAX_ATTESTATION_BYTES || !matches(&bytes) {
-        return Err(Attestation);
+        return Err(SessionRouteError::Attestation);
     }
     Ok(bytes)
 }
@@ -346,18 +367,18 @@ fn match_route(
     route: &ResolvedModelRoute,
     state: &ProviderConnectionState,
 ) -> Result<PrimaryTarget, SessionRouteError> {
-    use SessionRouteError::Route;
     let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
-        return Err(Route);
+        return Err(SessionRouteError::Route);
     };
-    let active = responses_route(state, v1alpha1::ProviderConnectionLifecycle::Active).ok_or(Route)?;
+    let active =
+        responses_route(state, v1alpha1::ProviderConnectionLifecycle::Active).ok_or(SessionRouteError::Route)?;
     let catalog = &route.catalog_pin;
     let digest = |value: &trogon_session_plan::wire::agent::Digest| {
         Sha256Digest::from_digest(&super::Digest {
             algorithm: value.algorithm.clone(),
             value: value.value.clone(),
         })
-        .map_err(|_| Route)
+        .map_err(|_| SessionRouteError::Route)
     };
     let model = route.provider_model.value.clone();
     let catalog_id = catalog.version_ref.model_id.clone();
@@ -369,15 +390,15 @@ fn match_route(
             ApprovedModel::new(model, catalog_id, version, definition),
         ),
         Some(ProviderProtocol::BedrockConverse) => {
-            let uri = bedrock::converse_uri(active.base_url, &model).ok_or(Route)?;
+            let uri = bedrock::converse_uri(active.base_url, &model).ok_or(SessionRouteError::Route)?;
             (
                 PrimaryTarget::Converse(uri),
                 ApprovedModel::bedrock("us-east-1", model, catalog_id, version, definition),
             )
         }
-        _ => return Err(Route),
+        _ => return Err(SessionRouteError::Route),
     };
-    let approved = approved.map_err(|_| Route)?;
+    let approved = approved.map_err(|_| SessionRouteError::Route)?;
     if route.provider_subject.is_set()
         || connection.configuration.parent.value != project
         || connection.routing_policy.eligibility.as_known() != Some(v1alpha1::ProviderRoutingEligibility::Enabled)
@@ -387,7 +408,7 @@ fn match_route(
         || active.configuration_digest != digest(&route.connection_configuration_digest)?
         || active.binding_digest != digest(&route.credential_configuration_digest)?
     {
-        return Err(Route);
+        return Err(SessionRouteError::Route);
     }
     Ok(target)
 }

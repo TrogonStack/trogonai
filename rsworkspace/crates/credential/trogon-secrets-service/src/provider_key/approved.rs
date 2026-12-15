@@ -134,7 +134,7 @@ impl Request {
             }
             Ok(())
         };
-        let published = inventory::preflight(context, &self.tenant, &self.reference, &slot.entry()).await?;
+        let published = inventory::preflight(context, &self.tenant, &self.reference, &slot.entry()?).await?;
         let history = History::open(context.clone()).await?;
         let entry = match history.enrollment(slot).await? {
             Some(active) => active,

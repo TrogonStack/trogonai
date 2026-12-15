@@ -149,7 +149,7 @@ pub(super) async fn check(session: &ManagedSession, routes: &Arc<Routes>, access
     let upstream = async {
         let (socket, _) = listener.accept().await.unwrap();
         let mut tls = acceptor.accept(socket).await.unwrap();
-        let expected = bedrock::request_body(request.text, 4096);
+        let expected = bedrock::request_body(request.text, 4096).unwrap();
         let (headers, body) = read_request(&mut tls, expected.len()).await;
         assert!(headers.starts_with(b"POST /model/amazon.nova-micro-v1%3A0/converse HTTP/1.1\r\n"));
         assert!(body == expected);

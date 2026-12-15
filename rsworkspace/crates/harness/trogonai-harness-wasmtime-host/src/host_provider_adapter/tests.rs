@@ -7,10 +7,12 @@ use std::task::Context;
 use futures_util::task::noop_waker_ref;
 use futures_util::{Stream, stream};
 use trogonai_harness_contracts::provider::{ProviderAdmission, ProviderError, StreamEvent};
+use trogonai_harness_gateway::primary_text_stream;
 use wasmtime::Store;
 use wasmtime::component::StreamReader;
 
 use super::*;
+use crate::provider_conversion::error_from_wit;
 
 struct DropObserved {
     dropped: Arc<AtomicBool>,
@@ -123,10 +125,6 @@ fn zero_capacity_read_does_not_consume_an_item() {
 
 #[test]
 fn managed_text_reaches_wit_only_as_deltas_and_a_confirmed_completion() {
-    use trogonai_harness_gateway::primary_text_stream;
-
-    use crate::provider_conversion::error_from_wit;
-
     let failed = r#"{"type":"response.failed","response":{"error":{"message":"upstream-only"}}}"#;
     let completed = r#"{"type":"response.completed","response":{"id":"upstream-only","status":"completed","usage":{"output_tokens":2}}}"#;
     let excess_usage =

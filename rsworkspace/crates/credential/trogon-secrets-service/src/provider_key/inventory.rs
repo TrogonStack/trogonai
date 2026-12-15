@@ -6,20 +6,8 @@ use trogon_decider_nats::require_protected_history;
 
 use super::Error;
 use super::constants::{INVENTORY_PREFIX as PREFIX, INVENTORY_STREAM as STREAM};
+use super::plan::Entry;
 use crate::TenantAccount;
-
-// Match the directory's strict record decoding, including duplicate fields.
-#[derive(serde::Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-struct Entry {
-    tenant: String,
-    secret_ref: String,
-    parent_node_id: String,
-    provider_id: String,
-    base_url: String,
-    credential_owner: String,
-    credential_id: String,
-}
 
 pub(super) async fn open(context: &Context) -> Result<async_nats::jetstream::stream::Stream, Error> {
     let stream = context.get_stream(STREAM).await.map_err(|_| Error::History)?;

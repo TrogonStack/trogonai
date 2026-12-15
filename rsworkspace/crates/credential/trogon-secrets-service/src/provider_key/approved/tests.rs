@@ -1,13 +1,20 @@
-use crate::provider_key::constants::{INVENTORY_PREFIX, INVENTORY_STREAM, STREAM, SUBJECTS};
 use async_nats::jetstream::stream::Config;
+use buffa::Message;
+use grpc_nats_micro::{ContentType, ReplyError, status_codec::decode_reply};
 use nkeys::KeyPair;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_secret_store::InMemorySecretStore;
 use trogon_std::fs::MemFs;
+use trogonai_proto::google::rpc::Code;
+use trogonai_proto::model_access::provider_management::v1alpha1::{
+    EnrollApprovedCredentialRequest, EnrollApprovedCredentialResponse,
+};
 
 use super::*;
 use crate::ServiceArgs;
 use crate::fixtures::{OWNER, service_settings::complete_env, tenant};
+use crate::provider_key::constants::{INVENTORY_PREFIX, INVENTORY_STREAM, STREAM, SUBJECTS};
+use crate::provider_key::endpoint;
 
 const PERSON: &str = "alice";
 
@@ -207,7 +214,7 @@ async fn check_approved_enrollment(fixture: Fixture) {
     assert_eq!(history.info().await.unwrap().state.messages, 2);
     assert_eq!(inventory.info().await.unwrap().state.messages, 1);
     let row = inventory.get_raw_message(1).await.unwrap();
-    assert!(row.payload.as_ref() == fixture.approve().unwrap().slot.entry().as_bytes());
+    assert!(row.payload.as_ref() == fixture.approve().unwrap().slot.entry().unwrap().as_bytes());
     fixture.fs.remove(&fixture.config.release_policies_file);
     assert!(matches!(fixture.recover(&context).await, Err(Error::Configuration)));
 }
@@ -297,7 +304,7 @@ async fn late_withdrawal_stops_publication_and_a_reauthorized_retry_recovers_the
         conflict.request.tenant, conflict.request.reference
     );
     context
-        .publish(target, fixture.approve().unwrap().slot.entry().into())
+        .publish(target, fixture.approve().unwrap().slot.entry().unwrap().into())
         .await
         .unwrap()
         .await
@@ -318,7 +325,7 @@ async fn matching_inventory_without_credential_history_cannot_initiate_a_new_wri
         fixture.request.tenant, fixture.request.reference
     );
     context
-        .publish(target, fixture.approve().unwrap().slot.entry().into())
+        .publish(target, fixture.approve().unwrap().slot.entry().unwrap().into())
         .await
         .unwrap()
         .await
@@ -340,13 +347,6 @@ async fn bedrock_writer_endpoint_rechecks_the_approved_person_on_recovery() {
 }
 
 async fn check_writer_endpoint(fixture: Fixture) {
-    use crate::provider_key::endpoint;
-    use buffa::Message;
-    use grpc_nats_micro::{ContentType, ReplyError, status_codec::decode_reply};
-    use trogonai_proto::google::rpc::Code;
-    use trogonai_proto::model_access::provider_management::v1alpha1::{
-        EnrollApprovedCredentialRequest, EnrollApprovedCredentialResponse,
-    };
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let client = server.client().await;
     let context = async_nats::jetstream::new(client.clone());

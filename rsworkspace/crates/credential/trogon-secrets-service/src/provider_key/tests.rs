@@ -2,6 +2,7 @@ use std::num::NonZeroU16;
 
 use async_nats::jetstream;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use clap::Parser;
 use nkeys::{KeyPair, XKey};
 use trogon_credential_domain::{
     AuditCorrelationId, CredentialOwnerId, CredentialVersion, InjectionLocation, ReleaseHost, RuntimeServiceId,
@@ -14,6 +15,7 @@ use trogon_std::time::SystemClock;
 use super::*;
 use crate::ReleasePolicySource;
 use crate::fixtures::{OWNER, tenant};
+use crate::openbao_fixture::{OpenBaoFixture, scoped_token};
 use crate::release_request::StaticVersionRequirement;
 use crate::{
     CredentialRelease, InMemoryCredentialStates, RecordingReleaseAudit, ReleaseDestination, ReleaseRequest,
@@ -103,8 +105,6 @@ fn missing_endpoint_defaults_to_openai_and_each_plan_dimension_binds_the_slot() 
 
 #[tokio::test]
 async fn cli_plans_bind_bedrock_keys_to_the_reviewed_regional_host() {
-    use clap::Parser;
-
     let account = tenant();
     let held = owners(&account);
     let args = [
@@ -132,7 +132,7 @@ async fn cli_plans_bind_bedrock_keys_to_the_reviewed_regional_host() {
     let document = plan.policy_document().unwrap();
     let policy = policies(&document);
     let slot = plan.authorize(&held, &policy).unwrap();
-    let entry: serde_json::Value = serde_json::from_str(&slot.entry()).unwrap();
+    let entry: serde_json::Value = serde_json::from_str(&slot.entry().unwrap()).unwrap();
     assert_eq!(entry["provider_id"], "bedrock");
     assert_eq!(entry["base_url"], format!("https://{host}"));
     assert_eq!(entry["secret_ref"], json["secret_ref"]);
@@ -325,8 +325,6 @@ async fn conflicting_store_material_never_becomes_releasable() {
 
 #[tokio::test]
 async fn enrollment_with_the_openbao_write_policy_cannot_read_the_key() {
-    use crate::openbao_fixture::{OpenBaoFixture, scoped_token};
-
     let (_server, history, _stream) = setup().await;
     let account = tenant();
     let plan = parse(&proposed(&account));

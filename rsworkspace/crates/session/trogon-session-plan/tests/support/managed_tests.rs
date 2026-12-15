@@ -1,6 +1,7 @@
 use serde_json::json;
 use trogon_session_plan::{ManagedPlanAdmission, ManagedPlanSourceLease, ManagedReadyPlanIdentity};
 use trogon_session_store::{ReadyPlanAdmission, ReadyPlanAuthority};
+use trogonai_proto::session_contracts::trogonai::model_access::provider_connections::v1alpha1::ProviderProtocol;
 
 use super::*;
 
@@ -258,7 +259,6 @@ async fn managed_create_and_ready_refuse_substitutions_even_with_a_fresh_plan_di
                 PlanError::UnsupportedContract
             }
             8 => {
-                use trogonai_proto::session_contracts::trogonai::model_access::provider_connections::v1alpha1::ProviderProtocol;
                 route.protocol = Some(ProviderProtocol::BedrockConverse.into());
                 PlanError::OriginalSourceMismatch
             }

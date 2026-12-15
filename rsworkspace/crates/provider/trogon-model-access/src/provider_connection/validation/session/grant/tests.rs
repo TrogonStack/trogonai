@@ -1,0 +1,74 @@
+use super::*;
+
+#[test]
+fn converse_admission_requires_the_exact_single_prompt_and_budget() {
+    let check = |body: &[u8]| {
+        PrimaryInvocation {
+            id: Uuid::new_v4(),
+            body,
+        }
+        .check_converse()
+    };
+    let valid = super::super::bedrock::request_body("hello", 4096).unwrap();
+    assert_eq!(check(&valid).unwrap(), <[u8; 32]>::from(Sha256::digest(b"hello")));
+    let original: serde_json::Value = serde_json::from_slice(&valid).unwrap();
+    for (path, value) in [
+        ("/inferenceConfig/maxTokens", serde_json::json!(4097)),
+        ("/messages/0/role", serde_json::json!("assistant")),
+        ("/messages/0/content/0/text", serde_json::json!("")),
+        (
+            "/messages/0/content",
+            serde_json::json!([{"text":"hello"},{"text":"extra"}]),
+        ),
+    ] {
+        let mut request = original.clone();
+        *request.pointer_mut(path).unwrap() = value;
+        assert!(matches!(
+            check(&serde_json::to_vec(&request).unwrap()),
+            Err(GrantError::Request)
+        ));
+    }
+    let mut extra = original;
+    extra["tools"] = serde_json::json!([]);
+    assert!(matches!(
+        check(&serde_json::to_vec(&extra).unwrap()),
+        Err(GrantError::Request)
+    ));
+}
+
+#[test]
+fn primary_text_request_rejects_ambiguous_or_unpinned_provider_options() {
+    let check = |body: &[u8]| {
+        PrimaryInvocation {
+            id: Uuid::new_v4(),
+            body,
+        }
+        .check_profile("pinned")
+    };
+    check(br#" {"model":"pinned","stream":true,"store":false,"input":"ok","max_output_tokens":4096}"#).unwrap();
+    for invalid in [
+        r#"{"model":"pinned","stream":true,"store":false,"input":"ok"}"#,
+        r#"{"model":"pinned","stream":true,"store":false,"input":"ok","max_output_tokens":4097}"#,
+        r#"{"model":"pinned","stream":true,"store":false,"input":"ok","max_output_tokens":0}"#,
+        r#"{"model":"pinned","stream":true,"store":false,"input":"ok","max_output_tokens":4096,"max_output_tokens":4096}"#,
+        r#"["pinned",true,false,"ok",4096]"#,
+        r#"{"model":"pinned","stream":false,"store":false,"input":"ok","max_output_tokens":4096}"#,
+        r#"{"model":"pinned","stream":true,"store":true,"input":"ok","max_output_tokens":4096}"#,
+        r#"{"model":"pinned","stream":true,"store":false,"input":"","max_output_tokens":4096}"#,
+        r#"{"model":"pinned","stream":true,"store":false,"input":"ok","tools":[],"max_output_tokens":4096}"#,
+        r#"{"model":"pinned","stream":true,"store":false,"input":"ok","model":"other","max_output_tokens":4096}"#,
+    ] {
+        assert!(matches!(check(invalid.as_bytes()), Err(GrantError::Request)));
+    }
+    let nil = PrimaryInvocation {
+        id: Uuid::nil(),
+        body: b"abc",
+    };
+    assert!(matches!(nil.check_size(), Err(GrantError::Request)));
+    let oversized = vec![0; MAX_BODY_BYTES + 1];
+    let large = PrimaryInvocation {
+        id: Uuid::new_v4(),
+        body: &oversized,
+    };
+    assert!(matches!(large.check_size(), Err(GrantError::Request)));
+}

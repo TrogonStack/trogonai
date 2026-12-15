@@ -1,15 +1,15 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-#[path = "delegation_recovery/assistant_outcome.rs"]
-mod assistant_outcome;
-#[path = "delegation_recovery/assistant_starts.rs"]
-mod assistant_starts;
-#[path = "delegation_recovery/assistant_writer.rs"]
-mod assistant_writer;
+#[path = "delegation_recovery/assistant_outcome_tests.rs"]
+mod assistant_outcome_tests;
+#[path = "delegation_recovery/assistant_starts_tests.rs"]
+mod assistant_starts_tests;
+#[path = "delegation_recovery/assistant_writer_tests.rs"]
+mod assistant_writer_tests;
 #[path = "delegation_recovery/lifecycle_history_tests.rs"]
 mod lifecycle_history_tests;
-#[path = "delegation_recovery/user_writer.rs"]
-mod user_writer;
+#[path = "delegation_recovery/user_writer_tests.rs"]
+mod user_writer_tests;
 
 use std::{
     sync::{

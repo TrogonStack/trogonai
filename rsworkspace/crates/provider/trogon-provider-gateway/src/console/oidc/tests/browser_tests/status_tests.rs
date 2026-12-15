@@ -68,7 +68,7 @@ pub(super) async fn check_history(
     send(app, request(active, "project-a", "other"), StatusCode::FORBIDDEN).await;
     send(app, query(), StatusCode::NOT_FOUND).await;
 
-    let registration = super::registration::check_register(app, client, active, tenant, person, provider).await;
+    let registration = super::registration_tests::check_register(app, client, active, tenant, person, provider).await;
     let position = registration.revision;
     let check = async |lifecycle: Lifecycle, revision: u64| {
         let response = send(app, query(), StatusCode::OK).await;
@@ -91,7 +91,7 @@ pub(super) async fn check_history(
     std::fs::write(access.path(), grant("project-b")).unwrap();
     send(app, query(), StatusCode::FORBIDDEN).await;
     send(app, request(active, "project-b", "connection-1"), StatusCode::NOT_FOUND).await;
-    let revoked = super::revocation::check_revoke(app, client, active, tenant, person, activation.revision).await;
+    let revoked = super::revocation_tests::check_revoke(app, client, active, tenant, person, activation.revision).await;
     std::fs::write(access.path(), grant("project-a")).unwrap();
     registration.confirm_again(app, active).await;
     activation.retry_after_revocation(app, active).await;

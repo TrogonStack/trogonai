@@ -168,7 +168,7 @@ pub(super) async fn check_backend(
         evidence().await.assistant_outcome(&cancelled.to_string()),
         Some(AssistantOutcome::Failed)
     );
-    let request = bedrock::request_body("hello", 4096);
+    let request = bedrock::request_body("hello", 4096).unwrap();
     let cancelled_request = PrimaryInvocation {
         id: cancelled,
         body: if converse { &request } else { invocation().body },

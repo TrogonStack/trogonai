@@ -1,4 +1,4 @@
-mod completions;
+mod completions_tests;
 mod history;
 mod managed;
 mod plan;
@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use async_nats::jetstream::stream::Config;
 use nkeys::KeyPair;
+use sha2::{Digest as _, Sha256};
 use trogon_decider_runtime::CommandId;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_harness_types::ContentHash;
@@ -377,8 +378,6 @@ async fn evidence_resolution_binds_the_tenant_session_attempt_and_opaque_locator
 
 #[tokio::test]
 async fn evidence_resolution_requires_original_bytes_and_a_bounded_complete_body() {
-    use sha2::{Digest as _, Sha256};
-
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
     let original = vec![0; MAX_ATTESTATION_BYTES];
     let digest = Sha256::digest(&original);

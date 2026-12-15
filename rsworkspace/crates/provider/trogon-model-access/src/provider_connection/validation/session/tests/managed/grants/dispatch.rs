@@ -4,6 +4,7 @@ use tokio::time::timeout;
 use tokio_rustls::rustls::pki_types::ServerName;
 use trogon_credential_domain::AuditCorrelationId;
 
+use self::Scenario::*;
 use super::*;
 use crate::provider_connection::{
     transport::{ProviderTransport, tests::read_request},
@@ -27,7 +28,6 @@ pub(super) async fn check_dispatch(
     model_owner: &watch::Sender<bool>,
     custody: &SessionCustody,
 ) {
-    use Scenario::*;
     for (turn, scenario) in [
         ("dispatch", Complete),
         ("wrong-media", WrongContentType),

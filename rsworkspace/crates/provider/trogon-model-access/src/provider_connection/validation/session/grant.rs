@@ -4,9 +4,11 @@
 mod dispatch;
 mod harness;
 mod proof;
+mod supervisor;
 
 pub use dispatch::{DispatchError, PrimaryStream};
 pub use harness::{PrimaryBackend, PrimaryHostOperation};
+pub use supervisor::{AttemptConfirmationKey, SupervisorReady};
 
 use std::{
     collections::HashSet,
@@ -29,33 +31,9 @@ use uuid::Uuid;
 
 use super::constants::{MAX_BODY_BYTES, MAX_INVOCATIONS, MAX_LIFETIME};
 use super::{
-    PrimaryTarget, ReadyChallenge, ReadyEvidenceReader, ReadyLaunchAuthority, SessionRouteError, SessionRoutes,
-    VerifiedReadyRoute,
+    GrantError, PrimaryTarget, ReadyChallenge, ReadyEvidenceReader, ReadyLaunchAuthority, SessionRouteError,
+    SessionRoutes, VerifiedReadyRoute,
 };
-
-#[derive(Debug, thiserror::Error)]
-pub enum GrantError {
-    #[error(transparent)]
-    Route(#[from] SessionRouteError),
-    #[error("the model service denied this primary grant")]
-    Denied,
-    #[error("the primary grant expired")]
-    Expired,
-    #[error("the primary grant or its authority was withdrawn")]
-    Revoked,
-    #[error("the request proof does not match the primary grant")]
-    Proof,
-    #[error("the primary request does not match the admitted provider profile")]
-    Request,
-    #[error("this model invocation has already been admitted")]
-    Replay,
-    #[error("the primary invocation claim could not be confirmed")]
-    ClaimUnconfirmed,
-    #[error("the primary grant has reached its invocation limit")]
-    Exhausted,
-    #[error("model access authority is unavailable")]
-    Unavailable,
-}
 
 /// Separate from Session read access. The model service must approve this
 /// caller, audience, driver release and exact selection under current policy.
@@ -77,6 +55,16 @@ pub struct PrimaryInvocation<'a> {
     pub body: &'a [u8],
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct TextRequest<T> {
+    model: T,
+    input: T,
+    stream: bool,
+    store: bool,
+    max_output_tokens: u64,
+}
+
 impl PrimaryInvocation<'_> {
     fn check_size(&self) -> Result<(), GrantError> {
         if self.id.is_nil() || !(1..=MAX_BODY_BYTES).contains(&self.body.len()) {
@@ -92,27 +80,20 @@ impl PrimaryInvocation<'_> {
         let text = request["messages"][0]["content"][0]["text"]
             .as_str()
             .ok_or(GrantError::Request)?;
-        if text.is_empty() || self.body != super::bedrock::request_body(text, PRIMARY_MAX_OUTPUT_TOKENS as u32) {
+        let canonical =
+            super::bedrock::request_body(text, PRIMARY_MAX_OUTPUT_TOKENS as u32).map_err(|_| GrantError::Request)?;
+        if text.is_empty() || self.body != canonical {
             return Err(GrantError::Request);
         }
         Ok(Sha256::digest(text.as_bytes()).into())
     }
 
     fn check_profile(&self, model: &str) -> Result<[u8; 32], GrantError> {
-        #[derive(serde::Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct TextRequest {
-            model: String,
-            stream: bool,
-            store: bool,
-            input: String,
-            max_output_tokens: u64,
-        }
         // Serde also accepts positional arrays for structs. Responses requires an object.
         if self.body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
             return Err(GrantError::Request);
         }
-        let request: TextRequest = serde_json::from_slice(self.body).map_err(|_| GrantError::Request)?;
+        let request: TextRequest<String> = serde_json::from_slice(self.body).map_err(|_| GrantError::Request)?;
         if request.model != model
             || !request.stream
             || request.store
@@ -375,79 +356,4 @@ where
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn converse_admission_requires_the_exact_single_prompt_and_budget() {
-        let check = |body: &[u8]| {
-            PrimaryInvocation {
-                id: Uuid::new_v4(),
-                body,
-            }
-            .check_converse()
-        };
-        let valid = super::super::bedrock::request_body("hello", 4096);
-        assert_eq!(check(&valid).unwrap(), <[u8; 32]>::from(Sha256::digest(b"hello")));
-        let original: serde_json::Value = serde_json::from_slice(&valid).unwrap();
-        for (path, value) in [
-            ("/inferenceConfig/maxTokens", serde_json::json!(4097)),
-            ("/messages/0/role", serde_json::json!("assistant")),
-            ("/messages/0/content/0/text", serde_json::json!("")),
-            (
-                "/messages/0/content",
-                serde_json::json!([{"text":"hello"},{"text":"extra"}]),
-            ),
-        ] {
-            let mut request = original.clone();
-            *request.pointer_mut(path).unwrap() = value;
-            assert!(matches!(
-                check(&serde_json::to_vec(&request).unwrap()),
-                Err(GrantError::Request)
-            ));
-        }
-        let mut extra = original;
-        extra["tools"] = serde_json::json!([]);
-        assert!(matches!(
-            check(&serde_json::to_vec(&extra).unwrap()),
-            Err(GrantError::Request)
-        ));
-    }
-
-    #[test]
-    fn primary_text_request_rejects_ambiguous_or_unpinned_provider_options() {
-        let check = |body: &[u8]| {
-            PrimaryInvocation {
-                id: Uuid::new_v4(),
-                body,
-            }
-            .check_profile("pinned")
-        };
-        check(br#" {"model":"pinned","stream":true,"store":false,"input":"ok","max_output_tokens":4096}"#).unwrap();
-        for invalid in [
-            r#"{"model":"pinned","stream":true,"store":false,"input":"ok"}"#,
-            r#"{"model":"pinned","stream":true,"store":false,"input":"ok","max_output_tokens":4097}"#,
-            r#"{"model":"pinned","stream":true,"store":false,"input":"ok","max_output_tokens":0}"#,
-            r#"{"model":"pinned","stream":true,"store":false,"input":"ok","max_output_tokens":4096,"max_output_tokens":4096}"#,
-            r#"["pinned",true,false,"ok",4096]"#,
-            r#"{"model":"pinned","stream":false,"store":false,"input":"ok","max_output_tokens":4096}"#,
-            r#"{"model":"pinned","stream":true,"store":true,"input":"ok","max_output_tokens":4096}"#,
-            r#"{"model":"pinned","stream":true,"store":false,"input":"","max_output_tokens":4096}"#,
-            r#"{"model":"pinned","stream":true,"store":false,"input":"ok","tools":[],"max_output_tokens":4096}"#,
-            r#"{"model":"pinned","stream":true,"store":false,"input":"ok","model":"other","max_output_tokens":4096}"#,
-        ] {
-            assert!(matches!(check(invalid.as_bytes()), Err(GrantError::Request)));
-        }
-        let nil = PrimaryInvocation {
-            id: Uuid::nil(),
-            body: b"abc",
-        };
-        assert!(matches!(nil.check_size(), Err(GrantError::Request)));
-        let oversized = vec![0; MAX_BODY_BYTES + 1];
-        let large = PrimaryInvocation {
-            id: Uuid::new_v4(),
-            body: &oversized,
-        };
-        assert!(matches!(large.check_size(), Err(GrantError::Request)));
-    }
-}
+mod tests;

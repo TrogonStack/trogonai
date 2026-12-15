@@ -1,3 +1,4 @@
+use a2a_auth_callout::{TenantMembership, jwt::ExternalSubject};
 use async_nats::jetstream;
 use axum::{
     Router,
@@ -254,7 +255,7 @@ async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_p
     let service = credential_directory::serve(&client, access.path().to_owned())
         .await
         .unwrap();
-    status::check_history(&app, &client, &active, &tenant, &person, &credential, OPENAI).await;
+    status_tests::check_history(&app, &client, &active, &tenant, &person, &credential, OPENAI).await;
     enrollment::check_relay(&app, &client, &active, &tenant, &person, &reference).await;
     let mut foreign = query(&active, "project-a");
     foreign.headers_mut().append(header::ORIGIN, CONSOLE.parse().unwrap());
@@ -310,8 +311,6 @@ fn only_canonical_https_origins_can_be_configured() {
 
 #[tokio::test]
 async fn switching_oidc_accounts_replaces_directory_access_and_discards_the_previous_reply() {
-    use a2a_auth_callout::{TenantMembership, jwt::ExternalSubject};
-
     let BrowserFixture {
         _server,
         issuer,
@@ -401,10 +400,10 @@ async fn switching_oidc_accounts_replaces_directory_access_and_discards_the_prev
 
 mod activation;
 mod enrollment;
-mod registration;
-mod revocation;
-mod session;
-mod status;
+mod registration_tests;
+mod revocation_tests;
+mod session_tests;
+mod status_tests;
 
 #[tokio::test]
 async fn signed_in_bedrock_setup_filters_inventory_and_replays_through_revocation() {
@@ -424,7 +423,7 @@ async fn signed_in_bedrock_setup_filters_inventory_and_replays_through_revocatio
     let inventory = inventory(&client).await;
     let reference = "A".repeat(43);
     let access = tempfile::NamedTempFile::new().unwrap();
-    let grant = registration::grant(&tenant, &person, BEDROCK);
+    let grant = registration_tests::grant(&tenant, &person, BEDROCK);
     std::fs::write(access.path(), &grant).unwrap();
     let directory = credential_directory::serve(&client, access.path().to_owned())
         .await
@@ -472,5 +471,5 @@ async fn signed_in_bedrock_setup_filters_inventory_and_replays_through_revocatio
     std::fs::write(access.path(), grant.replace(person.id().as_str(), "another")).unwrap();
     send(&app, lookup(BEDROCK.url), StatusCode::FORBIDDEN).await;
     directory.stop().await.unwrap();
-    status::check_history(&app, &client, &active, &tenant, &person, &credential, BEDROCK).await;
+    status_tests::check_history(&app, &client, &active, &tenant, &person, &credential, BEDROCK).await;
 }

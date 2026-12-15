@@ -10,7 +10,7 @@ use crate::openbao_harness::{
     APPROLE_TOKEN_TTL, AuditedOpenBao, RELEASE_READ_POLICY, RELEASE_TOKEN_ROLE, ScriptedOpenBao, StepClock, approle,
     approle_reading, child_tokens, grant, refusal, secret_id_file, secret_id_file_holding,
 };
-use crate::{OpenBaoAppRoleError, OpenBaoSecretStoreConfigError, SecretStorePut, SecretStoreRevoke};
+use crate::{OpenBaoAppRoleError, OpenBaoSecretStoreConfigError, SecretStorePut, SecretStoreRevoke, StaticSecretStore};
 
 const LOGIN_TOKEN: &str = "fake-login-token";
 const CHILD_TOKEN: &str = "fake-child-token";
@@ -465,8 +465,6 @@ async fn openbao_scopes_a_child_to_the_credential_prefix_and_its_uses() {
 
 #[tokio::test]
 async fn static_release_child_reads_only_the_separately_enrolled_value_for_an_identical_key() {
-    use crate::StaticSecretStore;
-
     let openbao = AuditedOpenBao::start().await;
     let ingress = seeded(&openbao, "tenant-1").await;
     let key = ingress.key();

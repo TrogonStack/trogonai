@@ -1,5 +1,5 @@
-use super::assistant_starts::{append, replacement};
-use super::assistant_writer::seed_ready;
+use super::assistant_starts_tests::{append, replacement};
+use super::assistant_writer_tests::seed_ready;
 use super::*;
 use trogon_session_store::{SessionError, UserMessageAdmission, UserMessageAuthority};
 use wire::content_block::Kind;

@@ -234,7 +234,7 @@ impl History {
         match self.read(&slot.tenant, &slot.key).await? {
             State::Missing => Ok(None),
             State::Pending => Err(Error::Inactive),
-            State::Active => Ok(Some(slot.entry())),
+            State::Active => slot.entry().map(Some),
         }
     }
 }

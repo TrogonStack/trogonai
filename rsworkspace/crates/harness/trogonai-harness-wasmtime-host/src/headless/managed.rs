@@ -6,6 +6,7 @@ use trogonai_harness_types::ContentHash;
 
 use super::*;
 use crate::host_provider_service::{BoundProviderContext, ProviderBindingError};
+use crate::json_object::object;
 use crate::{HostProviderBackend, HostProviderLease, HostProviderService, durable_bound_embed_linker};
 
 /// A bound guest compiled from the exact product bytes approved for this release.
@@ -59,10 +60,10 @@ impl ManagedTurn {
         let model = service.managed_model(&context)?;
         let run = HeadlessRun {
             configuration: Some(
-                serde_json::json!({
-                    "defaultModel": model.as_str(),
-                    "providerRequestProfile": "managed-user-text-v1"
-                })
+                object([
+                    ("defaultModel", model.as_str().into()),
+                    ("providerRequestProfile", "managed-user-text-v1".into()),
+                ])
                 .to_string()
                 .into_bytes(),
             ),

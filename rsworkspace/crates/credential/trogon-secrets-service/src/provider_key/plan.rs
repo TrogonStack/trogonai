@@ -105,17 +105,30 @@ impl Plan {
     }
 }
 
+// Match the directory's strict record decoding, including duplicate fields.
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Entry {
+    tenant: String,
+    secret_ref: String,
+    parent_node_id: String,
+    provider_id: String,
+    base_url: String,
+    credential_owner: String,
+    credential_id: String,
+}
+
 impl Authorized {
-    pub(super) fn entry(&self) -> String {
-        serde_json::json!({
-            "tenant": self.plan.tenant,
-            "secret_ref": self.plan.secret_ref,
-            "parent_node_id": self.plan.project,
-            "provider_id": self.plan.endpoint.provider_id(),
-            "base_url": self.plan.endpoint.base_url(),
-            "credential_owner": self.key.owner_id().as_str(),
-            "credential_id": self.key.credential_id().to_string(),
+    pub(super) fn entry(&self) -> Result<String, Error> {
+        serde_json::to_string(&Entry {
+            tenant: self.plan.tenant.clone(),
+            secret_ref: self.plan.secret_ref.clone(),
+            parent_node_id: self.plan.project.clone(),
+            provider_id: self.plan.endpoint.provider_id().to_owned(),
+            base_url: self.plan.endpoint.base_url(),
+            credential_owner: self.key.owner_id().as_str().to_owned(),
+            credential_id: self.key.credential_id().to_string(),
         })
-        .to_string()
+        .map_err(|_| Error::Plan)
     }
 }

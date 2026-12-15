@@ -5,11 +5,12 @@ use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair as _};
 use ed25519_dalek::{Signature, VerifyingKey};
 use tokio::sync::Mutex;
 
+use super::super::{
+    ATTESTATION_TIMEOUT, JetStreamReadyEvidencePublisher, ReadyConfiguration, ReadyLaunch, ReadySignatures,
+};
 use super::{
-    JetStreamReadyEvidencePublisher, NatsToken, ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadySignatures,
-    SessionRouteError,
-    grant::{GrantError, PrimaryGrantTicket, PrimaryInvocation, PrimaryProof},
-    wire,
+    GrantError, NatsToken, PrimaryGrantTicket, PrimaryInvocation, PrimaryProof, ReadyChallenge, SessionRouteError,
+    VerifiedReadyRoute, wire,
 };
 
 /// Generate once per attempt. Register only the public key with the launch
@@ -63,7 +64,7 @@ pub struct SupervisorReady {
 }
 
 impl SupervisorReady {
-    pub(super) async fn confirms(&self, route: &super::VerifiedReadyRoute) -> bool {
+    pub(in super::super) async fn confirms(&self, route: &VerifiedReadyRoute) -> bool {
         self.challenge.digest == route.ready_digest && self.confirmed.lock().await.is_some()
     }
 
@@ -101,7 +102,7 @@ impl SupervisorReady {
             supervisor,
             confirmation: Signature::from_slice(proof.as_ref()).map_err(|_| SessionRouteError::Unavailable)?,
         })?;
-        let mut confirmed = tokio::time::timeout(super::ATTESTATION_TIMEOUT, self.confirmed.lock())
+        let mut confirmed = tokio::time::timeout(ATTESTATION_TIMEOUT, self.confirmed.lock())
             .await
             .map_err(|_| SessionRouteError::Unavailable)?;
         let launch = &self.launch;

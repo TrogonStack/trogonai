@@ -23,6 +23,7 @@ use zeroize::Zeroizing;
 
 use crate::constants::NATS_CONNECT_TIMEOUT;
 use crate::{ServiceArgs, ServiceConfig, StaticReleasePolicies, StaticTenantOwners};
+use constants::MAX_BYTES;
 pub use history::History;
 use plan::Plan;
 pub use provider_endpoint::ProviderEndpoint;
@@ -159,7 +160,6 @@ fn writer_config(args: &ServiceArgs) -> Result<ServiceConfig, Error> {
 }
 
 fn read_key(input: impl Read) -> Result<SecretString, Error> {
-    use constants::MAX_BYTES;
     let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_BYTES + 3));
     input
         .take((MAX_BYTES + 3) as u64)

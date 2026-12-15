@@ -1,3 +1,5 @@
+use trogonai_harness_contracts::provider::{RequestOptions, VerifiedImages};
+
 use super::*;
 
 #[test]
@@ -134,8 +136,6 @@ fn host_catalog_preserves_premium_capability_without_enabling_a_preference() {
 
 #[test]
 fn managed_text_excludes_agent_defaults_and_refuses_history() {
-    use trogonai_harness_contracts::provider::{RequestOptions, VerifiedImages};
-
     let request = || ProviderRequest {
         model: ModelId::new("openai/test").unwrap(),
         messages: vec![Message::system("local instructions"), Message::user("hello")],
@@ -181,8 +181,6 @@ fn managed_text_excludes_agent_defaults_and_refuses_history() {
 
 #[test]
 fn managed_text_preserves_the_submitted_utf8_boundary_before_local_notes() {
-    use trogonai_harness_contracts::provider::{RequestOptions, VerifiedImages};
-
     let profile = BoundRequestProfile::parse(Some(br#"{"providerRequestProfile":"managed-user-text-v1"}"#)).unwrap();
     let original = "hello\n\n<context>literal</context>\n雪";
     profile.admit_prompt(original, false).unwrap();

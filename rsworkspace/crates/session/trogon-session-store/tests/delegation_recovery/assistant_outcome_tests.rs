@@ -1,5 +1,5 @@
-use super::assistant_starts::append;
-use super::assistant_writer::{command, seed_ready};
+use super::assistant_starts_tests::append;
+use super::assistant_writer_tests::{command, seed_ready};
 use super::*;
 use trogon_decider_runtime::StreamPosition;
 use trogon_session_store::{

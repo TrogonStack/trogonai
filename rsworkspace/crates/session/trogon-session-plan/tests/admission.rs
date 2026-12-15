@@ -1517,5 +1517,5 @@ async fn recovery_refuses_matching_lineage_copies_of_an_undeclared_parent_bindin
     );
 }
 
-#[path = "support/managed.rs"]
-mod managed;
+#[path = "support/managed_tests.rs"]
+mod managed_tests;

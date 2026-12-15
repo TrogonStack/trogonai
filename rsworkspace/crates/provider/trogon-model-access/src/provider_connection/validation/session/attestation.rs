@@ -107,10 +107,19 @@ impl ReadyLaunch {
         {
             return Err(Attestation);
         }
-        let thumbprint = jwk_thumbprint(&serde_json::json!({
-            "kty": "OKP", "crv": "Ed25519", "x": URL_SAFE_NO_PAD.encode(self.confirmation_key.as_bytes())
-        }))
+        #[derive(serde::Serialize)]
+        struct ConfirmationJwk {
+            kty: &'static str,
+            crv: &'static str,
+            x: String,
+        }
+        let jwk = serde_json::to_value(ConfirmationJwk {
+            kty: "OKP",
+            crv: "Ed25519",
+            x: URL_SAFE_NO_PAD.encode(self.confirmation_key.as_bytes()),
+        })
         .map_err(|_| Attestation)?;
+        let thumbprint = jwk_thumbprint(&jwk).map_err(|_| Attestation)?;
         let mut digest = Sha256::new();
         digest.update(b"trogonai.ready.registered-extension.v1\0");
         for field in [
