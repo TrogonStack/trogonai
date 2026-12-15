@@ -78,6 +78,13 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
+it('offers native Claude Code separately from managed OAuth and project credentials', () => {
+  const { request } = setup('bedrock');
+  expect(screen.getByRole('link', { name: 'Open Claude Code' })).toHaveAttribute('href', 'claude-cli://open');
+  expect(screen.getByRole('button', { name: 'Check personal account' })).toBeEnabled();
+  expect(request).not.toHaveBeenCalled();
+});
+
 describe('connection revocation', () => {
   it('does not offer revocation until status is checked or on a revoked connection', async () => {
     const { user, request, submit } = statusForm();

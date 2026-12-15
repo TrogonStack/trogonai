@@ -14,13 +14,19 @@ use trogonai_proto::connections::types::v1alpha1 as types;
 use url::Url;
 use zeroize::Zeroizing;
 
-use super::{ConsoleError, Personal, control::Control};
+use super::{
+    ConsoleError, Personal,
+    control::Control,
+    profiles::{Profile, Profiles},
+};
 use crate::{constants::NATS_TIMEOUT, settings_rpc::load_policy};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
     label: String,
+    #[serde(default)]
+    additional_accounts: Vec<Profile>,
     project: String,
     connector_id: String,
     release_id: String,
@@ -56,6 +62,7 @@ impl Personal {
         nats: &NatsConfig,
     ) -> Result<Self, ConsoleError> {
         let config: Config = load_policy(path).await.map_err(|_| ConsoleError::Configuration)?;
+        let profiles = Profiles::new(config.label, config.additional_accounts)?;
         let endpoint = Url::parse(&config.authorization_endpoint).map_err(|_| ConsoleError::Configuration)?;
         if endpoint.scheme() != "https"
             || !endpoint.username().is_empty()
@@ -63,9 +70,10 @@ impl Personal {
             || endpoint.query().is_some()
             || endpoint.fragment().is_some()
             || endpoint.host().is_none()
-            || [&config.label, &config.project]
-                .iter()
-                .any(|s| s.is_empty() || s.len() > 256 || s.trim() != s.as_str() || s.chars().any(char::is_control))
+            || config.project.is_empty()
+            || config.project.len() > 256
+            || config.project.trim() != config.project
+            || config.project.chars().any(char::is_control)
         {
             return Err(ConsoleError::Configuration);
         }
@@ -127,7 +135,7 @@ impl Personal {
             .map_err(|_| ConsoleError::Connection)?;
         Ok(Self {
             tenant: tenant.to_string(),
-            label: config.label,
+            profiles,
             project: config.project,
             control,
             key,

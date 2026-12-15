@@ -242,26 +242,53 @@ async fn personal_consent_reads_its_own_link_and_refuses_stale_disconnect() {
     let responder = tokio::spawn(respond(client, requests, tenant.to_string(), trust, digest.clone()));
     let alice = SubjectPrincipal::from_tokens("person", "alice").unwrap();
     let bob = SubjectPrincipal::from_tokens("person", "bob").unwrap();
-    let started = control.begin(&alice, None, digest).await.unwrap();
-    let current = control.current(&alice).await.unwrap().unwrap();
+    let profiles = crate::console::oauth::tests::test_profiles();
+    let work = profiles.select(Some("work")).unwrap();
+    let personal = profiles.select(None).unwrap();
+    let started = control.begin(&alice, work, None, digest).await.unwrap();
+    assert!(control.current(&alice, personal).await.unwrap().is_none());
+    assert_eq!(
+        control.disconnect(&alice, personal, &started.connection_id, 2).await,
+        Err(Error::Denied)
+    );
+    assert_eq!(
+        control
+            .returned_profile(&alice, &profiles, &started.connection_id)
+            .await
+            .unwrap()
+            .slot(),
+        "work"
+    );
+    assert!(matches!(
+        control.returned_profile(&bob, &profiles, &started.connection_id).await,
+        Err(Error::Denied)
+    ));
+    assert!(matches!(
+        control.returned_profile(&alice, &profiles, "unlinked").await,
+        Err(Error::Denied)
+    ));
+    let current = control.current(&alice, work).await.unwrap().unwrap();
     assert_eq!(current.resource.connection_id.value, started.connection_id);
     let next_digest = BrowserBindingKey::generate()
         .unwrap()
         .digest(BrowserCookie::generate().unwrap().value());
     let again = control
-        .begin(&alice, Some((&started.connection_id, 2)), next_digest)
+        .begin(&alice, work, Some((&started.connection_id, 2)), next_digest)
         .await
         .unwrap();
     assert_eq!(again.connection_id, started.connection_id);
-    assert!(control.current(&bob).await.unwrap().is_none());
+    assert!(control.current(&bob, work).await.unwrap().is_none());
     assert_eq!(
-        control.disconnect(&bob, &started.connection_id, 2).await,
+        control.disconnect(&bob, work, &started.connection_id, 2).await,
         Err(Error::Denied)
     );
     assert_eq!(
-        control.disconnect(&alice, &started.connection_id, 1).await,
+        control.disconnect(&alice, work, &started.connection_id, 1).await,
         Err(Error::Conflict)
     );
-    control.disconnect(&alice, &started.connection_id, 2).await.unwrap();
+    control
+        .disconnect(&alice, work, &started.connection_id, 2)
+        .await
+        .unwrap();
     responder.await.unwrap();
 }

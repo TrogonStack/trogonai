@@ -20,16 +20,20 @@ use trogonai_proto::connections::{
     control::v1alpha1 as rpc, resources::v1alpha1::ConnectionResourceName, types::v1alpha1 as types,
 };
 
-struct Receiver(mpsc::Sender<GatewayCallbackRequest>);
+struct Receiver(
+    mpsc::Sender<GatewayCallbackRequest>,
+    Arc<std::sync::OnceLock<types::ConnectionId>>,
+);
 impl CallbackHandoffHandler for Receiver {
     async fn deliver(&self, request: GatewayCallbackRequest) -> Option<CallbackIngressReply> {
-        let claimed = request.raw_query == "state=bound&error=access_denied";
+        let claimed = matches!(
+            request.raw_query.as_str(),
+            "state=bound&error=access_denied" | "state=bound&code=fixture%2Bcode%3D"
+        );
         self.0.send(request).await.ok()?;
         Some(if claimed {
             CallbackIngressReply::Claimed(ClaimedCallback {
-                connection_id: types::ConnectionId {
-                    value: "personal".into(),
-                },
+                connection_id: self.1.get()?.clone(),
                 attempt_id: types::AuthorizationAttemptId {
                     value: "attempt".into(),
                 },
@@ -68,9 +72,16 @@ pub(in crate::console) async fn fixture(
         .insert(RegisteredCallbackCaller::new(tenant.to_string(), "console", sender.pin()).unwrap())
         .unwrap();
     let (tx, rx) = mpsc::channel(2);
-    let handler = CallbackHandoffServer::bind(server.client().await, Receiver(tx), registry, receiver.clone(), 2)
-        .await
-        .unwrap();
+    let claimed = Arc::new(std::sync::OnceLock::new());
+    let handler = CallbackHandoffServer::bind(
+        server.client().await,
+        Receiver(tx, claimed.clone()),
+        registry,
+        receiver.clone(),
+        2,
+    )
+    .await
+    .unwrap();
     tokio::spawn(async move {
         let _ = handler.run(std::future::pending()).await;
     });
@@ -116,6 +127,9 @@ pub(in crate::console) async fn fixture(
             resource_parent: request.parent.clone(),
             connection_id: key.new_connection_id().unwrap().into(),
         };
+        claimed
+            .set(resource.connection_id.as_option().unwrap().clone())
+            .unwrap();
         let reply = rpc::StartConnectResponse {
             consent: control::tests::loopback_tests::consent(&request.mutation, &key, &resource).into(),
         };
@@ -133,7 +147,7 @@ pub(in crate::console) async fn fixture(
             edge,
             key: BrowserBindingKey::generate().unwrap(),
             redirect,
-            label: "Personal".into(),
+            profiles: test_profiles(),
             project: "project".into(),
         },
         rx,

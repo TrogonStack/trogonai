@@ -21,9 +21,17 @@ fn key(
     context: &ConsentContext,
     parent: &types::ProjectResourceParent,
     release: &types::ConnectorReleaseRef,
+    profile: &super::Profile,
 ) -> String {
     let mut digest = Sha256::new();
-    digest.update(b"model.oauth.personal-link.v1\0");
+    // Preserve existing links for the default account when adding other accounts.
+    if let Some(slot) = profile.named_slot() {
+        digest.update(b"model.oauth.personal-link.v2\0");
+        digest.update(slot.as_bytes());
+        digest.update([0]);
+    } else {
+        digest.update(b"model.oauth.personal-link.v1\0");
+    }
     digest.update(
         ConsentMutationKey::new(context, ConsentAction::StartConnect, parent, "")
             .storage_key()
@@ -51,12 +59,7 @@ pub(super) fn resource(
 }
 
 impl Links {
-    pub(super) async fn open(
-        client: &async_nats::Client,
-        context: &ConsentContext,
-        parent: &types::ProjectResourceParent,
-        release: &types::ConnectorReleaseRef,
-    ) -> Result<Self, Error> {
+    pub(super) async fn store(client: &async_nats::Client) -> Result<kv::Store, Error> {
         let store = jetstream::new(client.clone())
             .get_key_value(PERSONAL_LINKS_BUCKET)
             .await
@@ -71,7 +74,17 @@ impl Links {
         {
             return Err(Error::Unavailable);
         }
-        let key = key(context, parent, release);
+        Ok(store)
+    }
+
+    pub(super) async fn open(
+        store: kv::Store,
+        context: &ConsentContext,
+        parent: &types::ProjectResourceParent,
+        release: &types::ConnectorReleaseRef,
+        profile: &super::Profile,
+    ) -> Result<Self, Error> {
+        let key = key(context, parent, release, profile);
         let entry = store.entry(&key).await.map_err(|_| Error::Unavailable)?;
         let (revision, resource) = match entry {
             None => (None, None),

@@ -1,4 +1,4 @@
-//! The browser chooses only whether to connect again and the revision it saw.
+//! A browser can select only a configured profile and the revision it saw.
 //! Tenant, owner, project, release and authorization endpoint are server-side.
 mod constants;
 mod links;
@@ -28,6 +28,7 @@ use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use url::Url;
 use uuid::Uuid;
 
+use super::profiles::{Profile, Profiles};
 use crate::constants::{MAX_CONTROL_RECORD_BYTES, NATS_TIMEOUT};
 use links::Links;
 use validation::{check_receipt, terminal};
@@ -116,7 +117,7 @@ impl Control {
         })
     }
 
-    async fn caller(&self, person: &SubjectPrincipal) -> Result<Caller<'_>, Error> {
+    async fn connect(&self, person: &SubjectPrincipal) -> Result<(async_nats::Client, ConsentContext), Error> {
         if person.kind() != PrincipalKind::Person {
             return Err(Error::Denied);
         }
@@ -129,7 +130,42 @@ impl Control {
             tenant: tenant.clone(),
             principal: person.principal_id().as_str().to_owned(),
         };
-        let links = Links::open(&client, &context, &self.parent, &self.release).await?;
+        Ok((client, context))
+    }
+
+    pub(super) async fn returned_profile<'a>(
+        &self,
+        person: &SubjectPrincipal,
+        profiles: &'a Profiles,
+        connection_id: &str,
+    ) -> Result<&'a Profile, Error> {
+        let (client, context) = self.connect(person).await?;
+        let store = Links::store(&client).await?;
+        let mut selected = None;
+        for profile in profiles.iter() {
+            let link = Links::open(store.clone(), &context, &self.parent, &self.release, profile).await?;
+            if link
+                .resource
+                .is_some_and(|name| name.connection_id.value == connection_id)
+                && selected.replace(profile).is_some()
+            {
+                return Err(Error::Conflict);
+            }
+        }
+        selected.ok_or(Error::Denied)
+    }
+
+    async fn caller(&self, person: &SubjectPrincipal, profile: &Profile) -> Result<Caller<'_>, Error> {
+        let (client, context) = self.connect(person).await?;
+        let links = Links::open(
+            Links::store(&client).await?,
+            &context,
+            &self.parent,
+            &self.release,
+            profile,
+        )
+        .await?;
+        let tenant = &self.tenant;
         Ok(Caller {
             control: self,
             client,
@@ -139,18 +175,23 @@ impl Control {
         })
     }
 
-    pub(super) async fn current(&self, person: &SubjectPrincipal) -> Result<Option<rpc::ConnectionStatus>, Error> {
-        let caller = self.caller(person).await?;
+    pub(super) async fn current(
+        &self,
+        person: &SubjectPrincipal,
+        profile: &Profile,
+    ) -> Result<Option<rpc::ConnectionStatus>, Error> {
+        let caller = self.caller(person, profile).await?;
         caller.status().await
     }
 
     pub(super) async fn begin(
         &self,
         person: &SubjectPrincipal,
+        profile: &Profile,
         existing: Option<(&str, u64)>,
         browser_digest: BrowserBindingDigest,
     ) -> Result<Started, Error> {
-        let caller = self.caller(person).await?;
+        let caller = self.caller(person, profile).await?;
         if let Some((id, revision)) = existing {
             let status = caller.observed(id, revision).await?;
             let generation = status
@@ -212,8 +253,14 @@ impl Control {
         Ok(started)
     }
 
-    pub(super) async fn disconnect(&self, person: &SubjectPrincipal, id: &str, revision: u64) -> Result<(), Error> {
-        let caller = self.caller(person).await?;
+    pub(super) async fn disconnect(
+        &self,
+        person: &SubjectPrincipal,
+        profile: &Profile,
+        id: &str,
+        revision: u64,
+    ) -> Result<(), Error> {
+        let caller = self.caller(person, profile).await?;
         let status = caller.observed(id, revision).await?;
         if terminal(&status) {
             return Err(Error::Conflict);

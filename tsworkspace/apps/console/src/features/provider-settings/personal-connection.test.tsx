@@ -1,3 +1,4 @@
+// @vitest-environment-options { "url": "https://console.example/provider-settings" }
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { RunSessionTurnRequestSchema, RunSessionTurnResponseSchema } from '@trogonai/proto';
@@ -232,5 +233,230 @@ describe('personal provider OAuth', () => {
     await act(async () => delayed.resolve(answer(init)));
     expect(screen.queryByText('Rayleigh scattering.')).not.toBeInTheDocument();
     expect(screen.queryByText(scope.label)).not.toBeInTheDocument();
+  });
+});
+
+const primary = { slot: 'default', label: scope.label };
+const secondary = { slot: 'work', label: 'Work provider' };
+const accounts = [primary, secondary];
+const home = { ...active, ...primary, accounts };
+const work = { ...active, ...secondary, accounts, connectionId: 'work-connection', revision: '19' };
+const picker = () => screen.getByRole('combobox', { name: 'Provider account' });
+
+describe('personal account selection', () => {
+  it('uses the selected account for Session and disconnection', async () => {
+    const context = await openAccount(Response.json(home));
+    const { request, user } = context;
+    expect(picker()).toHaveValue(primary.slot);
+    request.mockResolvedValueOnce(Response.json(work));
+    await user.selectOptions(picker(), secondary.slot);
+    expect(Object.fromEntries(request.mock.calls[1]![1]!.body as URLSearchParams)).toEqual({ slot: secondary.slot });
+    expect(picker()).toHaveValue(secondary.slot);
+    request.mockImplementationOnce(async (_, init) => answer(init!));
+    await send(context);
+    expect(await screen.findByText('Rayleigh scattering.')).toBeInTheDocument();
+    expect(fromBinary(RunSessionTurnRequestSchema, request.mock.calls[2]![1]!.body as Uint8Array)).toMatchObject({
+      connectionId: work.connectionId,
+      expectedRevision: BigInt(work.revision),
+    });
+    await user.click(button('Disconnect account'));
+    expect(picker()).toBeDisabled();
+    request.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await user.click(button('Confirm disconnection'));
+    expect(Object.fromEntries(request.mock.calls[3]![1]!.body as URLSearchParams)).toEqual({
+      slot: secondary.slot,
+      connectionId: work.connectionId,
+      revision: work.revision,
+    });
+    expect(picker()).toHaveValue(secondary.slot);
+    expect(Object.fromEntries(new FormData(button('Connect with OAuth').closest('form')!))).toEqual({
+      slot: secondary.slot,
+    });
+  });
+
+  it('restores the returned slot and offers both reconnect flows for the same account', async () => {
+    window.history.replaceState(null, '', '/provider-settings?oauth=returned&slot=work');
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ ...work, state: 'reconnect' }));
+    vi.stubGlobal('fetch', request);
+    render(<ProviderSettings />);
+    const form = (await screen.findByRole('button', { name: 'Reconnect with OAuth' })).closest('form')!;
+    expect(Object.fromEntries(request.mock.calls[0]![1]!.body as URLSearchParams)).toEqual({ slot: secondary.slot });
+    expect(picker()).toHaveValue(secondary.slot);
+    fireEvent.click(screen.getByText('Finish sign-in from another browser'));
+    const remote = button('Open sign-in in a new tab').closest('form')!;
+    expect(remote).toHaveAttribute('target', '_blank');
+    expect(remote).toHaveAttribute('rel', 'noopener');
+    for (const consent of [form, remote]) {
+      expect(consent).toHaveAttribute('method', 'post');
+      expect(consent).toHaveAttribute('action', '/auth/provider/reconnect');
+      expect(Object.fromEntries(new FormData(consent))).toEqual({
+        slot: secondary.slot,
+        connectionId: work.connectionId,
+        revision: work.revision,
+      });
+    }
+  });
+
+  it('requires explicit action to recover when the returned profile has disappeared', async () => {
+    window.history.replaceState(null, '', '/provider-settings?oauth=returned&slot=work');
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(home));
+    vi.stubGlobal('fetch', request);
+    render(<ProviderSettings />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Could not check/);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Send prompt' })).not.toBeInTheDocument();
+    request.mockResolvedValueOnce(Response.json(home));
+    fireEvent.click(button('Check default account'));
+    expect(await screen.findByRole('combobox')).toHaveValue(primary.slot);
+    expect(request.mock.calls[1]![1]!.body).toBeUndefined();
+  });
+
+  it.each([
+    { accounts: [] },
+    { accounts: [secondary] },
+    { accounts: [primary, { ...secondary, slot: primary.slot }] },
+    { accounts: [primary, { ...secondary, label: primary.label }] },
+    { accounts: [primary, { ...secondary, label: primary.label.toUpperCase() }] },
+    { accounts: [primary, { ...secondary, slot: 'bad.slot' }] },
+    { accounts: [primary, { ...secondary, label: ' bad' }] },
+    { slot: secondary.slot },
+    { label: secondary.label },
+  ])('rejects inconsistent or malformed account metadata %#', async (data) => {
+    await openAccount(Response.json({ ...home, ...data }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Could not check/);
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send prompt' })).not.toBeInTheDocument();
+  });
+
+  it.each(['status', 'answer'])('ignores an older %s when switching profiles', async (kind) => {
+    const context = await openAccount(Response.json(home));
+    const { user, request } = context;
+    const delayed = pending();
+    request.mockReturnValueOnce(delayed.response);
+    if (kind === 'status') await user.click(button('Check again'));
+    else await send(context);
+    const initial = request.mock.calls[1]![1]!;
+    request.mockResolvedValueOnce(Response.json(work));
+    await user.selectOptions(picker(), secondary.slot);
+    expect(initial.signal?.aborted).toBe(true);
+    await act(async () => delayed.resolve(kind === 'status' ? Response.json(home) : answer(initial)));
+    expect(picker()).toHaveValue(secondary.slot);
+    expect(screen.getByRole('textbox', { name: 'Session prompt' })).toHaveValue('');
+    expect(screen.queryByText('Rayleigh scattering.')).not.toBeInTheDocument();
+  });
+});
+
+describe('remote sign-in', () => {
+  const callback = 'https://console.example/auth/provider/callback?code=fixture&state=example';
+  function paste(value: string) {
+    fireEvent.click(screen.getByText('Finish sign-in from another browser'));
+    const field = screen.getByLabelText('Callback URL');
+    expect(field).toHaveAttribute('type', 'password');
+    expect(field).not.toHaveAttribute('name');
+    fireEvent.change(field, { target: { value } });
+    fireEvent.click(button('Submit callback URL'));
+    expect(field).toHaveValue('');
+  }
+
+  it('posts once to the Console and rechecks only the returned account before enabling Session', async () => {
+    const { request } = await openAccount(Response.json({ ...scope, state: 'available' }));
+    const delayed = pending();
+    request.mockReturnValueOnce(delayed.response).mockResolvedValueOnce(Response.json(work));
+    paste(callback);
+    expect(request.mock.calls[1]).toEqual([
+      '/auth/provider/callback',
+      expect.objectContaining({
+        body: callback,
+        headers: { 'Content-Type': 'text/plain' },
+        method: 'POST',
+        mode: 'same-origin',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+      }),
+    ]);
+    expect(screen.queryByRole('button', { name: 'Send prompt' })).not.toBeInTheDocument();
+    await act(async () =>
+      delayed.resolve(
+        new Response(null, {
+          status: 204,
+          headers: { Location: '/provider-settings?oauth=returned&slot=work' },
+        }),
+      ),
+    );
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Session prompt' }), { target: { value: prompt } });
+    expect(button('Send prompt')).toBeEnabled();
+    expect(picker()).toHaveValue(secondary.slot);
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(request.mock.calls[2]![0]).toBe('/auth/provider/status');
+    expect(Object.fromEntries(request.mock.calls[2]![1]!.body as URLSearchParams)).toEqual({ slot: secondary.slot });
+    expect(window.location.search).toBe('');
+  });
+
+  it('drops a late callback confirmation after the Console identity changes', async () => {
+    const invalidate = mockSessionChange();
+    const { request } = await openAccount(Response.json({ ...scope, state: 'pending' }));
+    const delayed = pending();
+    request.mockReturnValueOnce(delayed.response);
+    paste(callback);
+    act(invalidate);
+    expect(request.mock.calls[1]![1]!.signal?.aborted).toBe(true);
+    await act(async () =>
+      delayed.resolve(new Response(null, { status: 204, headers: { Location: '/provider-settings?oauth=returned' } })),
+    );
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: 'Send prompt' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the account pending after a successful handoff until Connections verifies it', async () => {
+    const waiting = { ...scope, state: 'pending' };
+    const { request } = await openAccount(Response.json(waiting));
+    request
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 204,
+          headers: { Location: '/provider-settings?oauth=returned' },
+        }),
+      )
+      .mockResolvedValueOnce(Response.json(waiting));
+    paste(callback);
+    expect(await screen.findByText(/Authorization is pending/)).toBeInTheDocument();
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole('button', { name: 'Send prompt' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    callback.replace('https:', 'http:'),
+    callback.replace('console.example', 'other.example'),
+    callback.replace('/auth/provider/', '/auth/'),
+    callback + '#fragment',
+    callback + 'a'.repeat(16_384),
+  ])('rejects a mismatched or oversized callback locally %#', async (value) => {
+    const { request } = await openAccount(Response.json({ ...scope, state: 'pending' }));
+    paste(value);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Could not confirm sign-in/);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    new Response(null, { status: 204 }),
+    new Response(null, {
+      status: 204,
+      headers: { Location: 'https://other.example/provider-settings?oauth=returned' },
+    }),
+    new Response(null, {
+      status: 204,
+      headers: { Location: '/provider-settings?oauth=returned&slot=work&slot=default' },
+    }),
+    failure(400, 'invalid_argument'),
+  ])('does not navigate or retry on an unconfirmed callback %#', async (reply) => {
+    const { request } = await openAccount(Response.json({ ...scope, state: 'pending' }));
+    request.mockResolvedValueOnce(reply);
+    paste(callback);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Could not confirm sign-in/);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).not.toContain('private upstream');
+    expect(document.body.textContent).not.toContain(callback);
+    expect(window.location.search).toBe('');
   });
 });

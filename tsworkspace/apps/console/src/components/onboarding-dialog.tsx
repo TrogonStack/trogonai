@@ -28,6 +28,7 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
+import { NativeClaudeCode } from '@/components/native-claude-code';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Segmented } from '@/components/ui/segmented';
@@ -167,13 +168,6 @@ function ConnectStep() {
       description: 'Start with the included TrogonAI connection.',
     },
     {
-      icon: ShieldCheckIcon,
-      logo: '/providers/anthropic.svg',
-      name: 'Anthropic',
-      label: 'Subscription',
-      description: 'Use your existing Claude subscription.',
-    },
-    {
       icon: CloudCogIcon,
       logo: '/providers/openai.svg',
       name: 'OpenAI',
@@ -228,6 +222,7 @@ function ConnectStep() {
           ))}
         </div>
       </div>
+      <NativeClaudeCode />
       <div className="flex flex-col gap-3">
         <div className="text-muted-foreground flex items-center gap-3 text-[12px]">
           <span className="bg-border/70 h-px flex-1" />
@@ -301,24 +296,11 @@ interface AgentSetup {
   readonly docs?: readonly { label: string; href: string }[];
   readonly gatewayConfig?: boolean;
   readonly mcpConfig?: boolean;
-  readonly mcpCommand?: string;
   readonly runCommand: string;
   readonly testPrompt: string;
 }
 
 const agentSetups: Readonly<Record<string, AgentSetup>> = {
-  'Claude Code': {
-    configFile: 'settings.json',
-    configPath: '~/.claude/settings.json',
-    connectInstruction: 'Run this command to add TrogonAI as an HTTP MCP server for every Claude Code project.',
-    docs: [
-      { label: 'Claude Code settings docs', href: 'https://code.claude.com/docs/en/settings' },
-      { label: 'Claude Code MCP quickstart', href: 'https://code.claude.com/docs/en/mcp-quickstart' },
-    ],
-    mcpCommand: 'claude mcp add --scope user --transport http trogonai https://your-console-host/mcp',
-    runCommand: 'claude',
-    testPrompt: 'Hi TrogonAI',
-  },
   Codex: {
     configFile: 'config.toml',
     configPath: '~/.codex/config.toml',
@@ -455,17 +437,9 @@ function WorkspaceStep() {
     { icon: XIcon, logo: '/providers/grok.svg', name: 'Grok' },
     { icon: BotIcon, name: 'Other' },
   ];
-  const setup = agentSetups[selectedAgent]!;
   const isCopilot = selectedAgent === 'GitHub Copilot';
   const baseUrl = 'https://your-console-host';
-  const config =
-    selectedAgent === 'Claude Code'
-      ? `{
-  "env": {
-    "ANTHROPIC_BASE_URL": "${baseUrl}"
-  }
-}`
-      : `{
+  const config = `{
   "env": {
     "TROGONAI_BASE_URL": "${baseUrl}"
   }
@@ -607,13 +581,11 @@ ${baseUrl}/v1  # for OpenAI API-compatible agents`;
   const isConfigDoc = (label: string) =>
     showsConfigDocs || label.includes('settings') || (isCopilot && label.includes('provider'));
 
-  return (
-    <div className="flex flex-col gap-7">
+  const picker = (
+    <>
       <div className="flex flex-col gap-2">
         <p className="micro text-primary-ink">Step 3 · agent setup</p>
-        <h2 className="text-foreground text-2xl font-semibold tracking-[-0.03em] sm:text-[28px]">
-          Point your agent at TrogonAI
-        </h2>
+        <h2 className="text-foreground text-2xl font-semibold tracking-[-0.03em] sm:text-[28px]">Set up your agent</h2>
         <p className="text-muted-foreground max-w-2xl text-[15px] leading-6">
           Choose your agent and follow the setup steps.
         </p>
@@ -645,6 +617,45 @@ ${baseUrl}/v1  # for OpenAI API-compatible agents`;
           })}
         </div>
       </div>
+    </>
+  );
+
+  if (selectedAgent === 'Claude Code') {
+    return (
+      <div className="flex flex-col gap-7">
+        {picker}
+        <NativeClaudeCode />
+        <details className="text-sm">
+          <summary className="text-primary-ink cursor-pointer font-medium">
+            Optional TrogonAI tools for Claude Code
+          </summary>
+          <div className="flex flex-col gap-2 pt-3">
+            <p>
+              If your administrator provides an HTTP MCP server, replace the example URL with its approved endpoint.
+              This adds tools to Claude Code for your user account. Model requests stay in Claude Code.
+            </p>
+            <CopyCode
+              label="terminal"
+              code="claude mcp add --scope user --transport http trogonai https://your-console-host/mcp"
+            />
+            <a
+              href="https://code.claude.com/docs/en/mcp"
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-4"
+            >
+              Claude Code MCP guide
+            </a>
+          </div>
+        </details>
+      </div>
+    );
+  }
+
+  const setup = agentSetups[selectedAgent]!;
+  return (
+    <div className="flex flex-col gap-7">
+      {picker}
       <div className="divide-border/70 border-border/70 flex flex-col divide-y border-t">
         <div className="grid gap-3 py-5 sm:grid-cols-[2.5rem_1fr]">
           <span className="text-muted-foreground font-mono text-[12px]">01</span>
@@ -732,7 +743,6 @@ ${baseUrl}/v1  # for OpenAI API-compatible agents`;
                 : `Connect ${selectedAgent} to TrogonAI`}
             </h3>
             <p className="text-muted-foreground text-[13px] leading-5">{setup.connectInstruction}</p>
-            {setup.mcpCommand ? <CopyCode label="terminal" code={setup.mcpCommand} /> : null}
             {setup.mcpConfig ? <CopyCode label=".mcp.json" code={piMcpConfig} /> : null}
             {setup.copilotMcpConfig ? <CopyCode label="~/.copilot/mcp-config.json" code={copilotMcpConfig} /> : null}
             {setup.gatewayConfig ? <CopyCode label="MCP endpoint" code={gatewayMcpEndpoint} /> : null}

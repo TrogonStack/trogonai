@@ -2,6 +2,11 @@
 //! cookie and verified principal cross the protected callback handoff.
 mod config;
 mod control;
+mod manual;
+mod profiles;
+
+pub(super) use manual::manual_callback;
+use profiles::{Profile, Profiles};
 
 use axum::{
     Json,
@@ -27,7 +32,7 @@ use super::{Console, ConsoleError, same_origin};
 
 pub(super) struct Personal {
     tenant: String,
-    label: String,
+    profiles: Profiles,
     project: String,
     redirect: String,
     control: control::Control,
@@ -38,6 +43,8 @@ pub(super) struct Personal {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Account<'a> {
+    slot: &'a str,
+    accounts: &'a Profiles,
     label: &'a str,
     project: &'a str,
     state: &'static str,
@@ -47,9 +54,16 @@ struct Account<'a> {
     revision: Option<String>,
 }
 
-fn account<'a>(label: &'a str, project: &'a str, status: Option<ConnectionStatus>) -> Result<Account<'a>, StatusCode> {
+fn account<'a>(
+    profiles: &'a Profiles,
+    profile: &'a Profile,
+    project: &'a str,
+    status: Option<ConnectionStatus>,
+) -> Result<Account<'a>, StatusCode> {
     let mut result = Account {
-        label,
+        label: &profile.label,
+        slot: profile.slot(),
+        accounts: profiles,
         project,
         state: "available",
         connection_id: None,
@@ -84,11 +98,18 @@ fn failure(error: control::Error) -> StatusCode {
     }
 }
 
-fn observed(body: &[u8]) -> Result<(String, u64), StatusCode> {
+struct Selection<'a> {
+    profile: &'a Profile,
+    existing: Option<(String, u64)>,
+}
+
+fn selection<'a>(profiles: &'a Profiles, action: &Action, body: &[u8]) -> Result<Selection<'a>, StatusCode> {
+    let mut slot = None;
     let mut id = None;
     let mut revision = None;
     for (key, value) in form_urlencoded::parse(body) {
         match key.as_ref() {
+            "slot" if slot.is_none() => slot = Some(value.into_owned()),
             "connectionId" if id.is_none() && !value.is_empty() && value.len() <= 256 => id = Some(value.into_owned()),
             "revision" if revision.is_none() => {
                 let number = value.parse::<u64>().map_err(|_| StatusCode::BAD_REQUEST)?;
@@ -100,7 +121,13 @@ fn observed(body: &[u8]) -> Result<(String, u64), StatusCode> {
             _ => return Err(StatusCode::BAD_REQUEST),
         }
     }
-    id.zip(revision).ok_or(StatusCode::BAD_REQUEST)
+    let profile = profiles.select(slot.as_deref()).ok_or(StatusCode::BAD_REQUEST)?;
+    let existing = match (action, id, revision) {
+        (Action::Reconnect | Action::Disconnect, Some(id), Some(revision)) => Some((id, revision)),
+        (Action::Connect | Action::Status, None, None) => None,
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    Ok(Selection { profile, existing })
 }
 
 enum Action {
@@ -122,30 +149,26 @@ async fn post(app: Arc<Console>, request: Request, action: Action) -> Result<Res
         return Err(StatusCode::BAD_REQUEST);
     }
     let body = to_bytes(body, 2048).await.map_err(|_| StatusCode::BAD_REQUEST)?;
-    let existing = match action {
-        Action::Reconnect | Action::Disconnect => {
-            let mut types = headers.get_all(header::CONTENT_TYPE).iter();
-            if types
-                .next()
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.split(';').next())
-                != Some("application/x-www-form-urlencoded")
-                || types.next().is_some()
-            {
-                return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
-            }
-            Some(observed(&body)?)
+    if !body.is_empty() || matches!(action, Action::Reconnect | Action::Disconnect) {
+        let mut types = headers.get_all(header::CONTENT_TYPE).iter();
+        if types
+            .next()
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next())
+            != Some("application/x-www-form-urlencoded")
+            || types.next().is_some()
+        {
+            return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
         }
-        _ if body.is_empty() => None,
-        _ => return Err(StatusCode::BAD_REQUEST),
-    };
+    }
+    let selected = selection(&oauth.profiles, &action, &body)?;
     let live = || app.sessions.authenticate(headers).as_ref() == Some(&person);
     if !live() {
         return Err(StatusCode::UNAUTHORIZED);
     }
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(14),
-        oauth.perform(&person, action, existing),
+        oauth.perform(&person, action, selected),
     )
     .await;
     if !live() {
@@ -166,23 +189,31 @@ impl Personal {
         &self,
         person: &SubjectPrincipal,
         action: Action,
-        existing: Option<(String, u64)>,
+        selected: Selection<'_>,
     ) -> Result<Response, StatusCode> {
+        let Selection { profile, existing } = selected;
         match action {
             Action::Status => {
-                let status = self.control.current(person).await.map_err(failure)?;
-                Ok(Json(account(&self.label, &self.project, status)?).into_response())
+                let status = self.control.current(person, profile).await.map_err(failure)?;
+                Ok(Json(account(&self.profiles, profile, &self.project, status)?).into_response())
             }
             Action::Disconnect => {
                 let (id, revision) = existing.ok_or(StatusCode::BAD_REQUEST)?;
-                self.control.disconnect(person, &id, revision).await.map_err(failure)?;
+                self.control
+                    .disconnect(person, profile, &id, revision)
+                    .await
+                    .map_err(failure)?;
                 Ok(StatusCode::NO_CONTENT.into_response())
             }
             Action::Connect | Action::Reconnect => {
                 let cookie = BrowserCookie::generate().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
                 let digest = self.key.digest(cookie.value());
                 let existing = existing.as_ref().map(|(id, revision)| (id.as_str(), *revision));
-                let started = self.control.begin(person, existing, digest).await.map_err(failure)?;
+                let started = self
+                    .control
+                    .begin(person, profile, existing, digest)
+                    .await
+                    .map_err(failure)?;
                 if existing.is_some_and(|(id, _)| id != started.connection_id)
                     || !valid_return(&started.authorization_url, &self.redirect)
                 {
@@ -248,10 +279,22 @@ pub(super) async fn callback(
         .deliver(session, Some(cookie), query.ok_or(neutral)?)
         .await
         .map_err(|_| neutral)?;
-    if !matches!(reply, CallbackIngressReply::Claimed(_)) || app.sessions.authenticate(&headers) != Some(person) {
+    let CallbackIngressReply::Claimed(claim) = reply else {
+        return Err(neutral);
+    };
+    let profile = tokio::time::timeout(
+        std::time::Duration::from_secs(14),
+        oauth
+            .control
+            .returned_profile(&person, &oauth.profiles, &claim.connection_id.value),
+    )
+    .await
+    .map_err(|_| neutral)?
+    .map_err(|_| neutral)?;
+    if app.sessions.authenticate(&headers) != Some(person) {
         return Err(neutral);
     }
-    Ok(Redirect::to("/provider-settings?oauth=returned"))
+    Ok(Redirect::to(&profile.return_path()))
 }
 
 #[cfg(test)]

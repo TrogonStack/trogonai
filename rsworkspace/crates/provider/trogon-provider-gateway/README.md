@@ -593,11 +593,16 @@ Serve the Console production build at a dedicated HTTPS origin. Serve its
 entry document at `/provider-settings` and its static assets under the same
 origin. Keep demo routes off this origin. Forward these paths to the relay on
 loopback, preserving the browser's Origin and cookie headers. Exclude callback
-query strings, cookies and redirect locations from proxy logs.
+query strings, request bodies, cookies and redirect locations from proxy logs
+and traces.
 
 - `POST /auth/login`
 - `GET /auth/callback`
 - `POST /auth/logout`
+- With personal OAuth enabled, `POST /auth/provider/status`, `POST /auth/provider/connect`,
+  `POST /auth/provider/reconnect` and `POST /auth/provider/disconnect`
+- With personal OAuth enabled, `GET /auth/provider/callback` for the provider
+  redirect and `POST /auth/provider/callback` for manual completion
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService/ListEligibleCredentials`
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderConnectionStatusService/GetConnectionStatus` for status
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderEnrollmentService/EnrollApprovedCredential` for enrollment
@@ -730,8 +735,8 @@ Console limited to administrator-managed connections.
    to the approved authorization endpoint.
 1. Provision a private file-backed JetStream KV bucket
    `MODEL_OAUTH_PERSONAL_LINKS` without expiry or total size or message
-   limits. It holds the original request ID per tenant, person, project
-   and release. Provision `MODEL_OAUTH_BROWSER_PROOFS` with a positive
+   limits. It holds the original request ID per tenant, person, project,
+   release and account slot. Provision `MODEL_OAUTH_BROWSER_PROOFS` with a positive
    TTL of at most ten minutes. Only the trusted Console may publish
    these proofs. Permit the Connections resolver to read them. Keep both
    buckets in the tenant account without mirrors or sources.
@@ -759,8 +764,28 @@ Console limited to administrator-managed connections.
    | `sender_public_key`, `receiver_public_key` | Distinct public XKey pins |
    | `sender_seed_file`, `browser_binding_key_file` | Protected mounted paths for the sender seed and raw 32-byte browser key |
 
-1. In **Provider Settings**, select **Check personal account**, then
-   **Connect with OAuth**. Approve access at the provider. Returning
+1. To offer multiple personal accounts on the same connector, append
+   account entries to the policy file after the top-level fields.
+
+   ```toml
+   [[additional_accounts]]
+   slot = "work"
+   label = "Work"
+   ```
+
+   The top-level `label` names the existing `default` account. Each person
+   can authorize a different provider identity for each slot. Labels identify
+   the choices in the picker. They never confer access. Keep slot IDs stable
+   when changing labels or reordering the list. Disconnect a linked account
+   before removing its slot. Removing configuration alone leaves the grant
+   in Connections.
+
+   Configure at most 16 accounts including the default. Use distinct labels
+   and unique slot IDs matching `[a-z][a-z0-9_-]{0,47}`. Reserve `default`
+   for the top-level account.
+1. In **Provider Settings**, select **Check personal account**, choose the
+   account if a picker appears, then select **Connect with OAuth**.
+   Approve access at the provider. Returning
    to Console triggers a status read. A redirect alone cannot activate
    the account. Use **Reconnect with OAuth** when the grant needs
    renewal. Disconnecting withdraws the account from future use.
@@ -791,6 +816,42 @@ Local tests use a loopback issuer, synthetic Connections replies and a
 test relay. Hosted acceptance requires the provider's approved application,
 live project permissions, the credential broker, a working relay and the
 authorized Session host.
+
+### Complete sign-in from another browser
+
+1. In the original signed-in Console, select the desired account. Expand
+   **Finish sign-in from another browser** and select **Open sign-in in a new tab**.
+   Keep the original tab open. Start only one sign-in at a time per browser.
+1. Complete consent with the provider. If the redirect completes normally,
+   select **Check again** in the original tab.
+1. If the other browser cannot complete the redirect, copy your own complete
+   HTTPS callback URL into **Callback URL** in the original tab. Select
+   **Submit callback URL**. Treat this URL as private. Never send it to support.
+1. Wait for the connection to become active. Verify the selected account
+   before submitting a prompt. Switching accounts clears the previous answer.
+   A prompt already sent may still finish on the original account.
+
+The Console accepts only its exact registered provider callback address.
+A localhost redirect for a different client or a Claude Code login cannot
+complete this flow. The same-origin POST submits the URL in the body. It
+uses the same signed-in person, browser binding and sealed Connections
+handoff as the automatic GET. Keep the provider registered for GET redirects.
+The POST returns 204 with a local settings location identifying the matched
+account. The Console reads its status again before enabling a Session.
+
+### Use a Claude subscription locally
+
+Select **Open Claude Code** in Provider Settings. The
+[official launch link](https://code.claude.com/docs/en/deep-links) opens
+Claude Code in a local terminal. On first use, run `claude`, sign in with
+Anthropic and enter `/help` to register the handler on supported systems.
+If your computer blocks launch links, continue in the terminal.
+
+Claude Code manages the subscription. This action creates no provider
+connection or grant for a managed Session. See
+[Anthropic's authentication rules](https://code.claude.com/docs/en/legal-and-compliance)
+and the [Trogon peer plugin](../../../../plugins/claude/peer/README.md)
+for optional collaboration from an independently authorized CLI.
 
 ### Register, validate, and activate from the operator CLI
 

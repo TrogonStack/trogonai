@@ -1,6 +1,7 @@
 import { BirdIcon, CheckIcon, CopyIcon, KeyRoundIcon, LockKeyholeIcon, LogOutIcon, SearchIcon } from 'lucide-react';
 import { useState } from 'react';
 
+import { NativeClaudeCode } from '@/components/native-claude-code';
 import { PageHeader } from '@/components/page-header';
 import { ProviderAvatar } from '@/components/provider-avatar';
 import { ThemeProvider } from '@/components/theme-provider';
@@ -288,6 +289,7 @@ function ProjectConnections({ directory }: { directory: ReturnType<typeof useDir
           </CardContent>
         </Card>
       ) : null}
+      {!signedOut && !signingOut ? <NativeClaudeCode /> : null}
       <Card>
         <CardHeader className="flex-wrap">
           <Segmented

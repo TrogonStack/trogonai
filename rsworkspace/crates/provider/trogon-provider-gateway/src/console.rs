@@ -127,7 +127,10 @@ fn router(app: Console, relay: Relay) -> Router {
         .route("/auth/provider/connect", post(oauth::connect))
         .route("/auth/provider/reconnect", post(oauth::reconnect))
         .route("/auth/provider/disconnect", post(oauth::disconnect))
-        .route("/auth/provider/callback", get(oauth::callback))
+        .route(
+            "/auth/provider/callback",
+            get(oauth::callback).post(oauth::manual_callback),
+        )
         .with_state(Arc::new(app))
         .fallback_service(rpc.into_axum_service())
         .layer(middleware::from_fn(private_response))

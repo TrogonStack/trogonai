@@ -29,6 +29,7 @@ import {
   validPrompt,
   validateConnection,
 } from './directory';
+import { returnedAccountSlot } from './personal-account';
 
 type UnconfirmedStep =
   | { kind: 'validation-unconfirmed'; command: Validation }
@@ -222,7 +223,7 @@ export function useDirectory() {
   const [reference, setReference] = useState('');
   const [connectionId, setConnectionId] = useState('');
   const [state, setState] = useState<State>(() => ({
-    kind: window.location.search === '?oauth=returned' ? 'personal' : 'idle',
+    kind: returnedAccountSlot() ? 'personal' : 'idle',
   }));
   const current = useRef<AbortController | null>(null);
   const channel = useRef<BroadcastChannel | null>(null);
