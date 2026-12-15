@@ -10,13 +10,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use trogon_decider_nats::require_protected_history;
 use trogon_decider_runtime::CommandId;
-use trogon_provider_gateway::provider_connection::commands::domain::ProviderValidationId;
+use trogon_model_access::provider_connection::commands::domain::ProviderValidationId;
 
 use super::{Request, conflict, ineligible};
+pub(crate) use crate::constants::{VALIDATION_COMMAND_STREAM as STREAM, VALIDATION_COMMAND_SUBJECTS as SUBJECTS};
 use crate::settings_rpc::{Caller, SettingsError, unavailable};
-
-pub(crate) const STREAM: &str = "PROVIDER_VALIDATION_COMMANDS";
-pub(crate) const SUBJECTS: &str = "model-access.validation.commands.*.*";
 
 pub(crate) struct Commands {
     context: Context,

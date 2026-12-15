@@ -3,7 +3,9 @@
 //! Secret store ports for credential material, and the OpenBao adapter that
 //! implements them.
 //!
-//! Each operation is its own trait ([`SecretStoreCreate`], [`SecretStorePut`], [`SecretStoreGet`],
+//! Static secrets use [`StaticSecretStore`] and [`StaticSecretRead`] under a separate
+//! `static-secrets/{uuid}` collection. They need only an owner and credential id.
+//! Ingress operations have separate ports ([`SecretStorePut`], [`SecretStoreGet`],
 //! [`SecretStoreRotate`], [`SecretStoreRevoke`], [`SecretStoreMetadata`], and
 //! [`SecretStoreDestroy`]), so a caller depends only on the operations it uses.
 //! ADR 0095 token sets use a separate locator and ports
@@ -88,10 +90,10 @@ pub use token_set::{
     TokenSetStoreError,
 };
 pub use traits::{
-    SecretStoreCompareAndSet, SecretStoreCorrelatedGet, SecretStoreCorrelatedStageDestroy, SecretStoreCreate,
-    SecretStoreCreateTokenSet, SecretStoreDestroy, SecretStoreGet, SecretStoreMetadata, SecretStorePut,
-    SecretStoreRevoke, SecretStoreRotate, SecretStoreTokenSetCompareAndSet, SecretStoreTokenSetDestroy,
-    SecretStoreTokenSetGet,
+    SecretStoreCompareAndSet, SecretStoreCorrelatedGet, SecretStoreCorrelatedStageDestroy, SecretStoreCreateTokenSet,
+    SecretStoreDestroy, SecretStoreGet, SecretStoreMetadata, SecretStorePut, SecretStoreRevoke, SecretStoreRotate,
+    SecretStoreTokenSetCompareAndSet, SecretStoreTokenSetDestroy, SecretStoreTokenSetGet, StaticSecretRead,
+    StaticSecretStore,
 };
 
 use openbao_app_role_session::OpenBaoAppRoleSession;

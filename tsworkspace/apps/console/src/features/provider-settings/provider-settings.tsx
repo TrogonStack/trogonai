@@ -16,6 +16,7 @@ import { ActivationControls } from './activation-controls';
 import { BedrockCredentials } from './bedrock-credentials';
 import { bedrock, openAI } from './directory';
 import { RegistrationControls } from './registration-controls';
+import { SessionControls } from './session-controls';
 import { useDirectory } from './use-directory';
 
 function ReferenceRow({
@@ -193,6 +194,14 @@ function ConnectionStatusCard({ directory }: { directory: ReturnType<typeof useD
         </div>
         <RegistrationControls directory={directory} />
         <ActivationControls directory={directory} />
+        {state.kind === 'sending' ? (
+          <p role="status" className="text-sm">
+            Waiting for the Session response…
+          </p>
+        ) : null}
+        {state.kind === 'checked' && state.status.lifecycle === 'Active' ? (
+          <SessionControls answer={state.answer} sendPrompt={directory.sendPrompt} />
+        ) : null}
         <RevocationControls directory={directory} />
       </CardContent>
     </Card>

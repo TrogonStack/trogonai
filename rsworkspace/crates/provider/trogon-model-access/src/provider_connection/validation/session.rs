@@ -1,0 +1,396 @@
+//! Reconcile a Ready Session's primary route with live provider authority.
+//! Issue and dispatch primary grants under live launch and policy leases.
+
+mod attestation;
+mod authority;
+mod constants;
+mod execute;
+mod grant;
+mod invocations;
+mod journal;
+mod object_store;
+mod supervisor;
+mod turns;
+
+pub use attestation::{ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadyLaunchAuthority, ReadySignatures};
+pub use authority::{ApprovalLease, ApprovedLaunch, ApprovedPrimaryAccess};
+pub use constants::{PRIMARY_COMPLETIONS_STREAM, PRIMARY_INVOCATIONS_STREAM, PRIMARY_INVOCATIONS_SUBJECTS};
+pub use execute::{TurnError, TurnHost, TurnReply, TurnRequest};
+pub use grant::{
+    DispatchError, GrantError, PrimaryBackend, PrimaryGrant, PrimaryGrantAuthority, PrimaryGrantTicket,
+    PrimaryHostOperation, PrimaryInvocation, PrimaryProof, PrimaryStream,
+};
+pub use invocations::PrimaryInvocationLedger;
+pub use journal::{PrimaryCompletionJournal, primary_completion_subjects};
+pub use object_store::{JetStreamReadyEvidencePublisher, JetStreamReadyEvidenceReader, ready_evidence_object_name};
+pub use supervisor::{AttemptConfirmationKey, SupervisorReady};
+
+use std::time::Duration;
+
+use axum::http::Uri;
+use tokio::io::{AsyncRead, AsyncReadExt};
+use trogon_decider_runtime::StreamRead;
+use trogon_identity_types::SubjectPrincipal;
+use trogon_nats::NatsToken;
+use trogon_session_plan::{ManagedReadyPlanIdentity, wire::plan::ResolvedModelRoute};
+use trogon_session_store::{ReadyPlanAuthority, SessionFactCodec, SessionKey, SessionRuntime, wire};
+use trogonai_proto::session_contracts::trogonai::model_access::provider_connections::v1alpha1::ProviderProtocol;
+
+use self::constants::{ATTESTATION_TIMEOUT, MAX_ATTESTATION_BYTES};
+use super::super::{
+    bedrock,
+    credential_release::{ModelCredentialBinding, ModelCredentialMappings},
+    custody_inventory::ProviderCustodyInventory,
+    history::ProviderConnectionHistory,
+};
+use super::{
+    CredentialBindingId, ProviderConnectionId, ProviderConnectionState, ProviderValidationReceipts, Sha256Digest,
+    TenantAccount, ValidatedCredentialPin, issuer::ApprovedModel, responses_route, state_v1, v1alpha1,
+};
+
+/// Deployment-owned access to the original Ready attestation. Resolve the
+/// opaque locator only inside the authorized tenant, Session and attempt.
+/// Return `Ok(None)` for missing evidence. Stream the complete object so the
+/// Model Access service can enforce the size limit without accepting a truncated prefix.
+pub trait ReadyEvidenceReader: Send + Sync {
+    type Body: AsyncRead + Unpin + Send;
+
+    fn open(
+        &self,
+        tenant: &TenantAccount,
+        key: &SessionKey,
+        attempt: &str,
+        locator: &wire::StorageLocator,
+    ) -> impl Future<Output = std::io::Result<Option<Self::Body>>> + Send;
+}
+
+/// The model service reads the connection, validation and custody stores
+/// and writes only its own invocation claims.
+pub struct SessionProviderStores {
+    pub history: ProviderConnectionHistory,
+    pub receipts: ProviderValidationReceipts,
+    pub inventory: ProviderCustodyInventory,
+    pub invocations: PrimaryInvocationLedger,
+}
+
+/// The deployment binds one Session namespace to a tenant account. Neither
+/// comes from the model request or its route.
+pub struct SessionRoutes<E, L> {
+    tenant: TenantAccount,
+    namespace: NatsToken,
+    stores: SessionProviderStores,
+    evidence: E,
+    launches: L,
+    #[cfg(test)]
+    turn_transport: std::sync::Mutex<Option<crate::provider_connection::transport::ProviderTransport>>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum PrimaryTarget {
+    Responses,
+    Converse(Uri),
+}
+
+struct LiveBinding {
+    target: PrimaryTarget,
+    key: ModelCredentialBinding,
+    state: ProviderConnectionState,
+    mappings: ModelCredentialMappings,
+    pin: ValidatedCredentialPin,
+}
+
+/// A verified snapshot for grant admission. Dispatch still needs live Session,
+/// provider and custody checks, plus proof of possession on the request.
+pub struct VerifiedReadyRoute {
+    target: PrimaryTarget,
+    launch: ReadyLaunch,
+    identity: ManagedReadyPlanIdentity,
+    credential: ValidatedCredentialPin,
+    confirmation_thumbprint: String,
+    ready_digest: [u8; 32],
+    turns: turns::PrimaryTurns,
+}
+
+impl VerifiedReadyRoute {
+    pub fn launch(&self) -> &ReadyLaunch {
+        &self.launch
+    }
+
+    pub fn identity(&self) -> &ManagedReadyPlanIdentity {
+        &self.identity
+    }
+
+    pub fn credential(&self) -> &ValidatedCredentialPin {
+        &self.credential
+    }
+
+    /// RFC 7638 SHA-256, unpadded base64url.
+    pub fn confirmation_thumbprint(&self) -> &str {
+        &self.confirmation_thumbprint
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SessionRouteError {
+    #[error("the requested Session attempt is not currently authorized")]
+    Attempt,
+    #[error("the Ready attestation is missing or does not match the authorized attempt")]
+    Attestation,
+    #[error("the managed route does not match the current provider connection")]
+    Route,
+    #[error("the current provider binding lacks matching validation and custody evidence")]
+    Credential,
+    #[error("provider route authority is unavailable")]
+    Unavailable,
+}
+
+impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
+    pub fn new(
+        tenant: TenantAccount,
+        namespace: NatsToken,
+        stores: SessionProviderStores,
+        evidence: E,
+        launches: L,
+    ) -> Self {
+        Self {
+            tenant,
+            namespace,
+            stores,
+            evidence,
+            launches,
+            #[cfg(test)]
+            turn_transport: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Verify both detached signatures against the independently authorized
+    /// launch and retain launch authority through the final Session read.
+    pub async fn verify_ready<S, A, C>(
+        &self,
+        sessions: &SessionRuntime<S, A, C>,
+        reader: &SubjectPrincipal,
+        key: &SessionKey,
+        attempt: &str,
+        digest: &wire::Digest,
+    ) -> Result<VerifiedReadyRoute, SessionRouteError>
+    where
+        S: StreamRead<SessionKey>,
+        A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
+        C: SessionFactCodec,
+    {
+        self.verify_leased(sessions, reader, key, attempt, digest)
+            .await
+            .map(|(route, _, _)| route)
+    }
+
+    async fn verify_leased<S, A, C>(
+        &self,
+        sessions: &SessionRuntime<S, A, C>,
+        reader: &SubjectPrincipal,
+        key: &SessionKey,
+        attempt: &str,
+        digest: &wire::Digest,
+    ) -> Result<(VerifiedReadyRoute, L::Lease, std::time::Instant), SessionRouteError>
+    where
+        S: StreamRead<SessionKey>,
+        A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
+        C: SessionFactCodec,
+    {
+        if key.namespace() != &self.namespace {
+            return Err(SessionRouteError::Attempt);
+        }
+        let current = || async {
+            sessions
+                .authorize_ready_evidence(reader, key, attempt, digest)
+                .await
+                .map_err(|_| SessionRouteError::Unavailable)?
+                .ok_or(SessionRouteError::Attempt)
+        };
+        let observed = current().await?;
+        let identity = observed.identity();
+        if identity.session_key() != key
+            || digest.algorithm != "sha256"
+            || identity.plan_digest().as_slice() != digest.value
+        {
+            return Err(SessionRouteError::Attempt);
+        }
+        let attestation = read_attestation(
+            &self.evidence,
+            &self.tenant,
+            key,
+            attempt,
+            observed.locator(),
+            ATTESTATION_TIMEOUT,
+            |bytes| observed.matches_attestation(bytes),
+        )
+        .await?;
+        let (launch, lease) =
+            tokio::time::timeout(ATTESTATION_TIMEOUT, self.launches.authorize(&self.tenant, key, attempt))
+                .await
+                .map_err(|_| SessionRouteError::Unavailable)??
+                .ok_or(SessionRouteError::Attestation)?;
+        let deadline = trogon_session_store::SessionAdmissionLease::deadline(&lease);
+        let route = attestation::while_live(&lease, async {
+            let challenge = launch.for_attempt(&self.tenant, key, attempt, &observed)?;
+            let confirmation_thumbprint = challenge.verify(&attestation)?.to_owned();
+            let binding = self
+                .check_binding(&identity.project_id().value, &identity.primary().route)
+                .await?;
+            let confirmed = current().await?;
+            if confirmed.position() != observed.position()
+                || confirmed.locator() != observed.locator()
+                || !confirmed.matches_attestation(&attestation)
+                || confirmed.identity().route_digest() != identity.route_digest()
+                || confirmed.identity().selection_digest() != identity.selection_digest()
+                || launch.for_attempt(&self.tenant, key, attempt, &confirmed)? != challenge
+            {
+                return Err(SessionRouteError::Attempt);
+            }
+            Ok(VerifiedReadyRoute {
+                target: binding.target,
+                launch,
+                turns: turns::PrimaryTurns::from_starts(
+                    confirmed.pending_turn_starts(),
+                    identity.primary_model_name(),
+                    |turn| confirmed.prompt_digest(turn),
+                ),
+                identity: confirmed.into_identity(),
+                credential: binding.pin,
+                confirmation_thumbprint,
+                ready_digest: challenge.digest,
+            })
+        })
+        .await?;
+        Ok((route, lease, deadline))
+    }
+
+    async fn check_binding(&self, project: &str, route: &ResolvedModelRoute) -> Result<LiveBinding, SessionRouteError> {
+        use SessionRouteError as Error;
+        let connection = ProviderConnectionId::parse(&route.connection_id.value).map_err(|_| Error::Route)?;
+        let binding = CredentialBindingId::parse(&route.credential_binding_id.value).map_err(|_| Error::Route)?;
+        let current = || async {
+            self.stores
+                .history
+                .load_active(&self.tenant, &connection)
+                .await
+                .map_err(|_| Error::Unavailable)?
+                .ok_or(Error::Route)
+        };
+        let (state, receipt) = current().await?;
+        let target = match_route(project, route, &state)?;
+        let pin = self
+            .stores
+            .receipts
+            .active_credential_pin(&self.tenant, &state, &receipt)
+            .await
+            .map_err(|_| Error::Credential)?
+            .ok_or(Error::Credential)?;
+        let key = ModelCredentialBinding::new(self.tenant.clone(), connection.clone(), binding);
+        let mappings = self
+            .stores
+            .inventory
+            .resolve(&key, &state)
+            .await
+            .map_err(|_| Error::Credential)?;
+        if !mappings.matches_credential(&key, pin.credential_digest()) {
+            return Err(Error::Credential);
+        }
+        let (confirmed, confirmed_receipt) = current().await?;
+        if confirmed != state || confirmed_receipt != receipt {
+            return Err(Error::Route);
+        }
+        Ok(LiveBinding {
+            target,
+            key,
+            state,
+            mappings,
+            pin,
+        })
+    }
+}
+
+async fn read_attestation(
+    evidence: &impl ReadyEvidenceReader,
+    tenant: &TenantAccount,
+    key: &SessionKey,
+    attempt: &str,
+    locator: &wire::StorageLocator,
+    timeout: Duration,
+    matches: impl FnOnce(&[u8]) -> bool,
+) -> Result<Vec<u8>, SessionRouteError> {
+    use SessionRouteError::{Attestation, Unavailable};
+
+    let bytes = tokio::time::timeout(timeout, async {
+        let body = evidence
+            .open(tenant, key, attempt, locator)
+            .await
+            .map_err(|_| Unavailable)?
+            .ok_or(Attestation)?;
+        let mut bytes = Vec::new();
+        body.take(MAX_ATTESTATION_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|_| Unavailable)?;
+        Ok::<_, SessionRouteError>(bytes)
+    })
+    .await
+    .map_err(|_| Unavailable)??;
+    if bytes.is_empty() || bytes.len() > MAX_ATTESTATION_BYTES || !matches(&bytes) {
+        return Err(Attestation);
+    }
+    Ok(bytes)
+}
+
+fn match_route(
+    project: &str,
+    route: &ResolvedModelRoute,
+    state: &ProviderConnectionState,
+) -> Result<PrimaryTarget, SessionRouteError> {
+    use SessionRouteError::Route;
+    let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
+        return Err(Route);
+    };
+    let active = responses_route(state, v1alpha1::ProviderConnectionLifecycle::Active).ok_or(Route)?;
+    let catalog = &route.catalog_pin;
+    let digest = |value: &trogon_session_plan::wire::agent::Digest| {
+        Sha256Digest::from_digest(&super::Digest {
+            algorithm: value.algorithm.clone(),
+            value: value.value.clone(),
+        })
+        .map_err(|_| Route)
+    };
+    let model = route.provider_model.value.clone();
+    let catalog_id = catalog.version_ref.model_id.clone();
+    let version = catalog.version_ref.version.clone();
+    let definition = digest(&catalog.definition_digest)?;
+    let (target, approved) = match route.protocol.and_then(|value| value.as_known()) {
+        Some(ProviderProtocol::OpenaiResponses) => (
+            PrimaryTarget::Responses,
+            ApprovedModel::new(model, catalog_id, version, definition),
+        ),
+        Some(ProviderProtocol::BedrockConverse) => {
+            let uri = bedrock::converse_uri(active.base_url, &model).ok_or(Route)?;
+            (
+                PrimaryTarget::Converse(uri),
+                ApprovedModel::bedrock("us-east-1", model, catalog_id, version, definition),
+            )
+        }
+        _ => return Err(Route),
+    };
+    let approved = approved.map_err(|_| Route)?;
+    if route.provider_subject.is_set()
+        || connection.configuration.parent.value != project
+        || connection.routing_policy.eligibility.as_known() != Some(v1alpha1::ProviderRoutingEligibility::Enabled)
+        || !approved.permits(&active)
+        || active.connection_id != route.connection_id.value
+        || active.binding_id != route.credential_binding_id.value
+        || active.configuration_digest != digest(&route.connection_configuration_digest)?
+        || active.binding_digest != digest(&route.credential_configuration_digest)?
+    {
+        return Err(Route);
+    }
+    Ok(target)
+}
+
+#[cfg(test)]
+mod tests;

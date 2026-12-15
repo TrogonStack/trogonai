@@ -9,8 +9,8 @@ use buffa::Message;
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
+use trogon_model_access::provider_connection::custody_inventory::{CustodyEntry, ProviderCustodyInventory};
 use trogon_nats::{Location, NKeySeed, NatsAuth, NatsConfig, NatsTls, test_support::TlsTestServer};
-use trogon_provider_gateway::provider_connection::custody_inventory::{CustodyEntry, ProviderCustodyInventory};
 use trogonai_proto::model_access::provider_management::v1alpha1::{
     ListEligibleCredentialsRequest, ListEligibleCredentialsResponse,
 };
@@ -171,9 +171,10 @@ async fn browser_fixture() -> BrowserFixture {
     let validate = format!("{tenant}.model_access.v1.person.*.ProviderValidationService.ValidateConnection");
     let activate = format!("{tenant}.model_access.v1.person.*.ProviderActivationService.ActivateConnection");
     let revoke = format!("{tenant}.model_access.v1.person.*.ProviderRevocationService.RevokeConnection");
+    let turn = format!("{tenant}.model_access.v1.person.*.ProviderSessionService.RunSessionTurn");
     let users = json!([
         {"nkey":operator.public_key()},
-        {"nkey":relay.public_key(), "permissions":{"publish":[subject,enrollment,status,register,validate,activate,revoke],"subscribe":[format!("_INBOX.{tenant}.person.*.>")]}}
+        {"nkey":relay.public_key(), "permissions":{"publish":[subject,enrollment,status,register,validate,activate,revoke,turn],"subscribe":[format!("_INBOX.{tenant}.person.*.>")]}}
     ]);
     let server = TlsTestServer::start_with_configuration(&format!(
         "jetstream {{store_dir: \"/data\"}}\nauthorization {{users: {users}}}"
@@ -402,6 +403,7 @@ mod activation;
 mod enrollment;
 mod registration;
 mod revocation;
+mod session;
 mod status;
 
 #[tokio::test]

@@ -1,6 +1,15 @@
 # trogon-gateway
 
-How to run the unified ingress gateway that receives source events and publishes them to NATS JetStream.
+The gateway owns **inbound webhooks and source events only**. It authenticates
+incoming deliveries and publishes them to NATS JetStream. Its source kinds,
+credential events and lifecycle handlers belong to ingress. Keep them private
+to that domain.
+
+[Model Access](../../provider/trogon-model-access/README.md) owns outbound
+model provider connections. Add a model provider there. Use the credential
+broker or secrets service for custody and authorized release. A provider
+connection must never register as a gateway source, consume gateway credential
+events or require this process to run.
 
 ## What it runs
 

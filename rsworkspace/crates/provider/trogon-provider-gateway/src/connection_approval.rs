@@ -1,7 +1,7 @@
 //! Turn one deployment approval into the exact registration admitted by the decider.
 
 use crate::model_request::Route;
-pub(super) use trogon_provider_gateway::provider_connection::validator::Endpoint;
+pub(super) use trogon_model_access::provider_connection::validator::Endpoint;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use buffa::{Message, MessageField};
@@ -9,11 +9,11 @@ use serde::Deserialize;
 use std::collections::HashSet;
 use trogon_credential_domain::CredentialOwnerId;
 use trogon_identity_types::SubjectPrincipal;
-use trogon_provider_gateway::provider_connection::{
+use trogon_model_access::provider_connection::{
     commands::domain::{CredentialBindingId, ProviderConnectionId},
     credential_release::ModelCredentialBinding,
 };
-use trogon_provider_gateway::provider_connection::{
+use trogon_model_access::provider_connection::{
     commands::{RegisterProviderConnection, domain::Sha256Digest},
     validator::ApprovedModel,
 };

@@ -246,13 +246,6 @@ impl RuntimeIntegrationProjection {
         version: u64,
     ) -> Result<Option<Self>, RuntimeProjectionBuildError> {
         let credential_ref = releasable_version(state).map_err(RuntimeProjectionBuildError::InvalidState)?;
-        // Model keys are released only through the audited secrets exchange.
-        if credential_ref
-            .as_ref()
-            .is_some_and(|stored| stored.source().is_model_provider())
-        {
-            return Ok(None);
-        }
         Ok(credential_ref.map(|credential_ref| Self::active_from_credential_ref(credential_ref, version)))
     }
 

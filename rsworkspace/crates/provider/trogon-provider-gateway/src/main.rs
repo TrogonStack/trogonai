@@ -2,7 +2,7 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
 #[cfg(test)]
-mod test_registration;
+use trogon_model_access::test_registration;
 
 mod activation;
 mod cli;

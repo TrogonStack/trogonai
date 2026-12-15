@@ -225,6 +225,100 @@ async fn each_read_mints_a_bounded_child_carrying_the_correlation_id() {
     assert_eq!(calls.len(), 4);
 }
 
+fn static_material(version: u64) -> (StatusCode, Value) {
+    (
+        StatusCode::OK,
+        json!({
+            "data": {
+                "data": {"value": MATERIAL},
+                "metadata": {"version": version, "destroyed": false, "deletion_time": ""}
+            }
+        }),
+    )
+}
+
+#[tokio::test]
+async fn static_read_uses_one_correlated_child_and_checks_latest_without_a_historical_selector() {
+    let openbao = ScriptedOpenBao::start([grant(LOGIN_TOKEN, 60, true)]).await;
+    let reader = scripted_reader(&openbao).await;
+    let key = credential("tenant-1").key();
+    openbao
+        .answer_next([grant(CHILD_TOKEN, 5, false), active_metadata(), static_material(1)])
+        .await;
+
+    let value = reader
+        .get_static(&key, CredentialVersion::initial(), &correlation_id())
+        .await
+        .unwrap();
+    assert!(value.as_str() == MATERIAL);
+    let calls = openbao.calls().await;
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[1].body["num_uses"], 2);
+    assert_eq!(calls[1].body["meta"]["correlation_id"], correlation_id().as_str());
+    for (read, endpoint) in calls[2..].iter().zip(["metadata", "data"]) {
+        assert_eq!(read.method, "GET");
+        assert_eq!(
+            read.path,
+            format!(
+                "/v1/secret/{endpoint}/trogonai/tenant-1/static-secrets/{}",
+                key.credential_id()
+            )
+        );
+        assert!(read.query.is_none());
+        assert!(read.token.as_deref() == Some(CHILD_TOKEN));
+        assert_eq!(read.correlation_id.as_deref(), Some(correlation_id().as_str()));
+    }
+}
+
+#[tokio::test]
+async fn static_read_refuses_stale_or_retired_versions_before_fetching_material() {
+    let key = credential("tenant-1").key();
+    for metadata in [
+        revoked_metadata(),
+        (
+            StatusCode::OK,
+            json!({"data":{"current_version":2,"versions":{"1":{},"2":{"destroyed":false,"deletion_time":""}}}}),
+        ),
+        (
+            StatusCode::OK,
+            json!({"data":{"current_version":1,"versions":{"1":{"destroyed":true}}}}),
+        ),
+        (StatusCode::OK, json!({"data":{"current_version":1,"versions":{}}})),
+    ] {
+        let openbao = ScriptedOpenBao::start([grant(LOGIN_TOKEN, 60, true)]).await;
+        let reader = scripted_reader(&openbao).await;
+        openbao.answer_next([grant(CHILD_TOKEN, 5, false), metadata]).await;
+        assert!(
+            reader
+                .get_static(&key, CredentialVersion::initial(), &correlation_id())
+                .await
+                .is_err()
+        );
+        assert_eq!(openbao.calls().await.len(), 3);
+    }
+}
+
+#[tokio::test]
+async fn static_read_rejects_rotation_between_metadata_and_data_and_unverified_data() {
+    let key = credential("tenant-1").key();
+    for (response, expected) in [
+        (static_material(2), SecretStoreError::StaticVersionMismatch),
+        (material(), SecretStoreError::static_unavailable()),
+    ] {
+        let openbao = ScriptedOpenBao::start([grant(LOGIN_TOKEN, 60, true)]).await;
+        let reader = scripted_reader(&openbao).await;
+        openbao
+            .answer_next([grant(CHILD_TOKEN, 5, false), active_metadata(), response])
+            .await;
+        let error = reader
+            .get_static(&key, CredentialVersion::initial(), &correlation_id())
+            .await
+            .unwrap_err();
+        assert_eq!(error, expected);
+        assert_eq!(openbao.calls().await.len(), 4);
+    }
+}
+
 #[tokio::test]
 async fn an_empty_material_answer_fails_the_read_instead_of_releasing_nothing() {
     let openbao = ScriptedOpenBao::start([grant(LOGIN_TOKEN, 60, true)]).await;
@@ -367,6 +461,28 @@ async fn openbao_scopes_a_child_to_the_credential_prefix_and_its_uses() {
     assert_eq!(data_status, StatusCode::OK);
     assert_eq!(body["data"]["data"]["value"], MATERIAL);
     assert_eq!(third_status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn static_release_child_reads_only_the_separately_enrolled_value_for_an_identical_key() {
+    use crate::StaticSecretStore;
+
+    let openbao = AuditedOpenBao::start().await;
+    let ingress = seeded(&openbao, "tenant-1").await;
+    let key = ingress.key();
+    let reader = container_reader(&openbao).await;
+    let correlation = correlation_id();
+    assert!(reader.get_static(&key, ingress.version(), &correlation).await.is_err());
+    let fixture = SecretString::new("static fixture").unwrap();
+    let version = openbao
+        .root_store()
+        .create_static(&key, fixture.clone(), &correlation)
+        .await
+        .unwrap();
+    let value = reader.get_static(&key, version, &correlation).await.unwrap();
+    assert!(value.as_str() == fixture.as_str());
+    let ingress_value = reader.get_correlated(&ingress, &correlation).await.unwrap();
+    assert!(ingress_value.as_plaintext().unwrap().as_str() == MATERIAL);
 }
 
 #[tokio::test]

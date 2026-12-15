@@ -1,4 +1,5 @@
 //! Single-tenant Console relay. The directory and approved enrollment run on separate workloads.
+mod constants;
 mod oidc;
 mod relay;
 mod sessions;

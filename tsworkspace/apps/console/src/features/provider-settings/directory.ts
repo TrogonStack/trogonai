@@ -8,11 +8,14 @@ import {
   ProviderEnrollmentService,
   ProviderRegistrationService,
   ProviderRevocationService,
+  ProviderSessionService,
   ProviderValidationService,
   type ActivateConnectionRequest,
   type RegisterConnectionRequest,
   type RegisterConnectionResponse,
   type RevokeConnectionRequest,
+  type RunSessionTurnRequest,
+  type RunSessionTurnResponse,
   type ValidateConnectionRequest,
 } from '@trogonai/proto';
 
@@ -50,6 +53,7 @@ const enrollment = createClient(ProviderEnrollmentService, transport);
 const connections = createClient(ProviderConnectionStatusService, transport);
 const registrations = createClient(ProviderRegistrationService, transport);
 const revocations = createClient(ProviderRevocationService, transport);
+const sessions = createClient(ProviderSessionService, transport);
 const validations = createClient(ProviderValidationService, transport);
 const activations = createClient(ProviderActivationService, transport);
 
@@ -70,6 +74,37 @@ export type Activation = Readonly<
   Pick<ActivateConnectionRequest, 'parentNodeId' | 'connectionId' | 'expectedRevision' | 'commandId' | 'validationId'>
 >;
 export type ValidationReceipt = Omit<Activation, 'commandId'>;
+
+export type SessionAnswer = Pick<RunSessionTurnResponse, 'model' | 'text'>;
+type SessionTurn = Pick<
+  RunSessionTurnRequest,
+  'parentNodeId' | 'connectionId' | 'expectedRevision' | 'turnId' | 'prompt'
+>;
+
+export const promptByteLimit = 3072;
+
+export function validPrompt(prompt: string) {
+  return !!prompt.trim() && !/\p{Cs}/u.test(prompt) && new TextEncoder().encode(prompt).length <= promptByteLimit;
+}
+
+export async function runSessionTurn(turn: SessionTurn, signal: AbortSignal): Promise<SessionAnswer> {
+  const reply = await sessions.runSessionTurn(turn, { signal, timeoutMs: 75_000 });
+  const { model, text } = reply;
+  const encoder = new TextEncoder();
+  if (
+    reply.parentNodeId !== turn.parentNodeId ||
+    reply.connectionId !== turn.connectionId ||
+    reply.expectedRevision !== turn.expectedRevision ||
+    reply.turnId !== turn.turnId ||
+    !/^[a-zA-Z0-9_-]+\/[^/\s\p{Cc}\p{Cf}]+$/u.test(model) ||
+    encoder.encode(model).length > 512 ||
+    !text.trim() ||
+    encoder.encode(text).length > 65536
+  ) {
+    throw new ConnectError('Invalid Session answer', Code.DataLoss);
+  }
+  return { model, text };
+}
 
 function validRevision(revision: bigint) {
   return typeof revision === 'bigint' && revision > 0n && revision <= 0xffff_ffff_ffff_ffffn;

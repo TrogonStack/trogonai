@@ -12,6 +12,7 @@ import {
   type Registration,
   type RegistrationReceipt,
   type Revocation,
+  type SessionAnswer,
   type Validation,
   type ValidationReceipt,
   activateConnection,
@@ -22,8 +23,10 @@ import {
   readConnectionStatus,
   registerConnection,
   revokeConnection,
+  runSessionTurn,
   signOut,
   validDatedModel,
+  validPrompt,
   validateConnection,
 } from './directory';
 
@@ -31,7 +34,15 @@ type UnconfirmedStep =
   | { kind: 'validation-unconfirmed'; command: Validation }
   | { kind: 'activation-unconfirmed'; command: Activation };
 
-type Operation = 'loading' | 'enrolling' | 'checking' | 'registering' | 'revoking' | 'validating' | 'activating';
+type Operation =
+  | 'loading'
+  | 'enrolling'
+  | 'checking'
+  | 'registering'
+  | 'revoking'
+  | 'validating'
+  | 'activating'
+  | 'sending';
 
 type State =
   | { kind: 'idle' | 'enrolled' | 'signing-out' | 'signed-out' | 'sign-in' | Operation }
@@ -39,7 +50,8 @@ type State =
   | { kind: 'validated'; receipt: ValidationReceipt }
   | { kind: 'activated'; revision: bigint }
   | { kind: 'failed' | 'enrollment-failed' | 'status-failed'; message: string }
-  | { kind: 'checked' | 'confirming'; status: ConnectionStatus }
+  | { kind: 'checked'; status: ConnectionStatus; answer?: SessionAnswer }
+  | { kind: 'confirming'; status: ConnectionStatus }
   | { kind: 'unconfirmed'; command: Revocation }
   | (CredentialDirectory & { kind: 'loaded'; selected?: SecretRefId; servedModel: string; notice?: string })
   | { kind: 'registration-unconfirmed'; command: Registration }
@@ -123,6 +135,32 @@ function revocationFailed(error: unknown, command: Revocation): State {
   }
 }
 
+function sessionFailed(error: unknown): State {
+  switch (ConnectError.from(error).code) {
+    case Code.Unauthenticated:
+      return { kind: 'sign-in' };
+    case Code.PermissionDenied:
+      return { kind: 'status-failed', message: 'You need separate permission to send a prompt to this Session.' };
+    case Code.NotFound:
+    case Code.FailedPrecondition:
+    case Code.Aborted:
+      return {
+        kind: 'status-failed',
+        message: 'This connection or its Session is unavailable. Check the connection and Session readiness.',
+      };
+    case Code.InvalidArgument:
+      return {
+        kind: 'status-failed',
+        message: 'The prompt was rejected. Check the connection before sending a new prompt.',
+      };
+    default:
+      return {
+        kind: 'status-failed',
+        message: 'No answer could be confirmed. The provider may have charged for this prompt. It was not resent.',
+      };
+  }
+}
+
 function statusFailed(error: unknown): State {
   switch (ConnectError.from(error).code) {
     case Code.Unauthenticated:
@@ -198,6 +236,7 @@ export function useDirectory() {
   const signedOut = state.kind === 'sign-in' || state.kind === 'signed-out';
   const checkedConnection =
     state.kind === 'checked' ||
+    state.kind === 'sending' ||
     state.kind === 'validating' ||
     state.kind === 'validation-unconfirmed' ||
     state.kind === 'validated' ||
@@ -211,6 +250,7 @@ export function useDirectory() {
     state.kind === 'registering' || state.kind === 'registration-unconfirmed' || state.kind === 'registered';
   const connectionBusy =
     state.kind === 'checking' ||
+    state.kind === 'sending' ||
     state.kind === 'registering' ||
     state.kind === 'revoking' ||
     state.kind === 'validating' ||
@@ -344,7 +384,7 @@ export function useDirectory() {
     if (typeof globalThis.crypto?.randomUUID === 'function') return crypto.randomUUID();
     setState({
       kind: 'status-failed',
-      message: 'Connection changes require a secure browser connection. Open this page over HTTPS and try again.',
+      message: 'This action requires a secure browser connection. Open this page over HTTPS and try again.',
     });
     return undefined;
   };
@@ -370,6 +410,19 @@ export function useDirectory() {
       'registering',
       async (signal) => ({ kind: 'registered', receipt: await registerConnection(command, signal) }),
       (error) => registrationFailed(error, command),
+    );
+  };
+
+  const sendPrompt = (prompt: string) => {
+    if (state.kind !== 'checked' || state.status.lifecycle !== 'Active' || state.answer || !validPrompt(prompt)) return;
+    const turnId = newCommandId();
+    if (!turnId) return;
+    const { status } = state;
+    const turn = { parentNodeId, connectionId, expectedRevision: status.revision, turnId, prompt };
+    return run(
+      'sending',
+      async (signal) => ({ kind: 'checked', status, answer: await runSessionTurn(turn, signal) }),
+      sessionFailed,
     );
   };
 
@@ -536,6 +589,7 @@ export function useDirectory() {
     register,
     validate,
     activate,
+    sendPrompt,
     check,
     reviewRevocation,
     cancelRevocation,

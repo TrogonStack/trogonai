@@ -561,6 +561,64 @@ async fn a_credential_stream_that_does_not_exist_refuses_to_start() {
 }
 
 #[tokio::test]
+async fn static_only_service_requires_model_access_history_and_serves_without_ingress_or_invalidation_streams() {
+    let server = JetStreamTestServer::start_with_atomic_batches().await;
+    let context = server.jetstream().await;
+    let (openbao, _openbao) = fake_openbao().await;
+    let env = environment(server.address(), &openbao);
+    let tenant = KeyPair::new_account().public_key();
+    let fs = files(&tenant);
+    fs.insert(
+        RELEASE_POLICIES_FILE,
+        format!("{RELEASE_POLICIES}static_secret = true\n"),
+    );
+    let history = "MODEL_ACCESS_CREDENTIALS";
+
+    let refused = refusal(service_reading(&env, &fs)).await;
+    assert!(matches!(refused, SecretsServiceError::StaticHistory(_)), "{refused:?}");
+    assert!(
+        context
+            .get_stream(history)
+            .await
+            .as_ref()
+            .is_err_and(is_get_stream_not_found)
+    );
+
+    context
+        .create_stream(stream::Config {
+            name: history.to_owned(),
+            subjects: vec!["model-access.events.credentials.>".to_owned()],
+            allow_atomic_publish: true,
+            deny_delete: true,
+            deny_purge: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let shutdown = CancellationToken::new();
+    let running = tokio::spawn(service_reading(&env, &fs).run(shutdown.clone()));
+    let subject = format!("{tenant}.secrets.v1.service.billing-runner.SecretExchangeService.ResolveForRelease");
+    until_subject_serves(&server.client().await, &subject).await;
+    shutdown.cancel();
+    tokio::time::timeout(STOPPED_WITHIN, running)
+        .await
+        .expect("static-only release service did not stop")
+        .unwrap()
+        .unwrap();
+    for name in [CREDENTIAL_STREAM, INVALIDATION_STREAM] {
+        assert!(
+            context
+                .get_stream(name)
+                .await
+                .as_ref()
+                .is_err_and(is_get_stream_not_found),
+            "static-only service created {name}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn an_invalidation_stream_that_does_not_exist_refuses_to_start_without_creating_it() {
     let server = JetStreamTestServer::start().await;
     create_credential_stream(&server).await;

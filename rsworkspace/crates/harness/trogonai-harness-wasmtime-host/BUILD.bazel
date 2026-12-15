@@ -3,7 +3,7 @@ load("//.config/bazel:rust.bzl", "workspace_crate")
 
 exports_files(
     ["tests/support/artifacts.rs"],
-    visibility = ["//rsworkspace/crates/provider/trogon-provider-gateway:__pkg__"],
+    visibility = ["//rsworkspace/crates/provider/trogon-model-access:__pkg__"],
 )
 
 cargo_build_script(

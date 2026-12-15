@@ -1,5 +1,5 @@
-pub(crate) mod messages;
-pub use messages::AssistantOutcome;
+mod messages;
+pub use crate::history::messages::AssistantOutcome;
 
 use std::{
     sync::Arc,
@@ -52,7 +52,7 @@ pub struct ReadyAttemptEvidence<I> {
     host_artifact_digest: [u8; 32],
     remote_subject: Option<String>,
     attestation: wire::ClaimCheck,
-    outcomes: messages::Outcomes,
+    outcomes: history::messages::Outcomes,
     assistant_starts: Vec<wire::AssistantMessageStarted>,
     prompts: std::collections::BTreeMap<String, Option<[u8; 32]>>,
     unbound_turns: std::collections::BTreeSet<String>,

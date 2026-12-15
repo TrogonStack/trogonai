@@ -27,8 +27,6 @@ fn credential_source_wire_numbers_survive_the_canonical_extraction() {
         (SourceKind::Plaid, 15),
         (SourceKind::Webhook, 16),
         (SourceKind::LiveKit, 17),
-        (SourceKind::OpenAi, 18),
-        (SourceKind::ModelProvider, 19),
     ] {
         let identity = CredentialIdentity::derive(
             CredentialScope::source(CredentialOwnerId::new("project-a").unwrap(), source),
@@ -60,26 +58,4 @@ fn webhook_endpoint_scope_round_trips_through_the_canonical_credential_identity(
     assert_eq!(wire.scope_key, format!("webhook/{endpoint_id}"));
     let decoded = v1::CredentialIdentity::decode_from_slice(&wire.encode_to_vec()).unwrap();
     assert_eq!(decode_identity("identity", &decoded), Ok(identity));
-}
-
-#[test]
-fn openai_key_identity_round_trips_without_aliasing_a_webhook_slot() {
-    let identity = |source| {
-        CredentialIdentity::derive(
-            CredentialScope::integration(
-                CredentialOwnerId::new("project-a").unwrap(),
-                source,
-                SourceIntegrationId::new("model-primary").unwrap(),
-            ),
-            CredentialKind::SecretToken,
-        )
-    };
-    let provider = identity(SourceKind::OpenAi);
-    assert_ne!(provider.key(), identity(SourceKind::Zoom).key());
-    assert_ne!(provider.key(), identity(SourceKind::ModelProvider).key());
-    let wire = identity_to_proto(&provider);
-    assert_eq!(wire.scope_key, "openai/model-primary");
-    assert_eq!(wire.kind, Some(v1::CredentialKind::CREDENTIAL_KIND_SECRET_TOKEN.into()));
-    let decoded = v1::CredentialIdentity::decode_from_slice(&wire.encode_to_vec()).unwrap();
-    assert_eq!(decode_identity("identity", &decoded), Ok(provider));
 }

@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use grpc_nats_micro::{ContentType, ServiceFault};
 use serde::Deserialize;
 use trogon_identity_types::SubjectPrincipal;
-use trogon_provider_gateway::provider_connection::commands::domain::ProviderConnectionId;
-use trogon_provider_gateway::provider_connection::management::ProviderConnectionManagement;
+use trogon_model_access::provider_connection::commands::domain::ProviderConnectionId;
+use trogon_model_access::provider_connection::management::ProviderConnectionManagement;
 use trogon_secrets_client::TenantAccount;
 use trogonai_proto::google::rpc::Code;
 use trogonai_proto::model_access::provider_connections::{
@@ -16,11 +16,9 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{
     GetConnectionStatusRequest as Query, GetConnectionStatusResponse as View,
 };
 
+use crate::constants::STATUS_METHOD;
+pub(crate) use crate::constants::{CONNECTION_PREFIX as PREFIX, CONNECTION_STREAM as STREAM};
 use crate::settings_rpc::{self, Caller, SettingsError, fault, unavailable};
-
-pub(crate) const METHOD: &str = "GetConnectionStatus";
-pub(crate) const STREAM: &str = "PROVIDER_CONNECTIONS";
-pub(crate) const PREFIX: &str = "model-access.events.provider-connections";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -103,7 +101,7 @@ impl Status {
 
 impl settings_rpc::Operation for Status {
     const SERVICE: &'static str = "ProviderConnectionStatusService";
-    const METHOD: &'static str = METHOD;
+    const METHOD: &'static str = STATUS_METHOD;
     const DESCRIPTION: &'static str = "Reads provider connection status for Provider Settings";
 
     async fn call(&self, caller: &Caller, bytes: &[u8], encoding: ContentType) -> Result<Vec<u8>, ServiceFault> {

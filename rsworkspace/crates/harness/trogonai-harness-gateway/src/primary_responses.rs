@@ -9,14 +9,8 @@ use trogonai_harness_contracts::provider::{EventStream, ProviderError, StreamEve
 use trogonai_harness_host::http::ResponseBody;
 use trogonai_harness_types::{FinishReason, ProviderCompletion, ProviderUsage, json::is_strict_document};
 
+use crate::constants::{MAX_EVENT_BYTES, PRIMARY_MAX_OUTPUT_TOKENS, PRIMARY_MAX_TEXT_BYTES};
 use crate::responses_reducer::{StreamLimits, checked_accumulated_size};
-
-const MAX_EVENT_BYTES: usize = 4 * 1024 * 1024;
-
-/// Maximum accumulated UTF-8 text the managed primary stream may emit.
-pub const PRIMARY_MAX_TEXT_BYTES: usize = 64 * 1024;
-/// Maximum output tokens allowed for a managed primary response.
-pub const PRIMARY_MAX_OUTPUT_TOKENS: u64 = 4096;
 
 /// Decode a managed Responses body, yielding only text and one confirmed completion.
 ///

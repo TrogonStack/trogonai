@@ -23,6 +23,7 @@ filegroup(
     srcs = glob(["wit/**"]),
     visibility = [
         "//rsworkspace/crates/harness:__subpackages__",
+        "//rsworkspace/crates/provider/trogon-model-access:__pkg__",
         "//rsworkspace/crates/sandbox:__subpackages__",
     ],
 )

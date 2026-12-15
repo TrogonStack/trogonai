@@ -1,21 +1,8 @@
 mod outcome;
 
-pub use outcome::AssistantOutcome;
-pub(crate) use outcome::{OutcomeFact, Outcomes};
-
 use super::*;
+use crate::history::messages::{command_id, user_text};
 use crate::{AssistantStartAdmission, AssistantStartAuthority, UserMessageAdmission, UserMessageAuthority};
-
-/// The issuing attempt and message UUID form the retry key. Session and
-/// command type scope it across all subjects sharing the physical stream.
-pub(crate) fn command_id<T: MessageName>(key: &SessionKey, attempt: &str, message: &str) -> Option<CommandId> {
-    let id = message.parse::<CommandId>().ok()?;
-    if id.as_uuid().is_nil() || id.to_string() != message {
-        return None;
-    }
-    let scope = format!("{}\0{}\0{attempt}", key.subject(), T::FULL_NAME);
-    Some(CommandId::derive(&id.as_uuid(), scope.as_bytes()))
-}
 
 impl<S, A, C> SessionRuntime<S, A, C>
 where
@@ -85,30 +72,6 @@ where
         )
         .await
     }
-}
-
-/// The managed profile accepts a single text block with no additional
-/// provider data. Replay and the write boundary use the same projection.
-pub(crate) fn user_text(message: &wire::CanonicalMessage) -> Option<&str> {
-    if message.role.as_known() != Some(wire::MessageRole::User) || message.model.is_some() || message.usage.is_set() {
-        return None;
-    }
-    single_text(message)
-}
-
-fn single_text(message: &wire::CanonicalMessage) -> Option<&str> {
-    let [block] = message.content.as_slice() else {
-        return None;
-    };
-    let wire::content_block::Kind::Text(text) = block.kind.as_ref()? else {
-        return None;
-    };
-    let timestamp = message.created_at.as_option()?;
-    ((-62_135_596_800..=253_402_300_799).contains(&timestamp.seconds)
-        && (0..1_000_000_000).contains(&timestamp.nanos)
-        && block.citations.is_empty()
-        && !text.is_empty())
-    .then_some(text)
 }
 
 impl<S, A, C> SessionRuntime<S, A, C>

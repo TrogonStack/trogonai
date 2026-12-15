@@ -1,5 +1,6 @@
 //! Only the custody process receives provider key material.
 mod approved;
+mod constants;
 mod endpoint;
 mod history;
 mod inventory;
@@ -22,7 +23,7 @@ use zeroize::Zeroizing;
 
 use crate::constants::NATS_CONNECT_TIMEOUT;
 use crate::{ServiceArgs, ServiceConfig, StaticReleasePolicies, StaticTenantOwners};
-use history::History;
+pub use history::History;
 use plan::Plan;
 pub use provider_endpoint::ProviderEndpoint;
 
@@ -114,7 +115,7 @@ impl ProviderKeyCommand {
         let client = trogon_nats::connect_once(&config.nats, config.nats.auth.clone(), NATS_CONNECT_TIMEOUT)
             .await
             .map_err(|_| Error::History)?;
-        let history = History::open(async_nats::jetstream::new(client), config.credential_stream.as_str()).await?;
+        let history = History::open(async_nats::jetstream::new(client)).await?;
         if matches!(self, Self::Enroll { .. }) {
             if std::io::stdin().is_terminal() {
                 return Err(Error::Input);
@@ -158,7 +159,7 @@ fn writer_config(args: &ServiceArgs) -> Result<ServiceConfig, Error> {
 }
 
 fn read_key(input: impl Read) -> Result<SecretString, Error> {
-    const MAX_BYTES: usize = 4096;
+    use constants::MAX_BYTES;
     let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_BYTES + 3));
     input
         .take((MAX_BYTES + 3) as u64)
@@ -173,4 +174,47 @@ fn read_key(input: impl Read) -> Result<SecretString, Error> {
         return Err(Error::Input);
     }
     SecretString::new(value).map_err(|_| Error::Input)
+}
+
+/// Enroll a fixture through the real writer and return the matching release policy.
+#[cfg(feature = "test-support")]
+#[allow(clippy::expect_used, reason = "Invalid fixture inputs must fail the calling test")]
+pub async fn enroll_static(
+    context: &async_nats::jetstream::Context,
+    store: &trogon_secret_store::InMemorySecretStore,
+    tenant: &crate::TenantAccount,
+    owner: &trogon_credential_domain::CredentialOwnerId,
+    host: &str,
+    value: SecretString,
+) -> (trogon_credential_domain::CredentialKey, StaticReleasePolicies, History) {
+    let endpoint = [ProviderEndpoint::OpenAi, ProviderEndpoint::BedrockUsEast1]
+        .into_iter()
+        .find(|endpoint| endpoint.host() == host)
+        .expect("reviewed fixture host");
+    let plan = Plan::from_approval(tenant.as_str(), owner.as_str(), &"A".repeat(43), endpoint);
+    let (_, key) = plan.identity().expect("valid fixture plan");
+    let (_, policy) = endpoint
+        .release_policy(&key)
+        .into_policy()
+        .expect("valid fixture policy");
+    let policies = StaticReleasePolicies::new().with_static_policy(key.clone(), policy);
+    let owners = StaticTenantOwners::new().with_owner(tenant.clone(), owner.clone());
+    let slot = plan.authorize(&owners, &policies).expect("authorized fixture");
+    context
+        .get_or_create_stream(async_nats::jetstream::stream::Config {
+            name: constants::STREAM.to_owned(),
+            subjects: vec![constants::SUBJECTS.to_owned()],
+            allow_atomic_publish: true,
+            deny_delete: true,
+            deny_purge: true,
+            ..Default::default()
+        })
+        .await
+        .expect("fixture stream");
+    let history = History::open(context.clone()).await.expect("protected fixture history");
+    history
+        .enroll(&slot, store, value)
+        .await
+        .expect("confirmed fixture enrollment");
+    (key, policies, history)
 }

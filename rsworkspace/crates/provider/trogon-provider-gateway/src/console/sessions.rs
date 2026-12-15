@@ -1,5 +1,5 @@
 //! The browser holds only an opaque cookie. A consumed login stays revocable
-//! while the gateway exchanges the authorization code outside the lock.
+//! while the Console relay exchanges the authorization code outside the lock.
 
 mod constants;
 #[cfg(test)]

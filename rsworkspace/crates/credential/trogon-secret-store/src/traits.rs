@@ -1,23 +1,42 @@
 use std::error::Error;
 use std::future::Future;
 
-use trogon_credential_domain::{AuditCorrelationId, CredentialIdentity, CredentialMetadata, CredentialRef};
+use trogon_credential_domain::{
+    AuditCorrelationId, CredentialIdentity, CredentialKey, CredentialMetadata, CredentialRef, CredentialVersion,
+};
 use trogon_std::SecretString;
 
 use super::{
-    SecretDestroyReason, SecretMaterial, SecretStoreCreateError, TokenSetCreateError, TokenSetCreatePolicy,
-    TokenSetLocator, TokenSetRef, TokenSetStoreError,
+    SecretDestroyReason, SecretMaterial, SecretStoreCreateError, SecretStoreError, TokenSetCreateError,
+    TokenSetCreatePolicy, TokenSetLocator, TokenSetRef, TokenSetStoreError,
 };
 
-/// Creates the first version only when the credential key has no prior versions.
-/// A conflict does not establish which material the existing version contains.
-pub trait SecretStoreCreate: Send + Sync + Clone + 'static {
-    fn create(
+/// Create-only custody for static secrets. Keys here are independent of ingress
+/// credentials and token sets. A conflict never confirms which material is stored.
+pub trait StaticSecretStore: Clone + Send + Sync + 'static {
+    fn create_static(
         &self,
-        identity: CredentialIdentity,
+        key: &CredentialKey,
         value: SecretString,
-        correlation_id: &AuditCorrelationId,
-    ) -> impl Future<Output = Result<CredentialRef, SecretStoreCreateError>> + Send;
+        correlation: &AuditCorrelationId,
+    ) -> impl Future<Output = Result<CredentialVersion, SecretStoreCreateError>> + Send;
+
+    /// Confirm the active version using metadata alone.
+    fn static_version(
+        &self,
+        key: &CredentialKey,
+    ) -> impl Future<Output = Result<CredentialVersion, SecretStoreError>> + Send;
+}
+
+/// Read an exact active static version on behalf of an audited release.
+/// Read access alone cannot enroll new material.
+pub trait StaticSecretRead: Send + Sync + 'static {
+    fn get_static(
+        &self,
+        key: &CredentialKey,
+        version: CredentialVersion,
+        correlation: &AuditCorrelationId,
+    ) -> impl Future<Output = Result<SecretString, SecretStoreError>> + Send;
 }
 
 pub trait SecretStorePut: Send + Sync + Clone + 'static {

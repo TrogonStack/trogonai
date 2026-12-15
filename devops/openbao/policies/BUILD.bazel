@@ -2,9 +2,9 @@
 filegroup(
     name = "secrets_service_policies",
     srcs = [
-        "control-plane-write.hcl",
         "secrets-service-login.hcl",
         "secrets-service-release-read.hcl",
+        "static-secret-write.hcl",
         "token-set-runtime.hcl",
     ],
     visibility = ["//visibility:public"],

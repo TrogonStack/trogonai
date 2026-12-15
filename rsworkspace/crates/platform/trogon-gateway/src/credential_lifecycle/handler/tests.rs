@@ -405,35 +405,6 @@ impl OpenBaoServer {
 }
 
 #[test]
-fn provider_key_recovery_belongs_to_custody() {
-    for source in [SourceKind::OpenAi, SourceKind::ModelProvider] {
-        let identity = CredentialIdentity::derive(
-            CredentialScope::integration(owner_id(), source, SourceIntegrationId::new("provider").unwrap()),
-            CredentialKind::SecretToken,
-        );
-        let pending = state_v1::CredentialStateSnapshot {
-            state: Some(pending_write_to_proto_state(&identity).into()),
-        };
-        assert_eq!(
-            activation_recovery_command(&identity.key(), &pending, None).unwrap(),
-            None
-        );
-        let active = trogon_credential_aggregate::proto::active_state_to_proto(
-            &CredentialRef::new(identity.clone(), CredentialVersion::initial()),
-            &CredentialFingerprint::new("fixture").unwrap(),
-            &[],
-        );
-        let rotation = state_v1::CredentialStateSnapshot {
-            state: Some(trogon_credential_aggregate::proto::rotation_pending_to_proto_state(active).into()),
-        };
-        assert_eq!(
-            activation_recovery_command(&identity.key(), &rotation, None).unwrap(),
-            None
-        );
-    }
-}
-
-#[test]
 fn recovery_plan_builds_write_activation_command_for_pending_write() {
     let state = evolve(initial_state(), &write_requested_event()).unwrap();
 

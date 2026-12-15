@@ -3,30 +3,43 @@ use trogon_credential_domain::{CredentialKind, CredentialOwnerId, CredentialScop
 use super::*;
 
 #[tokio::test]
-async fn credential_create_never_overwrites_or_reopens_a_key() {
+async fn static_secret_is_create_only_and_isolated_from_the_same_ingress_key() {
     let store = InMemorySecretStore::default();
     let scope = CredentialScope::source(CredentialOwnerId::new("tenant-1").unwrap(), SourceKind::Discord);
     let identity = CredentialIdentity::derive(scope, CredentialKind::BotToken);
+    let key = identity.key();
     let audit = AuditCorrelationId::new("fixture-create").unwrap();
     let original = SecretString::new("first").unwrap();
-    let credential = store.create(identity.clone(), original.clone(), &audit).await.unwrap();
-    assert_eq!(credential.version(), CredentialVersion::initial());
-    assert_eq!(store.correlation_ids().await, vec![audit.clone()]);
-
-    let retry = || store.create(identity.clone(), SecretString::new("second").unwrap(), &audit);
-    assert_eq!(retry().await, Err(SecretStoreCreateError::AlreadyExists));
-    let material = store.get(&credential).await.unwrap();
-    assert!(material.as_plaintext().unwrap().as_str() == original.as_str());
-    assert_eq!(
-        store.metadata(&credential).await.unwrap().status(),
-        CredentialStatus::Active
-    );
-    store.revoke(&credential).await.unwrap();
-    assert_eq!(retry().await, Err(SecretStoreCreateError::AlreadyExists));
-    store
-        .destroy(&credential, &SecretDestroyReason::new("cleanup").unwrap())
+    let ingress = store
+        .put(identity, SecretString::new("ingress").unwrap())
         .await
         .unwrap();
+    assert!(store.static_version(&key).await.is_err());
+
+    let version = store.create_static(&key, original.clone(), &audit).await.unwrap();
+    assert_eq!(version, CredentialVersion::initial());
+    assert_eq!(store.static_version(&key).await.unwrap(), version);
+    assert_eq!(store.correlation_ids().await, vec![audit.clone()]);
+    assert!(store.get_static(&key, version, &audit).await.unwrap().as_str() == original.as_str());
+    assert_eq!(store.correlation_ids().await, vec![audit.clone(), audit.clone()]);
+    assert!(store.get(&ingress).await.unwrap().as_plaintext().unwrap().as_str() == "ingress");
+    store.revoke(&ingress).await.unwrap();
+    let retry = || store.create_static(&key, SecretString::new("second").unwrap(), &audit);
+    assert_eq!(retry().await, Err(SecretStoreCreateError::AlreadyExists));
+    assert!(store.get_static(&key, version, &audit).await.unwrap().as_str() == original.as_str());
+    let other = CredentialKey::new(CredentialOwnerId::new("tenant-2").unwrap(), key.credential_id().clone());
+    assert!(store.get_static(&other, version, &audit).await.is_err());
+
+    let next = store
+        .replace_static_for_test(&key, SecretString::new("replacement").unwrap())
+        .await;
+    assert_eq!(next, version.next());
+    assert_eq!(store.static_version(&key).await.unwrap(), next);
+    assert!(matches!(
+        store.get_static(&key, version, &audit).await,
+        Err(SecretStoreError::StaticVersionMismatch)
+    ));
+    assert!(store.get_static(&key, next, &audit).await.unwrap().as_str() == "replacement");
     assert_eq!(retry().await, Err(SecretStoreCreateError::AlreadyExists));
 }
 

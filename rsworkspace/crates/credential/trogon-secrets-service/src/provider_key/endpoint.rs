@@ -16,11 +16,9 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{
 };
 use trogonai_proto::nats::micro::v1alpha1::{ContentType as WireType, ServiceOptions};
 
+use super::constants::{METHOD, SERVICE};
 use super::{Error, History, approved};
 use crate::{ServiceConfig, TenantAccount, constants::NATS_CONNECT_TIMEOUT};
-
-const SERVICE: &str = "ProviderEnrollmentService";
-const METHOD: &str = "EnrollApprovedCredential";
 
 struct Writer {
     config: ServiceConfig,
@@ -148,7 +146,7 @@ pub(super) async fn start(
     access: PathBuf,
 ) -> Result<async_nats::service::Service, Error> {
     let context = async_nats::jetstream::new(client.clone());
-    History::open(context.clone(), config.credential_stream.as_str()).await?;
+    History::open(context.clone()).await?;
     super::inventory::open(&context).await?;
     let descriptor = ServiceDescriptor::new(
         ServiceName::from_input(&ServiceNameInput::new(SERVICE)).map_err(|_| Error::Configuration)?,

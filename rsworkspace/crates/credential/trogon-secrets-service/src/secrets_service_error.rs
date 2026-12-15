@@ -29,6 +29,8 @@ pub enum SecretsServiceError {
         #[source]
         source: GetStreamError,
     },
+    #[error("the configured static credential history cannot be opened")]
+    StaticHistory(#[source] crate::provider_key::ProviderKeyError),
     /// The service checks the invalidation stream and never creates it, so a
     /// deployment that has not provisioned it cannot announce a revocation.
     #[error(

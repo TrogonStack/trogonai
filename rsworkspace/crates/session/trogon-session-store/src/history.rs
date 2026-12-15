@@ -1,3 +1,6 @@
+mod constants;
+pub(crate) mod messages;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use buffa::MessageName;
@@ -5,11 +8,9 @@ use sha2::{Digest as _, Sha256};
 use trogon_decider_runtime::{Event, ReadFrom, ReadStreamRequest, StreamPosition, StreamRead};
 use zeroize::Zeroizing;
 
-use crate::runtime::messages::{OutcomeFact, Outcomes, command_id, user_text};
+use self::constants::{MAX_FACTS, MAX_HISTORY_BYTES};
+use self::messages::{OutcomeFact, Outcomes, command_id, user_text};
 use crate::{SessionAdmissionLease, SessionError, SessionFactCodec, SessionKey, lease::guarded, original::Wire, wire};
-
-const MAX_FACTS: usize = 1024;
-const MAX_HISTORY_BYTES: usize = 64 * 1024 * 1024;
 
 pub(crate) struct OriginalFact<T> {
     pub value: T,

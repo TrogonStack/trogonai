@@ -16,3 +16,13 @@ path "secret/data/trogonai/+/credentials/*" {
 path "secret/metadata/trogonai/+/credentials/*" {
   capabilities = ["read"]
 }
+
+# Static release checks active metadata, then reads the latest data and
+# checks the version returned with it against the same pin.
+path "secret/data/trogonai/+/static-secrets/*" {
+  capabilities = ["read"]
+}
+
+path "secret/metadata/trogonai/+/static-secrets/*" {
+  capabilities = ["read"]
+}

@@ -45,7 +45,7 @@ function mockRegistrationDownload() {
   return createObjectURL;
 }
 
-async function fillGatewayRegistration(user: ReturnType<typeof userEvent.setup>) {
+async function fillProviderRegistration(user: ReturnType<typeof userEvent.setup>) {
   await user.type(await screen.findByLabelText('Connection id'), 'operator-openai');
   await user.type(screen.getByLabelText('Parent node id'), scope.parentNodeId);
   await user.type(screen.getByLabelText('Binding id'), 'operator-key-1');
@@ -74,7 +74,7 @@ function custodyReferenceFile(content: string, read = vi.fn(async () => content)
   return file;
 }
 
-it('exports the gateway protobuf with the selected custody reference and leaves the demo unchanged', async () => {
+it('exports the provider registration protobuf with the selected custody reference and leaves the demo unchanged', async () => {
   const listEligibleCredentials = vi.fn(async (request: ProviderCredentialScope) =>
     request.parentNodeId === scope.parentNodeId &&
     request.providerId === scope.providerId &&
@@ -91,7 +91,7 @@ it('exports the gateway protobuf with the selected custody reference and leaves 
   const user = userEvent.setup();
 
   renderApp('/providers/new?preset=openai', backend);
-  await fillGatewayRegistration(user);
+  await fillProviderRegistration(user);
   const credential = screen.getByRole('combobox', { name: 'Custody credential' });
   await screen.findByRole('option', { name: 'Enrolled platform credential' });
   expect(screen.queryByRole('option', { name: 'Invalid directory entry' })).not.toBeInTheDocument();
@@ -99,7 +99,7 @@ it('exports the gateway protobuf with the selected custody reference and leaves 
   await user.selectOptions(credential, reference);
 
   const endpoint = screen.getByLabelText('Base URL');
-  const download = screen.getByRole('button', { name: 'Download gateway registration' });
+  const download = screen.getByRole('button', { name: 'Download provider registration' });
   await user.clear(endpoint);
   await user.type(endpoint, 'https://other.example.com/v1');
   await user.click(download);
@@ -140,17 +140,17 @@ it('exports an imported custody reference and clears it after the route changes'
   const createObjectURL = mockRegistrationDownload();
   const user = userEvent.setup();
   const { client } = renderApp('/providers/new?preset=openai');
-  await fillGatewayRegistration(user);
+  await fillProviderRegistration(user);
 
   const importInput = screen.getByLabelText('Import custody reference');
   const secretRef = screen.getByRole('textbox', { name: 'Secret reference' });
-  const download = screen.getByRole('button', { name: 'Download gateway registration' });
+  const download = screen.getByRole('button', { name: 'Download provider registration' });
   await user.upload(importInput, custodyReferenceFile(custodyReferenceJson()));
   await waitFor(() => expect(secretRef).toHaveValue(reference));
   expect(importInput).toHaveValue('');
   await user.click(screen.getByRole('button', { name: 'Register connection' }));
   expect(
-    await screen.findByText('Download the gateway registration to use the imported custody reference.'),
+    await screen.findByText('Download the provider registration to use the imported custody reference.'),
   ).toBeInTheDocument();
   expect(await client.get('operator-openai')).toBeUndefined();
   await user.click(download);
@@ -214,5 +214,5 @@ it('ignores a pending import when a route change is reverted before the file fin
   await act(async () => finishRead(content));
 
   expect(screen.getByRole('textbox', { name: 'Secret reference' })).toHaveValue('');
-  expect(screen.queryByText('Imported custody reference selected for gateway download.')).not.toBeInTheDocument();
+  expect(screen.queryByText('Imported custody reference selected for provider registration.')).not.toBeInTheDocument();
 });

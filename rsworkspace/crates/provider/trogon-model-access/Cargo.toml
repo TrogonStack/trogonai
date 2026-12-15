@@ -1,0 +1,73 @@
+[package]
+name = "trogon-model-access"
+version = "0.0.1"
+edition = "2024"
+description = "Provider connections, validation and authorized model access for Sessions"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+async-nats = { workspace = true }
+async-trait = { workspace = true }
+aws-lc-rs = { workspace = true }
+axum = { workspace = true, features = ["http2"] }
+base64 = { workspace = true }
+buffa = { workspace = true }
+ed25519-dalek = { workspace = true }
+futures-util = { workspace = true }
+grpc-nats-micro = { workspace = true }
+hex = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "sync", "rt-multi-thread", "macros", "net", "signal", "io-std", "io-util", "time"] }
+tokio-rustls = { workspace = true }
+tokio-util = { workspace = true, features = ["rt"] }
+trogon-aauth-verify = { workspace = true }
+trogon-credential-domain = { workspace = true }
+trogon-decider = { workspace = true }
+trogon-decider-nats = { workspace = true }
+trogon-decider-runtime = { workspace = true }
+trogon-identity-types = { workspace = true }
+trogon-nats = { workspace = true }
+trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
+trogon-sealing = { workspace = true }
+trogon-secrets-client = { workspace = true }
+trogon-session-plan = { path = "../../session/trogon-session-plan" }
+trogon-session-store = { path = "../../session/trogon-session-store" }
+trogon-std = { workspace = true, features = ["signal", "tls"] }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-gateway = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-types = { workspace = true }
+trogonai-harness-session = { workspace = true }
+trogonai-harness-wasmtime-host = { workspace = true }
+trogonai-proto = { workspace = true, features = ["grpc-nats-micro", "model-access", "secrets-exchange"] }
+url = { workspace = true }
+uuid = { workspace = true }
+webpki-roots = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+nkeys = { workspace = true }
+rand_core = { workspace = true }
+rcgen = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "sync", "time", "process"] }
+tower = { workspace = true, features = ["util"] }
+trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-key-management = { workspace = true, features = ["test-support"] }
+trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-secret-store = { workspace = true, features = ["test-support"] }
+trogon-secrets-client = { workspace = true, features = ["test-support"] }
+trogon-secrets-service = { workspace = true, features = ["test-support"] }
+trogon-std = { workspace = true, features = ["test-support"] }
+trogonai-harness-host = { workspace = true, features = ["memory"] }

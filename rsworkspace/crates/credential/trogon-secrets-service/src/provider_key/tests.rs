@@ -1,22 +1,23 @@
 use std::num::NonZeroU16;
 
 use async_nats::jetstream;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use nkeys::{KeyPair, XKey};
-use trogon_credential_aggregate::{CREDENTIAL_STREAM, credential_event_subject, releasable_version};
 use trogon_credential_domain::{
     AuditCorrelationId, CredentialOwnerId, CredentialVersion, InjectionLocation, ReleaseHost, RuntimeServiceId,
 };
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_secret_store::{InMemorySecretStore, SecretStorePut};
+use trogon_secret_store::{InMemorySecretStore, StaticSecretRead, StaticSecretStore};
+use trogon_std::fs::MemFs;
 use trogon_std::time::SystemClock;
 
 use super::*;
+use crate::ReleasePolicySource;
 use crate::fixtures::{OWNER, tenant};
-use crate::release_policies_file_wire::ReleasePoliciesFileWire;
 use crate::release_request::StaticVersionRequirement;
 use crate::{
-    CredentialRelease, CredentialStateRead, JetStreamCredentialStates, RecordingReleaseAudit, ReleaseDestination,
-    ReleaseRequest, TenantAccount, XkeySealer,
+    CredentialRelease, InMemoryCredentialStates, RecordingReleaseAudit, ReleaseDestination, ReleaseRequest,
+    TenantAccount, XkeySealer,
 };
 
 fn proposed(tenant: &TenantAccount) -> String {
@@ -28,9 +29,10 @@ fn parse(plan: &str) -> Plan {
 }
 
 fn policies(document: &str) -> StaticReleasePolicies {
-    let wire: ReleasePoliciesFileWire = toml::from_str(document).unwrap();
-    let (key, policy) = wire.policies.into_iter().next().unwrap().into_policy().unwrap();
-    StaticReleasePolicies::new().with_policy(key, policy)
+    let fs = MemFs::new();
+    let path = std::path::Path::new("policies.toml");
+    fs.insert(path, document);
+    StaticReleasePolicies::load(path, &fs).unwrap()
 }
 
 fn owners(tenant: &TenantAccount) -> StaticTenantOwners {
@@ -52,6 +54,9 @@ fn only_the_reviewed_plan_and_exact_openai_release_scope_are_accepted() {
         parse(&proposed(&account)).authorize(&held, &policy),
         Err(Error::Denied)
     ));
+    let (_, key) = parse(&plan).identity().unwrap();
+    let unmarked = StaticReleasePolicies::new().with_policy(key.clone(), policy.policy(&key).unwrap());
+    assert!(matches!(parse(&plan).authorize(&held, &unmarked), Err(Error::Denied)));
     let transferred = tenant();
     let changed = plan.replace(account.as_str(), transferred.as_str());
     assert!(matches!(
@@ -74,18 +79,31 @@ fn only_the_reviewed_plan_and_exact_openai_release_scope_are_accepted() {
 }
 
 #[test]
-fn plans_without_an_endpoint_keep_the_legacy_openai_slot() {
+fn missing_endpoint_defaults_to_openai_and_each_plan_dimension_binds_the_slot() {
     let mut legacy: serde_json::Value = serde_json::from_str(&proposed(&tenant())).unwrap();
     let openai = parse(&legacy.to_string()).identity().unwrap();
     legacy.as_object_mut().unwrap().remove("endpoint");
     assert_eq!(parse(&legacy.to_string()).identity().unwrap(), openai);
-    assert_eq!(openai.1.source(), trogon_credential_domain::SourceKind::OpenAi);
+    for (field, changed) in [
+        ("tenant", tenant().to_string()),
+        ("project", "different-owner".to_owned()),
+        ("secret_ref", "A".repeat(43)),
+        ("endpoint", "bedrock-us-east-1".to_owned()),
+    ] {
+        let mut other = legacy.clone();
+        other[field] = changed.into();
+        let (_, key) = parse(&other.to_string()).identity().unwrap();
+        assert_ne!(key.credential_id(), openai.1.credential_id());
+    }
+    for invalid in ["A".repeat(42), "A".repeat(44), "B".repeat(43)] {
+        legacy["secret_ref"] = invalid.into();
+        assert!(matches!(parse(&legacy.to_string()).identity(), Err(Error::Plan)));
+    }
 }
 
 #[tokio::test]
 async fn cli_plans_bind_bedrock_keys_to_the_reviewed_regional_host() {
     use clap::Parser;
-    use trogon_credential_domain::SourceKind;
 
     let account = tenant();
     let held = owners(&account);
@@ -114,7 +132,6 @@ async fn cli_plans_bind_bedrock_keys_to_the_reviewed_regional_host() {
     let document = plan.policy_document().unwrap();
     let policy = policies(&document);
     let slot = plan.authorize(&held, &policy).unwrap();
-    assert_eq!(slot.identity.source(), SourceKind::ModelProvider);
     let entry: serde_json::Value = serde_json::from_str(&slot.entry()).unwrap();
     assert_eq!(entry["provider_id"], "bedrock");
     assert_eq!(entry["base_url"], format!("https://{host}"));
@@ -123,7 +140,7 @@ async fn cli_plans_bind_bedrock_keys_to_the_reviewed_regional_host() {
     assert!(serde_json::from_value::<Plan>(json.clone()).is_err());
     json["endpoint"] = "openai".into();
     let other = parse(&json.to_string());
-    assert_ne!(other.identity().unwrap().1.key(), slot.identity.key());
+    assert_ne!(other.identity().unwrap().1, slot.key);
     assert!(matches!(other.authorize(&held, &policy), Err(Error::Denied)));
     for changed in [
         document.replace(host, "api.openai.com"),
@@ -168,8 +185,8 @@ async fn setup() -> (JetStreamTestServer, History, jetstream::stream::Stream) {
     let context = jetstream::new(server.client().await);
     let stream = context
         .create_stream(jetstream::stream::Config {
-            name: CREDENTIAL_STREAM.to_owned(),
-            subjects: vec!["credentials.events.v1.>".to_owned()],
+            name: constants::STREAM.to_owned(),
+            subjects: vec![constants::SUBJECTS.to_owned()],
             allow_atomic_publish: true,
             deny_delete: true,
             deny_purge: true,
@@ -177,7 +194,7 @@ async fn setup() -> (JetStreamTestServer, History, jetstream::stream::Stream) {
         })
         .await
         .unwrap();
-    let history = History::open(context, CREDENTIAL_STREAM).await.unwrap();
+    let history = History::open(context).await.unwrap();
     (server, history, stream)
 }
 
@@ -204,13 +221,14 @@ async fn check_release(endpoint: ProviderEndpoint) {
     let slot = plan.authorize(&held, &policy).unwrap();
     let store = InMemorySecretStore::default();
     assert!(matches!(history.active_entry(&slot).await, Err(Error::Inactive)));
+    assert_eq!(history.active_version(&account, &slot.key).await.unwrap(), None);
     let original = material();
     history.enroll(&slot, &store, original.clone()).await.unwrap();
     let entry = history.active_entry(&slot).await.unwrap();
     assert!(!entry.contains(original.as_str()));
     let json: serde_json::Value = serde_json::from_str(&entry).unwrap();
     assert_eq!(json.as_object().unwrap().len(), 7);
-    assert_eq!(json["credential_id"], slot.identity.id().to_string());
+    assert_eq!(json["credential_id"], slot.key.credential_id().to_string());
     assert_eq!(json["credential_owner"], OWNER);
     assert_eq!(json["tenant"], account.as_str());
     assert_eq!(json["parent_node_id"], OWNER);
@@ -220,7 +238,15 @@ async fn check_release(endpoint: ProviderEndpoint) {
     assert!(history.enroll(&slot, &store, material()).await.is_err());
     assert_eq!(store.correlation_ids().await.len(), 1);
     assert_eq!(stream.info().await.unwrap().state.messages, 2);
-    let subject = credential_event_subject(&slot.identity.key()).unwrap();
+    assert!(matches!(
+        history.active_version(&tenant(), &slot.key).await,
+        Err(Error::History)
+    ));
+    let subject = format!(
+        "model-access.events.credentials.{}.{}",
+        URL_SAFE_NO_PAD.encode(OWNER.as_bytes()),
+        slot.key.credential_id()
+    );
     for sequence in [1, 2] {
         let record = stream
             .get_first_raw_message_by_subject(subject.as_str(), sequence)
@@ -235,20 +261,14 @@ async fn check_release(endpoint: ProviderEndpoint) {
     }
     let audit = RecordingReleaseAudit::new();
     let sealer = XkeySealer::from_seed(&SecretString::new(XKey::new().seed().unwrap()).unwrap()).unwrap();
-    let release = CredentialRelease::new(
-        held,
-        policy,
-        JetStreamCredentialStates::new(stream),
-        store,
-        audit.clone(),
-        sealer,
-        SystemClock,
-    );
+    let states = InMemoryCredentialStates::default();
+    let release = CredentialRelease::new(held, policy, states.clone(), store, audit.clone(), sealer, SystemClock)
+        .with_static_history(history);
     let request = |runtime: &str, host: &str| {
         ReleaseRequest::new(
             account.clone(),
             RuntimeServiceId::new(runtime).unwrap(),
-            slot.identity.key(),
+            slot.key.clone(),
             ReleaseDestination::new(ReleaseHost::new(host).unwrap(), NonZeroU16::new(443).unwrap()),
             InjectionLocation::header("authorization").unwrap(),
             AuditCorrelationId::new(runtime).unwrap(),
@@ -277,6 +297,7 @@ async fn check_release(endpoint: ProviderEndpoint) {
     ));
     assert_eq!(audit.releases().len(), 2);
     assert_eq!(audit.denials().len(), 1);
+    assert_eq!(states.reads(), 0);
 }
 
 #[tokio::test]
@@ -287,25 +308,24 @@ async fn conflicting_store_material_never_becomes_releasable() {
     let policy = policies(&plan.policy_document().unwrap());
     let slot = plan.authorize(&owners(&account), &policy).unwrap();
     let store = InMemorySecretStore::default();
-    store.put(slot.identity.clone(), material()).await.unwrap();
+    store
+        .create_static(&slot.key, material(), &AuditCorrelationId::new("existing").unwrap())
+        .await
+        .unwrap();
     assert!(matches!(
         history.enroll(&slot, &store, material()).await,
         Err(Error::Unconfirmed)
     ));
     assert!(matches!(history.active_entry(&slot).await, Err(Error::Inactive)));
-    let pending = JetStreamCredentialStates::new(stream)
-        .read(&slot.identity.key())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(releasable_version(&pending).unwrap(), None);
+    assert_eq!(history.active_version(&account, &slot.key).await.unwrap(), None);
+    assert!(history.enroll(&slot, &store, material()).await.is_err());
+    assert_eq!(stream.get_info().await.unwrap().state.messages, 1);
+    assert_eq!(store.correlation_ids().await.len(), 2);
 }
 
 #[tokio::test]
 async fn enrollment_with_the_openbao_write_policy_cannot_read_the_key() {
     use crate::openbao_fixture::{OpenBaoFixture, scoped_token};
-    use trogon_credential_domain::CredentialRef;
-    use trogon_secret_store::SecretStoreGet;
 
     let (_server, history, _stream) = setup().await;
     let account = tenant();
@@ -319,7 +339,7 @@ async fn enrollment_with_the_openbao_write_policy_cannot_read_the_key() {
         "provider-enrollment",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../../devops/openbao/policies/control-plane-write.hcl"
+            "/../../../../devops/openbao/policies/static-secret-write.hcl"
         )),
     )
     .await;
@@ -331,6 +351,35 @@ async fn enrollment_with_the_openbao_write_policy_cannot_read_the_key() {
     .unwrap();
     history.enroll(&slot, &store, material()).await.unwrap();
     assert!(history.active_entry(&slot).await.is_ok());
-    let stored = CredentialRef::new(slot.identity, CredentialVersion::initial());
-    assert!(store.get(&stored).await.is_err());
+    assert!(
+        store
+            .get_static(
+                &slot.key,
+                CredentialVersion::initial(),
+                &AuditCorrelationId::new("test-read").unwrap()
+            )
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn competing_enrollments_allow_only_one_create_and_activation() {
+    let (_server, history, stream) = setup().await;
+    let account = tenant();
+    let plan = parse(&proposed(&account));
+    let policy = policies(&plan.policy_document().unwrap());
+    let slot = plan.authorize(&owners(&account), &policy).unwrap();
+    let store = InMemorySecretStore::default();
+    let (first, second) = tokio::join!(
+        history.enroll(&slot, &store, material()),
+        history.enroll(&slot, &store, material()),
+    );
+    assert_ne!(first.is_ok(), second.is_ok());
+    assert_eq!(store.correlation_ids().await.len(), 1);
+    assert_eq!(stream.get_info().await.unwrap().state.messages, 2);
+    assert_eq!(
+        history.active_version(&account, &slot.key).await.unwrap(),
+        Some(CredentialVersion::initial())
+    );
 }

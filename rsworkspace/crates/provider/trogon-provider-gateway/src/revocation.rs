@@ -6,8 +6,8 @@ use std::time::Duration;
 use grpc_nats_micro::{ContentType, ServiceFault};
 use serde::Deserialize;
 use trogon_decider_runtime::{CommandId, StreamPosition};
-use trogon_provider_gateway::provider_connection::commands::{RevokeProviderConnection, domain::ProviderConnectionId};
-use trogon_provider_gateway::provider_connection::management::{
+use trogon_model_access::provider_connection::commands::{RevokeProviderConnection, domain::ProviderConnectionId};
+use trogon_model_access::provider_connection::management::{
     ProviderConnectionManagement, ProviderConnectionManagementError as Error,
 };
 use trogonai_proto::google::rpc::Code;
@@ -17,9 +17,8 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{
 };
 
 use crate::connection_status::{Grant, PREFIX, STREAM, valid_scope};
+use crate::constants::REVOCATION_METHOD;
 use crate::settings_rpc::{self, Caller, SettingsError, fault, unavailable};
-
-pub(crate) const METHOD: &str = "RevokeConnection";
 
 // A status access file must never double as a write grant.
 #[derive(Deserialize)]
@@ -87,7 +86,7 @@ impl Revocations {
 
 impl settings_rpc::Operation for Revocations {
     const SERVICE: &'static str = "ProviderRevocationService";
-    const METHOD: &'static str = METHOD;
+    const METHOD: &'static str = REVOCATION_METHOD;
     const DESCRIPTION: &'static str = "Permanently revokes provider connections";
     const TIMEOUT: Duration = Duration::from_secs(30);
 

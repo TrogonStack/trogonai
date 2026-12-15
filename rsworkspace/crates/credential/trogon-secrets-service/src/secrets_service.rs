@@ -481,23 +481,39 @@ impl SecretsService {
             .await
             .map_err(SecretsServiceError::Connect)?;
         let jetstream = async_nats::jetstream::new(client.clone());
-        let stream = tokio::select! {
-            biased;
-            () = shutdown.cancelled() => return Ok(()),
-            stream = jetstream.get_stream(config.credential_stream.as_str()) => stream,
-        }
-        .map_err(|source| SecretsServiceError::CredentialStream {
-            stream: config.credential_stream.clone(),
-            source,
-        })?;
-        let invalidation = tokio::select! {
-            biased;
-            () = shutdown.cancelled() => return Ok(()),
-            invalidation = jetstream.get_stream(INVALIDATION_STREAM) => invalidation,
-        }
-        .map_err(SecretsServiceError::InvalidationStream)?;
-        InvalidationStream::validate(config.invalidation_stream_replicas, &invalidation.cached_info().config)
-            .map_err(SecretsServiceError::InvalidationStreamMismatch)?;
+        let static_history = if sources.policies.has_static() {
+            Some(tokio::select! {
+                biased;
+                () = shutdown.cancelled() => return Ok(()),
+                result = crate::provider_key::History::open(jetstream.clone()) =>
+                    result.map_err(SecretsServiceError::StaticHistory)?,
+            })
+        } else {
+            None
+        };
+        // Static-only deployments have no ingress stream or invalidation consumer.
+        let stream = if sources.policies.needs_credential_stream() {
+            let stream = tokio::select! {
+                biased;
+                () = shutdown.cancelled() => return Ok(()),
+                stream = jetstream.get_stream(config.credential_stream.as_str()) => stream,
+            }
+            .map_err(|source| SecretsServiceError::CredentialStream {
+                stream: config.credential_stream.clone(),
+                source,
+            })?;
+            let invalidation = tokio::select! {
+                biased;
+                () = shutdown.cancelled() => return Ok(()),
+                invalidation = jetstream.get_stream(INVALIDATION_STREAM) => invalidation,
+            }
+            .map_err(SecretsServiceError::InvalidationStream)?;
+            InvalidationStream::validate(config.invalidation_stream_replicas, &invalidation.cached_info().config)
+                .map_err(SecretsServiceError::InvalidationStreamMismatch)?;
+            Some(stream)
+        } else {
+            None
+        };
         let login = || {
             OpenBaoReleaseReader::login(
                 config.openbao_address.as_str(),
@@ -514,14 +530,20 @@ impl SecretsService {
                 .map_err(SecretsServiceError::OpenBaoLogin)
         };
         let listen = async {
-            InvalidationPublisher::new(stream.clone(), jetstream.clone(), sources.tenant_owners.clone())
+            let Some(stream) = stream.clone() else {
+                return Ok(None);
+            };
+            InvalidationPublisher::new(stream, jetstream.clone(), sources.tenant_owners.clone())
                 .listen(&shutdown)
                 .await
                 .map_err(SecretsServiceError::Publish)
         };
-        let (Some(store), Some(publisher)) = tokio::try_join!(log_in, listen)? else {
+        let (Some(store), publisher) = tokio::try_join!(log_in, listen)? else {
             return Ok(());
         };
+        if stream.is_some() && publisher.is_none() {
+            return Ok(());
+        }
         let stamper = Stamper::new(SystemClock, UuidV7Generator);
         let writer = AuditWriter::new(
             JetStreamSink::with_defaults(jetstream),
@@ -531,15 +553,18 @@ impl SecretsService {
         );
         let drain_shutdown = CancellationToken::new();
         let drain = writer.spawn_drain(drain_shutdown.clone());
-        let release = CredentialRelease::new(
+        let mut release = CredentialRelease::new(
             sources.tenant_owners,
             sources.policies,
-            JetStreamCredentialStates::new(stream),
+            stream.map(JetStreamCredentialStates::new),
             store,
             WriterReleaseAudit::new(writer),
             sources.sealer,
             SystemClock,
         );
+        if let Some(history) = static_history {
+            release = release.with_static_history(history);
+        }
         let admission_limit = config.admission_limit.get();
         info!(
             credential_stream = %config.credential_stream,
@@ -553,7 +578,15 @@ impl SecretsService {
                 until_either_stops(
                     &stopping,
                     |stop_releases| server.run(stop_releases),
-                    |stop_invalidation| publisher.run(stop_invalidation),
+                    |stop_invalidation| async move {
+                        match publisher {
+                            Some(publisher) => publisher.run(stop_invalidation).await,
+                            None => {
+                                stop_invalidation.cancelled().await;
+                                Ok(())
+                            }
+                        }
+                    },
                 )
                 .await
             },

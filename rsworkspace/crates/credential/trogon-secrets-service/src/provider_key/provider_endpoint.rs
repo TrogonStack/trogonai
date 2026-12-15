@@ -22,6 +22,17 @@ impl ProviderEndpoint {
         }
     }
 
+    pub(super) fn release_policy(
+        self,
+        key: &trogon_credential_domain::CredentialKey,
+    ) -> crate::release_policy_wire::ReleasePolicyWire {
+        crate::release_policy_wire::ReleasePolicyWire::for_static_bearer(
+            key,
+            self.host(),
+            vec!["model-access".to_owned(), "model-validator".to_owned()],
+        )
+    }
+
     pub(crate) fn host(self) -> &'static str {
         match self {
             Self::OpenAi => "api.openai.com",

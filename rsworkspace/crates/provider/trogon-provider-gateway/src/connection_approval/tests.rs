@@ -1,5 +1,5 @@
 use nkeys::KeyPair;
-use trogon_provider_gateway::provider_connection::bedrock;
+use trogon_model_access::provider_connection::bedrock;
 
 use super::*;
 use crate::test_registration::digest_for;

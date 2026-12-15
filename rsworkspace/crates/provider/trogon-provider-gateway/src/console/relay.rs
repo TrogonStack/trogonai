@@ -7,6 +7,7 @@ use buffa::Message;
 use connectrpc::{ConnectError, ErrorCode, Limits, RequestContext, Response, Router, ServiceResult, handler_fn};
 use grpc_nats_micro::{ContentType, ReplyError, status_codec::decode_reply};
 use serde::de::DeserializeOwned;
+use trogon_model_access::provider_connection::session_rpc;
 use trogon_nats::{DottedNatsToken, NatsConfig, connect_once_with_inbox_prefix};
 use trogon_secrets_client::TenantAccount;
 use trogonai_proto::model_access::provider_management::v1alpha1::{
@@ -15,24 +16,20 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{
     GetConnectionStatusRequest as Query, GetConnectionStatusResponse as View, ListEligibleCredentialsRequest as Lookup,
     ListEligibleCredentialsResponse as References, RegisterConnectionRequest as Registration,
     RegisterConnectionResponse as Registered, RevokeConnectionRequest as Revocation,
-    RevokeConnectionResponse as Revoked, ValidateConnectionRequest as Validation,
-    ValidateConnectionResponse as Validated,
+    RevokeConnectionResponse as Revoked, RunSessionTurnRequest, RunSessionTurnResponse,
+    ValidateConnectionRequest as Validation, ValidateConnectionResponse as Validated,
 };
 
+use super::constants::{
+    ACTIVATION_RPC, CREDENTIAL_RPC, ENROLLMENT_METHOD, ENROLLMENT_RPC, MAX_SESSION_REPLY_BYTES, REGISTRATION_RPC,
+    REVOCATION_RPC, SESSION_METHOD, SESSION_RPC, SESSION_SUBJECT, SESSION_TIMEOUT, STATUS_RPC, VALIDATION_RPC,
+};
 use super::{Sessions, same_origin};
-use crate::constants::{MAX_CONTROL_RECORD_BYTES, NATS_TIMEOUT};
-use crate::credential_directory::METHOD;
+use crate::constants::{
+    ACTIVATION_METHOD, CREDENTIAL_METHOD, MAX_CONTROL_RECORD_BYTES, NATS_TIMEOUT, REGISTRATION_METHOD,
+    REVOCATION_METHOD, STATUS_METHOD, VALIDATION_METHOD,
+};
 use crate::{activation, connection_status, registration, revocation, validation};
-
-const RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService";
-
-const REGISTRATION_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderRegistrationService";
-const VALIDATION_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderValidationService";
-const ACTIVATION_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderActivationService";
-const REVOCATION_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderRevocationService";
-const STATUS_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderConnectionStatusService";
-const ENROLLMENT_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderEnrollmentService";
-const ENROLL: &str = "EnrollApprovedCredential";
 
 pub(super) struct Relay {
     pub(super) tenant: TenantAccount,
@@ -108,6 +105,11 @@ impl Relay {
             let writer = writer.clone();
             async move { writer.revoke(ctx, request).await }
         });
+        let runner = browser.clone();
+        let turn = handler_fn(move |ctx: RequestContext, request: RunSessionTurnRequest| {
+            let runner = runner.clone();
+            async move { runner.run_turn(ctx, request).await }
+        });
         let enroll = handler_fn(move |ctx: RequestContext, request: Enrollment| {
             let browser = browser.clone();
             async move { browser.enroll(ctx, request).await }
@@ -116,20 +118,23 @@ impl Relay {
             .with_max_request_body_size(MAX_CONTROL_RECORD_BYTES as usize)
             .with_max_message_size(MAX_CONTROL_RECORD_BYTES as usize);
         Router::new()
-            .route(RPC, METHOD, lookup)
-            .with_route_limits(&format!("{RPC}/{METHOD}"), limits)
-            .route(STATUS_RPC, connection_status::METHOD, status)
-            .with_route_limits(&format!("{STATUS_RPC}/{}", connection_status::METHOD), limits)
-            .route(REGISTRATION_RPC, registration::METHOD, register)
-            .with_route_limits(&format!("{REGISTRATION_RPC}/{}", registration::METHOD), limits)
-            .route(VALIDATION_RPC, validation::METHOD, validate)
-            .with_route_limits(&format!("{VALIDATION_RPC}/{}", validation::METHOD), limits)
-            .route(ACTIVATION_RPC, activation::METHOD, activate)
-            .with_route_limits(&format!("{ACTIVATION_RPC}/{}", activation::METHOD), limits)
-            .route(REVOCATION_RPC, revocation::METHOD, revoke)
-            .with_route_limits(&format!("{REVOCATION_RPC}/{}", revocation::METHOD), limits)
-            .route(ENROLLMENT_RPC, ENROLL, enroll)
-            .with_route_limits(&format!("{ENROLLMENT_RPC}/{ENROLL}"), limits)
+            .route(CREDENTIAL_RPC, CREDENTIAL_METHOD, lookup)
+            .with_route_limits(&format!("{CREDENTIAL_RPC}/{CREDENTIAL_METHOD}"), limits)
+            .route(STATUS_RPC, STATUS_METHOD, status)
+            .with_route_limits(&format!("{STATUS_RPC}/{STATUS_METHOD}"), limits)
+            .route(REGISTRATION_RPC, REGISTRATION_METHOD, register)
+            .with_route_limits(&format!("{REGISTRATION_RPC}/{REGISTRATION_METHOD}"), limits)
+            .route(VALIDATION_RPC, VALIDATION_METHOD, validate)
+            .with_route_limits(&format!("{VALIDATION_RPC}/{VALIDATION_METHOD}"), limits)
+            .route(ACTIVATION_RPC, ACTIVATION_METHOD, activate)
+            .with_route_limits(&format!("{ACTIVATION_RPC}/{ACTIVATION_METHOD}"), limits)
+            .route(REVOCATION_RPC, REVOCATION_METHOD, revoke)
+            .with_route_limits(&format!("{REVOCATION_RPC}/{REVOCATION_METHOD}"), limits)
+            .route(ENROLLMENT_RPC, ENROLLMENT_METHOD, enroll)
+            .with_route_limits(&format!("{ENROLLMENT_RPC}/{ENROLLMENT_METHOD}"), limits)
+            .route(SESSION_RPC, SESSION_METHOD, turn)
+            // Connect unary limits apply to incoming bodies and decompressed requests.
+            .with_route_limits(&format!("{SESSION_RPC}/{SESSION_METHOD}"), limits)
     }
 }
 
@@ -160,6 +165,9 @@ impl BrowserRelay {
             let subject = format!("{tenant}.model_access.v1.{person}.{method}");
             let request = async_nats::Request::new().payload(body.into()).timeout(Some(timeout));
             let reply = client.send_request(subject, request).await.map_err(|_| unavailable())?;
+            if method == SESSION_SUBJECT && reply.payload.len() > MAX_SESSION_REPLY_BYTES {
+                return Err(ConnectError::new(ErrorCode::DataLoss, "oversize session response"));
+            }
             decode_reply(reply.headers.as_ref(), &reply.payload, ContentType::Protobuf).map_err(fault)
         };
         let result = tokio::time::timeout(timeout, request).await;
@@ -167,6 +175,23 @@ impl BrowserRelay {
             return Err(unauthenticated());
         }
         result.map_err(|_| unavailable())?
+    }
+
+    async fn run_turn(
+        &self,
+        ctx: RequestContext,
+        request: RunSessionTurnRequest,
+    ) -> ServiceResult<RunSessionTurnResponse> {
+        if !session_rpc::valid_request(&request) {
+            return Err(ConnectError::new(ErrorCode::InvalidArgument, "invalid session turn"));
+        }
+        let reply = self
+            .request(ctx, SESSION_SUBJECT, request.encode_to_vec(), SESSION_TIMEOUT)
+            .await?;
+        if !session_rpc::matches(&request, &reply) {
+            return Err(ConnectError::new(ErrorCode::DataLoss, "unexpected session response"));
+        }
+        Response::ok(reply)
     }
 
     async fn status(&self, ctx: RequestContext, query: Query) -> ServiceResult<View> {
@@ -329,7 +354,7 @@ impl BrowserRelay {
                     || !crate::connection_approval::valid_reference(&option.secret_ref)
                     || !crate::connection_approval::valid_name(&option.display_name)
                     || !connection_status::valid_scope(&query.parent_node_id, &option.connection_id)
-                    || option.served_model != trogon_provider_gateway::provider_connection::bedrock::MODEL
+                    || option.served_model != trogon_model_access::provider_connection::bedrock::MODEL
                     || !slots.insert(&option.secret_ref)
                     || !connections.insert(&option.connection_id)
             })

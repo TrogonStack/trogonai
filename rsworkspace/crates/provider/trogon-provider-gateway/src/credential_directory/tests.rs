@@ -3,8 +3,8 @@ use async_nats::jetstream;
 use buffa::Message;
 use grpc_nats_micro::{ReplyError, RequestMetadata, status_codec::decode_reply};
 use nkeys::KeyPair;
+use trogon_model_access::provider_connection::custody_inventory::CustodyEntry;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_provider_gateway::provider_connection::custody_inventory::CustodyEntry;
 
 fn subject(tenant: &str, person: &str) -> String {
     format!("{tenant}.model_access.v1.person.{person}.{SERVICE}.{METHOD}")

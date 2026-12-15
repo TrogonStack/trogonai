@@ -1,6 +1,6 @@
+use crate::provider_key::constants::{INVENTORY_PREFIX, INVENTORY_STREAM, STREAM, SUBJECTS};
 use async_nats::jetstream::stream::Config;
 use nkeys::KeyPair;
-use trogon_credential_aggregate::{CREDENTIAL_EVENT_SUBJECT_PREFIX, CREDENTIAL_STREAM};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_secret_store::InMemorySecretStore;
 use trogon_std::fs::MemFs;
@@ -9,8 +9,6 @@ use super::*;
 use crate::ServiceArgs;
 use crate::fixtures::{OWNER, service_settings::complete_env, tenant};
 
-const INVENTORY_STREAM: &str = "PROVIDER_CREDENTIAL_CUSTODY";
-const INVENTORY_PREFIX: &str = "model-access.custody.credentials";
 const PERSON: &str = "alice";
 
 struct Fixture {
@@ -75,7 +73,6 @@ impl Fixture {
         self.request
             .run(
                 context,
-                CREDENTIAL_STREAM,
                 || async { self.approve() },
                 async { Err::<InMemorySecretStore, _>(Error::Writer) },
                 async |_| Err(Error::Input),
@@ -188,12 +185,7 @@ async fn approved_bedrock_key_requires_the_planned_region_and_publishes_once() {
 async fn check_approved_enrollment(fixture: Fixture) {
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let context = server.jetstream().await;
-    let mut history = stream(
-        &context,
-        CREDENTIAL_STREAM,
-        format!("{CREDENTIAL_EVENT_SUBJECT_PREFIX}.>"),
-    )
-    .await;
+    let mut history = stream(&context, STREAM, SUBJECTS.to_owned()).await;
     assert!(matches!(fixture.recover(&context).await, Err(Error::History)));
     let mut inventory = stream(&context, INVENTORY_STREAM, format!("{INVENTORY_PREFIX}.*.*")).await;
     let store = InMemorySecretStore::default();
@@ -201,7 +193,6 @@ async fn check_approved_enrollment(fixture: Fixture) {
         .request
         .run(
             &context,
-            CREDENTIAL_STREAM,
             || async { fixture.approve() },
             async { Ok(store.clone()) },
             async |path| {
@@ -225,12 +216,7 @@ async fn check_approved_enrollment(fixture: Fixture) {
 async fn withdrawn_approval_after_input_or_after_create_never_publishes_a_reference() {
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let context = server.jetstream().await;
-    let mut history = stream(
-        &context,
-        CREDENTIAL_STREAM,
-        format!("{CREDENTIAL_EVENT_SUBJECT_PREFIX}.>"),
-    )
-    .await;
+    let mut history = stream(&context, STREAM, SUBJECTS.to_owned()).await;
     let mut inventory = stream(&context, INVENTORY_STREAM, format!("{INVENTORY_PREFIX}.*.*")).await;
     let fixture = Fixture::new();
     let store = InMemorySecretStore::default();
@@ -239,7 +225,6 @@ async fn withdrawn_approval_after_input_or_after_create_never_publishes_a_refere
         .request
         .run(
             &context,
-            CREDENTIAL_STREAM,
             || async {
                 let mut approval = fixture.approve()?;
                 if changed.load(std::sync::atomic::Ordering::SeqCst) {
@@ -260,7 +245,6 @@ async fn withdrawn_approval_after_input_or_after_create_never_publishes_a_refere
         .request
         .run(
             &context,
-            CREDENTIAL_STREAM,
             || async {
                 if !store.correlation_ids().await.is_empty() {
                     return Err(Error::Denied);
@@ -282,12 +266,7 @@ async fn withdrawn_approval_after_input_or_after_create_never_publishes_a_refere
 async fn late_withdrawal_stops_publication_and_a_reauthorized_retry_recovers_the_active_slot() {
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let context = server.jetstream().await;
-    let history = stream(
-        &context,
-        CREDENTIAL_STREAM,
-        format!("{CREDENTIAL_EVENT_SUBJECT_PREFIX}.>"),
-    )
-    .await;
+    let history = stream(&context, STREAM, SUBJECTS.to_owned()).await;
     let mut inventory = stream(&context, INVENTORY_STREAM, format!("{INVENTORY_PREFIX}.*.*")).await;
     let fixture = Fixture::new();
     let store = InMemorySecretStore::default();
@@ -295,7 +274,6 @@ async fn late_withdrawal_stops_publication_and_a_reauthorized_retry_recovers_the
         .request
         .run(
             &context,
-            CREDENTIAL_STREAM,
             || async {
                 if history.get_info().await.unwrap().state.messages == 2 {
                     return Err(Error::Denied);
@@ -332,12 +310,7 @@ async fn late_withdrawal_stops_publication_and_a_reauthorized_retry_recovers_the
 async fn matching_inventory_without_credential_history_cannot_initiate_a_new_write() {
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let context = server.jetstream().await;
-    let history = stream(
-        &context,
-        CREDENTIAL_STREAM,
-        format!("{CREDENTIAL_EVENT_SUBJECT_PREFIX}.>"),
-    )
-    .await;
+    let history = stream(&context, STREAM, SUBJECTS.to_owned()).await;
     let inventory = stream(&context, INVENTORY_STREAM, format!("{INVENTORY_PREFIX}.*.*")).await;
     let fixture = Fixture::new();
     let target = format!(
@@ -377,14 +350,9 @@ async fn check_writer_endpoint(fixture: Fixture) {
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let client = server.client().await;
     let context = async_nats::jetstream::new(client.clone());
-    stream(
-        &context,
-        CREDENTIAL_STREAM,
-        format!("{CREDENTIAL_EVENT_SUBJECT_PREFIX}.>"),
-    )
-    .await;
+    stream(&context, STREAM, SUBJECTS.to_owned()).await;
     let inventory = stream(&context, INVENTORY_STREAM, format!("{INVENTORY_PREFIX}.*.*")).await;
-    let history = History::open(context.clone(), CREDENTIAL_STREAM).await.unwrap();
+    let history = History::open(context.clone()).await.unwrap();
     let slot = fixture.approve().unwrap().slot;
     history
         .enroll(&slot, &InMemorySecretStore::default(), fixture_key().unwrap())

@@ -21,6 +21,7 @@ include!("trogonai.model_access.provider_management.v1alpha1.views.rs");
 include!("trogonai.model_access.provider_management.v1alpha1.management.rs");
 include!("trogonai.model_access.provider_management.v1alpha1.registration_service.rs");
 include!("trogonai.model_access.provider_management.v1alpha1.revocation_service.rs");
+include!("trogonai.model_access.provider_management.v1alpha1.session_service.rs");
 include!("trogonai.model_access.provider_management.v1alpha1.validation_service.rs");
 #[allow(
     non_camel_case_types,
@@ -153,6 +154,8 @@ pub mod __buffa {
         reg.register_json_any(super::__REGISTER_CONNECTION_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__REVOKE_CONNECTION_REQUEST_JSON_ANY);
         reg.register_json_any(super::__REVOKE_CONNECTION_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__RUN_SESSION_TURN_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__RUN_SESSION_TURN_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__VALIDATE_CONNECTION_REQUEST_JSON_ANY);
         reg.register_json_any(super::__VALIDATE_CONNECTION_RESPONSE_JSON_ANY);
     }

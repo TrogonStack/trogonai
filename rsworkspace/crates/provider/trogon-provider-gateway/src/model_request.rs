@@ -8,20 +8,20 @@ use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use trogon_credential_domain::{AuditCorrelationId, CredentialId, CredentialKey, CredentialOwnerId, RuntimeServiceId};
 use trogon_decider::{Decider, evaluate_decision};
-use trogon_nats::{NatsAuth, NatsConfig, NatsTls};
-use trogon_provider_gateway::provider_connection::commands::domain::{
+use trogon_model_access::provider_connection::commands::domain::{
     CredentialBindingId, ProviderConnectionId, Sha256Digest,
 };
-use trogon_provider_gateway::provider_connection::commands::{ProviderConnectionState, RegisterProviderConnection};
-use trogon_provider_gateway::provider_connection::credential_release::{
+use trogon_model_access::provider_connection::commands::{ProviderConnectionState, RegisterProviderConnection};
+use trogon_model_access::provider_connection::credential_release::{
     ModelCredentialBinding, ModelCredentialMapping, ModelCredentialMappings, ModelCredentialRelease,
 };
-use trogon_provider_gateway::provider_connection::custody_inventory::ProviderCustodyInventory;
-use trogon_provider_gateway::provider_connection::history::ProviderConnectionHistory;
-use trogon_provider_gateway::provider_connection::transport::{
+use trogon_model_access::provider_connection::custody_inventory::ProviderCustodyInventory;
+use trogon_model_access::provider_connection::history::ProviderConnectionHistory;
+use trogon_model_access::provider_connection::transport::{
     ProviderResponse, ProviderTransport, ProviderTransportError,
 };
-use trogon_provider_gateway::provider_connection::validation::ProviderValidationReceipts;
+use trogon_model_access::provider_connection::validation::ProviderValidationReceipts;
+use trogon_nats::{NatsAuth, NatsConfig, NatsTls};
 use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService, ServiceXkey, TenantAccount};
 use trogon_std::env::SystemEnv;
 use trogon_std::time::SystemClock;
@@ -370,7 +370,7 @@ fn configured_uri(state: &ProviderConnectionState, model: &str, management: bool
             && configuration.supported_protocols[0].as_known() == Some(v1alpha1::ProviderProtocol::BedrockConverse)
             && configuration.allowed_models.len() == 1
         {
-            return trogon_provider_gateway::provider_connection::bedrock::converse_uri(&endpoint.base_url, model)
+            return trogon_model_access::provider_connection::bedrock::converse_uri(&endpoint.base_url, model)
                 .ok_or(ModelRequestError::RouteDenied);
         }
         return Err(ModelRequestError::RouteDenied);

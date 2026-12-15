@@ -8,7 +8,7 @@ use grpc_nats_micro::{ContentType, ServiceFault};
 use serde::Deserialize;
 use trogon_credential_domain::RuntimeServiceId;
 use trogon_decider_runtime::{CommandId, StreamPosition};
-use trogon_provider_gateway::provider_connection::{
+use trogon_model_access::provider_connection::{
     credential_release::ModelCredentialValidation,
     custody_inventory::{CustodyInventoryError, ProviderCustodyInventory},
     management::ProviderConnectionManagement,
@@ -24,10 +24,9 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{
 
 use crate::connection_approval::Approval;
 use crate::connection_status::{PREFIX, STREAM, valid_scope};
+use crate::constants::VALIDATION_METHOD;
 use crate::settings_rpc::{self, Caller, SettingsError, fault, unavailable};
 use commands::Commands;
-
-pub(crate) const METHOD: &str = "ValidateConnection";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -238,7 +237,7 @@ impl Validations {
 
 impl settings_rpc::Operation for Validations {
     const SERVICE: &'static str = "ProviderValidationService";
-    const METHOD: &'static str = METHOD;
+    const METHOD: &'static str = VALIDATION_METHOD;
     const DESCRIPTION: &'static str = "Validates a pending provider connection";
     const TIMEOUT: Duration = Duration::from_secs(30);
 

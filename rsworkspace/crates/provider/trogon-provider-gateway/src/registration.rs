@@ -6,7 +6,7 @@ use std::time::Duration;
 use grpc_nats_micro::{ContentType, ServiceFault};
 use serde::Deserialize;
 use trogon_decider_runtime::CommandId;
-use trogon_provider_gateway::provider_connection::{
+use trogon_model_access::provider_connection::{
     custody_inventory::{CustodyInventoryError, ProviderCustodyInventory},
     management::{ProviderConnectionManagement, ProviderConnectionManagementError as Error},
     validator::is_dated_model,
@@ -19,9 +19,8 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{
 use crate::connection_approval::{Approval, valid_reference};
 use crate::connection_status::{PREFIX, STREAM, valid_scope};
 
+use crate::constants::REGISTRATION_METHOD;
 use crate::settings_rpc::{self, Caller, SettingsError, fault, unavailable};
-
-pub(crate) const METHOD: &str = "RegisterConnection";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,7 +65,7 @@ pub(crate) fn parse(request: &Request) -> Option<CommandId> {
         || !valid_reference(&request.secret_ref)
         || request.served_model.len() > 256
         || !(is_dated_model(&request.served_model)
-            || request.served_model == trogon_provider_gateway::provider_connection::bedrock::MODEL)
+            || request.served_model == trogon_model_access::provider_connection::bedrock::MODEL)
     {
         return None;
     }
@@ -102,7 +101,7 @@ impl Registrations {
 
 impl settings_rpc::Operation for Registrations {
     const SERVICE: &'static str = "ProviderRegistrationService";
-    const METHOD: &'static str = METHOD;
+    const METHOD: &'static str = REGISTRATION_METHOD;
     const DESCRIPTION: &'static str = "Registers pending provider connections";
     const TIMEOUT: Duration = Duration::from_secs(30);
 

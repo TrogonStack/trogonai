@@ -107,7 +107,9 @@ pub(super) async fn check_register(
     let mut foreign = register();
     foreign.headers_mut().remove(header::ORIGIN);
     send(app, foreign, StatusCode::FORBIDDEN).await;
-    let missing = URL_SAFE_NO_PAD.encode([1u8; 32]);
+    // The Bedrock directory test already published the first alternate
+    // reference. Use a distinct one that has no custody inventory entry.
+    let missing = URL_SAFE_NO_PAD.encode([2u8; 32]);
     for denied in [
         grant.replace(person.id().as_str(), "another"),
         grant.replace(tenant.as_str(), &KeyPair::new_account().public_key()),

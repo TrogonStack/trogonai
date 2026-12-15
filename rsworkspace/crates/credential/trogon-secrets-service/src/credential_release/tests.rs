@@ -37,6 +37,17 @@ enum TestStore {
     VerifierOnly,
 }
 
+impl trogon_secret_store::StaticSecretRead for TestStore {
+    async fn get_static(
+        &self,
+        _: &trogon_credential_domain::CredentialKey,
+        _: CredentialVersion,
+        _: &AuditCorrelationId,
+    ) -> Result<SecretString, SecretStoreError> {
+        panic!("ordinary credentials must never use the static store")
+    }
+}
+
 impl SecretStoreCorrelatedGet for TestStore {
     type Error = SecretStoreError;
 

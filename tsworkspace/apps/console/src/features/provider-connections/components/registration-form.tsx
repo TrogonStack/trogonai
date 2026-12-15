@@ -48,7 +48,7 @@ import {
   selectableOutputLimits,
   selectableProtocols,
 } from '../domain/labels';
-import { encodeGatewayRegistration } from '../domain/registration-export';
+import { encodeProviderRegistration } from '../domain/registration-export';
 import { endpointHost } from '../domain/view';
 import { withProtocolAuthorization } from '../forms/binding';
 import { applyPreset, presets, type Preset } from '../forms/presets';
@@ -344,7 +344,7 @@ export function RegistrationForm({
       const selectedImport = binding.kind === 'stored-api-key' && binding.secretRef === importState.current.reference;
       const importGeneration = importState.current.generation;
       if (selectedImport && meta.action === 'register' && !client.listEligibleCredentials) {
-        setOperatorError('Download the gateway registration to use the imported custody reference.');
+        setOperatorError('Download the provider registration to use the imported custody reference.');
         return;
       }
       if (
@@ -369,7 +369,7 @@ export function RegistrationForm({
 
       if (meta.action === 'download') {
         try {
-          const bytes = await encodeGatewayRegistration(draft);
+          const bytes = await encodeProviderRegistration(draft);
           if (
             selectedImport &&
             (importState.current.generation !== importGeneration ||
@@ -388,7 +388,7 @@ export function RegistrationForm({
           setTimeout(() => URL.revokeObjectURL(href), 0);
         } catch (error) {
           setOperatorError(
-            error instanceof Error ? error.message : 'The gateway registration could not be downloaded.',
+            error instanceof Error ? error.message : 'The provider registration could not be downloaded.',
           );
         }
         return;
@@ -470,7 +470,8 @@ export function RegistrationForm({
           <FaultAlert error={submitError} title="The registration was rejected" />
           {client.mode === 'demo' ? (
             <p className="text-muted-foreground text-sm">
-              Register connection saves a demo entry. Download gateway registration creates the file for the gateway.
+              Register connection saves a demo entry. Download provider registration creates a file for the Model Access
+              CLI.
             </p>
           ) : null}
           {operatorError ? (
@@ -830,8 +831,8 @@ export function RegistrationForm({
                 const importId = 'initial-custody-reference-file';
                 const importHint =
                   importedReference && binding.secretRef === importedReference
-                    ? 'Imported custody reference selected for gateway download.'
-                    : 'Choose a gateway custody reference file for this connection.';
+                    ? 'Imported custody reference selected for provider registration.'
+                    : 'Choose a provider custody reference file for this connection.';
                 return (
                   <>
                     <BindingFields
@@ -981,7 +982,7 @@ export function RegistrationForm({
                   onClick={() => submit('download')}
                 >
                   <DownloadIcon data-icon="inline-start" />
-                  Download gateway registration
+                  Download provider registration
                 </Button>
                 <Button type="submit" size="lg" disabled={submitting}>
                   {submitting ? 'Submitting...' : 'Register connection'}

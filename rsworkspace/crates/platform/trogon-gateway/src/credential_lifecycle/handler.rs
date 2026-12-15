@@ -268,10 +268,6 @@ pub(crate) fn activation_recovery_command(
     match state.state.as_ref() {
         Some(CredentialStateSnapshotCase::PendingWrite(pending)) => {
             let credential = pending_write_credential_ref(stream_id, pending, destroyed_version)?;
-            // Provider enrollment requires a confirmed write by the custody service.
-            if credential.source().is_model_provider() {
-                return Ok(None);
-            }
             Ok(Some(CredentialActivationRecoveryCommand::Write(
                 RecoverCredentialWriteActivation::new(credential),
             )))
@@ -281,10 +277,6 @@ pub(crate) fn activation_recovery_command(
                 .map_err(CredentialActivationRecoveryPlanError::InvalidState)?;
             let current_ref =
                 active_credential_ref(active).map_err(CredentialActivationRecoveryPlanError::InvalidState)?;
-            // Provider enrollment requires a confirmed write by the custody service.
-            if current_ref.source().is_model_provider() {
-                return Ok(None);
-            }
             Ok(Some(CredentialActivationRecoveryCommand::Rotation(
                 RecoverCredentialRotationActivation::new(current_ref),
             )))

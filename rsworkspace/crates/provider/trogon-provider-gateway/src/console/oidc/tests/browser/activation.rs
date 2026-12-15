@@ -4,7 +4,7 @@ use crate::{
     settings_rpc::Caller,
     validation::commands,
 };
-use trogon_provider_gateway::provider_connection::{
+use trogon_model_access::provider_connection::{
     commands::domain::{ProviderConnectionId, ProviderValidationId},
     management::ProviderConnectionManagement,
     validation::{PROVIDER_VALIDATION_STREAM, PROVIDER_VALIDATION_SUBJECTS},

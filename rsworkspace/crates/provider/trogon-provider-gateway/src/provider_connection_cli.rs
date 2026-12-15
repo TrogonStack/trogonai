@@ -9,18 +9,18 @@ use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 use trogon_credential_domain::RuntimeServiceId;
 use trogon_decider_runtime::{CommandId, StreamPosition};
-use trogon_nats::NatsConfig;
-use trogon_provider_gateway::provider_connection::commands::domain::ProviderValidationId;
-use trogon_provider_gateway::provider_connection::commands::{
+use trogon_model_access::provider_connection::commands::domain::ProviderValidationId;
+use trogon_model_access::provider_connection::commands::{
     ActivateProviderConnection, RegisterProviderConnection, RevokeProviderConnection,
 };
-use trogon_provider_gateway::provider_connection::credential_release::ModelCredentialValidation;
-use trogon_provider_gateway::provider_connection::custody_inventory::{CustodyEntry, ProviderCustodyInventory};
-use trogon_provider_gateway::provider_connection::management::{
+use trogon_model_access::provider_connection::credential_release::ModelCredentialValidation;
+use trogon_model_access::provider_connection::custody_inventory::{CustodyEntry, ProviderCustodyInventory};
+use trogon_model_access::provider_connection::management::{
     ProviderConnectionManagement, ProviderConnectionManagementError,
 };
-use trogon_provider_gateway::provider_connection::validation::ProviderValidationReceipts;
-use trogon_provider_gateway::provider_connection::validator::{ApprovedOpenAiModel, OpenAiResponsesValidator};
+use trogon_model_access::provider_connection::validation::ProviderValidationReceipts;
+use trogon_model_access::provider_connection::validator::{ApprovedOpenAiModel, OpenAiResponsesValidator};
+use trogon_nats::NatsConfig;
 use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService, TenantAccount};
 use trogon_std::env::SystemEnv;
 use trogon_std::time::SystemClock;

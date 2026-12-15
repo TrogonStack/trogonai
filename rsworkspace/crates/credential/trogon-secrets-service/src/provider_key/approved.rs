@@ -12,14 +12,13 @@ use std::path::{Component, Path, PathBuf};
 use async_nats::jetstream::Context;
 use serde::Deserialize;
 use trogon_identity_types::SubjectPrincipal;
-use trogon_secret_store::{SecretStoreCreate, SecretStoreMetadata};
+use trogon_secret_store::StaticSecretStore;
 use trogon_std::fs::SystemFs;
 use trogon_std::{ReadFile, SecretString};
 
+use super::constants::MAX_APPROVAL_BYTES;
 use super::{Error, History, Plan, ProviderEndpoint, inventory, plan::Authorized, read_key};
 use crate::{ServiceConfig, StaticReleasePolicies, StaticTenantOwners, TenantAccount};
-
-const MAX_APPROVAL_BYTES: u64 = 64 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -118,26 +117,25 @@ impl Request {
     async fn run<S, F>(
         &self,
         context: &Context,
-        stream: &str,
         authorize: impl Fn() -> F + Sync,
         login: impl Future<Output = Result<S, Error>>,
         load_key: impl AsyncFnOnce(PathBuf) -> Result<SecretString, Error>,
     ) -> Result<(), Error>
     where
-        S: SecretStoreCreate + SecretStoreMetadata,
+        S: StaticSecretStore,
         F: Future<Output = Result<Approval, Error>> + Send,
     {
         let approved = authorize().await?;
         let slot = &approved.slot;
         let recheck = || async {
             let current = authorize().await?;
-            if current.key_file != approved.key_file || current.slot.identity != slot.identity {
+            if current.key_file != approved.key_file || current.slot.key != slot.key {
                 return Err(Error::Denied);
             }
             Ok(())
         };
         let published = inventory::preflight(context, &self.tenant, &self.reference, &slot.entry()).await?;
-        let history = History::open(context.clone(), stream).await?;
+        let history = History::open(context.clone()).await?;
         let entry = match history.enrollment(slot).await? {
             Some(active) => active,
             None if published => return Err(Error::Occupied),
@@ -185,13 +183,7 @@ pub(super) async fn enroll(
         }
     };
     request
-        .run(
-            context,
-            config.credential_stream.as_str(),
-            authorize,
-            super::login_writer(config),
-            mounted_key,
-        )
+        .run(context, authorize, super::login_writer(config), mounted_key)
         .await
 }
 

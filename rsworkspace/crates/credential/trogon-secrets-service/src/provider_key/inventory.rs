@@ -5,10 +5,8 @@ use async_nats::jetstream::{Context, stream::LastRawMessageErrorKind};
 use trogon_decider_nats::require_protected_history;
 
 use super::Error;
+use super::constants::{INVENTORY_PREFIX as PREFIX, INVENTORY_STREAM as STREAM};
 use crate::TenantAccount;
-
-const STREAM: &str = "PROVIDER_CREDENTIAL_CUSTODY";
-const PREFIX: &str = "model-access.custody.credentials";
 
 // Match the directory's strict record decoding, including duplicate fields.
 #[derive(serde::Deserialize, PartialEq)]

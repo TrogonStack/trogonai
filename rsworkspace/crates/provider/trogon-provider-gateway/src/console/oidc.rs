@@ -11,8 +11,7 @@ use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
 use trogon_secrets_client::TenantAccount;
 use url::Url;
 
-const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
-const MAX_ISSUANCE_AGE: Duration = Duration::from_secs(300);
+use super::constants::{MAX_DOCUMENT_BYTES, MAX_ISSUANCE_AGE};
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum OidcError {

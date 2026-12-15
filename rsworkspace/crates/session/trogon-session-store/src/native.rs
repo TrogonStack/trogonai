@@ -61,7 +61,7 @@ impl SessionStreamProfile {
         &self,
         js: jetstream::Context,
         snapshots_bucket: &str,
-    ) -> Result<impl StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static, SessionNativeError> {
+    ) -> Result<impl StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static + use<>, SessionNativeError> {
         self.attach(js, snapshots_bucket).await
     }
 

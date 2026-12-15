@@ -11,21 +11,21 @@ import { isOpaqueRef } from '@/features/secrets/domain/secret-ref';
 
 import { buildRegistration, type RegistrationDraft } from './draft';
 
-export function gatewayRegistrationIssue(draft: RegistrationDraft): string | undefined {
+export function providerRegistrationIssue(draft: RegistrationDraft): string | undefined {
   if (draft.accessScope !== ProviderAccessScope.MANAGED || draft.endpoint.kind !== 'network') {
-    return 'Gateway registration requires a managed network endpoint.';
+    return 'Provider registration requires a managed network endpoint.';
   }
   if (draft.providerId !== 'openai' || draft.endpoint.baseUrl !== 'https://api.openai.com/v1') {
-    return 'Gateway validation requires the official OpenAI API endpoint.';
+    return 'Provider validation requires the official OpenAI API endpoint.';
   }
   if (draft.protocols.length !== 1 || draft.protocols[0] !== ProviderProtocol.OPENAI_RESPONSES) {
-    return 'Select OpenAI Responses as the only protocol for this gateway registration.';
+    return 'Select OpenAI Responses as the only protocol for this provider registration.';
   }
   if (draft.models.length !== 1 || !draft.models[0]?.catalogPin) {
-    return 'Select exactly one model with a catalog pin for this gateway registration.';
+    return 'Select exactly one model with a catalog pin for this provider registration.';
   }
   if (draft.routingPolicy.eligibility !== ProviderRoutingEligibility.ENABLED) {
-    return 'Enable routing eligibility for this gateway registration.';
+    return 'Enable routing eligibility for this provider registration.';
   }
   const model = draft.models[0];
   if (!model || !/^[A-Za-z0-9._-]+-\d{4}-\d{2}-\d{2}$/.test(model.identifier)) {
@@ -44,8 +44,8 @@ export function gatewayRegistrationIssue(draft: RegistrationDraft): string | und
   return undefined;
 }
 
-export async function encodeGatewayRegistration(draft: RegistrationDraft): Promise<Uint8Array> {
-  const issue = gatewayRegistrationIssue(draft);
+export async function encodeProviderRegistration(draft: RegistrationDraft): Promise<Uint8Array> {
+  const issue = providerRegistrationIssue(draft);
   if (issue) throw new Error(issue);
   return toBinary(RegisterProviderConnectionSchema, await buildRegistration(draft));
 }

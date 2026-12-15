@@ -57,6 +57,7 @@ export * from './gen/trogonai/model_access/provider_management/v1alpha1/presets_
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/pricing_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/registration_service_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/revocation_service_pb';
+export * from './gen/trogonai/model_access/provider_management/v1alpha1/session_service_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/validation_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/validation_service_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/views_pb';

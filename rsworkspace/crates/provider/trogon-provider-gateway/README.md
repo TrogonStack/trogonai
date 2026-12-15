@@ -1,4 +1,10 @@
-# Provider gateway reference
+# Model Access operator and Console reference
+
+The existing `trogon-provider-gateway` executable hosts the Console relay,
+operator commands and NATS adapters for [Model Access](../trogon-model-access/README.md).
+Its name is retained for deployment compatibility. The separate
+[webhook gateway](../../platform/trogon-gateway/README.md) handles inbound
+events only and has no role in provider enrollment, validation or inference.
 
 The HTTP listener serves operational endpoints. The `model-request` command
 runs one operator-scoped OpenAI Responses stream through an active Provider
@@ -235,13 +241,19 @@ Use a separate secrets-service configuration for the writer with these settings.
 - Configure the same tenant owners, policies and credential history as the
   release service. Enrollment resolves the service configuration without
   loading the release sealing key or minting a release token.
-- Use the OpenBao control-plane write AppRole with data creation and metadata
-  access. The writer needs no read permission on credential data.
+- Give the writer its own OpenBao AppRole with only
+  [static_secret_write](../../../../devops/openbao/policies/static-secret-write.hcl).
+  It may create a static value and read metadata. The release child uses
+  [secrets_service_release_read](../../../../devops/openbao/policies/secrets-service-release-read.hcl)
+  to read the current metadata and data. Preserve the generated
+  `static_secret = true` selector in the release policy.
 - Use authenticated NATS and OpenBao over TLS. Permit the writer to inspect
-  the credential stream, read its messages and append events for the approved
-  project. The stream defaults to `CREDENTIAL_EVENTS` with subject
-  `credentials.events.v1.>`. Apply the history protections described above,
-  including deletion and purge protection.
+  the `MODEL_ACCESS_CREDENTIALS` stream and append only to the approved
+  project's subjects. Provision it with the single filter
+  `model-access.events.credentials.>`, atomic publish, deletion and purge
+  protection, and no expiration, mirrors, sources or republishing. Grant
+  history reads to the writer and release workload. A static-only release
+  deployment does not open an ingress credential stream.
 
 Choose one enrollment path. For signed-in enrollment, keep the plan, provision
 the inventory stream below and skip to [Stage an approved enrollment](#stage-an-approved-enrollment).
@@ -593,9 +605,12 @@ query strings, cookies and redirect locations from proxy logs.
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderValidationService/ValidateConnection` for validation
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderActivationService/ActivateConnection` for activation
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderRevocationService/RevokeConnection` for revocation
+- `POST /trogonai.model_access.provider_management.v1alpha1.ProviderSessionService/RunSessionTurn` for one text prompt
 
-Allow enough time for each write or probe. The browser waits up to
-45 seconds, the relay up to 40 seconds and each writer up to 30 seconds.
+For writes and probes the browser waits up to 45 seconds, the relay up to
+40 seconds and each writer up to 30 seconds. A Session turn allows 75 seconds
+in the browser, 70 seconds in the relay and 65 seconds in the worker. Disable
+automatic retries at the proxy. A timeout can occur after a paid request.
 
 Register a public OIDC client with the exact callback URI
 `https://console.example/auth/callback`, substituting the deployed origin.
@@ -620,6 +635,8 @@ For activation, grant publish to
 `{tenant}.model_access.v1.person.*.ProviderActivationService.ActivateConnection`.
 For revocation, grant publish to
 `{tenant}.model_access.v1.person.*.ProviderRevocationService.RevokeConnection`.
+For a Session turn, grant publish to
+`{tenant}.model_access.v1.person.*.ProviderSessionService.RunSessionTurn`.
 Keep custody writes, stream access and secret exchange on separate identities.
 
 ```sh
@@ -652,6 +669,14 @@ To inspect a registered connection, enter the project and connection IDs
 and select **Check connection**. The revision identifies the last committed
 transition. Check again after an operator changes the connection. An active
 connection still requires separate Session authorization for inference.
+
+For an Active connection with a Ready Session, enter up to 3,072 UTF-8
+bytes in **Session prompt** and select **Send prompt**. The Console sends
+one request with a fresh turn ID and the revision you checked. It shows
+the recorded answer and provider-qualified model. To submit a new turn,
+check the connection again. If the result is uncertain, check Session
+history before sending another prompt. Signing out hides the response
+but cannot undo a provider charge.
 
 For a Pending connection, select **Validate connection** to send one
 short request to the configured provider. This can incur a charge. The connection remains
@@ -702,7 +727,7 @@ editor to configure one managed OpenAI Responses
 offering with a dated model name and its approved catalog pin. On the bearer
 binding, import `provider-credential.json` or enter the opaque reference. The
 import must match the connection's parent, provider, and endpoint. Use
-**Download gateway registration** to get the binary registration. Use its
+**Download provider registration** to get the binary registration. Use its
 connection and binding IDs and the model name in the route settings above.
 The Console's in-browser demo stores its own connection records.
 
@@ -740,7 +765,7 @@ trogon-provider-gateway provider-connection --settings model-route.toml \
 Validation sends a bounded request to the official OpenAI Responses endpoint
 with response storage disabled. It checks the returned model against the
 independent pin. This endpoint does not provide the stable subject evidence
-used by the gateway, so this workflow requires the subject to be omitted in
+used by Model Access, so this workflow requires the subject to be omitted in
 the registration. The receipt binds the observed credential version to the
 pending revision. Switch to the management workload's NATS identity before
 activation.
@@ -794,7 +819,7 @@ independent launch record and release registry. Never take these values
 from the request or evidence bucket. Return a revocable lease with a bounded
 deadline. Withdrawal or expiry during provider lookup rejects the result.
 
-The gateway calls `SessionRuntime::authorize_ready_evidence` and uses the
+Model Access calls `SessionRuntime::authorize_ready_evidence` and uses the
 opaque locator from that authorized Session history. Scope the lookup to
 the tenant, Session key and execution attempt and stream the entire object.
 Opening and reading share a five-second deadline. Empty objects and objects
@@ -810,7 +835,7 @@ workload must be trusted to read the entire bucket.
 In the trusted supervisor, bind `JetStreamReadyEvidencePublisher::bind`
 to the existing bucket, tenant and Session namespace. Use a dedicated
 identity with the reader permissions plus publication on
-`$O.<bucket>.C.*` and `$O.<bucket>.M.*`. Keep write access off the gateway
+`$O.<bucket>.C.*` and `$O.<bucket>.M.*`. Keep write access off the Model Access
 reader.
 
 For each execution attempt, the supervisor performs these steps.
@@ -836,17 +861,17 @@ For each execution attempt, the supervisor performs these steps.
 If the supervisor exits, end the attempt. A replacement starts with a fresh
 key and a new launch record.
 
-In the gateway, bind `JetStreamReadyEvidenceReader::bind` to the same
+In the Session host, bind `JetStreamReadyEvidenceReader::bind` to the same
 bucket, tenant and Session namespace. Give both the reader and the launch
 authority to `SessionRoutes::new`. Both adapters derive the object name with
 `ready_evidence_object_name`. The reader rejects links, inconsistent
 metadata, more than 64 chunks, extra chunks and changes of bucket identity.
 Rebind both adapters after replacing the bucket.
 
-The gateway compares the original bytes against the Ready claim's SHA-256
+Model Access compares the original bytes against the Ready claim's SHA-256
 digest before and after provider lookup. The v1 object contains exactly two
 64-byte detached signatures in supervisor then confirmation order. The
-gateway reconstructs both signed messages from the launch and Session,
+Model Access service reconstructs both signed messages from the launch and Session,
 checks the remote subject when recorded, and verifies both signatures.
 The snapshot exposes the RFC 7638 confirmation thumbprint, plan identity,
 launch and validated credential pin for grant admission.
@@ -996,6 +1021,41 @@ fails against a new ticket.
 
 ### Bind a managed Harness turn
 
+#### Serve a signed-in Session from the host
+
+The deployment that owns the Ready attempt starts
+`trogon_model_access::provider_connection::session_rpc::SessionWorker::run` with authenticated
+TLS NATS settings and its shutdown signal. This is a host library entry
+point. Starting the Console relay or running `model-request` alone does
+not install a worker.
+
+1. Call `SessionStorage::attach` with the approved launch, managed plan
+   admission and Session codec. It opens the existing Session writer,
+   snapshots, Ready evidence, connection history, validation receipts,
+   custody inventory and invocation ledger. Pass the resulting routes
+   and runtime to the worker alongside `ApprovedPrimaryAccess`.
+   Allow one current Session per tenant and
+   person. Grant the worker subscription to exactly
+   `{tenant}.model_access.v1.person.{id}.ProviderSessionService.RunSessionTurn`,
+   NATS micro discovery and bounded replies. Only the authenticated relay
+   may publish requests for that person.
+1. Supply `TurnHost` with the confirmed supervisor, installed driver release,
+   deployment audience, outcome writer, completion journal and custody
+   release client. Use independent sources for the installed release and
+   the policy approval. Supply `BoundHost` with the measured guest, a host
+   lease for this attempt, clock and workspace root.
+1. The worker checks the Ready proof, guest digest, model policy and
+   journal before subscribing. Both launch and policy leases must remain
+   live. Withdrawal, expiry or shutdown stops the worker. Install a new
+   worker for a new attempt.
+1. Each call checks the person, project, connection and revision before
+   recording the prompt and starting a generation. A repeated turn ID
+   can recover the same sealed completion. A recorded start without a
+   confirmed result cannot trigger another provider request. A changed
+   prompt with the same ID is rejected.
+
+#### Bind the primary backend
+
 Use `PrimaryGrant::bind_primary` for a Harness turn. The returned backend
 performs conversion, proof and dispatch itself. Keep the grant in an `Arc`
 until the operation ends. Dropping the final grant handle revokes open streams.
@@ -1112,13 +1172,19 @@ mise run harness:components
 cd rsworkspace
 mise exec -- env TROGONAI_AGENT_SKIP_COMPONENT_TESTS=0 \
   TROGONAI_AGENT_ALLOW_STALE_COMPONENTS=0 \
-  cargo test --locked -p trogon-provider-gateway --lib \
+  cargo test --locked -p trogon-model-access --lib \
   managed_session_delivers_through_bound_guest -- --ignored --nocapture
 ```
 
 Check the component provenance in the test output and require one passing
-test. The ordinary gateway suite exercises the host service without
-loading the guest. The explicit test loads the compiled guest and checks
+test. Cargo skips this test by default. Bazel builds the measured component
+and runs the guest test with the rest of the Model Access suite.
+
+```sh
+mise exec -- bazel test --config=ci //rsworkspace/crates/provider/trogon-model-access:trogon-model-access_test
+```
+
+The explicit test loads the compiled guest and checks
 the assistant output, the sealed Session result and one credential release
 for that generation. Two more turns stop after the provider receives the
 request, one by revoking the host lease and one by interrupting the guest.

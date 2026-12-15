@@ -8,7 +8,7 @@ use std::time::Duration;
 use grpc_nats_micro::{ContentType, ServiceFault};
 use serde::Deserialize;
 use trogon_decider_runtime::{CommandId, StreamPosition};
-use trogon_provider_gateway::provider_connection::{
+use trogon_model_access::provider_connection::{
     commands::{
         ActivateProviderConnection, ProviderConnectionState,
         domain::{ProviderConnectionId, ProviderValidationId},
@@ -27,10 +27,9 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{
 };
 
 use crate::connection_status::{Grant, PREFIX, STREAM, valid_scope};
+use crate::constants::ACTIVATION_METHOD;
 use crate::model_request::Route;
 use crate::settings_rpc::{self, Caller, SettingsError, fault, unavailable};
-
-pub(crate) const METHOD: &str = "ActivateConnection";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -217,7 +216,7 @@ impl Activations {
 
 impl settings_rpc::Operation for Activations {
     const SERVICE: &'static str = "ProviderActivationService";
-    const METHOD: &'static str = METHOD;
+    const METHOD: &'static str = ACTIVATION_METHOD;
     const DESCRIPTION: &'static str = "Activates a validated provider connection";
     const TIMEOUT: Duration = Duration::from_secs(30);
 

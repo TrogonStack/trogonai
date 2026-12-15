@@ -8,7 +8,6 @@ use trogon_credential_domain::{
 
 use super::ReleasePolicyEntryError;
 use super::constants::RELEASE_TTL_BOUND;
-use super::provider_key::ProviderEndpoint;
 
 /// One release policy as written.
 ///
@@ -18,6 +17,8 @@ use super::provider_key::ProviderEndpoint;
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReleasePolicyWire {
+    #[serde(default)]
+    pub(crate) static_secret: bool,
     owner_id: String,
     credential_id: String,
     runtime_services: Vec<String>,
@@ -32,12 +33,13 @@ pub(crate) struct ReleasePolicyWire {
 }
 
 impl ReleasePolicyWire {
-    pub(crate) fn for_provider(key: &CredentialKey, endpoint: ProviderEndpoint) -> Self {
+    pub(crate) fn for_static_bearer(key: &CredentialKey, host: &str, runtime_services: Vec<String>) -> Self {
         Self {
+            static_secret: true,
             owner_id: key.owner_id().as_str().to_owned(),
             credential_id: key.credential_id().to_string(),
-            runtime_services: vec!["model-access".to_owned(), "model-validator".to_owned()],
-            hosts: vec![endpoint.host().to_owned()],
+            runtime_services,
+            hosts: vec![host.to_owned()],
             headers: vec!["authorization".to_owned()],
             query_parameters: vec![],
             body_fields: vec![],
