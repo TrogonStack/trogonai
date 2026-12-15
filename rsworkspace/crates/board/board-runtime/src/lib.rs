@@ -52,6 +52,7 @@ pub mod lookup;
 mod lookup_index;
 pub mod pull_watchers;
 mod reactors;
+pub mod projects;
 mod requests;
 pub mod schedules;
 pub mod schema;
@@ -324,6 +325,7 @@ pub struct StoreHandles {
     views: keyed_streams::KeyedStreams,
     uploads: keyed_streams::KeyedStreams,
     github_automation: keyed_streams::KeyedStreams,
+    projects: keyed_streams::KeyedStreams,
     subscriptions: keyed_streams::KeyedStreams,
     inbox: keyed_streams::KeyedStreams,
     pub schemas: schema::Schemas,
@@ -417,6 +419,12 @@ impl Store {
                 stream.clone(),
                 snapshots.clone(),
                 constants::GITHUB_AUTOMATION_SCOPE,
+            ),
+            projects: keyed_streams::KeyedStreams::new(
+                js.clone(),
+                stream.clone(),
+                snapshots.clone(),
+                constants::PROJECTS_SCOPE,
             ),
             handles: handles::Handles::new(js.clone(), stream.clone(), snapshots.clone()),
             schemas,
