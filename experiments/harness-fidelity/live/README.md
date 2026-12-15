@@ -138,11 +138,11 @@ pair. A missing session record or digest fails the corresponding check.
 These checks never change the exact counts, request bodies or trace
 files. Neither count establishes that every tool behavior matches.
 
-### Run with paired host inputs
+## Run with paired host inputs
 
-Use this experiment to ask whether the agents produce exactly the same
-tool results when given the same session names, file locations, clock
-resolution and shell family. Keep the normal run above for measuring
+Compare the POST path and complete parsed request body throughout each
+script. Supply matching host inputs before either agent starts. This
+covers tool results, summary requests, recovery and both continuations. Keep the normal run above for measuring
 what an installed command produces with its own defaults.
 
 On macOS arm64 install Homebrew Bash 5 in the standard prefix. The
@@ -168,12 +168,16 @@ for i in 1 2 3 4; do
   if (( i % 2 == 0 )); then sides=(candidate reference); fi
   for side in "${sides[@]}"; do
     mise exec -- python3 -B "$live/collect.py" "$side" "$runs/$side-$i" \
-      --tool-outputs --pair "$pair" --bin-dir "$runs/bins" --revision "$revision"
+      --pair "$pair" --bin-dir "$runs/bins" --revision "$revision"
   done
   args+=(--reference "$runs/reference-$i" --candidate "$runs/candidate-$i")
 done
-mise exec -- python3 -B "$live/compare_runs.py" --tool-outputs "${args[@]}" > "$runs/report.json"
+mise exec -- python3 -B "$live/compare_runs.py" "${args[@]}" > "$runs/report.json"
 ```
+
+For just the tool output cases, add `--tool-outputs` to the
+`collect.py` and `compare_runs.py` commands. Keep the full set for
+request coverage.
 
 The collector derives new inputs from the pair label and case ID
 before either process runs. The same absolute directory name refers
@@ -201,12 +205,35 @@ receives the other agent's output.
   same path. The command, environment export order and output are left
   to Bash and the system utilities.
 
-The comparator rejects mismatched labels, repeated labels across
-trials and combinations of stock and controlled captures. Look for
-`paired-host-inputs-v1` in each build record. Use `same_output_items`
-for the exact result. Require `both_completed` and inspect session and
-recovery evidence too. The experiment does not measure fractional
-timing accuracy, random name generation or the default file layouts.
+### What the request controls change
+
+In `paired-host-inputs-v2`, the native examples pass host facts and
+grants to `open_with_host`. The project and home come from the restored
+tree. The trust choice comes from the run record. Pi receives the
+reference package location for its documentation links. FreeHand sees
+Linux 6.12.0, aarch64 and 2026-12-13 on both sides. Its status clock
+reports zero elapsed session time. Its command timer is separate.
+
+The candidate derives its cache partition normally. The fixture derives
+the same 16 bytes independently from the first half of SHA-256 over
+`responses-cache-v1`, a zero byte and the fixture session ID in UTF-8.
+It supplies those bytes to FreeHand's agent UUID source. For Pi, a
+test-only Node loader replaces the single SDK constructor binding
+`sessionId: sessionManager.getSessionId()` with the hyphenated routing
+ID and refuses an unexpected source layout. The session manager still
+owns the log and shell identity. This changes a reference input and
+does not test how the original SDK chooses that ID. No control reads
+the other process's trace or modifies an emitted request.
+
+Require `same_requests` for every case, `both_completed` and zero
+unpaired requests. Verify the per-request totals with
+`request_diagnostics.exact_requests`. The comparison rejects mixed
+control versions, stock/controlled pairs, mismatched or reused labels,
+redaction markers in v2 requests and missing budget digests. Historical
+v1 captures can be compared with each other. Keep `same_output_items`
+and the independent session and recovery checks separate. These runs
+do not measure header equality, fractional timing, random ID generation
+or the default file layouts.
 
 ## Compare descriptions from local source trees
 
@@ -245,8 +272,9 @@ request's effective `max_output_tokens`. The synthetic catalog allows
 up to 64,000 tokens. For a smaller context window the ceiling is the
 larger of 16,384 and the window minus 16,384. The driver rejects windows
 of 16,384 or less. A 32,000-token fixture can therefore request the full
-16,384-token summary. The runtime still lowers output limits when input
-consumes the remaining space. Compare the actual request fields.
+16,384-token summary. FreeHand can leave a catalog-default reply
+size to the Responses provider when input consumes the remaining space.
+Compare the actual request fields.
 
 ## Read the evidence
 
@@ -348,9 +376,9 @@ consumes the remaining space. Compare the actual request fields.
   demonstrate ordering in the follow-up, without proving concurrency.
   A successful answer alone cannot establish that a tool succeeded.
 
-The Linux and macOS environments, shell utilities, clock, generated
+In stock runs the Linux and macOS environments, shell utilities, clock, generated
 paths, and host trust integration differ. The reference receives the
-fixture trust choice. The candidate uses its existing workspace grants.
+fixture trust choice. The stock candidate uses its existing workspace grants.
 The scripts probe each case but leave some boundary values, repeated
 failures and persisted state unverified. The report therefore leaves
 `strict_score` unset. Use the [strict comparator](../comparator/README.md)

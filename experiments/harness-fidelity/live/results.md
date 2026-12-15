@@ -1,5 +1,95 @@
 # Paired FreeHand and Pi runs
 
+## Complete requests with paired host inputs
+
+Do the native styles send the same OpenAI Responses requests as the
+pinned agents when given matching host inputs? At `e85df4745a` every
+case matched on all four repeats with
+[paired host inputs v2](README.md#run-with-paired-host-inputs).
+
+| Exact comparison | FreeHand | Pi |
+| --- | ---: | ---: |
+| Cases matching the entire sequence in every trial | 28/28 | 23/23 |
+| Critical cases completed in every trial | 12/12 | 11/11 |
+| Requests across four trials | 4,280/4,280 | 236/236 |
+| Cases matching every retained tool output | 18/18 | 15/15 |
+| Cases matching workspace contents, answers and exit codes | 28/28 | 23/23 |
+
+Each pair includes the POST path and parsed JSON body. This preserves
+array order, argument strings, omitted fields, message roles, clocks,
+cache keys, prompts and tool schemas. HTTP headers, encoding whitespace
+and JSON object key order are outside the measurement. We compared
+516 retained bodies directly. For 4,000 calls in the FreeHand step-limit
+case we compared a SHA-256 digest of each complete sorted JSON body,
+the input count and the remaining fields. Both recorders checked all
+9,032 bodies before redaction or compaction and blocked none.
+
+We independently compared sorted JSON for each pair and checked all
+204 session partitions against their fixture inputs. The 4,504 keyed
+requests used the expected partition, including after resume. The 12
+Pi summary requests omitted the key. Every new trial changed every
+case's full request sequence on both sides. In memory, changing one
+input array or budget digest failed equality in all 4,516 pairs.
+Changing or adding a cache key separately failed all 4,516 comparisons.
+
+### Conditions and limits
+
+The experiment ran on 2026-12-15 from 06:17:39 to 06:37:32 UTC. FreeHand
+`67a968330f` and Pi `7cf495dd7a` ran in an offline Linux arm64 container.
+The native examples ran in a macOS arm64 sandbox. Each case used a
+fresh tree, the same synthetic model and scripted loopback replies.
+The references ran first for trials 1 and 3, followed by four concurrent
+native collectors, then the references for trials 2 and 4. Each collector
+ran its cases serially. Builds and a separate stock check overlapped.
+A diagnostic build also passed the short cases and the budget case
+separately. Its captures are excluded from the reported totals.
+
+| Build | SHA-256 |
+| --- | --- |
+| Reference image | `37b1a0d20113db206ce2d987cffb1a24b17711d581e326f7080d400335885db6` |
+| FreeHand example | `8cf8193cd023d0c13d38dba9907a11fd5bed1ef42c807c81c6e77e3a6584b729` |
+| Pi example | `4f3a431d30f2a474ddaee1d0dce8132cd491feaaf5798f917bb4d69009d41ccc` |
+
+The experiment controls session and recovery paths, platform facts,
+trust, grants, documentation locations, Bash family and timing. The
+reference bootstrap supplies FreeHand's agent UUID and a test loader
+changes the routing ID at Pi SDK construction. Both receive the cache
+partition derived from the same fixture session ID before execution.
+The candidate uses its normal partition function. No emitted request
+is rewritten. These controls isolate the resulting requests from
+independent ID generation. The result covers the combined settings.
+It cannot establish equivalent defaults, actual tool scheduling,
+persistence in every restart scenario or behavior on other protocols.
+
+### Independent stock sessions at the same revision
+
+A separate stock trial ran from 06:33:57 to 06:38:18 UTC. The native
+binaries and the pinned CLIs ran concurrently without paired controls.
+All 51 scripts completed with equal request counts, tool declarations,
+answers, exits and workspace files. All 2,258 request bodies passed the
+recorder checks. No complete request sequence matched.
+
+| Exact stock comparison | FreeHand | Pi |
+| --- | ---: | ---: |
+| Individual requests | 0/1,070 | 3/59 |
+| Cases with matching tool outputs | 12/18 | 13/15 |
+| Cases passing the separate run-dependent checks | 17/18 | 15/15 |
+
+All three Pi summaries matched, including their history. The remaining
+1,126 pairs used different session partitions. Paths and platform facts
+also appeared in instructions and input messages. Stock runs give the
+candidate workspace-only grants. The reference receives the fixture
+trust decision. Output differences included session and recovery paths,
+Pi environment order and FreeHand elapsed time. The FreeHand output
+recovery probe reported 0.0 and 0.2 seconds, outside the separate
+one-tenth tolerance. A single stock run under concurrent load cannot
+establish a timing distribution.
+
+Stock FreeHand binary SHA-256 was
+`cc35a1fc67e194824c15f093fa5e7849797aa2e0b9426ef2815bf5402c76d1a1`.
+Stock Pi binary SHA-256 was
+`ee8fd82550aeb143db9f6f6bdd163b70582a7cfcd6a5625bd05c9a08f25776ce`.
+
 ## Exact tool outputs with paired host inputs
 
 When both hosts supply the same names, clock resolution and shell

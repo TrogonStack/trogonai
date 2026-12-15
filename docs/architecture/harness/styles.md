@@ -7,10 +7,12 @@ That distinction affects the first request, the actions the model can take
 and the evidence it sees before deciding whether to stop.
 
 TrogonAI has a separate binary for each style. Both reuse the
-[production harness](/architecture/harness). **The current styles approximate
-their upstream agents.** [Paired runs](#what-the-paired-runs-showed)
-found differences in the requests, tool results and recovery behavior.
-We have no measured fidelity percentage for either style.
+[production harness](/architecture/harness). In the
+[controlled comparison](#what-the-paired-runs-showed), both styles
+matched every OpenAI Responses request for the scripted cases. Installed
+commands choose their own session identifiers, paths and host context.
+The experiment measures a specific configuration, with no overall
+fidelity score.
 
 ## Where configuration lives
 
@@ -132,8 +134,12 @@ error follows the normal retry policy.
 
 For an edit made by a tool, the retry can restore the request that
 preceded the editing call. The journal keeps the execution. The retry
-omits its result and explains the refusal separately on the user role.
-This prevents a result from appearing without its original call.
+omits that call and its result. FreeHand can now send a separate developer
+notice for a recognized validation failure. It builds the notice from
+a supported error type, message pattern and numeric input index.
+Unrecognized diagnostics retain the user role. Copying status text into
+a transcript gives it no developer authority. The hook distinguishes a
+live status from an imported copy by its origin and position.
 
 For an already accepted transcript, the hook can repair a missing
 tool result or remove an image the provider rejects. It sends one
@@ -207,7 +213,11 @@ a profile that uses a different endpoint.
 Both styles keep explicit tool choices. A parallelism preference on a
 model request does not authorize concurrent execution. Replay IDs refer
 to existing assistant items. A replay record cannot supply a new command
-or replace its arguments. The host derives the cache partition from a
+or replace its arguments. For a local Pi edit, the tool can present a
+repaired array on subsequent requests. Legacy fields remain visible
+as submitted. Execution and the journal keep the admitted call.
+
+The host derives the cache partition from a
 domain-separated digest of the session ID. Reopening a session keeps the
 partition. Starting another session changes it.
 
@@ -216,12 +226,12 @@ an optional ceiling for compaction. Its `SummaryPrompt` supplies system
 instructions and the requested checkpoint format. When a turn is still
 in progress, `active_prompt` asks for the earlier steps needed to
 understand the retained work. The two styles use a standalone request
-with no tools. The runtime still selects and quotes
-the history, so the text inside the conversation can differ. The model
-budget still applies, and
-the harness still accepts at most 2,048 tokens of handoff text. Extra
-output allowance can cover reasoning. A reduced limit near a full
-window can differ from the reference and counts as a request mismatch.
+with no tools. A `SplitSummary` supplies a transcript layout and the text
+around the handoff when a cut includes the first task. FreeHand renders
+individual JSON calls and typed developer statuses. Pi groups named
+arguments by assistant message. The runtime selects the source steps,
+keeps the recent exchanges intact and validates the resulting handoff
+against its 2,048-token budget. Extra output allowance can cover reasoning.
 
 ### Tool descriptions and schemas
 
@@ -277,7 +287,9 @@ The ordinary constructors retain their original schemas.
 The composition root sets `Style.turn_policy`. The runtime applies it
 after resolving the effective step limit. FreeHand lets repeated tool
 results consume the finite budget and returns `max_turns=N reached`
-when that budget runs out. The trace records the step limit. The caller
+when that budget runs out. Its silent step policy suppresses the
+intermediate stall reminder while retaining the stop. The trace
+records the step limit. The caller
 can distinguish this stop from an answer produced by the model.
 Token exhaustion, cancellation and exhausted permission recovery
 remain separate stops. The ordinary harness and unbounded Pi runs
@@ -285,9 +297,10 @@ keep their usual repeated-work guard.
 
 FreeHand retries a completed empty response up to twice, waiting
 200 milliseconds between attempts. The wait can be cancelled.
-The requests consume budget without inserting empty assistant messages.
-For a text response cut short by the output limit, the next request
-keeps the partial answer and asks the model to continue. An incomplete
+The requests consume budget and contribute to cumulative usage without
+inserting an empty assistant message or a separate status. For a text
+response cut short by the output limit, the next request keeps the
+partial answer and includes a runtime notice naming the output limit. An incomplete
 tool call cannot take that path.
 
 ### Keeping context during a long turn
@@ -299,8 +312,10 @@ window, input must exceed the window minus the reserve to trigger a
 summary. Before another call, Pi uses the previous reported input.
 FreeHand adds an estimate of the assistant text just produced. If the
 measured input would crowd out its requested answer, fallback can lower
-the answer cap to the remaining positive space. A full window still
-stops the request.
+the answer cap to the remaining positive space. With
+`ResponsesOutputLimit::ProviderWindow`, FreeHand lets the configured
+Responses endpoint fit a catalog-default reply to that space. Lower
+explicit limits still apply. A full window still stops the request.
 
 For example, with three long Bash exchanges, the first can go into a
 tool-free summary. The next request contains the handoff and the last
@@ -390,7 +405,14 @@ file take precedence over its matching main checkout file.
 
 The stock binaries grant access to the workspace only. Without a trust
 decision they can load guidance there. They do not assume access to a
-home directory or a parent checkout. A host can pass an explicit
+home directory or a parent checkout. To supply these inputs, pass
+`OpeningHost` to the style crate's `open_with_host` for both launch and
+resume. Set an explicit grant, trust decision and repository root. Add
+the agent directory and platform facts where available. A documentation
+path tells Pi where to point the model. It grants no file access.
+Skill directories and files must resolve within a grant.
+
+A host building its own style can also pass an explicit
 `InstructionDiscovery` and an `Opening` to `StyleSession::start_with_opening`
 or `resume_with_opening`. An untrusted project contributes no project
 guidance or skills. Granted user guidance can still apply.
@@ -401,8 +423,9 @@ locations.
 - FreeHand prefixes the first user message with the working directory,
   instructions and eligible skills. It limits each instruction file to
   40,000 characters. It checks `.agents/skills` then `.freehand/skills`,
-  preferring the later entry for duplicate names. A resumed session skips
-  the first-user prefix.
+  preferring the later entry for duplicate names. The `TaskFile` renderer
+  trims the opening task and adds a final newline. A resumed session
+  skips the first-user prefix.
 - Pi builds system sections and lists skills from `.pi/skills`. The first
   skill with a given name wins. A granted `.pi/SYSTEM.md` replaces the
   default preamble, tool list and rules. Guidance and the working directory
@@ -416,7 +439,8 @@ User directories, documentation paths and integration names still need
 explicit host input. The stock launchers do not grant these directories.
 
 To change formatting without changing which files the host may read,
-supply `OpeningKind::RenderedFirstUser` or `OpeningKind::RenderedSystem`.
+supply `OpeningKind::RenderedFirstUser`, `OpeningKind::TaskFile` or
+`OpeningKind::RenderedSystem`.
 The functions receive the selected files and visible skills. A disabled
 skill still wins a name collision under the selected precedence rule,
 so an older copy cannot silently reappear. Discovery-only constructors
@@ -632,9 +656,8 @@ execution. FreeHand measured elapsed time in completed seconds and Pi
 used Bash 5 on both hosts. The comparator kept every field, including
 the printed paths, environment order and duration.
 
-This measures the tool results under those conditions. It leaves
-fractional timing, default session layouts and full request equality
-as separate questions.
+This earlier experiment measured tool results. The full request
+experiment below also controls routing keys and opening context.
 
 At `e94166ad72`, the exact output items matched in 13/18 FreeHand
 cases and 13/15 Pi cases on all four repeats. Both styles printed their
@@ -651,6 +674,30 @@ exchange interval. This leaves the exact comparison unchanged. See
 the limits of each check.
 
 ### What the paired runs showed
+
+At `e85df4745a`, the complete sequences matched in 28/28 FreeHand
+and 23/23 Pi cases on each of four controlled trials. All 4,280 FreeHand
+and 236 Pi requests matched, including the tool-free summaries, retries,
+resume and the 1,000-step stop. The comparison checks the POST path
+and parsed body. It uses a digest of the full body for the long budget
+case. It excludes headers and JSON serialization differences.
+
+The test launchers supplied matching paths, platform facts, guidance
+grants, trust decisions and time inputs. Each pair shared a fresh routing
+identity. The reference bootstrap supplied FreeHand's UUID and a test
+loader changed the routing ID at Pi SDK construction. The native styles
+derived the key normally. The comparator kept the keys and history in
+the comparison. These conditions do not measure the default allocation
+of session identities. See `experiments/harness-fidelity/live/results.md`
+for the exact conditions and checks.
+
+In a separate stock trial at the same revision, the three Pi summaries
+matched. The other 1,126 request pairs used different cache keys.
+The installed commands also exposed independent paths, environment and
+timing. All 51 scripts completed with matching file contents, answers,
+tool declarations and exits. No entire stock sequence matched.
+
+### Earlier stock comparison
 
 At `3929a8c33d`, the stock binaries matched the ordered tool
 declarations in all 4,516 request pairs. This includes nested schemas
@@ -674,8 +721,8 @@ sessions. Sharing a fixed cache key would change session isolation.
 
 The FreeHand status probe matched the developer message on every run.
 All 20 summary calls matched their reference system instructions,
-checkpoint task and output ceiling. The history inside the request
-still differs. The stock launchers also lack user and ancestor grants,
+checkpoint task and output ceiling. The history inside those requests
+differed. The stock launchers also lack user and ancestor grants,
 and the untrusted FreeHand fixture did not reach the launcher as a
 trust decision. See `experiments/harness-fidelity/live/results.md` for
 the measured differences, conditions and limits of the comparison.
