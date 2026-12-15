@@ -11,7 +11,9 @@ mod shape;
 mod source;
 mod variables;
 
-pub use admission::{PlanAdmission, ReadyPlanIdentity};
+pub use admission::{
+    ManagedPlanAdmission, ManagedPlanSourceLease, ManagedReadyPlanIdentity, PlanAdmission, ReadyPlanIdentity,
+};
 pub use artifact::{
     AgentConfigurationArtifactReadError, AgentConfigurationArtifactReader, AgentConfigurationArtifactStoreConfig,
     AgentConfigurationArtifactStoreError, AgentConfigurationArtifactWriteError, AgentConfigurationArtifactWriteOutcome,

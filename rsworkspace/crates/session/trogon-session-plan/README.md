@@ -13,9 +13,9 @@ fields, repeated singular fields, conflicting oneofs and duplicate map keys are
 refused before a decoder can discard them. Alternate legal encodings retain
 their distinct original artifact identity.
 
-## Supported admission profile
+## Default admission profile
 
-The executable profile admits native runtime settings interpreted by an exact
+The default `PlanAdmission` profile admits native runtime settings interpreted by an exact
 registered `RuntimePlanInterpreter`, immutable checkout projections, bounded
 closed variable bindings and original root delegate declarations. Delegation
 joins the original parent configuration, selected binding, parent plan digest,
@@ -28,6 +28,33 @@ admission profile. Managed model routes, platform compaction, work contracts,
 platform harness execution and candidate execution are also refused. Adding a
 capability requires its actual resource and runtime adapters with their complete
 source and interpretation checks.
+
+## Managed primary model admission
+
+`ManagedPlanAdmission::new` requires a host registration matching
+`RegisteredPlanDecoder::managed_primary_contract()`. The separate digest binds
+the default structural contract and the managed profile. Each admission path
+rejects plans registered for the other profile.
+
+A registered extension can use one primary OpenAI Responses route with no
+provider subject. This profile refuses auxiliary models, dependencies,
+delegation, platform compaction, work, candidates and platform harness plans.
+It checks the same original Session inputs, checkout and native settings on
+creation and when authorizing a Ready attempt.
+
+The host supplies a `ManagedPlanSourceLease`. Its `primary_model` method must
+derive the selection and parameters from the authenticated Agent configuration
+and resolve the route independently against the approved catalog, driver,
+connection and credential binding. The lease must cover that policy and those
+sources until the operation completes. The plan must match the entire result.
+
+`ManagedReadyPlanIdentity` exposes the Session key, project, Agent revision,
+resolved primary model and SHA-256 digests. The selection and route digests
+cover their original nested protobuf payloads, excluding field tags and length
+prefixes. The plan digest covers the entire original plan. The Session runtime
+must verify the live execution attempt. A grant issuer must bind the identity
+to that attempt and the caller's proof key, and the model gateway must recheck
+authority and current provider standing at use.
 
 ## Host integration obligations
 

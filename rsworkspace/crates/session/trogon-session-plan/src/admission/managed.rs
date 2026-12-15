@@ -1,0 +1,198 @@
+use std::sync::Arc;
+
+use buffa::MessageName;
+use trogon_identity_types::SubjectPrincipal;
+use trogon_session_store::{
+    ChildAdmission, CreateAdmission, DispatchAdmission, ReadyPlanAdmission, ReadyPlanAuthority, SessionAdmission,
+    SessionKey,
+};
+use trogonai_proto::session_contracts::trogonai::{
+    model_access::provider_connections::v1alpha1::ProviderProtocol, projects::projects::v1alpha1::ProjectId,
+};
+
+use super::{PlanAdmission, ReadyPlanIdentity};
+use crate::{
+    DecodedPlan, PlanAdmissionLease, PlanError, PlanOwnerContext, PlanOwners, PlanSourceLease, RegisteredPlanDecoder,
+    shape, source,
+    wire::{agent, plan},
+};
+
+/// The owner must derive the full selection from authenticated native settings
+/// and resolve the exact catalog, driver, connection and credential pins under
+/// current policy. Its lease must cover all those authorities. Copying fields
+/// from the proposed Session plan cannot establish that independent projection.
+pub trait ManagedPlanSourceLease: PlanSourceLease {
+    fn primary_model(&self, original: &agent::AgentConfiguration) -> Result<plan::ResolvedModel, PlanError>;
+}
+
+/// Immutable inputs for grant issuance. The Session runtime must separately
+/// verify the active Ready attempt, and the gateway must recheck live standing.
+pub struct ManagedReadyPlanIdentity {
+    key: SessionKey,
+    identity: ReadyPlanIdentity,
+    plan_digest: [u8; 32],
+    primary: plan::ResolvedModel,
+    selection_digest: [u8; 32],
+    route_digest: [u8; 32],
+}
+
+impl ManagedReadyPlanIdentity {
+    pub fn session_key(&self) -> &SessionKey {
+        &self.key
+    }
+
+    pub fn project_id(&self) -> &ProjectId {
+        &self.identity.project_id
+    }
+
+    pub fn agent_revision(&self) -> &agent::AgentRevisionRef {
+        &self.identity.agent_revision
+    }
+
+    pub fn plan_digest(&self) -> &[u8; 32] {
+        &self.plan_digest
+    }
+
+    pub fn primary(&self) -> &plan::ResolvedModel {
+        &self.primary
+    }
+
+    pub fn selection_digest(&self) -> &[u8; 32] {
+        &self.selection_digest
+    }
+
+    pub fn route_digest(&self) -> &[u8; 32] {
+        &self.route_digest
+    }
+}
+
+/// A separately registered single-model profile for a native extension.
+pub struct ManagedPlanAdmission<O> {
+    inner: PlanAdmission<O>,
+}
+
+impl<O: PlanOwners<PlanLease: ManagedPlanSourceLease>> ManagedPlanAdmission<O> {
+    pub fn new(contract: agent::ConfigurationContractRef, owners: Arc<O>) -> Result<Self, PlanError> {
+        Ok(Self {
+            inner: PlanAdmission::new(RegisteredPlanDecoder::managed(contract)?, owners),
+        })
+    }
+
+    async fn admit(
+        &self,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        plan: &DecodedPlan,
+    ) -> Result<(ManagedReadyPlanIdentity, O::PlanLease), PlanError> {
+        let primary = primary_route(plan.value())?;
+        let (selection_digest, route_digest) = plan.primary_digests()?;
+        if primary.route.model_selection_digest.value.as_slice() != selection_digest {
+            return Err(PlanError::DigestMismatch);
+        }
+        let lease = self
+            .inner
+            .owners
+            .admit_plan(PlanOwnerContext { caller, key, plan })
+            .await?;
+        let original = source::verify_runtime(&self.inner.decoder, plan, &lease)?;
+        let expected = lease.primary_model(&original)?;
+        if &expected != primary {
+            return Err(PlanError::OriginalSourceMismatch);
+        }
+        source::live(&lease)?;
+        let identity = ManagedReadyPlanIdentity {
+            key: key.clone(),
+            identity: ReadyPlanIdentity::from_plan(plan.value())?,
+            plan_digest: *plan.digest(),
+            primary: expected,
+            selection_digest,
+            route_digest,
+        };
+        Ok((identity, lease))
+    }
+}
+
+impl<O: PlanOwners<PlanLease: ManagedPlanSourceLease>> SessionAdmission for ManagedPlanAdmission<O> {
+    type Error = PlanError;
+    type Lease = PlanAdmissionLease<O::SourceLease, O::PlanLease>;
+
+    async fn authorize_source(&self, caller: &SubjectPrincipal, key: &SessionKey) -> Result<Self::Lease, PlanError> {
+        self.inner.authorize_source(caller, key).await
+    }
+
+    async fn authorize_create(&self, material: CreateAdmission<'_>) -> Result<Self::Lease, PlanError> {
+        let plan = self.inner.decode_create(&material)?;
+        let (_, lease) = self.admit(material.caller, material.key, &plan).await?;
+        Ok(PlanAdmissionLease::plan(lease))
+    }
+
+    async fn authorize_dispatch(&self, _: DispatchAdmission<'_>) -> Result<Self::Lease, PlanError> {
+        Err(PlanError::UnsupportedRuntime)
+    }
+
+    async fn authorize_child(&self, _: ChildAdmission<'_>) -> Result<Self::Lease, PlanError> {
+        Err(PlanError::UnsupportedRuntime)
+    }
+}
+
+impl<O: PlanOwners<PlanLease: ManagedPlanSourceLease>> ReadyPlanAuthority for ManagedPlanAdmission<O> {
+    type PlanIdentity = ManagedReadyPlanIdentity;
+
+    async fn authorize_ready_plan(
+        &self,
+        material: ReadyPlanAdmission<'_>,
+    ) -> Result<(Self::PlanIdentity, Self::Lease), PlanError> {
+        let plan = self.inner.decode_ready(&material)?;
+        let (identity, lease) = self.admit(material.caller, material.key, &plan).await?;
+        Ok((identity, PlanAdmissionLease::plan(lease)))
+    }
+}
+
+fn primary_route(plan: &plan::SessionExecutionPlan) -> Result<&plan::ResolvedModel, PlanError> {
+    let Some(plan::model_access_profile::Profile::Managed(managed)) = plan.model_access.profile.as_ref() else {
+        return Err(PlanError::UnsupportedRuntime);
+    };
+    if !managed.auxiliary.is_empty() || !plan.dependencies.is_empty() {
+        return Err(PlanError::UnsupportedRuntime);
+    }
+    let primary = managed.primary.as_option().ok_or(PlanError::InvalidPlan)?;
+    let selection = primary.selection.as_option().ok_or(PlanError::InvalidPlan)?;
+    shape::bounded(&selection.version_ref.model_id, 128)?;
+    shape::bounded(&selection.version_ref.version, 128)?;
+    shape::native(selection.parameters.as_option().ok_or(PlanError::InvalidPlan)?)?;
+    let route = primary.route.as_option().ok_or(PlanError::InvalidPlan)?;
+    if route.contract_version != Some(1)
+        || route.contract.message_type != plan::ResolvedModelRoute::FULL_NAME
+        || route.contract.version != "1"
+    {
+        return Err(PlanError::UnsupportedContract);
+    }
+    shape::contract(&route.contract)?;
+    if route.protocol.and_then(|value| value.as_known()) != Some(ProviderProtocol::OpenaiResponses)
+        || route.provider_subject.is_set()
+    {
+        return Err(PlanError::UnsupportedRuntime);
+    }
+    if route.catalog_pin.version_ref != selection.version_ref
+        || route.catalog_pin.definition_digest != selection.definition_digest
+    {
+        return Err(PlanError::InvalidPlan);
+    }
+    shape::bounded(&route.provider_model.value, 512)?;
+    shape::bounded(&route.connection_id.value, 128)?;
+    shape::bounded(&route.credential_binding_id.value, 128)?;
+    let driver = route.driver.as_option().ok_or(PlanError::InvalidPlan)?;
+    shape::bounded(driver.driver_id.as_deref().ok_or(PlanError::InvalidPlan)?, 128)?;
+    shape::bounded(driver.version.as_deref().ok_or(PlanError::InvalidPlan)?, 128)?;
+    shape::contract(&driver.translation_contract)?;
+    for digest in [
+        &selection.definition_digest,
+        &route.model_selection_digest,
+        &route.connection_configuration_digest,
+        &route.credential_configuration_digest,
+        &driver.definition_digest,
+    ] {
+        shape::digest(&digest.algorithm, &digest.value)?;
+    }
+    Ok(primary)
+}
