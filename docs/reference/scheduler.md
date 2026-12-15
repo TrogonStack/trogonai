@@ -2,7 +2,8 @@
 
 The Rust library separates command handling, timer processing and queries.
 An embedding process runs one active execution processor and a wakeup recorder.
-The repository does not ship a standalone scheduler service.
+[Run the T3 Code scheduler](../how-to/run-t3code-scheduler.md) for a standalone
+host with the prefix `t3code.scheduler.v1` and the JetStream KV read model.
 
 ## Commands and ownership
 
@@ -37,6 +38,25 @@ fresh command. A successful reply contains `DecideResponse`. The presence
 of `Nats-Service-Error-Code` identifies a `google.rpc.Status` error body.
 See [ADR 0057](../adr/0057-decider-command-nats-binding.md).
 
+## Owner-scoped queries
+
+`ScheduleQueryHost` binds the following methods under the same
+`{prefix}.{kind}.{id}` as the command host. Use the protobuf messages from
+`trogonai.scheduler.schedules.queries.v1` with the same content type and
+error handling as commands.
+
+| Method | Request | Reply |
+| --- | --- | --- |
+| `ScheduleQueryService.GetSchedule` | `GetScheduleRequest` with `schedule_id` | `GetScheduleResponse.schedule` or `NOT_FOUND` |
+| `ScheduleQueryService.ListSchedules` | `ListSchedulesRequest` | `ListSchedulesResponse.schedules` |
+
+Only the principal's own schedules are visible. A foreign ID and a missing ID
+return the same error. Summaries include the ID, enabled and completed flags,
+and the next and last occurrence times when available. The read model can
+lag an accepted command while its projection catches up. Lists are
+unpaginated. If a reply exceeds the broker's payload limit the caller
+receives `RESOURCE_EXHAUSTED`. Use `GetSchedule` for individual IDs.
+
 ## Delivery and recovery
 
 [ADR#0113](../adr/0113-scheduler-recurrence-and-jetstream-wakeups.md) explains
@@ -48,8 +68,9 @@ Use NATS 2.14 or later. The command store provisions `SCHEDULER_EVENTS` on
 `scheduler_execution_consumer_config()`. Construct the processor with
 `ScheduleProcessor::from_jetstream`, a checkpoint KV bucket and an execution
 stream covering `scheduler.schedules.execution.v1.>` with message scheduling
-enabled. Use `rrule_wakeup_consumer_config()` and `RRuleWakeupProcessor` for
-all schedule kinds. The existing wakeup names preserve durable subscriptions.
+enabled. `ExecutionRuntime::provision` sets up the processor and the durable
+wakeup recorder for all schedule kinds. The existing wakeup names preserve
+durable subscriptions.
 
 The target must be backed by JetStream for publish acknowledgements. Enable
 per-message TTL on the target stream for deliveries with a TTL. A

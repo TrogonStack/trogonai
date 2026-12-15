@@ -6,7 +6,6 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
-use std::time::Duration;
 use terminal_tools_ui::{Keys, Screen, ScriptedTerminal};
 use trogonai_harness_contracts::provider::{
     EventStream, ProviderAdmission, ProviderError, ProviderRequest, StreamEvent,
@@ -206,7 +205,7 @@ async fn terminal_ordinary_child_lifecycle_preserves_one_parent_and_durable_hist
         keys.press(&[4]);
         Ok::<(), anyhow::Error>(())
     };
-    let (run, person) = tokio::time::timeout(Duration::from_secs(40), async {
+    let (run, person) = tokio::time::timeout(crate::support::HANG_GUARD, async {
         tokio::join!(
             run_terminal_with_state(&artifact, state, Some(br#"{"model":"rust/test1"}"#.to_vec())),
             person
@@ -268,7 +267,7 @@ async fn terminal_ordinary_child_lifecycle_preserves_one_parent_and_durable_hist
         keys.press(&[4]);
         Ok::<(), anyhow::Error>(())
     };
-    let (run, person) = tokio::time::timeout(Duration::from_secs(40), async {
+    let (run, person) = tokio::time::timeout(crate::support::HANG_GUARD, async {
         tokio::join!(
             run_terminal_with_state(
                 &artifact,
@@ -425,7 +424,7 @@ async fn terminal_child_admission_preserves_the_current_captured_image() -> anyh
         keys.press(&[4]);
         Ok::<(), anyhow::Error>(())
     };
-    let (run, person) = tokio::time::timeout(Duration::from_secs(40), async {
+    let (run, person) = tokio::time::timeout(crate::support::HANG_GUARD, async {
         tokio::join!(
             run_terminal_with_state(&artifact, state, Some(br#"{"model":"test/vision"}"#.to_vec())),
             person
@@ -568,7 +567,7 @@ async fn terminal_child_uses_the_canonical_nondefault_effort_and_fast_after_resu
         keys.press(&[4]);
         Ok::<(), anyhow::Error>(())
     };
-    let (run, person) = tokio::time::timeout(Duration::from_secs(40), async {
+    let (run, person) = tokio::time::timeout(crate::support::HANG_GUARD, async {
         tokio::join!(
             run_terminal_with_state(
                 &artifact,

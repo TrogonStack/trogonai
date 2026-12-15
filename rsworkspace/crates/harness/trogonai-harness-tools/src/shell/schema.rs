@@ -65,8 +65,8 @@ fn properties() -> Vec<Property> {
     ]
 }
 
-/// What `shell_session` advertises: what `shell` cannot do, plus the wait its calls use, with
-/// short text of its own.
+/// What `shell_session` advertises: what `shell` cannot do, plus the wait and stop its calls use,
+/// with short text of its own.
 fn session_properties() -> Vec<Property> {
     vec![
         Property::new(
@@ -83,7 +83,7 @@ fn session_properties() -> Vec<Property> {
         .described("run: the command."),
         text("cwd").described("run: working directory."),
         boolean("tty").described("run: true for a terminal."),
-        text("session_id").described("interact: the handle run returned."),
+        text("session_id").described("interact and stop: the handle from run."),
         Property {
             max_length: Some(MAX_WRITE_BYTES),
             ..text("chars")
@@ -94,6 +94,7 @@ fn session_properties() -> Vec<Property> {
         // Left untyped, models send it as a string, which the decoder refuses (#2788).
         at_most("yield_time_ms", u64::from(MAX_WAIT_CEILING_MS))
             .described("run and interact: ms to wait for output before returning."),
+        boolean("force").described("stop: true ends it even while busy."),
     ]
 }
 

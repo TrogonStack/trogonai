@@ -44,10 +44,11 @@ use trogonai_proto::scheduler::schedules::{
     CREATE_SCHEDULE_TYPE_URL, PAUSE_SCHEDULE_TYPE_URL, REMOVE_SCHEDULE_TYPE_URL, RESUME_SCHEDULE_TYPE_URL, v1,
 };
 
+use crate::constants::COMMAND_FINGERPRINT;
 use crate::store::EventStore;
 use crate::{CreateSchedule, PauseSchedule, RemoveSchedule, ResumeSchedule, SchedulerError};
 use authorization::{OwnerPolicy, ScheduleCommand};
-use history::{CommandHistory, FINGERPRINT, HistoryError};
+use history::{CommandHistory, HistoryError};
 use refusal::Refusal;
 
 pub use authorization::SubjectAccess;
@@ -207,7 +208,7 @@ impl<A: Fn(&CommandPrincipal, SubjectAccess<'_>) -> bool + Send + Sync> Schedule
         );
         metadata
             .insert(
-                FINGERPRINT
+                COMMAND_FINGERPRINT
                     .parse()
                     .map_err(|error| status::faulted(FaultClass::Internal, &error))?,
                 &history.digest,
