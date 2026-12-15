@@ -5,10 +5,14 @@ import { flushSync } from 'react-dom';
 import { parseSecretRefId, type SecretRefId } from '@/features/secrets/domain/secret-ref';
 
 import {
+  type Activation,
   type ConnectionStatus,
   type Registration,
   type RegistrationReceipt,
   type Revocation,
+  type Validation,
+  type ValidationReceipt,
+  activateConnection,
   enrollReference,
   invalidConnectionToken,
   listReferences,
@@ -17,28 +21,54 @@ import {
   revokeConnection,
   signOut,
   validDatedModel,
+  validateConnection,
 } from './directory';
 
+type UnconfirmedStep =
+  | { kind: 'validation-unconfirmed'; command: Validation }
+  | { kind: 'activation-unconfirmed'; command: Activation };
+
+type Operation = 'loading' | 'enrolling' | 'checking' | 'registering' | 'revoking' | 'validating' | 'activating';
+
 type State =
-  | {
-      kind:
-        | 'idle'
-        | 'loading'
-        | 'enrolling'
-        | 'enrolled'
-        | 'checking'
-        | 'registering'
-        | 'revoking'
-        | 'signing-out'
-        | 'signed-out'
-        | 'sign-in';
-    }
+  | { kind: 'idle' | 'enrolled' | 'signing-out' | 'signed-out' | 'sign-in' | Operation }
+  | UnconfirmedStep
+  | { kind: 'validated'; receipt: ValidationReceipt }
+  | { kind: 'activated'; revision: bigint }
   | { kind: 'failed' | 'enrollment-failed' | 'status-failed'; message: string }
   | { kind: 'checked' | 'confirming'; status: ConnectionStatus }
   | { kind: 'unconfirmed'; command: Revocation }
   | { kind: 'loaded'; references: SecretRefId[]; selected?: SecretRefId; servedModel: string }
   | { kind: 'registration-unconfirmed'; command: Registration }
   | { kind: 'registered'; receipt: RegistrationReceipt };
+
+function stepFailed(error: unknown, retry: UnconfirmedStep): State {
+  const action = retry.kind === 'validation-unconfirmed' ? 'validate' : 'activate';
+  switch (ConnectError.from(error).code) {
+    case Code.Unauthenticated:
+      return { kind: 'sign-in' };
+    case Code.PermissionDenied:
+      return {
+        kind: 'status-failed',
+        message: `You need permission to ${action} this connection. Check the connection again after requesting access.`,
+      };
+    case Code.Aborted:
+    case Code.AlreadyExists:
+    case Code.InvalidArgument:
+    case Code.NotFound:
+    case Code.FailedPrecondition:
+    case Code.OutOfRange:
+      return {
+        kind: 'status-failed',
+        message:
+          action === 'validate'
+            ? 'Validation was rejected. Check the connection again before validating.'
+            : 'Activation was rejected. The receipt may have expired. Check the connection again before validating.',
+      };
+    default:
+      return retry;
+  }
+}
 
 function registrationFailed(error: unknown, command: Registration): State {
   switch (ConnectError.from(error).code) {
@@ -159,18 +189,24 @@ export function useDirectory() {
   const signedOut = state.kind === 'sign-in' || state.kind === 'signed-out';
   const checkedConnection =
     state.kind === 'checked' ||
+    state.kind === 'validating' ||
+    state.kind === 'validation-unconfirmed' ||
+    state.kind === 'validated' ||
+    state.kind === 'activating' ||
+    state.kind === 'activation-unconfirmed' ||
+    state.kind === 'activated' ||
     state.kind === 'confirming' ||
     state.kind === 'revoking' ||
     state.kind === 'unconfirmed';
   const registration =
     state.kind === 'registering' || state.kind === 'registration-unconfirmed' || state.kind === 'registered';
-  const busy =
-    state.kind === 'signing-out' ||
-    state.kind === 'enrolling' ||
-    state.kind === 'loading' ||
+  const connectionBusy =
     state.kind === 'checking' ||
     state.kind === 'registering' ||
-    state.kind === 'revoking';
+    state.kind === 'revoking' ||
+    state.kind === 'validating' ||
+    state.kind === 'activating';
+  const busy = connectionBusy || state.kind === 'signing-out' || state.kind === 'enrolling' || state.kind === 'loading';
   const canLookup = !!parentNodeId && !invalidProject && !busy;
   const canEnroll = canLookup && !signedOut && !!secretRef;
   const canCheck = canLookup && !signedOut && !!connectionId && !invalidConnection;
@@ -219,7 +255,7 @@ export function useDirectory() {
   }, [clear]);
 
   const run = async (
-    kind: 'loading' | 'enrolling' | 'checking' | 'registering' | 'revoking',
+    kind: Operation,
     operation: (signal: AbortSignal) => Promise<State>,
     failure: (error: unknown) => State,
   ) => {
@@ -250,9 +286,7 @@ export function useDirectory() {
 
   const editConnection = (value: string) => {
     setConnectionId(value);
-    if (state.kind === 'checking' || state.kind === 'revoking' || state.kind === 'registering') {
-      current.current?.abort();
-    }
+    if (connectionBusy) current.current?.abort();
     if (checkedConnection || registration || state.kind === 'checking' || state.kind === 'status-failed') {
       setState({ kind: 'idle' });
     }
@@ -268,24 +302,28 @@ export function useDirectory() {
     setState((previous) => (previous.kind === 'loaded' ? { ...previous, servedModel } : previous));
   };
 
+  const newCommandId = () => {
+    if (typeof globalThis.crypto?.randomUUID === 'function') return crypto.randomUUID();
+    setState({
+      kind: 'status-failed',
+      message: 'Connection changes require a secure browser connection. Open this page over HTTPS and try again.',
+    });
+    return undefined;
+  };
+
   const register = () => {
     let command: Registration;
     if (state.kind === 'registration-unconfirmed') {
       command = state.command;
     } else if (state.kind === 'loaded' && canRegister && state.selected) {
-      if (typeof globalThis.crypto?.randomUUID !== 'function') {
-        setState({
-          kind: 'status-failed',
-          message: 'Registration requires a secure browser connection. Find credentials again over HTTPS.',
-        });
-        return;
-      }
+      const commandId = newCommandId();
+      if (!commandId) return;
       command = {
         parentNodeId,
         connectionId,
         secretRef: state.selected,
         servedModel: state.servedModel,
-        commandId: crypto.randomUUID(),
+        commandId,
       };
     } else {
       return;
@@ -294,6 +332,42 @@ export function useDirectory() {
       'registering',
       async (signal) => ({ kind: 'registered', receipt: await registerConnection(command, signal) }),
       (error) => registrationFailed(error, command),
+    );
+  };
+
+  const validate = () => {
+    let command: Validation;
+    if (state.kind === 'validation-unconfirmed') {
+      command = state.command;
+    } else if (state.kind === 'checked' && state.status.lifecycle === 'Pending') {
+      const commandId = newCommandId();
+      if (!commandId) return;
+      command = { parentNodeId, connectionId, expectedRevision: state.status.revision, commandId };
+    } else {
+      return;
+    }
+    return run(
+      'validating',
+      async (signal) => ({ kind: 'validated', receipt: await validateConnection(command, signal) }),
+      (error) => stepFailed(error, { kind: 'validation-unconfirmed', command }),
+    );
+  };
+
+  const activate = () => {
+    let command: Activation;
+    if (state.kind === 'activation-unconfirmed') {
+      command = state.command;
+    } else if (state.kind === 'validated') {
+      const commandId = newCommandId();
+      if (!commandId) return;
+      command = { ...state.receipt, commandId };
+    } else {
+      return;
+    }
+    return run(
+      'activating',
+      async (signal) => ({ kind: 'activated', revision: await activateConnection(command, signal) }),
+      (error) => stepFailed(error, { kind: 'activation-unconfirmed', command }),
     );
   };
 
@@ -312,14 +386,9 @@ export function useDirectory() {
     if (state.kind === 'unconfirmed') {
       command = state.command;
     } else if (state.kind === 'confirming' && state.status.lifecycle !== 'Revoked') {
-      if (typeof globalThis.crypto?.randomUUID !== 'function') {
-        setState({
-          kind: 'status-failed',
-          message: 'Revocation requires a secure browser connection. Check the connection again over HTTPS.',
-        });
-        return;
-      }
-      command = { parentNodeId, connectionId, expectedRevision: state.status.revision, commandId: crypto.randomUUID() };
+      const commandId = newCommandId();
+      if (!commandId) return;
+      command = { parentNodeId, connectionId, expectedRevision: state.status.revision, commandId };
     } else {
       return;
     }
@@ -382,6 +451,8 @@ export function useDirectory() {
     selectCredential,
     editModel,
     register,
+    validate,
+    activate,
     check,
     reviewRevocation,
     cancelRevocation,

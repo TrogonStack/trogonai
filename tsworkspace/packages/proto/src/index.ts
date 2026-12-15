@@ -37,6 +37,7 @@ export * from './gen/trogonai/model_access/provider_connections/v1alpha1/profile
 export * from './gen/trogonai/model_access/provider_connections/v1alpha1/protocol_pb';
 export * from './gen/trogonai/model_access/provider_connections/v1alpha1/registration_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/actions_pb';
+export * from './gen/trogonai/model_access/provider_management/v1alpha1/activation_service_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/authentication_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/configuration_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/connection_status_service_pb';
@@ -53,6 +54,7 @@ export * from './gen/trogonai/model_access/provider_management/v1alpha1/pricing_
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/registration_service_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/revocation_service_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/validation_pb';
+export * from './gen/trogonai/model_access/provider_management/v1alpha1/validation_service_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/views_pb';
 export * from './provider-configuration-artifact';
 export * from './gen/trogonai/platform/key_custody/audit/v1alpha1/audit_record_pb';

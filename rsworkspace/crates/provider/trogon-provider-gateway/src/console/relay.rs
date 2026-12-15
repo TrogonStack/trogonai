@@ -10,21 +10,25 @@ use serde::de::DeserializeOwned;
 use trogon_nats::{DottedNatsToken, NatsConfig, connect_once_with_inbox_prefix};
 use trogon_secrets_client::TenantAccount;
 use trogonai_proto::model_access::provider_management::v1alpha1::{
+    ActivateConnectionRequest as Activation, ActivateConnectionResponse as Activated,
     EnrollApprovedCredentialRequest as Enrollment, EnrollApprovedCredentialResponse as Confirmation,
     GetConnectionStatusRequest as Query, GetConnectionStatusResponse as View, ListEligibleCredentialsRequest as Lookup,
     ListEligibleCredentialsResponse as References, RegisterConnectionRequest as Registration,
     RegisterConnectionResponse as Registered, RevokeConnectionRequest as Revocation,
-    RevokeConnectionResponse as Revoked,
+    RevokeConnectionResponse as Revoked, ValidateConnectionRequest as Validation,
+    ValidateConnectionResponse as Validated,
 };
 
 use super::{Sessions, same_origin};
 use crate::constants::{MAX_CONTROL_RECORD_BYTES, NATS_TIMEOUT};
 use crate::credential_directory::METHOD;
-use crate::{connection_status, registration, revocation};
+use crate::{activation, connection_status, registration, revocation, validation};
 
 const RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService";
 
 const REGISTRATION_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderRegistrationService";
+const VALIDATION_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderValidationService";
+const ACTIVATION_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderActivationService";
 const REVOCATION_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderRevocationService";
 const STATUS_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderConnectionStatusService";
 const ENROLLMENT_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderEnrollmentService";
@@ -89,6 +93,16 @@ impl Relay {
             let registrar = registrar.clone();
             async move { registrar.register(ctx, request).await }
         });
+        let validator = browser.clone();
+        let validate = handler_fn(move |ctx: RequestContext, request: Validation| {
+            let validator = validator.clone();
+            async move { validator.validate(ctx, request).await }
+        });
+        let activator = browser.clone();
+        let activate = handler_fn(move |ctx: RequestContext, request: Activation| {
+            let activator = activator.clone();
+            async move { activator.activate(ctx, request).await }
+        });
         let writer = browser.clone();
         let revoke = handler_fn(move |ctx: RequestContext, request: Revocation| {
             let writer = writer.clone();
@@ -108,6 +122,10 @@ impl Relay {
             .with_route_limits(&format!("{STATUS_RPC}/{}", connection_status::METHOD), limits)
             .route(REGISTRATION_RPC, registration::METHOD, register)
             .with_route_limits(&format!("{REGISTRATION_RPC}/{}", registration::METHOD), limits)
+            .route(VALIDATION_RPC, validation::METHOD, validate)
+            .with_route_limits(&format!("{VALIDATION_RPC}/{}", validation::METHOD), limits)
+            .route(ACTIVATION_RPC, activation::METHOD, activate)
+            .with_route_limits(&format!("{ACTIVATION_RPC}/{}", activation::METHOD), limits)
             .route(REVOCATION_RPC, revocation::METHOD, revoke)
             .with_route_limits(&format!("{REVOCATION_RPC}/{}", revocation::METHOD), limits)
             .route(ENROLLMENT_RPC, ENROLL, enroll)
@@ -191,6 +209,54 @@ impl BrowserRelay {
             return Err(ConnectError::new(
                 ErrorCode::DataLoss,
                 "unexpected registration confirmation",
+            ));
+        }
+        Response::ok(confirmation)
+    }
+
+    async fn validate(&self, ctx: RequestContext, request: Validation) -> ServiceResult<Validated> {
+        if validation::parse(&request).is_none() {
+            return Err(ConnectError::new(
+                ErrorCode::InvalidArgument,
+                "invalid validation command",
+            ));
+        }
+        let confirmation: Validated = self
+            .request(
+                ctx,
+                "ProviderValidationService.ValidateConnection",
+                request.encode_to_vec(),
+                Duration::from_secs(40),
+            )
+            .await?;
+        if !validation::matches(&request, &confirmation) {
+            return Err(ConnectError::new(
+                ErrorCode::DataLoss,
+                "unexpected validation confirmation",
+            ));
+        }
+        Response::ok(confirmation)
+    }
+
+    async fn activate(&self, ctx: RequestContext, request: Activation) -> ServiceResult<Activated> {
+        if activation::parse(&request).is_none() {
+            return Err(ConnectError::new(
+                ErrorCode::InvalidArgument,
+                "invalid activation command",
+            ));
+        }
+        let confirmation: Activated = self
+            .request(
+                ctx,
+                "ProviderActivationService.ActivateConnection",
+                request.encode_to_vec(),
+                Duration::from_secs(40),
+            )
+            .await?;
+        if !activation::matches(&request, &confirmation) {
+            return Err(ConnectError::new(
+                ErrorCode::DataLoss,
+                "unexpected activation confirmation",
             ));
         }
         Response::ok(confirmation)

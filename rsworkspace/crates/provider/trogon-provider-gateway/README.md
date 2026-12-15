@@ -394,6 +394,82 @@ custody inventory and rechecks the entire approval after replay and before
 replying. Replace the file atomically to change access. Removing an approval
 leaves committed connections in place.
 
+### Allow validation and activation
+
+Run the validator and activation writer with separate identities. Give
+each the status reader's replay permissions, read access to custody
+inventory metadata, NATS micro discovery and bounded replies. Provision
+these streams with the protection settings shown for connection history.
+
+| Stream | Exact subject scope | Purpose |
+| --- | --- | --- |
+| `PROVIDER_CONNECTION_VALIDATIONS` | `model-access.validation.receipts.*.*` | Store the validator's content-addressed receipts. |
+| `PROVIDER_VALIDATION_COMMANDS` | `model-access.validation.commands.*.*` | Record each signed-in probe attempt before sending it and save its outcome. |
+
+Grant the validator stream info and message reads on both streams. Allow
+publication only to its tenant's receipt and command subjects. Grant the
+validator its own custody release entitlement for the approved key and
+OpenAI destination. Allow requests on
+`*.model_access.v1.person.*.ProviderValidationService.ValidateConnection`.
+Keep connection event publishing off this identity.
+
+Use an independently reviewed `validations.toml`. The validator checks
+the pending registration against the entire approved configuration. This
+path accepts the managed OpenAI Responses registration produced by the
+signed-in writer. Use the same project, connection, binding, reference
+and model pin. The person must have a validation grant.
+
+```toml
+[workload]
+validator_runtime = "model-validator"
+model_runtime = "model-access"
+secrets_service_xkey = "<secrets service public curve key>"
+
+[[validations]]
+tenant = "<tenant NATS account public key>"
+person = "<person subject token>"
+project = "<credential project ID>"
+connection_id = "<registered connection ID>"
+binding_id = "<initial binding ID>"
+secret_ref = "<43-character reference from the plan>"
+served_model = "<exact approved dated OpenAI model>"
+catalog_model_id = "<approved catalog model ID>"
+catalog_version = "<approved catalog version>"
+catalog_definition_sha256 = "<64 hexadecimal digits>"
+```
+
+```sh
+trogon-provider-gateway serve-provider-validations --access validations.toml
+```
+
+Replace grants atomically. The validator checks authorization before
+credential release, before sending the probe and before publishing its
+receipt. Restart the validator for workload changes.
+
+Give the activation writer stream info and message reads on
+`PROVIDER_CONNECTION_VALIDATIONS` and request handling on
+`*.model_access.v1.person.*.ProviderActivationService.ActivateConnection`.
+Allow event publication only to the approved
+`model-access.events.provider-connections.<tenant account>.<connection ID>`
+subjects. It needs no release, receipt publishing or probe permissions.
+Create `activations.toml` with the people allowed to activate each connection.
+
+```toml
+[[activations]]
+tenant = "<tenant NATS account public key>"
+person = "<person subject token>"
+project = "<registered parent node ID>"
+connection_id = "<registered connection ID>"
+```
+
+```sh
+trogon-provider-gateway serve-provider-activations --access activations.toml
+```
+
+The writer checks the expected pending revision, expiry and credential
+pin against protected history, validator evidence and custody inventory.
+A grant for another project cannot activate or recover this connection.
+
 ### Allow permanent revocation
 
 Use a separate writer for the approved connections. Give its NATS identity
@@ -439,9 +515,11 @@ query strings, cookies and redirect locations from proxy logs.
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderConnectionStatusService/GetConnectionStatus` for status
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderEnrollmentService/EnrollApprovedCredential` for enrollment
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderRegistrationService/RegisterConnection` for registration
+- `POST /trogonai.model_access.provider_management.v1alpha1.ProviderValidationService/ValidateConnection` for validation
+- `POST /trogonai.model_access.provider_management.v1alpha1.ProviderActivationService/ActivateConnection` for activation
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderRevocationService/RevokeConnection` for revocation
 
-Allow enough time for enrollment, registration and revocation. The browser waits up to
+Allow enough time for each write or probe. The browser waits up to
 45 seconds, the relay up to 40 seconds and each writer up to 30 seconds.
 
 Register a public OIDC client with the exact callback URI
@@ -461,6 +539,10 @@ For enrollment, grant publish to
 `{tenant}.model_access.v1.person.*.ProviderEnrollmentService.EnrollApprovedCredential`.
 For registration, grant publish to
 `{tenant}.model_access.v1.person.*.ProviderRegistrationService.RegisterConnection`.
+For validation, grant publish to
+`{tenant}.model_access.v1.person.*.ProviderValidationService.ValidateConnection`.
+For activation, grant publish to
+`{tenant}.model_access.v1.person.*.ProviderActivationService.ActivateConnection`.
 For revocation, grant publish to
 `{tenant}.model_access.v1.person.*.ProviderRevocationService.RevokeConnection`.
 Keep custody writes, stream access and secret exchange on separate identities.
@@ -496,6 +578,20 @@ and select **Check connection**. The revision identifies the last committed
 transition. Check again after an operator changes the connection. An active
 connection still requires separate Session authorization for inference.
 
+For a Pending connection, select **Validate connection** to send one
+short request to OpenAI. This can incur a charge. The connection remains
+Pending. Select **Activate connection** while the receipt is valid, within
+60 seconds of issuance. Check the connection again for its current status.
+
+If a reply is lost, select **Retry validation** or **Retry activation**.
+The browser keeps the original command in memory. A duplicate validation
+can recover an unexpired receipt for the same person and pending revision.
+If the validator stopped after claiming the command and before recording
+its outcome, that command remains unconfirmed. Retrying it cannot send a
+second probe. Checking status and starting a new validation creates a new
+command and may incur another charge. An activation retry can confirm a
+committed transition after receipt expiry or subsequent revocation.
+
 To permanently revoke a pending or active connection, select **Revoke
 connection**. Review the project, connection ID and revision before selecting
 **Confirm revocation**. If the outcome is uncertain, **Retry revocation**
@@ -510,9 +606,10 @@ after five minutes. The session expires at the earlier of the ID token
 deadline and one hour. Signing out ends the local session. The identity
 provider controls its own sign-in session.
 
-### Register, validate, and activate
+### Register, validate, and activate from the operator CLI
 
-If you registered in signed-in Provider Settings, skip the operator
+If you registered in signed-in Provider Settings and want to continue
+from the CLI, skip the operator
 registration command. Use the connection ID, binding ID and model from
 that registration in the route settings. Continue with the independent
 validator and operator activation steps below.

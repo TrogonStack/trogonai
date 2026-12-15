@@ -156,3 +156,25 @@ fn registration_writer_requires_an_explicit_policy_file() {
         Some(super::Command::ServeProviderRegistrations { access }) if access == Path::new("registrations.toml")
     ));
 }
+
+#[test]
+fn validation_writer_requires_an_explicit_policy_file() {
+    let args = ["trogon-provider-gateway", "serve-provider-validations"];
+    assert!(Cli::try_parse_from(args).is_err());
+    let cli = Cli::try_parse_from(args.into_iter().chain(["--access", "validations.toml"])).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(super::Command::ServeProviderValidations { access }) if access == Path::new("validations.toml")
+    ));
+}
+
+#[test]
+fn activation_writer_requires_an_explicit_policy_file() {
+    let args = ["trogon-provider-gateway", "serve-provider-activations"];
+    assert!(Cli::try_parse_from(args).is_err());
+    let cli = Cli::try_parse_from(args.into_iter().chain(["--access", "activations.toml"])).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(super::Command::ServeProviderActivations { access }) if access == Path::new("activations.toml")
+    ));
+}

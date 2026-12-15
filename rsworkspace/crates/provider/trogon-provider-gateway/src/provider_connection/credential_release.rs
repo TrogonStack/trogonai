@@ -126,9 +126,13 @@ impl ModelCredentialMappings {
     }
 
     pub fn matches_credential(&self, binding: &ModelCredentialBinding, expected: &Sha256Digest) -> bool {
+        self.credential_digest(binding).as_ref() == Some(expected)
+    }
+
+    pub fn credential_digest(&self, binding: &ModelCredentialBinding) -> Option<Sha256Digest> {
         self.0
             .get(binding)
-            .is_some_and(|mapping| credential_digest(&mapping.credential) == *expected)
+            .map(|mapping| credential_digest(&mapping.credential))
     }
 
     fn authorized_mapping(

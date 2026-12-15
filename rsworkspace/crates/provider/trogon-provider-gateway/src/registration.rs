@@ -1,7 +1,5 @@
 //! Register a pending connection using deployment-approved catalog and custody metadata.
-mod approval;
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -9,8 +7,6 @@ use grpc_nats_micro::{ContentType, ServiceFault};
 use serde::Deserialize;
 use trogon_decider_runtime::CommandId;
 use trogon_provider_gateway::provider_connection::{
-    commands::domain::{CredentialBindingId, ProviderConnectionId},
-    credential_release::ModelCredentialBinding,
     custody_inventory::{CustodyInventoryError, ProviderCustodyInventory},
     management::{ProviderConnectionManagement, ProviderConnectionManagementError as Error},
     validator::is_dated_model,
@@ -20,9 +16,9 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{
     RegisterConnectionRequest as Request, RegisterConnectionResponse as Confirmation,
 };
 
-use self::approval::Approval;
+use crate::connection_approval::{Approval, valid_reference};
 use crate::connection_status::{PREFIX, STREAM, valid_scope};
-use crate::model_request::Route;
+
 use crate::settings_rpc::{self, Caller, SettingsError, fault, unavailable};
 
 pub(crate) const METHOD: &str = "RegisterConnection";
@@ -36,13 +32,7 @@ struct Policy {
 impl Policy {
     async fn load(path: &Path) -> Result<Self, SettingsError> {
         let policy: Self = settings_rpc::load_policy(path).await?;
-        let mut scopes = HashSet::new();
-        for row in &policy.registrations {
-            row.validate()?;
-            if !scopes.insert((&row.tenant, &row.person, &row.connection_id)) {
-                return Err(SettingsError::Policy);
-            }
-        }
+        Approval::validate_all(&policy.registrations)?;
         Ok(policy)
     }
 }
@@ -73,7 +63,7 @@ fn failed(error: Error) -> ServiceFault {
 
 pub(crate) fn parse(request: &Request) -> Option<CommandId> {
     if !valid_scope(&request.parent_node_id, &request.connection_id)
-        || !approval::valid_reference(&request.secret_ref)
+        || !valid_reference(&request.secret_ref)
         || request.served_model.len() > 256
         || !is_dated_model(&request.served_model)
     {
@@ -121,14 +111,7 @@ impl settings_rpc::Operation for Registrations {
         let command_id = parse(&request).ok_or_else(invalid)?;
         let approval = self.authorize(caller, &request).await?;
         let command = approval.command().map_err(|_| unavailable())?;
-        let connection_id = ProviderConnectionId::parse(&approval.connection_id).map_err(|_| unavailable())?;
-        let binding_id = CredentialBindingId::parse(&approval.binding_id).map_err(|_| unavailable())?;
-        let route = Route {
-            tenant: caller.tenant.clone(),
-            binding: ModelCredentialBinding::new(caller.tenant.clone(), connection_id.clone(), binding_id),
-            connection_id,
-            model: approval.served_model.clone(),
-        };
+        let route = approval.route(&caller.tenant).map_err(|_| unavailable())?;
         let pending = route.preview_registration(&command).map_err(|_| ineligible())?;
         let mappings = self
             .inventory

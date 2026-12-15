@@ -9,6 +9,7 @@ use axum::http::header::{ACCEPT, CONTENT_TYPE};
 use axum::http::{Request, StatusCode, Uri};
 use serde::{Deserialize, Serialize};
 use trogon_credential_domain::AuditCorrelationId;
+use trogon_decider_runtime::StreamPosition;
 use trogon_nats::{RequestClient, jetstream::JetStreamPublishMessage};
 use trogon_std::time::EpochClock;
 use uuid::Uuid;
@@ -76,6 +77,8 @@ pub enum OpenAiValidationError {
     InvalidApproval,
     #[error("the pending connection does not match the independently approved OpenAI route")]
     RouteMismatch,
+    #[error("permission to validate the connection was withdrawn")]
+    Denied,
     #[error("the pending connection changed during validation")]
     ConnectionChanged,
     #[error("provider validation exceeded its deadline")]
@@ -139,9 +142,18 @@ where
         &self,
         route: &ModelCredentialBinding,
     ) -> Result<ProviderValidationId, OpenAiValidationError> {
+        self.validate_checked(route, |_| std::future::ready(true)).await
+    }
+
+    /// Check the expected revision and current grant before release, send and publication.
+    pub async fn validate_checked<A: Future<Output = bool>>(
+        &self,
+        route: &ModelCredentialBinding,
+        authorize: impl Fn(StreamPosition) -> A,
+    ) -> Result<ProviderValidationId, OpenAiValidationError> {
         tokio::time::timeout(
             VALIDATION_TIMEOUT,
-            self.probe_and_issue(route, |uri| async move {
+            self.probe_and_issue(route, authorize, |uri| async move {
                 ProviderTransport::prepare(&uri, VALIDATION_TIMEOUT).await
             }),
         )
@@ -149,9 +161,10 @@ where
         .map_err(|_| OpenAiValidationError::Timeout)?
     }
 
-    async fn probe_and_issue<F>(
+    async fn probe_and_issue<F, A: Future<Output = bool>>(
         &self,
         binding: &ModelCredentialBinding,
+        authorize: impl Fn(StreamPosition) -> A,
         prepare: impl FnOnce(Uri) -> F,
     ) -> Result<ProviderValidationId, OpenAiValidationError>
     where
@@ -175,6 +188,9 @@ where
         let transport = prepare(uri.clone()).await?;
         let correlation =
             AuditCorrelationId::new(Uuid::new_v4().to_string()).map_err(|_| OpenAiValidationError::Request)?;
+        if !authorize(revision).await {
+            return Err(OpenAiValidationError::Denied);
+        }
         let authorized = self
             .credentials
             .authorize_versioned_request(binding, &pending.state, &uri, correlation, request)
@@ -188,11 +204,17 @@ where
         };
 
         self.check_unchanged(binding, &pending).await?;
+        if !authorize(revision).await {
+            return Err(OpenAiValidationError::Denied);
+        }
         let response = transport.send(authorized).await?;
         read_probe(response, &self.approved.served_model).await?;
         self.receipts.check_stream().await?;
         self.check_unchanged(binding, &pending).await?;
 
+        if !authorize(revision).await {
+            return Err(OpenAiValidationError::Denied);
+        }
         let issued_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| OpenAiValidationError::Clock)?

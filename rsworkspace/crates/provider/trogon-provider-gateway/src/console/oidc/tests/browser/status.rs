@@ -27,6 +27,7 @@ pub(super) async fn check_history(
     active: &str,
     tenant: &TenantAccount,
     person: &SubjectPrincipal,
+    credential: &str,
 ) {
     let js = jetstream::new(client.clone());
     js.create_stream(jetstream::stream::Config {
@@ -82,12 +83,16 @@ pub(super) async fn check_history(
         );
     };
     check(Lifecycle::Pending, position).await;
+    let activation =
+        super::activation::check_activation(app, client, active, tenant, person, position, credential).await;
+    check(Lifecycle::Active, activation.revision).await;
     std::fs::write(access.path(), grant("project-b")).unwrap();
     send(app, query(), StatusCode::FORBIDDEN).await;
     send(app, request(active, "project-b", "connection-1"), StatusCode::NOT_FOUND).await;
-    let revoked = super::revocation::check_revoke(app, client, active, tenant, person, position).await;
+    let revoked = super::revocation::check_revoke(app, client, active, tenant, person, activation.revision).await;
     std::fs::write(access.path(), grant("project-a")).unwrap();
     registration.confirm_again(app, active).await;
+    activation.retry_after_revocation(app, active).await;
     check(Lifecycle::Revoked, revoked).await;
     registration.worker.stop().await.unwrap();
     std::fs::write(access.path(), "connections = []").unwrap();

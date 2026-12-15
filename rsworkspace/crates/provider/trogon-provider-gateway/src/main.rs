@@ -4,8 +4,10 @@
 #[cfg(test)]
 mod test_registration;
 
+mod activation;
 mod cli;
 mod config;
+mod connection_approval;
 mod connection_status;
 mod console;
 mod constants;
@@ -18,6 +20,7 @@ mod revocation;
 mod server;
 mod settings_rpc;
 mod telemetry;
+mod validation;
 
 use clap::Parser;
 use trogon_std::env::SystemEnv;
@@ -49,6 +52,12 @@ async fn main() -> Result<(), error::Error> {
             }
             cli::Command::ServeProviderRegistrations { access } => {
                 settings_rpc::run(access, registration::serve).await.map_err(Into::into)
+            }
+            cli::Command::ServeProviderValidations { access } => {
+                settings_rpc::run(access, validation::serve).await.map_err(Into::into)
+            }
+            cli::Command::ServeProviderActivations { access } => {
+                settings_rpc::run(access, activation::serve).await.map_err(Into::into)
             }
             cli::Command::ServeProviderRevocations { access } => {
                 settings_rpc::run(access, revocation::serve).await.map_err(Into::into)

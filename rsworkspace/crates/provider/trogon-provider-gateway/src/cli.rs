@@ -67,6 +67,16 @@ pub(crate) enum Command {
         #[arg(long)]
         access: PathBuf,
     },
+    /// Probe pending connections using independently approved catalog and custody settings.
+    ServeProviderValidations {
+        #[arg(long)]
+        access: PathBuf,
+    },
+    /// Activate pending connections using trusted validation receipts.
+    ServeProviderActivations {
+        #[arg(long)]
+        access: PathBuf,
+    },
     /// Serve approved connection revocations with a dedicated writer identity.
     ServeProviderRevocations {
         /// Operator-managed revocation grants, independent of status access.

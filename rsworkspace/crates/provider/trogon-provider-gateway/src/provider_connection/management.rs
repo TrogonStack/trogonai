@@ -136,13 +136,36 @@ impl ProviderConnectionManagement {
         receipt_expires_at: SystemTime,
         command: ActivateProviderConnection,
     ) -> Result<StreamPosition, ProviderConnectionManagementError> {
+        self.activate_checked(
+            tenant,
+            command_id,
+            expected_revision,
+            receipt_expires_at,
+            command,
+            |_| std::future::ready(true),
+        )
+        .await
+    }
+
+    /// Recheck the registered parent and live grant against the state used
+    /// for activation or delivery confirmation. The deadline still applies
+    /// after the asynchronous check for any new activation.
+    pub async fn activate_checked<F: Future<Output = bool>>(
+        &self,
+        tenant: &TenantAccount,
+        command_id: CommandId,
+        expected_revision: StreamPosition,
+        receipt_expires_at: SystemTime,
+        command: ActivateProviderConnection,
+        authorize: impl FnOnce(&ProviderConnectionState) -> F,
+    ) -> Result<StreamPosition, ProviderConnectionManagementError> {
         self.execute(
             tenant,
             command_id,
             Some(expected_revision),
             Some(receipt_expires_at),
             &command,
-            |_| std::future::ready(true),
+            authorize,
         )
         .await
     }

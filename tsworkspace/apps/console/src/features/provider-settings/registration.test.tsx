@@ -67,6 +67,7 @@ describe('authenticated registration', () => {
     expect(screen.getByText('binding-a')).toBeInTheDocument();
     expect(screen.getByText(revision.toString())).toBeInTheDocument();
     expect(screen.getByText(/Check the connection for its current status/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Validate connection|Activate connection/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Revoke connection' })).not.toBeInTheDocument();
     expect(screen.queryByText(second)).not.toBeInTheDocument();
     expect(request).toHaveBeenCalledTimes(2);

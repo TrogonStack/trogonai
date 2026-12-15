@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import type { SecretRefId } from '@/features/secrets/domain/secret-ref';
 
+import { ActivationControls } from './activation-controls';
 import { openAI } from './directory';
 import { RegistrationControls } from './registration-controls';
 import { useDirectory } from './use-directory';
@@ -189,6 +190,7 @@ function ConnectionStatusCard({ directory }: { directory: ReturnType<typeof useD
           ) : null}
         </div>
         <RegistrationControls directory={directory} />
+        <ActivationControls directory={directory} />
         <RevocationControls directory={directory} />
       </CardContent>
     </Card>

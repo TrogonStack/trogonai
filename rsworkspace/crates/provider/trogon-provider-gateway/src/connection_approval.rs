@@ -1,10 +1,16 @@
 //! Turn one deployment approval into the exact registration admitted by the decider.
 
+use crate::model_request::Route;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use buffa::{Message, MessageField};
 use serde::Deserialize;
+use std::collections::HashSet;
 use trogon_credential_domain::CredentialOwnerId;
 use trogon_identity_types::SubjectPrincipal;
+use trogon_provider_gateway::provider_connection::{
+    commands::domain::{CredentialBindingId, ProviderConnectionId},
+    credential_release::ModelCredentialBinding,
+};
 use trogon_provider_gateway::provider_connection::{
     commands::{RegisterProviderConnection, domain::Sha256Digest},
     validator::ApprovedOpenAiModel,
@@ -36,6 +42,28 @@ pub(super) fn valid_reference(reference: &str) -> bool {
 }
 
 impl Approval {
+    pub(super) fn validate_all(rows: &[Self]) -> Result<(), SettingsError> {
+        let mut scopes = HashSet::new();
+        for row in rows {
+            row.validate()?;
+            if !scopes.insert((&row.tenant, &row.person, &row.connection_id)) {
+                return Err(SettingsError::Policy);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn route(&self, tenant: &TenantAccount) -> Result<Route, SettingsError> {
+        let connection_id = ProviderConnectionId::parse(&self.connection_id).map_err(|_| SettingsError::Policy)?;
+        let binding_id = CredentialBindingId::parse(&self.binding_id).map_err(|_| SettingsError::Policy)?;
+        Ok(Route {
+            tenant: tenant.clone(),
+            binding: ModelCredentialBinding::new(tenant.clone(), connection_id.clone(), binding_id),
+            connection_id,
+            model: self.served_model.clone(),
+        })
+    }
+
     pub(super) fn validate(&self) -> Result<(), SettingsError> {
         self.checked_digest().map(drop)
     }
@@ -53,14 +81,24 @@ impl Approval {
         }
         let pin =
             digest(&self.catalog_definition_sha256, "catalog_definition_sha256").map_err(|_| SettingsError::Policy)?;
+        self.model(pin.clone())?;
+        Ok(pin)
+    }
+
+    pub(super) fn approved_model(&self) -> Result<ApprovedOpenAiModel, SettingsError> {
+        self.model(
+            digest(&self.catalog_definition_sha256, "catalog_definition_sha256").map_err(|_| SettingsError::Policy)?,
+        )
+    }
+
+    fn model(&self, pin: Sha256Digest) -> Result<ApprovedOpenAiModel, SettingsError> {
         ApprovedOpenAiModel::new(
             self.served_model.clone(),
             self.catalog_model_id.clone(),
             self.catalog_version.clone(),
-            pin.clone(),
+            pin,
         )
-        .map_err(|_| SettingsError::Policy)?;
-        Ok(pin)
+        .map_err(|_| SettingsError::Policy)
     }
 
     pub(super) fn command(&self) -> Result<RegisterProviderConnection, SettingsError> {

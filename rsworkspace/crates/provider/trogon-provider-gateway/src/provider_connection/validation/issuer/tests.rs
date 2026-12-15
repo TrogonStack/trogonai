@@ -201,18 +201,43 @@ async fn validates_a_pending_route_and_issues_the_attested_credential_version() 
     let validator = OpenAiResponsesValidator::new(management.clone(), receipts.clone(), credentials, approval);
     let (listener, connector, acceptor) = local_openai_fixture().await;
     let address = listener.local_addr().unwrap();
+    let denied = validator
+        .probe_and_issue(
+            &route,
+            |_| std::future::ready(false),
+            |uri| {
+                std::future::ready(Ok(ProviderTransport::for_local_tls_fixture(
+                    uri,
+                    address,
+                    ServerName::try_from("api.openai.com").unwrap(),
+                    connector.clone(),
+                    VALIDATION_TIMEOUT,
+                )))
+            },
+        )
+        .await;
+    assert!(matches!(denied, Err(OpenAiValidationError::Denied)));
+    assert!(fake.received().is_empty());
     let serve = tokio::spawn(serve_probe(listener, acceptor, model));
+    let checks = std::cell::Cell::new(0);
     let id = tokio::time::timeout(
         VALIDATION_TIMEOUT,
-        validator.probe_and_issue(&route, |uri| async move {
-            Ok(ProviderTransport::for_local_tls_fixture(
-                uri,
-                address,
-                ServerName::try_from("api.openai.com").unwrap(),
-                connector,
-                VALIDATION_TIMEOUT,
-            ))
-        }),
+        validator.probe_and_issue(
+            &route,
+            |current| {
+                checks.set(checks.get() + 1);
+                std::future::ready(current == revision)
+            },
+            |uri| async move {
+                Ok(ProviderTransport::for_local_tls_fixture(
+                    uri,
+                    address,
+                    ServerName::try_from("api.openai.com").unwrap(),
+                    connector,
+                    VALIDATION_TIMEOUT,
+                ))
+            },
+        ),
     )
     .await
     .unwrap()
@@ -223,6 +248,7 @@ async fn validates_a_pending_route_and_issues_the_attested_credential_version() 
     let receipt = receipts.verify(&tenant, &pending.state, revision, &id).await.unwrap();
     assert_eq!(receipt.credential_pin().unwrap().version(), version);
     assert_eq!(fake.received().len(), 1);
+    assert_eq!(checks.get(), 3);
 }
 
 pub(in crate::provider_connection::validation) fn validator_registration(

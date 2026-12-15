@@ -1,15 +1,19 @@
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
 import { createConnectTransport } from '@connectrpc/connect-web';
 import {
+  ProviderActivationService,
   ProviderConnectionLifecycle,
   ProviderConnectionStatusService,
   ProviderCredentialService,
   ProviderEnrollmentService,
   ProviderRegistrationService,
   ProviderRevocationService,
+  ProviderValidationService,
+  type ActivateConnectionRequest,
   type RegisterConnectionRequest,
   type RegisterConnectionResponse,
   type RevokeConnectionRequest,
+  type ValidateConnectionRequest,
 } from '@trogonai/proto';
 
 import { parseSecretRefId, type SecretRefId } from '@/features/secrets/domain/secret-ref';
@@ -30,6 +34,8 @@ const enrollment = createClient(ProviderEnrollmentService, transport);
 const connections = createClient(ProviderConnectionStatusService, transport);
 const registrations = createClient(ProviderRegistrationService, transport);
 const revocations = createClient(ProviderRevocationService, transport);
+const validations = createClient(ProviderValidationService, transport);
+const activations = createClient(ProviderActivationService, transport);
 
 export type ConnectionStatus = { lifecycle: 'Pending' | 'Active' | 'Revoked'; revision: bigint };
 export type Registration = Readonly<
@@ -41,9 +47,56 @@ export type RegistrationReceipt = Pick<RegisterConnectionResponse, 'bindingId' |
 export type Revocation = Readonly<
   Pick<RevokeConnectionRequest, 'parentNodeId' | 'connectionId' | 'expectedRevision' | 'commandId'>
 >;
+export type Validation = Readonly<
+  Pick<ValidateConnectionRequest, 'parentNodeId' | 'connectionId' | 'expectedRevision' | 'commandId'>
+>;
+export type Activation = Readonly<
+  Pick<ActivateConnectionRequest, 'parentNodeId' | 'connectionId' | 'expectedRevision' | 'commandId' | 'validationId'>
+>;
+export type ValidationReceipt = Omit<Activation, 'commandId'>;
 
 function validRevision(revision: bigint) {
   return typeof revision === 'bigint' && revision > 0n && revision <= 0xffff_ffff_ffff_ffffn;
+}
+
+type CommandScope = Pick<Validation, 'parentNodeId' | 'connectionId' | 'commandId'>;
+
+function matchesCommand(command: CommandScope, reply: CommandScope): boolean {
+  return (
+    reply.parentNodeId === command.parentNodeId &&
+    reply.connectionId === command.connectionId &&
+    reply.commandId === command.commandId
+  );
+}
+
+export async function validateConnection(command: Validation, signal: AbortSignal): Promise<ValidationReceipt> {
+  const reply = await validations.validateConnection(command, { signal, timeoutMs: 45_000 });
+  if (
+    !matchesCommand(command, reply) ||
+    reply.revision !== command.expectedRevision ||
+    !/^[0-9a-f]{64}$/.test(reply.validationId)
+  ) {
+    throw new ConnectError('Invalid validation receipt', Code.DataLoss);
+  }
+  return {
+    parentNodeId: reply.parentNodeId,
+    connectionId: reply.connectionId,
+    expectedRevision: reply.revision,
+    validationId: reply.validationId,
+  };
+}
+
+export async function activateConnection(command: Activation, signal: AbortSignal): Promise<bigint> {
+  const reply = await activations.activateConnection(command, { signal, timeoutMs: 45_000 });
+  if (
+    !matchesCommand(command, reply) ||
+    reply.validationId !== command.validationId ||
+    !validRevision(reply.revision) ||
+    reply.revision <= command.expectedRevision
+  ) {
+    throw new ConnectError('Invalid activation receipt', Code.DataLoss);
+  }
+  return reply.revision;
 }
 
 export function invalidConnectionToken(value: string): boolean {
@@ -62,9 +115,7 @@ export async function registerConnection(command: Registration, signal: AbortSig
   const reply = await registrations.registerConnection(command, { signal, timeoutMs: 45_000 });
   const { bindingId, revision, servedModel } = reply;
   if (
-    reply.parentNodeId !== command.parentNodeId ||
-    reply.connectionId !== command.connectionId ||
-    reply.commandId !== command.commandId ||
+    !matchesCommand(command, reply) ||
     servedModel !== command.servedModel ||
     !bindingId ||
     invalidConnectionToken(bindingId) ||
@@ -77,13 +128,7 @@ export async function registerConnection(command: Registration, signal: AbortSig
 
 export async function revokeConnection(command: Revocation, signal: AbortSignal): Promise<ConnectionStatus> {
   const reply = await revocations.revokeConnection(command, { signal, timeoutMs: 45_000 });
-  if (
-    reply.parentNodeId !== command.parentNodeId ||
-    reply.connectionId !== command.connectionId ||
-    reply.commandId !== command.commandId ||
-    !validRevision(reply.revision) ||
-    reply.revision <= command.expectedRevision
-  ) {
+  if (!matchesCommand(command, reply) || !validRevision(reply.revision) || reply.revision <= command.expectedRevision) {
     throw new ConnectError('Invalid revocation receipt', Code.DataLoss);
   }
   return { lifecycle: 'Revoked', revision: reply.revision };

@@ -91,7 +91,7 @@ async fn login(app: &Router, issuer: &Issuer) -> String {
     cookie(&active).to_owned()
 }
 
-async fn inventory(client: &async_nats::Client, tenant: &TenantAccount, reference: &str) {
+async fn inventory(client: &async_nats::Client, tenant: &TenantAccount, reference: &str) -> String {
     let js = jetstream::new(client.clone());
     js.create_stream(jetstream::stream::Config {
         name: "PROVIDER_CREDENTIAL_CUSTODY".to_owned(),
@@ -104,11 +104,14 @@ async fn inventory(client: &async_nats::Client, tenant: &TenantAccount, referenc
     .await
     .unwrap();
     let inventory = ProviderCustodyInventory::open(&js).await.unwrap();
+    let credential = uuid::Uuid::new_v4().to_string();
     let entry: CustodyEntry = serde_json::from_value(json!({
         "tenant":tenant.as_str(),"secret_ref":reference,"provider_id":"openai","parent_node_id":"project-a",
-        "base_url":"https://api.openai.com/v1","credential_owner":"project-a","credential_id":uuid::Uuid::new_v4().to_string()
-    })).unwrap();
+        "base_url":"https://api.openai.com/v1","credential_owner":"project-a","credential_id":credential
+    }))
+    .unwrap();
     inventory.publish(entry).await.unwrap();
+    credential
 }
 
 #[tokio::test]
@@ -122,10 +125,12 @@ async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_p
     let enrollment = format!("{tenant}.model_access.v1.person.*.ProviderEnrollmentService.EnrollApprovedCredential");
     let status = format!("{tenant}.model_access.v1.person.*.ProviderConnectionStatusService.GetConnectionStatus");
     let register = format!("{tenant}.model_access.v1.person.*.ProviderRegistrationService.RegisterConnection");
+    let validate = format!("{tenant}.model_access.v1.person.*.ProviderValidationService.ValidateConnection");
+    let activate = format!("{tenant}.model_access.v1.person.*.ProviderActivationService.ActivateConnection");
     let revoke = format!("{tenant}.model_access.v1.person.*.ProviderRevocationService.RevokeConnection");
     let users = json!([
         {"nkey":operator.public_key()},
-        {"nkey":relay.public_key(), "permissions":{"publish":[subject,enrollment,status,register,revoke],"subscribe":[format!("_INBOX.{tenant}.person.*.>")]}}
+        {"nkey":relay.public_key(), "permissions":{"publish":[subject,enrollment,status,register,validate,activate,revoke],"subscribe":[format!("_INBOX.{tenant}.person.*.>")]}}
     ]);
     let server = TlsTestServer::start_with_configuration(&format!(
         "jetstream {{store_dir: \"/data\"}}\nauthorization {{users: {users}}}"
@@ -145,7 +150,7 @@ async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_p
         .await
         .unwrap();
     let reference = "A".repeat(43);
-    inventory(&client, &tenant, &reference).await;
+    let credential = inventory(&client, &tenant, &reference).await;
     let sessions = Sessions::default();
     let app = router(
         Console {
@@ -183,7 +188,7 @@ async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_p
     let service = credential_directory::serve(&client, access.path().to_owned())
         .await
         .unwrap();
-    status::check_history(&app, &client, &active, &tenant, &person).await;
+    status::check_history(&app, &client, &active, &tenant, &person, &credential).await;
     enrollment::check_relay(&app, &client, &active, &tenant, &person, &reference).await;
     let mut foreign = query(&active, "project-a");
     foreign.headers_mut().append(header::ORIGIN, CONSOLE.parse().unwrap());
@@ -236,6 +241,7 @@ fn only_canonical_https_origins_can_be_configured() {
     }
 }
 
+mod activation;
 mod enrollment;
 mod registration;
 mod revocation;

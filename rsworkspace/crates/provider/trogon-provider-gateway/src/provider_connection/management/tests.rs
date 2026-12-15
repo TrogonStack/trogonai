@@ -294,3 +294,58 @@ async fn lost_authority_blocks_both_revocation_and_confirmation_of_an_existing_d
         Some(final_revision)
     );
 }
+
+#[tokio::test]
+async fn activation_rechecks_authority_on_the_dispatch_state_before_append_or_confirmation() {
+    let server = start().await;
+    let management = open(&server).await;
+    let tenant = tenant();
+    let registration = registration();
+    let register = register_command(&registration);
+    let connection = register.stream_id().clone();
+    let revision = management.register(&tenant, command_id(1), register).await.unwrap();
+    let command = activation_for(&registration);
+    let denied = async || {
+        let before = management.read(&tenant, &connection).await.unwrap();
+        let result = management
+            .activate_checked(
+                &tenant,
+                command_id(2),
+                revision,
+                valid_deadline(),
+                command.clone(),
+                |observed| {
+                    assert_eq!(observed, &before.state);
+                    std::future::ready(false)
+                },
+            )
+            .await;
+        assert!(matches!(result, Err(ProviderConnectionManagementError::Denied)));
+        assert_eq!(management.read(&tenant, &connection).await.unwrap(), before);
+    };
+    denied().await;
+    let activated = management
+        .activate_checked(
+            &tenant,
+            command_id(2),
+            revision,
+            valid_deadline(),
+            command.clone(),
+            |observed| {
+                let Some(state_v1::state::State::Present(record)) = observed.state.as_ref() else {
+                    panic!("expected a pending connection");
+                };
+                std::future::ready(
+                    record.configuration.parent == registration.configuration.parent
+                        && record.lifecycle.as_known() == Some(v1alpha1::ProviderConnectionLifecycle::Pending),
+                )
+            },
+        )
+        .await
+        .unwrap();
+    denied().await;
+    assert_eq!(
+        management.read(&tenant, &connection).await.unwrap().revision,
+        Some(activated)
+    );
+}
