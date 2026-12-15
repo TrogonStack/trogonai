@@ -78,13 +78,19 @@ impl SandboxMcpServer {
     }
 
     /// The providers that have a live worker, in the order the broker lists them: what a lease request without
-    /// `provider_pref` may be served by.
+    /// `provider_pref` may be served by. Without `enforce_worker_registry` the broker dispatches to the first
+    /// of them, so a caller that needs a particular provider names it.
     async fn live_providers(&self) -> Result<Vec<ProviderKind>, ToolError> {
         let mut providers = Vec::new();
         for profile in self.client()?.list_capabilities(None).await? {
             if !providers.contains(&profile.provider) {
                 providers.push(profile.provider);
             }
+        }
+        // The broker lets Celesto (operator-metered capacity) serve only a request that names it alone, and drops it
+        // from any longer list, so it is a default only when nothing else is live.
+        if providers.len() > 1 {
+            providers.retain(|provider| *provider != ProviderKind::Celesto);
         }
         if providers.is_empty() {
             return Err(ToolError::Rejected {

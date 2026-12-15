@@ -145,6 +145,38 @@ async fn a_lease_without_a_live_provider_is_refused_with_the_way_out() -> TestRe
 }
 
 #[tokio::test]
+async fn celesto_is_a_default_only_when_nothing_else_is_live() -> TestResult {
+    for (live, expected) in [
+        (vec!["celesto", "local_docker"], json!(["local_docker"])),
+        (vec!["celesto"], json!(["celesto"])),
+    ] {
+        let outcome = call_with(
+            Policy::default(),
+            "sandbox_lease",
+            json!({"image": "alpine"}),
+            vec![
+                Reply::json(&live_workers(&live))?,
+                Reply::json(&LeaseResponse::Granted(granted()))?,
+            ],
+        )
+        .await?;
+        assert!(!outcome.is_error(), "{}", outcome.text()?);
+        let lease = outcome.sent.get(1).ok_or("no lease request")?;
+        assert_eq!(lease.json()?["provider_pref"], expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_invalid_request_is_refused_before_the_broker_is_asked_for_providers() -> TestResult {
+    let outcome = call("sandbox_lease", json!({"ttl_seconds": 60}), &live_workers(&[])).await?;
+    assert!(outcome.is_error());
+    assert!(outcome.text()?.contains("image"), "{}", outcome.text()?);
+    assert!(outcome.sent.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn only_a_darwin_guest_target_gets_the_cold_boot_budget() -> TestResult {
     for (platform, seconds) in [
         (json!({}), 30),

@@ -35,16 +35,13 @@ pub(crate) fn named_providers(input: &LeaseInput) -> Result<Option<Vec<ProviderK
         .transpose()
 }
 
-/// The request for `input`, to `providers` in order, for `tenant`.
-pub(crate) fn build(
-    input: LeaseInput,
-    tenant: &TenantId,
-    providers: &[ProviderKind],
-) -> Result<LeaseRequest, ToolError> {
+/// The request for `input` for `tenant`, with every input check done. `provider_pref` is left empty: the caller
+/// sets it, after the checks, from `named_providers` or from the providers the broker has live.
+pub(crate) fn build(input: LeaseInput, tenant: &TenantId) -> Result<LeaseRequest, ToolError> {
     let spec = spec(&input)?;
     let mut request = Map::new();
     request.insert("tenant".into(), json!(tenant));
-    request.insert("provider_pref".into(), json!(providers));
+    request.insert("provider_pref".into(), json!(Vec::<ProviderKind>::new()));
     request.insert("spec".into(), Value::Object(spec));
     request.insert(
         "ttl_seconds".into(),

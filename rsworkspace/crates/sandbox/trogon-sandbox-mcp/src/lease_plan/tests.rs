@@ -12,11 +12,9 @@ fn input(value: serde_json::Value) -> Result<LeaseInput, serde_json::Error> {
 
 fn request(value: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     let tenant: TenantId = "acme".parse()?;
-    Ok(serde_json::to_value(build(
-        input(value)?,
-        &tenant,
-        &[ProviderKind::Mock],
-    )?)?)
+    let mut request = build(input(value)?, &tenant)?;
+    request.provider_pref = vec![ProviderKind::Mock];
+    Ok(serde_json::to_value(request)?)
 }
 
 #[test]
@@ -76,7 +74,7 @@ fn a_registry_image_can_come_from_spec_alone() -> TestResult {
 #[test]
 fn a_missing_image_says_what_to_set() -> TestResult {
     let tenant: TenantId = "acme".parse()?;
-    let error = build(input(json!({}))?, &tenant, &[]).err().ok_or("accepted")?;
+    let error = build(input(json!({}))?, &tenant).err().ok_or("accepted")?;
     assert!(error.to_string().contains("`image`"), "{error}");
     Ok(())
 }
@@ -85,7 +83,7 @@ fn a_missing_image_says_what_to_set() -> TestResult {
 fn a_field_set_twice_is_refused() -> TestResult {
     let tenant: TenantId = "acme".parse()?;
     let both = input(json!({"image": "alpine", "memory_mib": 1, "spec": {"memory_mib": 2}}))?;
-    let error = build(both, &tenant, &[]).err().ok_or("accepted")?;
+    let error = build(both, &tenant).err().ok_or("accepted")?;
     assert!(matches!(error, ToolError::Rejected { field: "spec", .. }), "{error}");
     Ok(())
 }

@@ -30,11 +30,13 @@ impl SandboxMcpServer {
         self.state.require_auth()?;
         let input = params.0;
         lease_plan::check_tenant(&input, self.state.tenant())?;
-        let providers = match lease_plan::named_providers(&input)? {
+        let named = lease_plan::named_providers(&input)?;
+        // Every input error is reported before the broker is asked anything.
+        let mut request = lease_plan::build(input, self.state.tenant())?;
+        request.provider_pref = match named {
             Some(providers) => providers,
             None => self.live_providers().await?,
         };
-        let request = lease_plan::build(input, self.state.tenant(), &providers)?;
         let timeout = if request
             .spec
             .platform()
