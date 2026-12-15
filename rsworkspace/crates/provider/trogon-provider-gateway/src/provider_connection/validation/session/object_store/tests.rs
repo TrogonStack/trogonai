@@ -184,3 +184,95 @@ async fn reject_changed_metadata_invalid_objects_extra_chunks_and_recreated_buck
     replaced.put(name.as_str(), &mut b"original".as_slice()).await.unwrap();
     assert!(open().await.is_err());
 }
+
+#[tokio::test]
+async fn publisher_returns_scoped_claims_over_original_bytes_without_replacing_prior_evidence() {
+    let server = JetStreamTestServer::start_with_atomic_batches().await;
+    let js = server.jetstream().await;
+    let account = tenant();
+    let writer = || {
+        JetStreamReadyEvidencePublisher::bind(
+            &js,
+            ClaimBucket::new("READY").unwrap(),
+            account.clone(),
+            NatsToken::new("workspace").unwrap(),
+        )
+    };
+    assert!(writer().await.is_err());
+    assert!(js.get_stream("OBJ_READY").await.is_err());
+    let _store = create_store(&js, "READY").await;
+    let publisher = writer().await.unwrap();
+    let reader = bind(&js, &account).await.unwrap();
+    let session = key("workspace", "session");
+    let bytes = vec![0xab; MAX_ATTESTATION_BYTES];
+    let first = publisher.publish(&account, &session, "attempt", &bytes).await.unwrap();
+    let second = publisher
+        .publish(&account, &session, "attempt", b"replacement")
+        .await
+        .unwrap();
+    assert_ne!(first.storage_ref.value, second.storage_ref.value);
+    assert_eq!(first.digest.algorithm, "sha256");
+    assert_eq!(first.digest.value, Sha256::digest(&bytes).to_vec());
+    let read = reader
+        .open(&account, &session, "attempt", &first.storage_ref)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(read.into_inner() == bytes);
+    assert!(
+        reader
+            .open(&account, &session, "other", &first.storage_ref)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let read = reader
+        .open(&account, &session, "attempt", &second.storage_ref)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(read.into_inner() == b"replacement");
+}
+
+#[tokio::test]
+async fn publisher_rejects_wrong_scope_size_and_replaced_bucket_before_writing() {
+    let server = JetStreamTestServer::start_with_atomic_batches().await;
+    let js = server.jetstream().await;
+    let _store = create_store(&js, "READY").await;
+    let account = tenant();
+    let session = key("workspace", "session");
+    let publisher = JetStreamReadyEvidencePublisher::bind(
+        &js,
+        ClaimBucket::new("READY").unwrap(),
+        account.clone(),
+        NatsToken::new("workspace").unwrap(),
+    )
+    .await
+    .unwrap();
+    let large = vec![0; MAX_ATTESTATION_BYTES + 1];
+    for (owner, key, attempt, body) in [
+        (&tenant(), &session, "attempt", b"original".as_slice()),
+        (&account, &key("other", "session"), "attempt", b"original"),
+        (&account, &session, "bad.attempt", b"original"),
+        (&account, &session, "attempt", b""),
+        (&account, &session, "attempt", &large),
+    ] {
+        assert!(publisher.publish(owner, key, attempt, body).await.is_err());
+    }
+    assert_eq!(
+        js.get_stream("OBJ_READY").await.unwrap().cached_info().state.messages,
+        0
+    );
+    js.delete_stream("OBJ_READY").await.unwrap();
+    let _new_store = create_store(&js, "READY").await;
+    assert!(
+        publisher
+            .publish(&account, &session, "attempt", b"original")
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        js.get_stream("OBJ_READY").await.unwrap().cached_info().state.messages,
+        0
+    );
+}

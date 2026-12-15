@@ -13,10 +13,12 @@ use async_nats::jetstream::{
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE};
 use sha2::{Digest as _, Sha256};
-use trogon_nats::jetstream::ClaimBucket;
+use trogon_nats::jetstream::{ClaimBucket, NatsObjectStore, ObjectStorePut};
 
 use super::constants::{EVIDENCE_DOMAIN, MAX_EVIDENCE_CHUNKS, MAX_METADATA_BYTES, OBJECT_NUID_LENGTH};
-use super::{MAX_ATTESTATION_BYTES, NatsToken, ReadyEvidenceReader, SessionKey, TenantAccount, wire};
+use super::{
+    ATTESTATION_TIMEOUT, MAX_ATTESTATION_BYTES, NatsToken, ReadyEvidenceReader, SessionKey, TenantAccount, wire,
+};
 
 /// Shared by the attestation publisher and reader. Hash the exact opaque
 /// locator, including any separators, with the full length-delimited scope.
@@ -49,6 +51,77 @@ pub fn ready_evidence_object_name(
         hash.update(field.as_bytes());
     }
     Ok(format!("ready-v1-{}", hex::encode(hash.finalize())))
+}
+
+/// A supervisor-side writer for original, non-secret attestation bytes.
+/// Only the trusted producer receives write access to the evidence bucket.
+/// Publishing a claim neither signs the evidence nor marks the Session Ready.
+pub struct JetStreamReadyEvidencePublisher {
+    store: NatsObjectStore,
+    reader: JetStreamReadyEvidenceReader,
+}
+
+impl JetStreamReadyEvidencePublisher {
+    /// Bind a pre-provisioned bucket and pin its identity for this writer's lifetime.
+    pub async fn bind(
+        context: &Context,
+        bucket: ClaimBucket,
+        tenant: TenantAccount,
+        namespace: NatsToken,
+    ) -> io::Result<Self> {
+        let reader = JetStreamReadyEvidenceReader::bind(context, bucket, tenant, namespace).await?;
+        let store = NatsObjectStore::open(context, reader.bucket.as_str())
+            .await
+            .map_err(unavailable)?;
+        reader.check_store().await?;
+        Ok(Self { store, reader })
+    }
+
+    /// Use the returned claim as ready_attestation_ref. Retain that exact
+    /// claim across retries of the Ready transition.
+    pub async fn publish(
+        &self,
+        tenant: &TenantAccount,
+        key: &SessionKey,
+        attempt: &str,
+        original: &[u8],
+    ) -> io::Result<wire::ClaimCheck> {
+        if tenant != &self.reader.tenant
+            || key.namespace() != &self.reader.namespace
+            || !(1..=MAX_ATTESTATION_BYTES).contains(&original.len())
+        {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        // An Object Store put can replace an existing object. Never let a caller
+        // supply a destination or reuse a previous attempt's locator.
+        let locator = wire::StorageLocator {
+            value: uuid::Uuid::new_v4().simple().to_string(),
+        };
+        let name = ready_evidence_object_name(&self.reader.bucket, tenant, key, attempt, &locator)?;
+        tokio::time::timeout(ATTESTATION_TIMEOUT, async {
+            self.reader.check_store().await?;
+            let mut bytes = original;
+            self.store.put(&name, &mut bytes).await.map_err(unavailable)?;
+            let stored = self
+                .reader
+                .open(tenant, key, attempt, &locator)
+                .await?
+                .ok_or(ErrorKind::NotFound)?;
+            if stored.get_ref().as_slice() != original {
+                return Err(ErrorKind::InvalidData.into());
+            }
+            Ok(wire::ClaimCheck {
+                storage_ref: locator.into(),
+                digest: wire::Digest {
+                    algorithm: "sha256".into(),
+                    value: Sha256::digest(original).to_vec(),
+                }
+                .into(),
+            })
+        })
+        .await
+        .map_err(|_| io::Error::from(ErrorKind::TimedOut))?
+    }
 }
 
 /// The workload requires stream INFO and MSG.GET access for the entire

@@ -705,13 +705,23 @@ sources, republishing and subject transforms. Give the reader stream info
 and message get access to `OBJ_<bucket>` and reply inbox access. This
 workload must be trusted to read the entire bucket.
 
-Bind `JetStreamReadyEvidenceReader::bind` to the existing bucket, tenant and
-Session namespace. Give the resulting reader to `SessionRoutes::new`. The
-trusted publisher must use `ready_evidence_object_name` with the same bucket,
-tenant, Session key, attempt and opaque locator. Store the original bytes
-using Object Store put in at most 64 chunks. The reader rejects links,
-inconsistent metadata, extra chunks and changes of bucket identity. After
-replacing the bucket, bind a new reader.
+In the trusted supervisor, bind `JetStreamReadyEvidencePublisher::bind`
+to the existing bucket, tenant and Session namespace. Use a dedicated
+identity with the reader permissions plus publication on
+`$O.<bucket>.C.*` and `$O.<bucket>.M.*`. Keep write access off the gateway
+reader. Call `publish` with the tenant, Session key, attempt and the exact
+signed attestation bytes. It chooses a fresh opaque locator, writes the
+object and verifies the stored bytes within five seconds. Put the returned
+claim in `ready_attestation_ref` and reuse it when retrying the Ready
+transition. A failed publication can leave an unreferenced object. Never
+announce readiness without a confirmed claim.
+
+In the gateway, bind `JetStreamReadyEvidenceReader::bind` to the same
+bucket, tenant and Session namespace. Give the reader to
+`SessionRoutes::new`. Both adapters derive the object name with
+`ready_evidence_object_name`. The reader rejects links, inconsistent
+metadata, more than 64 chunks, extra chunks and changes of bucket identity.
+Rebind both adapters after replacing the bucket.
 
 The gateway compares the original bytes against the Ready claim's SHA-256
 digest before and after provider lookup. This checks byte integrity. The
