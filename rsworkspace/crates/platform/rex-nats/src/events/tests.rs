@@ -4,7 +4,6 @@ use trogon_std::time::FixedEpochClock;
 use trogonai_proto::rex::v1::{BlockSummary, LayerView, Principal, SessionView, WindowView, event_envelope};
 
 use super::*;
-use crate::projection::StateEpoch;
 use crate::subjects::{BlockKey, SessionKey, WindowKey};
 
 const SESSION_ID: &str = "session:8f4c6d4e-2d0f-4b0d-9a1b-6e4df3ef6d01";

@@ -2,7 +2,6 @@
 
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Duration;
 
 use trogon_nats::ConnectError;
 use trogon_nats::jetstream::NatsJetStreamClient;
@@ -11,7 +10,9 @@ use trogonai_proto::rex::v1::Principal;
 
 use crate::authorizer::{Authorizer, DefaultAuthorizer};
 use crate::config::Settings;
-use crate::constants::{REX_API_REVISION, REX_MIN_API_REVISION};
+use crate::constants::{
+    HEARTBEAT_INTERVAL, JETSTREAM_ACK_TIMEOUT, NATS_CONNECT_TIMEOUT, REX_API_REVISION, REX_MIN_API_REVISION,
+};
 use crate::event_sink::{JetStreamEventSink, StreamValidationError, validate_event_stream};
 use crate::events::{EventContext, EventNormalizer};
 use crate::projection::{EventPipeline, InMemoryProjection, PipelineError, ProjectionError, StateEpoch};
@@ -22,10 +23,6 @@ use crate::signals::CoreSignalPublisher;
 mod driver;
 
 use driver::EventDriver;
-
-const NATS_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const JETSTREAM_ACK_TIMEOUT: Duration = Duration::from_secs(5);
-const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 
 type RuntimeSink = JetStreamEventSink<NatsJetStreamClient>;
 type RuntimePipeline = EventPipeline<RuntimeSink, SystemClock>;
@@ -77,7 +74,7 @@ impl Adapter {
         let sink = Arc::new(JetStreamEventSink::new(jetstream, JETSTREAM_ACK_TIMEOUT));
 
         let authorizer = authorizer_from_settings(&settings);
-        let state_epoch = StateEpoch::new(uuid::Uuid::now_v7().to_string())?;
+        let state_epoch = StateEpoch::fresh();
         let projection = Arc::new(InMemoryProjection::new(
             state_epoch.clone(),
             connection.rex_instance_id.clone(),

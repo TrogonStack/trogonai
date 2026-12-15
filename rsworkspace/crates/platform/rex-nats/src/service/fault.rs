@@ -2,10 +2,9 @@ use buffa_types::google::protobuf::Any;
 use grpc_nats_micro::{ServiceErrorCode, ServiceFault};
 use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
 
+use crate::constants::ERROR_DOMAIN;
 use crate::projection::ProjectionError;
 use crate::rex_client::RexClientError;
-
-pub(crate) const DOMAIN: &str = "trogonai.rex.v1";
 
 pub(crate) fn fault(
     code: Code,
@@ -15,7 +14,7 @@ pub(crate) fn fault(
 ) -> ServiceFault {
     let info = ErrorInfo {
         reason: reason.to_owned(),
-        domain: DOMAIN.to_owned(),
+        domain: ERROR_DOMAIN.to_owned(),
         metadata: metadata
             .into_iter()
             .map(|(key, value)| (key.to_owned(), value))

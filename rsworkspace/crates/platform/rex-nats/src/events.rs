@@ -22,12 +22,11 @@ use trogonai_proto::rex::v1::{
     WindowRenamed, event_envelope,
 };
 
+use crate::constants::TERMINAL_CREATOR;
 use crate::event_sink::{EventSinkError, NormalizedEvent};
-use crate::projection::{HostRevision, ProjectionState, StateEpoch};
+use crate::projection_state::{HostRevision, ProjectionState, StateEpoch};
 use crate::rex_client::RexEvent;
 use crate::subjects::{BlockKey, EventKind, EventSubject, EventTarget, HostAlias, SessionKey, SubjectError, WindowKey};
-
-pub(crate) const TERMINAL_CREATOR: &str = "com.superlogical.terminal";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NormalizeError {

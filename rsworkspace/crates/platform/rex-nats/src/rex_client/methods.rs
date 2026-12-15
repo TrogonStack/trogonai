@@ -1,8 +1,9 @@
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use trogonai_proto::rex::v1::KeyStroke;
 
-use super::{RexClient, RexClientError, RexControlClient, RexMethod, RexReply, RexRequest, lower_block_event};
+use super::keys::block_event_request;
+use super::{RexClient, RexClientError, RexControlClient, RexMethod, RexReply, RexRequest, params};
 use crate::subjects::AdapterMethod;
 
 /// The Rex methods used to satisfy one RexAdapter RPC.
@@ -63,88 +64,86 @@ pub struct AdapterRexMapping {
     pub rex_methods: &'static [RexAdapterMethod],
 }
 
-pub const ADAPTER_REX_MAPPINGS: &[AdapterRexMapping] = &[
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::ListSessions,
-        rex_methods: &[RexAdapterMethod::SessionList],
-    },
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::OpenSession,
-        rex_methods: &[RexAdapterMethod::SessionCreate, RexAdapterMethod::SessionAttach],
-    },
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::GetHostStatus,
-        rex_methods: &[RexAdapterMethod::ServerStatus, RexAdapterMethod::ServerVersion],
-    },
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::GetStateSnapshot,
-        rex_methods: &[
-            RexAdapterMethod::SessionList,
-            RexAdapterMethod::SessionView,
-            RexAdapterMethod::SessionListBlocks,
-            RexAdapterMethod::TerminalProgramStatus,
-        ],
-    },
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::ListWindows,
-        rex_methods: &[RexAdapterMethod::SessionView],
-    },
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::ListBlocks,
-        rex_methods: &[RexAdapterMethod::SessionListBlocks],
-    },
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::OpenWindow,
-        rex_methods: &[RexAdapterMethod::SessionNewWindow],
-    },
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::OpenPane,
-        rex_methods: &[RexAdapterMethod::SessionNewSplit],
-    },
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::CloseSession,
-        rex_methods: &[RexAdapterMethod::SessionDestroy],
-    },
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::RenameSession,
-        rex_methods: &[RexAdapterMethod::SessionSetLabel],
-    },
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::CloseWindow,
-        rex_methods: &[RexAdapterMethod::SessionCloseWindow],
-    },
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::RenameWindow,
-        rex_methods: &[RexAdapterMethod::SessionSetWindowLabel],
-    },
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::CloseBlock,
-        rex_methods: &[RexAdapterMethod::BlockClose],
-    },
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::ReadScreen,
-        rex_methods: &[RexAdapterMethod::TerminalFormat, RexAdapterMethod::TerminalBlobRead],
-    },
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::SendInput,
-        rex_methods: &[RexAdapterMethod::TerminalWrite],
-    },
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::SendKeys,
-        rex_methods: &[RexAdapterMethod::BlockEvent],
-    },
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::RenameBlock,
-        rex_methods: &[RexAdapterMethod::SessionSetBlockLabel],
-    },
-    AdapterRexMapping {
-        adapter_method: AdapterMethod::GetProgramStatus,
-        rex_methods: &[RexAdapterMethod::TerminalProgramStatus],
-    },
-];
-
 pub fn adapter_method_mappings() -> &'static [AdapterRexMapping] {
-    ADAPTER_REX_MAPPINGS
+    &[
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::ListSessions,
+            rex_methods: &[RexAdapterMethod::SessionList],
+        },
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::OpenSession,
+            rex_methods: &[RexAdapterMethod::SessionCreate, RexAdapterMethod::SessionAttach],
+        },
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::GetHostStatus,
+            rex_methods: &[RexAdapterMethod::ServerStatus, RexAdapterMethod::ServerVersion],
+        },
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::GetStateSnapshot,
+            rex_methods: &[
+                RexAdapterMethod::SessionList,
+                RexAdapterMethod::SessionView,
+                RexAdapterMethod::SessionListBlocks,
+                RexAdapterMethod::TerminalProgramStatus,
+            ],
+        },
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::ListWindows,
+            rex_methods: &[RexAdapterMethod::SessionView],
+        },
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::ListBlocks,
+            rex_methods: &[RexAdapterMethod::SessionListBlocks],
+        },
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::OpenWindow,
+            rex_methods: &[RexAdapterMethod::SessionNewWindow],
+        },
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::OpenPane,
+            rex_methods: &[RexAdapterMethod::SessionNewSplit],
+        },
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::CloseSession,
+            rex_methods: &[RexAdapterMethod::SessionDestroy],
+        },
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::RenameSession,
+            rex_methods: &[RexAdapterMethod::SessionSetLabel],
+        },
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::CloseWindow,
+            rex_methods: &[RexAdapterMethod::SessionCloseWindow],
+        },
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::RenameWindow,
+            rex_methods: &[RexAdapterMethod::SessionSetWindowLabel],
+        },
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::CloseBlock,
+            rex_methods: &[RexAdapterMethod::BlockClose],
+        },
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::ReadScreen,
+            rex_methods: &[RexAdapterMethod::TerminalFormat, RexAdapterMethod::TerminalBlobRead],
+        },
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::SendInput,
+            rex_methods: &[RexAdapterMethod::TerminalWrite],
+        },
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::SendKeys,
+            rex_methods: &[RexAdapterMethod::BlockEvent],
+        },
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::RenameBlock,
+            rex_methods: &[RexAdapterMethod::SessionSetBlockLabel],
+        },
+        AdapterRexMapping {
+            adapter_method: AdapterMethod::GetProgramStatus,
+            rex_methods: &[RexAdapterMethod::TerminalProgramStatus],
+        },
+    ]
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -220,50 +219,48 @@ impl TerminalWriteRequest {
 
 impl RexControlClient {
     pub async fn server_status(&self) -> Result<RexReply, RexClientError> {
-        self.call_rex(RexAdapterMethod::ServerStatus, json!({})).await
+        self.call_rex(RexAdapterMethod::ServerStatus, params::Empty {}).await
     }
 
     pub async fn server_version(&self) -> Result<RexReply, RexClientError> {
-        self.call_rex(RexAdapterMethod::ServerVersion, json!({})).await
+        self.call_rex(RexAdapterMethod::ServerVersion, params::Empty {}).await
     }
 
     pub async fn session_list(&self) -> Result<RexReply, RexClientError> {
-        self.call_rex(RexAdapterMethod::SessionList, json!({})).await
+        self.call_rex(RexAdapterMethod::SessionList, params::Empty {}).await
     }
 
     pub async fn session_attach(&self, session_id: &str) -> Result<RexReply, RexClientError> {
-        self.call_rex(RexAdapterMethod::SessionAttach, json!({"session_id": session_id}))
+        self.call_rex(RexAdapterMethod::SessionAttach, params::Session { session_id })
             .await
     }
 
     pub async fn session_view(&self, session_id: &str) -> Result<RexReply, RexClientError> {
-        self.call_rex(RexAdapterMethod::SessionView, json!({"session_id": session_id}))
+        self.call_rex(RexAdapterMethod::SessionView, params::Session { session_id })
             .await
     }
 
     pub async fn session_list_blocks(&self, session_id: &str) -> Result<RexReply, RexClientError> {
-        self.call_rex(RexAdapterMethod::SessionListBlocks, json!({"session_id": session_id}))
+        self.call_rex(RexAdapterMethod::SessionListBlocks, params::Session { session_id })
             .await
     }
 
     pub async fn session_create(&self, request: SessionCreateRequest) -> Result<RexReply, RexClientError> {
-        self.call_rex(RexAdapterMethod::SessionCreate, to_json(request)?).await
+        self.call_rex(RexAdapterMethod::SessionCreate, request).await
     }
 
     pub async fn session_new_window(&self, request: SessionNewWindowRequest) -> Result<RexReply, RexClientError> {
-        self.call_rex(RexAdapterMethod::SessionNewWindow, to_json(request)?)
-            .await
+        self.call_rex(RexAdapterMethod::SessionNewWindow, request).await
     }
 
     pub async fn session_new_split(&self, request: SessionNewSplitRequest) -> Result<RexReply, RexClientError> {
-        self.call_rex(RexAdapterMethod::SessionNewSplit, to_json(request)?)
-            .await
+        self.call_rex(RexAdapterMethod::SessionNewSplit, request).await
     }
 
     pub async fn session_destroy(&self, session_id: &str, undoable: bool) -> Result<RexReply, RexClientError> {
         self.call_rex(
             RexAdapterMethod::SessionDestroy,
-            json!({"session_id": session_id, "undoable": undoable}),
+            params::SessionDestroy { session_id, undoable },
         )
         .await
     }
@@ -271,7 +268,7 @@ impl RexControlClient {
     pub async fn session_set_label(&self, session_id: &str, label: &str) -> Result<RexReply, RexClientError> {
         self.call_rex(
             RexAdapterMethod::SessionSetLabel,
-            json!({"session_id": session_id, "label": label}),
+            params::SessionSetLabel { session_id, label },
         )
         .await
     }
@@ -284,7 +281,11 @@ impl RexControlClient {
     ) -> Result<RexReply, RexClientError> {
         self.call_rex(
             RexAdapterMethod::SessionCloseWindow,
-            json!({"session_id": session_id, "window_id": window_id, "undoable": undoable}),
+            params::SessionCloseWindow {
+                session_id,
+                window_id,
+                undoable,
+            },
         )
         .await
     }
@@ -297,7 +298,11 @@ impl RexControlClient {
     ) -> Result<RexReply, RexClientError> {
         self.call_rex(
             RexAdapterMethod::SessionSetWindowLabel,
-            json!({"session_id": session_id, "window_id": window_id, "label": label}),
+            params::SessionSetWindowLabel {
+                session_id,
+                window_id,
+                label,
+            },
         )
         .await
     }
@@ -310,7 +315,11 @@ impl RexControlClient {
     ) -> Result<RexReply, RexClientError> {
         self.call_rex(
             RexAdapterMethod::SessionSetBlockLabel,
-            json!({"session_id": session_id, "block_id": block_id, "label": label}),
+            params::SessionSetBlockLabel {
+                session_id,
+                block_id,
+                label,
+            },
         )
         .await
     }
@@ -324,69 +333,57 @@ impl RexControlClient {
     ) -> Result<RexReply, RexClientError> {
         self.call_rex(
             RexAdapterMethod::BlockClose,
-            json!({
-                "session_id": session_id,
-                "block_id": block_id,
-                "keep_last": keep_last,
-                "undoable": undoable,
-            }),
+            params::BlockClose {
+                session_id,
+                block_id,
+                keep_last,
+                undoable,
+            },
         )
         .await
     }
 
     pub async fn terminal_format(&self, request: TerminalFormatRequest) -> Result<RexReply, RexClientError> {
-        let TerminalFormatRequest {
-            session_id,
-            block_id,
-            format,
-            trim,
-            unwrap,
-            max_bytes,
-        } = request;
         self.call_rex(
             RexAdapterMethod::TerminalFormat,
-            json!({
-                "session_id": session_id,
-                "block_id": block_id,
-                "args": {
-                    "format": format,
-                    "trim": trim,
-                    "unwrap": unwrap,
-                    "max_bytes": max_bytes,
-                }
-            }),
+            params::Terminal {
+                session_id: &request.session_id,
+                block_id: &request.block_id,
+                args: params::Format {
+                    format: &request.format,
+                    trim: request.trim,
+                    unwrap: request.unwrap,
+                    max_bytes: request.max_bytes,
+                },
+            },
         )
         .await
     }
 
     pub async fn terminal_blob_read(&self, request: TerminalBlobReadRequest) -> Result<RexReply, RexClientError> {
-        let TerminalBlobReadRequest {
-            session_id,
-            block_id,
-            id,
-            offset,
-            max_bytes,
-        } = request;
         self.call_rex(
             RexAdapterMethod::TerminalBlobRead,
-            json!({
-                "session_id": session_id,
-                "block_id": block_id,
-                "args": {"id": id, "offset": offset, "max_bytes": max_bytes}
-            }),
+            params::Terminal {
+                session_id: &request.session_id,
+                block_id: &request.block_id,
+                args: params::BlobRead {
+                    id: request.id,
+                    offset: request.offset,
+                    max_bytes: request.max_bytes,
+                },
+            },
         )
         .await
     }
 
     pub async fn terminal_write(&self, request: TerminalWriteRequest) -> Result<RexReply, RexClientError> {
-        let TerminalWriteRequest {
-            session_id,
-            block_id,
-            data,
-        } = request;
         self.call_rex(
             RexAdapterMethod::TerminalWrite,
-            json!({"session_id": session_id, "block_id": block_id, "args": {"data": data}}),
+            params::Terminal {
+                session_id: &request.session_id,
+                block_id: &request.block_id,
+                args: params::Write { data: &request.data },
+            },
         )
         .await
     }
@@ -394,7 +391,11 @@ impl RexControlClient {
     pub async fn terminal_program_status(&self, session_id: &str, block_id: &str) -> Result<RexReply, RexClientError> {
         self.call_rex(
             RexAdapterMethod::TerminalProgramStatus,
-            json!({"session_id": session_id, "block_id": block_id, "args": {}}),
+            params::Terminal {
+                session_id,
+                block_id,
+                args: params::Empty {},
+            },
         )
         .await
     }
@@ -405,7 +406,7 @@ impl RexControlClient {
         block_id: &str,
         key: &KeyStroke,
     ) -> Result<RexReply, RexClientError> {
-        let payload = lower_block_event(session_id, block_id, key)?;
+        let payload = block_event_request(session_id, block_id, key)?;
         self.call_rex(RexAdapterMethod::BlockEvent, payload).await
     }
 
@@ -416,7 +417,7 @@ impl RexControlClient {
         keys: &[KeyStroke],
     ) -> Result<usize, RexClientError> {
         for (index, key) in keys.iter().enumerate() {
-            let payload = lower_block_event(session_id, block_id, key).map_err(|source| {
+            let payload = block_event_request(session_id, block_id, key).map_err(|source| {
                 RexClientError::KeyLowering(super::KeyLoweringError::AtIndex {
                     index,
                     source: Box::new(source),
@@ -432,13 +433,10 @@ impl RexControlClient {
         Ok(keys.len())
     }
 
-    async fn call_rex(&self, method: RexAdapterMethod, payload: Value) -> Result<RexReply, RexClientError> {
+    async fn call_rex(&self, method: RexAdapterMethod, params: impl Serialize) -> Result<RexReply, RexClientError> {
+        let payload = params::to_json(params)?;
         let method = RexMethod::new(method.as_str())
             .map_err(|error| RexClientError::Protocol(format!("invalid Rex method: {error}")))?;
         self.call(RexRequest { method, payload }).await
     }
-}
-
-fn to_json(value: impl Serialize) -> Result<Value, RexClientError> {
-    serde_json::to_value(value).map_err(|error| RexClientError::Protocol(format!("invalid Rex request: {error}")))
 }

@@ -21,10 +21,9 @@ use trogonai_proto::rex::v1::{
 use super::{
     HostRevision, Projection, ProjectionError, ProjectionState, SnapshotId, SnapshotPage, SnapshotRequest, StateEpoch,
 };
+use crate::constants::{DEFAULT_SNAPSHOT_PAGE_BYTES, SNAPSHOT_CACHE_CAPACITY};
 use crate::event_sink::NormalizedEvent;
 use crate::events::{HeldState, key_part, minimal_block};
-
-const DEFAULT_SNAPSHOT_PAGE_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct ProjectionConfig {
@@ -150,11 +149,6 @@ impl ProjectionData {
     }
 }
 
-/// The most snapshots held for paging at once. Every snapshot read, including
-/// each session-grant check, creates one, so the cache must stay bounded even
-/// within one TTL.
-const SNAPSHOT_CACHE_CAPACITY: usize = 64;
-
 #[derive(Clone, Debug)]
 struct SnapshotCacheEntry {
     created_at: Instant,
@@ -208,10 +202,7 @@ impl InMemoryProjection {
 
     /// Starts a new state lineage and drops every session and snapshot.
     pub fn begin_epoch(&self) -> StateEpoch {
-        let state_epoch = StateEpoch::new(uuid::Uuid::now_v7().to_string()).unwrap_or_else(|_| {
-            // A UUID is never empty; this keeps the API total without a panic.
-            StateEpoch("00000000-0000-0000-0000-000000000000".to_owned())
-        });
+        let state_epoch = StateEpoch::fresh();
         let mut data = self.write();
         data.state_epoch = state_epoch.clone();
         data.state = ProjectionState::Rebuilding;

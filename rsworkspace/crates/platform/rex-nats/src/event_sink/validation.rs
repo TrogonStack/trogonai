@@ -5,17 +5,14 @@
 //! not match the contract. This keeps stream ownership with the operator.
 
 use std::fmt::Debug;
-use std::time::Duration;
 
 use async_nats::jetstream::stream::{Config, DiscardPolicy, RetentionPolicy, StorageType};
 use trogon_nats::jetstream::{JetStreamGetStream, JetStreamGetStreamInfo, is_get_stream_not_found};
 
-use crate::constants::{EVENT_STREAM_FILTER, EVENT_STREAM_NAME};
-
-pub const STREAM_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-pub const STREAM_MAX_BYTES: i64 = 10 * 1024 * 1024 * 1024;
-pub const STREAM_MAX_MSG_SIZE: i32 = 1024 * 1024;
-pub const STREAM_DUPLICATE_WINDOW: Duration = Duration::from_secs(2 * 60);
+use crate::constants::{
+    EVENT_STREAM_FILTER, EVENT_STREAM_NAME, STREAM_DUPLICATE_WINDOW, STREAM_MAX_AGE, STREAM_MAX_BYTES,
+    STREAM_MAX_MSG_SIZE,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StreamValidationError {

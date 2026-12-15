@@ -1,3 +1,5 @@
+mod command;
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -6,7 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use grpc_nats_micro::{ContentType, EndpointHandler, ServiceFault};
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use trogon_identity_types::SubjectPrincipal;
 use trogonai_proto::rex::v1::ProjectionState as ProjectionStateProto;
@@ -15,7 +18,7 @@ use trogonai_proto::rex::v1::*;
 use crate::authorizer::{AuthorizationRequest, Authorizer, Decision};
 use crate::constants::{DEFAULT_SCREEN_PAGE_BYTES, MAX_INPUT_BYTES};
 use crate::projection::{Projection, ProjectionError, ProjectionState, SnapshotRequest};
-use crate::rex_client::{RexClient, RexMethod, RexRequest};
+use crate::rex_client::{RexClient, RexMethod, RexRequest, params};
 use crate::subjects::{AdapterMethod, SessionKey, SubjectTarget};
 
 use super::RexAdapterServiceConfig;
@@ -29,42 +32,27 @@ pub(crate) enum AuthorizationState {
     NeedsSession,
 }
 
-trait RequestContextField {
-    fn context(&self) -> &MessageField<RequestContext, buffa::Inline<RequestContext>>;
-}
-
-macro_rules! impl_request_context_field {
-    ($($request:ty),* $(,)?) => {
-        $(
-            impl RequestContextField for $request {
-                fn context(&self) -> &MessageField<RequestContext, buffa::Inline<RequestContext>> {
-                    &self.context
+macro_rules! dispatch {
+    ($handler:ident, $content_type:ident, $bytes:ident, $($method:ident => $request:ty, $operation:ident;)+) => {
+        match $handler.method {
+            $(
+                AdapterMethod::$method => {
+                    let request: $request = $content_type.decode($bytes).map_err(|_| request_malformed())?;
+                    $handler.validate_context(&request.context)?;
+                    let response = $handler.$operation(request, $bytes).await?;
+                    $content_type.encode(&response).map_err(|_| {
+                        fault::fault(
+                            trogonai_proto::google::rpc::Code::INTERNAL,
+                            "HOST_INTERNAL",
+                            "The adapter could not encode the response.",
+                            [],
+                        )
+                    })
                 }
-            }
-        )*
+            )+
+        }
     };
 }
-
-impl_request_context_field!(
-    ListSessionsRequest,
-    OpenSessionRequest,
-    GetHostStatusRequest,
-    GetStateSnapshotRequest,
-    ListWindowsRequest,
-    ListBlocksRequest,
-    OpenWindowRequest,
-    OpenPaneRequest,
-    CloseSessionRequest,
-    RenameSessionRequest,
-    CloseWindowRequest,
-    RenameWindowRequest,
-    CloseBlockRequest,
-    ReadScreenRequest,
-    SendInputRequest,
-    SendKeysRequest,
-    RenameBlockRequest,
-    GetProgramStatusRequest,
-);
 
 pub(crate) struct RexHandler {
     pub(crate) config: RexAdapterServiceConfig,
@@ -88,48 +76,26 @@ impl EndpointHandler for RexHandler {
                 return Err(permission_denied(self.method));
             }
 
-            macro_rules! dispatch {
-                ($request:ty, $operation:ident) => {{
-                    let request: $request = content_type
-                        .decode(request_bytes)
-                        .map_err(|_| request_malformed())?;
-                    self.validate_context(request.context())?;
-                    let response = self.$operation(request, request_bytes).await?;
-                    content_type.encode(&response).map_err(|_| {
-                        fault::fault(
-                            trogonai_proto::google::rpc::Code::INTERNAL,
-                            "HOST_INTERNAL",
-                            "The adapter could not encode the response.",
-                            [],
-                        )
-                    })
-                }};
-            }
-
-            match self.method {
-                AdapterMethod::ListSessions => dispatch!(ListSessionsRequest, list_sessions),
-                AdapterMethod::OpenSession => dispatch!(OpenSessionRequest, open_session),
-                AdapterMethod::GetHostStatus => dispatch!(GetHostStatusRequest, get_host_status),
-                AdapterMethod::GetStateSnapshot => {
-                    dispatch!(GetStateSnapshotRequest, get_state_snapshot)
-                }
-                AdapterMethod::ListWindows => dispatch!(ListWindowsRequest, list_windows),
-                AdapterMethod::ListBlocks => dispatch!(ListBlocksRequest, list_blocks),
-                AdapterMethod::OpenWindow => dispatch!(OpenWindowRequest, open_window),
-                AdapterMethod::OpenPane => dispatch!(OpenPaneRequest, open_pane),
-                AdapterMethod::CloseSession => dispatch!(CloseSessionRequest, close_session),
-                AdapterMethod::RenameSession => dispatch!(RenameSessionRequest, rename_session),
-                AdapterMethod::CloseWindow => dispatch!(CloseWindowRequest, close_window),
-                AdapterMethod::RenameWindow => dispatch!(RenameWindowRequest, rename_window),
-                AdapterMethod::CloseBlock => dispatch!(CloseBlockRequest, close_block),
-                AdapterMethod::ReadScreen => dispatch!(ReadScreenRequest, read_screen),
-                AdapterMethod::SendInput => dispatch!(SendInputRequest, send_input),
-                AdapterMethod::SendKeys => dispatch!(SendKeysRequest, send_keys),
-                AdapterMethod::RenameBlock => dispatch!(RenameBlockRequest, rename_block),
-                AdapterMethod::GetProgramStatus => {
-                    dispatch!(GetProgramStatusRequest, get_program_status)
-                }
-            }
+            dispatch!(self, content_type, request_bytes,
+                ListSessions => ListSessionsRequest, list_sessions;
+                OpenSession => OpenSessionRequest, open_session;
+                GetHostStatus => GetHostStatusRequest, get_host_status;
+                GetStateSnapshot => GetStateSnapshotRequest, get_state_snapshot;
+                ListWindows => ListWindowsRequest, list_windows;
+                ListBlocks => ListBlocksRequest, list_blocks;
+                OpenWindow => OpenWindowRequest, open_window;
+                OpenPane => OpenPaneRequest, open_pane;
+                CloseSession => CloseSessionRequest, close_session;
+                RenameSession => RenameSessionRequest, rename_session;
+                CloseWindow => CloseWindowRequest, close_window;
+                RenameWindow => RenameWindowRequest, rename_window;
+                CloseBlock => CloseBlockRequest, close_block;
+                ReadScreen => ReadScreenRequest, read_screen;
+                SendInput => SendInputRequest, send_input;
+                SendKeys => SendKeysRequest, send_keys;
+                RenameBlock => RenameBlockRequest, rename_block;
+                GetProgramStatus => GetProgramStatusRequest, get_program_status;
+            )
         })
     }
 }
@@ -161,11 +127,11 @@ impl RexHandler {
         let reply = self
             .call_rex(
                 "session.create",
-                json!({
-                    "label": request.display_name,
-                    "initial_windows": mapping::initial_windows_json(&request.initial_windows),
-                    "idempotency_key": idempotency_key,
-                }),
+                command::CreateSession {
+                    label: request.display_name,
+                    initial_windows: mapping::initial_windows(&request.initial_windows),
+                    idempotency_key,
+                },
             )
             .await?;
         let initial_windows = reply
@@ -284,18 +250,18 @@ impl RexHandler {
 
     async fn open_window(&self, request: OpenWindowRequest, raw: &[u8]) -> Result<OpenWindowResponse, ServiceFault> {
         let expected = self.session_target()?;
-        self.require_session_target(request.session_id.as_deref(), expected)?;
+        let session_id = self.require_session_target(request.session_id.as_deref(), expected)?;
         let idempotency_key = self.idempotency_key(request.idempotency_key.as_deref(), raw);
         let reply = self
             .call_rex(
                 "session.new_window",
-                json!({
-                    "session_id": request.session_id,
-                    "window_label": request.display_name,
-                    "layout": request.layout.as_option().map(mapping::layout_json),
-                    "focus": request.focus.unwrap_or(true),
-                    "idempotency_key": idempotency_key,
-                }),
+                command::NewWindow {
+                    session_id,
+                    window_label: request.display_name,
+                    layout: request.layout.as_option().and_then(mapping::layout),
+                    focus: request.focus.unwrap_or(true),
+                    idempotency_key,
+                },
             )
             .await?;
         Ok(OpenWindowResponse {
@@ -307,22 +273,26 @@ impl RexHandler {
 
     async fn open_pane(&self, request: OpenPaneRequest, raw: &[u8]) -> Result<OpenPaneResponse, ServiceFault> {
         let expected = self.session_target()?;
-        self.require_session_target(request.session_id.as_deref(), expected)?;
+        let session_id = self.require_session_target(request.session_id.as_deref(), expected)?;
         let idempotency_key = self.idempotency_key(request.idempotency_key.as_deref(), raw);
         let reply = self
             .call_rex(
                 "session.new_split",
-                json!({
-                    "session_id": request.session_id,
-                    "anchor_id": request.anchor_id,
-                    "window_id": request.window_id,
-                    "direction": request.direction.as_ref().and_then(|value| value.as_known()).map(split_direction),
-                    "side": request.side.as_ref().and_then(|value| value.as_known()).map(split_side),
-                    "layout": request.layout.as_option().map(mapping::layout_json),
-                    "ratio": request.ratio,
-                    "focus": request.focus.unwrap_or(false),
-                    "idempotency_key": idempotency_key,
-                }),
+                command::NewSplit {
+                    session_id,
+                    anchor_id: request.anchor_id,
+                    window_id: request.window_id,
+                    direction: request
+                        .direction
+                        .as_ref()
+                        .and_then(|value| value.as_known())
+                        .map(mapping::split_direction_name),
+                    side: request.side.as_ref().and_then(|value| value.as_known()).map(split_side),
+                    layout: request.layout.as_option().and_then(mapping::layout),
+                    ratio: request.ratio,
+                    focus: request.focus.unwrap_or(false),
+                    idempotency_key,
+                },
             )
             .await?;
         Ok(OpenPaneResponse {
@@ -339,10 +309,13 @@ impl RexHandler {
         _raw: &[u8],
     ) -> Result<CloseSessionResponse, ServiceFault> {
         let expected = self.session_target()?;
-        self.require_session_target(request.session_id.as_deref(), expected)?;
+        let session_id = self.require_session_target(request.session_id.as_deref(), expected)?;
         self.call_rex(
             "session.destroy",
-            json!({ "session_id": request.session_id, "undoable": false }),
+            params::SessionDestroy {
+                session_id,
+                undoable: false,
+            },
         )
         .await?;
         Ok(CloseSessionResponse::default())
@@ -354,15 +327,15 @@ impl RexHandler {
         _raw: &[u8],
     ) -> Result<RenameSessionResponse, ServiceFault> {
         let expected = self.session_target()?;
-        self.require_session_target(request.session_id.as_deref(), expected)?;
+        let session_id = self.require_session_target(request.session_id.as_deref(), expected)?;
         let reply = self
             .call_rex(
                 "session.set_label",
-                json!({
-                    "session_id": request.session_id,
-                    "label": request.display_name,
-                    "expected_revision": request.expected_revision,
-                }),
+                command::SetLabel {
+                    session_id,
+                    label: request.display_name,
+                    expected_revision: request.expected_revision,
+                },
             )
             .await?;
         Ok(RenameSessionResponse {
@@ -375,17 +348,17 @@ impl RexHandler {
         request: CloseWindowRequest,
         _raw: &[u8],
     ) -> Result<CloseWindowResponse, ServiceFault> {
-        self.require_session_id(request.session_id.as_deref())?;
+        let session_id = self.require_session_id(request.session_id.as_deref())?;
         let expected = self.window_target()?;
-        self.require_window_target(request.window_id.as_deref(), expected)?;
+        let window_id = self.require_window_target(request.window_id.as_deref(), expected)?;
         let reply = self
             .call_rex(
                 "session.close_window",
-                json!({
-                    "session_id": request.session_id,
-                    "window_id": request.window_id,
-                    "undoable": false,
-                }),
+                params::SessionCloseWindow {
+                    session_id,
+                    window_id,
+                    undoable: false,
+                },
             )
             .await?;
         Ok(CloseWindowResponse {
@@ -398,18 +371,18 @@ impl RexHandler {
         request: RenameWindowRequest,
         _raw: &[u8],
     ) -> Result<RenameWindowResponse, ServiceFault> {
-        self.require_session_id(request.session_id.as_deref())?;
+        let session_id = self.require_session_id(request.session_id.as_deref())?;
         let expected = self.window_target()?;
-        self.require_window_target(request.window_id.as_deref(), expected)?;
+        let window_id = self.require_window_target(request.window_id.as_deref(), expected)?;
         let reply = self
             .call_rex(
                 "session.set_window_label",
-                json!({
-                    "session_id": request.session_id,
-                    "window_id": request.window_id,
-                    "label": request.display_name,
-                    "expected_revision": request.expected_revision,
-                }),
+                command::SetWindowLabel {
+                    session_id,
+                    window_id,
+                    label: request.display_name,
+                    expected_revision: request.expected_revision,
+                },
             )
             .await?;
         Ok(RenameWindowResponse {
@@ -418,60 +391,64 @@ impl RexHandler {
     }
 
     async fn close_block(&self, request: CloseBlockRequest, _raw: &[u8]) -> Result<CloseBlockResponse, ServiceFault> {
-        self.require_session_id(request.session_id.as_deref())?;
+        let session_id = self.require_session_id(request.session_id.as_deref())?;
         let expected = self.block_target()?;
-        self.require_block_target(request.block_id.as_deref(), expected)?;
+        let block_id = self.require_block_target(request.block_id.as_deref(), expected)?;
         self.call_rex(
             "block.close",
-            json!({
-                "session_id": request.session_id,
-                "block_id": request.block_id,
-                "keep_last": request.keep_last.unwrap_or(false),
-                "undoable": false,
-            }),
+            params::BlockClose {
+                session_id,
+                block_id,
+                keep_last: request.keep_last.unwrap_or(false),
+                undoable: false,
+            },
         )
         .await?;
         Ok(CloseBlockResponse::default())
     }
 
     async fn read_screen(&self, request: ReadScreenRequest, _raw: &[u8]) -> Result<ReadScreenResponse, ServiceFault> {
-        self.require_session_id(request.session_id.as_deref())?;
+        let session_id = self.require_session_id(request.session_id.as_deref())?;
         let expected = self.block_target()?;
-        self.require_block_target(request.block_id.as_deref(), expected)?;
+        let block_id = self.require_block_target(request.block_id.as_deref(), expected)?;
         self.authorize_session(request.session_id.as_deref()).await?;
         let max_bytes = request
             .max_bytes
             .unwrap_or(DEFAULT_SCREEN_PAGE_BYTES)
             .clamp(1, 960 * 1024);
-        let (method, payload) = if request.blob_id.unwrap_or(0) == 0 {
-            (
-                "com.superlogical.terminal.format",
-                json!({
-                    "session_id": request.session_id,
-                    "block_id": request.block_id,
-                    "args": {
-                        "format": screen_format(request.format.as_ref()),
-                        "trim": request.trim.unwrap_or(true),
-                        "unwrap": request.unwrap.unwrap_or(true),
-                        "max_bytes": max_bytes,
-                    }
-                }),
-            )
-        } else {
-            (
-                "com.superlogical.terminal.blob_read",
-                json!({
-                    "session_id": request.session_id,
-                    "block_id": request.block_id,
-                    "args": {
-                        "id": request.blob_id,
-                        "offset": request.offset.unwrap_or(0),
-                        "max_bytes": max_bytes,
-                    }
-                }),
-            )
+        let reply = match request.blob_id.unwrap_or(0) {
+            0 => {
+                self.call_rex(
+                    "com.superlogical.terminal.format",
+                    params::Terminal {
+                        session_id,
+                        block_id,
+                        args: params::Format {
+                            format: screen_format(request.format.as_ref()),
+                            trim: request.trim.unwrap_or(true),
+                            unwrap: request.unwrap.unwrap_or(true),
+                            max_bytes,
+                        },
+                    },
+                )
+                .await?
+            }
+            id => {
+                self.call_rex(
+                    "com.superlogical.terminal.blob_read",
+                    params::Terminal {
+                        session_id,
+                        block_id,
+                        args: params::BlobRead {
+                            id,
+                            offset: request.offset.unwrap_or(0),
+                            max_bytes,
+                        },
+                    },
+                )
+                .await?
+            }
         };
-        let reply = self.call_rex(method, payload).await?;
         Ok(ReadScreenResponse {
             content: mapping::json_string(&reply, "content").or_else(|| mapping::json_string(&reply, "data")),
             format: request.format,
@@ -482,20 +459,20 @@ impl RexHandler {
     }
 
     async fn send_input(&self, request: SendInputRequest, _raw: &[u8]) -> Result<SendInputResponse, ServiceFault> {
-        self.require_session_id(request.session_id.as_deref())?;
+        let session_id = self.require_session_id(request.session_id.as_deref())?;
         let expected = self.block_target()?;
-        self.require_block_target(request.block_id.as_deref(), expected)?;
+        let block_id = self.require_block_target(request.block_id.as_deref(), expected)?;
         self.authorize_session(request.session_id.as_deref()).await?;
         let text = request.text.as_deref().unwrap_or("");
         validate_input(text)?;
         let reply = self
             .call_rex(
                 "com.superlogical.terminal.write",
-                json!({
-                    "session_id": request.session_id,
-                    "block_id": request.block_id,
-                    "args": { "data": text },
-                }),
+                params::Terminal {
+                    session_id,
+                    block_id,
+                    args: params::Write { data: text },
+                },
             )
             .await?;
         Ok(SendInputResponse {
@@ -504,12 +481,10 @@ impl RexHandler {
     }
 
     async fn send_keys(&self, request: SendKeysRequest, _raw: &[u8]) -> Result<SendKeysResponse, ServiceFault> {
-        self.require_session_id(request.session_id.as_deref())?;
+        let session_id = self.require_session_id(request.session_id.as_deref())?;
         let expected = self.block_target()?;
-        self.require_block_target(request.block_id.as_deref(), expected)?;
+        let block_id = self.require_block_target(request.block_id.as_deref(), expected)?;
         self.authorize_session(request.session_id.as_deref()).await?;
-        let session_id = request.session_id.as_deref().unwrap_or_default();
-        let block_id = request.block_id.as_deref().unwrap_or_default();
         // Lower every key before sending any so one malformed key never leaves a partial delivery.
         let events = request
             .keys
@@ -541,18 +516,18 @@ impl RexHandler {
         request: RenameBlockRequest,
         _raw: &[u8],
     ) -> Result<RenameBlockResponse, ServiceFault> {
-        self.require_session_id(request.session_id.as_deref())?;
+        let session_id = self.require_session_id(request.session_id.as_deref())?;
         let expected = self.block_target()?;
-        self.require_block_target(request.block_id.as_deref(), expected)?;
+        let block_id = self.require_block_target(request.block_id.as_deref(), expected)?;
         let reply = self
             .call_rex(
                 "session.set_block_label",
-                json!({
-                    "session_id": request.session_id,
-                    "block_id": request.block_id,
-                    "label": request.display_name,
-                    "expected_revision": request.expected_revision,
-                }),
+                command::SetBlockLabel {
+                    session_id,
+                    block_id,
+                    label: request.display_name,
+                    expected_revision: request.expected_revision,
+                },
             )
             .await?;
         Ok(RenameBlockResponse {
@@ -565,17 +540,17 @@ impl RexHandler {
         request: GetProgramStatusRequest,
         _raw: &[u8],
     ) -> Result<GetProgramStatusResponse, ServiceFault> {
-        self.require_session_id(request.session_id.as_deref())?;
+        let session_id = self.require_session_id(request.session_id.as_deref())?;
         let expected = self.block_target()?;
-        self.require_block_target(request.block_id.as_deref(), expected)?;
+        let block_id = self.require_block_target(request.block_id.as_deref(), expected)?;
         let reply = self
             .call_rex(
                 "com.superlogical.terminal.program_status",
-                json!({
-                    "session_id": request.session_id,
-                    "block_id": request.block_id,
-                    "args": {},
-                }),
+                params::Terminal {
+                    session_id,
+                    block_id,
+                    args: params::Empty {},
+                },
             )
             .await?;
         Ok(GetProgramStatusResponse {
@@ -602,7 +577,7 @@ impl RexHandler {
             .map_err(projection_fault)
     }
 
-    async fn call_rex(&self, method: &'static str, payload: Value) -> Result<Value, ServiceFault> {
+    async fn call_rex(&self, method: &'static str, arguments: impl Serialize) -> Result<Value, ServiceFault> {
         let method = RexMethod::new(method).map_err(|_| {
             fault::fault(
                 trogonai_proto::google::rpc::Code::INTERNAL,
@@ -611,6 +586,7 @@ impl RexHandler {
                 [],
             )
         })?;
+        let payload = params::to_json(arguments).map_err(fault::rex_fault)?;
         self.rex_client
             .call(RexRequest { method, payload })
             .await
@@ -639,39 +615,43 @@ impl RexHandler {
         }
     }
 
-    fn require_session_target(&self, actual: Option<&str>, expected: &SessionKey) -> Result<(), ServiceFault> {
+    fn require_session_target<'a>(
+        &self,
+        actual: Option<&'a str>,
+        expected: &SessionKey,
+    ) -> Result<&'a str, ServiceFault> {
         match actual {
-            Some(value) if value == format!("session:{expected}") => Ok(()),
+            Some(value) if value == format!("session:{expected}") => Ok(value),
             _ => Err(target_mismatch()),
         }
     }
 
-    fn require_window_target(
+    fn require_window_target<'a>(
         &self,
-        actual: Option<&str>,
+        actual: Option<&'a str>,
         expected: &crate::subjects::WindowKey,
-    ) -> Result<(), ServiceFault> {
+    ) -> Result<&'a str, ServiceFault> {
         match actual {
-            Some(value) if value == format!("window:{expected}") => Ok(()),
+            Some(value) if value == format!("window:{expected}") => Ok(value),
             _ => Err(target_mismatch()),
         }
     }
 
-    fn require_block_target(
+    fn require_block_target<'a>(
         &self,
-        actual: Option<&str>,
+        actual: Option<&'a str>,
         expected: &crate::subjects::BlockKey,
-    ) -> Result<(), ServiceFault> {
+    ) -> Result<&'a str, ServiceFault> {
         match actual {
-            Some(value) if value == format!("block:{expected}") => Ok(()),
+            Some(value) if value == format!("block:{expected}") => Ok(value),
             _ => Err(target_mismatch()),
         }
     }
 
-    fn require_session_id(&self, value: Option<&str>) -> Result<(), ServiceFault> {
+    fn require_session_id<'a>(&self, value: Option<&'a str>) -> Result<&'a str, ServiceFault> {
         let value = value.ok_or_else(target_mismatch)?;
         let key = value.strip_prefix("session:").ok_or_else(target_mismatch)?;
-        SessionKey::new(key).map(|_| ()).map_err(|_| target_mismatch())
+        SessionKey::new(key).map(|_| value).map_err(|_| target_mismatch())
     }
 
     async fn authorize_session(&self, session_id: Option<&str>) -> Result<(), ServiceFault> {
@@ -812,14 +792,6 @@ fn screen_format(value: Option<&buffa::EnumValue<ScreenFormat>>) -> &'static str
         Some(ScreenFormat::HTML) => "html",
         Some(ScreenFormat::VT) => "vt",
         _ => "text",
-    }
-}
-
-fn split_direction(value: SplitDirection) -> &'static str {
-    match value {
-        SplitDirection::HORIZONTAL => "horizontal",
-        SplitDirection::VERTICAL => "vertical",
-        SplitDirection::SPLIT_DIRECTION_UNSPECIFIED => "",
     }
 }
 

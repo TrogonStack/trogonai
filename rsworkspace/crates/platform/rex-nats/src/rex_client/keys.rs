@@ -1,5 +1,6 @@
 use buffa::EnumValue;
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::Value;
 use trogonai_proto::rex::v1::key_stroke::Key;
 use trogonai_proto::rex::v1::{KeyAction, KeyStroke, Modifiers, NamedKey};
 
@@ -13,6 +14,8 @@ pub enum KeyLoweringError {
     UnsupportedCharacter,
     #[error("key action is unspecified or unsupported")]
     UnsupportedAction,
+    #[error("failed to encode Rex key event")]
+    Encoding,
     #[error("key at index {index}: {source}")]
     AtIndex {
         index: usize,
@@ -21,7 +24,31 @@ pub enum KeyLoweringError {
     },
 }
 
-pub fn lower_key_stroke(key: &KeyStroke) -> Result<Value, KeyLoweringError> {
+#[derive(Serialize)]
+struct KeyPayload {
+    key: String,
+    mods: String,
+    consumed_mods: &'static str,
+    text: &'static str,
+    unshifted_codepoint: u32,
+    composing: bool,
+    action: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", content = "payload", rename_all = "snake_case")]
+enum BlockEvent {
+    Key(KeyPayload),
+}
+
+#[derive(Serialize)]
+pub(super) struct BlockEventRequest<'a> {
+    session_id: &'a str,
+    block_id: &'a str,
+    event: BlockEvent,
+}
+
+fn key_payload(key: &KeyStroke) -> Result<KeyPayload, KeyLoweringError> {
     let (rex_key, unshifted_codepoint) = match key.key.as_ref().ok_or(KeyLoweringError::MissingKey)? {
         Key::Named(named) => lower_named_key(*named)?,
         Key::Character(character) => lower_character(character)?,
@@ -36,15 +63,19 @@ pub fn lower_key_stroke(key: &KeyStroke) -> Result<Value, KeyLoweringError> {
         }
     };
 
-    Ok(json!({
-        "key": rex_key,
-        "mods": lower_modifiers(key.mods.as_option()),
-        "consumed_mods": "",
-        "text": "",
-        "unshifted_codepoint": unshifted_codepoint,
-        "composing": false,
-        "action": action,
-    }))
+    Ok(KeyPayload {
+        key: rex_key,
+        mods: lower_modifiers(key.mods.as_option()),
+        consumed_mods: "",
+        text: "",
+        unshifted_codepoint,
+        composing: false,
+        action,
+    })
+}
+
+pub fn lower_key_stroke(key: &KeyStroke) -> Result<Value, KeyLoweringError> {
+    serde_json::to_value(key_payload(key)?).map_err(|_| KeyLoweringError::Encoding)
 }
 
 pub fn lower_key_strokes(keys: &[KeyStroke]) -> Result<Vec<Value>, KeyLoweringError> {
@@ -60,14 +91,19 @@ pub fn lower_key_strokes(keys: &[KeyStroke]) -> Result<Vec<Value>, KeyLoweringEr
 }
 
 pub fn lower_block_event(session_id: &str, block_id: &str, key: &KeyStroke) -> Result<Value, KeyLoweringError> {
-    Ok(json!({
-        "session_id": session_id,
-        "block_id": block_id,
-        "event": {
-            "type": "key",
-            "payload": lower_key_stroke(key)?,
-        }
-    }))
+    serde_json::to_value(block_event_request(session_id, block_id, key)?).map_err(|_| KeyLoweringError::Encoding)
+}
+
+pub(super) fn block_event_request<'a>(
+    session_id: &'a str,
+    block_id: &'a str,
+    key: &KeyStroke,
+) -> Result<BlockEventRequest<'a>, KeyLoweringError> {
+    Ok(BlockEventRequest {
+        session_id,
+        block_id,
+        event: BlockEvent::Key(key_payload(key)?),
+    })
 }
 
 fn lower_named_key(named: EnumValue<NamedKey>) -> Result<(String, u32), KeyLoweringError> {

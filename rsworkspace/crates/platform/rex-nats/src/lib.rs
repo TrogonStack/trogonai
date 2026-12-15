@@ -7,6 +7,7 @@ pub mod constants;
 pub mod event_sink;
 pub mod events;
 pub mod projection;
+mod projection_state;
 pub mod rex_client;
 mod rex_wire;
 pub mod service;

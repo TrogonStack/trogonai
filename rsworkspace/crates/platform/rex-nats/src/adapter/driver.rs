@@ -15,11 +15,7 @@ use trogon_std::time::{EpochClock, SystemClock};
 use trogonai_proto::rex::v1::Heartbeat;
 
 use super::AdapterError;
-
-/// First delay before retrying a failed rebuild. It doubles on each further
-/// failure up to [`REBUILD_RETRY_MAX`].
-const REBUILD_RETRY_INITIAL: Duration = Duration::from_millis(100);
-const REBUILD_RETRY_MAX: Duration = Duration::from_secs(5);
+use crate::constants::{REBUILD_RETRY_INITIAL, REBUILD_RETRY_MAX};
 use crate::event_sink::EventSink;
 use crate::events::{NormalizeError, timestamp_from_system_time};
 use crate::projection::{

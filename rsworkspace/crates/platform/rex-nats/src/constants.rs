@@ -1,4 +1,23 @@
-//! Protocol constants for the Rex adapter.
+//! Protocol and runtime constants for the Rex adapter.
+
+use std::time::Duration;
+
+pub(crate) const NATS_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const JETSTREAM_ACK_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+pub(crate) const REBUILD_RETRY_INITIAL: Duration = Duration::from_millis(100);
+pub(crate) const REBUILD_RETRY_MAX: Duration = Duration::from_secs(5);
+pub(crate) const DEFAULT_SNAPSHOT_PAGE_BYTES: usize = 256 * 1024;
+/// Session-grant checks also create snapshots, so limit the cache even within one TTL.
+pub(crate) const SNAPSHOT_CACHE_CAPACITY: usize = 64;
+pub(crate) const TERMINAL_CREATOR: &str = "com.superlogical.terminal";
+pub(crate) const ERROR_DOMAIN: &str = "trogonai.rex.v1";
+
+pub const CONTENT_TYPE_PROTOBUF: &str = "application/protobuf";
+pub const STREAM_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+pub const STREAM_MAX_BYTES: i64 = 10 * 1024 * 1024 * 1024;
+pub const STREAM_MAX_MSG_SIZE: i32 = 1024 * 1024;
+pub const STREAM_DUPLICATE_WINDOW: Duration = Duration::from_secs(2 * 60);
 
 /// NATS micro service name used in subjects and discovery.
 pub const MICRO_SERVICE_NAME: &str = "RexAdapter";

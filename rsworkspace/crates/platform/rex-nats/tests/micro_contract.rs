@@ -608,27 +608,33 @@ async fn every_rpc_routes_on_its_declared_subject_form() {
     .await;
     assert_eq!(program_status.session_id.as_deref(), Some(SESSION_ID));
 
-    let methods: Vec<String> = rex
-        .calls()
-        .into_iter()
-        .map(|request| request.method.as_str().to_owned())
-        .collect();
-    assert!(methods.contains(&"session.create".to_owned()));
-    assert!(methods.contains(&"session.new_window".to_owned()));
-    assert!(methods.contains(&"session.new_split".to_owned()));
-    assert!(methods.contains(&"com.superlogical.terminal.write".to_owned()));
+    let calls = rex.calls();
+    let payload = |method: &str| {
+        &calls
+            .iter()
+            .find(|call| call.method.as_str() == method)
+            .expect("Rex call")
+            .payload
+    };
+    assert_eq!(payload("session.create")["label"], "work");
+    let window = payload("session.new_window");
+    assert_eq!(window.get("layout"), Some(&serde_json::Value::Null));
+    assert_eq!(window["focus"], true);
+    let split = payload("session.new_split");
+    assert_eq!(split["direction"], "horizontal");
+    assert_eq!(split["side"], "after");
+    assert_eq!(split["focus"], false);
     assert_eq!(
-        methods.iter().filter(|method| method.as_str() == "block.event").count(),
-        2
+        split["layout"],
+        serde_json::json!({"block": {"flavor": "com.superlogical.terminal.shell"}})
     );
-    let key_events: Vec<serde_json::Value> = rex
-        .calls
-        .lock()
-        .expect("calls")
+    assert_eq!(payload("com.superlogical.terminal.write")["args"]["data"], "ls\n");
+    let key_events: Vec<_> = calls
         .iter()
         .filter(|request| request.method.as_str() == "block.event")
-        .map(|request| request.payload["event"]["payload"].clone())
+        .map(|request| &request.payload["event"]["payload"])
         .collect();
+    assert_eq!(key_events.len(), 2);
     assert_eq!(key_events[0]["key"], "key_c");
     assert_eq!(key_events[0]["mods"], "ctrl");
     assert_eq!(key_events[1]["key"], "enter");

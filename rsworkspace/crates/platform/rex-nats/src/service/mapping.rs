@@ -2,10 +2,11 @@ use buffa::Message;
 use buffa::MessageField;
 use buffa_types::google::protobuf::Struct;
 use grpc_nats_micro::ServiceFault;
-use serde_json::{Map, Value, json};
+use serde::Serialize;
+use serde_json::Value;
 use trogonai_proto::rex::v1::{
-    __buffa::oneof::layout_node::Node, BlockSpec, HostSnapshot, InitialWindow, LayoutNode, ProgramStatusRecord,
-    SessionSnapshot, WindowSummary, WindowView,
+    __buffa::oneof::layout_node::Node, HostSnapshot, InitialWindow, LayoutNode, ProgramStatusRecord, SessionSnapshot,
+    WindowSummary, WindowView,
 };
 
 use crate::projection::SnapshotPage;
@@ -65,40 +66,50 @@ pub(crate) fn host_snapshot_from_page(page: &SnapshotPage) -> Result<HostSnapsho
     HostSnapshot::decode(&mut &page.payload[..]).map_err(|_| super::fault::request_malformed())
 }
 
-pub(crate) fn layout_json(layout: &LayoutNode) -> Value {
-    match layout.node.as_ref() {
-        Some(Node::Block(block)) => json!({ "block": block_json(block) }),
-        Some(Node::Split(split)) => json!({
-            "split": {
-                "direction": split.direction.as_ref().and_then(|value| value.as_known()).map(split_direction_name),
-                "ratio": split.ratio,
-                "before": split.before.as_option().map(layout_json),
-                "after": split.after.as_option().map(layout_json),
-            }
-        }),
-        None => Value::Null,
-    }
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Layout<'a> {
+    Block {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        flavor: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        label: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        options: Option<Value>,
+    },
+    Split {
+        direction: Option<&'static str>,
+        ratio: Option<f64>,
+        before: Option<Box<Layout<'a>>>,
+        after: Option<Box<Layout<'a>>>,
+    },
 }
 
-fn block_json(block: &BlockSpec) -> Value {
-    let mut object = Map::new();
-    if let Some(flavor) = &block.flavor {
-        object.insert("flavor".to_owned(), Value::String(flavor.clone()));
+pub(super) fn layout(node: &LayoutNode) -> Option<Layout<'_>> {
+    match node.node.as_ref()? {
+        Node::Block(block) => Some(Layout::Block {
+            flavor: block.flavor.as_deref(),
+            label: block.display_name.as_deref(),
+            options: block.options.as_option().map(struct_json),
+        }),
+        Node::Split(split) => Some(Layout::Split {
+            direction: split
+                .direction
+                .as_ref()
+                .and_then(|value| value.as_known())
+                .map(split_direction_name),
+            ratio: split.ratio,
+            before: split.before.as_option().and_then(layout).map(Box::new),
+            after: split.after.as_option().and_then(layout).map(Box::new),
+        }),
     }
-    if let Some(label) = &block.display_name {
-        object.insert("label".to_owned(), Value::String(label.clone()));
-    }
-    if let Some(options) = block.options.as_option() {
-        object.insert("options".to_owned(), struct_json(options));
-    }
-    Value::Object(object)
 }
 
 fn struct_json(value: &Struct) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
 }
 
-fn split_direction_name(value: trogonai_proto::rex::v1::SplitDirection) -> &'static str {
+pub(super) fn split_direction_name(value: trogonai_proto::rex::v1::SplitDirection) -> &'static str {
     match value {
         trogonai_proto::rex::v1::SplitDirection::HORIZONTAL => "horizontal",
         trogonai_proto::rex::v1::SplitDirection::VERTICAL => "vertical",
@@ -106,14 +117,18 @@ fn split_direction_name(value: trogonai_proto::rex::v1::SplitDirection) -> &'sta
     }
 }
 
-pub(crate) fn initial_windows_json(windows: &[InitialWindow]) -> Vec<Value> {
+#[derive(Serialize)]
+pub(super) struct Window<'a> {
+    window_label: Option<&'a str>,
+    layout: Option<Layout<'a>>,
+}
+
+pub(super) fn initial_windows(windows: &[InitialWindow]) -> Vec<Window<'_>> {
     windows
         .iter()
-        .map(|window| {
-            json!({
-                "window_label": window.display_name,
-                "layout": window.layout.as_option().map(layout_json),
-            })
+        .map(|window| Window {
+            window_label: window.display_name.as_deref(),
+            layout: window.layout.as_option().and_then(layout),
         })
         .collect()
 }

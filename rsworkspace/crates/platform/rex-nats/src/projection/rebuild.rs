@@ -10,6 +10,7 @@ use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use buffa::MessageField;
+use serde::Serialize;
 use trogon_std::time::SystemClock;
 use trogonai_proto::rex::v1::{
     BlockCreated, BlockCwdChanged, BlockSummary, ChildExit, EventSource, ProcessIdentity, ProgramStatusChanged,
@@ -18,13 +19,15 @@ use trogonai_proto::rex::v1::{
 
 use super::memory::InMemoryProjection;
 use super::{HostRevision, Projection, ProjectionState, StateEpoch};
+use crate::constants::TERMINAL_CREATOR;
 use crate::event_sink::{EventSink, EventSinkError, NormalizedEvent, PublishReceipt};
 use crate::events::{
     EnrichmentError, EventEnrichment, EventNormalizer, NormalizeError, ProcessIdentityWire, ProgramStatusRecordWire,
     key_part, process_identity, program_status_record, timestamp_from_system_time,
 };
 use crate::projection::ProjectionError;
-use crate::rex_client::{RexClient, RexClientError, RexConnection, RexEvent, RexMethod, RexRequest};
+use crate::rex_client::params::{Empty, Session, Terminal, to_json};
+use crate::rex_client::{RexClient, RexClientError, RexConnection, RexEvent, RexMethod, RexReply, RexRequest};
 use crate::rex_wire;
 use crate::subjects::{BlockKey, EventKind, EventTarget, SessionKey};
 
@@ -416,37 +419,23 @@ where
         }
     }
 
-    async fn call(
-        &self,
-        method: &str,
-        payload: serde_json::Value,
-    ) -> Result<crate::rex_client::RexReply, StateSourceError> {
+    async fn call(&self, method: &str, payload: impl Serialize) -> Result<RexReply, StateSourceError> {
         self.call_rex(method, payload)
             .await
             .map_err(|error| StateSourceError(error.to_string()))
     }
 
-    async fn call_rex(
-        &self,
-        method: &str,
-        payload: serde_json::Value,
-    ) -> Result<crate::rex_client::RexReply, RexClientError> {
+    async fn call_rex(&self, method: &str, payload: impl Serialize) -> Result<RexReply, RexClientError> {
         let method = RexMethod::new(method).map_err(|error| RexClientError::Call(error.to_string()))?;
+        let payload = to_json(payload)?;
         self.client.call(RexRequest { method, payload }).await
     }
 
     /// Reads one session-scoped value during a rebuild. A session destroyed
     /// between `session.list` and this read yields `None` so the rebuild skips
     /// it instead of failing.
-    async fn session_read(
-        &self,
-        method: &str,
-        session_id: &str,
-    ) -> Result<Option<crate::rex_client::RexReply>, StateSourceError> {
-        match self
-            .call_rex(method, serde_json::json!({ "session_id": session_id }))
-            .await
-        {
+    async fn session_read(&self, method: &str, session_id: &str) -> Result<Option<RexReply>, StateSourceError> {
+        match self.call_rex(method, Session { session_id }).await {
             Ok(reply) => Ok(Some(reply)),
             Err(error) if error.is_not_found() => {
                 tracing::debug!(session_id, method, "Rex session vanished during rebuild; skipping it");
@@ -458,7 +447,7 @@ where
 
     async fn block_state(&self, session_id: &str, block: BlockSummary) -> RexBlockState {
         let block_id = block.block_id.clone().unwrap_or_default();
-        let is_terminal = block.creator_name.as_deref() == Some(crate::events::TERMINAL_CREATOR);
+        let is_terminal = block.creator_name.as_deref() == Some(TERMINAL_CREATOR);
         let mut state = RexBlockState {
             block,
             cwd: None,
@@ -469,8 +458,12 @@ where
         if !is_terminal || block_id.is_empty() {
             return state;
         }
-        let args = serde_json::json!({ "session_id": session_id, "block_id": block_id, "args": {} });
-        if let Ok(reply) = self.call("com.superlogical.terminal.pwd", args.clone()).await {
+        let args = Terminal {
+            session_id,
+            block_id: &block_id,
+            args: Empty {},
+        };
+        if let Ok(reply) = self.call("com.superlogical.terminal.pwd", args).await {
             state.cwd = reply
                 .payload
                 .get("pwd")
@@ -483,10 +476,7 @@ where
                 .and_then(|owner| serde_json::from_value::<ProcessIdentityWire>(owner).ok())
                 .map(process_identity);
         }
-        if let Ok(reply) = self
-            .call("com.superlogical.terminal.program_status", args.clone())
-            .await
-        {
+        if let Ok(reply) = self.call("com.superlogical.terminal.program_status", args).await {
             state.program_status = reply
                 .payload
                 .get("records")
@@ -539,7 +529,7 @@ where
         // is guaranteed to be reflected in every part of the state, so the
         // caller must replay events above it.
         let mut snapshot_seq = u64::MAX;
-        let sessions_reply = self.call("session.list", serde_json::json!({})).await?;
+        let sessions_reply = self.call("session.list", Empty {}).await?;
         snapshot_seq = snapshot_seq.min(sessions_reply.seq);
         let sessions = sessions_reply
             .payload
@@ -595,7 +585,7 @@ where
 {
     async fn session_view(&self, session_id: &str) -> Result<Option<SessionView>, EnrichmentError> {
         let reply = self
-            .call_rex("session.view", serde_json::json!({ "session_id": session_id }))
+            .call_rex("session.view", Session { session_id })
             .await
             .map_err(enrichment_error)?;
         Ok(rex_wire::session_view(&reply.payload, &self.connection.host_id))
@@ -603,7 +593,7 @@ where
 
     async fn block_summary(&self, session_id: &str, block_id: &str) -> Result<Option<BlockSummary>, EnrichmentError> {
         let reply = self
-            .call_rex("session.list_blocks", serde_json::json!({ "session_id": session_id }))
+            .call_rex("session.list_blocks", Session { session_id })
             .await
             .map_err(enrichment_error)?;
         Ok(

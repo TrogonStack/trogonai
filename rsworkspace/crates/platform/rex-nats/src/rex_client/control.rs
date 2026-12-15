@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt, stream};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::net::UnixStream;
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::{sleep, timeout};
@@ -16,16 +16,11 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::{WebSocketStream, client_async};
 
+use super::constants::{CLIENT_DROPPED, CONTROL_PATH, HANDSHAKE_TIMEOUT, MAX_REPLAY_EVENTS, SUBPROTOCOL};
 use super::{
     Reconnect, ReconnectSignal, RexClient, RexClientError, RexConnection, RexEndpoint, RexEvent, RexEventStream,
     RexReply, RexRequest,
 };
-
-const SUBPROTOCOL: &str = "rex.control.v1";
-const CONTROL_PATH: &str = "/api/control";
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_REPLAY_EVENTS: usize = 4096;
-const CLIENT_DROPPED: &str = "Rex client dropped";
 
 #[derive(Clone)]
 pub struct RexControlClient {
@@ -180,6 +175,37 @@ struct Session {
     initial_events: Vec<RexEvent>,
 }
 
+#[derive(Serialize)]
+#[serde(tag = "type", rename = "hello")]
+struct Hello {
+    api_revision: u32,
+    api_min_revision: u32,
+    client: HelloClient,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reconnect_token: Option<String>,
+}
+
+#[derive(Serialize)]
+struct HelloClient {
+    kind: &'static str,
+    platform: &'static str,
+    name: &'static str,
+    version: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename = "request")]
+struct WireRequest<'a, T> {
+    id: &'a str,
+    method: &'a str,
+    payload: T,
+}
+
+#[derive(Serialize)]
+struct Bootstrap {
+    event_scope: &'static str,
+}
+
 #[derive(Debug, Deserialize)]
 struct Welcome {
     protocol: String,
@@ -289,12 +315,11 @@ impl RexClient for RexControlClient {
             let active = state.as_ref().ok_or(RexClientError::NotConnected)?;
             (active.command_tx.clone(), active.connection.max_message_bytes)
         };
-        let text = serde_json::to_string(&json!({
-            "type": "request",
-            "id": id,
-            "method": request.method.as_str(),
-            "payload": request.payload,
-        }))
+        let text = serde_json::to_string(&WireRequest {
+            id: &id,
+            method: request.method.as_str(),
+            payload: &request.payload,
+        })
         .map_err(|error| RexClientError::Protocol(format!("failed to encode Rex request: {error}")))?;
         if text.len() > max_message_bytes {
             return Err(RexClientError::MessageTooLarge {
@@ -388,20 +413,17 @@ async fn open_session(
         ));
     }
 
-    let mut hello = json!({
-        "type": "hello",
-        "api_revision": endpoint.api_revision,
-        "api_min_revision": endpoint.api_min_revision,
-        "client": {
-            "kind": "agent",
-            "platform": "other",
-            "name": "rex-nats-adapter",
-            "version": env!("CARGO_PKG_VERSION"),
-        }
-    });
-    if let Some(token) = reconnect_token {
-        hello["reconnect_token"] = json!(token);
-    }
+    let hello = Hello {
+        api_revision: endpoint.api_revision,
+        api_min_revision: endpoint.api_min_revision,
+        client: HelloClient {
+            kind: "agent",
+            platform: "other",
+            name: "rex-nats-adapter",
+            version: env!("CARGO_PKG_VERSION"),
+        },
+        reconnect_token,
+    };
     let hello_text = serde_json::to_string(&hello)
         .map_err(|error| RexClientError::Protocol(format!("failed to encode Rex hello: {error}")))?;
     if hello_text.len() >= 512 {
@@ -434,12 +456,11 @@ async fn open_session(
     }
 
     let bootstrap_id = format!("rex-nats-bootstrap-{}", next_request_id.fetch_add(1, Ordering::Relaxed));
-    let bootstrap = json!({
-        "type": "request",
-        "id": bootstrap_id,
-        "method": "session.bootstrap",
-        "payload": {"event_scope": "all"}
-    });
+    let bootstrap = WireRequest {
+        id: &bootstrap_id,
+        method: "session.bootstrap",
+        payload: Bootstrap { event_scope: "all" },
+    };
     let bootstrap_text = serde_json::to_string(&bootstrap)
         .map_err(|error| RexClientError::Protocol(format!("failed to encode Rex bootstrap: {error}")))?;
     if bootstrap_text.len() > welcome.limits.max_message_bytes {

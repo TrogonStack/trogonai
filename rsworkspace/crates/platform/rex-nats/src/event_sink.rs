@@ -13,11 +13,11 @@ use crate::subjects::EventSubject;
 mod jetstream;
 mod validation;
 
-pub use jetstream::{CONTENT_TYPE_PROTOBUF, JetStreamEventSink};
-pub use validation::{
-    STREAM_DUPLICATE_WINDOW, STREAM_MAX_AGE, STREAM_MAX_BYTES, STREAM_MAX_MSG_SIZE, StreamValidationError,
-    expected_stream_config, validate_event_stream,
+pub use crate::constants::{
+    CONTENT_TYPE_PROTOBUF, STREAM_DUPLICATE_WINDOW, STREAM_MAX_AGE, STREAM_MAX_BYTES, STREAM_MAX_MSG_SIZE,
 };
+pub use jetstream::JetStreamEventSink;
+pub use validation::{StreamValidationError, expected_stream_config, validate_event_stream};
 
 /// A normalized event ready for durable publication.
 #[derive(Clone, Debug, PartialEq)]

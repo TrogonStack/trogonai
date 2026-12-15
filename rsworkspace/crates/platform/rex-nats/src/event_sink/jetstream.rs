@@ -8,8 +8,7 @@ use bytes::Bytes;
 use trogon_nats::jetstream::{JetStreamPublisher, PublishOutcome, publish_event};
 
 use super::{EventSink, EventSinkError, NormalizedEvent, PublishReceipt};
-
-pub const CONTENT_TYPE_PROTOBUF: &str = "application/protobuf";
+use crate::constants::CONTENT_TYPE_PROTOBUF;
 
 #[derive(Clone, Debug)]
 pub struct JetStreamEventSink<P> {

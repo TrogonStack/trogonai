@@ -12,9 +12,10 @@ use trogonai_proto::rex::v1::{Principal, ScreenInvalidated};
 use super::*;
 use crate::event_sink::{EventSinkError, NormalizedEvent, PublishReceipt};
 use crate::events::{EventContext, EventNormalizer, key_part};
-use crate::projection::{InMemoryProjection, ProjectionState, StateEpoch};
+use crate::projection::{InMemoryProjection, ProjectionState, SnapshotRequest, StateEpoch};
 use crate::rex_client::{Reconnect, ReconnectSignal, RexEventStream, RexReply, RexRequest};
 use crate::signals::SignalError;
+use crate::subjects::SessionKey;
 
 const BOUND: Duration = Duration::from_secs(5);
 const SESSION_ID: &str = "session:8f4c6d4e-2d0f-4b0d-9a1b-6e4df3ef6d01";
@@ -600,9 +601,6 @@ async fn event_dropped_starts_a_new_epoch() {
 
 #[tokio::test]
 async fn session_resync_required_keeps_snapshots_available() {
-    use crate::projection::{Projection, SnapshotRequest};
-    use crate::subjects::SessionKey;
-
     let rex = FakeRex::new();
     let sink = Arc::new(FakeSink::default());
     let running = start(rex.clone(), sink.clone());

@@ -105,9 +105,11 @@ pub struct Reconnect {
 pub type RexEventStream = Pin<Box<dyn Stream<Item = Result<RexEvent, RexClientError>> + Send>>;
 pub type ReconnectSignal = Pin<Box<dyn Stream<Item = Reconnect> + Send>>;
 
+mod constants;
 mod control;
 mod keys;
 mod methods;
+pub(crate) mod params;
 
 pub use control::RexControlClient;
 pub use keys::{KeyLoweringError, lower_block_event, lower_key_stroke, lower_key_strokes};
