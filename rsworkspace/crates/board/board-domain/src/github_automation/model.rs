@@ -3,14 +3,13 @@ use std::num::NonZeroU64;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
+use super::constants::{GITHUB_AUTOMATION_RULE_ID, MAX_REQUIRED_APPROVALS};
 use crate::board::{AccessContext, Permissions, Principal};
 use crate::issue::IssueStatus;
 use crate::workflow::Workflow;
 use crate::workflow_step::{WorkflowBaseStatus, WorkflowStepId};
-
-pub const GITHUB_AUTOMATION_RULE_ID: &str = "github-default";
-pub const MAX_REQUIRED_APPROVALS: u32 = 32;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -814,7 +813,6 @@ pub enum GitHubAutomationError {
 }
 
 pub fn fingerprint(parts: &[String]) -> String {
-    use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     for part in parts {
         hasher.update((part.len() as u64).to_be_bytes());

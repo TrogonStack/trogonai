@@ -4,11 +4,8 @@ use serde::{Deserialize, Serialize};
 use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve};
 use trogon_decider_runtime::EventIdentity;
 
+use super::constants::{GITHUB_AUTOMATION_EVENT_TYPE, MAX_AUDIT_ENTRIES, MAX_NOTIFICATIONS};
 use super::model::*;
-
-pub const GITHUB_AUTOMATION_EVENT_TYPE: &str = "board.github_automation.event.v1";
-pub const MAX_AUDIT_ENTRIES: usize = 1_000;
-pub const MAX_NOTIFICATIONS: usize = 1_000;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
