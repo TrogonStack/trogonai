@@ -232,6 +232,34 @@ fn a_long_guidance_file_is_cut_and_names_the_complete_path() {
 }
 
 #[test]
+fn a_disabled_winner_hides_earlier_or_later_copies_of_the_same_skill() {
+    let workspace = Path::new("/synthetic/workspace");
+    let discovery = trusted_walk(workspace, workspace, &["AGENTS.md"], InstructionWalk::ProjectRootToCwd);
+    let roots = ["first", "second"].map(|name| SkillRoot {
+        directory: workspace.join(name),
+        origin: InstructionOrigin::Project,
+    });
+    for (collision, first_disabled) in [(SkillCollision::FirstWins, true), (SkillCollision::LaterWins, false)] {
+        let files = MemoryFileSystem::new()
+            .with_file(
+                workspace.join("first/review/SKILL.md"),
+                skill_file("review", "first copy", first_disabled),
+            )
+            .with_file(
+                workspace.join("second/review/SKILL.md"),
+                skill_file("review", "other copy", !first_disabled),
+            );
+        let mut opening = first_user(workspace, &roots, &[]);
+        opening.collision = collision;
+        assert!(
+            !compose(&files, &discovery, &opening)
+                .first_user_prefix()
+                .contains("<skills>")
+        );
+    }
+}
+
+#[test]
 fn eligible_first_user_skills_are_listed_and_disabled_skills_are_omitted() {
     let files = MemoryFileSystem::new()
         .with_file(

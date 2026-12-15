@@ -448,7 +448,9 @@ async fn collect_skills(
     discovery: &InstructionDiscovery<'_>,
     opening: &Opening<'_>,
 ) -> Result<Vec<ListedSkill>, OpeningError> {
-    let mut listed = BTreeMap::<String, ListedSkill>::new();
+    // A disabled winner still owns its name. Filtering it before selection
+    // would expose a different copy of a skill the user turned off.
+    let mut listed = BTreeMap::<String, Option<ListedSkill>>::new();
     let mut order = Vec::<String>::new();
     for root in opening.skill_roots {
         if root.origin == InstructionOrigin::Project && discovery.trust == InstructionTrust::Untrusted {
@@ -474,28 +476,24 @@ async fn collect_skills(
                 continue;
             };
             let parsed = parse_skill(&text, &child);
-            if parsed.disabled {
+            let name = parsed.name;
+            if !listed.contains_key(&name) {
+                order.push(name.clone());
+            } else if matches!(opening.collision, SkillCollision::FirstWins) {
                 continue;
             }
-            let skill = ListedSkill {
-                name: parsed.name,
+            let skill = (!parsed.disabled).then_some(ListedSkill {
+                name: name.clone(),
                 description: parsed.description,
                 path: skill_path,
-            };
-            if let Some(existing) = listed.get_mut(&skill.name) {
-                match opening.collision {
-                    SkillCollision::FirstWins => {}
-                    SkillCollision::LaterWins => {
-                        *existing = skill;
-                    }
-                }
-            } else {
-                order.push(skill.name.clone());
-                listed.insert(skill.name.clone(), skill);
-            }
+            });
+            listed.insert(name, skill);
         }
     }
-    Ok(order.into_iter().filter_map(|name| listed.remove(&name)).collect())
+    Ok(order
+        .into_iter()
+        .filter_map(|name| listed.remove(&name).flatten())
+        .collect())
 }
 
 struct ParsedSkill {
