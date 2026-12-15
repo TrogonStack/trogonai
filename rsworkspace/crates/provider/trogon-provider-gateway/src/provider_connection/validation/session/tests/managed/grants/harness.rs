@@ -91,8 +91,7 @@ pub(super) async fn check_backend(
         refused.stream_admitted(prompt(), &Refuse).await,
         Err(ProviderError::Unauthorized(_))
     ));
-    assert!(custody.audit.releases().is_empty());
-    assert!(custody.audit.denials().is_empty());
+    custody.assert_only_validation();
 
     for withdraw in [false, true] {
         let id = Uuid::new_v4();

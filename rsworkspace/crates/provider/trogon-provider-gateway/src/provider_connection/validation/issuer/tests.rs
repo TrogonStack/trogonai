@@ -218,37 +218,56 @@ async fn validates_a_pending_route_and_issues_the_attested_credential_version() 
         .await;
     assert!(matches!(denied, Err(OpenAiValidationError::Denied)));
     assert!(fake.received().is_empty());
-    let serve = tokio::spawn(serve_probe(listener, acceptor, model));
-    let checks = std::cell::Cell::new(0);
-    let id = tokio::time::timeout(
-        VALIDATION_TIMEOUT,
-        validator.probe_and_issue(
-            &route,
-            |current| {
-                checks.set(checks.get() + 1);
-                std::future::ready(current == revision)
-            },
-            |uri| async move {
-                Ok(ProviderTransport::for_local_tls_fixture(
-                    uri,
-                    address,
-                    ServerName::try_from("api.openai.com").unwrap(),
-                    connector,
-                    VALIDATION_TIMEOUT,
-                ))
-            },
-        ),
+    let id = local_probe(
+        &validator,
+        &route,
+        revision,
+        (listener, connector, acceptor),
+        |bearer| !bearer.is_empty(),
     )
-    .await
-    .unwrap()
-    .unwrap();
-    serve.await.unwrap();
-
+    .await;
     let pending = management.read(&tenant, &connection).await.unwrap();
     let receipt = receipts.verify(&tenant, &pending.state, revision, &id).await.unwrap();
     assert_eq!(receipt.credential_pin().unwrap().version(), version);
     assert_eq!(fake.received().len(), 1);
+}
+
+pub(in crate::provider_connection::validation) async fn local_probe<N: RequestClient, C: EpochClock>(
+    validator: &OpenAiResponsesValidator<N, C>,
+    route: &ModelCredentialBinding,
+    revision: StreamPosition,
+    (listener, connector, acceptor): (TcpListener, TlsConnector, TlsAcceptor),
+    matches: impl FnOnce(&str) -> bool,
+) -> ProviderValidationId
+where
+    N::RequestError: 'static,
+{
+    let address = listener.local_addr().unwrap();
+    let serve = serve_probe(listener, acceptor, &validator.approved.served_model, matches);
+    let checks = std::cell::Cell::new(0);
+    let probe = validator.probe_and_issue(
+        route,
+        |current| {
+            checks.set(checks.get() + 1);
+            std::future::ready(current == revision)
+        },
+        |uri| async move {
+            Ok(ProviderTransport::for_local_tls_fixture(
+                uri,
+                address,
+                ServerName::try_from("api.openai.com").unwrap(),
+                connector,
+                VALIDATION_TIMEOUT,
+            ))
+        },
+    );
+    let (id, ()) = tokio::time::timeout(VALIDATION_TIMEOUT, async {
+        tokio::join!(async { probe.await.unwrap() }, serve)
+    })
+    .await
+    .unwrap();
     assert_eq!(checks.get(), 3);
+    id
 }
 
 pub(in crate::provider_connection::validation) fn validator_registration(
@@ -312,7 +331,7 @@ pub(in crate::provider_connection::validation) async fn local_openai_fixture()
     )
 }
 
-async fn serve_probe(listener: TcpListener, acceptor: TlsAcceptor, model: &str) {
+async fn serve_probe(listener: TcpListener, acceptor: TlsAcceptor, model: &str, matches: impl FnOnce(&str) -> bool) {
     let (socket, _) = listener.accept().await.unwrap();
     let mut stream = acceptor.accept(socket).await.unwrap();
     let mut received = Vec::new();
@@ -328,14 +347,17 @@ async fn serve_probe(listener: TcpListener, acceptor: TlsAcceptor, model: &str) 
     };
     let headers = std::str::from_utf8(&received[..header_end]).unwrap();
     assert!(headers.starts_with("POST /v1/responses HTTP/1.1\r\n"));
+    let mut authorization = headers.lines().filter_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("authorization").then_some(value.trim())
+    });
     assert!(
-        headers
-            .lines()
-            .filter_map(|line| line.split_once(':'))
-            .any(|(name, value)| {
-                name.eq_ignore_ascii_case("authorization") && value.trim_start().starts_with("Bearer ")
-            })
+        authorization
+            .next()
+            .and_then(|header| header.strip_prefix("Bearer "))
+            .is_some_and(matches)
     );
+    assert!(authorization.next().is_none());
     let length = headers
         .lines()
         .filter_map(|line| line.split_once(':'))
@@ -352,6 +374,8 @@ async fn serve_probe(listener: TcpListener, acceptor: TlsAcceptor, model: &str) 
     let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(body.get("model").and_then(serde_json::Value::as_str), Some(model));
     assert_eq!(body.get("store").and_then(serde_json::Value::as_bool), Some(false));
+    assert_eq!(body["stream"], false);
+    assert_eq!(body["max_output_tokens"], MAX_OUTPUT_TOKENS);
 
     let response = serde_json::json!({"status": "completed", "model": model}).to_string();
     let headers = format!(

@@ -63,11 +63,12 @@ async fn send(app: &Router, request: Request<Body>, status: StatusCode) -> Respo
     reply
 }
 
-async fn login(app: &Router, issuer: &Issuer) -> String {
-    let login = send(app, post("/auth/login", "other=1"), StatusCode::SEE_OTHER).await;
+async fn login(app: &Router, issuer: &Issuer, previous: &str, subject: &str) -> String {
+    let login = send(app, post("/auth/login", previous), StatusCode::SEE_OTHER).await;
     let location = Url::parse(login.headers()[header::LOCATION].to_str().unwrap()).unwrap();
     let params: std::collections::BTreeMap<_, _> = location.query_pairs().collect();
-    let (jwt, jwks, _) = signed_login(&issuer.issuer, &params["nonce"]);
+    assert_eq!(params["prompt"], "select_account");
+    let (jwt, jwks, _) = signed_login(issuer, &params["nonce"], subject);
     let code = KeyPair::new_user().public_key();
     let callback = || {
         Request::get(format!("/auth/callback?code={code}&state={}", params["state"]))
@@ -91,7 +92,7 @@ async fn login(app: &Router, issuer: &Issuer) -> String {
     cookie(&active).to_owned()
 }
 
-async fn inventory(client: &async_nats::Client, tenant: &TenantAccount, reference: &str) -> String {
+async fn inventory(client: &async_nats::Client) -> ProviderCustodyInventory {
     let js = jetstream::new(client.clone());
     js.create_stream(jetstream::stream::Config {
         name: "PROVIDER_CREDENTIAL_CUSTODY".to_owned(),
@@ -103,19 +104,36 @@ async fn inventory(client: &async_nats::Client, tenant: &TenantAccount, referenc
     })
     .await
     .unwrap();
-    let inventory = ProviderCustodyInventory::open(&js).await.unwrap();
+    ProviderCustodyInventory::open(&js).await.unwrap()
+}
+
+async fn publish_entry(
+    inventory: &ProviderCustodyInventory,
+    tenant: &TenantAccount,
+    project: &str,
+    reference: &str,
+) -> String {
     let credential = uuid::Uuid::new_v4().to_string();
     let entry: CustodyEntry = serde_json::from_value(json!({
-        "tenant":tenant.as_str(),"secret_ref":reference,"provider_id":"openai","parent_node_id":"project-a",
-        "base_url":"https://api.openai.com/v1","credential_owner":"project-a","credential_id":credential
+        "tenant":tenant.as_str(),"secret_ref":reference,"provider_id":"openai","parent_node_id":project,
+        "base_url":"https://api.openai.com/v1","credential_owner":project,"credential_id":credential
     }))
     .unwrap();
     inventory.publish(entry).await.unwrap();
     credential
 }
 
-#[tokio::test]
-async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_pending_replies() {
+struct BrowserFixture {
+    _server: TlsTestServer,
+    issuer: Issuer,
+    tenant: TenantAccount,
+    client: async_nats::Client,
+    subject: String,
+    sessions: Sessions,
+    app: Router,
+}
+
+async fn browser_fixture() -> BrowserFixture {
     let issuer = Issuer::new().await;
     let tenant = tenant();
     let oidc = issuer.discover(issuer.metadata(), &tenant).await.unwrap();
@@ -149,8 +167,6 @@ async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_p
     let client = crate::model_request::connect_operator(&config(&operator))
         .await
         .unwrap();
-    let reference = "A".repeat(43);
-    let credential = inventory(&client, &tenant, &reference).await;
     let sessions = Sessions::default();
     let app = router(
         Console {
@@ -163,11 +179,35 @@ async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_p
             nats: config(&relay),
         },
     );
+    BrowserFixture {
+        _server: server,
+        issuer,
+        tenant,
+        client,
+        subject,
+        sessions,
+        app,
+    }
+}
+
+#[tokio::test]
+async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_pending_replies() {
+    let BrowserFixture {
+        _server,
+        issuer,
+        tenant,
+        client,
+        subject,
+        sessions,
+        app,
+    } = browser_fixture().await;
+    let reference = "A".repeat(43);
+    let credential = publish_entry(&inventory(&client).await, &tenant, "project-a", &reference).await;
     let mut foreign = post("/auth/login", "other=1");
     foreign.headers_mut().remove(header::ORIGIN);
     send(&app, foreign, StatusCode::FORBIDDEN).await;
     send(&app, query("other=1", "project-a"), StatusCode::UNAUTHORIZED).await;
-    let active = login(&app, &issuer).await;
+    let active = login(&app, &issuer, "other=1", "person.example").await;
     let mut foreign_logout = post("/auth/logout", &active);
     foreign_logout
         .headers_mut()
@@ -239,6 +279,96 @@ fn only_canonical_https_origins_can_be_configured() {
     ] {
         assert!(public_origin(invalid).is_err());
     }
+}
+
+#[tokio::test]
+async fn switching_oidc_accounts_replaces_directory_access_and_discards_the_previous_reply() {
+    use a2a_auth_callout::{TenantMembership, jwt::ExternalSubject};
+
+    let BrowserFixture {
+        _server,
+        issuer,
+        tenant,
+        client,
+        subject,
+        sessions,
+        app,
+    } = browser_fixture().await;
+    let expected = |subject: &str| {
+        TenantMembership::for_oidc_subject(
+            a2a_auth_callout::TenantAccount::parse(tenant.as_str()).unwrap(),
+            &OidcIssuerUrl::parse(issuer.issuer.as_str()).unwrap(),
+            &ExternalSubject::new(subject).unwrap(),
+        )
+        .unwrap()
+        .principal()
+        .clone()
+    };
+    let first = expected("first.example");
+    let second = expected("second.example");
+    assert_ne!(first, second);
+    let authenticated = |cookie: &str| {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, cookie.parse().unwrap());
+        sessions.authenticate(&headers)
+    };
+
+    let directory = inventory(&client).await;
+    let first_ref = URL_SAFE_NO_PAD.encode(Sha256::digest(b"project-a"));
+    let second_ref = URL_SAFE_NO_PAD.encode(Sha256::digest(b"project-b"));
+    publish_entry(&directory, &tenant, "project-a", &first_ref).await;
+    publish_entry(&directory, &tenant, "project-b", &second_ref).await;
+    let access = tempfile::NamedTempFile::new().unwrap();
+    let grant = |person: &SubjectPrincipal, project: &str| {
+        format!(
+            "[[readers]]\ntenant = '{tenant}'\nperson = '{}'\nproject = '{project}'\n",
+            person.id()
+        )
+    };
+    std::fs::write(access.path(), grant(&first, "project-a") + &grant(&second, "project-b")).unwrap();
+    let check_directory = async |cookie: &str, allowed: &str, denied: &str, reference: &str| {
+        let service = credential_directory::serve(&client, access.path().to_owned())
+            .await
+            .unwrap();
+        let ok = send(&app, query(cookie, allowed), StatusCode::OK).await;
+        let bytes = to_bytes(ok.into_body(), 1024).await.unwrap();
+        let entries = ListEligibleCredentialsResponse::decode_from_slice(&bytes).unwrap();
+        assert!(entries.secret_refs == [reference]);
+        send(&app, query(cookie, denied), StatusCode::FORBIDDEN).await;
+        service.stop().await.unwrap();
+    };
+    let previous = login(&app, &issuer, "other=1", "first.example").await;
+    assert_eq!(authenticated(&previous).as_ref(), Some(&first));
+    check_directory(&previous, "project-a", "project-b", &first_ref).await;
+
+    // Complete the replacement login while the first person's directory reply is pending.
+    let mut requests = client.subscribe(subject).await.unwrap();
+    client.flush().await.unwrap();
+    let (stale, current) = tokio::join!(
+        send(&app, query(&previous, "project-a"), StatusCode::UNAUTHORIZED),
+        async {
+            let request = tokio::time::timeout(Duration::from_secs(5), requests.next())
+                .await
+                .unwrap()
+                .unwrap();
+            let inbox = request.reply.unwrap();
+            assert!(inbox.as_str().starts_with(&format!("_INBOX.{tenant}.{first}.")));
+            let current = login(&app, &issuer, &previous, "second.example").await;
+            assert!(current != previous);
+            assert!(authenticated(&previous).is_none());
+            assert_eq!(authenticated(&current).as_ref(), Some(&second));
+            let late = ListEligibleCredentialsResponse {
+                secret_refs: vec![first_ref.clone()],
+            };
+            client.publish(inbox, late.encode_to_vec().into()).await.unwrap();
+            current
+        }
+    );
+    let body = to_bytes(stale.into_body(), 1024).await.unwrap();
+    assert!(!body.windows(first_ref.len()).any(|value| value == first_ref.as_bytes()));
+    requests.unsubscribe().await.unwrap();
+    send(&app, query(&previous, "project-a"), StatusCode::UNAUTHORIZED).await;
+    check_directory(&current, "project-b", "project-a", &second_ref).await;
 }
 
 mod activation;

@@ -603,8 +603,11 @@ connection again. Revocation leaves the credential in custody.
 Run a single relay instance or keep a browser on the same instance. Login
 state and sessions live in memory and disappear on restart. A login expires
 after five minutes. The session expires at the earlier of the ID token
-deadline and one hour. Signing out ends the local session. The identity
-provider controls its own sign-in session.
+deadline and one hour. Signing out or starting a new login ends the local
+session immediately. The relay discards pending replies for that session.
+The new account needs its own project permissions. Switching accounts or
+signing out cannot undo a committed command. The identity provider controls
+its own sign-in session.
 
 ### Register, validate, and activate from the operator CLI
 
@@ -834,11 +837,16 @@ until the operation ends. Dropping the final grant handle revokes open streams.
    local reads. A disconnect or uncertain outcome must never trigger a
    transparent retry.
 
-The local backend test uses JetStream, native release with in-memory custody,
-a seeded validation receipt and a TLS provider fixture. It exercises the Rust
-backend contract. Hosted acceptance still requires installing it in the
-deployed Wasmtime host, exercising the guest import and cancellation, and
-verifying deployment-backed owners, signer, driver provenance and policy.
+The local Session test runs the validator against a TLS provider fixture.
+It checks the receipt in JetStream, activates the connection, and sends a
+streaming request through the Rust backend. The validator and model service
+use distinct runtime identities and the same pinned credential version in
+the in-memory custody service. The signed-in Console test separately exercises
+recovery from a previously completed validation command.
+
+Hosted acceptance still requires installing the backend in the deployed
+Wasmtime host, exercising the guest import and cancellation, and verifying
+deployment-backed owners, signer, driver provenance and policy.
 The in-process ticket has no remote wire format, renewal service or
 cross-grant replay history. The operator `model-request` command supplies no
 Session authority.

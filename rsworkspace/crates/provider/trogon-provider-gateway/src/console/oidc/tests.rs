@@ -1,5 +1,5 @@
 use std::net::Ipv4Addr;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use nkeys::KeyPair;
@@ -95,6 +95,7 @@ struct Issuer {
     acceptor: TlsAcceptor,
     client: Client,
     issuer: String,
+    signing_key: LazyLock<RsaPrivateKey>,
 }
 
 impl Issuer {
@@ -118,6 +119,7 @@ impl Issuer {
             acceptor: TlsAcceptor::from(Arc::new(tls)),
             client,
             issuer: format!("https://{PROVIDER}:{}/oidc", addr.port()),
+            signing_key: LazyLock::new(|| RsaPrivateKey::new(&mut OsRng, 2048).unwrap()),
         }
     }
 
@@ -241,7 +243,7 @@ async fn public_client_exchanges_the_code_for_a_verified_tenant_scoped_person_an
     assert_eq!(params["code_challenge"], "pkce-challenge");
     assert_eq!(params["code_challenge_method"], "S256");
 
-    let (token, jwks, now) = signed_login(&service.issuer, "browser-nonce");
+    let (token, jwks, now) = signed_login(&service, "browser-nonce", "person.example");
     let verifier = URL_SAFE_NO_PAD.encode(KeyPair::new_user().public_key());
     let code = KeyPair::new_user().public_key();
     let exercise = |nonce: &'static str, jwt: String| {
@@ -284,8 +286,8 @@ async fn public_client_exchanges_the_code_for_a_verified_tenant_scoped_person_an
     ));
 }
 
-fn signed_login(issuer: &str, nonce: &str) -> (String, Value, u64) {
-    let key = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
+fn signed_login(issuer: &Issuer, nonce: &str, subject: &str) -> (String, Value, u64) {
+    let key = &issuer.signing_key;
     let encoding = EncodingKey::from_rsa_der(key.to_pkcs1_der().unwrap().as_bytes());
     let jwks = json!({"keys": [{
         "kid": "test", "kty": "RSA", "alg": "RS256", "use": "sig",
@@ -295,7 +297,8 @@ fn signed_login(issuer: &str, nonce: &str) -> (String, Value, u64) {
     let mut header = Header::new(Algorithm::RS256);
     header.kid = Some("test".into());
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-    let mut body = claims(issuer, now);
+    let mut body = claims(&issuer.issuer, now);
+    body["sub"] = json!(subject);
     body["nonce"] = json!(nonce);
     let token = encode(&header, &body, &encoding).unwrap();
     (token, jwks, now)

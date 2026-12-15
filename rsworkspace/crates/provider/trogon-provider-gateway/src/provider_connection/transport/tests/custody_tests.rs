@@ -30,7 +30,7 @@ use crate::provider_connection::commands::{
 };
 use crate::provider_connection::constants::{CUSTODY_STREAM, CUSTODY_SUBJECTS};
 use crate::provider_connection::credential_release::{
-    ModelCredentialBinding, ModelCredentialRelease, ModelCredentialValidation,
+    ModelCredentialBinding, ModelCredentialMappings, ModelCredentialRelease, ModelCredentialValidation,
 };
 use crate::provider_connection::custody_inventory::{CustodyEntry, ProviderCustodyInventory};
 use crate::provider_connection::history::ProviderConnectionHistory;
@@ -170,12 +170,7 @@ async fn settings_resolve_custody_and_pin_the_validated_key_until_rotation_or_re
         .verify_pending_binding(&pinned, &pending.state, &approved_uri)
         .unwrap();
     let runtime = custody.client();
-    let validator = ModelCredentialValidation::new(
-        mappings,
-        custody.release_client(VALIDATOR),
-        runtime.config().runtime_service(),
-    )
-    .unwrap();
+    let validator = custody.validator(mappings);
     let authorized_probe = validator
         .authorize_versioned_request(
             &pinned,
@@ -428,6 +423,29 @@ impl SessionCustody {
 
     pub(in crate::provider_connection) fn client(&self) -> ReleaseClient<async_nats::Client, SystemClock> {
         self.release_client(RUNTIME)
+    }
+
+    pub(in crate::provider_connection) fn validator(
+        &self,
+        mappings: ModelCredentialMappings,
+    ) -> ModelCredentialValidation<async_nats::Client, SystemClock> {
+        ModelCredentialValidation::new(
+            mappings,
+            self.release_client(VALIDATOR),
+            self.client().config().runtime_service(),
+        )
+        .unwrap()
+    }
+
+    pub(in crate::provider_connection) fn assert_only_validation(&self) {
+        let releases = self.audit.releases();
+        let [probe] = releases.as_slice() else {
+            panic!("expected only the validator release");
+        };
+        assert_eq!(probe.request().runtime_service().as_str(), VALIDATOR);
+        assert_eq!(probe.request().credential(), &self.key);
+        assert_eq!(probe.version(), self.version);
+        assert!(self.audit.denials().is_empty());
     }
 
     pub(in crate::provider_connection) fn matches(&self, bearer: &str) -> bool {

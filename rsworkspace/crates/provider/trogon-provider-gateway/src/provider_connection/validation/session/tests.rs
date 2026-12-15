@@ -1,23 +1,30 @@
-use std::sync::Arc;
 mod history;
 mod managed;
 mod plan;
 
-use crate::provider_connection::transport::tests::custody_tests::SessionCustody;
+use std::sync::Arc;
+
 use async_nats::jetstream::stream::Config;
 use nkeys::KeyPair;
 use trogon_decider_runtime::CommandId;
 use trogon_nats::test_support::JetStreamTestServer;
 use uuid::Uuid;
 
-use super::super::{issuer::tests::validator_registration, tests::publish_fixture_with_pin};
+use super::super::{
+    PROVIDER_VALIDATION_STREAM, PROVIDER_VALIDATION_SUBJECTS,
+    issuer::{
+        OpenAiResponsesValidator,
+        tests::{local_openai_fixture, local_probe, validator_registration},
+    },
+};
 use super::*;
 use crate::provider_connection::{
     commands::{ActivateProviderConnection, RevokeProviderConnection},
     constants::{CUSTODY_STREAM, CUSTODY_SUBJECTS},
-    credential_release::credential_digest,
+    credential_release::{ModelCredentialMapping, credential_digest},
     management::ProviderConnectionManagement,
     tests::register_command,
+    transport::tests::custody_tests::SessionCustody,
 };
 
 #[tokio::test]
@@ -30,6 +37,7 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
     for (name, subject) in [
         (stream, format!("{prefix}.*.*")),
         (CUSTODY_STREAM, CUSTODY_SUBJECTS.into()),
+        (PROVIDER_VALIDATION_STREAM, PROVIDER_VALIDATION_SUBJECTS.into()),
     ] {
         js.create_stream(Config {
             name: name.into(),
@@ -58,15 +66,6 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
         .await
         .unwrap();
     let version = custody.version;
-    let receipt = publish_fixture_with_pin(
-        &js,
-        &tenant,
-        &registration,
-        revision,
-        version,
-        &credential_digest(credential),
-    )
-    .await;
     let route: ResolvedModelRoute = serde_json::from_value(serde_json::json!({
         "providerModel":{"value":model},
         "protocol":"PROVIDER_PROTOCOL_OPENAI_RESPONSES",
@@ -83,11 +82,51 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
     session.mark_ready(&routes).await;
     assert!(matches!(session.verify(&routes).await, Err(SessionRouteError::Route)));
     let pending = management.read(&tenant, &connection).await.unwrap();
+    // The validator has its own approved mapping. The gateway inventory is
+    // still empty, so activation alone cannot authorize model traffic.
+    let pinned = ModelCredentialBinding::new(
+        tenant.clone(),
+        connection.clone(),
+        CredentialBindingId::try_from(binding.id.as_option().unwrap()).unwrap(),
+    );
+    let mapping = ModelCredentialMapping::new(
+        pinned.clone(),
+        Sha256Digest::of(&registration.configuration_bytes),
+        Sha256Digest::of(&binding.configuration_bytes),
+        trogonai_proto::secrets::v1alpha1::SecretRef { id: reference.clone() },
+        credential.clone(),
+    )
+    .unwrap();
+    let approved = ApprovedOpenAiModel::new(
+        model.to_owned(),
+        "gpt-4.1".into(),
+        "1".into(),
+        Sha256Digest::of(b"catalog definition"),
+    )
+    .unwrap();
+    let validator = OpenAiResponsesValidator::new(
+        management.clone(),
+        routes.receipts.clone(),
+        custody.validator(ModelCredentialMappings::new([mapping]).unwrap()),
+        approved,
+    );
+    let receipt = local_probe(&validator, &pinned, revision, local_openai_fixture().await, |bearer| {
+        custody.matches(bearer)
+    })
+    .await;
+    custody.assert_only_validation();
+    let issued = js.get_stream(PROVIDER_VALIDATION_STREAM).await.unwrap();
+    assert_eq!(issued.get_info().await.unwrap().state.messages, 1);
+    assert!(management.read(&tenant, &connection).await.unwrap() == pending);
+    assert!(matches!(session.verify(&routes).await, Err(SessionRouteError::Route)));
     let verified = routes
         .receipts
         .verify(&tenant, &pending.state, revision, &receipt)
         .await
         .unwrap();
+    let pin = verified.credential_pin().unwrap();
+    assert_eq!(pin.version(), version);
+    assert_eq!(pin.credential_digest(), &credential_digest(credential));
     let activated = management
         .activate(
             &tenant,

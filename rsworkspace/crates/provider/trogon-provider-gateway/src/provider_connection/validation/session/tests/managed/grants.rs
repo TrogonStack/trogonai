@@ -170,8 +170,7 @@ pub(super) async fn check_grants(
         .prove_primary(grant.ticket(), policy.audience(), &request)
         .await
         .unwrap();
-    assert!(custody.audit.releases().is_empty());
-    assert!(custody.audit.denials().is_empty());
+    custody.assert_only_validation();
     harness::check_backend(session, routes, &policy, custody).await;
     dispatch::check_dispatch(session, routes, &policy, custody).await;
     let releases = custody.audit.releases().len();
