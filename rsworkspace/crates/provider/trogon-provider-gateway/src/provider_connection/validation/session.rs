@@ -3,10 +3,12 @@
 
 mod attestation;
 mod constants;
+mod grant;
 mod object_store;
 mod supervisor;
 
 pub use attestation::{ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadyLaunchAuthority, ReadySignatures};
+pub use grant::{GrantError, PrimaryGrant, PrimaryGrantAuthority, PrimaryGrantTicket, PrimaryInvocation, PrimaryProof};
 pub use object_store::{JetStreamReadyEvidencePublisher, JetStreamReadyEvidenceReader, ready_evidence_object_name};
 pub use supervisor::{AttemptConfirmationKey, SupervisorReady};
 
@@ -65,6 +67,7 @@ pub struct VerifiedReadyRoute {
     identity: ManagedReadyPlanIdentity,
     credential: ValidatedCredentialPin,
     confirmation_thumbprint: String,
+    ready_digest: [u8; 32],
 }
 
 impl VerifiedReadyRoute {
@@ -136,6 +139,24 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
         A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
         C: SessionFactCodec,
     {
+        self.verify_leased(sessions, reader, key, attempt, digest)
+            .await
+            .map(|(route, _, _)| route)
+    }
+
+    async fn verify_leased<S, A, C>(
+        &self,
+        sessions: &SessionRuntime<S, A, C>,
+        reader: &SubjectPrincipal,
+        key: &SessionKey,
+        attempt: &str,
+        digest: &wire::Digest,
+    ) -> Result<(VerifiedReadyRoute, L::Lease, std::time::Instant), SessionRouteError>
+    where
+        S: StreamRead<SessionKey>,
+        A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
+        C: SessionFactCodec,
+    {
         if key.namespace() != &self.namespace {
             return Err(SessionRouteError::Attempt);
         }
@@ -169,7 +190,8 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
                 .await
                 .map_err(|_| SessionRouteError::Unavailable)??
                 .ok_or(SessionRouteError::Attestation)?;
-        attestation::while_live(&lease, async {
+        let deadline = trogon_session_store::SessionAdmissionLease::deadline(&lease);
+        let route = attestation::while_live(&lease, async {
             let challenge = launch.for_attempt(&self.tenant, key, attempt, &observed)?;
             let confirmation_thumbprint = challenge.verify(&attestation)?.to_owned();
             let credential = self
@@ -190,9 +212,11 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
                 identity: confirmed.into_identity(),
                 credential,
                 confirmation_thumbprint,
+                ready_digest: challenge.digest,
             })
         })
-        .await
+        .await?;
+        Ok((route, lease, deadline))
     }
 
     async fn check_binding(

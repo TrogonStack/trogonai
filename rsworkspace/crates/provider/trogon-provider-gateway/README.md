@@ -758,12 +758,43 @@ checks the remote subject when recorded, and verifies both signatures.
 The snapshot exposes the RFC 7638 confirmation thumbprint, plan identity,
 launch and validated credential pin for grant admission.
 
-This library requires a deployment to supply the launch authority, registered
-runtime, model owner and supervisor integration. A Ready signature proves
-possession at launch only. Dispatch still requires a live sender-bound grant,
-fresh request proof, current Session and provider authority and version-checked
-credential release. The operator `model-request` command supplies no Session
-authority.
+## Primary request admission
+
+A supervisor can request one streaming text response from the model pinned
+in its Session. This library supports an in-process grant for the primary
+OpenAI Responses route with empty selection parameters. The model service
+owns the grant, its replay history and both authority leases. Keep them
+outside the guest.
+
+1. The model service calls `SessionRoutes::issue_primary` with the
+   authenticated principal, Session, attempt, plan digest and a
+   deployment-owned `PrimaryGrantAuthority`. The authority must independently
+   approve the principal, audience, exact model and driver release. Session
+   read permission alone cannot authorize a call. The service rechecks
+   the live route after policy lookup.
+2. The host assigns a non-nil invocation UUID and converts the request once.
+   The body must be a JSON object with exactly the pinned `model`, nonempty
+   string `input`, `stream: true` and `store: false`. The limit is 4 MiB.
+3. The trusted supervisor calls `SupervisorReady::prove_primary` with the
+   opaque ticket, its configured audience and the invocation. The proof
+   binds the grant, audience, Ready measurements, selection, route, operation
+   and exact body bytes to the attempt key. Preserve those bytes.
+4. The model service calls `PrimaryGrant::admit` with the same invocation
+   and proof. Admission checks the current Session, provider, credential pin
+   and both leases. Only one concurrent submission of an invocation ID can
+   succeed per grant. An uncertain outcome never frees the ID for a retry.
+
+A grant expires at the earliest original lease deadline or after 60 seconds.
+The service can revoke it earlier with `revoke()`. The grant retains up to
+1,024 admitted IDs and refuses further admissions without evicting entries.
+A new grant needs fresh approval. An old proof fails against a new ticket.
+
+This admission step neither releases a credential nor sends traffic. Hosted
+delivery still needs deployment-backed owners, a supervisor signer, a
+production grant policy, and host integration that rechecks authority and
+the custody version at dispatch. The in-process ticket has no remote wire
+format or renewal service. The operator `model-request` command supplies no
+Session authority.
 
 ## Telemetry
 

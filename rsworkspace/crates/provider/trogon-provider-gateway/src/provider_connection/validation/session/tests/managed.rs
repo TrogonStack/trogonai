@@ -1,3 +1,5 @@
+mod grants;
+
 use std::time::Instant;
 
 use async_nats::jetstream::{Context, object_store::Config};
@@ -215,6 +217,10 @@ impl ManagedSession {
         routes.launches.live.send_replace(false);
         assert!(matches!(self.verify(routes).await, Err(SessionRouteError::Attestation)));
         routes.launches.live.send_replace(true);
+    }
+
+    pub(super) async fn check_grants(&self, routes: &Routes, revoke: impl Future<Output = ()>) {
+        grants::check_grants(self, routes, revoke).await;
     }
 
     pub(super) async fn check_changed_evidence(&self, js: &Context, routes: &Routes) {

@@ -1,0 +1,161 @@
+use super::*;
+
+struct Policy {
+    audience: NatsToken,
+    reader: SubjectPrincipal,
+    live: watch::Sender<bool>,
+    deadline: Instant,
+}
+
+impl PrimaryGrantAuthority for Policy {
+    type Lease = Lease;
+
+    fn audience(&self) -> &NatsToken {
+        &self.audience
+    }
+
+    async fn authorize(
+        &self,
+        reader: &SubjectPrincipal,
+        route: &VerifiedReadyRoute,
+    ) -> Result<Option<Lease>, GrantError> {
+        if reader != &self.reader
+            || route.launch().key != super::super::session_key()
+            || route.launch().attempt != "attempt"
+            || route.identity().primary().route.provider_model.value != "gpt-4.1-2025-04-14"
+        {
+            return Ok(None);
+        }
+        Ok(Some(Lease {
+            live: self.live.subscribe(),
+            deadline: self.deadline,
+        }))
+    }
+}
+
+fn invocation() -> PrimaryInvocation<'static> {
+    PrimaryInvocation {
+        id: Uuid::new_v4(),
+        body: br#"{"model":"gpt-4.1-2025-04-14","stream":true,"input":"test","store":false}"#,
+    }
+}
+
+pub(super) async fn check_grants(session: &ManagedSession, routes: &Routes, revoke: impl Future<Output = ()>) {
+    let issue = async |policy: &Policy| {
+        routes
+            .issue_primary(
+                &session.history.runtime,
+                &session.history.caller,
+                &session.history.key,
+                "attempt",
+                &session.digest,
+                policy,
+            )
+            .await
+    };
+    let mut policy = Policy {
+        audience: NatsToken::new("gateway").unwrap(),
+        reader: SubjectPrincipal::from_tokens("person", "other").unwrap(),
+        live: watch::channel(true).0,
+        deadline: Instant::now() + Duration::from_secs(60),
+    };
+    assert!(matches!(issue(&policy).await, Err(GrantError::Denied)));
+    policy.reader = session.history.caller.clone();
+    policy.deadline = Instant::now();
+    assert!(matches!(issue(&policy).await, Err(GrantError::Expired)));
+    policy.deadline = Instant::now() + Duration::from_secs(60);
+
+    let grant = issue(&policy).await.unwrap();
+    let other = issue(&policy).await.unwrap();
+    let request = invocation();
+    let wrong_audience = NatsToken::new("another-gateway").unwrap();
+    assert!(matches!(
+        session
+            .supervisor
+            .prove_primary(grant.ticket(), &wrong_audience, &request)
+            .await,
+        Err(GrantError::Proof)
+    ));
+    let proof = session
+        .supervisor
+        .prove_primary(grant.ticket(), policy.audience(), &request)
+        .await
+        .unwrap();
+    assert!(matches!(other.admit(&request, &proof).await, Err(GrantError::Proof)));
+
+    // The same JSON value with different bytes is a different signed request.
+    let reformatted = PrimaryInvocation {
+        id: request.id,
+        body: br#"{"model":"gpt-4.1-2025-04-14", "stream":true,"input":"test","store":false}"#,
+    };
+    assert!(matches!(
+        grant.admit(&reformatted, &proof).await,
+        Err(GrantError::Proof)
+    ));
+    assert!(matches!(
+        grant.admit(&invocation(), &proof).await,
+        Err(GrantError::Proof)
+    ));
+    let wrong_model = PrimaryInvocation {
+        id: request.id,
+        body: br#"{"model":"other","stream":true,"input":"test","store":false}"#,
+    };
+    let wrong_proof = session
+        .supervisor
+        .prove_primary(grant.ticket(), policy.audience(), &wrong_model)
+        .await
+        .unwrap();
+    assert!(matches!(
+        grant.admit(&wrong_model, &wrong_proof).await,
+        Err(GrantError::Request)
+    ));
+
+    let results = tokio::join!(grant.admit(&request, &proof), grant.admit(&request, &proof));
+    assert!(matches!(
+        results,
+        (Ok(()), Err(GrantError::Replay)) | (Err(GrantError::Replay), Ok(()))
+    ));
+
+    let request = invocation();
+    let proof = session
+        .supervisor
+        .prove_primary(other.ticket(), policy.audience(), &request)
+        .await
+        .unwrap();
+    other.revoke();
+    assert!(matches!(other.admit(&request, &proof).await, Err(GrantError::Revoked)));
+
+    // Withdraw each retained lease independently after proof generation.
+    for live in [&policy.live, &routes.launches.live] {
+        let grant = issue(&policy).await.unwrap();
+        let request = invocation();
+        let proof = session
+            .supervisor
+            .prove_primary(grant.ticket(), policy.audience(), &request)
+            .await
+            .unwrap();
+        live.send_replace(false);
+        let result = grant.admit(&request, &proof).await;
+        live.send_replace(true);
+        assert!(matches!(result, Err(GrantError::Revoked)));
+        assert!(matches!(grant.admit(&request, &proof).await, Err(GrantError::Revoked)));
+    }
+
+    let grant = issue(&policy).await.unwrap();
+    let request = invocation();
+    let proof = session
+        .supervisor
+        .prove_primary(grant.ticket(), policy.audience(), &request)
+        .await
+        .unwrap();
+    revoke.await;
+    assert!(matches!(
+        grant.admit(&request, &proof).await,
+        Err(GrantError::Route(SessionRouteError::Route))
+    ));
+    assert!(matches!(grant.admit(&request, &proof).await, Err(GrantError::Revoked)));
+    assert!(matches!(
+        issue(&policy).await,
+        Err(GrantError::Route(SessionRouteError::Route))
+    ));
+}

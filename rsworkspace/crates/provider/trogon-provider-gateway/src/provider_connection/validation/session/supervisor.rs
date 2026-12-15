@@ -6,8 +6,10 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use tokio::sync::Mutex;
 
 use super::{
-    JetStreamReadyEvidencePublisher, ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadySignatures,
-    SessionRouteError, wire,
+    JetStreamReadyEvidencePublisher, NatsToken, ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadySignatures,
+    SessionRouteError,
+    grant::{GrantError, PrimaryGrantTicket, PrimaryInvocation, PrimaryProof},
+    wire,
 };
 
 /// Generate once per attempt. Register only the public key with the launch
@@ -64,6 +66,24 @@ impl SupervisorReady {
     /// Send only this message to the deployment's supervisor signer.
     pub fn supervisor_message(&self) -> Vec<u8> {
         self.challenge.supervisor_message()
+    }
+
+    /// Called only by the host for an already converted primary request.
+    /// The expected audience comes from the supervisor's own deployment.
+    pub async fn prove_primary(
+        &self,
+        ticket: &PrimaryGrantTicket,
+        audience: &NatsToken,
+        invocation: &PrimaryInvocation<'_>,
+    ) -> Result<PrimaryProof, GrantError> {
+        if self.confirmed.lock().await.is_none() {
+            return Err(GrantError::Denied);
+        }
+        let message = ticket.message_for(&self.challenge, audience, invocation)?;
+        let signature = self.key.try_sign(&message).map_err(|_| GrantError::Unavailable)?;
+        Ok(PrimaryProof(
+            Signature::from_slice(signature.as_ref()).map_err(|_| GrantError::Unavailable)?,
+        ))
     }
 
     /// Concurrent retries share the first confirmed locator. If that object

@@ -1,0 +1,316 @@
+//! In-process primary grants. The model service keeps the authority leases
+//! and replay state. Only the opaque ticket goes to the trusted supervisor.
+
+mod proof;
+
+use std::{
+    collections::HashSet,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+use ed25519_dalek::Signature;
+use tokio_util::sync::CancellationToken;
+use trogon_decider_runtime::StreamRead;
+use trogon_identity_types::SubjectPrincipal;
+use trogon_nats::NatsToken;
+use trogon_session_plan::{CombinedLease, ManagedReadyPlanIdentity};
+use trogon_session_store::{
+    ReadyPlanAuthority, SessionAdmissionLease, SessionFactCodec, SessionKey, SessionRuntime, wire,
+};
+use uuid::Uuid;
+
+use super::{
+    ReadyChallenge, ReadyEvidenceReader, ReadyLaunchAuthority, SessionRouteError, SessionRoutes, VerifiedReadyRoute,
+};
+
+const MAX_LIFETIME: Duration = Duration::from_secs(60);
+const MAX_INVOCATIONS: usize = 1024;
+const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Debug, thiserror::Error)]
+pub enum GrantError {
+    #[error(transparent)]
+    Route(#[from] SessionRouteError),
+    #[error("the model service denied this primary grant")]
+    Denied,
+    #[error("the primary grant expired")]
+    Expired,
+    #[error("the primary grant or its authority was withdrawn")]
+    Revoked,
+    #[error("the request proof does not match the primary grant")]
+    Proof,
+    #[error("the primary request does not match the admitted Responses profile")]
+    Request,
+    #[error("this model invocation has already been admitted")]
+    Replay,
+    #[error("the primary grant has reached its invocation limit")]
+    Exhausted,
+    #[error("model access authority is unavailable")]
+    Unavailable,
+}
+
+/// Separate from Session read access. The model service must approve this
+/// caller, audience, driver release and exact selection under current policy.
+pub trait PrimaryGrantAuthority: Send + Sync {
+    type Lease: SessionAdmissionLease;
+
+    fn audience(&self) -> &NatsToken;
+
+    fn authorize(
+        &self,
+        reader: &SubjectPrincipal,
+        route: &VerifiedReadyRoute,
+    ) -> impl Future<Output = Result<Option<Self::Lease>, GrantError>> + Send;
+}
+
+/// Host-minted invocation identity and exact serialized POST body.
+pub struct PrimaryInvocation<'a> {
+    pub id: Uuid,
+    pub body: &'a [u8],
+}
+
+impl PrimaryInvocation<'_> {
+    fn check_size(&self) -> Result<(), GrantError> {
+        if self.id.is_nil() || !(1..=MAX_BODY_BYTES).contains(&self.body.len()) {
+            return Err(GrantError::Request);
+        }
+        Ok(())
+    }
+
+    fn check_profile(&self, model: &str) -> Result<(), GrantError> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct TextRequest {
+            model: String,
+            stream: bool,
+            store: bool,
+            input: String,
+        }
+        // Serde also accepts positional arrays for structs. Responses requires an object.
+        if self.body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+            return Err(GrantError::Request);
+        }
+        let request: TextRequest = serde_json::from_slice(self.body).map_err(|_| GrantError::Request)?;
+        if request.model != model || !request.stream || request.store || request.input.is_empty() {
+            return Err(GrantError::Request);
+        }
+        Ok(())
+    }
+}
+
+pub struct PrimaryProof(pub(super) Signature);
+
+pub struct PrimaryGrantTicket {
+    id: Uuid,
+    audience: NatsToken,
+    ready_digest: [u8; 32],
+    selection_digest: [u8; 32],
+    route_digest: [u8; 32],
+}
+
+impl PrimaryGrantTicket {
+    pub(super) fn message_for(
+        &self,
+        challenge: &ReadyChallenge,
+        audience: &NatsToken,
+        invocation: &PrimaryInvocation<'_>,
+    ) -> Result<Vec<u8>, GrantError> {
+        if &self.audience != audience || self.ready_digest != challenge.digest {
+            return Err(GrantError::Proof);
+        }
+        invocation.check_size()?;
+        Ok(proof::message(self, invocation))
+    }
+}
+
+/// The original owners and authenticated reader are fixed at issuance.
+/// Dropping this handle also drops its leases and invalidates the ticket.
+pub struct PrimaryGrant<'a, S, A, C, E, L: ReadyLaunchAuthority, P> {
+    routes: &'a SessionRoutes<E, L>,
+    sessions: &'a SessionRuntime<S, A, C>,
+    reader: SubjectPrincipal,
+    route: VerifiedReadyRoute,
+    ticket: PrimaryGrantTicket,
+    authority: CombinedLease<L::Lease, P>,
+    deadline: Instant,
+    revoked: CancellationToken,
+    used: Mutex<HashSet<Uuid>>,
+}
+
+impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
+    /// Reopen live Session authority instead of accepting a cached Ready snapshot.
+    pub async fn issue_primary<'a, S, A, C, P>(
+        &'a self,
+        sessions: &'a SessionRuntime<S, A, C>,
+        reader: &SubjectPrincipal,
+        key: &SessionKey,
+        attempt: &str,
+        digest: &wire::Digest,
+        policy: &P,
+    ) -> Result<PrimaryGrant<'a, S, A, C, E, L, P::Lease>, GrantError>
+    where
+        S: StreamRead<SessionKey>,
+        A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
+        C: SessionFactCodec,
+        P: PrimaryGrantAuthority,
+    {
+        let (route, launch, launch_deadline) = self.verify_leased(sessions, reader, key, attempt, digest).await?;
+        let parameters = &route.identity.primary().selection.parameters;
+        if parameters.contract.message_type != "google.protobuf.Empty" || !parameters.configuration_bytes.is_empty() {
+            return Err(GrantError::Denied);
+        }
+        let deadline = launch_deadline.min(Instant::now() + MAX_LIFETIME);
+        let audience = policy.audience().clone();
+        let approval = tokio::select! {
+            biased;
+            () = launch.withdrawn() => return Err(GrantError::Revoked),
+            () = tokio::time::sleep_until(deadline.into()) => return Err(GrantError::Expired),
+            approval = policy.authorize(reader, &route) => approval?.ok_or(GrantError::Denied)?,
+        };
+        let authority = CombinedLease::new(launch, approval);
+        let grant = PrimaryGrant {
+            routes: self,
+            sessions,
+            reader: reader.clone(),
+            ticket: PrimaryGrantTicket {
+                id: Uuid::new_v4(),
+                audience,
+                ready_digest: route.ready_digest,
+                selection_digest: *route.identity.selection_digest(),
+                route_digest: *route.identity.route_digest(),
+            },
+            route,
+            deadline: deadline.min(authority.deadline()),
+            authority,
+            revoked: CancellationToken::new(),
+            used: Mutex::new(HashSet::new()),
+        };
+        // Policy lookup can overlap cancellation, revocation or a new attempt.
+        grant.revalidate().await?;
+        Ok(grant)
+    }
+}
+
+impl<S, A, C, E, L, P> PrimaryGrant<'_, S, A, C, E, L, P>
+where
+    S: StreamRead<SessionKey>,
+    A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
+    C: SessionFactCodec,
+    E: ReadyEvidenceReader,
+    L: ReadyLaunchAuthority,
+    P: SessionAdmissionLease,
+{
+    pub fn ticket(&self) -> &PrimaryGrantTicket {
+        &self.ticket
+    }
+
+    pub fn revoke(&self) {
+        self.revoked.cancel();
+    }
+
+    fn require_live(&self) -> Result<(), GrantError> {
+        if Instant::now() >= self.deadline.min(self.authority.deadline()) {
+            return Err(GrantError::Expired);
+        }
+        if self.revoked.is_cancelled() || self.authority.require_live().is_err() {
+            self.revoke();
+            return Err(GrantError::Revoked);
+        }
+        Ok(())
+    }
+
+    async fn revalidate(&self) -> Result<(), GrantError> {
+        self.require_live()?;
+        let launch = &self.route.launch;
+        let digest = wire::Digest {
+            algorithm: "sha256".into(),
+            value: self.route.identity.plan_digest().to_vec(),
+        };
+        let current = tokio::select! {
+            biased;
+            () = self.revoked.cancelled() => return Err(GrantError::Revoked),
+            () = self.authority.withdrawn() => {
+                self.revoke();
+                return Err(GrantError::Revoked);
+            }
+            () = tokio::time::sleep_until(self.deadline.into()) => return Err(GrantError::Expired),
+            result = self.routes.verify_ready(self.sessions, &self.reader, &launch.key, &launch.attempt, &digest) => match result {
+                Ok(route) => route,
+                Err(error) => {
+                    if !matches!(error, SessionRouteError::Unavailable) {
+                        self.revoke();
+                    }
+                    return Err(error.into());
+                }
+            },
+        };
+        if current.ready_digest != self.ticket.ready_digest
+            || current.identity.route_digest() != &self.ticket.route_digest
+            || current.identity.selection_digest() != &self.ticket.selection_digest
+            || current.credential != self.route.credential
+        {
+            self.revoke();
+            return Err(GrantError::Denied);
+        }
+        self.require_live()
+    }
+
+    /// Admit one invocation after conversion. This consumes its id even if
+    /// the downstream outcome is unknown. It never releases a credential.
+    pub async fn admit(&self, invocation: &PrimaryInvocation<'_>, proof: &PrimaryProof) -> Result<(), GrantError> {
+        self.require_live()?;
+        invocation.check_size()?;
+        let launch = &self.route.launch;
+        proof::verify(&self.ticket, invocation, &launch.confirmation_key, &proof.0)?;
+        invocation.check_profile(&self.route.identity.primary().route.provider_model.value)?;
+        self.revalidate().await?;
+        let mut used = self.used.lock().map_err(|_| GrantError::Unavailable)?;
+        self.require_live()?;
+        if used.len() >= MAX_INVOCATIONS {
+            return Err(GrantError::Exhausted);
+        }
+        if !used.insert(invocation.id) {
+            return Err(GrantError::Replay);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn primary_text_request_rejects_ambiguous_or_unpinned_provider_options() {
+        let check = |body: &[u8]| {
+            PrimaryInvocation {
+                id: Uuid::new_v4(),
+                body,
+            }
+            .check_profile("pinned")
+        };
+        check(br#" {"model":"pinned","stream":true,"store":false,"input":"ok"}"#).unwrap();
+        for invalid in [
+            r#"["pinned",true,false,"ok"]"#,
+            r#"{"model":"pinned","stream":false,"store":false,"input":"ok"}"#,
+            r#"{"model":"pinned","stream":true,"store":true,"input":"ok"}"#,
+            r#"{"model":"pinned","stream":true,"store":false,"input":""}"#,
+            r#"{"model":"pinned","stream":true,"store":false,"input":"ok","tools":[]}"#,
+            r#"{"model":"pinned","stream":true,"store":false,"input":"ok","model":"other"}"#,
+        ] {
+            assert!(matches!(check(invalid.as_bytes()), Err(GrantError::Request)));
+        }
+        let nil = PrimaryInvocation {
+            id: Uuid::nil(),
+            body: b"abc",
+        };
+        assert!(matches!(nil.check_size(), Err(GrantError::Request)));
+        let oversized = vec![0; MAX_BODY_BYTES + 1];
+        let large = PrimaryInvocation {
+            id: Uuid::new_v4(),
+            body: &oversized,
+        };
+        assert!(matches!(large.check_size(), Err(GrantError::Request)));
+    }
+}

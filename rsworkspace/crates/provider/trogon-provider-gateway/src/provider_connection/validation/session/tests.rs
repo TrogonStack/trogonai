@@ -137,15 +137,19 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
             "mutation {mutation}"
         );
     }
-    management
-        .revoke(
-            &tenant,
-            CommandId::new(Uuid::new_v4()),
-            activated,
-            RevokeProviderConnection::new(connection),
-        )
-        .await
-        .unwrap();
+    session
+        .check_grants(&routes, async {
+            management
+                .revoke(
+                    &tenant,
+                    CommandId::new(Uuid::new_v4()),
+                    activated,
+                    RevokeProviderConnection::new(connection),
+                )
+                .await
+                .unwrap();
+        })
+        .await;
     assert!(matches!(session.verify(&routes).await, Err(SessionRouteError::Route)));
     session.check_changed_evidence(&js, &routes).await;
     session.history.cancel().await;

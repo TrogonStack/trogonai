@@ -151,7 +151,7 @@ impl ReadyLaunch {
 
 #[derive(PartialEq, Eq)]
 pub struct ReadyChallenge {
-    digest: [u8; 32],
+    pub(super) digest: [u8; 32],
     supervisor: VerifyingKey,
     confirmation: VerifyingKey,
     thumbprint: String,
