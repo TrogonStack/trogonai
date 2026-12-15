@@ -1,6 +1,6 @@
 //! FreeHand and Pi cuts of long Bash output, with recovery-file markers.
 
-use crate::output_shape::OutputShape;
+use crate::output_shape::{OutputShape, pi_size};
 
 use super::presentation::BashPresentation;
 use super::recovery::Recovery;
@@ -76,8 +76,8 @@ fn pi_tail(output: &str, max_lines: usize, max_bytes: usize, recovery: Option<&R
     let marker = if truncation.last_line_partial {
         format!(
             "[Showing last {} of line {start_line} (line is {}). {full_output}]",
-            format_size(truncation.output_bytes),
-            format_size(last_line_bytes(output)),
+            pi_size(truncation.output_bytes),
+            pi_size(output.rsplit('\n').next().map_or(0, str::len)),
         )
     } else if truncation.truncated_by_lines {
         format!(
@@ -88,7 +88,7 @@ fn pi_tail(output: &str, max_lines: usize, max_bytes: usize, recovery: Option<&R
         format!(
             "[Showing lines {start_line}-{end_line} of {} ({} limit). {full_output}]",
             truncation.total_lines,
-            format_size(max_bytes),
+            pi_size(max_bytes),
         )
     };
     let text = if truncation.content.is_empty() {
@@ -197,27 +197,6 @@ fn truncate_from_end(line: &str, max_bytes: usize) -> String {
         start += 1;
     }
     line.get(start..).unwrap_or_default().to_owned()
-}
-
-fn last_line_bytes(content: &str) -> usize {
-    if content.is_empty() {
-        return 0;
-    }
-    match content.rsplit_once('\n') {
-        Some((before, "")) => before.rsplit('\n').next().map_or(0, str::len),
-        Some((_, last)) => last.len(),
-        None => content.len(),
-    }
-}
-
-fn format_size(bytes: usize) -> String {
-    if bytes < 1024 {
-        format!("{bytes}B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1}KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.1}MB", bytes as f64 / (1024.0 * 1024.0))
-    }
 }
 
 fn byte_offset_of_char(text: &str, char_index: usize) -> usize {

@@ -97,6 +97,47 @@ must equal its request count and `audit.blocked` must be zero. The
 comparator rejects captures without that evidence. Rerun both sides
 when comparing against historical data collected without the guard.
 
+## Compare follow-up tool outputs
+
+Add `--tool-outputs` to each collection and to the comparison command
+to run the 18 FreeHand and 15 Pi scripts that request tools and retain
+the next request's input. Selection uses the scripts before execution.
+The budget probe retains a digest only. Missing runs still count in
+`output_cases`. Use a fresh home for every run and alternate which side
+goes first between pairs.
+
+`same_output_items` compares the complete ordered arrays of
+`function_call_output` items for every request, including repeated history,
+IDs, images, errors, paths and elapsed time. A case counts once, only if
+every pair matches. Check completion separately.
+
+`verified_output_items` answers a narrower question. Do all the items
+agree after checking these run-dependent values against independent
+evidence? Both scripts must finish on every repeat. Each scripted call
+must have a result, with consistent repeats. The comparison preserves
+item order and metadata. Only Bash results linked to previously issued
+calls qualify for the following checks.
+
+- In the two session probes, the printed directory or file must belong
+  to the session found in the restored home. The collector verifies the
+  session identity and working directory from disk before cleanup. Pi
+  must print the corresponding ID and all six fixed environment values.
+  These eight lines may appear in a different order.
+- In the two recovery probes, exactly one absolute path must identify a
+  captured file with the expected complete bytes. The marker and the
+  text on either side still have to match.
+- FreeHand's final exit footer may differ by one displayed tenth of a
+  second. Each duration must fit the interval between the recorder's
+  reply and the next request, allowing half a tenth for rounding. The
+  one-second sleep must report at least one second. This interval also
+  includes transport and agent work, so it cannot establish equal speed.
+  Exit codes, timeout messages and argument errors stay exact.
+
+`output_diagnostics` reports the categories that differed in a verified
+pair. A missing session record or digest fails the corresponding check.
+These checks never change the exact counts, request bodies or trace
+files. Neither count establishes that every tool behavior matches.
+
 ## Compare descriptions from local source trees
 
 The stock binaries include the pinned descriptions. The standard runs

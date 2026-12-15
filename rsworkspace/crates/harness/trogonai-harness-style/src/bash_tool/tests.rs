@@ -518,6 +518,36 @@ fn pi_omitted_timeout_does_not_default_and_an_explicit_timeout_is_honored() {
 }
 
 #[test]
+#[cfg(unix)]
+fn freehand_reports_a_signal_as_a_negative_return_code() {
+    let root = workspace();
+    let outcome = run_with(
+        &freehand_bash(),
+        json!({"command": "printf terminated; kill -TERM $$", "description": "Terminate the shell"}),
+        root.path(),
+    )
+    .expect("bash ran");
+
+    assert!(!outcome.is_error);
+    assert_eq!(outcome.content, "terminated\n[exit -15, 0.0s]");
+}
+
+#[test]
+#[cfg(unix)]
+fn pi_reports_a_signal_as_a_shell_exit_code() {
+    let root = workspace();
+    let outcome = run_with(
+        &pi_bash(),
+        json!({"command": "printf terminated; kill -TERM $$"}),
+        root.path(),
+    )
+    .expect("bash ran");
+
+    assert!(outcome.is_error);
+    assert_eq!(outcome.content, "terminated\n\nCommand exited with code 143");
+}
+
+#[test]
 fn freehand_runs_a_login_shell_and_pi_does_not() {
     let root = workspace();
 
@@ -675,16 +705,8 @@ fn freehand_timeout_keeps_the_partial_output() {
     )
     .expect("bash ran");
 
-    assert!(
-        outcome.content.contains("freehand-kept"),
-        "FreeHand dropped timeout output: {}",
-        outcome.content
-    );
-    assert!(
-        outcome.content.contains("[killed after 1s timeout]"),
-        "{}",
-        outcome.content
-    );
+    assert!(outcome.is_error);
+    assert_eq!(outcome.content, "freehand-kept\n[killed after 1s timeout]");
 }
 
 #[test]
@@ -767,6 +789,24 @@ fn freehand_truncation_names_the_exact_head_tail_and_recovery_file() {
         .or_else(|| files.snapshot(&path))
         .expect("the recovery file is on the host filesystem");
     assert_eq!(saved, "abcdefghijklmnop");
+}
+
+#[test]
+fn pi_partial_line_sizes_count_only_bytes_since_the_last_newline() {
+    for (ending, size) in [("", "50.3KB"), ("\n", "0B")] {
+        let output = format!("{}{ending}", "x".repeat(51_456));
+        let shown = shown::cut(BashPresentation::Pi, OutputShape::pi(), &output, None);
+        let expected = format!(
+            "{}\n\n[Showing last 50.0KB of line 1 (line is {size}). Full output:]",
+            "x".repeat(51_200)
+        );
+        assert_eq!(shown.text.len(), expected.len());
+        assert!(
+            shown.text == expected,
+            "unexpected marker {:?}",
+            shown.text.lines().last()
+        );
+    }
 }
 
 #[test]

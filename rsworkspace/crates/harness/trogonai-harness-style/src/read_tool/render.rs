@@ -6,6 +6,7 @@
 //! hold.
 
 use super::constants::{MAX_BYTES, MAX_LINES};
+use crate::output_shape::pi_size;
 
 #[derive(Debug)]
 pub(super) struct OffsetPastEnd {
@@ -43,8 +44,8 @@ pub(super) fn render_text_read(
         return Ok(RenderedRead {
             content: format!(
                 "[Line {first} is {}, exceeds {} limit. Use bash: sed -n '{first}p' {path} | head -c {MAX_BYTES}]",
-                format_size(first_line_bytes),
-                format_size(MAX_BYTES)
+                pi_size(first_line_bytes),
+                pi_size(MAX_BYTES)
             ),
         });
     }
@@ -56,7 +57,7 @@ pub(super) fn render_text_read(
         } else {
             format!(
                 "[Showing lines {first}-{end_line} of {total} ({} limit). Use offset={next} to continue.]",
-                format_size(MAX_BYTES)
+                pi_size(MAX_BYTES)
             )
         };
         return Ok(RenderedRead {
@@ -111,14 +112,4 @@ fn shell_path(path: &str) -> String {
     }
     let prefix = if path.starts_with('-') { "./" } else { "" };
     format!("'{prefix}{}'", path.replace('\'', "'\\''"))
-}
-
-fn format_size(bytes: usize) -> String {
-    if bytes < 1024 {
-        format!("{bytes}B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1}KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.1}MB", bytes as f64 / (1024.0 * 1024.0))
-    }
 }

@@ -192,6 +192,19 @@ fn a_line_limit_stops_at_complete_lines() {
 }
 
 #[test]
+fn pi_partial_line_sizes_round_exact_decimal_ties_up_on_read() {
+    for (bytes, size) in [(51_456, "50.3KB"), (1_310_720, "1.3MB")] {
+        let files = MemoryFileSystem::new().with_file("/w/long.txt", "x".repeat(bytes));
+        let outcome = read(files, json!({"path": "long.txt"})).expect("read");
+        assert!(
+            outcome.content.starts_with(&format!("[Line 1 is {size},")),
+            "{}",
+            outcome.content
+        );
+    }
+}
+
+#[test]
 fn a_first_line_over_the_byte_limit_is_refused_with_a_recovery() {
     let line = "x".repeat(PI_MAX_BYTES + 1);
     let files = MemoryFileSystem::new().with_file("/w/long.txt", format!("{line}\nrest\n"));

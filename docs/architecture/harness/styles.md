@@ -329,6 +329,7 @@ output limit. The following contracts apply to the native tool.
 | Invocation | Login shell | Non-login shell |
 | Successful `printf ready` | `ready` followed by an exit and elapsed-time line | `ready` alone |
 | Nonzero exit | Return the exit status as text | Append the status and mark the result as an error |
+| Shell terminated by SIGTERM on Unix | Show the negative signal number, `-15` | Report the shell exit code, `143`, as an error |
 
 FreeHand's declaration and its argument checks differ. A provider can
 reject a call missing `description` against the advertised schema. If
@@ -419,6 +420,12 @@ still keeps the end of long command output. For example, a file containing
 2,005 short lines followed by a final newline has 2,006 positions when
 split on newlines. The initial read shows lines 1 through 2,000 and tells
 the model to continue at `offset=2001`. The next read starts there.
+
+Pi displays binary sizes with a single decimal place above 1,023 bytes.
+For example, both the reader and Bash display 51,456 bytes as `50.3KB`.
+If Bash cuts a long final line, its marker reports the size of the
+open line. A terminating newline resets that count to `0B` even when
+the marker follows the visible tail of the preceding line.
 
 The reader stops at 2,000 lines or 50 KiB of text, whichever comes first.
 If the first line alone exceeds the byte budget, it suggests a bounded

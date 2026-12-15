@@ -142,6 +142,15 @@ fn shared_report(
     })
 }
 
+fn freehand_exit_footer(status: ExitStatus, elapsed: Duration) -> String {
+    // FreeHand displays Python's subprocess return code for a signal.
+    let code = match status {
+        ExitStatus::Code(code) => code,
+        ExitStatus::Signal(signal) => -signal,
+    };
+    format!("[exit {code}, {}]", tenths(elapsed))
+}
+
 fn freehand_report(
     input: &BashInput,
     shape: OutputShape,
@@ -160,10 +169,7 @@ fn freehand_report(
         }
     };
     let shown = shape.apply(&combined(&output));
-    let footer = match output.status {
-        ExitStatus::Code(code) => format!("[exit {code}, {}]", tenths(elapsed)),
-        ExitStatus::Signal(signal) => format!("[exit {}, {}]", 128 + signal, tenths(elapsed)),
-    };
+    let footer = freehand_exit_footer(output.status, elapsed);
     let content = if shown.trim().is_empty() {
         footer
     } else {
@@ -230,10 +236,7 @@ fn freehand_native_report(
         let timeout = input.timeout_label.as_deref().unwrap_or("0");
         format!("[killed after {timeout}s timeout]")
     } else {
-        match output.status {
-            ExitStatus::Code(code) => format!("[exit {code}, {}]", tenths(elapsed)),
-            ExitStatus::Signal(signal) => format!("[exit {}, {}]", 128 + signal, tenths(elapsed)),
-        }
+        freehand_exit_footer(output.status, elapsed)
     };
     let content = if shown.trim().is_empty() {
         footer
