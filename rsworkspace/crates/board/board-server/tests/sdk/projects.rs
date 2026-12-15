@@ -197,6 +197,60 @@ async fn board_project_sdk_filters_cross_board_progress_after_restart() -> anyho
     Ok(())
 }
 
+#[tokio::test]
+async fn board_project_rest_archives_one_plan_without_changing_another() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let owner = fixture.owner()?;
+    let http = reqwest::Client::new();
+    let path = format!("{}/v1/boards/{}/projects", fixture.endpoint, fixture.home);
+    let mut projects = Vec::new();
+    for name in ["Billing reliability", "Quarterly delivery"] {
+        let project = owner
+            .create_board_project(from_value(json!({
+                "boardId":fixture.home, "name":name, "leadId":"owner", "outcome":"No missed invoices"
+            }))?)
+            .await?
+            .into_owned();
+        let linked: Value = http
+            .post(format!("{path}/{}", project.id))
+            .bearer_auth(&fixture.auth.owner)
+            .json(&json!({
+                "ifRevision":project.revision.to_string(),
+                "link":{"issues":[{"boardId":fixture.home,"issueId":"1"}]}
+            }))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        assert_eq!(linked["progress"]["percentCompleted"], 100);
+        assert_eq!(linked["members"].as_array().unwrap().len(), 1);
+        projects.push(linked);
+    }
+    let url = |index: usize| format!("{path}/{}", projects[index]["id"].as_str().unwrap());
+    let archived: Value = http
+        .post(url(0))
+        .bearer_auth(&fixture.auth.owner)
+        .json(&json!({"ifRevision":projects[0]["revision"],"lifecycle":"archived"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(archived["lifecycle"], "archived");
+    assert_eq!(archived["members"], projects[0]["members"]);
+    let other: Value = http
+        .get(url(1))
+        .bearer_auth(&fixture.auth.owner)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(other, projects[1]);
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires Node, Playwright and Chromium"]
 async fn board_project_in_chromium() -> anyhow::Result<()> {
