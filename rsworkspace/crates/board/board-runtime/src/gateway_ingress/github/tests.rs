@@ -417,7 +417,22 @@ async fn edits_restate_the_links_of_the_new_body() {
         ),
     ] {
         let commands = translate(event, with_body(name, pointer, LINKING_BODY)).await;
-        assert_eq!(commands.len(), 2, "{name}");
+        if event == "pull_request" {
+            let [
+                _,
+                _,
+                GitHubCommand::Automation(GitHubAutomationInbound::PullRequest(observation)),
+            ] = commands.as_slice()
+            else {
+                panic!("expected edit, links and a pull request observation for {name}");
+            };
+            assert_eq!(
+                observation.trigger,
+                board_domain::github_automation::AutomationTransition::Updated
+            );
+        } else {
+            assert_eq!(commands.len(), 2, "{name}");
+        }
         assert!(
             matches!(&change(&commands[0]).action, GitHubChangeAction::Edit { .. }),
             "{name}"
