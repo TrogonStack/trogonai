@@ -3,14 +3,15 @@
 use crate::issue::IssueStatus;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use trogon_decider::{Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition};
+use trogon_decider::{
+    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
+};
 use trogon_decider_runtime::EventIdentity;
 
-pub const PROJECTS_EVENT_TYPE: &str = "board.projects.event.v1";
-pub const PROJECTS_STREAM_KEY: &str = "catalog";
-pub const PROJECT_CALCULATION_SCOPE_VISIBLE_MEMBERS: &str = "visible_members";
-pub const MAX_PROJECT_HEALTH_UPDATES: usize = 500;
-pub const MAX_PROJECT_MILESTONES: usize = 100;
+mod constants;
+pub use constants::{
+    MAX_PROJECT_HEALTH_UPDATES, MAX_PROJECT_MILESTONES, PROJECT_CALCULATION_SCOPE_VISIBLE_MEMBERS, PROJECTS_EVENT_TYPE,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -158,12 +159,8 @@ impl Project {
             }
         }
         if progress.eligible_members > 0 {
-            progress.percent_completed = Some(
-                progress
-                    .completed_members
-                    .saturating_mul(100)
-                    / progress.eligible_members,
-            );
+            progress.percent_completed =
+                Some(progress.completed_members.saturating_mul(100) / progress.eligible_members);
         }
         progress
     }
@@ -336,7 +333,7 @@ impl Decider for ProjectCommand {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &str {
-        PROJECTS_STREAM_KEY
+        &self.tenant_id
     }
 
     fn decide(state: &ProjectState, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
@@ -372,12 +369,22 @@ impl Decider for ProjectCommand {
                 (project, "created")
             }
             intent => {
-                let current = state
-                    .projects
-                    .get(&command.project_id)
-                    .ok_or(ProjectError::Missing)?;
+                let current = state.projects.get(&command.project_id).ok_or(ProjectError::Missing)?;
                 if current.tenant_id != command.tenant_id {
                     return Err(ProjectError::TenantMismatch);
+                }
+                if let ProjectIntent::PostHealthUpdate { update } = intent
+                    && let Some(previous) = current.health_updates.iter().find(|item| item.id == update.id)
+                {
+                    // The server assigns the timestamp anew on every attempt.
+                    if previous.author != update.author
+                        || previous.health != update.health
+                        || previous.explanation != update.explanation
+                        || previous.occurred_on != update.occurred_on
+                    {
+                        return Err(ProjectError::Invalid("project health update id"));
+                    }
+                    return Err(ProjectError::Unchanged);
                 }
                 if current.revision != command.expected_revision {
                     return Err(ProjectError::RevisionConflict);
@@ -463,12 +470,6 @@ impl Decider for ProjectCommand {
                         "membership_unlinked"
                     }
                     ProjectIntent::PostHealthUpdate { update } => {
-                        if let Some(existing) = project.health_updates.iter().find(|item| item.id == update.id) {
-                            if existing != update {
-                                return Err(ProjectError::Invalid("project health update id"));
-                            }
-                            return Err(ProjectError::Unchanged);
-                        }
                         project.health_updates.push(update.clone());
                         "health_updated"
                     }
@@ -568,8 +569,8 @@ impl Evolve<ProjectEvent> for ProjectState {
         project.validate()?;
         match self.projects.get(&project.id) {
             Some(current)
-                if current.tenant_id == project.tenant_id
-                    && project.revision == current.revision.saturating_add(1) => {}
+                if current.tenant_id == project.tenant_id && project.revision == current.revision.saturating_add(1) => {
+            }
             None if project.revision == 1 => {}
             _ => return Err(ProjectError::Invalid("project event revision")),
         }

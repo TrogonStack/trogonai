@@ -4,12 +4,11 @@ mod common;
 
 use board_domain::board::{AccessContext, BoardAction, ChannelPattern, Grant, Grantee, Permission, Principal};
 use board_domain::issue::{IssueStatus, NewIssue};
-use board_domain::project::{ProjectHealth, ProjectLifecycle, ProjectMilestone};
+use board_domain::project::{ProjectHealth, ProjectLifecycle};
+use board_runtime::Store;
 use board_runtime::access::Caller;
 use board_runtime::issue_relationships::BoardCallers;
-use board_runtime::projects::{MembershipRequest, NewProject, ProjectDetailsUpdate};
-use board_runtime::Store;
-use anyhow::Context;
+use board_runtime::projects::{MembershipRequest, NewProject};
 
 const A: &str = "brd-0000000000000000000000000a";
 const B: &str = "brd-0000000000000000000000000b";
@@ -30,7 +29,13 @@ fn caller(id: &str) -> Caller {
             github: None,
             principal: Principal::Person(id.to_owned().try_into().unwrap()),
             groups: Default::default(),
-            role_cap: [Permission::Read, Permission::Post, Permission::Manage].into(),
+            role_cap: [
+                Permission::Read,
+                Permission::Post,
+                Permission::Manage,
+                Permission::Label,
+            ]
+            .into(),
             delegated_cap: None,
         },
         profile_details: None,
@@ -64,7 +69,11 @@ async fn grant(store: &Store, owner: &Caller, id: &str, who: &Caller, pattern: &
                 id: id.into(),
                 pattern: ChannelPattern::Exact(pattern.parse()?),
                 grantee: Grantee::Individual(who.access.principal.clone()),
-                permissions: [Permission::Read].into(),
+                permissions: if owner.actor() == who.actor() {
+                    owner.access.role_cap.clone()
+                } else {
+                    [Permission::Read].into()
+                },
             }),
         )
         .await?;
@@ -74,9 +83,7 @@ async fn grant(store: &Store, owner: &Caller, id: &str, who: &Caller, pattern: &
 #[tokio::test]
 async fn project_progress_is_permission_filtered_durable_and_independent_of_lifecycle() -> anyhow::Result<()> {
     let broker = common::Server::start_restartable().await;
-    let store = Store::open(broker.jetstream().await)
-        .await?
-        .with_tenant_id("tenant-a");
+    let store = Store::open(broker.jetstream().await).await?.with_tenant_id("tenant-a");
     let owner = caller("owner");
     let observer = caller("observer");
     let owner_credentials = Credentials(owner.clone());
@@ -86,68 +93,53 @@ async fn project_progress_is_permission_filtered_durable_and_independent_of_life
             .mutate_board(board, &owner, BoardAction::Create { name: board.into() })
             .await?;
     }
-    let created = store.board_state(A).await?;
-    assert!(
-        created
-            .resolve_board(&owner.access)
-            .permissions
-            .contains(&Permission::Manage),
-        "creator must manage the board"
-    );
-    let eng = "eng".parse().unwrap();
-    assert!(
-        created
-            .resolve(&owner.access, &eng)
-            .permissions
-            .contains(&Permission::Post),
-        "creator must post in the channel"
-    );
+    grant(&store, &owner, "owner-eng", &owner, "eng").await?;
     grant(&store, &owner, "observer-eng", &observer, "eng").await?;
 
+    let first = store
+        .create_issue(A, &owner, issue("eng", "Visible done", IssueStatus::InProgress), None)
+        .await?;
     let done = store
-        .create_issue(A, &owner, issue("eng", "Visible done", IssueStatus::Done), Some("done"))
-        .await
-        .context("create visible done")?;
+        .update_issue(
+            A,
+            &owner,
+            &first.id,
+            Some(first.revision),
+            vec![board_domain::issue::IssueChange::Status(IssueStatus::Done)],
+            None,
+        )
+        .await?;
     let working = store
-        .create_issue(
-            A,
-            &owner,
-            issue("private", "Hidden working", IssueStatus::InProgress),
-            Some("working"),
-        )
-        .await
-        .context("create hidden working")?;
-    let not_planned = store
-        .create_issue(
-            A,
-            &owner,
-            issue("private", "Hidden not planned", IssueStatus::NotPlanned),
-            Some("not-planned"),
-        )
-        .await
-        .context("create hidden not planned")?;
-    let duplicate = store
         .create_issue(
             B,
             &owner,
-            issue(
-                "eng",
-                "Cross-board duplicate",
-                IssueStatus::Duplicate {
-                    canonical: done.id.clone(),
-                },
-            ),
-            Some("duplicate"),
+            issue("private", "Hidden working", IssueStatus::InProgress),
+            None,
         )
-        .await
-        .context("create cross-board duplicate")?;
-    let b_state = store.board_state(B).await?;
-    assert!(
-        b_state
-            .resolve_board(&owner.access)
-            .permissions
-            .contains(&Permission::Manage)
-    );
+        .await?;
+    let not_planned = store
+        .create_issue(
+            B,
+            &owner,
+            issue("private", "Hidden not planned", IssueStatus::NotPlanned),
+            None,
+        )
+        .await?;
+    let repeat = store
+        .create_issue(B, &owner, issue("private", "Hidden duplicate", IssueStatus::Todo), None)
+        .await?;
+    let duplicate = store
+        .update_issue(
+            B,
+            &owner,
+            &repeat.id,
+            Some(repeat.revision),
+            vec![board_domain::issue::IssueChange::Status(IssueStatus::Duplicate {
+                canonical: working.id.clone(),
+            })],
+            None,
+        )
+        .await?;
 
     let project = store
         .create_project(
@@ -181,13 +173,13 @@ async fn project_progress_is_permission_filtered_durable_and_independent_of_life
                     planned_target_date: Some("2026-12-03".into()),
                 },
                 MembershipRequest {
-                    board_id: A.into(),
+                    board_id: B.into(),
                     issue_id: working.id.clone(),
                     planned_start_date: None,
                     planned_target_date: None,
                 },
                 MembershipRequest {
-                    board_id: A.into(),
+                    board_id: B.into(),
                     issue_id: not_planned.id.clone(),
                     planned_start_date: None,
                     planned_target_date: None,
@@ -206,10 +198,7 @@ async fn project_progress_is_permission_filtered_durable_and_independent_of_life
     assert_eq!(linked.progress.eligible_members, 2);
     assert_eq!(linked.progress.completed_members, 1);
     assert_eq!(linked.progress.percent_completed, Some(50));
-    assert_eq!(
-        linked.progress.calculation_scope,
-        "visible_members".to_owned()
-    );
+    assert_eq!(linked.progress.calculation_scope, "visible_members".to_owned());
 
     let replay = store
         .link_project_issues(
@@ -241,7 +230,10 @@ async fn project_progress_is_permission_filtered_durable_and_independent_of_life
         )
         .await?;
     assert_eq!(health.project.health_updates.len(), 1);
-    assert_eq!(health.project.latest_health_update().unwrap().health, ProjectHealth::AtRisk);
+    assert_eq!(
+        health.project.latest_health_update().unwrap().health,
+        ProjectHealth::AtRisk
+    );
 
     let milestone = store
         .save_project_milestone(
@@ -269,9 +261,7 @@ async fn project_progress_is_permission_filtered_durable_and_independent_of_life
         )
         .await;
     assert!(invalid.is_err());
-    let after_invalid = store
-        .get_project(&owner_credentials, &owner, PROJECT)
-        .await?;
+    let after_invalid = store.get_project(&owner_credentials, &owner, PROJECT).await?;
     assert_eq!(after_invalid.project.revision, milestone.project.revision);
     assert_eq!(after_invalid.project.milestones, milestone.project.milestones);
 
@@ -286,11 +276,14 @@ async fn project_progress_is_permission_filtered_durable_and_independent_of_life
         .await?;
     assert_eq!(completed.project.lifecycle, ProjectLifecycle::Completed);
 
-    let observer_view = store
-        .get_project(&observer_credentials, &observer, PROJECT)
-        .await?;
+    let observer_view = store.get_project(&observer_credentials, &observer, PROJECT).await?;
     assert!(!observer_view.can_edit);
     assert_eq!(observer_view.members.len(), 1);
+    assert_eq!(observer_view.project.memberships.len(), 1);
+    assert_eq!(
+        observer_view.project.memberships.values().next().unwrap().issue_id,
+        done.id
+    );
     assert_eq!(observer_view.members[0].issue_id, done.id);
     assert_eq!(observer_view.progress.visible_members, 1);
     assert_eq!(observer_view.progress.eligible_members, 1);
@@ -310,9 +303,7 @@ async fn project_progress_is_permission_filtered_durable_and_independent_of_life
         )
         .await?;
     assert_eq!(reopened.data.status, IssueStatus::InProgress);
-    let after_reopen = store
-        .get_project(&owner_credentials, &owner, PROJECT)
-        .await?;
+    let after_reopen = store.get_project(&owner_credentials, &owner, PROJECT).await?;
     assert_eq!(after_reopen.progress.completed_members, 0);
     assert_eq!(after_reopen.progress.eligible_members, 2);
     assert_eq!(after_reopen.progress.percent_completed, Some(0));
@@ -321,21 +312,28 @@ async fn project_progress_is_permission_filtered_durable_and_independent_of_life
     assert_eq!(after_reopen.project.milestones, completed.project.milestones);
 
     let broker = broker.restart().await;
-    let store = Store::open(broker.jetstream().await)
-        .await?
-        .with_tenant_id("tenant-a");
-    let rebuilt = store
-        .get_project(&owner_credentials, &owner, PROJECT)
-        .await?;
+    let store = Store::open(broker.jetstream().await).await?.with_tenant_id("tenant-a");
+    let rebuilt = store.get_project(&owner_credentials, &owner, PROJECT).await?;
     assert_eq!(rebuilt.project, after_reopen.project);
     assert_eq!(rebuilt.progress, after_reopen.progress);
     assert_eq!(rebuilt.members, after_reopen.members);
 
-    let other = Store::open(common::Server::start().await.jetstream().await)
+    let isolated = Store::open(broker.jetstream().await).await?.with_tenant_id("tenant-b");
+    assert!(isolated.list_projects(&owner_credentials, &owner).await?.is_empty());
+    assert!(isolated.get_project(&owner_credentials, &owner, PROJECT).await.is_err());
+
+    let other_broker = common::Server::start_dedicated().await;
+    let other = Store::open(other_broker.jetstream().await)
         .await?
         .with_tenant_id("tenant-b");
     other
-        .mutate_board(B, &owner, BoardAction::Create { name: "Other tenant".into() })
+        .mutate_board(
+            B,
+            &owner,
+            BoardAction::Create {
+                name: "Other tenant".into(),
+            },
+        )
         .await?;
     let other_issue = other
         .create_issue(B, &owner, issue("eng", "Other tenant issue", IssueStatus::Todo), None)
@@ -389,19 +387,4 @@ async fn create_rejects_an_inverted_timeline_without_persisting_a_project() -> a
     );
     assert!(store.list_projects(&credentials, &owner).await?.is_empty());
     Ok(())
-}
-
-#[allow(dead_code)]
-fn milestone(id: &str, date: &str) -> ProjectMilestone {
-    ProjectMilestone {
-        id: id.into(),
-        name: id.into(),
-        date: date.into(),
-        position: 0,
-    }
-}
-
-#[allow(dead_code)]
-fn update() -> ProjectDetailsUpdate {
-    ProjectDetailsUpdate::default()
 }

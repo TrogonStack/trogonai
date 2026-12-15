@@ -117,10 +117,7 @@ fn progress_excludes_duplicate_and_not_planned_and_omits_empty_percentage() {
     assert_eq!(progress.eligible_members, 2);
     assert_eq!(progress.completed_members, 1);
     assert_eq!(progress.percent_completed, Some(50));
-    assert_eq!(
-        progress.calculation_scope,
-        PROJECT_CALCULATION_SCOPE_VISIBLE_MEMBERS
-    );
+    assert_eq!(progress.calculation_scope, PROJECT_CALCULATION_SCOPE_VISIBLE_MEMBERS);
 
     let excluded = [
         IssueStatus::NotPlanned,
@@ -206,4 +203,37 @@ fn milestone_outside_project_dates_is_rejected_without_changing_timeline() {
         Err(ProjectError::Invalid("project milestone"))
     ));
     assert_eq!(state.projects[&save.project_id], before);
+}
+
+#[test]
+fn health_retry_preserves_the_original_entry_after_a_lost_acknowledgement() {
+    let mut project = project();
+    let mut update = ProjectHealthUpdate {
+        id: "delivery".into(),
+        author: "lead".into(),
+        health: ProjectHealth::AtRisk,
+        explanation: "Late".into(),
+        occurred_on: "2026-12-02".into(),
+        created_at_ms: 2,
+    };
+    project.health_updates.push(update.clone());
+    project.advance(2).unwrap();
+    let state = ProjectState {
+        projects: BTreeMap::from([(project.id.clone(), project)]),
+    };
+    let retry = |update| ProjectCommand {
+        expected_revision: 1,
+        now: 3,
+        ..command(ProjectIntent::PostHealthUpdate { update })
+    };
+    update.created_at_ms = 3;
+    assert!(matches!(
+        ProjectCommand::decide(&state, &retry(update.clone())),
+        Err(ProjectError::Unchanged)
+    ));
+    update.explanation = "Different content".into();
+    assert!(matches!(
+        ProjectCommand::decide(&state, &retry(update)),
+        Err(ProjectError::Invalid(_))
+    ));
 }

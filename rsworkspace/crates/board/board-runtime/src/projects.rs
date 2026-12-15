@@ -11,9 +11,8 @@ use anyhow::{Result, ensure};
 use board_domain::board::{Board, Permission};
 use board_domain::issue::{Issue, IssueStatus};
 use board_domain::project::{
-    CreateProject, PROJECTS_STREAM_KEY, Project, ProjectCommand, ProjectError, ProjectHealth,
-    ProjectHealthUpdate, ProjectIntent, ProjectLifecycle, ProjectMembership, ProjectMilestone, ProjectProgress,
-    ProjectState,
+    CreateProject, Project, ProjectCommand, ProjectError, ProjectHealth, ProjectHealthUpdate, ProjectIntent,
+    ProjectLifecycle, ProjectMembership, ProjectMilestone, ProjectProgress, ProjectState,
 };
 use std::collections::BTreeMap;
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
@@ -80,7 +79,7 @@ impl Store {
     async fn project_state(&self) -> Result<ProjectState> {
         self.tenant_store()
             .projects
-            .state::<ProjectState, board_domain::project::ProjectEvent>(PROJECTS_STREAM_KEY)
+            .state::<ProjectState, board_domain::project::ProjectEvent>(self.tenant_id())
             .await
     }
 
@@ -114,19 +113,14 @@ impl Store {
     }
 
     fn has_board_access(board: &Board, caller: &Caller) -> bool {
-        !board.resolve_board(&caller.access).permissions.is_empty()
-            || board
-                .channels()
-                .iter()
-                .any(|channel| !board.resolve(&caller.access, channel).permissions.is_empty())
+        board
+            .access_summary(&caller.access)
+            .values()
+            .any(|permissions| permissions.contains(&Permission::Read))
     }
 
-    async fn project_rights(
-        &self,
-        callers: &impl BoardCallers,
-        viewer: &Caller,
-        project: &Project,
-    ) -> Result<Rights> {
+    async fn project_rights(&self, callers: &impl BoardCallers, viewer: &Caller, project: &Project) -> Result<Rights> {
+        ensure!(project.tenant_id == self.tenant_id(), ProjectError::TenantMismatch);
         let home_caller = callers.caller(&project.home_board_id).await?;
         let home_board = match &home_caller {
             Some(_) => self
@@ -141,14 +135,16 @@ impl Store {
             .as_ref()
             .zip(home_board.as_ref())
             .is_some_and(|(caller, board)| Self::has_board_access(board, caller));
-        let is_lead = viewer.actor() == project.lead_id;
+        let is_lead = home_caller
+            .as_ref()
+            .is_some_and(|caller| caller.actor() == project.lead_id && viewer.actor() == caller.actor());
         let can_manage = home_caller
             .as_ref()
             .zip(home_board.as_ref())
             .is_some_and(|(caller, board)| Self::can_manage_board(board, caller));
         Ok(Rights {
-            can_view: is_lead || has_home_access,
-            can_edit: is_lead || can_manage,
+            can_view: has_home_access,
+            can_edit: has_home_access && (is_lead || can_manage),
         })
     }
 
@@ -169,11 +165,7 @@ impl Store {
         Ok((project, rights))
     }
 
-    async fn member_views(
-        &self,
-        callers: &impl BoardCallers,
-        project: &Project,
-    ) -> Result<Vec<ProjectMemberView>> {
+    async fn member_views(&self, callers: &impl BoardCallers, project: &Project) -> Result<Vec<ProjectMemberView>> {
         let mut by_board = BTreeMap::<String, Vec<&ProjectMembership>>::new();
         for membership in project.memberships.values() {
             by_board
@@ -183,13 +175,11 @@ impl Store {
         }
         let mut members = Vec::new();
         for (board, memberships) in by_board {
-            let Ok(target) = self.for_board(&board).await else {
-                continue;
-            };
+            let target = self.for_board(&board).await?;
             if target.tenant_id() != project.tenant_id {
                 continue;
             }
-            let Ok(Some(caller)) = callers.caller(&board).await else {
+            let Some(caller) = callers.caller(&board).await? else {
                 continue;
             };
             let ids = memberships
@@ -200,25 +190,28 @@ impl Store {
                 continue;
             };
             for issue in issues {
-                let Some(membership) = memberships.iter().find(|item| item.issue_id == issue.id) else {
+                let Some(membership) = project.memberships.get(&ProjectMembership::key(&board, &issue.id)) else {
                     continue;
                 };
                 members.push(member_view(membership, &issue));
             }
         }
-        members.sort_by(|a, b| {
-            (&a.board_id, a.number, &a.issue_id).cmp(&(&b.board_id, b.number, &b.issue_id))
-        });
+        members.sort_by(|a, b| (&a.board_id, a.number, &a.issue_id).cmp(&(&b.board_id, b.number, &b.issue_id)));
         Ok(members)
     }
 
     async fn project_view_with_rights(
         &self,
         callers: &impl BoardCallers,
-        project: Project,
+        mut project: Project,
         rights: Rights,
     ) -> Result<ProjectView> {
         let members = self.member_views(callers, &project).await?;
+        let visible = members
+            .iter()
+            .map(|member| ProjectMembership::key(&member.board_id, &member.issue_id))
+            .collect::<std::collections::BTreeSet<_>>();
+        project.memberships.retain(|key, _| visible.contains(key));
         let progress = project.progress(members.iter().map(|member| &member.status));
         Ok(ProjectView {
             project,
@@ -263,9 +256,9 @@ impl Store {
             .await?
             .ok_or(AccessError::Denied)?;
         let board = home.board_state(&request.home_board_id).await?;
-        let is_lead = viewer.actor() == request.lead_id;
+        ensure!(home.tenant_id() == self.tenant_id(), ProjectError::TenantMismatch);
         ensure!(
-            Self::has_board_access(&board, &caller) && (is_lead || Self::can_manage_board(&board, &caller)),
+            viewer.actor() == caller.actor() && Self::can_manage_board(&board, &caller),
             AccessError::Denied
         );
         let id = match request.id {
@@ -294,8 +287,7 @@ impl Store {
                 && existing.start_date == create.start_date
                 && existing.target_date == create.target_date;
             ensure!(same, ProjectError::AlreadyExists);
-            let rights = self.project_rights(callers, viewer, &existing).await?;
-            return self.project_view_with_rights(callers, existing, rights).await;
+            return self.get_project(callers, viewer, &id).await;
         }
         let command = ProjectCommand {
             tenant_id: self.tenant_id().to_owned(),
@@ -354,14 +346,8 @@ impl Store {
         for request in requests {
             board_id(&request.board_id)?;
             let target = self.for_board(&request.board_id).await?;
-            ensure!(
-                target.tenant_id() == project.tenant_id,
-                ProjectError::TenantMismatch
-            );
-            let caller = callers
-                .caller(&request.board_id)
-                .await?
-                .ok_or(ProjectError::Missing)?;
+            ensure!(target.tenant_id() == project.tenant_id, ProjectError::TenantMismatch);
+            let caller = callers.caller(&request.board_id).await?.ok_or(ProjectError::Missing)?;
             let issue_id = target
                 .readable_issue_id(&request.board_id, &caller, &request.issue_id)
                 .await?;
@@ -400,6 +386,11 @@ impl Store {
     ) -> Result<ProjectView> {
         let (project, rights) = self.require_project_view(callers, viewer, project_id).await?;
         ensure!(rights.can_edit, AccessError::Denied);
+        board_id(board_id_to_unlink)?;
+        let target = self.for_board(board_id_to_unlink).await?;
+        ensure!(target.tenant_id() == project.tenant_id, ProjectError::TenantMismatch);
+        let caller = callers.caller(board_id_to_unlink).await?.ok_or(ProjectError::Missing)?;
+        let issue_id = target.readable_issue_id(board_id_to_unlink, &caller, issue_id).await?;
         let command = ProjectCommand {
             tenant_id: project.tenant_id,
             project_id: project_id.into(),
@@ -409,7 +400,7 @@ impl Store {
             now: clock_ms()?,
             intent: ProjectIntent::UnlinkMembership {
                 board_id: board_id_to_unlink.into(),
-                issue_id: issue_id.into(),
+                issue_id,
             },
         };
         self.run_project_command(&command).await?;

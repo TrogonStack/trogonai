@@ -42,7 +42,7 @@ async function create(dialog) {
   await click(dialog, "Save milestone");
   await dialog.getByText("2026-02-15 · Review").waitFor();
   await dialog.getByText("New health update").click();
-  await dialog.getByLabel("Health", {exact:true}).selectOption("at_risk");
+  await dialog.getByRole("combobox", {name:"Health", exact:true}).selectOption("at_risk");
   await dialog.getByLabel("Update date").fill("2026-02-03");
   await dialog.getByLabel("Explanation").fill("Review pending");
   await dialog.page().route("**/projects/*", async route => {
