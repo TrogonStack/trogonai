@@ -554,6 +554,17 @@ impl BrokerCore {
         }
 
         if let Some(worker_id) = selection.worker_id {
+            // A targeted attempt reserves its own receipt under the same
+            // attempt id, which the reservation this create already holds
+            // would refuse. The held one backs nothing sent yet, so the
+            // denial gives it back.
+            if ctx.quota_reservation.is_some() {
+                self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
+                    .await;
+                return LeaseResponse::Denied(backend(
+                    "create already holds a quota reservation for a legacy dispatch; a targeted worker cannot take it",
+                ));
+            }
             let target = trogon_sandbox_contract::DispatchTarget {
                 worker_id,
                 attempt_id: match &ctx.preassigned {
