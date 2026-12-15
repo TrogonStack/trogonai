@@ -76,14 +76,24 @@ recorder checks. No complete request sequence matched.
 | Cases passing the separate run-dependent checks | 17/18 | 15/15 |
 
 All three Pi summaries matched, including their history. The remaining
-1,126 pairs used different session partitions. Paths and platform facts
-also appeared in instructions and input messages. Stock runs give the
-candidate workspace-only grants. The reference receives the fixture
-trust decision. Output differences included session and recovery paths,
-Pi environment order and FreeHand elapsed time. The FreeHand output
-recovery probe reported 0.0 and 0.2 seconds, outside the separate
-one-tenth tolerance. A single stock run under concurrent load cannot
-establish a timing distribution.
+1,126 pairs used different session partitions. Every mismatch also
+differed in `instructions` or `input`. Sharing a cache key alone would
+leave all 1,126 mismatches.
+
+| Other differing fields | FreeHand | Pi |
+| --- | ---: | ---: |
+| Both `instructions` and `input` | 60 | 0 |
+| Only `instructions` | 8 | 0 |
+| Only `input` | 2 | 56 |
+| `instructions` differ, `input` retained only in the full-body digest | 1,000 | 0 |
+
+Paths and platform facts appeared in instructions and input messages.
+Stock runs give the candidate workspace-only grants. The reference
+receives the fixture trust decision. Output differences included session
+and recovery paths, Pi environment order and FreeHand elapsed time.
+The FreeHand output recovery probe reported 0.0 and 0.2 seconds,
+outside the separate one-tenth tolerance. A single stock run under
+concurrent load cannot establish a timing distribution.
 
 Stock FreeHand binary SHA-256 was
 `cc35a1fc67e194824c15f093fa5e7849797aa2e0b9426ef2815bf5402c76d1a1`.
