@@ -179,6 +179,14 @@ impl ParsedPromptInput {
         }
     }
 
+    /// Whether nothing was read but whitespace: no text, image, or file.
+    fn says_nothing(&self) -> bool {
+        self.text.trim().is_empty()
+            && self.pending_images.is_empty()
+            && self.targets.is_empty()
+            && self.omissions.is_empty()
+    }
+
     /// Snapshots every pending image under `snapshots`.
     ///
     /// Only a failure nobody has words for aborts the whole capture, after the snapshots taken
@@ -373,9 +381,9 @@ pub async fn parse_prompt_input(
 ///
 /// # Errors
 ///
-/// [`PromptInputFailure`] when an image block is malformed or too large, and
-/// for a version 2 prompt with no block or with a block of a type this agent
-/// did not advertise.
+/// [`PromptInputFailure`] when an image block is malformed or too large, when
+/// the blocks say nothing but whitespace, and for a version 2 prompt with no
+/// block or with a block of a type this agent did not advertise.
 pub async fn parse_prompt_input_with_first_image_id(
     version: ProtocolVersion,
     files: &dyn FileSystem,
@@ -510,7 +518,7 @@ pub async fn parse_prompt_input_with_first_image_id(
         }
     }
 
-    Ok(ParsedPromptInput {
+    let parsed = ParsedPromptInput {
         text,
         continue_recovery,
         fresh_output,
@@ -519,7 +527,13 @@ pub async fn parse_prompt_input_with_first_image_id(
         omission_summary: omission_summary.finish(),
         pending_images,
         ..ParsedPromptInput::default()
-    })
+    };
+    // A prompt with no block at all is how version 1 carries a resume, so
+    // only blocks that turned out to say nothing are refused here.
+    if !blocks.is_empty() && !continue_recovery && parsed.says_nothing() {
+        return Err(PromptInputFailure::BlankPrompt);
+    }
+    Ok(parsed)
 }
 
 /// What version 2 refuses that version 1 skips: a prompt with no block, and

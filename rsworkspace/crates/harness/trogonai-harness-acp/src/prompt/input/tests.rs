@@ -279,11 +279,12 @@ fn a_resource_link_with_no_uri_contributes_nothing() {
     let parsed = parse(
         &empty_fs(),
         json!({"prompt": [
+            {"type": "text", "text": "hi"},
             {"type": "resource_link", "name": "nameless"},
             {"type": "resource_link", "uri": "", "name": "empty"}
         ]}),
     );
-    assert_eq!("", parsed.text);
+    assert_eq!("hi", parsed.text);
     assert!(parsed.targets.is_empty());
     assert!(parsed.omissions.is_empty());
 }
@@ -432,4 +433,51 @@ fn a_uri_with_no_scheme_separator_names_no_local_file() {
         Some("/tmp/file.txt".to_owned()),
         LocalFileUriPath::parse("FILE:///tmp/file.txt").map(|path| path.as_str().to_owned())
     );
+}
+
+#[test]
+fn a_prompt_of_only_blank_text_is_refused_in_both_versions() {
+    for blocks in [
+        json!([{"type": "text", "text": "   "}]),
+        json!([{"type": "text", "text": ""}, {"type": "text", "text": "\n\t"}]),
+        json!([{"type": "text"}]),
+    ] {
+        let params = json!({"sessionId": "s1", "prompt": blocks});
+        assert_eq!(
+            parse_v2(params.clone()).map(|parsed| parsed.text),
+            Err(PromptInputFailure::BlankPrompt),
+            "{params}"
+        );
+        assert_eq!(
+            block_on(parse_prompt_input(&empty_fs(), Some(&params))).map(|parsed| parsed.text),
+            Err(PromptInputFailure::BlankPrompt),
+            "{params}"
+        );
+    }
+}
+
+#[test]
+fn blank_text_beside_an_image_resource_or_link_is_still_a_prompt() {
+    for other in [
+        json!({"type": "image", "data": "aGVsbG8=", "mimeType": "image/png"}),
+        json!({"type": "resource", "resource": {"uri": "https://example.test/a", "text": "body"}}),
+        json!({"type": "resource", "resource": {"uri": "https://example.test/a", "blob": "aGVsbG8="}}),
+        json!({"type": "resource_link", "uri": "https://example.test/doc", "name": "doc"}),
+    ] {
+        let params = json!({"sessionId": "s1", "prompt": [{"type": "text", "text": "  "}, other]});
+        assert!(parse_v2(params.clone()).is_ok(), "{params}");
+        assert!(
+            block_on(parse_prompt_input(&empty_fs(), Some(&params))).is_ok(),
+            "{params}"
+        );
+    }
+}
+
+#[test]
+fn a_recovery_continuation_with_blank_text_is_still_read() {
+    let parsed = parse(
+        &empty_fs(),
+        json!({"sessionId": "s1", "prompt": [{"type": "text", "text": " "}], "_meta": {"trogonai": {"continueRecovery": true}}}),
+    );
+    assert!(parsed.continue_recovery);
 }
