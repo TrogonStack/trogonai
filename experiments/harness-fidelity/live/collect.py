@@ -17,14 +17,22 @@ from runner import _restore_inputs
 IMAGE = "local/harness-fidelity:refs-v1"
 
 
-def selected():
+def has_follow_up(case, script):
+    # The budget driver retains only a digest of each input array.
+    return case != BUDGET_CASE and any(
+        reply["type"] in {"function_call", "function_calls"} for reply in script[:-1]
+    )
+
+
+def selected(*, tool_outputs=False):
     cases = json.loads((BASE / "cases/openai-responses.json").read_text())["cases"]
     for spec in cases:
         case = spec["case_id"]
         record = json.loads((BASE / "cases/fixtures" / case / "run.json").read_text())
         if script := script_for(case, record):
             check_script(script)
-            yield case
+            if not tool_outputs or has_follow_up(case, script):
+                yield case
 
 
 RUNNER = (
@@ -172,7 +180,9 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--bin-dir", type=Path)
     parser.add_argument("--revision")
-    parser.add_argument("--case", action="append", choices=list(selected()))
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--tool-outputs", action="store_true")
+    scope.add_argument("--case", action="append", choices=list(selected()))
     args = parser.parse_args()
     if args.side == "candidate" and (
         not args.bin_dir or not args.revision or sys.platform != "darwin"
@@ -182,7 +192,7 @@ def main():
     collect(
         args.side,
         args.directory,
-        args.case or list(selected()),
+        args.case or list(selected(tool_outputs=args.tool_outputs)),
         args.bin_dir,
         args.revision,
     )

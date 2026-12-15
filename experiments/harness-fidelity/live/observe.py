@@ -7,10 +7,12 @@ import os
 import platform
 import re
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 from history import EMPTY_CUTOFF, HISTORY, OVERFLOW, long_turn
@@ -183,6 +185,97 @@ def recovery_files(root, reference=None):
             with path.open("rb") as stream:
                 files[str(path)] = hashlib.file_digest(stream, "sha256").hexdigest()
     return files
+
+
+def _session_record(parent, name):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    with os.fdopen(fd, "rb") as stream:
+        metadata = os.fstat(fd)
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+            return None
+        limit = 65536
+        read = stream.read if name == "session.json" else stream.readline
+        raw = read(limit + 1)
+        if len(raw) > limit:
+            return None
+        record = json.loads(raw.decode("utf-8"))
+        return record if isinstance(record, dict) else None
+
+
+def shell_session(home, cwd, style, *, reference):
+    """Bind shell values to a single session created in the restored home."""
+    if not reference:
+        parts = (".trogonai-agent", "sessions")
+        pattern = r"([A-Za-z0-9_-]{12})"
+        log = "events.jsonl"
+    elif style == "fh":
+        parts = ("sessions",)
+        pattern = r"([0-9]{8}-[0-9]{6}-[0-9a-f]{6})"
+        log = "session.json"
+    else:
+        encoded = re.sub(r"[/\\:]", "-", str(cwd).removeprefix("/"))
+        parts = (".pi", "agent", "sessions", f"--{encoded}--")
+        pattern = r".+_([0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.jsonl"
+        log = None
+
+    # Open one component at a time. No path from a tool result is ever opened.
+    try:
+        with ExitStack() as stack:
+
+            def directory(name, parent=None):
+                fd = os.open(
+                    name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent
+                )
+                stack.callback(os.close, fd)
+                return fd
+
+            parent = directory(home)
+            for part in parts:
+                parent = directory(part, parent)
+            matches = [
+                m for name in os.listdir(parent) if (m := re.fullmatch(pattern, name))
+            ]
+            if len(matches) != 1:
+                return None
+            name, sid = matches[0].group(0, 1)
+            path = home.joinpath(*parts, name)
+            if log:
+                parent = directory(name, parent)
+                path /= log
+            header = _session_record(parent, path.name)
+            if not reference:
+                # The native conversation log starts with a checkpoint. Its
+                # sibling metadata binds the session directory to this cwd.
+                if not header or header.get("event") != {"component_publication": {}}:
+                    return None
+                checkpoint = header.get("canonical_checkpoint")
+                if (
+                    not isinstance(checkpoint, dict)
+                    or checkpoint.get("kind") != "descriptor"
+                ):
+                    return None
+                header = _session_record(parent, "session.json")
+    except (OSError, ValueError, RecursionError):
+        return None
+
+    if not header or header.get("id") != sid:
+        return None
+    if reference and style == "pi":
+        timestamp = header.get("timestamp")
+        if header.get("type") != "session" or not isinstance(timestamp, str):
+            return None
+        if not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z",
+            timestamp,
+        ):
+            return None
+        if name != re.sub(r"[:.]", "-", timestamp) + f"_{sid}.jsonl":
+            return None
+    if header.get("cwd" if reference else "workspace_root") != str(cwd):
+        return None
+    if style == "fh":
+        return {"path": str(path.parent)}
+    return {"path": str(path), "id": sid}
 
 
 class BudgetRecorder(RecordingProvider):
@@ -447,6 +540,7 @@ def run(case, binary=None, *, staging=None):
             "continuation": continuation,
             "timeout": timeout,
             "events": events,
+            "exchange_elapsed_ns": server.exchange_elapsed_ns(),
             "before": before,
             "after": file_state(work),
             "answer": out.decode(errors="replace").strip(),
@@ -455,6 +549,10 @@ def run(case, binary=None, *, staging=None):
         if binary is not None:
             result["model_output_limit"] = model_output_limit(
                 record["model"]["context_window"]
+            )
+        if case in {"fh.bash.login-shell", "pi.bash.session-env"}:
+            result["shell_session"] = shell_session(
+                home, cwd, style, reference=binary is None
             )
         if case in {"fh.bash.output-recovery", "pi.bash.tail-recovery"}:
             if binary is None:

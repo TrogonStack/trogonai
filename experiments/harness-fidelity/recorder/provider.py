@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,7 @@ class RecordingProvider:
         self._markers = tuple(audit_markers)
         self._checked = self._blocked = 0
         self._lock = threading.Lock()
+        self._recorded_ns: list[int] = []
         self._seq = 0
         self._index = 0
         self._httpd: ThreadingHTTPServer | None = None
@@ -83,9 +85,18 @@ class RecordingProvider:
             if script is not None:
                 self.script = list(script)
             self._checked = self._blocked = 0
+            self._recorded_ns.clear()
             self._seq = 0
             self._index = 0
             self.log_path.write_text("")
+
+    def exchange_elapsed_ns(self) -> list[int]:
+        """Bounds from handing out a reply to receiving the next request."""
+        with self._lock:
+            return [
+                self._recorded_ns[i] - self._recorded_ns[i - 1]
+                for i in range(2, len(self._recorded_ns), 2)
+            ]
 
     def audit_counts(self) -> dict[str, int]:
         with self._lock:
@@ -240,6 +251,7 @@ class RecordingProvider:
         return status, "application/json", _json_bytes(payload)
 
     def _record(self, kind: str, payload: dict[str, Any]) -> None:
+        self._recorded_ns.append(time.monotonic_ns())
         event = {
             "case_id": self.case_id,
             "seq": self._seq,

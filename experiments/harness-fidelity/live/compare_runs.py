@@ -8,12 +8,14 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from collect import has_follow_up
 from observations import declaration_paths, facts
 from observe import BASE, BUDGET_CASE, FIXTURE_USER, PINS, TASK, script_for
 from variants import RESUMES
 
 sys.path.insert(0, str(BASE / "comparator"))
 from diff import first_diff
+from tool_outputs import output_diagnostics, outputs
 
 SCOPE = json.loads((BASE / "cases/openai-responses.json").read_text())
 BODY_KEYS = {
@@ -93,17 +95,6 @@ def requests(case, row, side):
         ):
             raise ValueError(f"{case}: invalid event sequence")
     return [e["payload"] for e in events[::2]]
-
-
-def outputs(requests):
-    return [
-        [
-            item
-            for item in request["body"].get("input", [])
-            if item.get("type") == "function_call_output"
-        ]
-        for request in requests
-    ]
 
 
 def tools(request):
@@ -242,7 +233,7 @@ def provenance(row, side):
     return {k: row[k] for k in (*fields, "platform", "arch")}
 
 
-def report(references, candidates):
+def report(references, candidates, *, tool_outputs=False):
     if len(references) != len(candidates) or not references:
         raise ValueError("supply one candidate per reference")
     if len({p.resolve() for p in references + candidates}) != len(references) * 2:
@@ -256,7 +247,13 @@ def report(references, candidates):
     builds = {}
     for spec in SCOPE["cases"]:
         case, style = spec["case_id"], spec["style"]
+        _, script = expected(case)
+        eligible = has_follow_up(case, script)
+        if tool_outputs and not eligible:
+            continue
         counts = Counter(
+            output_cases=int(eligible),
+            verified_output_items=0,
             cases=1,
             critical=int(spec["critical"]),
             paired=0,
@@ -332,8 +329,15 @@ def report(references, candidates):
                     repeated["reference"][-1]["requests"],
                     repeated["candidate"][-1]["requests"],
                 )
+                if eligible and trial["comparison"]["both_completed"]:
+                    trial["output_diagnostics"] = output_diagnostics(
+                        pair["reference"], pair["candidate"], script
+                    )
             trials.append(trial)
         if all("comparison" in trial for trial in trials):
+            counts["verified_output_items"] = int(
+                all(t.get("output_diagnostics", {}).get("verified") for t in trials)
+            )
             counts["paired"] = 1
             counts["critical_paired"] = counts["critical"]
             # Count the ordered declaration sequence separately so variation
@@ -398,5 +402,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for side in ("reference", "candidate"):
         parser.add_argument("--" + side, type=Path, action="append", required=True)
+    parser.add_argument("--tool-outputs", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(report(args.reference, args.candidate), indent=2, sort_keys=True))
+    print(
+        json.dumps(
+            report(args.reference, args.candidate, tool_outputs=args.tool_outputs),
+            indent=2,
+            sort_keys=True,
+        )
+    )

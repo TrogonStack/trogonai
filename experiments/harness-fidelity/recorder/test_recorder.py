@@ -470,5 +470,26 @@ class FixtureRunnerTest(unittest.TestCase):
             self.assertNotIn(str(real_home), log_text)
 
 
+class ElapsedEvidenceTests(unittest.TestCase):
+    def test_exchange_times_are_separate_from_payloads_and_reset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = RecordingProvider(
+                case_id="clock",
+                script=[{"type": "message", "text": "done"}] * 3,
+                log_path=Path(tmp) / "events.jsonl",
+            )
+            with patch(
+                "provider.time.monotonic_ns", side_effect=[10, 20, 45, 50, 90, 100]
+            ):
+                for _ in range(3):
+                    self.assertEqual(server.handle("POST", "/responses", b"{}")[0], 200)
+            self.assertEqual(server.exchange_elapsed_ns(), [25, 40])
+            self.assertNotIn("elapsed", json.dumps(server.events()))
+            server.reset()
+            self.assertEqual(server.exchange_elapsed_ns(), [])
+            server.handle("POST", "/responses", b"{}")
+            self.assertEqual(server.exchange_elapsed_ns(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

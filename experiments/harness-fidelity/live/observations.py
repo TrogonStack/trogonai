@@ -247,6 +247,17 @@ def history_facts(row, bodies):
     }
 
 
+RECOVERY = re.compile(r"(?:; full output: |\. Full output: )([^\s\]]+)\]")
+
+
+def recovery_bytes(case):
+    if case == "fh.bash.output-recovery":
+        return b"$ python3 -c \"print('A'*50000)\"\n" + b"A" * 50000 + b"\n"
+    if case == "pi.bash.tail-recovery":
+        return b"line\n" * 2500 + b"\n"
+    raise ValueError("unknown recovery probe")
+
+
 def session_facts(row, text):
     """Check the shell's description of its own session without opening any path."""
     home = Path(row.get("home") or ".")
@@ -318,21 +329,17 @@ def facts(row, requests):
             "timeout_reported": body == suffix.lstrip("\n") or body.endswith(suffix),
         }
     if case in {"fh.bash.output-recovery", "pi.bash.tail-recovery"}:
-        marker = re.search(r"(?:; full output: |\. Full output: )([^\s\]]+)\]", text)
+        marker = RECOVERY.search(text)
         kind = matches = None
         if marker:
-            path = marker.group(1)
+            path = marker[1]
             kind = "absolute" if path.startswith("/") else "relative"
-            if case == "fh.bash.output-recovery":
-                data = b"$ python3 -c \"print('A'*50000)\"\n" + b"A" * 50000 + b"\n"
-            else:
-                data = b"line\n" * 2500 + b"\n"
             if kind == "relative":
-                matches = wrote(path, data)
+                matches = wrote(path, recovery_bytes(case))
             elif "session_recovery" in row:
                 matches = (
                     row["session_recovery"].get(path)
-                    == hashlib.sha256(data).hexdigest()
+                    == hashlib.sha256(recovery_bytes(case)).hexdigest()
                 )
         return {
             "recovery_path_advertised": marker is not None,
