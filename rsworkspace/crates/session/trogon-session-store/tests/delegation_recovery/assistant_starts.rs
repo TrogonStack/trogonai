@@ -11,7 +11,7 @@ fn message(session: &str, id: &str) -> wire::AssistantMessageStarted {
     }
 }
 
-async fn append(
+pub(super) async fn append(
     harness: &Harness,
     key: &SessionKey,
     precondition: StreamWritePrecondition,
@@ -27,6 +27,36 @@ async fn append(
         .await
         .unwrap();
     StreamWritePrecondition::At(written.stream_position)
+}
+
+pub(super) fn replacement(
+    first: &wire::ExecutionAttemptStarted,
+    ready: wire::ExecutionAttemptReady,
+) -> (
+    wire::ExecutionAttemptEnded,
+    wire::ExecutionAttemptStarted,
+    wire::ExecutionAttemptReady,
+) {
+    let mut ended = wire::ExecutionAttemptEnded {
+        session_id: first.session_id.clone(),
+        execution_attempt_id: first.execution_attempt_id.clone(),
+        outcome: wire::AttemptOutcome::ATTEMPT_OUTCOME_FAILED.into(),
+        ..Default::default()
+    };
+    ended.ended_at.get_or_insert_default().seconds = 3;
+    let mut second = wire::ExecutionAttemptStarted {
+        execution_attempt_id: "attempt-two".into(),
+        previous_attempt_id: Some(first.execution_attempt_id.clone()),
+        attempt_number: 2,
+        ..first.clone()
+    };
+    second.started_at.get_or_insert_default().seconds = 4;
+    let mut second_ready = wire::ExecutionAttemptReady {
+        execution_attempt_id: second.execution_attempt_id.clone(),
+        ..ready
+    };
+    second_ready.ready_at.get_or_insert_default().seconds = 5;
+    (ended, second, second_ready)
 }
 
 #[tokio::test]
@@ -110,25 +140,7 @@ async fn ready_evidence_only_returns_assistant_starts_from_the_current_attempt()
         .unwrap();
     assert_eq!(evidence.new_turn_starts(), &[one.clone(), two]);
 
-    let mut ended = wire::ExecutionAttemptEnded {
-        session_id: parent.session_id.clone(),
-        execution_attempt_id: first.execution_attempt_id.clone(),
-        outcome: wire::AttemptOutcome::ATTEMPT_OUTCOME_FAILED.into(),
-        ..Default::default()
-    };
-    ended.ended_at.get_or_insert_default().seconds = 3;
-    let mut second = wire::ExecutionAttemptStarted {
-        execution_attempt_id: "attempt-two".into(),
-        previous_attempt_id: Some(first.execution_attempt_id.clone()),
-        attempt_number: 2,
-        ..first.clone()
-    };
-    second.started_at.get_or_insert_default().seconds = 4;
-    let mut second_ready = wire::ExecutionAttemptReady {
-        execution_attempt_id: second.execution_attempt_id.clone(),
-        ..ready
-    };
-    second_ready.ready_at.get_or_insert_default().seconds = 5;
+    let (ended, second, second_ready) = replacement(&first, ready);
     let next = append(
         &harness,
         &key,

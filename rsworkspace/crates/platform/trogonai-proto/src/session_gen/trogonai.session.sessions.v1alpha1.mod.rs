@@ -30,6 +30,7 @@ include!("trogonai.session.sessions.v1alpha1.session_cancelled.rs");
 include!("trogonai.session.sessions.v1alpha1.session_closed.rs");
 include!("trogonai.session.sessions.v1alpha1.session_failed.rs");
 include!("trogonai.session.sessions.v1alpha1.session_started.rs");
+include!("trogonai.session.sessions.v1alpha1.start_assistant_message.rs");
 #[allow(
     non_camel_case_types,
     dead_code,
@@ -94,6 +95,7 @@ pub mod __buffa {
         reg.register_json_any(super::__SESSION_CLOSED_JSON_ANY);
         reg.register_json_any(super::__SESSION_FAILED_JSON_ANY);
         reg.register_json_any(super::__SESSION_STARTED_JSON_ANY);
+        reg.register_json_any(super::__START_ASSISTANT_MESSAGE_JSON_ANY);
     }
 }
 #[doc(inline)]

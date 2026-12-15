@@ -2,12 +2,14 @@
 
 #[path = "delegation_recovery/assistant_starts.rs"]
 mod assistant_starts;
+#[path = "delegation_recovery/assistant_writer.rs"]
+mod assistant_writer;
 #[path = "delegation_recovery/lifecycle_history_tests.rs"]
 mod lifecycle_history_tests;
 
 use std::{
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -744,6 +746,7 @@ struct FaultStore {
     codec: Arc<FixtureCodec>,
     mode: AtomicUsize,
     child_appends: AtomicUsize,
+    uncommitted: OnceLock<Vec<Event>>,
 }
 
 impl StreamRead<SessionKey> for FaultStore {
@@ -817,6 +820,7 @@ impl StreamAppend<SessionKey> for FaultStore {
             0
         };
         if mode == 2 {
+            self.uncommitted.set(request.events).unwrap();
             return Err(FaultError::LostAck);
         }
         if mode == 3 {
@@ -875,6 +879,7 @@ impl Harness {
             codec: Arc::clone(&self.codec),
             mode: AtomicUsize::new(mode),
             child_appends: AtomicUsize::new(0),
+            uncommitted: OnceLock::new(),
         });
         (
             SessionRuntime::new(Arc::clone(&store), Arc::clone(&self.admission), Arc::clone(&self.codec)),

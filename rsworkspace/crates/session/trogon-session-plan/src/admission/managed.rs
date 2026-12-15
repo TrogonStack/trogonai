@@ -3,8 +3,8 @@ use std::sync::Arc;
 use buffa::MessageName;
 use trogon_identity_types::SubjectPrincipal;
 use trogon_session_store::{
-    ChildAdmission, CreateAdmission, DispatchAdmission, ReadyPlanAdmission, ReadyPlanAuthority, SessionAdmission,
-    SessionKey,
+    AssistantStartAdmission, AssistantStartAuthority, ChildAdmission, CreateAdmission, DispatchAdmission,
+    ReadyPlanAdmission, ReadyPlanAuthority, SessionAdmission, SessionKey,
 };
 use trogonai_proto::session_contracts::trogonai::{
     model_access::provider_connections::v1alpha1::ProviderProtocol, projects::projects::v1alpha1::ProjectId,
@@ -179,6 +179,32 @@ impl<O: PlanOwners<PlanLease: ManagedPlanSourceLease>> ReadyPlanAuthority for Ma
         let plan = self.inner.decode_ready(&material)?;
         let (identity, lease) = self.admit(material.caller, material.key, &plan).await?;
         Ok((identity, PlanAdmissionLease::plan(lease)))
+    }
+}
+
+/// Opt-in authority for a trusted writer on the current Ready attempt.
+/// The policy lease must cover the caller, attempt and submitted generation.
+pub trait ManagedAssistantWriter: PlanOwners {
+    fn authorize_generation(
+        &self,
+        material: AssistantStartAdmission<'_, ManagedReadyPlanIdentity>,
+    ) -> impl std::future::Future<Output = Result<Self::SourceLease, PlanError>> + Send;
+}
+
+impl<O: ManagedAssistantWriter<PlanLease: ManagedPlanSourceLease>> AssistantStartAuthority for ManagedPlanAdmission<O> {
+    async fn authorize_assistant_start(
+        &self,
+        material: AssistantStartAdmission<'_, Self::PlanIdentity>,
+    ) -> Result<Self::Lease, PlanError> {
+        let model = &material.identity.primary().route.provider_model.value;
+        if material.command.model != format!("openai/{model}") || material.command.settings.is_set() {
+            return Err(PlanError::UnsupportedRuntime);
+        }
+        self.inner
+            .owners
+            .authorize_generation(material)
+            .await
+            .map(PlanAdmissionLease::source)
     }
 }
 

@@ -7,7 +7,7 @@ use uuid::Uuid;
 pub(super) struct PrimaryTurns(BTreeMap<String, Option<Uuid>>);
 
 impl PrimaryTurns {
-    pub(super) fn from_starts(starts: &[AssistantMessageStarted], model: &str) -> Self {
+    pub(super) fn from_starts<'a>(starts: impl IntoIterator<Item = &'a AssistantMessageStarted>, model: &str) -> Self {
         let expected = format!("openai/{model}");
         let mut turns = BTreeMap::new();
         for start in starts {

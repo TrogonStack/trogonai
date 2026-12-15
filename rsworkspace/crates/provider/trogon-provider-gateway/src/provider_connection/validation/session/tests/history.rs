@@ -15,9 +15,9 @@ use trogon_key_management::{
 use trogon_nats::NatsToken;
 use trogon_session_plan::ManagedPlanAdmission;
 use trogon_session_store::{
-    KeyManagementSealing, SealedSessionFactCodec, SessionDataKeyRef, SessionFactCodec, SessionFactContext, SessionKey,
-    SessionKeyWrap, SessionRuntime, SessionSealingKeySet, SessionSealingKeySource, SessionStreamProfile,
-    SessionSubjectResolver, wire,
+    KeyManagementSealing, SealedSessionFactCodec, SessionDataKeyRef, SessionError, SessionFactCodec,
+    SessionFactContext, SessionKey, SessionKeyWrap, SessionRuntime, SessionSealingKeySet, SessionSealingKeySource,
+    SessionStreamProfile, SessionSubjectResolver, wire,
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -130,6 +130,71 @@ impl History {
         };
         fact.ready_at.get_or_insert_default().seconds = 2;
         self.append(fact).await;
+    }
+
+    async fn write(
+        &self,
+        attempt: &str,
+        digest: &wire::Digest,
+        command: &wire::StartAssistantMessage,
+    ) -> Result<StreamPosition, SessionError> {
+        self.runtime
+            .start_assistant_message(&self.caller, &self.key, attempt, digest, &command.encode_to_vec())
+            .await
+    }
+
+    pub(super) async fn write_turns(&mut self, model: &str) {
+        let mut command = wire::StartAssistantMessage {
+            session_id: self.key.session_id().into(),
+            turn_id: "same-grant".into(),
+            message_id: Uuid::new_v4().to_string(),
+            model: format!("openai/{model}"),
+            ..Default::default()
+        };
+        let mut wrong = self.plan_digest.clone();
+        wrong.value[0] ^= 1;
+        for (attempt, digest) in [("another", &self.plan_digest), ("attempt", &wrong)] {
+            assert!(matches!(
+                self.write(attempt, digest, &command).await,
+                Err(SessionError::SourceChanged)
+            ));
+        }
+        for mutation in 0..3 {
+            let mut invalid = command.clone();
+            match mutation {
+                0 => invalid.turn_id = "denied".into(),
+                1 => invalid.model = "openai/other".into(),
+                _ => invalid.settings.get_or_insert_default().max_output_tokens = Some(1),
+            }
+            assert!(matches!(
+                self.write("attempt", &self.plan_digest, &invalid).await,
+                Err(SessionError::Admission(_))
+            ));
+        }
+        self.head = self.write("attempt", &self.plan_digest, &command).await.unwrap();
+        assert_eq!(
+            self.write("attempt", &self.plan_digest, &command).await.unwrap(),
+            self.head
+        );
+        command.message_id = Uuid::new_v4().to_string();
+        assert!(matches!(
+            self.write("attempt", &self.plan_digest, &command).await,
+            Err(SessionError::AssistantMessageConflict)
+        ));
+        for turn in [
+            "cross-grant",
+            "complete",
+            "withdraw",
+            "dispatch",
+            "wrong-media",
+            "interrupted",
+            "revoked",
+            "rotated",
+        ] {
+            command.turn_id = turn.into();
+            command.message_id = Uuid::new_v4().to_string();
+            self.head = self.write("attempt", &self.plan_digest, &command).await.unwrap();
+        }
     }
 
     pub(super) async fn cancel(&mut self) {

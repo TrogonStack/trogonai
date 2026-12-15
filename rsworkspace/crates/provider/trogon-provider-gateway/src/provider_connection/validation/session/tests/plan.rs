@@ -8,8 +8,9 @@ use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use trogon_identity_types::SubjectPrincipal;
 use trogon_session_plan::{
-    DelegationOwnerContext, ManagedPlanAdmission, ManagedPlanSourceLease, PlanError, PlanOwnerContext, PlanOwners,
-    PlanSourceLease, RegisteredPlanDecoder, RuntimePlanInterpreter,
+    DelegationOwnerContext, ManagedAssistantWriter, ManagedPlanAdmission, ManagedPlanSourceLease,
+    ManagedReadyPlanIdentity, PlanError, PlanOwnerContext, PlanOwners, PlanSourceLease, RegisteredPlanDecoder,
+    RuntimePlanInterpreter,
     wire::{agent, plan},
 };
 use trogon_session_store::{SessionAdmissionLease, SessionKey, wire};
@@ -162,6 +163,18 @@ impl PlanOwners for Owners {
 
     async fn authorize_delegation(&self, _: DelegationOwnerContext<'_>) -> Result<Self, PlanError> {
         Err(PlanError::UnsupportedRuntime)
+    }
+}
+
+impl ManagedAssistantWriter for Owners {
+    async fn authorize_generation(
+        &self,
+        material: trogon_session_store::AssistantStartAdmission<'_, ManagedReadyPlanIdentity>,
+    ) -> Result<Self, PlanError> {
+        if material.attempt.started.execution_attempt_id != "attempt" || material.command.turn_id == "denied" {
+            return Err(PlanError::SourceUnavailable);
+        }
+        self.authorize_source(material.caller, material.key).await
     }
 }
 

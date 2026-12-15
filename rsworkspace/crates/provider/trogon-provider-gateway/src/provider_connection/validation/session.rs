@@ -228,7 +228,7 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
             Ok(VerifiedReadyRoute {
                 launch,
                 turns: turns::PrimaryTurns::from_starts(
-                    confirmed.new_turn_starts(),
+                    confirmed.attempt_bound_turn_starts(),
                     &identity.primary().route.provider_model.value,
                 ),
                 identity: confirmed.into_identity(),

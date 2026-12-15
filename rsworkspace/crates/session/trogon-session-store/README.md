@@ -1,9 +1,8 @@
-# Session creation and delegation persistence
+# Session creation, delegation and assistant messages
 
-This crate owns a bounded Session creation and child-delegation persistence
-profile using the canonical Session protobuf facts and the existing decider
-stream read and append traits. It records creation and dispatch intent. It does
-not start an execution attempt or make a child runnable.
+This crate records Session creation, child delegation and assistant message
+starts using the canonical Session protobuf facts and the decider stream
+read and append traits. The caller owns execution launch and child scheduling.
 
 `SessionRuntime` requires a `SessionAdmission` owner and a `SessionFactCodec`.
 The application must supply authenticated caller and current resource policy,
@@ -62,9 +61,32 @@ Checkpoint restoration and other event families are refused by this profile.
 `AssistantMessageStarted` facts for turns first seen in the current Ready
 attempt. Ending an attempt clears its starts from the result. Message IDs
 remain unique across the Session, and another start on a prior turn cannot
-make it a new turn. The calling model service must check the pinned model,
-settings and live permissions. This reader does not append message facts
-or support a full conversation history.
+make it a new turn. Use `attempt_bound_turn_starts()` for managed dispatch.
+It excludes turns with any start whose authenticated event ID does not
+match the current attempt, even if the fact arrived after replacement.
+
+## Record an assistant message
+
+Call `SessionRuntime::start_assistant_message` with the authenticated
+principal, Session key, current attempt ID, plan digest and original
+`StartAssistantMessage` bytes. The single-generation profile accepts a
+fresh turn and a canonical non-nil UUID as the message ID. It requires
+a separate `AssistantStartAuthority` lease alongside live source and
+plan leases. The receipt is the observed stream position. Provider
+access still requires a grant and live policy checks.
+
+The event ID binds the Session subject, command type, issuing attempt,
+message UUID and batch index. The writer appends with `Any` and reads
+back the authenticated bytes under the same leases. Retry an uncertain
+write with the same attempt and exact original bytes. Changed bytes or a
+second generation on a known turn conflict. Concurrent distinct starts
+can both reach storage under `Any`. The single-prompt gateway refuses
+ambiguous turns. Identical deliveries collapse on replay, and a delayed
+write after the attempt ends cannot establish a new generation.
+
+This profile does not yet support a full conversation history.
+
+## Storage limits and recovery
 
 The native resolver validates the current protected stream configuration on
 each access. The lifecycle reader accepts at most 1,024 facts, a 64 MiB aggregate

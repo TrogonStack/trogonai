@@ -98,3 +98,20 @@ pub trait ReadyPlanAuthority: SessionAdmission {
         material: ReadyPlanAdmission<'_>,
     ) -> impl Future<Output = Result<(Self::PlanIdentity, Self::Lease), Self::Error>> + Send;
 }
+
+pub struct AssistantStartAdmission<'a, I> {
+    pub caller: &'a SubjectPrincipal,
+    pub key: &'a SessionKey,
+    pub identity: &'a I,
+    pub command: &'a wire::StartAssistantMessage,
+    pub original_command: &'a [u8],
+    pub attempt: AttemptSource<'a>,
+}
+
+/// Reading a Ready plan does not authorize recording a generation.
+pub trait AssistantStartAuthority: ReadyPlanAuthority {
+    fn authorize_assistant_start(
+        &self,
+        material: AssistantStartAdmission<'_, Self::PlanIdentity>,
+    ) -> impl Future<Output = Result<Self::Lease, Self::Error>> + Send;
+}

@@ -7,6 +7,9 @@ use zeroize::Zeroizing;
 
 use crate::{SessionAdmissionLease, SessionError, SessionFactCodec, SessionKey, lease::guarded, original::Wire, wire};
 
+const MAX_FACTS: usize = 1024;
+const MAX_HISTORY_BYTES: usize = 64 * 1024 * 1024;
+
 pub(crate) struct OriginalFact<T> {
     pub value: T,
     pub original: Zeroizing<Vec<u8>>,
@@ -22,10 +25,31 @@ pub(crate) struct History {
     pub originals: Vec<(Event, Zeroizing<Vec<u8>>, StreamPosition)>,
     pub attempt: Option<OriginalFact<wire::ExecutionAttemptStarted>>,
     pub ready: Option<OriginalFact<wire::ExecutionAttemptReady>>,
+    pub message_ids: BTreeMap<String, usize>,
+    pub turn_ids: BTreeSet<String>,
+    pub unbound_turns: BTreeSet<String>,
     pub assistant_starts: Vec<wire::AssistantMessageStarted>,
 }
 
 impl History {
+    pub fn check_capacity(&self, events: &[Event]) -> Result<(), SessionError> {
+        let retained = self.originals.iter().map(|(event, _, _)| event);
+        let bytes = retained.chain(events).map(|event| event.content.len()).sum::<usize>();
+        if self.originals.len() + events.len() > MAX_FACTS || bytes > MAX_HISTORY_BYTES {
+            return Err(SessionError::Limit);
+        }
+        Ok(())
+    }
+
+    pub fn is_ready(&self, execution_attempt_id: &str, plan_digest: &wire::Digest) -> bool {
+        !self.terminal
+            && self.attempt_source().is_some_and(|attempt| {
+                attempt.ready.is_some()
+                    && attempt.started.execution_attempt_id == execution_attempt_id
+                    && attempt.started.session_execution_plan_digest.as_option() == Some(plan_digest)
+            })
+    }
+
     pub fn attempt_source(&self) -> Option<crate::AttemptSource<'_>> {
         self.attempt.as_ref().map(|attempt| crate::AttemptSource {
             started: &attempt.value,
@@ -56,13 +80,13 @@ where
                     stream_id: key,
                     from: ReadFrom::Beginning,
                 },
-                1025,
+                MAX_FACTS as u64 + 1,
             )
             .await
             .map_err(|error| SessionError::Persistence(Box::new(error)))
     })
     .await?;
-    if response.events.len() > 1024 {
+    if response.events.len() > MAX_FACTS {
         return Err(SessionError::Limit);
     }
     if response.events.is_empty() {
@@ -76,9 +100,9 @@ where
     let mut dispatches = BTreeMap::new();
     let mut terminal = false;
     let mut previous = None;
-    let mut ids = BTreeSet::new();
+    let mut ids = BTreeMap::new();
     let mut children = BTreeSet::new();
-    let mut originals = Vec::new();
+    let mut originals: Vec<(Event, Zeroizing<Vec<u8>>, StreamPosition)> = Vec::new();
     let mut total = 0usize;
     let mut linked = false;
     let mut attempt: Option<OriginalFact<wire::ExecutionAttemptStarted>> = None;
@@ -89,18 +113,27 @@ where
     let mut reservations = BTreeSet::new();
     let mut assistant_starts = Vec::new();
     let mut previous_turns = BTreeSet::new();
-    let mut message_ids = BTreeSet::new();
+    let mut message_ids = BTreeMap::new();
+    let mut turn_ids = BTreeSet::new();
+    let mut unbound_turns = BTreeSet::new();
+    let mut ready_attempts = BTreeSet::new();
     for (index, source) in response.events.into_iter().enumerate() {
         total = total.saturating_add(source.event.content.len());
-        if total > 64 * 1024 * 1024 || source.event.content.len() > 262144 {
+        if total > MAX_HISTORY_BYTES || source.event.content.len() > 262144 {
             return Err(SessionError::Limit);
         }
         if source.stream_id != key.to_string()
             || previous.is_some_and(|position| position >= source.stream_position)
-            || !ids.insert(source.event.id)
-            || terminal
+            || (terminal && source.event.r#type != wire::AssistantMessageStarted::FULL_NAME)
         {
             return Err(SessionError::UnsupportedHistory);
+        }
+        let duplicate = ids.insert(source.event.id, index);
+        if let Some(first) = duplicate {
+            let prior = &originals[first].0;
+            if prior.r#type != wire::AssistantMessageStarted::FULL_NAME || source.event.r#type != prior.r#type {
+                return Err(SessionError::UnsupportedHistory);
+            }
         }
         let original = guarded(leases, deadline, async {
             codec
@@ -110,6 +143,16 @@ where
                 .map_err(|error| SessionError::Authentication(Box::new(error)))
         })
         .await?;
+        // Authenticate each physical delivery before collapsing a repeated
+        // assistant fact. Keep every physical position for bounded replay.
+        if let Some(first) = duplicate {
+            if originals[first].1 != original {
+                return Err(SessionError::AssistantMessageConflict);
+            }
+            originals.push((source.event, original, source.stream_position));
+            previous = Some(source.stream_position);
+            continue;
+        }
         let ordinal = index as u64 + 1;
         match source.event.r#type.as_str() {
             wire::SessionStarted::FULL_NAME if index == 0 => {
@@ -213,6 +256,7 @@ where
                 if !(0..1_000_000_000).contains(&value.ready_at.nanos) {
                     return Err(SessionError::UnsupportedHistory);
                 }
+                ready_attempts.insert(value.execution_attempt_id.clone());
                 ready = Some(OriginalFact {
                     value,
                     original: original.clone(),
@@ -220,17 +264,34 @@ where
                     ordinal,
                 });
             }
-            wire::AssistantMessageStarted::FULL_NAME if ready.is_some() => {
+            wire::AssistantMessageStarted::FULL_NAME if !ready_attempts.is_empty() => {
                 let value: wire::AssistantMessageStarted = wire.decode(&original)?;
                 if value.session_id != key.session_id()
                     || !valid_id(&value.turn_id)
                     || !valid_id(&value.message_id)
                     || value.model.is_empty()
-                    || !message_ids.insert(value.message_id.clone())
+                    || message_ids.insert(value.message_id.clone(), index).is_some()
                 {
                     return Err(SessionError::UnsupportedHistory);
                 }
-                if !previous_turns.contains(&value.turn_id) {
+                turn_ids.insert(value.turn_id.clone());
+                let bound_to = |attempt: &str| {
+                    crate::runtime::assistant::command_id(key, attempt, &value.message_id)
+                        .is_some_and(|id| id.event_id(0) == source.event.id)
+                };
+                if terminal || ready.is_none() {
+                    // A late Any write remains audit-only after the attempt ends.
+                    if !ready_attempts.iter().any(|attempt| bound_to(attempt)) {
+                        return Err(SessionError::UnsupportedHistory);
+                    }
+                    previous_turns.insert(value.turn_id);
+                } else if !previous_turns.contains(&value.turn_id) {
+                    if !ready
+                        .as_ref()
+                        .is_some_and(|fact| bound_to(&fact.value.execution_attempt_id))
+                    {
+                        unbound_turns.insert(value.turn_id.clone());
+                    }
                     assistant_starts.push(value);
                 }
             }
@@ -257,6 +318,7 @@ where
                 attempt = None;
                 ready = None;
                 previous_turns.extend(assistant_starts.drain(..).map(|start| start.turn_id));
+                unbound_turns.clear();
             }
             wire::OperationReserved::FULL_NAME if started.is_some() => {
                 let value: wire::OperationReserved = wire.decode(&original)?;
@@ -316,6 +378,9 @@ where
         terminal,
         originals,
         assistant_starts,
+        message_ids,
+        turn_ids,
+        unbound_turns,
         attempt,
         ready,
     }))

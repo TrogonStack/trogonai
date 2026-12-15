@@ -791,9 +791,13 @@ cannot recover earlier claims.
 
 ### Record the generation
 
-After Ready, the trusted Session writer must persist an
-`AssistantMessageStarted` fact and confirm the append before requesting a
-grant. Use the Session ID, the durable turn ID, a canonical lowercase
+After Ready, call `SessionRuntime::start_assistant_message` with the
+authenticated caller, Session key, attempt ID, plan digest and original
+`StartAssistantMessage` bytes. The deployment must implement
+`ManagedAssistantWriter` to authorize this caller and generation under a
+live lease. Wait for confirmation before requesting a grant.
+
+Use the Session ID, the durable turn ID, a canonical lowercase
 hyphenated non-nil UUID as `message_id`, and `openai/<dated-model>` as
 `model`. Leave `settings` unset. Preserve this identity across redelivery.
 The single-prompt driver cannot select a generation from a tool loop.
@@ -801,7 +805,8 @@ The single-prompt driver cannot select a generation from a tool loop.
 The message UUID identifies the invocation. The model service checks the
 sealed Session history at grant issuance, admission and again before sending.
 It refuses a turn with multiple starts, a turn continued from an earlier
-attempt, or a start that disagrees with the pinned model. The Session fact
+attempt, a delayed write issued by a different attempt, or a start that
+disagrees with the pinned model. The Session fact
 provides identity only. The launch, model policy and custody checks still
 apply.
 
@@ -899,8 +904,9 @@ Hosted acceptance still requires installing the backend in the deployed
 Wasmtime host, exercising the guest import and cancellation, and verifying
 deployment-backed owners, signer, driver provenance and policy.
 The in-process ticket has no remote wire format or renewal service.
-The local fixture appends assistant starts directly. Hosted acceptance
-requires the authenticated Session writer and recovery after host restart.
+The local fixture uses the Session writer with test owners and in-memory
+key management. Hosted acceptance requires a deployed writer policy,
+protected Session storage and recovery after host restart.
 The operator `model-request` command supplies no Session authority.
 
 ## Telemetry

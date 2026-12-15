@@ -20,6 +20,7 @@ inputs:
       - proto/trogonai/session/sessions/v1alpha1/execution_attempt_ready.proto
       - proto/trogonai/session/sessions/v1alpha1/execution_attempt_ended.proto
       - proto/trogonai/session/sessions/v1alpha1/assistant_message_started.proto
+      - proto/trogonai/session/sessions/v1alpha1/start_assistant_message.proto
       - proto/trogonai/session/sessions/v1alpha1/operation_reserved.proto
       - proto/trogonai/session/sessions/artifacts/v1alpha1
 plugins:

@@ -12,8 +12,8 @@ pub mod sealed;
 pub mod wire;
 
 pub use admission::{
-    AttemptSource, ChildAdmission, CreateAdmission, DispatchAdmission, ReadyPlanAdmission, ReadyPlanAuthority,
-    SessionAdmission, SessionAdmissionLease,
+    AssistantStartAdmission, AssistantStartAuthority, AttemptSource, ChildAdmission, CreateAdmission,
+    DispatchAdmission, ReadyPlanAdmission, ReadyPlanAuthority, SessionAdmission, SessionAdmissionLease,
 };
 pub use codec::SessionFactCodec;
 pub use error::SessionError;

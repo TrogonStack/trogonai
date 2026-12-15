@@ -178,28 +178,7 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
             "mutation {mutation}"
         );
     }
-    for turn in [
-        "same-grant",
-        "cross-grant",
-        "complete",
-        "withdraw",
-        "dispatch",
-        "wrong-media",
-        "interrupted",
-        "revoked",
-        "rotated",
-    ] {
-        session
-            .history
-            .append(wire::AssistantMessageStarted {
-                session_id: session.history.key.session_id().into(),
-                turn_id: turn.into(),
-                message_id: Uuid::new_v4().to_string(),
-                model: format!("openai/{model}"),
-                ..Default::default()
-            })
-            .await;
-    }
+    session.history.write_turns(model).await;
     session
         .check_grants(&routes, &custody, async {
             management

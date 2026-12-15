@@ -48,6 +48,12 @@ and resolve the route independently against the approved catalog, driver,
 connection and credential binding. The lease must cover that policy and those
 sources until the operation completes. The plan must match the entire result.
 
+To record a generation, implement `ManagedAssistantWriter` on the plan
+owner. Authorize the caller for the current attempt and generation, and
+return a live policy lease. The managed profile accepts only the pinned
+OpenAI model with provider defaults. Reading a Ready plan alone grants
+no write permission.
+
 `ManagedReadyPlanIdentity` exposes the Session key, project, Agent revision,
 resolved primary model and SHA-256 digests. The selection and route digests
 cover their original nested protobuf payloads, excluding field tags and length

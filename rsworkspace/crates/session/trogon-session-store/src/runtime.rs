@@ -1,3 +1,5 @@
+pub(crate) mod assistant;
+
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -50,6 +52,7 @@ pub struct ReadyAttemptEvidence<I> {
     remote_subject: Option<String>,
     attestation: wire::ClaimCheck,
     assistant_starts: Vec<wire::AssistantMessageStarted>,
+    unbound_turns: std::collections::BTreeSet<String>,
 }
 
 impl<I> ReadyAttemptEvidence<I> {
@@ -84,6 +87,14 @@ impl<I> ReadyAttemptEvidence<I> {
     /// generation in a previous attempt. These facts do not authorize dispatch.
     pub fn new_turn_starts(&self) -> &[wire::AssistantMessageStarted] {
         &self.assistant_starts
+    }
+
+    /// Only turns whose authenticated event IDs all bind to this exact attempt.
+    /// An Any append may have been issued before an attempt replacement.
+    pub fn attempt_bound_turn_starts(&self) -> impl Iterator<Item = &wire::AssistantMessageStarted> {
+        self.assistant_starts
+            .iter()
+            .filter(|start| !self.unbound_turns.contains(&start.turn_id))
     }
 
     pub fn locator(&self) -> &wire::StorageLocator {
@@ -162,14 +173,7 @@ where
         .await?;
         require_live(&[&source], deadline)?;
         Ok(history
-            .filter(|history| {
-                !history.terminal
-                    && history.attempt_source().is_some_and(|attempt| {
-                        attempt.ready.is_some()
-                            && attempt.started.execution_attempt_id == execution_attempt_id
-                            && attempt.started.session_execution_plan_digest.as_option() == Some(plan_digest)
-                    })
-            })
+            .filter(|history| history.is_ready(execution_attempt_id, plan_digest))
             .map(|history| ReadyAttemptHistory {
                 history,
                 source,
@@ -184,6 +188,26 @@ where
     A: ReadyPlanAuthority,
     C: SessionFactCodec,
 {
+    async fn admit_ready_plan(
+        &self,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        ready: &ReadyAttemptHistory<A::Lease>,
+    ) -> Result<(A::PlanIdentity, A::Lease), SessionError> {
+        guarded(&[&ready.source], ready.deadline, async {
+            self.admission
+                .authorize_ready_plan(ReadyPlanAdmission {
+                    caller,
+                    key,
+                    session: &ready.history.started.value,
+                    original_session: &ready.history.started.original,
+                })
+                .await
+                .map_err(|error| SessionError::Admission(Box::new(error)))
+        })
+        .await
+    }
+
     /// Returns the current plan identity without returning the retained plan or configuration bytes.
     pub async fn authorize_ready_attempt(
         &self,
@@ -213,18 +237,7 @@ where
         else {
             return Ok(None);
         };
-        let (identity, plan_lease) = guarded(&[&ready.source], ready.deadline, async {
-            self.admission
-                .authorize_ready_plan(ReadyPlanAdmission {
-                    caller,
-                    key,
-                    session: &ready.history.started.value,
-                    original_session: &ready.history.started.original,
-                })
-                .await
-                .map_err(|error| SessionError::Admission(Box::new(error)))
-        })
-        .await?;
+        let (identity, plan_lease) = self.admit_ready_plan(caller, key, &ready).await?;
         let attempt = ready.history.attempt_source().ok_or(SessionError::UnsupportedHistory)?;
         let start_digest = Sha256::digest(attempt.original_started).into();
         let remote_subject = attempt.started.authenticated_remote_subject.clone();
@@ -268,6 +281,7 @@ where
             remote_subject,
             attestation,
             assistant_starts: ready.history.assistant_starts,
+            unbound_turns: ready.history.unbound_turns,
         }))
     }
 }
