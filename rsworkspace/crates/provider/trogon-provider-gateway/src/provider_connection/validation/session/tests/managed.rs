@@ -44,6 +44,7 @@ impl ReadyLaunchAuthority for LaunchOwner {
 type Routes = SessionRoutes<JetStreamReadyEvidenceReader, LaunchOwner>;
 
 pub(super) struct ManagedSession {
+    js: Context,
     pub(super) history: History,
     digest: wire::Digest,
     supervisor: Arc<SupervisorReady>,
@@ -143,6 +144,7 @@ impl ManagedSession {
         );
         (
             Self {
+                js: js.clone(),
                 history,
                 digest,
                 supervisor: Arc::new(supervisor),

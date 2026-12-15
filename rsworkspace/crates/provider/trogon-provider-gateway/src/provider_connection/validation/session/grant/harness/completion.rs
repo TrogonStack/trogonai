@@ -1,23 +1,26 @@
 use buffa::Message as _;
-use trogon_decider_runtime::{StreamAppend, StreamPosition};
+use trogon_decider_runtime::{CommandId, StreamAppend, StreamPosition};
 use trogon_session_store::{AssistantOutcomeAuthority, AssistantOutcomeCommand, SessionError};
 use trogon_std::time::EpochClock;
 use trogonai_harness_types::{FinishReason, ProviderCompletion};
+
+use zeroize::Zeroizing;
 
 use super::*;
 
 /// A stream may be dropped while the Session write is in flight. Retain
 /// the exact command on the backend until authenticated readback succeeds.
-pub(super) type Pending = Arc<Mutex<Option<Arc<[u8]>>>>;
+type CommandBytes = Arc<Zeroizing<Vec<u8>>>;
+pub(super) type Pending = Arc<Mutex<Option<CommandBytes>>>;
 
 pub(super) struct Completion<S, A, C> {
     runtime: Arc<SessionRuntime<S, A, C>>,
     writer: SubjectPrincipal,
-    key: SessionKey,
+    scope: Scope,
+    journal: Arc<PrimaryCompletionJournal>,
     attempt: String,
     digest: wire::Digest,
     turn: String,
-    id: Uuid,
     model: ModelId,
     pending: Pending,
 }
@@ -32,17 +35,44 @@ where
         backend: &PrimaryBackend<PrimaryGrant<S, A, C, E, L, P>>,
     ) -> Self {
         let grant = &backend.grant;
+        // A replacement grant has a new ticket ID. Bind the stable evidence
+        // and both principals, never the ticket ID or an ephemeral lease.
+        let mut hash = Sha256::new();
+        for part in [
+            b"trogonai.primary-completion.v1".as_slice(),
+            &grant.ticket.ready_digest,
+            &backend.prompt_digest,
+            grant.route.credential.credential_digest().as_bytes(),
+            &grant.route.credential.version().get().to_be_bytes(),
+            &grant.ticket.route_digest,
+            &grant.ticket.selection_digest,
+            grant.route.identity.plan_digest(),
+            grant.route.launch.attempt.as_bytes(),
+            grant.ticket.audience.as_str().as_bytes(),
+            grant.reader.to_string().as_bytes(),
+            backend.operation.outcome_writer.to_string().as_bytes(),
+            backend.operation.turn_id.as_bytes(),
+            backend.model.as_str().as_bytes(),
+        ] {
+            hash.update((part.len() as u64).to_be_bytes());
+            hash.update(part);
+        }
+        let event = CommandId::derive(&backend.invocation_id, &hash.finalize()).event_id(0);
         Self {
             runtime: grant.sessions.clone(),
             writer: backend.operation.outcome_writer.clone(),
-            key: grant.route.launch.key.clone(),
+            scope: Scope {
+                key: grant.route.launch.key.clone(),
+                invocation: backend.invocation_id,
+                event,
+            },
+            journal: backend.operation.completions.clone(),
             attempt: grant.route.launch.attempt.clone(),
             digest: wire::Digest {
                 algorithm: "sha256".into(),
                 value: grant.route.identity.plan_digest().to_vec(),
             },
             turn: backend.operation.turn_id.clone(),
-            id: backend.invocation_id,
             model: backend.model.clone(),
             pending: backend.pending.clone(),
         }
@@ -58,7 +88,7 @@ where
             return Err(SessionError::MalformedWire);
         }
         let mut message = wire::CanonicalMessage {
-            message_id: self.id.to_string(),
+            message_id: self.scope.invocation.to_string(),
             role: wire::MessageRole::Assistant.into(),
             model: Some(self.model.as_str().to_owned()),
             content: vec![wire::ContentBlock {
@@ -80,7 +110,7 @@ where
             usage.output_tokens = done.usage.output_tokens;
         }
         let command = wire::CompleteAssistantMessage {
-            session_id: self.key.session_id().into(),
+            session_id: self.scope.key.session_id().into(),
             turn_id: self.turn.clone(),
             message: message.into(),
             finish_reason: wire::FinishReason::EndTurn.into(),
@@ -90,20 +120,25 @@ where
         if encoded.len() > trogon_session_store::MAX_SESSION_FACT_PLAINTEXT_BYTES {
             return Err(SessionError::Limit);
         }
-        let bytes: Arc<[u8]> = encoded.into();
+        let bytes = Arc::new(Zeroizing::new(encoded));
         *self.pending.lock().map_err(|_| SessionError::AppendUnknown)? = Some(bytes.clone());
         self.write(bytes).await.map(|_| ())
     }
 
-    async fn write(&self, bytes: Arc<[u8]>) -> Result<StreamPosition, SessionError> {
+    async fn write(&self, bytes: CommandBytes) -> Result<StreamPosition, SessionError> {
+        self.journal.stage(&self.scope, &bytes).await?;
+        self.confirm(&bytes).await
+    }
+
+    async fn confirm(&self, bytes: &[u8]) -> Result<StreamPosition, SessionError> {
         let head = self
             .runtime
             .record_assistant_outcome(
                 &self.writer,
-                &self.key,
+                &self.scope.key,
                 &self.attempt,
                 &self.digest,
-                AssistantOutcomeCommand::Complete(&bytes),
+                AssistantOutcomeCommand::Complete(bytes),
             )
             .await?;
         self.pending.lock().map_err(|_| SessionError::AppendUnknown)?.take();
@@ -116,14 +151,56 @@ where
     S: StreamRead<SessionKey> + StreamAppend<SessionKey>,
     A: AssistantOutcomeAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
     C: SessionFactCodec,
+    P: SessionAdmissionLease,
 {
     /// Retry only an unconfirmed Session completion on this backend. This
     /// cannot issue a provider call. None means no retained write to retry.
     pub async fn reconcile_completion(&self) -> Result<Option<StreamPosition>, SessionError> {
         let pending = self.pending.lock().map_err(|_| SessionError::AppendUnknown)?.clone();
         match pending {
-            Some(bytes) => Completion::for_backend(self).write(bytes).await.map(Some),
+            Some(bytes) => self
+                .grant
+                .lifetime
+                .while_live(Completion::for_backend(self).write(bytes))
+                .await
+                .map_err(|_| SessionError::AuthorityWithdrawn)?
+                .map(Some),
             None => Ok(None),
         }
+    }
+}
+
+impl<S, A, C, E, L, P> PrimaryBackend<PrimaryGrant<S, A, C, E, L, P>>
+where
+    S: StreamRead<SessionKey> + StreamAppend<SessionKey>,
+    A: AssistantOutcomeAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
+    C: SessionFactCodec,
+    E: ReadyEvidenceReader,
+    L: ReadyLaunchAuthority,
+    P: SessionAdmissionLease,
+{
+    /// Reconcile a journaled response on a fresh backend for the same pending
+    /// generation. Missing evidence never grants permission to resend.
+    pub async fn recover_completion(&self) -> Result<Option<StreamPosition>, SessionError> {
+        let grant = &self.grant;
+        grant
+            .lifetime
+            .while_live(async {
+                grant
+                    .revalidate_invocation(self.invocation_id)
+                    .await
+                    .map_err(|_| SessionError::SourceChanged)?;
+                let completion = Completion::for_backend(self);
+                let Some(bytes) = completion.journal.read(&completion.scope).await? else {
+                    return Ok(None);
+                };
+                grant
+                    .revalidate_invocation(self.invocation_id)
+                    .await
+                    .map_err(|_| SessionError::SourceChanged)?;
+                completion.confirm(&bytes).await.map(Some)
+            })
+            .await
+            .map_err(|_| SessionError::AuthorityWithdrawn)?
     }
 }

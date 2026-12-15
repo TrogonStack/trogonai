@@ -6,13 +6,14 @@ use futures_util::StreamExt;
 use tokio::{io::AsyncWriteExt, time::timeout};
 use tokio_rustls::rustls::pki_types::ServerName;
 use trogon_credential_domain::AuditCorrelationId;
-use trogon_session_store::{AssistantOutcome, AssistantOutcomeCommand};
+use trogon_session_store::{AssistantOutcome, AssistantOutcomeCommand, SessionError};
 use trogonai_harness_contracts::provider::{
     ProviderAdmission, ProviderAdmissionError, ProviderError, ProviderRequest, StreamEvent, ToolChoice,
 };
 use trogonai_harness_gateway::HostProviderBackend;
 use trogonai_harness_types::{Message, ModelId};
 
+use super::super::super::history::{SESSION_STREAM, sealing_authority};
 use super::*;
 use crate::provider_connection::{
     transport::{ProviderTransport, tests::read_request},
@@ -72,26 +73,35 @@ pub(super) async fn check_backend(
         )
     };
     let grant = issue().await;
-    let operation = |turn: &str| PrimaryHostOperation {
-        turn_id: turn.to_owned(),
-        outcome_writer: session.history.caller.clone(),
-        installed_driver: plan::driver(),
-        supervisor: session.supervisor.clone(),
-        audience: policy.audience.clone(),
-        custody: custody.client(),
+    // Journal writes must remain available while Session sealing is paused.
+    let authority = Arc::new(sealing_authority(&routes.tenant, PRIMARY_COMPLETIONS_STREAM));
+    let operation = async |turn: &str| {
+        let journal = PrimaryCompletionJournal::open(&session.js, routes.tenant.clone(), authority.clone())
+            .await
+            .unwrap();
+        PrimaryHostOperation {
+            turn_id: turn.to_owned(),
+            outcome_writer: session.history.caller.clone(),
+            installed_driver: plan::driver(),
+            supervisor: session.supervisor.clone(),
+            audience: policy.audience.clone(),
+            custody: custody.client(),
+            completions: Arc::new(journal),
+        }
     };
-    let mut wrong = operation("complete");
+    let mut wrong = operation("complete").await;
     wrong.installed_driver.version = Some("2".into());
     assert!(matches!(grant.bind_primary(wrong), Err(GrantError::Denied)));
-    let mut wrong = operation("complete");
+    let mut wrong = operation("complete").await;
     wrong.installed_driver.definition_digest.get_or_insert_default().value[0] ^= 1;
     assert!(matches!(grant.bind_primary(wrong), Err(GrantError::Denied)));
     assert!(matches!(
-        grant.bind_primary(operation("absent")),
+        grant.bind_primary(operation("absent").await),
         Err(GrantError::Denied)
     ));
 
-    let refused = grant.bind_primary(operation("complete")).unwrap();
+    let refused = grant.bind_primary(operation("complete").await).unwrap();
+    assert!(refused.recover_completion().await.unwrap().is_none());
     assert!(matches!(
         refused.stream_admitted(prompt(), &Refuse).await,
         Err(ProviderError::Unauthorized(_))
@@ -156,9 +166,9 @@ pub(super) async fn check_backend(
     ));
     custody.assert_only_validation();
 
-    for turn in ["complete", "recover", "oversize", "withdraw"] {
+    for turn in ["complete", "recover", "restart", "oversize", "withdraw"] {
         let id = grant.primary_invocation_id(turn).unwrap();
-        let bound = Arc::new(grant.bind_primary(operation(turn)).unwrap());
+        let bound = Arc::new(grant.bind_primary(operation(turn).await).unwrap());
         let backend: Arc<dyn HostProviderBackend> = bound.clone();
         assert_eq!(backend.models().await.unwrap(), vec![prompt().model]);
         let admission = Admission(AtomicUsize::new(0));
@@ -253,7 +263,7 @@ pub(super) async fn check_backend(
                 events.next().await,
                 Some(Err(ProviderError::OutcomeUnknown(_)))
             ));
-        } else if turn == "recover" {
+        } else if matches!(turn, "recover" | "restart") {
             session.history.set_sealing_admission(TestAdmission::Paused);
             assert!(matches!(
                 events.next().await,
@@ -268,11 +278,12 @@ pub(super) async fn check_backend(
             );
         }
         assert!(events.next().await.is_none());
+        drop(events);
         if turn == "recover" {
             // A replacement cannot charge again while settlement is unconfirmed.
             let replacement = issue().await;
             assert_eq!(replacement.primary_invocation_id(turn).unwrap(), id);
-            let recovered = replacement.bind_primary(operation(turn)).unwrap();
+            let recovered = replacement.bind_primary(operation(turn).await).unwrap();
             let admission = Admission(AtomicUsize::new(0));
             let denials = custody.audit.denials().len();
             assert!(matches!(
@@ -284,13 +295,50 @@ pub(super) async fn check_backend(
             assert_eq!(custody.audit.denials().len(), denials);
             assert!(bound.reconcile_completion().await.unwrap().is_some());
         }
+        let bound = if turn == "restart" {
+            // Discard every owner of the pending command before opening the journal again.
+            drop(backend);
+            drop(bound);
+            let history = session.js.get_stream(SESSION_STREAM).await.unwrap();
+            let count = history.get_info().await.unwrap().state.messages;
+            let withdrawn = issue().await;
+            let denied = withdrawn.bind_primary(operation(turn).await).unwrap();
+            withdrawn.revoke();
+            assert!(matches!(
+                denied.recover_completion().await,
+                Err(SessionError::AuthorityWithdrawn)
+            ));
+            let replacement = issue().await;
+            assert_eq!(replacement.primary_invocation_id(turn).unwrap(), id);
+            let mut wrong = operation(turn).await;
+            wrong.outcome_writer = SubjectPrincipal::from_tokens("person", "other").unwrap();
+            let denied = replacement.bind_primary(wrong).unwrap();
+            assert!(matches!(
+                denied.recover_completion().await,
+                Err(SessionError::SourceChanged)
+            ));
+            assert_eq!(history.get_info().await.unwrap().state.messages, count);
+
+            let recovered = Arc::new(replacement.bind_primary(operation(turn).await).unwrap());
+            assert!(recovered.reconcile_completion().await.unwrap().is_none());
+            let position = recovered.recover_completion().await.unwrap().unwrap();
+            assert_eq!(position, evidence().await.position());
+            assert!(matches!(
+                recovered.recover_completion().await,
+                Err(SessionError::SourceChanged)
+            ));
+            assert_eq!(history.get_info().await.unwrap().state.messages, count + 1);
+            recovered
+        } else {
+            bound
+        };
         assert!(bound.reconcile_completion().await.unwrap().is_none());
         let observed = evidence().await.assistant_outcome(&id.to_string());
         if matches!(turn, "withdraw" | "oversize") {
             assert_eq!(observed, None);
         } else {
             assert_eq!(observed, Some(AssistantOutcome::Completed));
-            assert!(backend.models().await.is_err());
+            assert!(bound.models().await.is_err());
             assert!(matches!(
                 issue().await.primary_invocation_id(turn),
                 Err(GrantError::Denied)

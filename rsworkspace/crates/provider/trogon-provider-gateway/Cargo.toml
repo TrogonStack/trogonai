@@ -57,6 +57,7 @@ trogon-decider-runtime = { workspace = true }
 trogon-identity-types = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
+trogon-sealing = { workspace = true }
 trogon-secrets-client = { workspace = true }
 trogon-semconv = { workspace = true }
 trogon-session-plan = { path = "../../session/trogon-session-plan" }
@@ -71,6 +72,7 @@ trogonai-proto = { workspace = true, features = ["grpc-nats-micro", "model-acces
 url = { workspace = true }
 uuid = { workspace = true }
 webpki-roots = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 h2 = "=0.4.16"
@@ -93,4 +95,3 @@ trogon-secrets-client = { workspace = true, features = ["test-support"] }
 trogon-secrets-service = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }
 trogonai-proto = { workspace = true, features = ["gateway"] }
-zeroize = { workspace = true }

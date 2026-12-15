@@ -13,6 +13,9 @@ use trogon_key_management::{
     test_support::{InMemoryKeyManagement, TestAdmission},
 };
 use trogon_nats::NatsToken;
+use trogon_sealing::{
+    DataKeyRef, Generation, SealingKeySet, SealingKeySource, SealingUnits, SeriesId, ShareWraps, StreamName,
+};
 use trogon_session_plan::ManagedPlanAdmission;
 use trogon_session_store::{
     KeyManagementSealing, SealedSessionFactCodec, SessionDataKeyRef, SessionError, SessionFactCodec,
@@ -26,6 +29,7 @@ use super::{TenantAccount, plan::Owners};
 
 type Store = JetStreamStore<SessionSubjectResolver>;
 type Codec = SealedSessionFactCodec<KeyManagementSealing<TrustedKeys, InMemoryKeyManagement>>;
+pub(super) const SESSION_STREAM: &str = "PROVIDER_SESSION_HISTORY";
 
 pub(super) struct History {
     pub(super) runtime: Arc<SessionRuntime<Store, ManagedPlanAdmission<Owners>, Codec>>,
@@ -47,7 +51,7 @@ impl History {
         let namespace = NatsToken::new("workspace").unwrap();
         let key = SessionKey::new(namespace.clone(), &command.session_id).unwrap();
         let caller = SubjectPrincipal::from_tokens("person", "fixture").unwrap();
-        let name = "PROVIDER_SESSION_HISTORY";
+        let name = SESSION_STREAM;
         let stream = js
             .create_stream(jetstream::stream::Config {
                 name: name.into(),
@@ -217,6 +221,7 @@ impl History {
             "cross-grant",
             "complete",
             "recover",
+            "restart",
             "oversize",
             "cancelled",
             "withdraw",
@@ -228,7 +233,7 @@ impl History {
             "no-input",
         ] {
             if turn != "no-input" {
-                let text = if matches!(turn, "complete" | "withdraw" | "recover" | "oversize") {
+                let text = if matches!(turn, "complete" | "withdraw" | "recover" | "restart" | "oversize") {
                     "hello"
                 } else {
                     "test"
@@ -300,7 +305,7 @@ impl SessionSealingKeySource for TrustedKeys {
     }
 }
 
-fn sealed_codec(tenant: &TenantAccount, stream: &str) -> Codec {
+fn ephemeral_kms(tenant: &TenantAccount) -> (InMemoryKeyManagement, KeyRef) {
     let kms = InMemoryKeyManagement::default();
     let key = KeyRef::new(Uuid::new_v4().to_string()).unwrap();
     let mut material = Zeroizing::new([0u8; 32]);
@@ -312,7 +317,39 @@ fn sealed_codec(tenant: &TenantAccount, stream: &str) -> Codec {
         material,
     )
     .unwrap();
+    (kms, key)
+}
+
+fn sealed_codec(tenant: &TenantAccount, stream: &str) -> Codec {
+    let (kms, key) = ephemeral_kms(tenant);
     let keys = SessionSealingKeySet::new(format!("{tenant}.{stream}"), NonZeroU32::MIN, vec![key]).unwrap();
     let authority = KeyManagementSealing::new(TrustedKeys(keys), kms);
-    SealedSessionFactCodec::new(authority, tenant.as_str(), stream).unwrap()
+    Codec::new(authority, tenant.as_str(), stream).unwrap()
+}
+
+pub(super) struct JournalKeys(SealingKeySet);
+
+impl SealingKeySource for JournalKeys {
+    type Error = Infallible;
+
+    async fn current_key(&self, _: &SeriesId, _: SealingUnits) -> Result<SealingKeySet, Self::Error> {
+        Ok(self.0.clone())
+    }
+
+    async fn stored_key(&self, _: &DataKeyRef, _: &ShareWraps) -> Result<SealingKeySet, Self::Error> {
+        Ok(self.0.clone())
+    }
+}
+
+pub(super) fn sealing_authority(
+    tenant: &TenantAccount,
+    stream: &str,
+) -> trogon_sealing::KeyManagementSealing<JournalKeys, InMemoryKeyManagement> {
+    let (kms, key) = ephemeral_kms(tenant);
+    let series = SeriesId::new(
+        tenant.as_str().parse().unwrap(),
+        StreamName::new(stream).unwrap().into(),
+    );
+    let keys = SealingKeySet::new(series, Generation::new(1).unwrap(), vec![key]).unwrap();
+    trogon_sealing::KeyManagementSealing::new(JournalKeys(keys), kms)
 }

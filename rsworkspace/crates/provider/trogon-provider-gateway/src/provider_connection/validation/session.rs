@@ -5,6 +5,7 @@ mod attestation;
 mod constants;
 mod grant;
 mod invocations;
+mod journal;
 mod object_store;
 mod supervisor;
 mod turns;
@@ -15,6 +16,7 @@ pub use grant::{
     PrimaryHostOperation, PrimaryInvocation, PrimaryProof, PrimaryStream,
 };
 pub use invocations::{PRIMARY_INVOCATIONS_STREAM, PRIMARY_INVOCATIONS_SUBJECTS, PrimaryInvocationLedger};
+pub use journal::{PRIMARY_COMPLETIONS_STREAM, PrimaryCompletionJournal, primary_completion_subjects};
 pub use object_store::{JetStreamReadyEvidencePublisher, JetStreamReadyEvidenceReader, ready_evidence_object_name};
 pub use supervisor::{AttemptConfirmationKey, SupervisorReady};
 

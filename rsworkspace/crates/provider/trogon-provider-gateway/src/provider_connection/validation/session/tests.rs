@@ -1,3 +1,4 @@
+mod completions;
 mod history;
 mod managed;
 mod plan;
@@ -38,6 +39,7 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
         (stream, format!("{prefix}.*.*")),
         (CUSTODY_STREAM, CUSTODY_SUBJECTS.into()),
         (PRIMARY_INVOCATIONS_STREAM, PRIMARY_INVOCATIONS_SUBJECTS.into()),
+        (PRIMARY_COMPLETIONS_STREAM, primary_completion_subjects(&tenant)),
         (PROVIDER_VALIDATION_STREAM, PROVIDER_VALIDATION_SUBJECTS.into()),
     ] {
         js.create_stream(Config {

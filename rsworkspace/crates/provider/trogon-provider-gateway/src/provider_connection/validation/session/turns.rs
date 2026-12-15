@@ -42,6 +42,10 @@ impl PrimaryTurns {
         self.0.get(turn).copied().flatten().map(|generation| generation.id)
     }
 
+    pub(super) fn prompt(&self, turn: &str) -> Option<[u8; 32]> {
+        self.0.get(turn).copied().flatten().map(|generation| generation.prompt)
+    }
+
     pub(super) fn matches_prompt(&self, id: Uuid, prompt: [u8; 32]) -> bool {
         self.0
             .values()

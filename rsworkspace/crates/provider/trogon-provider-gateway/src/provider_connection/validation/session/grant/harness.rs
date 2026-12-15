@@ -19,7 +19,7 @@ use trogonai_harness_gateway::{HostProviderBackend, PRIMARY_MAX_TEXT_BYTES, prim
 use trogonai_harness_host::http::HttpError;
 use trogonai_harness_types::{Message, ModelId};
 
-use super::super::SupervisorReady;
+use super::super::{PrimaryCompletionJournal, SupervisorReady, journal::Scope};
 use super::*;
 
 /// The driver identity and audience must come from the trusted deployment.
@@ -28,6 +28,8 @@ pub struct PrimaryHostOperation {
     pub turn_id: String,
     /// Authenticated Session writer selected by the trusted host.
     pub outcome_writer: SubjectPrincipal,
+    /// Tenant-bound storage for terminal results pending Session confirmation.
+    pub completions: Arc<PrimaryCompletionJournal>,
     pub installed_driver: ModelDriverRef,
     pub supervisor: Arc<SupervisorReady>,
     pub audience: NatsToken,
@@ -40,6 +42,7 @@ pub struct PrimaryBackend<G> {
     model: ModelId,
     operation: PrimaryHostOperation,
     invocation_id: Uuid,
+    prompt_digest: [u8; 32],
     submitted: OnceLock<()>,
     pending: completion::Pending,
 }
@@ -53,7 +56,10 @@ where
         self.lifetime.require_live()?;
         let route = &self.route.identity.primary().route;
         let invocation_id = self.primary_invocation_id(&operation.turn_id)?;
-        if operation.audience != self.ticket.audience || route.driver.as_option() != Some(&operation.installed_driver) {
+        if !operation.completions.belongs_to(&self.routes.tenant)
+            || operation.audience != self.ticket.audience
+            || route.driver.as_option() != Some(&operation.installed_driver)
+        {
             return Err(GrantError::Denied);
         }
         let model = ModelId::new(format!("openai/{}", route.provider_model.value)).map_err(|_| GrantError::Denied)?;
@@ -65,11 +71,13 @@ where
         {
             return Err(GrantError::Denied);
         }
+        let prompt_digest = self.route.turns.prompt(&operation.turn_id).ok_or(GrantError::Denied)?;
         Ok(PrimaryBackend {
             grant: self.clone(),
             model,
             operation,
             invocation_id,
+            prompt_digest,
             submitted: OnceLock::new(),
             pending: Arc::new(Mutex::new(None)),
         })
@@ -157,7 +165,11 @@ where
         };
         // Reject a different prompt before consuming the host admission or
         // requesting a signature. Grant admission checks the signed body again.
-        if !grant.route.turns.matches_prompt(invocation.id, digest) {
+        if self.prompt_digest != digest {
+            return Err(denied());
+        }
+        let journal = timeout_at(deadline, lifetime.while_live(op.completions.current())).await;
+        if !matches!(journal, Ok(Ok(Ok(())))) {
             return Err(denied());
         }
         let proof = timeout_at(

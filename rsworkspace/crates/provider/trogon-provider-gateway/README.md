@@ -800,6 +800,32 @@ to `SessionRoutes::new`. All replicas and replacement grants must use the
 same history. Stop dispatch if that history is lost. Opening a fresh stream
 cannot recover earlier claims.
 
+### Provision the managed completion journal
+
+Before enabling the managed host backend, provision
+`PROVIDER_PRIMARY_COMPLETIONS` with the same protection settings as the
+invocation stream. Use one filter per approved tenant,
+`<tenant>.model_access.v1.primary_completion.*.*`. Keep the account key
+literal. A leading wildcard overlaps the JetStream API.
+Allow for a sealed envelope of up to 262,144 bytes plus headers. Monitor
+capacity and key retention. Each completed generation adds one permanent
+encrypted record even after the Session confirms it.
+
+Give the trusted backend stream INFO and message lookup access and publish
+permission on `<tenant>.model_access.v1.primary_completion.*.*` for its
+tenant. A stream lookup permission can read records across tenants. Keep
+this identity separate from the guest and limit its opening leases to the
+approved tenant and stream. Reserve administration for the operator.
+
+Open `PrimaryCompletionJournal::open` with the JetStream context, tenant
+and an `Arc` implementing `LeaseForSeal` and `LeaseForOpen` from
+`trogon-sealing`. Use the dedicated series
+`<tenant>.PROVIDER_PRIMARY_COMPLETIONS`. Preserve access to prior key
+generations across host replacement. The journal authenticates the subject,
+message ID and concrete command type. It stores the original encrypted
+`CompleteAssistantMessage` before the Session write. Only the Session
+writer can confirm the outcome.
+
 ### Record the user prompt and generation
 
 After Ready, call `SessionRuntime::record_user_message` with the
@@ -896,8 +922,8 @@ until the operation ends. Dropping the final grant handle revokes open streams.
    `ManagedOutcomeWriter` to verify the observed result and authorize
    the trusted writer. Keep this identity outside guest inputs.
 1. Build a `PrimaryHostOperation` with the recorded `turn_id`, the
-   authenticated `outcome_writer` principal, the
-   confirmed supervisor, its configured audience, the model service's
+   authenticated `outcome_writer` principal, an `Arc` for the tenant's
+   `completions` journal, the confirmed supervisor, its configured audience, the model service's
    release client and the installed `ModelDriverRef`. Read that reference
    from the independently approved driver release. Copying it from the
    Session would defeat the comparison.
@@ -926,10 +952,18 @@ until the operation ends. Dropping the final grant handle revokes open streams.
 1. Treat deltas as provisional. The backend emits `Finished` only after
    confirming the sealed assistant completion, including reported input
    and output token counts. A failed write yields `OutcomeUnknown`.
-   Call `reconcile_completion()` on the retained backend to retry only
-   the original Session write. This never requests another generation.
-   The pending bytes are in memory and must fit the Session fact limit.
-   A missing pending write gives no assurance about the provider result.
+   Call `reconcile_completion()` on the retained backend to retry
+   persistence of its original command. This can also retry an interrupted
+   journal write.
+1. After a restart, check the authenticated Session outcome first. If the
+   same generation is still pending, issue a fresh grant for the original
+   attempt, reader and audience. Bind the same turn and writer, then call
+   `recover_completion()` before considering any further action. The backend
+   rechecks access, opens the sealed command and submits it to the Session
+   writer without calling the provider. A changed writer, prompt, approval,
+   route or attempt cannot recover an earlier answer. If the host stopped
+   before durable staging, the journal may have no record. Leave the turn
+   unresolved. A missing record never authorizes another generation.
 1. For a confirmed cancellation or other definitive failure, the trusted
    runtime records `AssistantOutcomeCommand::Fail` through
    `SessionRuntime::record_assistant_outcome`. Leave uncertain delivery
@@ -964,7 +998,9 @@ Session outcome before deciding how to recover.
 
 The local Session test uses `SealedSessionFactCodec` with in-memory key
 management. It verifies that a key service outage blocks Ready verification
-and that an interrupted completion write recovers without a second release.
+and that a new backend can recover an interrupted completion write after
+the original backend is dropped. It reopens the journal with the same
+in-memory key authority and confirms a single append without another release.
 It runs the validator against a TLS provider fixture, checks the receipt
 in JetStream, activates the connection, and sends a streaming request
 through the Rust backend. The validator and model service

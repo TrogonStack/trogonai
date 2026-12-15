@@ -29,9 +29,19 @@ pub struct PrimaryInvocationLedger {
 }
 
 fn check(info: &Info) -> Result<(), GrantError> {
+    check_history(info, PRIMARY_INVOCATIONS_STREAM, |subjects| {
+        subjects == [PRIMARY_INVOCATIONS_SUBJECTS]
+    })
+}
+
+pub(super) fn check_history(
+    info: &Info,
+    name: &str,
+    matches: impl FnOnce(&[String]) -> bool,
+) -> Result<(), GrantError> {
     let config = &info.config;
-    if config.name != PRIMARY_INVOCATIONS_STREAM
-        || config.subjects != [PRIMARY_INVOCATIONS_SUBJECTS]
+    if config.name != name
+        || !matches(&config.subjects)
         || config.mirror.is_some()
         || config.sources.as_ref().is_some_and(|sources| !sources.is_empty())
         || config.republish.is_some()

@@ -13147,6 +13147,7 @@ dependencies = [
  "trogon-key-management",
  "trogon-nats",
  "trogon-proto-preflight",
+ "trogon-sealing",
  "trogon-secret-store",
  "trogon-secrets-client",
  "trogon-secrets-service",
