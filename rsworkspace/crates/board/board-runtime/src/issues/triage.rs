@@ -1,10 +1,14 @@
 use super::*;
 use crate::access::{AccessError, Caller};
+use crate::issue_relationships::OneBoard;
 use board_domain::triage::{TriageDecision, TriageEntry, TriageError, TriageState};
 use trogon_decider::{Decider, Decision, WritePrecondition};
 use trogonai_proto::issues::{IssueBookEventCase, v1};
 
 use super::proto::IssueCodecError;
+
+#[cfg(feature = "test-support")]
+pub mod test_hook;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Intake {
@@ -502,22 +506,39 @@ struct AppliedTriage {
     applied: bool,
 }
 
+struct TriageAttempt {
+    issue: Issue,
+    command: TriageCommand,
+}
+
+async fn keep_triage_attempt(attempt: TriageAttempt, _family: u64) -> Result<TriageCommand> {
+    Ok(attempt.command)
+}
+
 impl Store {
     async fn triage_entry_by_id(&self, board: &str, id: &str) -> Result<TriageEntry> {
         let book = self.issue_book(board).await?;
         book.triage.get(id).cloned().ok_or_else(|| TriageError::Missing.into())
     }
 
-    async fn execute_triage(
+    async fn execute_triage<F, Fut>(
         &self,
         board: &str,
-        caller: &Caller,
+        callers: &impl BoardCallers,
         entry_id: &str,
         expected: u64,
         mut command: TriageCommand,
-    ) -> Result<AppliedTriage> {
-        let actor = caller.actor();
+        prepare: F,
+    ) -> Result<AppliedTriage>
+    where
+        F: Fn(TriageAttempt, u64) -> Fut + Sync,
+        Fut: std::future::Future<Output = Result<TriageCommand>> + Send,
+    {
         for _ in 0..10 {
+            let duplicate = matches!(command.action, TriageAction::Duplicate { .. });
+            let family = if duplicate { self.issue_ledgers_last().await? } else { 0 };
+            let caller = callers.caller(board).await?.ok_or(AccessError::Denied)?;
+            let grants = self.board_state(board).await?;
             let (book, at) = self.issue_book_at(board).await?;
             let current = book.triage.get(entry_id).cloned().ok_or(TriageError::Missing)?;
             if current.decision.is_some() {
@@ -529,9 +550,28 @@ impl Store {
             if current.revision != expected {
                 return Err(TriageError::RevisionConflict.into());
             }
-            command.board = self.board_state(board).await?;
-            let committed = if matches!(command.action, TriageAction::Duplicate { .. }) {
-                let family = self.issue_ledgers_last().await?;
+            let issue = book.get(&current.issue_id)?.clone();
+            if !matches!(command.action, TriageAction::Wake) {
+                let rights = grants.resolve(&caller.access, &issue.data.channel).permissions;
+                if !rights.contains(&Permission::Read) {
+                    return Err(TriageError::Missing.into());
+                }
+                if !rights.contains(&Permission::Label) && !rights.contains(&Permission::Manage) {
+                    return Err(TriageError::Denied.into());
+                }
+                if self.thread_state(board, &issue.id).await?.conversation.locked
+                    && !rights.contains(&Permission::Manage)
+                {
+                    return Err(AccessError::Denied.into());
+                }
+            }
+            command.board = grants;
+            command.caller = caller;
+            command = prepare(TriageAttempt { issue, command }, family).await?;
+            let actor = command.caller.actor();
+            #[cfg(feature = "test-support")]
+            test_hook::checkpoint().await;
+            let committed = if duplicate {
                 self.commit_in_family(board, &command, &actor, family).await
             } else {
                 self.commit_at(board, &command, &actor, at).await
@@ -554,14 +594,6 @@ impl Store {
         Err(TriageError::RevisionConflict.into())
     }
 
-    async fn triage_context(&self, board: &str, entry_id: &str) -> Result<(Book, TriageEntry, Issue)> {
-        self.wake_due_triage(board).await?;
-        let book = self.issue_book(board).await?;
-        let entry = book.triage.get(entry_id).cloned().ok_or(TriageError::Missing)?;
-        let issue = book.issues.get(&entry.issue_id).cloned().ok_or(TriageError::Missing)?;
-        Ok((book, entry, issue))
-    }
-
     async fn wake_due_triage(&self, board: &str) -> Result<()> {
         let now = crate::clock::clock_ms()?;
         // Waking a due entry is a system transition, not an action by the
@@ -580,16 +612,18 @@ impl Store {
             profile_details: None,
         };
         for _ in 0..16 {
-            let Some((id, revision)) = self
-                .issue_book(board)
-                .await?
-                .triage
-                .into_values()
-                .find(|entry| {
-                    entry.state == TriageState::Snoozed && entry.snoozed_until_ms.is_some_and(|until| until <= now)
-                })
-                .map(|entry| (entry.id, entry.revision))
-            else {
+            let due = {
+                let book = self.issue_book(board).await?;
+                book.triage
+                    .values()
+                    .find(|entry| {
+                        entry.state == TriageState::Snoozed
+                            && entry.snoozed_until_ms.is_some_and(|until| until <= now)
+                            && book.get(&entry.issue_id).is_ok()
+                    })
+                    .map(|entry| (entry.id.clone(), entry.revision))
+            };
+            let Some((id, revision)) = due else {
                 return Ok(());
             };
             let command = TriageCommand {
@@ -603,11 +637,21 @@ impl Store {
                 validated_canonical: None,
                 now,
             };
-            match self.execute_triage(board, &system, &id, revision, command).await {
+            let callers = OneBoard { board, caller: &system };
+            match self
+                .execute_triage(board, &callers, &id, revision, command, keep_triage_attempt)
+                .await
+            {
                 Ok(_) => {}
                 Err(error)
                     if error.chain().any(|cause| {
-                        matches!(cause.downcast_ref::<TriageError>(), Some(TriageError::RevisionConflict))
+                        matches!(
+                            cause.downcast_ref::<TriageError>(),
+                            Some(TriageError::RevisionConflict | TriageError::Missing)
+                        ) || matches!(
+                            cause.downcast_ref::<IssueError>(),
+                            Some(IssueError::Missing | IssueError::TransferLocked { .. })
+                        )
                     }) => {}
                 Err(error) => return Err(error),
             }
@@ -615,8 +659,8 @@ impl Store {
         Ok(())
     }
 
-    fn authorize_queue(&self, board: &Board, caller: &Caller, issue: &Issue) -> Result<()> {
-        let rights = board.resolve(&caller.access, &issue.data.channel).permissions;
+    fn authorize_queue(&self, board: &Board, caller: &Caller, channel: &ChannelPath) -> Result<()> {
+        let rights = board.resolve(&caller.access, channel).permissions;
         ensure!(rights.contains(&Permission::Read), IssueError::Missing);
         ensure!(
             rights.contains(&Permission::Label) || rights.contains(&Permission::Manage),
@@ -625,24 +669,88 @@ impl Store {
         Ok(())
     }
 
-    pub async fn triage_for_issue(&self, board: &str, caller: &Caller, issue_id: &str) -> Result<Option<TriageEntry>> {
-        self.wake_due_triage(board).await?;
+    fn triage_entry_channel<'a>(book: &'a Book, entry: &TriageEntry) -> Option<&'a ChannelPath> {
+        if let Some(issue) = book.issues.get(&entry.issue_id) {
+            return Some(&issue.data.channel);
+        }
+        if let Some(deleted) = book.deleted.get(&entry.issue_id) {
+            return Some(&deleted.channel);
+        }
+        if let Some(lock) = book.transfers.saga.lock_for_issue(&entry.issue_id) {
+            return Some(&lock.issue.data.channel);
+        }
+        book.transfers
+            .moved
+            .get(&entry.issue_id)
+            .map(|transfer| &transfer.channel)
+    }
+
+    async fn triage_decision_context(
+        &self,
+        board: &str,
+        callers: &impl BoardCallers,
+        entry_id: &str,
+    ) -> Result<(Book, TriageEntry, Caller, Board)> {
+        Box::pin(self.wake_due_triage(board)).await?;
+        let caller = callers.caller(board).await?.ok_or(AccessError::Denied)?;
+        let grants = self.board_state(board).await?;
+        let book = self.issue_book(board).await?;
+        let entry = book.triage.get(entry_id).cloned().ok_or(TriageError::Missing)?;
+        let channel = Self::triage_entry_channel(&book, &entry).ok_or(TriageError::Missing)?;
+        self.authorize_queue(&grants, &caller, channel)?;
+        Ok((book, entry, caller, grants))
+    }
+
+    async fn present_triage_entry(
+        &self,
+        board: &str,
+        callers: &impl BoardCallers,
+        mut entry: TriageEntry,
+    ) -> Result<TriageEntry> {
+        if let Some(decision) = entry.decision.as_mut()
+            && decision.outcome == TriageState::Duplicate
+        {
+            decision.duplicate_of = match decision.duplicate_of.as_deref() {
+                Some(canonical) => self.present_duplicate_target(board, callers, canonical).await?,
+                None => None,
+            };
+        }
+        Ok(entry)
+    }
+
+    pub async fn triage_for_issue_scoped(
+        &self,
+        board: &str,
+        callers: &impl BoardCallers,
+        issue_id: &str,
+    ) -> Result<Option<TriageEntry>> {
+        Box::pin(self.wake_due_triage(board)).await?;
+        let caller = callers.caller(board).await?.ok_or(AccessError::Denied)?;
         let grants = self.board_state(board).await?;
         let book = self.issue_book(board).await?;
         let Some(issue) = book.issues.get(issue_id) else {
             return Ok(None);
         };
-        self.authorize_queue(&grants, caller, issue)?;
-        Ok(book.triage.values().find(|entry| entry.issue_id == issue_id).cloned())
+        self.authorize_queue(&grants, &caller, &issue.data.channel)?;
+        let Some(entry) = book.triage.values().find(|entry| entry.issue_id == issue_id).cloned() else {
+            return Ok(None);
+        };
+        self.present_triage_entry(board, callers, entry).await.map(Some)
     }
 
-    pub async fn list_triage_entries(
+    pub async fn triage_for_issue(&self, board: &str, caller: &Caller, issue_id: &str) -> Result<Option<TriageEntry>> {
+        let callers = OneBoard { board, caller };
+        Box::pin(self.triage_for_issue_scoped(board, &callers, issue_id)).await
+    }
+
+    pub async fn list_triage_entries_scoped(
         &self,
         board: &str,
-        caller: &Caller,
+        callers: &impl BoardCallers,
         view: TriageView,
     ) -> Result<Vec<TriageEntry>> {
-        self.wake_due_triage(board).await?;
+        Box::pin(self.wake_due_triage(board)).await?;
+        let caller = callers.caller(board).await?.ok_or(AccessError::Denied)?;
         let grants = self.board_state(board).await?;
         let book = self.issue_book(board).await?;
         let now = crate::clock::clock_ms()?;
@@ -666,18 +774,33 @@ impl Store {
                 TriageView::All => true,
             };
             if visible {
-                entries.push(entry.clone());
+                entries.push(self.present_triage_entry(board, callers, entry.clone()).await?);
             }
         }
         entries.sort_by(|a, b| (a.created_at_ms, &a.id).cmp(&(b.created_at_ms, &b.id)));
         Ok(entries)
     }
 
+    pub async fn list_triage_entries(
+        &self,
+        board: &str,
+        caller: &Caller,
+        view: TriageView,
+    ) -> Result<Vec<TriageEntry>> {
+        let callers = OneBoard { board, caller };
+        Box::pin(self.list_triage_entries_scoped(board, &callers, view)).await
+    }
+
     /// Caller-filtered review requests for the Inbox integration. A request
     /// disappears on disposition or reassignment, and returns when a shared
     /// snooze comes due.
-    pub async fn pending_review_requests(&self, board: &str, caller: &Caller) -> Result<Vec<PendingReviewRequest>> {
-        self.wake_due_triage(board).await?;
+    pub async fn pending_review_requests_scoped(
+        &self,
+        board: &str,
+        callers: &impl BoardCallers,
+    ) -> Result<Vec<PendingReviewRequest>> {
+        Box::pin(self.wake_due_triage(board)).await?;
+        let caller = callers.caller(board).await?.ok_or(AccessError::Denied)?;
         let grants = self.board_state(board).await?;
         let book = self.issue_book(board).await?;
         let now = crate::clock::clock_ms()?;
@@ -710,16 +833,19 @@ impl Store {
         Ok(requests)
     }
 
-    pub async fn take_triage_entry(
+    pub async fn pending_review_requests(&self, board: &str, caller: &Caller) -> Result<Vec<PendingReviewRequest>> {
+        let callers = OneBoard { board, caller };
+        Box::pin(self.pending_review_requests_scoped(board, &callers)).await
+    }
+
+    pub async fn take_triage_entry_scoped(
         &self,
         board: &str,
-        caller: &Caller,
+        callers: &impl BoardCallers,
         entry_id: &str,
         expected: u64,
     ) -> Result<TriageEntry> {
-        let (_, entry, issue) = self.triage_context(board, entry_id).await?;
-        let grants = self.board_state(board).await?;
-        self.authorize_queue(&grants, caller, &issue)?;
+        let (_, entry, caller, _) = self.triage_decision_context(board, callers, entry_id).await?;
         if entry.revision == expected
             && entry.state == TriageState::Pending
             && entry.reviewer.as_deref() == Some(caller.actor().as_str())
@@ -730,14 +856,74 @@ impl Store {
             entry_id: entry_id.to_owned(),
             expected,
             action: TriageAction::Take,
-            board: grants,
-            caller: caller.clone(),
+            board: self.board_state(board).await?,
+            caller,
             verified_reviewer: None,
             verified_assignee: None,
             validated_canonical: None,
             now: crate::clock::clock_ms()?,
         };
-        let applied = self.execute_triage(board, caller, entry_id, expected, command).await?;
+        let applied = self
+            .execute_triage(board, callers, entry_id, expected, command, keep_triage_attempt)
+            .await?;
+        ensure!(applied.applied, TriageError::AlreadyDecided);
+        Ok(applied.entry)
+    }
+
+    pub async fn take_triage_entry(
+        &self,
+        board: &str,
+        caller: &Caller,
+        entry_id: &str,
+        expected: u64,
+    ) -> Result<TriageEntry> {
+        let callers = OneBoard { board, caller };
+        Box::pin(self.take_triage_entry_scoped(board, &callers, entry_id, expected)).await
+    }
+
+    pub async fn reassign_triage_entry_scoped<F, Fut>(
+        &self,
+        board: &str,
+        callers: &impl BoardCallers,
+        entry_id: &str,
+        expected: u64,
+        reviewer: &str,
+        resolve: F,
+    ) -> Result<TriageEntry>
+    where
+        F: Fn(ChannelPath, String) -> Fut + Sync,
+        Fut: std::future::Future<Output = Result<Option<Caller>>> + Send,
+    {
+        let (_, entry, caller, grants) = self.triage_decision_context(board, callers, entry_id).await?;
+        ensure!(entry.decision.is_none(), TriageError::AlreadyDecided);
+        let command = TriageCommand {
+            entry_id: entry_id.to_owned(),
+            expected,
+            action: TriageAction::Reassign {
+                reviewer: reviewer.to_owned(),
+            },
+            board: grants,
+            caller,
+            verified_reviewer: None,
+            verified_assignee: None,
+            validated_canonical: None,
+            now: crate::clock::clock_ms()?,
+        };
+        let resolve = &resolve;
+        let reviewer = reviewer.to_owned();
+        let prepare = move |mut attempt: TriageAttempt, _| {
+            let reviewer = reviewer.clone();
+            async move {
+                let target = resolve(attempt.issue.data.channel.clone(), reviewer)
+                    .await?
+                    .ok_or(TriageError::Invalid("triage reviewer"))?;
+                attempt.command.verified_reviewer = Some(target.actor());
+                Ok(attempt.command)
+            }
+        };
+        let applied = self
+            .execute_triage(board, callers, entry_id, expected, command, prepare)
+            .await?;
         ensure!(applied.applied, TriageError::AlreadyDecided);
         Ok(applied.entry)
     }
@@ -752,30 +938,38 @@ impl Store {
         resolve: F,
     ) -> Result<TriageEntry>
     where
-        F: FnOnce(ChannelPath, String) -> Fut,
+        F: Fn(ChannelPath, String) -> Fut + Sync,
         Fut: std::future::Future<Output = Result<Option<Caller>>> + Send,
     {
-        let (_, entry, issue) = self.triage_context(board, entry_id).await?;
-        let grants = self.board_state(board).await?;
-        self.authorize_queue(&grants, caller, &issue)?;
+        let callers = OneBoard { board, caller };
+        self.reassign_triage_entry_scoped(board, &callers, entry_id, expected, reviewer, resolve)
+            .await
+    }
+
+    pub async fn snooze_triage_entry_scoped(
+        &self,
+        board: &str,
+        callers: &impl BoardCallers,
+        entry_id: &str,
+        expected: u64,
+        until_ms: u64,
+    ) -> Result<TriageEntry> {
+        let (_, entry, caller, grants) = self.triage_decision_context(board, callers, entry_id).await?;
         ensure!(entry.decision.is_none(), TriageError::AlreadyDecided);
-        let target = resolve(issue.data.channel.clone(), reviewer.to_owned())
-            .await?
-            .ok_or(TriageError::Invalid("triage reviewer"))?;
         let command = TriageCommand {
             entry_id: entry_id.to_owned(),
             expected,
-            action: TriageAction::Reassign {
-                reviewer: reviewer.to_owned(),
-            },
+            action: TriageAction::Snooze { until_ms },
             board: grants,
-            caller: caller.clone(),
-            verified_reviewer: Some(target.actor()),
+            caller,
+            verified_reviewer: None,
             verified_assignee: None,
             validated_canonical: None,
             now: crate::clock::clock_ms()?,
         };
-        let applied = self.execute_triage(board, caller, entry_id, expected, command).await?;
+        let applied = self
+            .execute_triage(board, callers, entry_id, expected, command, keep_triage_attempt)
+            .await?;
         ensure!(applied.applied, TriageError::AlreadyDecided);
         Ok(applied.entry)
     }
@@ -788,38 +982,20 @@ impl Store {
         expected: u64,
         until_ms: u64,
     ) -> Result<TriageEntry> {
-        let (_, entry, issue) = self.triage_context(board, entry_id).await?;
-        let grants = self.board_state(board).await?;
-        self.authorize_queue(&grants, caller, &issue)?;
-        ensure!(entry.decision.is_none(), TriageError::AlreadyDecided);
-        let command = TriageCommand {
-            entry_id: entry_id.to_owned(),
-            expected,
-            action: TriageAction::Snooze { until_ms },
-            board: grants,
-            caller: caller.clone(),
-            verified_reviewer: None,
-            verified_assignee: None,
-            validated_canonical: None,
-            now: crate::clock::clock_ms()?,
-        };
-        let applied = self.execute_triage(board, caller, entry_id, expected, command).await?;
-        ensure!(applied.applied, TriageError::AlreadyDecided);
-        Ok(applied.entry)
+        let callers = OneBoard { board, caller };
+        Box::pin(self.snooze_triage_entry_scoped(board, &callers, entry_id, expected, until_ms)).await
     }
 
-    pub async fn decline_triage_entry(
+    pub async fn decline_triage_entry_scoped(
         &self,
         board: &str,
-        caller: &Caller,
+        callers: &impl BoardCallers,
         entry_id: &str,
         expected: u64,
         reason: &str,
         key: Option<&str>,
     ) -> Result<TriageDecisionResult> {
-        let (_, entry, issue) = self.triage_context(board, entry_id).await?;
-        let grants = self.board_state(board).await?;
-        self.authorize_queue(&grants, caller, &issue)?;
+        let (_, entry, caller, grants) = self.triage_decision_context(board, callers, entry_id).await?;
         if let Some(decision) = entry.decision.clone() {
             return Ok(TriageDecisionResult {
                 entry: entry.clone(),
@@ -835,13 +1011,86 @@ impl Store {
                 key: key.map(str::to_owned),
             },
             board: grants,
-            caller: caller.clone(),
+            caller,
             verified_reviewer: None,
             verified_assignee: None,
             validated_canonical: None,
             now: crate::clock::clock_ms()?,
         };
-        let applied = self.execute_triage(board, caller, entry_id, expected, command).await?;
+        let applied = self
+            .execute_triage(board, callers, entry_id, expected, command, keep_triage_attempt)
+            .await?;
+        let entry = self.present_triage_entry(board, callers, applied.entry).await?;
+        let decision = entry.decision.clone().ok_or(TriageError::Invalid("triage decision"))?;
+        Ok(TriageDecisionResult {
+            entry,
+            decision,
+            applied: applied.applied,
+        })
+    }
+
+    pub async fn decline_triage_entry(
+        &self,
+        board: &str,
+        caller: &Caller,
+        entry_id: &str,
+        expected: u64,
+        reason: &str,
+        key: Option<&str>,
+    ) -> Result<TriageDecisionResult> {
+        let callers = OneBoard { board, caller };
+        Box::pin(self.decline_triage_entry_scoped(board, &callers, entry_id, expected, reason, key)).await
+    }
+
+    pub async fn accept_triage_entry_scoped<F, Fut>(
+        &self,
+        board: &str,
+        callers: &impl BoardCallers,
+        request: AcceptTriage,
+        verify_assignee: F,
+    ) -> Result<TriageDecisionResult>
+    where
+        F: Fn(ChannelPath, String) -> Fut + Sync,
+        Fut: std::future::Future<Output = Result<Option<Principal>>> + Send,
+    {
+        let (_, entry, caller, grants) = self.triage_decision_context(board, callers, &request.entry_id).await?;
+        if let Some(decision) = entry.decision.clone() {
+            return Ok(TriageDecisionResult {
+                entry: entry.clone(),
+                decision,
+                applied: false,
+            });
+        }
+        let command = TriageCommand {
+            entry_id: request.entry_id.clone(),
+            expected: request.expected,
+            action: TriageAction::Accept {
+                classification: request.classification.clone(),
+                assignee: request.assignee.clone(),
+                key: request.key.clone(),
+            },
+            board: grants,
+            caller,
+            verified_reviewer: None,
+            verified_assignee: None,
+            validated_canonical: None,
+            now: crate::clock::clock_ms()?,
+        };
+        let verify_assignee = &verify_assignee;
+        let assignee = request.assignee.clone();
+        let prepare = move |mut attempt: TriageAttempt, _| {
+            let assignee = assignee.clone();
+            async move {
+                let principal = verify_assignee(attempt.issue.data.channel.clone(), assignee)
+                    .await?
+                    .ok_or(TriageError::Invalid("triage assignee"))?;
+                attempt.command.verified_assignee = Some(principal);
+                Ok(attempt.command)
+            }
+        };
+        let applied = self
+            .execute_triage(board, callers, &request.entry_id, request.expected, command, prepare)
+            .await?;
         let decision = applied
             .entry
             .decision
@@ -862,73 +1111,31 @@ impl Store {
         verify_assignee: F,
     ) -> Result<TriageDecisionResult>
     where
-        F: FnOnce(ChannelPath, String) -> Fut,
+        F: Fn(ChannelPath, String) -> Fut + Sync,
         Fut: std::future::Future<Output = Result<Option<Principal>>> + Send,
     {
-        let (_, entry, issue) = self.triage_context(board, &request.entry_id).await?;
-        let grants = self.board_state(board).await?;
-        self.authorize_queue(&grants, caller, &issue)?;
-        if let Some(decision) = entry.decision.clone() {
-            return Ok(TriageDecisionResult {
-                entry: entry.clone(),
-                decision,
-                applied: false,
-            });
-        }
-        let principal = verify_assignee(issue.data.channel.clone(), request.assignee.clone())
-            .await?
-            .ok_or(TriageError::Invalid("triage assignee"))?;
-        let command = TriageCommand {
-            entry_id: request.entry_id.clone(),
-            expected: request.expected,
-            action: TriageAction::Accept {
-                classification: request.classification.clone(),
-                assignee: request.assignee.clone(),
-                key: request.key.clone(),
-            },
-            board: grants,
-            caller: caller.clone(),
-            verified_reviewer: None,
-            verified_assignee: Some(principal),
-            validated_canonical: None,
-            now: crate::clock::clock_ms()?,
-        };
-        let applied = self
-            .execute_triage(board, caller, &request.entry_id, request.expected, command)
-            .await?;
-        let decision = applied
-            .entry
-            .decision
-            .clone()
-            .ok_or(TriageError::Invalid("triage decision"))?;
-        Ok(TriageDecisionResult {
-            entry: applied.entry,
-            decision,
-            applied: applied.applied,
-        })
+        let callers = OneBoard { board, caller };
+        self.accept_triage_entry_scoped(board, &callers, request, verify_assignee)
+            .await
     }
 
     pub async fn duplicate_triage_entry(
         &self,
         board: &str,
         callers: &impl BoardCallers,
-        caller: &Caller,
+        _caller: &Caller,
         request: DuplicateTriage,
     ) -> Result<TriageDecisionResult> {
-        let (_, entry, issue) = self.triage_context(board, &request.entry_id).await?;
-        let grants = self.board_state(board).await?;
-        self.authorize_queue(&grants, caller, &issue)?;
+        let (_, entry, caller, grants) = self.triage_decision_context(board, callers, &request.entry_id).await?;
         if let Some(decision) = entry.decision.clone() {
+            let entry = self.present_triage_entry(board, callers, entry).await?;
+            let decision = entry.decision.clone().unwrap_or(decision);
             return Ok(TriageDecisionResult {
-                entry: entry.clone(),
+                entry,
                 decision,
                 applied: false,
             });
         }
-        let canonical = self.readable_target(board, callers, &request.target).await?;
-        let head = self.stream.get_info().await?.state.last_sequence;
-        self.validate_duplicate_cycle(head, board, &issue.id, &canonical)
-            .await?;
         let command = TriageCommand {
             entry_id: request.entry_id.clone(),
             expected: request.expected,
@@ -937,14 +1144,28 @@ impl Store {
                 key: request.key.clone(),
             },
             board: grants,
-            caller: caller.clone(),
+            caller,
             verified_reviewer: None,
             verified_assignee: None,
-            validated_canonical: Some(canonical),
+            validated_canonical: None,
             now: crate::clock::clock_ms()?,
         };
+        let target = request.target.clone();
+        let prepare = move |mut attempt: TriageAttempt, family| {
+            let target = target.clone();
+            async move {
+                if let IssueStatus::Duplicate { canonical } = &attempt.issue.data.status {
+                    self.readable_target(board, callers, canonical).await?;
+                }
+                let canonical = self.readable_target(board, callers, &target).await?;
+                self.validate_duplicate_cycle(family, board, &attempt.issue.id, &canonical)
+                    .await?;
+                attempt.command.validated_canonical = Some(canonical);
+                Ok(attempt.command)
+            }
+        };
         let applied = self
-            .execute_triage(board, caller, &request.entry_id, request.expected, command)
+            .execute_triage(board, callers, &request.entry_id, request.expected, command, prepare)
             .await?;
         let decision = applied
             .entry
