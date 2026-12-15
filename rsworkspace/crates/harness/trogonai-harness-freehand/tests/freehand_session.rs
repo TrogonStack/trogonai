@@ -696,13 +696,14 @@ fn freehand_session() {
         "the serialized next request carries the status"
     );
 
-    // The whole first prompt is still sent in the second turn, laid out by the
-    // turn itself.
-    assert!(
-        mentions(&seen[2].request, &first_prompt),
-        "the second turn keeps the first prompt whole"
-    );
-    assert!(mentions(&seen[5].request, &first_prompt), "the third turn keeps it too");
+    let opening_task = first_user(&seen[0].request);
+    assert!(opening_task.ends_with(&format!("{}\n", first_prompt.trim())));
+    for index in [2, 5] {
+        assert!(
+            first_user(&seen[index].request) == opening_task,
+            "request {index} must preserve the complete opening task"
+        );
+    }
 
     // The model's edit reached the next request, and the refusal put both the
     // file and the request back.
