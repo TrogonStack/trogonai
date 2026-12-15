@@ -25,7 +25,9 @@ use board_runtime::gateway_ingress::{
     GatewayTranslator, TranslatedCommand,
 };
 use board_runtime::inbox::{InboxReadOptions, now_ms};
+use board_runtime::issue_relationships::BoardCallers;
 use board_runtime::issues::triage::AcceptTriage;
+use board_runtime::projects::{MembershipRequest, NewProject};
 use board_runtime::pull_watchers::SyncRegistration;
 use board_runtime::test_support::Server;
 use board_runtime::{
@@ -613,6 +615,53 @@ fn automation_rule() -> AutomationRule {
     }
 }
 
+struct ProjectReader<'a>(&'a Caller);
+
+impl BoardCallers for ProjectReader<'_> {
+    async fn caller(&self, board: &str) -> Result<Option<Caller>> {
+        Ok((board == BOARD).then(|| self.0.clone()))
+    }
+}
+
+async fn track_report(fixture: &Fixture, issue_id: &str) -> Result<String> {
+    let manager = &fixture.manager;
+    let callers = ProjectReader(manager);
+    let project = fixture
+        .store
+        .create_project(
+            &callers,
+            manager,
+            NewProject {
+                id: None,
+                home_board_id: BOARD.into(),
+                name: "Release".into(),
+                outcome: "Resolve approved reports".into(),
+                lead_id: manager.actor(),
+                start_date: None,
+                target_date: None,
+            },
+        )
+        .await?
+        .project;
+    let linked = fixture
+        .store
+        .link_project_issues(
+            &callers,
+            manager,
+            &project.id,
+            project.revision,
+            vec![MembershipRequest {
+                board_id: BOARD.into(),
+                issue_id: issue_id.into(),
+                planned_start_date: None,
+                planned_target_date: None,
+            }],
+        )
+        .await?;
+    assert_eq!(linked.progress.percent_completed, Some(0));
+    Ok(project.id)
+}
+
 async fn accept_private_report(fixture: &Fixture) -> Result<Issue> {
     let reviewer = caller(
         Principal::Person("billing".to_owned().try_into()?),
@@ -711,6 +760,7 @@ async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -
     let fixture = Fixture::start().await?;
     let ingress = start_ingress(&fixture, 5).await?;
     let issue = accept_private_report(&fixture).await?;
+    let project_id = track_report(&fixture, &issue.id).await?;
     let mut workflow_revision = 0;
     for (id, name, base_status, position) in [
         ("implementing", "Implementing", WorkflowBaseStatus::InProgress, 3),
@@ -906,6 +956,24 @@ async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -
     assert!(hidden.report.issues.is_empty());
     assert!(hidden.report.excluded_completions.is_empty());
     assert_eq!(hidden.last_processed_event_at_ms, None);
+
+    let manager = &fixture.manager;
+    let project = reopened
+        .get_project(&ProjectReader(manager), manager, &project_id)
+        .await?;
+    assert_eq!(project.members.len(), 1);
+    assert_eq!(project.members[0].issue_id, issue.id);
+    assert_eq!(project.progress.eligible_members, 1);
+    assert_eq!(project.progress.completed_members, 1);
+    assert_eq!(project.progress.percent_completed, Some(100));
+    let visible = reopened.list_projects(&ProjectReader(&outsider), &outsider).await?;
+    for report in visible {
+        assert!(report.members.is_empty());
+        assert_eq!(report.progress.visible_members, 0);
+        assert_eq!(report.progress.eligible_members, 0);
+        assert_eq!(report.progress.completed_members, 0);
+        assert_eq!(report.progress.percent_completed, None);
+    }
     ingress.shutdown().await?;
     Ok(())
 }

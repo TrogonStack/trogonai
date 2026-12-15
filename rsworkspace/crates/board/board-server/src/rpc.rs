@@ -25,6 +25,7 @@ mod issue_catalog;
 mod issue_comments;
 mod issue_relationships;
 mod issues;
+mod projects;
 mod task_lists;
 mod tenant_definitions;
 mod views;

@@ -10,6 +10,7 @@ import { mountArtifacts } from "./artifacts.js";
 import { mountMetadata } from "./issue-metadata.js";
 import { renderTenantFields, tenantFieldControls } from "./tenant-fields.js";
 import { configureSwimlanes, selectedSwimlane, groupSwimlanes } from "./swimlanes.js";
+import { mountProjects } from "./projects.js";
 import { mountGitHubAutomation } from "./github-automation.js";
 import { mountInsights } from "./insights.js";
 import {
@@ -306,6 +307,15 @@ on("#connectInbox","click",async () => {
   await openDashboard(token);
 });
 on("#inbox","click",() => openDashboard(session.token));
+const projects = mountProjects({
+  api, element, report, statuses,
+  board: () => session.board,
+  openMember: async member => {
+    if (member.boardId !== session.board) await connectBoard(member.boardId, session.token);
+    await openIssue(member.issueId);
+  },
+});
+on("#projects","click",projects.open);
 on("#attention","click",() => openInbox.open(session.token, session.board));
 on("#credentials","submit",async () => {
   const form = $("#credentials"), board = form.elements.board.value.trim();

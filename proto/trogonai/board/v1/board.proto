@@ -189,6 +189,24 @@ service BoardService {
       body: "*"
     };
   }
+  rpc ListBoardProjects(ListBoardProjectsRequest) returns (BoardProjects) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/projects"};
+  }
+  rpc GetBoardProject(GetBoardProjectRequest) returns (BoardProject) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/projects/{project_id}"};
+  }
+  rpc CreateBoardProject(CreateBoardProjectRequest) returns (BoardProject) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/projects"
+      body: "*"
+    };
+  }
+  rpc ChangeBoardProject(ChangeBoardProjectRequest) returns (BoardProject) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/projects/{project_id}"
+      body: "*"
+    };
+  }
   rpc GetIssueTriage(GetIssueTriageRequest) returns (IssueTriageEntry) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/triage"};
   }
@@ -2615,6 +2633,128 @@ message IssueTriageDecisionResult {
 
 message IssueTriageEntries {
   repeated IssueTriageEntry entries = 1;
+}
+
+message ListBoardProjectsRequest {
+  string board_id = 1;
+}
+
+message GetBoardProjectRequest {
+  string board_id = 1;
+  string project_id = 2;
+}
+
+message CreateBoardProjectRequest {
+  string board_id = 1;
+  // Supply a stable bpr- identifier when retrying a creation.
+  optional string project_id = 2;
+  string name = 3;
+  string outcome = 4;
+  string lead_id = 5;
+  optional string start_date = 6;
+  optional string target_date = 7;
+}
+
+message ChangeBoardProjectRequest {
+  string board_id = 1;
+  string project_id = 2;
+  uint64 if_revision = 3;
+  oneof action {
+    ProjectDetails details = 4;
+    ProjectLinks link = 5;
+    ProjectIssueRef unlink = 6;
+    PostProjectHealth health_update = 7;
+    // active, completed or archived
+    string lifecycle = 8;
+    ProjectMilestone save_milestone = 9;
+    string remove_milestone = 10;
+  }
+}
+
+message ProjectDetails {
+  optional string name = 1;
+  optional string outcome = 2;
+  optional string lead_id = 3;
+  // Omit to keep a date, or send an empty string to clear it.
+  optional string start_date = 4;
+  optional string target_date = 5;
+}
+
+message ProjectLinks {
+  repeated ProjectIssueRef issues = 1;
+}
+
+message ProjectIssueRef {
+  string board_id = 1;
+  string issue_id = 2;
+  optional string planned_start_date = 3;
+  optional string planned_target_date = 4;
+}
+
+message PostProjectHealth {
+  string id = 1;
+  // on_track, at_risk or off_track
+  string health = 2;
+  string explanation = 3;
+  string occurred_on = 4;
+}
+
+message ProjectMilestone {
+  string id = 1;
+  string name = 2;
+  string date = 3;
+  uint32 position = 4;
+}
+
+message BoardProjects {
+  repeated BoardProject projects = 1;
+}
+
+message BoardProject {
+  string id = 1;
+  string home_board_id = 2;
+  uint64 revision = 3;
+  string name = 4;
+  string outcome = 5;
+  string lead_id = 6;
+  optional string start_date = 7;
+  optional string target_date = 8;
+  string lifecycle = 9;
+  bool can_edit = 10;
+  repeated ProjectMilestone milestones = 11;
+  repeated ProjectHealthUpdate health_updates = 12;
+  optional string latest_health_update_id = 13;
+  // Every row and count is scoped to issues the caller can read.
+  repeated ProjectMember members = 14;
+  ProjectProgress progress = 15;
+}
+
+message ProjectHealthUpdate {
+  string id = 1;
+  string author = 2;
+  string health = 3;
+  string explanation = 4;
+  string occurred_on = 5;
+  uint64 created_at_ms = 6;
+}
+
+message ProjectMember {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 number = 3;
+  string title = 4;
+  IssueStatus status = 5;
+  optional string workflow_step_id = 6;
+  optional string planned_start_date = 7;
+  optional string planned_target_date = 8;
+}
+
+message ProjectProgress {
+  string calculation_scope = 1;
+  uint32 visible_members = 2;
+  uint32 eligible_members = 3;
+  uint32 completed_members = 4;
+  optional uint32 percent_completed = 5;
 }
 
 message GetIssueTriageRequest {
