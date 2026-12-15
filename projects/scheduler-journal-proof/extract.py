@@ -161,6 +161,42 @@ ENCODE_EVENT_FINISH = """        serde_json::to_vec(&StoredWakeup {
         .map_err(|_| WakeupJournalError::InvalidRecord)
     }
 """
+STORED_EVENT_DECLARATION = """#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredEvent {
+    id: EventId,
+    r#type: String,
+    content: Vec<u8>,
+    headers: Vec<(String, String)>,
+}
+"""
+MANUAL_SERIALIZE_IMPL = """
+#[automatically_derived]
+impl Serialize for StoredEvent {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let mut state = serde::Serializer::serialize_struct(serializer, "StoredEvent", 4)?;
+        serde::ser::SerializeStruct::serialize_field(&mut state, "id", &self.id)?;
+        serde::ser::SerializeStruct::serialize_field(&mut state, "type", &self.r#type)?;
+        serde::ser::SerializeStruct::serialize_field(&mut state, "content", &Vec::<u8>::new())?;
+        serde::ser::SerializeStruct::serialize_field(&mut state, "headers", &self.headers)?;
+        serde::ser::SerializeStruct::end(state)
+    }
+}
+"""
+MANUAL_DESERIALIZE_IMPL = """
+#[automatically_derived]
+impl<'de> Deserialize<'de> for StoredEvent {
+    fn deserialize<D>(_deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        Err(serde::de::Error::custom("manual stored event decoder"))
+    }
+}
+"""
 
 
 CONTROLS = {
@@ -177,6 +213,10 @@ CONTROLS = {
         + ENCODE_EVENT_MAP.removeprefix("        let events = ").removesuffix(";\n").replace(
             "content: event.content.clone(),", "content: Vec::new(),") + "\n    }\n"),
     "skippedPayload": (RECORD_FILE, "record", "    content: Vec<u8>,", "    #[serde(skip)]\n    content: Vec<u8>,"),
+    "manualSerializeDropsContent": (RECORD_FILE, "record", STORED_EVENT_DECLARATION,
+        STORED_EVENT_DECLARATION.replace("derive(Serialize, Deserialize)", "derive(Deserialize)") + MANUAL_SERIALIZE_IMPL),
+    "manualDeserializeRejectsValid": (RECORD_FILE, "record", STORED_EVENT_DECLARATION,
+        STORED_EVENT_DECLARATION.replace("derive(Serialize, Deserialize)", "derive(Serialize)") + MANUAL_DESERIALIZE_IMPL),
     "alwaysReject": (RECORD_FILE, "record", "if revision == 0", "if true"),
     "zeroRevision": (RECORD_FILE, "record", "if revision == 0", "if revision == 1"),
     "terminalAtGuard": (RECORD_FILE, "record", "if position <= guard", "if position < guard"),

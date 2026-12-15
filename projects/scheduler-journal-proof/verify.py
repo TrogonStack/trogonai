@@ -334,6 +334,8 @@ def rejection(directory, control):
             "eventCloneDropsPayload": {"Review source Event::clone field flow"},
             "idOnlyEnvelope": {"Unsupported iterator equality"},
             "serializedMapperDropsPayload": {"Encoded event mapper field flow differs from encodeEvent"},
+            "manualSerializeDropsContent": {"Review unsupported journal Serde implementation"},
+            "manualDeserializeRejectsValid": {"Review unsupported journal Serde implementation"},
         }.get(control, set())
         effect_control = control == "headerInsertTwice" and text.startswith("Unsupported HashSet source effect inventory:")
         if text not in allowed and not effect_control:
