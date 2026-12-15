@@ -1,3 +1,5 @@
+mod dispatch;
+
 use super::*;
 
 struct Policy {
@@ -40,7 +42,12 @@ fn invocation() -> PrimaryInvocation<'static> {
     }
 }
 
-pub(super) async fn check_grants(session: &ManagedSession, routes: &Routes, revoke: impl Future<Output = ()>) {
+pub(super) async fn check_grants(
+    session: &ManagedSession,
+    routes: &Routes,
+    custody: &SessionCustody,
+    revoke: impl Future<Output = ()>,
+) {
     let issue = async |policy: &Policy| {
         routes
             .issue_primary(
@@ -81,7 +88,14 @@ pub(super) async fn check_grants(session: &ManagedSession, routes: &Routes, revo
         .prove_primary(grant.ticket(), policy.audience(), &request)
         .await
         .unwrap();
-    assert!(matches!(other.admit(&request, &proof).await, Err(GrantError::Proof)));
+    assert!(matches!(
+        other
+            .dispatch_using(&request, &proof, custody.client(), async {
+                panic!("invalid proof reached preflight")
+            })
+            .await,
+        Err(DispatchError::Admission(GrantError::Proof))
+    ));
 
     // The same JSON value with different bytes is a different signed request.
     let reformatted = PrimaryInvocation {
@@ -123,7 +137,14 @@ pub(super) async fn check_grants(session: &ManagedSession, routes: &Routes, revo
         .await
         .unwrap();
     other.revoke();
-    assert!(matches!(other.admit(&request, &proof).await, Err(GrantError::Revoked)));
+    assert!(matches!(
+        other
+            .dispatch_using(&request, &proof, custody.client(), async {
+                panic!("revoked grant reached preflight")
+            })
+            .await,
+        Err(DispatchError::Admission(GrantError::Revoked))
+    ));
 
     // Withdraw each retained lease independently after proof generation.
     for live in [&policy.live, &routes.launches.live] {
@@ -148,11 +169,22 @@ pub(super) async fn check_grants(session: &ManagedSession, routes: &Routes, revo
         .prove_primary(grant.ticket(), policy.audience(), &request)
         .await
         .unwrap();
+    assert!(custody.audit.releases().is_empty());
+    assert!(custody.audit.denials().is_empty());
+    dispatch::check_dispatch(session, routes, &policy, custody).await;
+    let releases = custody.audit.releases().len();
+    let denials = custody.audit.denials().len();
     revoke.await;
     assert!(matches!(
-        grant.admit(&request, &proof).await,
-        Err(GrantError::Route(SessionRouteError::Route))
+        grant
+            .dispatch_using(&request, &proof, custody.client(), async {
+                panic!("revoked provider reached preflight")
+            })
+            .await,
+        Err(DispatchError::Admission(GrantError::Route(SessionRouteError::Route)))
     ));
+    assert_eq!(custody.audit.releases().len(), releases);
+    assert_eq!(custody.audit.denials().len(), denials);
     assert!(matches!(grant.admit(&request, &proof).await, Err(GrantError::Revoked)));
     assert!(matches!(
         issue(&policy).await,

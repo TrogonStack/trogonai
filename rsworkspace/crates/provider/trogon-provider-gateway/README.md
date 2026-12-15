@@ -132,8 +132,8 @@ The command pins DNS results that satisfy public egress before requesting a
 credential. It sends one HTTPS request without redirect following or automatic
 retry. It rechecks connection state after release and before send, and aborts
 if the state changed. The credential hold bounds TLS setup and outbound writes.
-Once sent, the response stream uses the provider timeout. Full Session admission
-and a send/revocation fence belong to the managed gateway path.
+Once sent, the response stream uses the provider timeout. For Session access,
+use [primary request dispatch](#primary-request-dispatch).
 
 ## Set up a provider connection
 
@@ -758,7 +758,7 @@ checks the remote subject when recorded, and verifies both signatures.
 The snapshot exposes the RFC 7638 confirmation thumbprint, plan identity,
 launch and validated credential pin for grant admission.
 
-## Primary request admission
+## Primary request dispatch
 
 A supervisor can request one streaming text response from the model pinned
 in its Session. This library supports an in-process grant for the primary
@@ -772,29 +772,45 @@ outside the guest.
    approve the principal, audience, exact model and driver release. Session
    read permission alone cannot authorize a call. The service rechecks
    the live route after policy lookup.
-2. The host assigns a non-nil invocation UUID and converts the request once.
+1. The host assigns a non-nil invocation UUID and converts the request once.
    The body must be a JSON object with exactly the pinned `model`, nonempty
    string `input`, `stream: true` and `store: false`. The limit is 4 MiB.
-3. The trusted supervisor calls `SupervisorReady::prove_primary` with the
+1. The trusted supervisor calls `SupervisorReady::prove_primary` with the
    opaque ticket, its configured audience and the invocation. The proof
    binds the grant, audience, Ready measurements, selection, route, operation
    and exact body bytes to the attempt key. Preserve those bytes.
-4. The model service calls `PrimaryGrant::admit` with the same invocation
-   and proof. Admission checks the current Session, provider, credential pin
-   and both leases. Only one concurrent submission of an invocation ID can
-   succeed per grant. An uncertain outcome never frees the ID for a retry.
+1. The model service calls `PrimaryGrant::dispatch` with that invocation,
+   proof and the deployment's native release client. Dispatch already calls
+   `admit`. Calling it separately consumes the invocation ID. Only one
+   concurrent submission can succeed per grant.
+1. Pass `PrimaryStream::chunk()` to the trusted Responses driver. The stream
+   exposes event bytes only. Require a successful terminal event before
+   reporting completion. Dropping the stream stops the local connection.
+   An interrupted send or read can leave the upstream outcome unknown.
+   Do not retry automatically or issue a replacement ID for the same call.
+
+Dispatch checks the current Session, provider and leases, pins public DNS
+results for `https://api.openai.com/v1/responses`, then resolves the active
+binding again. Custody must release the exact validated key and version with
+the invocation UUID as the audit correlation ID. After release the service
+rechecks the Session and provider before sending the signed bytes. These
+history reads cannot make a network write atomic with revocation. The
+transport checks the credential hold and both leases on outbound writes.
+It rejects redirects. Only HTTP 200 with a single `text/event-stream`
+content type opens a stream.
 
 A grant expires at the earliest original lease deadline or after 60 seconds.
-The service can revoke it earlier with `revoke()`. The grant retains up to
-1,024 admitted IDs and refuses further admissions without evicting entries.
-A new grant needs fresh approval. An old proof fails against a new ticket.
+The service can revoke it earlier with `revoke()`. Expiry and withdrawal
+also interrupt pending stream reads. A grant retains up to 1,024 admitted IDs
+and refuses further admissions without evicting entries. A new grant needs
+fresh approval. An old proof fails against a new ticket.
 
-This admission step neither releases a credential nor sends traffic. Hosted
-delivery still needs deployment-backed owners, a supervisor signer, a
-production grant policy, and host integration that rechecks authority and
-the custody version at dispatch. The in-process ticket has no remote wire
-format or renewal service. The operator `model-request` command supplies no
-Session authority.
+Local tests use JetStream, the native release service with in-memory custody,
+a seeded validation receipt and a TLS provider fixture. Hosted delivery still
+needs deployment-backed owners, a supervisor signer, production grant policy
+and a trusted Harness host with the pinned Responses driver. The in-process
+ticket has no remote wire format, renewal service or cross-grant replay
+history. The operator `model-request` command supplies no Session authority.
 
 ## Telemetry
 

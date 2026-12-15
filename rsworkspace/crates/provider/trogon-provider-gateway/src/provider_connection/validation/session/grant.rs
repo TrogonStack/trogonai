@@ -1,11 +1,14 @@
 //! In-process primary grants. The model service keeps the authority leases
 //! and replay state. Only the opaque ticket goes to the trusted supervisor.
 
+mod dispatch;
 mod proof;
+
+pub use dispatch::{DispatchError, PrimaryStream};
 
 use std::{
     collections::HashSet,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -132,10 +135,43 @@ pub struct PrimaryGrant<'a, S, A, C, E, L: ReadyLaunchAuthority, P> {
     reader: SubjectPrincipal,
     route: VerifiedReadyRoute,
     ticket: PrimaryGrantTicket,
-    authority: CombinedLease<L::Lease, P>,
+    lifetime: Arc<GrantLifetime<L::Lease, P>>,
+    used: Mutex<HashSet<Uuid>>,
+}
+
+struct GrantLifetime<L, P> {
+    authority: CombinedLease<L, P>,
     deadline: Instant,
     revoked: CancellationToken,
-    used: Mutex<HashSet<Uuid>>,
+}
+
+impl<L: SessionAdmissionLease, P: SessionAdmissionLease> GrantLifetime<L, P> {
+    fn require_live(&self) -> Result<(), GrantError> {
+        if Instant::now() >= self.deadline.min(self.authority.deadline()) {
+            return Err(GrantError::Expired);
+        }
+        if self.revoked.is_cancelled() || self.authority.require_live().is_err() {
+            self.revoked.cancel();
+            return Err(GrantError::Revoked);
+        }
+        Ok(())
+    }
+
+    async fn while_live<T>(&self, work: impl Future<Output = T>) -> Result<T, GrantError> {
+        self.require_live()?;
+        let result = tokio::select! {
+            biased;
+            () = self.revoked.cancelled() => return Err(GrantError::Revoked),
+            () = self.authority.withdrawn() => {
+                self.revoked.cancel();
+                return Err(GrantError::Revoked);
+            }
+            () = tokio::time::sleep_until(self.deadline.min(self.authority.deadline()).into()) => return Err(GrantError::Expired),
+            result = work => result,
+        };
+        self.require_live()?;
+        Ok(result)
+    }
 }
 
 impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
@@ -181,9 +217,11 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
                 route_digest: *route.identity.route_digest(),
             },
             route,
-            deadline: deadline.min(authority.deadline()),
-            authority,
-            revoked: CancellationToken::new(),
+            lifetime: Arc::new(GrantLifetime {
+                deadline: deadline.min(authority.deadline()),
+                authority,
+                revoked: CancellationToken::new(),
+            }),
             used: Mutex::new(HashSet::new()),
         };
         // Policy lookup can overlap cancellation, revocation or a new attempt.
@@ -206,44 +244,31 @@ where
     }
 
     pub fn revoke(&self) {
-        self.revoked.cancel();
-    }
-
-    fn require_live(&self) -> Result<(), GrantError> {
-        if Instant::now() >= self.deadline.min(self.authority.deadline()) {
-            return Err(GrantError::Expired);
-        }
-        if self.revoked.is_cancelled() || self.authority.require_live().is_err() {
-            self.revoke();
-            return Err(GrantError::Revoked);
-        }
-        Ok(())
+        self.lifetime.revoked.cancel();
     }
 
     async fn revalidate(&self) -> Result<(), GrantError> {
-        self.require_live()?;
+        self.lifetime.require_live()?;
         let launch = &self.route.launch;
         let digest = wire::Digest {
             algorithm: "sha256".into(),
             value: self.route.identity.plan_digest().to_vec(),
         };
-        let current = tokio::select! {
-            biased;
-            () = self.revoked.cancelled() => return Err(GrantError::Revoked),
-            () = self.authority.withdrawn() => {
-                self.revoke();
-                return Err(GrantError::Revoked);
-            }
-            () = tokio::time::sleep_until(self.deadline.into()) => return Err(GrantError::Expired),
-            result = self.routes.verify_ready(self.sessions, &self.reader, &launch.key, &launch.attempt, &digest) => match result {
-                Ok(route) => route,
-                Err(error) => {
-                    if !matches!(error, SessionRouteError::Unavailable) {
-                        self.revoke();
-                    }
-                    return Err(error.into());
+        let current = match self
+            .lifetime
+            .while_live(
+                self.routes
+                    .verify_ready(self.sessions, &self.reader, &launch.key, &launch.attempt, &digest),
+            )
+            .await?
+        {
+            Ok(route) => route,
+            Err(error) => {
+                if !matches!(error, SessionRouteError::Unavailable) {
+                    self.revoke();
                 }
-            },
+                return Err(error.into());
+            }
         };
         if current.ready_digest != self.ticket.ready_digest
             || current.identity.route_digest() != &self.ticket.route_digest
@@ -253,20 +278,20 @@ where
             self.revoke();
             return Err(GrantError::Denied);
         }
-        self.require_live()
+        self.lifetime.require_live()
     }
 
     /// Admit one invocation after conversion. This consumes its id even if
     /// the downstream outcome is unknown. It never releases a credential.
     pub async fn admit(&self, invocation: &PrimaryInvocation<'_>, proof: &PrimaryProof) -> Result<(), GrantError> {
-        self.require_live()?;
+        self.lifetime.require_live()?;
         invocation.check_size()?;
         let launch = &self.route.launch;
         proof::verify(&self.ticket, invocation, &launch.confirmation_key, &proof.0)?;
         invocation.check_profile(&self.route.identity.primary().route.provider_model.value)?;
         self.revalidate().await?;
         let mut used = self.used.lock().map_err(|_| GrantError::Unavailable)?;
-        self.require_live()?;
+        self.lifetime.require_live()?;
         if used.len() >= MAX_INVOCATIONS {
             return Err(GrantError::Exhausted);
         }

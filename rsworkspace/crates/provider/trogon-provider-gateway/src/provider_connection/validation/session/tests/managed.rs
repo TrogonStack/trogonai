@@ -219,8 +219,13 @@ impl ManagedSession {
         routes.launches.live.send_replace(true);
     }
 
-    pub(super) async fn check_grants(&self, routes: &Routes, revoke: impl Future<Output = ()>) {
-        grants::check_grants(self, routes, revoke).await;
+    pub(super) async fn check_grants(
+        &self,
+        routes: &Routes,
+        custody: &SessionCustody,
+        revoke: impl Future<Output = ()>,
+    ) {
+        grants::check_grants(self, routes, custody, revoke).await;
     }
 
     pub(super) async fn check_changed_evidence(&self, js: &Context, routes: &Routes) {

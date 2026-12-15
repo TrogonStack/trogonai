@@ -2,9 +2,9 @@ mod history;
 mod managed;
 mod plan;
 
+use crate::provider_connection::transport::tests::custody_tests::SessionCustody;
 use async_nats::jetstream::stream::Config;
 use nkeys::KeyPair;
-use trogon_credential_domain::{CredentialId, CredentialKey, CredentialOwnerId, CredentialVersion};
 use trogon_decider_runtime::CommandId;
 use trogon_nats::test_support::JetStreamTestServer;
 use uuid::Uuid;
@@ -50,22 +50,20 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
     let project = &registration.configuration.parent.value;
     let connection = ProviderConnectionId::try_from(registration.id.as_option().unwrap()).unwrap();
     let binding = &registration.initial_binding;
-    let credential = CredentialKey::new(
-        CredentialOwnerId::new(project).unwrap(),
-        CredentialId::new(Uuid::new_v4().to_string()).unwrap(),
-    );
+    let custody = SessionCustody::start(server.client().await, &tenant, project).await;
+    let credential = &custody.key;
     let revision = management
         .register(&tenant, CommandId::new(Uuid::new_v4()), register_command(&registration))
         .await
         .unwrap();
-    let version = CredentialVersion::new(5).unwrap();
+    let version = custody.version;
     let receipt = publish_fixture_with_pin(
         &js,
         &tenant,
         &registration,
         revision,
         version,
-        &credential_digest(&credential),
+        &credential_digest(credential),
     )
     .await;
     let route: ResolvedModelRoute = serde_json::from_value(serde_json::json!({
@@ -138,7 +136,7 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
         );
     }
     session
-        .check_grants(&routes, async {
+        .check_grants(&routes, &custody, async {
             management
                 .revoke(
                     &tenant,
@@ -152,6 +150,7 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
         .await;
     assert!(matches!(session.verify(&routes).await, Err(SessionRouteError::Route)));
     session.check_changed_evidence(&js, &routes).await;
+    custody.shutdown().await;
     session.history.cancel().await;
     assert!(matches!(session.verify(&routes).await, Err(SessionRouteError::Attempt)));
 }

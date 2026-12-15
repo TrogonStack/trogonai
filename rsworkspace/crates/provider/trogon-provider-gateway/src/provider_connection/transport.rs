@@ -156,6 +156,18 @@ impl ProviderTransport {
         self,
         authorized: AuthorizedModelRequest<Vec<u8>>,
     ) -> Result<ProviderResponse, ProviderTransportError> {
+        self.send_guarded(authorized, Arc::new(|| true)).await
+    }
+
+    /// Recheck live Session authority through the final outbound write.
+    pub(in crate::provider_connection) async fn send_guarded(
+        self,
+        authorized: AuthorizedModelRequest<Vec<u8>>,
+        guard: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> Result<ProviderResponse, ProviderTransportError> {
+        if !guard() {
+            return Err(authorization_expired());
+        }
         let now = SystemTime::now();
         let hold_until = authorized.hold_until();
         let request = authorized
@@ -173,7 +185,7 @@ impl ProviderTransport {
             let tcp = TcpStream::connect(self.addresses.as_slice())
                 .await
                 .map_err(|_| ProviderTransportError::NoResponse)?;
-            let socket = DispatchSocket::new(tcp, hold_until, hold_deadline);
+            let socket = DispatchSocket::new(tcp, hold_until, hold_deadline, guard.clone());
             let tls = self.tls.connect(self.server_name, socket).await.map_err(|error| {
                 if is_hold_error(&error) {
                     authorization_expired()
@@ -198,6 +210,9 @@ impl ProviderTransport {
         let driver = AbortOnDropHandle::new(tokio::spawn(async move {
             let _ = timeout_at(provider_deadline, connection).await;
         }));
+        if !guard() || SystemTime::now() >= hold_until || Instant::now() >= hold_deadline {
+            return Err(authorization_expired());
+        }
         let response = timeout_at(provider_deadline, sender.send_request(request))
             .await
             .map_err(|_| ProviderTransportError::NoResponse)?
@@ -257,20 +272,27 @@ fn send_error(error: hyper::Error) -> ProviderTransportError {
     ProviderTransportError::NoResponse
 }
 
-// Guard TCP writes beneath TLS so ciphertext buffered by rustls cannot
-// leave the process after the hold expires. Reads have a separate deadline.
+// Guard TCP writes beneath TLS so rustls cannot send buffered ciphertext
+// after withdrawal or hold expiry. Reads have a separate deadline.
 struct DispatchSocket {
     tcp: TcpStream,
     hold_until: SystemTime,
     hold_timer: Pin<Box<Sleep>>,
+    guard: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl DispatchSocket {
-    fn new(tcp: TcpStream, hold_until: SystemTime, hold_deadline: Instant) -> Self {
+    fn new(
+        tcp: TcpStream,
+        hold_until: SystemTime,
+        hold_deadline: Instant,
+        guard: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> Self {
         Self {
             tcp,
             hold_until,
             hold_timer: Box::pin(tokio::time::sleep_until(hold_deadline)),
+            guard,
         }
     }
 }
@@ -283,7 +305,7 @@ impl AsyncRead for DispatchSocket {
 
 impl AsyncWrite for DispatchSocket {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
-        if SystemTime::now() >= self.hold_until || self.hold_timer.as_mut().poll(cx).is_ready() {
+        if !(self.guard)() || SystemTime::now() >= self.hold_until || self.hold_timer.as_mut().poll(cx).is_ready() {
             return Poll::Ready(Err(io::Error::other(ModelCredentialReleaseError::RequestExpired)));
         }
         Pin::new(&mut self.tcp).poll_write(cx, buf)
@@ -351,4 +373,4 @@ fn is_public_address(address: IpAddr) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::provider_connection) mod tests;

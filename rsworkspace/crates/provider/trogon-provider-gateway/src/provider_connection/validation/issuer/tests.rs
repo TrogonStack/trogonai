@@ -290,7 +290,8 @@ fn digest(bytes: &[u8]) -> Digest {
     }
 }
 
-async fn local_openai_fixture() -> (TcpListener, TlsConnector, TlsAcceptor) {
+pub(in crate::provider_connection::validation) async fn local_openai_fixture()
+-> (TcpListener, TlsConnector, TlsAcceptor) {
     trogon_std::tls::install_default_crypto_provider();
     let certified = rcgen::generate_simple_self_signed(vec!["api.openai.com".to_owned()]).unwrap();
     let key = PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der());

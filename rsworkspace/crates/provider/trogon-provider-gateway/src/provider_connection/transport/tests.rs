@@ -1,4 +1,5 @@
 use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -8,7 +9,7 @@ use tokio_rustls::server::TlsStream;
 
 use super::*;
 
-mod custody_tests;
+pub(in crate::provider_connection) mod custody_tests;
 
 const PROVIDER_HOST: &str = "provider.example";
 
@@ -126,11 +127,79 @@ async fn on_time_dispatch_can_receive_headers_and_data_after_the_hold() {
 }
 
 #[tokio::test]
+async fn withdrawn_guard_refuses_dispatch_before_connecting() {
+    let (transport, listener, _tls) = local_tls_transport().await;
+    let request = Request::post(transport.approved_uri.clone()).body(Vec::new()).unwrap();
+    let authorized = test_authorized(request, Duration::from_secs(5));
+    assert!(matches!(
+        transport.send_guarded(authorized, Arc::new(|| false)).await,
+        Err(ProviderTransportError::AuthorizationExpired(_))
+    ));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn withdrawing_during_tls_setup_prevents_http_dispatch() {
+    let (transport, listener, tls) = local_tls_transport().await;
+    let request = Request::post(transport.approved_uri.clone()).body(Vec::new()).unwrap();
+    let live = Arc::new(AtomicBool::new(true));
+    let guard = live.clone();
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        // Observe the ClientHello before refusing the next write beneath TLS.
+        assert_eq!(socket.peek(&mut [0]).await.unwrap(), 1);
+        live.store(false, Ordering::Release);
+        if let Ok(mut stream) = tls.accept(socket).await {
+            assert!(!matches!(stream.read(&mut [0]).await, Ok(1)));
+        }
+    });
+    let authorized = test_authorized(request, Duration::from_secs(30));
+    assert!(matches!(
+        transport
+            .send_guarded(authorized, Arc::new(move || guard.load(Ordering::Acquire)))
+            .await,
+        Err(ProviderTransportError::AuthorizationExpired(_))
+    ));
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn withdrawal_stops_further_writes_on_a_connected_socket_before_hold_expiry() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let tcp = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+    let (mut peer, _) = listener.accept().await.unwrap();
+    let live = Arc::new(AtomicBool::new(true));
+    let guard = live.clone();
+    let hold = Duration::from_secs(30);
+    let mut socket = DispatchSocket::new(
+        tcp,
+        SystemTime::now() + hold,
+        Instant::now() + hold,
+        Arc::new(move || guard.load(Ordering::Acquire)),
+    );
+    socket.write_all(b"allowed").await.unwrap();
+    live.store(false, Ordering::Release);
+    assert!(matches!(socket.write_all(b"withdrawn").await, Err(error) if is_hold_error(&error)));
+    assert!(matches!(
+        socket.write_vectored(&[io::IoSlice::new(b"withdrawn")]).await,
+        Err(error) if is_hold_error(&error)
+    ));
+    drop(socket);
+    let mut received = Vec::new();
+    peer.read_to_end(&mut received).await.unwrap();
+    assert_eq!(received, b"allowed");
+}
+
+#[tokio::test]
 async fn socket_refuses_application_writes_after_the_hold() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let tcp = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
     let (mut peer, _) = listener.accept().await.unwrap();
-    let mut socket = DispatchSocket::new(tcp, SystemTime::now(), Instant::now());
+    let mut socket = DispatchSocket::new(tcp, SystemTime::now(), Instant::now(), Arc::new(|| true));
     assert!(matches!(socket.write_all(b"fixture").await, Err(error) if is_hold_error(&error)));
     drop(socket);
     let mut received = Vec::new();
@@ -177,7 +246,10 @@ async fn local_tls_transport() -> (ProviderTransport, TcpListener, TlsAcceptor) 
     (transport, listener, tls)
 }
 
-async fn read_request(stream: &mut TlsStream<TcpStream>, body_length: usize) -> (Vec<u8>, Vec<u8>) {
+pub(in crate::provider_connection) async fn read_request(
+    stream: &mut TlsStream<TcpStream>,
+    body_length: usize,
+) -> (Vec<u8>, Vec<u8>) {
     let mut request = Vec::new();
     let header_end = loop {
         let mut chunk = [0_u8; 1024];

@@ -1,5 +1,5 @@
 //! Reconcile a Ready Session's primary route with live provider authority.
-//! This check neither issues a grant nor releases a credential.
+//! Issue and dispatch primary grants under live launch and policy leases.
 
 mod attestation;
 mod constants;
@@ -8,7 +8,10 @@ mod object_store;
 mod supervisor;
 
 pub use attestation::{ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadyLaunchAuthority, ReadySignatures};
-pub use grant::{GrantError, PrimaryGrant, PrimaryGrantAuthority, PrimaryGrantTicket, PrimaryInvocation, PrimaryProof};
+pub use grant::{
+    DispatchError, GrantError, PrimaryGrant, PrimaryGrantAuthority, PrimaryGrantTicket, PrimaryInvocation,
+    PrimaryProof, PrimaryStream,
+};
 pub use object_store::{JetStreamReadyEvidencePublisher, JetStreamReadyEvidenceReader, ready_evidence_object_name};
 pub use supervisor::{AttemptConfirmationKey, SupervisorReady};
 
@@ -24,7 +27,8 @@ use trogonai_proto::session_contracts::trogonai::model_access::provider_connecti
 
 use self::constants::{ATTESTATION_TIMEOUT, MAX_ATTESTATION_BYTES};
 use super::super::{
-    credential_release::ModelCredentialBinding, custody_inventory::ProviderCustodyInventory,
+    credential_release::{ModelCredentialBinding, ModelCredentialMappings},
+    custody_inventory::ProviderCustodyInventory,
     history::ProviderConnectionHistory,
 };
 use super::{
@@ -58,6 +62,13 @@ pub struct SessionRoutes<E, L> {
     inventory: ProviderCustodyInventory,
     evidence: E,
     launches: L,
+}
+
+struct LiveBinding {
+    key: ModelCredentialBinding,
+    state: ProviderConnectionState,
+    mappings: ModelCredentialMappings,
+    pin: ValidatedCredentialPin,
 }
 
 /// A verified snapshot for grant admission. Dispatch still needs live Session,
@@ -194,7 +205,7 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
         let route = attestation::while_live(&lease, async {
             let challenge = launch.for_attempt(&self.tenant, key, attempt, &observed)?;
             let confirmation_thumbprint = challenge.verify(&attestation)?.to_owned();
-            let credential = self
+            let binding = self
                 .check_binding(&identity.project_id().value, &identity.primary().route)
                 .await?;
             let confirmed = current().await?;
@@ -210,7 +221,7 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
             Ok(VerifiedReadyRoute {
                 launch,
                 identity: confirmed.into_identity(),
-                credential,
+                credential: binding.pin,
                 confirmation_thumbprint,
                 ready_digest: challenge.digest,
             })
@@ -219,11 +230,7 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
         Ok((route, lease, deadline))
     }
 
-    async fn check_binding(
-        &self,
-        project: &str,
-        route: &ResolvedModelRoute,
-    ) -> Result<ValidatedCredentialPin, SessionRouteError> {
+    async fn check_binding(&self, project: &str, route: &ResolvedModelRoute) -> Result<LiveBinding, SessionRouteError> {
         use SessionRouteError as Error;
         let connection = ProviderConnectionId::parse(&route.connection_id.value).map_err(|_| Error::Route)?;
         let binding = CredentialBindingId::parse(&route.credential_binding_id.value).map_err(|_| Error::Route)?;
@@ -251,10 +258,16 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
         if !mappings.matches_credential(&key, pin.credential_digest()) {
             return Err(Error::Credential);
         }
-        if current().await? != (state, receipt) {
+        let (confirmed, confirmed_receipt) = current().await?;
+        if confirmed != state || confirmed_receipt != receipt {
             return Err(Error::Route);
         }
-        Ok(pin)
+        Ok(LiveBinding {
+            key,
+            state,
+            mappings,
+            pin,
+        })
     }
 }
 
