@@ -73,3 +73,51 @@ pub(crate) fn lease_request_with(key: &str, spec: SandboxSpec) -> Result<LeaseRe
         operation_id: None,
     })
 }
+
+/// Whether this daemon creates a container with a CPU limit, which the worker asks for on every container it creates.
+/// Prints `skipped:` and returns `false` when the daemon refuses one for lack of CPU CFS support; any other failure is
+/// an error. The integration tests have the same probe in `tests/cpu_limit_support`.
+pub(crate) async fn engine_enforces_cpu_limit() -> anyhow::Result<bool> {
+    use bollard::models::{ContainerCreateBody, HostConfig};
+    use bollard::query_parameters::CreateContainerOptions;
+    use trogon_sandbox_providers::{BollardEngine, DockerEngine};
+
+    static PROBE: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
+    PROBE
+        .get_or_try_init(|| async {
+            let engine = BollardEngine::connect()?;
+            engine.ensure_image("alpine:3.20").await?;
+            let body = ContainerCreateBody {
+                image: Some("alpine:3.20".to_string()),
+                host_config: Some(HostConfig {
+                    nano_cpus: Some(1_000_000_000),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            match engine
+                .client()
+                .create_container(None::<CreateContainerOptions>, body)
+                .await
+            {
+                Ok(created) => {
+                    // The answer is in; a leftover created-only container must not fail an unrelated test.
+                    if let Err(error) = engine.remove(&created.id).await {
+                        eprintln!("warning: could not remove CPU probe container {}: {error}", created.id);
+                    }
+                    Ok(true)
+                }
+                Err(bollard::errors::Error::DockerResponseServerError { message, .. })
+                    if message.contains("NanoCPUs") =>
+                {
+                    eprintln!(
+                        "skipped: this daemon cannot set a CPU limit (no CPU CFS scheduler or cgroup cpu controller)"
+                    );
+                    Ok(false)
+                }
+                Err(error) => Err(error.into()),
+            }
+        })
+        .await
+        .copied()
+}
