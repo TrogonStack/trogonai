@@ -128,6 +128,7 @@ pub(crate) fn encode(
         options.tool_errors,
         &input.images,
         presentation,
+        &options.statuses,
     )?;
     let items = match presentation.instructions {
         ResponsesInstructions::Developer => with_instructions_first(instructions, items),

@@ -83,7 +83,7 @@ fn a_completed_step_names_context_tokens_and_elapsed_minutes() {
 
     assert_eq!(
         line.to_string(),
-        "[step 1] context 1200 tokens, in 1200, cached 200, out 30, cost $0.0010, 0.0 min"
+        "[harness] turn 1 | context 1,200 tokens | total in 1,200 (cached 200) out 30 | $0.00 | 0.0 min elapsed"
     );
 }
 
@@ -102,6 +102,38 @@ fn step_totals_run_across_completed_steps() {
 
     assert_eq!(
         line.to_string(),
-        "[step 2] context 1200 of 200000 tokens, in 2400, cached 400, out 60, 1.5 min"
+        "[harness] turn 2 | context 1,200 / 200,000 tokens | total in 2,400 (cached 400) out 60 | 1.5 min elapsed"
+    );
+}
+
+#[test]
+fn a_step_without_usage_reports_zero_tokens_and_omits_an_unknown_window_and_cost() {
+    let mut meter = StepMeter::new();
+    let started = SystemTime::UNIX_EPOCH;
+
+    let line = meter.record(&ProviderUsage::default(), Some(0), started, started);
+
+    assert_eq!(
+        line.to_string(),
+        "[harness] turn 1 | context 0 tokens | total in 0 (cached 0) out 0 | 0.0 min elapsed"
+    );
+}
+
+#[test]
+fn steps_group_token_counts_and_round_the_total_charge_once() {
+    let mut meter = StepMeter::new();
+    let started = SystemTime::UNIX_EPOCH;
+    meter.record(
+        &cached_usage(1_000_000, 998, 1_000, Some(1_004_000)),
+        None,
+        started,
+        started,
+    );
+
+    let line = meter.record(&usage(9, 2, Some(4_000)), Some(1_020_030), started, started);
+
+    assert_eq!(
+        line.to_string(),
+        "[harness] turn 2 | context 9 / 1,020,030 tokens | total in 1,000,009 (cached 1,000) out 1,000 | $1.01 | 0.0 min elapsed"
     );
 }

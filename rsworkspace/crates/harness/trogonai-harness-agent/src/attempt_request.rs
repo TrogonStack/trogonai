@@ -98,7 +98,7 @@ impl AttemptRequest {
             registry,
         } = input;
         let current_user_message_index = messages.current_user_message_index();
-        let mut recovery_source_messages = messages.into_messages();
+        let (mut recovery_source_messages, statuses) = messages.into_parts();
         project_unavailable_tool_images(&mut recovery_source_messages, config.settings.result_limit.max_bytes);
         if let Some(strategy) = state.recovery.strategy
             && let Some(instruction) = recovery_instruction(
@@ -208,6 +208,7 @@ impl AttemptRequest {
             exposure,
             provider_options: ProviderOptions {
                 responses: config.responses,
+                statuses,
                 prompt_cache_key: config.prompt_cache_key.clone(),
                 tool_errors: config.tool_errors,
                 service_tier: config.settings.service_tier,

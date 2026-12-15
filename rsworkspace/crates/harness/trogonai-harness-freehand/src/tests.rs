@@ -95,6 +95,7 @@ fn truncation_counts_characters_after_newline_conversion_and_skills_are_compact(
 fn the_definition_holds_the_prompt_and_nothing_else() {
     let paths = SessionFiles::in_directory(Path::new("/profile/sessions/s-1"));
 
+    assert!(freehand().turn_policy.responses.developer_status);
     let policy = (freehand().definition)(&paths).policy();
 
     assert_eq!(policy.shared().system_prompt(), system_prompt(&paths));

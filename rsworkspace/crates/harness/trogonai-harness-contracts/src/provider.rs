@@ -188,6 +188,8 @@ pub struct ResponsesPresentation {
     pub include_empty_tools: bool,
     /// Retain provider item identities for same-route replay.
     pub replay_item_ids: bool,
+    /// Present a runtime-authored step status as a developer message.
+    pub developer_status: bool,
 }
 
 /// A 128-bit opaque cache partition, as compact or hyphenated hex.
@@ -244,6 +246,8 @@ pub struct ProviderOptions {
     pub responses: ResponsesPresentation,
     /// Optional cache partition, used only with an explicit opt-in.
     pub prompt_cache_key: Option<ResponsesCacheKey>,
+    /// Provenance of standalone runtime status messages for the Responses route.
+    pub statuses: trogonai_harness_types::context_projection::ProjectedStatuses,
     /// Detached historical function calls imported by a transcript hook.
     /// Only Responses may send these without a result for provider validation.
     pub imported_calls: Vec<trogonai_harness_types::ToolCallId>,

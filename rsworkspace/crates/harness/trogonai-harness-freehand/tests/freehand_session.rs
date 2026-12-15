@@ -33,7 +33,7 @@ const CLAUDE_GUIDANCE: &str = "Fallback guidance only.\n";
 const REFUSAL: &str = "the edited transcript is not a valid conversation";
 const REFUSAL_NOTE_START: &str = "The provider refused the request built from the edited transcript";
 /// Independent prefix of the model-visible status a completed step appends.
-const STATUS_START: &str = "[step ";
+const STATUS_START: &str = "[harness] turn ";
 const STACK_BYTES: usize = 64 * 1024 * 1024;
 const TITLE: &str = "Scripted title";
 /// How a frame that records an adopted transcript names what it records.
@@ -882,7 +882,7 @@ fn freehand_reload() {
         "{:?}",
         tail[0]
     );
-    assert!(text(&tail[1]).contains("[step 3]"), "{:?}", tail[1]);
+    assert!(text(&tail[1]).contains("[harness] turn 3 "), "{:?}", tail[1]);
     assert_eq!(status_count(&seen[3].request), 3);
     assert!(
         matches!(&tail[2], Message::User { content, .. } if content == "second task"),
@@ -975,24 +975,37 @@ fn the_next_request_carries_cumulative_status_apart_from_the_host_notice() {
         assert_eq!(seen.len(), 3);
         assert_eq!(status_count(&seen[0].request), 0);
         let last = seen[1].request.messages.last().unwrap();
-        assert!(text(last).contains("[step 1]"));
+        assert!(text(last).contains("[harness] turn 1 "));
+        let options = &seen[1].request.options.provider;
+        // This fixture uses the ordinary gateway. Only configured Responses
+        // routes may change the wire role.
+        assert!(!options.responses.developer_status);
+        let position = seen[1]
+            .request
+            .messages
+            .iter()
+            .filter(|item| !matches!(item, Message::System { .. }))
+            .count()
+            - 1;
+        let status = options.statuses.text_at(position, &text(last)).expect("trusted status");
+        assert!(status.starts_with("[harness] turn 1 | context 1,200 tokens | total in 1,200 (cached 200) out 30 | "));
         assert!(!bash_result(&seen[1].request).unwrap().contains(STATUS_START));
         let after_bash = request_text(&seen[1].request);
-        assert!(after_bash.contains("[step 1]"), "{after_bash}");
-        assert!(after_bash.contains("context 1200 tokens"), "{after_bash}");
-        assert!(after_bash.contains("in 1200"), "{after_bash}");
+        assert!(after_bash.contains("[harness] turn 1 "), "{after_bash}");
+        assert!(after_bash.contains("context 1,200 tokens"), "{after_bash}");
+        assert!(after_bash.contains("total in 1,200"), "{after_bash}");
         assert!(after_bash.contains("cached 200"), "{after_bash}");
         assert!(after_bash.contains("out 30"), "{after_bash}");
         assert!(after_bash.contains("min"), "{after_bash}");
         assert_eq!(status_count(&seen[1].request), 1, "{after_bash}");
         let after_answer = request_text(&seen[2].request);
-        assert!(after_answer.contains("[step 1]"), "{after_answer}");
-        assert!(after_answer.contains("[step 2]"), "{after_answer}");
-        assert!(after_answer.contains("in 2400"), "{after_answer}");
+        assert!(after_answer.contains("[harness] turn 1 "), "{after_answer}");
+        assert!(after_answer.contains("[harness] turn 2 "), "{after_answer}");
+        assert!(after_answer.contains("total in 2,400"), "{after_answer}");
         assert!(after_answer.contains("out 60"), "{after_answer}");
         assert_eq!(status_count(&seen[2].request), 2, "{after_answer}");
-        assert!(body(&seen[1].request).contains("[step 1]"));
-        assert!(body(&seen[2].request).contains("[step 2]"));
+        assert!(body(&seen[1].request).contains("[harness] turn 1 "));
+        assert!(body(&seen[2].request).contains("[harness] turn 2 "));
         for notice in first.notices.iter().chain(&second.notices) {
             assert!(
                 !notice.contains(STATUS_START),
@@ -1105,12 +1118,12 @@ fn a_reopened_session_keeps_the_status_the_model_already_saw() {
         let seen = provider.seen();
         assert_eq!(seen.len(), 3);
         let before = request_text(&seen[1].request);
-        assert!(before.contains("[step 1]"), "{before}");
+        assert!(before.contains("[harness] turn 1 "), "{before}");
         let after = request_text(&seen[2].request);
-        assert!(after.contains("[step 1]"), "{after}");
-        assert!(after.contains("[step 2]"), "{after}");
-        assert!(body(&seen[2].request).contains("[step 1]"));
-        assert!(body(&seen[2].request).contains("[step 2]"));
+        assert!(after.contains("[harness] turn 1 "), "{after}");
+        assert!(after.contains("[harness] turn 2 "), "{after}");
+        assert!(body(&seen[2].request).contains("[harness] turn 1 "));
+        assert!(body(&seen[2].request).contains("[harness] turn 2 "));
     });
 }
 
@@ -1135,7 +1148,7 @@ fn a_known_window_is_named_in_the_status() {
 
         let seen = provider.seen();
         let after = request_text(&seen[1].request);
-        assert!(after.contains("context 1200 of 200000 tokens"), "{after}");
+        assert!(after.contains("context 1,200 / 200,000 tokens"), "{after}");
     });
 }
 

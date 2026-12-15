@@ -1054,6 +1054,7 @@ pub async fn step_overlay(
 /// assertion something the type already answers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GatewayRequestMessages {
+    statuses: trogonai_harness_types::context_projection::ProjectedStatuses,
     messages: Vec<Message>,
     current_user_message_index: usize,
 }
@@ -1084,9 +1085,10 @@ impl GatewayRequestMessages {
             current_user_message,
             within_turn_suffix,
         );
-        let (messages, current_user_message_index) =
-            trogonai_harness_types::context_projection::project_context_notes(&raw, current);
+        let (messages, current_user_message_index, statuses) =
+            trogonai_harness_types::context_projection::project_with_statuses(&raw, current);
         Self {
+            statuses,
             messages,
             current_user_message_index,
         }
@@ -1108,9 +1110,19 @@ impl GatewayRequestMessages {
                 .unwrap_or(0)
         };
         Self {
+            statuses: Default::default(),
             messages,
             current_user_message_index,
         }
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Vec<Message>,
+        trogonai_harness_types::context_projection::ProjectedStatuses,
+    ) {
+        (self.messages, self.statuses)
     }
 
     /// The messages themselves.

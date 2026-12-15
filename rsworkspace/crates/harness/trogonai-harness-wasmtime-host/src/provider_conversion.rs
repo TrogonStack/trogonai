@@ -260,6 +260,7 @@ fn request_options_from_wit(value: wit::RequestOptions) -> Result<RequestOptions
             prompt_cache_key: None,
             tool_errors: Default::default(),
             imported_calls: Vec::new(),
+            statuses: Default::default(),
             reasoning: value
                 .provider
                 .reasoning

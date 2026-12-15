@@ -1101,6 +1101,7 @@ mod presentation {
             parallel_tool_calls: Some(true),
             include_empty_tools: true,
             replay_item_ids: false,
+            developer_status: true,
         };
         turn.options.provider.prompt_cache_key = ResponsesCacheKey::new(&"a".repeat(32));
         turn
@@ -1110,6 +1111,40 @@ mod presentation {
         let script = Script::default().answering(200, text_turn_wire("done"));
         run(spec, &script, turn).outcome.expect("settles");
         script.bodies().remove(0)
+    }
+
+    #[test]
+    fn only_an_unchanged_runtime_status_can_use_the_developer_role() {
+        use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
+        use trogonai_harness_types::context_projection::project_with_statuses;
+
+        let note = ContextNote {
+            kind: ContextNoteKind::StepStatus,
+            sources: Vec::new(),
+            text: "[harness] turn 1 | context 8 tokens".to_owned(),
+        };
+        let mut raw = opening();
+        raw.push(Message::user(note.render()));
+        raw.push(Message::ContextNote { note: note.clone() });
+        let mut turn = prepared();
+        (turn.messages, _, turn.options.provider.statuses) = project_with_statuses(&raw, 2);
+        let wire = sent(&spec(), turn.clone());
+        assert_eq!(wire["input"][1]["role"], "user");
+        assert_eq!(
+            wire["input"][2],
+            json!({
+                "type":"message", "role":"developer", "content":[{"type":"input_text", "text":note.text}]
+            })
+        );
+
+        turn.options.provider.responses.developer_status = false;
+        assert_eq!(sent(&spec(), turn.clone())["input"][2]["role"], "user");
+        turn.options.provider.responses.developer_status = true;
+        *turn.messages.last_mut().unwrap() = Message::user(format!("{} edited", note.render()));
+        assert_eq!(sent(&spec(), turn.clone())["input"][2]["role"], "user");
+        turn.options.provider.statuses = Default::default();
+        *turn.messages.last_mut().unwrap() = Message::user(note.render());
+        assert_eq!(sent(&spec(), turn)["input"][2]["role"], "user");
     }
 
     #[test]

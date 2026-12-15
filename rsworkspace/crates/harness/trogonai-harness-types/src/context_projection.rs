@@ -7,6 +7,27 @@ use crate::context_note::{ContextNoteKind, escape_context_tags};
 /// Returns the current user's index after internal notes have been removed.
 #[must_use]
 pub fn project_context_notes(messages: &[Message], current_user: usize) -> (Vec<Message>, usize) {
+    let (messages, index, _) = project_with_statuses(messages, current_user);
+    (messages, index)
+}
+
+/// Source-free status notes indexed in the conversation after system messages
+/// are partitioned out. An imported transcript has no such provenance.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectedStatuses(std::collections::BTreeMap<usize, crate::context_note::ContextNote>);
+
+impl ProjectedStatuses {
+    /// Return only runtime-authored text, never text parsed from a carrier.
+    #[must_use]
+    pub fn text_at(&self, index: usize, carrier: &str) -> Option<&str> {
+        let note = self.0.get(&index)?;
+        (note.render() == carrier).then_some(note.text.as_str())
+    }
+}
+
+/// Project notes while retaining the origin of each standalone status.
+#[must_use]
+pub fn project_with_statuses(messages: &[Message], current_user: usize) -> (Vec<Message>, usize, ProjectedStatuses) {
     let mut projected = Vec::new();
     let mut origins = Vec::new();
     for (index, message) in messages.iter().enumerate() {
@@ -77,5 +98,18 @@ pub fn project_context_notes(messages: &[Message], current_user: usize) -> (Vec<
         }
     }
     let current = origins.iter().position(|origin| *origin == current_user).unwrap_or(0);
-    (projected, current)
+    let mut statuses = ProjectedStatuses::default();
+    for (index, origin) in origins
+        .into_iter()
+        .filter(|&origin| !matches!(messages[origin], Message::System { .. }))
+        .enumerate()
+    {
+        if let Message::ContextNote { note } = &messages[origin]
+            && matches!(note.kind, ContextNoteKind::StepStatus | ContextNoteKind::AnswerStatus)
+            && note.sources.is_empty()
+        {
+            statuses.0.insert(index, note.clone());
+        }
+    }
+    (projected, current, statuses)
 }

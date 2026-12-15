@@ -238,7 +238,14 @@ pub(crate) fn write_input_with_options(
     tool_errors: ToolErrorPresentation,
     images: &VerifiedImages,
 ) -> Result<Value, ResponsesInputError> {
-    write_presented_input(messages, limits, tool_errors, images, ResponsesPresentation::default())
+    write_presented_input(
+        messages,
+        limits,
+        tool_errors,
+        images,
+        ResponsesPresentation::default(),
+        &Default::default(),
+    )
 }
 
 /// Write the same validated history with the configured route's presentation.
@@ -248,6 +255,7 @@ pub(crate) fn write_presented_input(
     tool_errors: ToolErrorPresentation,
     images: &VerifiedImages,
     presentation: ResponsesPresentation,
+    statuses: &trogonai_harness_types::context_projection::ProjectedStatuses,
 ) -> Result<Value, ResponsesInputError> {
     let explicit = presentation.messages == ResponsesMessages::Explicit;
     for index in images.message_indexes() {
@@ -286,6 +294,21 @@ pub(crate) fn write_presented_input(
                 let snapshots = images.for_message(index);
                 if !attachments.is_empty() && snapshots.is_empty() {
                     return Err(ResponsesInputError::UnsupportedMessage { index });
+                }
+                if presentation.developer_status
+                    && attachments.is_empty()
+                    && snapshots.is_empty()
+                    && let Some(text) = statuses.text_at(index, content)
+                {
+                    items.push(to_value(&RoleContent {
+                        kind: explicit.then_some("message"),
+                        role: "developer",
+                        content: [TextPart {
+                            kind: "input_text",
+                            text,
+                        }],
+                    }));
+                    continue;
                 }
                 let mut parts = Vec::new();
                 if !content.is_empty() {

@@ -297,6 +297,7 @@ impl Capabilities {
             prompt_cache_key: None,
             tool_errors: Default::default(),
             imported_calls: Vec::new(),
+            statuses: Default::default(),
             service_tier: trogonai_harness_types::service_tier::ServiceTierPreference::Off,
             reasoning: match effort {
                 ReasoningEffort::Named(name) if self.reasoning.allows(effort) => Some(name.clone()),

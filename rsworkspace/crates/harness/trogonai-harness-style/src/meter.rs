@@ -121,7 +121,6 @@ pub(crate) struct StepMeter {
     steps: u64,
     input_tokens: u64,
     cached_tokens: u64,
-    cached_reported: bool,
     output_tokens: u64,
     spend: Spend,
     started_at: Option<SystemTime>,
@@ -141,7 +140,6 @@ impl StepMeter {
             steps: 0,
             input_tokens: 0,
             cached_tokens: 0,
-            cached_reported: false,
             output_tokens: 0,
             spend: Spend::Charged(0),
             started_at: None,
@@ -166,10 +164,7 @@ impl StepMeter {
         self.note_start(started_at);
         self.steps = self.steps.saturating_add(1);
         self.input_tokens = self.input_tokens.saturating_add(usage.input_tokens.unwrap_or(0));
-        if let Some(cached) = usage.cache_read_tokens {
-            self.cached_tokens = self.cached_tokens.saturating_add(cached);
-            self.cached_reported = true;
-        }
+        self.cached_tokens = self.cached_tokens.saturating_add(usage.cache_read_tokens.unwrap_or(0));
         self.output_tokens = self.output_tokens.saturating_add(usage.output_tokens.unwrap_or(0));
         self.spend = match (self.spend, usage.charged_micros) {
             (Spend::Charged(so_far), Some(charged)) => Spend::Charged(so_far.saturating_add(charged)),
@@ -178,10 +173,10 @@ impl StepMeter {
         let origin = self.started_at.unwrap_or(started_at);
         StepStatus {
             step: self.steps,
-            context_tokens: usage.input_tokens,
+            context_tokens: usage.input_tokens.unwrap_or(0),
             context_window,
             input_tokens: self.input_tokens,
-            cached_tokens: self.cached_reported.then_some(self.cached_tokens),
+            cached_tokens: self.cached_tokens,
             output_tokens: self.output_tokens,
             cost_micros: match self.spend {
                 Spend::Charged(micros) => Some(micros),
@@ -194,21 +189,19 @@ impl StepMeter {
 
 /// What one completed step reports to the model.
 ///
-/// Written as `[step 1] context 1200 tokens, in 1200, cached 200, out 30, 0.0 min`. A known
-/// window is named as `context 1200 of 200000 tokens`. Cached tokens are left out until a
-/// call reports them, and an unknown cost is left out. Minutes are rounded to one decimal.
+/// Missing token counts contribute zero. The window and cost appear only when known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StepStatus {
     /// Which completed step this was, counting from one.
     pub(crate) step: u64,
     /// The prompt tokens the provider counted for this step's call.
-    pub(crate) context_tokens: Option<u64>,
+    pub(crate) context_tokens: u64,
     /// The model's context window, when the catalog names one.
     pub(crate) context_window: Option<u32>,
     /// Prompt tokens across every completed step so far.
     pub(crate) input_tokens: u64,
     /// Cached prompt tokens across every completed step that reported them.
-    pub(crate) cached_tokens: Option<u64>,
+    pub(crate) cached_tokens: u64,
     /// Generated tokens across every completed step so far.
     pub(crate) output_tokens: u64,
     /// What every completed step so far was charged, in millionths of a US dollar.
@@ -219,27 +212,38 @@ pub(crate) struct StepStatus {
 
 impl fmt::Display for StepStatus {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "[step {}] ", self.step)?;
-        match (self.context_tokens, self.context_window) {
-            (Some(tokens), Some(window)) => write!(formatter, "context {tokens} of {window} tokens")?,
-            (Some(tokens), None) => write!(formatter, "context {tokens} tokens")?,
-            (None, Some(window)) => write!(formatter, "context unknown of {window} tokens")?,
-            (None, None) => write!(formatter, "context unknown")?,
+        write!(
+            formatter,
+            "[harness] turn {} | context {}",
+            self.step,
+            TokenCount(self.context_tokens)
+        )?;
+        if let Some(window) = self.context_window.filter(|window| *window > 0) {
+            write!(formatter, " / {}", TokenCount(u64::from(window)))?;
         }
-        write!(formatter, ", in {}", self.input_tokens)?;
-        if let Some(cached) = self.cached_tokens {
-            write!(formatter, ", cached {cached}")?;
-        }
-        write!(formatter, ", out {}", self.output_tokens)?;
+        write!(
+            formatter,
+            " tokens | total in {} (cached {}) out {}",
+            TokenCount(self.input_tokens),
+            TokenCount(self.cached_tokens),
+            TokenCount(self.output_tokens),
+        )?;
         if let Some(micros) = self.cost_micros {
-            write!(formatter, ", cost {}", dollars(micros))?;
+            write!(formatter, " | ${:.2}", micros as f64 / 1_000_000.0)?;
         }
-        write!(formatter, ", {}", minutes(self.elapsed))
+        write!(formatter, " | {:.1} min elapsed", self.elapsed.as_secs_f64() / 60.0)
     }
 }
 
-fn minutes(elapsed: Duration) -> String {
-    format!("{:.1} min", elapsed.as_secs_f64() / 60.0)
+struct TokenCount(u64);
+
+impl fmt::Display for TokenCount {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0 < 1_000 {
+            return self.0.fmt(formatter);
+        }
+        write!(formatter, "{},{:03}", Self(self.0 / 1_000), self.0 % 1_000)
+    }
 }
 
 #[cfg(test)]

@@ -130,6 +130,7 @@ pub fn freehand() -> Style {
                 parallel_tool_calls: Some(true),
                 include_empty_tools: true,
                 replay_item_ids: false,
+                developer_status: true,
             },
             responses_summary: Some(ResponsesSummary {
                 ceiling: std::num::NonZeroU32::new(16_384),
