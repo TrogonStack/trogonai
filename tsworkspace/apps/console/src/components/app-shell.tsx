@@ -12,6 +12,7 @@ import {
   PanelLeftIcon,
   PlugZapIcon,
   SunIcon,
+  UsersRoundIcon,
   WebhookIcon,
   type LucideIcon,
 } from 'lucide-react';
@@ -271,6 +272,15 @@ function Sidebar({ collapsed }: { collapsed: boolean }) {
         <div className="flex flex-col gap-1">
           <p className={cn('micro px-2.5 pt-2 pb-1 text-[10px] text-muted-foreground', label)}>Automation</p>
           <Link
+            to="/teams"
+            title="Agent teams"
+            aria-label="Agent teams"
+            className="group/nav text-sidebar-foreground hover:bg-foreground/5 focus-visible:ring-sidebar-ring/70 data-[status=active]:bg-sidebar-accent data-[status=active]:text-sidebar-accent-foreground relative flex h-9 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium transition-colors outline-none focus-visible:ring-2"
+          >
+            <UsersRoundIcon className="size-4 shrink-0" aria-hidden="true" />
+            <span className={label}>Agent teams</span>
+          </Link>
+          <Link
             to="/schedules"
             title="Schedules"
             className="group/nav text-sidebar-foreground hover:bg-foreground/5 focus-visible:ring-sidebar-ring/70 data-[status=active]:bg-sidebar-accent data-[status=active]:text-sidebar-accent-foreground relative flex h-9 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium transition-colors outline-none focus-visible:ring-2"
@@ -511,6 +521,7 @@ function RouteBreadcrumbs() {
     }
     return <ScopedCrumbs crumbs={[{ label: 'Secrets' }]} />;
   }
+  if (segments[0] === 'teams') return <Breadcrumbs crumbs={[{ label: 'Agent teams' }]} />;
   if (segments[0] === 'schedules') {
     return (
       <ScopedCrumbs

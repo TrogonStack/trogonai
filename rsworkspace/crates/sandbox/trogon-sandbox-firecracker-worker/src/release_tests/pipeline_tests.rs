@@ -1,6 +1,10 @@
 //! The whole release path over a real NATS server and the real snapshot builder binary: the
 //! broker grants a lease to this worker, releases it, the builder captures and publishes a
 //! protected snapshot, and the broker restores and forks new leases from it.
+//!
+//! Every process keeps the production defaults: dispatches are signed and required, and a restore
+//! needs a signature. The worker reads its dispatch verifier from the environment once per process,
+//! so the test re-runs itself in a child that has the dispatch keys set.
 
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Child, Command, Stdio};
@@ -8,7 +12,7 @@ use std::process::{Child, Command, Stdio};
 use anyhow::{Context, bail, ensure};
 use futures::StreamExt;
 use trogon_nats::test_support::ConfigFileTestServer;
-use trogon_sandbox_broker::active_lease::InMemoryActiveLeaseStore;
+use trogon_sandbox_broker::active_lease::{ActiveLeaseStore, InMemoryActiveLeaseStore};
 use trogon_sandbox_broker::core::{BrokerConfig, BrokerCore, InMemoryDriveStore};
 use trogon_sandbox_broker::digest_pinning::InMemorySnapshotPinStore;
 use trogon_sandbox_broker::host_import_policy::InMemoryHostImportPolicy;
@@ -21,16 +25,25 @@ use trogon_sandbox_broker::named_lease::InMemoryNamedLeaseStore;
 use trogon_sandbox_broker::nats_bus::NatsBus;
 use trogon_sandbox_broker::quota::InMemoryQuotaStore;
 use trogon_sandbox_broker::resolved_digest::InMemoryResolvedDigestStore;
+use trogon_sandbox_broker::signing_bus;
 use trogon_sandbox_broker::snapshot_capture_status::{NatsKvSnapshotCaptureStatusStore, SnapshotCaptureStatusStore};
 use trogon_sandbox_broker::snapshot_tag::{InMemorySnapshotTagAuditor, InMemorySnapshotTagStore};
 use trogon_sandbox_broker::worker_registry::InMemoryWorkerRegistry;
-use trogon_sandbox_protocol::subjects;
+use trogon_sandbox_cosign::{CosignSigner, CosignVerifier, attach_cosign_signature, generate_test_key_pair};
+use trogon_sandbox_protocol::{
+    DispatchSigner, ENV_FENCE_FILE, ENV_PUBLIC_KEYS, ENV_PUBLIC_KEYS_FILE, ENV_SIGNING_KEY, ENV_SIGNING_KEY_FILE,
+    ENV_VERIFY_MODE, UnsignedDispatch, subjects,
+};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use super::*;
+use crate::config::{SnapshotConfig, SnapshotDir};
 
 const BUILDER_ENV: &str = "SANDBOX_TEST_SNAPSHOT_BUILDER";
 const REAL_SCANNER_ENV: &str = "SANDBOX_TEST_REAL_TRIVY";
+/// Names the file the child run writes once the pipeline passed.
+const PASSED_ENV: &str = "SANDBOX_TEST_PIPELINE_PASSED";
+const KMS_URI: &str = "awskms:///alias/release-test";
 
 /// A child process that is killed and reaped when the test lets go of it, whether it passes or not.
 struct OwnedProcess(Child);
@@ -64,11 +77,19 @@ fn broker(
     registry: Arc<InMemoryWorkerRegistry>,
     artifact_registry: &str,
 ) -> anyhow::Result<BrokerCore> {
+    let active_leases: Arc<dyn ActiveLeaseStore> = Arc::new(InMemoryActiveLeaseStore::new());
+    // Signing is wired with the broker service's own calls, for dispatches, cancels and cleanups.
+    let bus = signing_bus::wrap_from_env(
+        &SystemEnv,
+        UnsignedDispatch::Refused,
+        NatsBus::new(client),
+        &active_leases,
+    )?;
     Ok(BrokerCore::new(
-        Arc::new(NatsBus::new(client)),
+        bus,
         Arc::new(InMemoryQuotaStore::new()),
         Arc::new(InMemoryIdempotencyStore::new()),
-        Arc::new(InMemoryActiveLeaseStore::new()),
+        active_leases,
         Arc::new(InMemoryImageAllowList::new()),
         Arc::new(InMemoryHostMountAllowList::new()),
         Arc::new(InMemoryHostImportPolicy::new()),
@@ -97,7 +118,8 @@ fn broker(
             lease_acquire_wait: Duration::from_secs(20),
         },
         BrokerMetrics::new()?,
-    ))
+    )
+    .with_dispatch_signer_from_env(&SystemEnv, UnsignedDispatch::Refused)?)
 }
 
 fn granted(response: LeaseResponse, step: &str) -> anyhow::Result<LeaseGranted> {
@@ -135,25 +157,75 @@ fn base_image(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
     Ok(base)
 }
 
-/// A scanner stand-in that proves the builder handed it the captured disk's package database
-/// and never the captured memory.
-fn fake_scanner(tools: &std::path::Path) -> anyhow::Result<()> {
-    std::fs::create_dir(tools)?;
-    let trivy = tools.join("trivy");
-    std::fs::write(
-        &trivy,
-        "#!/bin/sh\nset -eu\ntest \"$1\" = rootfs\ntest -f \"$2/var/lib/dpkg/status\"\ngrep -q 'Package: base-files' \"$2/var/lib/dpkg/status\"\ntest ! -e \"$2/snapshot.memory\"\nprintf 'package-database-seen' > \"$SANDBOX_TEST_SCANNED\"\nprintf '{\"Results\":[]}'\n",
-    )?;
-    std::fs::set_permissions(&trivy, std::fs::Permissions::from_mode(0o700))?;
+fn write_tool(tools: &std::path::Path, name: &str, script: &str) -> anyhow::Result<()> {
+    let tool = tools.join(name);
+    std::fs::write(&tool, format!("#!/bin/sh\nset -eu\n{script}"))?;
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700))?;
     Ok(())
 }
 
-#[tokio::test]
+/// Stand-ins for the programs the builder runs from `PATH`. The scanner and the bill of materials
+/// generator prove the builder handed them the captured disk's package database and never the
+/// captured memory. The signer records what it was asked to sign, for the test to sign in its place.
+fn fake_tools(tools: &std::path::Path, real_scanner: bool) -> anyhow::Result<()> {
+    std::fs::create_dir(tools)?;
+    if !real_scanner {
+        write_tool(
+            tools,
+            "trivy",
+            "test \"$1\" = rootfs\ntest -f \"$2/var/lib/dpkg/status\"\ngrep -q 'Package: base-files' \"$2/var/lib/dpkg/status\"\ntest ! -e \"$2/snapshot.memory\"\nprintf 'package-database-seen' > \"$SANDBOX_TEST_SCANNED\"\nprintf '{\"SchemaVersion\":2,\"Results\":[]}'\n",
+        )?;
+    }
+    write_tool(
+        tools,
+        "syft",
+        "test -f \"$1/var/lib/dpkg/status\"\ntest ! -e \"$1/snapshot.memory\"\nprintf '{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\"}'\n",
+    )?;
+    write_tool(
+        tools,
+        "cosign",
+        "printf '%s\\n' \"$@\" > \"$SANDBOX_TEST_SIGN_REQUEST\"\n",
+    )
+}
+
+#[test]
 #[ignore = "requires Linux, Docker, mkfs.ext4, and SANDBOX_TEST_SNAPSHOT_BUILDER pointing to the built trogon-sandbox-snapshot-builder binary"]
-async fn broker_release_builder_protected_publication_and_new_lease_restore() -> anyhow::Result<()> {
-    tokio::time::timeout(Duration::from_secs(90), pipeline())
-        .await
-        .context("release pipeline deadline")?
+fn broker_release_builder_protected_publication_and_new_lease_restore() -> anyhow::Result<()> {
+    if let Some(passed) = SystemEnv.var_os(PASSED_ENV) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(async {
+                tokio::time::timeout(Duration::from_secs(90), pipeline())
+                    .await
+                    .context("release pipeline deadline")?
+            })?;
+        std::fs::write(passed, [])?;
+        return Ok(());
+    }
+    run_with_dispatch_keys("broker_release_builder_protected_publication_and_new_lease_restore")
+}
+
+/// Runs `test` again in a child process whose environment requires signed dispatches.
+fn run_with_dispatch_keys(test: &str) -> anyhow::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let passed = directory.path().join("passed");
+    let (seed, public) = DispatchSigner::generate_keypair_b64();
+    let (_, module) = module_path!().split_once("::").context("the test module has a crate")?;
+    let status = Command::new(std::env::current_exe()?)
+        .arg(format!("{module}::{test}"))
+        .args(["--exact", "--ignored", "--nocapture"])
+        .env_remove(ENV_SIGNING_KEY_FILE)
+        .env_remove(ENV_PUBLIC_KEYS_FILE)
+        .env(ENV_VERIFY_MODE, "require")
+        .env(ENV_PUBLIC_KEYS, format!("k1:{public}"))
+        .env(ENV_SIGNING_KEY, seed)
+        .env(ENV_FENCE_FILE, directory.path().join("fence.jsonl"))
+        .env(PASSED_ENV, &passed)
+        .status()?;
+    ensure!(status.success(), "the child run failed: {status}");
+    ensure!(passed.exists(), "the child run did not run {test}");
+    Ok(())
 }
 
 async fn pipeline() -> anyhow::Result<()> {
@@ -163,7 +235,21 @@ async fn pipeline() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     let registry = Registry::start().await?;
     let launcher = Arc::new(FakeLauncher::default());
-    let provider = Arc::new(provider_config(root.path(), &registry, |_| {}, launcher.clone()).await?);
+    let (signing_key, public_key) = generate_test_key_pair()?;
+    let verifier = CosignVerifier::from_pem(public_key).with_insecure_registries(vec![registry.address.clone()]);
+    let provider = Arc::new(
+        provider_config(
+            root.path(),
+            &registry,
+            |config| {
+                config.restore_signature.verifier = Some(verifier);
+                // A fork boots the worker's own held checkpoint, which only a snapshot dir keeps.
+                config.snapshots = Some(SnapshotConfig::new(SnapshotDir::new(root.path().join("snapshots"))));
+            },
+            launcher.clone(),
+        )
+        .await?,
+    );
     let expected_disk = hash(&tokio::fs::read(base_image(root.path())?).await?);
 
     let nats = ConfigFileTestServer::start("max_payload: 65536\njetstream { store_dir: \"/tmp/nats\" }\n", &[]).await;
@@ -192,8 +278,10 @@ async fn pipeline() -> anyhow::Result<()> {
 
     let tools = root.path().join("tools");
     let scanned = root.path().join("scanned");
+    let sign_request = root.path().join("sign-request");
     let real_scanner = SystemEnv.var(REAL_SCANNER_ENV).as_deref() == Ok("1");
-    fake_scanner(&tools)?;
+    fake_tools(&tools, real_scanner)?;
+    let path = SystemEnv.var("PATH").unwrap_or_default();
     let mut builder_command = Command::new(program);
     builder_command
         .args([
@@ -205,16 +293,16 @@ async fn pipeline() -> anyhow::Result<()> {
             &registry.address,
             "--metrics-addr",
             "127.0.0.1:0",
+            "--cosign-kms-uri",
+            KMS_URI,
         ])
+        .env("PATH", format!("{}:{path}", tools.display()))
         .env("SANDBOX_TEST_SCANNED", &scanned)
+        .env("SANDBOX_TEST_SIGN_REQUEST", &sign_request)
         .env("RUST_LOG", "info")
         .stdin(Stdio::null())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
-    if !real_scanner {
-        let path = SystemEnv.var("PATH").unwrap_or_default();
-        builder_command.env("PATH", format!("{}:{path}", tools.display()));
-    }
     let _builder = OwnedProcess(builder_command.spawn()?);
     wait_release_consumer(&client).await?;
 
@@ -267,14 +355,37 @@ async fn pipeline() -> anyhow::Result<()> {
         assert_eq!(std::fs::read(&scanned)?, b"package-database-seen");
     }
 
+    let snapshot = OciArtifactRef {
+        registry: registry.address.clone(),
+        repository: policy().target_repository,
+        digest: event.digest,
+        artifact_type: event.artifact_type,
+    };
+    let requested = std::fs::read_to_string(&sign_request).context("the builder never asked for a signature")?;
+    assert_eq!(
+        requested.lines().collect::<Vec<_>>(),
+        [
+            "sign",
+            "--key",
+            KMS_URI,
+            "--yes",
+            "--tlog-upload=false",
+            "--upload=true",
+            "--allow-insecure-registry",
+            &snapshot.allowlist_string(),
+        ]
+    );
+    attach_cosign_signature(
+        &*registry.client()?,
+        &snapshot,
+        &CosignSigner::from_private_key_pem(signing_key, None),
+        std::slice::from_ref(&registry.address),
+    )
+    .await?;
+
     let mut restore_parts = crate::adapter::test_support::spec_parts("guest:release-test", 1, 60)?;
     restore_parts.image = SandboxImage::Snapshot {
-        reference: OciArtifactRef {
-            registry: registry.address.clone(),
-            repository: policy().target_repository,
-            digest: event.digest,
-            artifact_type: event.artifact_type,
-        },
+        reference: snapshot,
         parent: None,
     };
     let restored = granted(

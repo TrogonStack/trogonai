@@ -203,7 +203,7 @@ impl Guest {
         let agent = self.instance.trogonstack_trogonai_agent();
         let session = self.session;
         tokio::time::timeout(
-            Duration::from_secs(20),
+            support::HANG_GUARD,
             self.store.run_concurrent(async |accessor| {
                 loop {
                     let receipt = agent
@@ -297,7 +297,7 @@ async fn killed_idle_guest_preserves_acknowledged_queue_order_and_consumes_each_
             .stderr(log)
             .spawn()?,
     );
-    let readiness = tokio::time::timeout(Duration::from_secs(30), async {
+    let readiness = tokio::time::timeout(support::HANG_GUARD, async {
         while !disk.root.join("ready").is_file() {
             if let Some(exit) = child.0.try_wait()? {
                 anyhow::bail!("queue worker exited before its durable receipts: {exit}");

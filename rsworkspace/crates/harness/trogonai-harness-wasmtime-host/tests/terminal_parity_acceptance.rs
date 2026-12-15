@@ -26,7 +26,6 @@ use async_trait::async_trait;
 use futures_util::stream;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use terminal_tools_ui::{Keys, Screen, ScriptedTerminal};
 use trogonai_harness_contracts::provider::{
     EventStream, ProviderAdmission, ProviderError, ProviderRequest, StreamEvent,
@@ -276,11 +275,13 @@ async fn child_journey(scenario: ChildJourney) -> anyhow::Result<()> {
             );
             keys.press(&[3, 3]);
             screen.wait_for(|text| text.contains("cancelled")).await?;
-            assert_eq!(
-                dropped.load(std::sync::atomic::Ordering::SeqCst),
-                1,
-                "cancellation drops the actual pending child provider stream"
-            );
+            // "cancelled" can paint before the child's provider stream is
+            // dropped, so wait for the drop instead of reading the counter
+            // at that instant. The end of the test still checks exactly one.
+            screen
+                .wait_for(|_| dropped.load(std::sync::atomic::Ordering::SeqCst) >= 1)
+                .await
+                .map_err(|_| anyhow::anyhow!("cancellation drops the actual pending child provider stream"))?;
             keys.press(&[21]);
         } else {
             screen.wait_for(|text| text.contains("TERMINAL_PARENT_DONE")).await?;
@@ -288,7 +289,7 @@ async fn child_journey(scenario: ChildJourney) -> anyhow::Result<()> {
         keys.press(&[4]);
         Ok::<(), anyhow::Error>(())
     };
-    let (ran, person) = tokio::time::timeout(Duration::from_secs(40), async { tokio::join!(run, person) })
+    let (ran, person) = tokio::time::timeout(crate::support::HANG_GUARD, async { tokio::join!(run, person) })
         .await
         .map_err(|_| anyhow::anyhow!("terminal child timed out: {}", screen.text()))?;
     person.map_err(|error| anyhow::anyhow!("{error}: {}", screen.text()))?;

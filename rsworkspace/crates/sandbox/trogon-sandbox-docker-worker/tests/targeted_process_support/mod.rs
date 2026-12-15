@@ -445,9 +445,9 @@ impl Native {
     }
 
     /// Waits for the containers of an answered cleanup to disappear: it answers once they have stopped, with Docker
-    /// still removing them.
+    /// still removing them. Podman refuses a `dead` status filter, and Docker lists a removal in progress as `removing`.
     async fn wait_stopped_removed(&self) -> anyhow::Result<()> {
-        for id in self.owned_in(&["exited", "removing", "dead"]).await? {
+        for id in self.owned_in(&["exited", "removing"]).await? {
             self.wait_absent(&id).await?;
         }
         Ok(())
@@ -474,6 +474,9 @@ impl Native {
             );
             eprintln!("targeted intake reconciliation ownership: owned_container_id={id}");
             self.ids.push(id.clone());
+            // Podman's forced removal waits out the container's 10 s stop timeout, so kill it first. A container that
+            // is not running refuses the kill, and the removal below reports any real failure.
+            let _ = tokio::time::timeout(Duration::from_secs(10), self.docker.kill_container(&id, None)).await;
             tokio::time::timeout(
                 Duration::from_secs(10),
                 self.docker.remove_container(

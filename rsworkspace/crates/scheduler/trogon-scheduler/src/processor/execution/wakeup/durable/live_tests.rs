@@ -3,7 +3,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
 use async_nats::jetstream::{self, kv};
-use chrono::{TimeZone, Utc};
+use chrono::{TimeZone, Timelike, Utc};
+use futures::StreamExt;
 use tokio::sync::{Barrier, Notify};
 use trogon_decider_runtime::{
     AppendStreamRequest, AppendStreamResponse, CommandExecution, CommandId, Event, Headers, ReadFrom,
@@ -17,8 +18,10 @@ use super::*;
 use crate::commands::domain::{
     Delivery, MessageContent, Schedule, ScheduleEventStatus, ScheduleHeaders, ScheduleMessage,
 };
-use crate::commands::{CreateSchedule, ScheduleNextOccurrence};
+use crate::commands::{CreateSchedule, PauseSchedule, ScheduleNextOccurrence};
+use crate::constants::{RRULE_WAKEUP_CONSUMER, SCHEDULE_EXECUTION_STREAM};
 use crate::error::SchedulerError;
+use crate::processor::execution::ExecutionRuntime;
 use crate::processor::execution::reconciliation::{RRuleWakeupPayload, ScheduleSubject};
 use crate::processor::execution::wakeup::journal::{JetStreamWakeupJournal, WAKEUP_JOURNAL_BUCKET};
 use crate::store::{EventStore, Store, connect_store};
@@ -130,6 +133,7 @@ async fn open(server: &RestartableTestServer) -> (Store, jetstream::Context, Jet
 
 async fn seed(store: &EventStore, id: &ScheduleId) {
     let create = CreateSchedule {
+        catchup_window: None,
         id: id.clone(),
         status: ScheduleEventStatus::Scheduled,
         schedule: Schedule::rrule("2026-06-15T18:00:00Z", "FREQ=DAILY;COUNT=2", Some("UTC".into())).unwrap(),
@@ -306,6 +310,99 @@ async fn journal_real_compare_and_set_keeps_the_first_request_and_receipt() {
         .await;
     assert!(matches!(recovered, Err(DurableWakeupError::RequiresReview(_))));
     assert!(history(&store.event_store, &id).await.events.is_empty());
+}
+
+#[tokio::test]
+async fn runtime_isolates_a_superseded_wakeup_and_preserves_its_journal() {
+    let server = RestartableTestServer::start_with_jetstream().await;
+    let (store, js, journal) = open(&server).await;
+    let id = ScheduleId::from(Uuid::from_u128(205));
+    seed(&store.event_store, &id).await;
+    let command_id = wakeup_command_id(&id, at());
+    let subject = ScheduleSubject::rrule_wakeup(&id);
+    let payload = RRuleWakeupPayload::new(id.clone(), at()).encode().unwrap();
+    let crash = Crash {
+        boundary: Boundary::Prepared,
+        reached: Arc::new(Notify::new()),
+    };
+    let recorder = DurableRRuleWakeupProcessor::with_clock(
+        store.event_store.clone(),
+        CrashJournal {
+            inner: journal.clone(),
+            crash: crash.clone(),
+        },
+        clock(7),
+    );
+    // Lose the prepare acknowledgement, then pause before the broker retries the wakeup.
+    tokio::select! {
+        result = recorder.process(subject.as_str(), &payload) => panic!("unexpected prepare result: {result:?}"),
+        () = crash.reached.notified() => {}
+        () = tokio::time::sleep(Duration::from_secs(10)) => panic!("prepare did not persist"),
+    }
+    let prepared = journal.load(command_id, &id).await.unwrap().unwrap();
+    assert!(prepared.confirmed().is_none());
+    CommandExecution::new(&store.event_store, &PauseSchedule::new(id.clone()))
+        .execute()
+        .await
+        .unwrap();
+    let paused = history(&store.event_store, &id).await;
+    let client = async_nats::connect(server.address()).await.unwrap();
+    let mut deliveries = client.subscribe("agent.run").await.unwrap();
+    js.create_stream(jetstream::stream::Config {
+        name: "DELIVERIES".into(),
+        subjects: vec!["agent.run".into()],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let runtime = ExecutionRuntime::provision(client, &store).await.unwrap();
+    let execution = js.get_stream(SCHEDULE_EXECUTION_STREAM).await.unwrap();
+    let wakeup = js
+        .publish(subject.as_str().to_owned(), payload.into())
+        .await
+        .unwrap()
+        .await
+        .unwrap();
+    let verify = async {
+        while execution
+            .consumer_info(RRULE_WAKEUP_CONSUMER)
+            .await
+            .unwrap()
+            .ack_floor
+            .stream_sequence
+            < wakeup.sequence
+        {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(journal.load(command_id, &id).await.unwrap(), Some(prepared));
+        assert_eq!(history(&store.event_store, &id).await.events, paused.events);
+        let other = CreateSchedule {
+            id: ScheduleId::from(Uuid::from_u128(206)),
+            status: ScheduleEventStatus::Scheduled,
+            schedule: Schedule::At {
+                at: Utc::now().with_nanosecond(0).unwrap(),
+            },
+            delivery: Delivery::nats_event("agent.run").unwrap(),
+            message: ScheduleMessage {
+                content: MessageContent::json("{}"),
+                headers: ScheduleHeaders::default(),
+            },
+            catchup_window: None,
+        };
+        CommandExecution::new(&store.event_store, &other)
+            .execute()
+            .await
+            .unwrap();
+        let delivery = deliveries.next().await.unwrap();
+        assert_eq!(
+            delivery.headers.unwrap().get("Trogon-Schedule-Id").unwrap().as_str(),
+            other.id.to_string()
+        );
+    };
+    tokio::select! {
+        outcome = runtime.run() => panic!("review stopped the runtime: {outcome:?}"),
+        result = tokio::time::timeout(Duration::from_secs(12), verify) => result.expect("settle and keep delivering"),
+    }
 }
 
 #[tokio::test]

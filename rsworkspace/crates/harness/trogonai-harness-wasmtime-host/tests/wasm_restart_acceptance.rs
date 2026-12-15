@@ -250,7 +250,7 @@ impl Typed {
         let agent = self.instance.trogonstack_trogonai_agent();
         let session = self.session;
         tokio::time::timeout(
-            Duration::from_secs(20),
+            support::HANG_GUARD,
             self.guest.run_concurrent(async |a| {
                 loop {
                     let receipt = agent.session().call_command_status(a, session, "turn".into()).await?;
@@ -274,7 +274,7 @@ impl Typed {
             .map_err(|e| anyhow::anyhow!("events: {e:?}"))?;
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
         events.pipe(&mut self.guest, Forward(send))?;
-        tokio::time::timeout(Duration::from_secs(20), self.guest.run_concurrent(async |a| {
+        tokio::time::timeout(support::HANG_GUARD, self.guest.run_concurrent(async |a| {
             let mut all = Vec::new();
             let mut permission = None;
             while let Some(event) = receive.recv().await {
@@ -672,7 +672,7 @@ async fn kill_owned_guest(after_effect: bool) -> anyhow::Result<()> {
         command.env(WORKER_EFFECT, "1");
     }
     let mut child = OwnedChild(command.spawn()?);
-    tokio::time::timeout(Duration::from_secs(30), async {
+    tokio::time::timeout(support::HANG_GUARD, async {
         while !disk.root.join("ready").is_file() {
             if let Some(exit) = child.0.try_wait()? {
                 anyhow::bail!(

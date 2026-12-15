@@ -7,6 +7,12 @@ runtime acceptance evidence.
 Explore [the TrogonAI stack](./stack.md) for the tools that model behavior,
 execute decisions, store events, deploy services, and observe them.
 
+## Agent teams
+
+[Follow a checkout fix](./product/agent-teams.md) through a private handoff,
+a review channel and a tester reassignment. The interactive example uses
+sample data to explain the proposed coordination model.
+
 ## Harness
 
 The [Harness product page](./product/harness.md) shows how an application embeds
@@ -57,7 +63,8 @@ contract that other systems consume.
 
 Browse the [scheduler product showcase](./product/scheduler.md) for what a
 schedule does and what is built so far. The [scheduler library contract](./reference/scheduler.md)
-covers ownership, NATS commands, delivery headers and late runs.
+covers ownership, NATS commands, queries, delivery headers and late runs.
+[Run the T3 Code scheduler](./how-to/run-t3code-scheduler.md) to serve a NATS client.
 
 ## Development verification
 

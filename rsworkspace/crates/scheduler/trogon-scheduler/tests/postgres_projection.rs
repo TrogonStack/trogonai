@@ -7,9 +7,10 @@ use buffa::MessageField;
 use buffa_types::google::protobuf::{Duration, Timestamp};
 use sqlx::Row;
 use sqlx::postgres::PgPoolOptions;
+use trogon_decider_runtime::{CommandPrincipal, PrincipalId, PrincipalKind};
 use trogon_scheduler::{
-    GetScheduleCommand, ListSchedulesCommand, PostgresSchedulesProjection, PostgresUrl, ScheduleId, projection_queries,
-    projections_v1,
+    GetScheduleCommand, ListSchedulesCommand, PostgresSchedulesProjection, PostgresUrl, ScheduleId, ScheduleOwner,
+    projection_queries, projections_v1,
 };
 use trogon_std::env::InMemoryEnv;
 
@@ -514,9 +515,6 @@ async fn connect_refuses_a_server_without_tls_unless_tls_is_disabled_explicitly(
 
 #[tokio::test]
 async fn postgres_queries_filter_schedules_by_owner() {
-    use trogon_decider_runtime::{CommandPrincipal, PrincipalId, PrincipalKind};
-    use trogon_scheduler::ScheduleOwner;
-
     let (_container, store) = start().await;
     let owner = |id| {
         ScheduleOwner::from_principal(&CommandPrincipal::new(
