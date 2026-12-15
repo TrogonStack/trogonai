@@ -122,3 +122,8 @@ pub const GRANT_RECIPIENT_LIMIT: usize = 32;
 
 /// The longest session id a claim holder may record on a task.
 pub(crate) const MAX_SESSION_BYTES: usize = 255;
+
+/// Reference ids with this prefix are owned by GitHub automation. The
+/// public workflow API must not let clients clear or replace them.
+pub const GITHUB_AUTOMATION_REFERENCE_PREFIX: &str = "github-automation:";
+pub const GITHUB_AUTOMATION_REFERENCE_KIND: &str = "github_automation";

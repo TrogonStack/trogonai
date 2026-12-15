@@ -159,29 +159,41 @@ impl Store {
             .await?
             .present(&mut issue.data.tenant, issue.data.issue_type.is_some());
         if let IssueStatus::Duplicate { canonical } = &mut issue.data.status {
-            let target = IssueRef::parse(board, canonical)?;
-            let Some(owner) = self.logical_issue_board(target.board, target.id).await? else {
-                canonical.clear();
-                return Ok(issue);
-            };
-            let visible = if let Some(caller) = callers.caller(&owner).await? {
-                self.visible_issue_endpoints(&owner, &caller.access, &[target.id])
-                    .await?
-                    .is_some()
-            } else {
-                false
-            };
-            *canonical = if visible {
-                IssueRef {
-                    board: &owner,
-                    id: target.id,
-                }
-                .relative(board)
-            } else {
-                String::new()
-            };
+            *canonical = self
+                .present_duplicate_target(board, callers, canonical)
+                .await?
+                .unwrap_or_default();
         }
         Ok(issue)
+    }
+
+    pub(super) async fn present_duplicate_target(
+        &self,
+        board: &str,
+        callers: &impl BoardCallers,
+        canonical: &str,
+    ) -> Result<Option<String>> {
+        if canonical.is_empty() {
+            return Ok(None);
+        }
+        let target = IssueRef::parse(board, canonical)?;
+        let Some(owner) = self.logical_issue_board(target.board, target.id).await? else {
+            return Ok(None);
+        };
+        let visible = if let Some(caller) = callers.caller(&owner).await? {
+            self.visible_issue_endpoints(&owner, &caller.access, &[target.id])
+                .await?
+                .is_some()
+        } else {
+            false
+        };
+        Ok(visible.then(|| {
+            IssueRef {
+                board: &owner,
+                id: target.id,
+            }
+            .relative(board)
+        }))
     }
 
     pub(super) async fn validate_duplicate_cycle(

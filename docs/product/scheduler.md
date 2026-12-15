@@ -40,16 +40,16 @@ progress:
     note: The decision logic runs natively and as a WebAssembly module, and tests check that both give the same answers.
   - name: Schedule log and read model
     status: built
-    note: Changes are stored as events on NATS JetStream with snapshots, and a view answers get and list. Available as a library.
+    note: JetStream stores schedule events and snapshots. Owner-scoped get and list requests return the next and last occurrence times.
   - name: Processor metrics and traces
     status: built
     note: The processor counts the changes it handled, the timers it set and cleared and its redeliveries, and traces each change.
   - name: Firing through NATS scheduled messages
-    status: in_progress
-    note: JetStream tests cover delivery and redelivery for every schedule kind. Running the processor requires a host.
+    status: built
+    note: The standalone T3 Code scheduler runs the processor and publishes due messages to JetStream.
   - name: Recurrence rules
-    status: in_progress
-    note: The scheduler works out each next occurrence and records it when it fires. Written and tested, with nothing running it yet.
+    status: built
+    note: The scheduler calculates the next due time and records each occurrence before delivery.
   - name: Postgres read model
     status: in_progress
     note: An optional view stored in Postgres exists behind a build flag. Nothing selects it yet.
@@ -70,10 +70,10 @@ A schedule says when to send, where to send and what to send. When its time
 comes, the message is published on the NATS subject you named, and anything
 subscribed to that subject receives it.
 
-::: info In progress, not running yet
-The scheduling logic is written and tested, but no service runs it yet, so
-there is nothing to call today. [Where it stands](#where-it-stands) has the
-detail.
+::: info Run a scheduler
+[Run the T3 Code scheduler](../how-to/run-t3code-scheduler.md) to send
+commands, query schedules and receive due messages over NATS. The application
+that subscribes to those messages owns task execution.
 :::
 
 ## Four ways to say when
@@ -106,8 +106,8 @@ still fires.
 
 <BuildProgress :items="$frontmatter.progress" />
 
-No service runs the scheduler yet, and the processor expects a single active
-instance. A NATS subject is the only delivery target.
+The standalone service uses one active processor per tenant account and
+delivers to exact NATS subjects. The console still uses a stand-in backend.
 
 ## Learn more
 

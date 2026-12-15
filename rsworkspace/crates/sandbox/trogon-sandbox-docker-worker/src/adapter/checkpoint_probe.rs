@@ -1,5 +1,14 @@
 use super::*;
 use trogon_sandbox_contract::SnapshotExportError;
+use trogon_sandbox_providers::{DockerEngine, DockerError};
+
+/// Podman's forced removal waits out the 10 s stop timeout for a PID 1 that ignores SIGTERM, as the
+/// probe's `sleep` does, so kill it first.
+async fn remove_probe_container(engine: &dyn DockerEngine, id: &str) -> Result<(), DockerError> {
+    // A failed kill leaves the forced removal to stop the container and report.
+    let _ = engine.kill(id).await;
+    engine.remove(id).await
+}
 
 impl DockerWorkerProvider {
     pub fn live_checkpoint_support(&self) -> CapabilitySupport {
@@ -65,11 +74,11 @@ impl DockerWorkerProvider {
                 Ok::<(), anyhow::Error>(())
             }
             .await;
-            engine.remove(&restored).await?;
+            remove_probe_container(engine.as_ref(), &restored).await?;
             verification
         }
         .await;
-        engine.remove(&source).await?;
+        remove_probe_container(engine.as_ref(), &source).await?;
         result?;
         self.live_checkpoint = CapabilitySupport::Supported;
         Ok(())

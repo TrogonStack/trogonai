@@ -85,22 +85,24 @@ fn no_unbuilt_capability_is_claimed() {
 }
 
 #[test]
-fn only_a_worker_that_keeps_snapshots_claims_them() {
-    let without = for_worker(false, false).snapshot;
-    assert!(
-        !without.can_snapshot.is_supported()
-            && !without.can_checkpoint_running.is_supported()
-            && !without.can_restore.is_supported()
-    );
-    assert!(without.supported_artifact_types.is_empty());
+fn only_a_worker_that_keeps_snapshots_checkpoints_running_leases() {
+    for networked in [false, true] {
+        let without = for_worker(networked, false).snapshot;
+        assert!(!without.can_checkpoint_running.is_supported());
+        assert!(without.can_snapshot.is_supported() && without.can_restore.is_supported());
+        assert_eq!(
+            without.supported_artifact_types,
+            vec![ArtifactType::FirecrackerSnapshotV1]
+        );
 
-    let with = for_worker(false, true);
-    assert!(with.snapshot.can_checkpoint_running.is_supported() && with.snapshot.can_restore.is_supported());
-    assert_eq!(
-        with.snapshot.supported_artifact_types,
-        vec![ArtifactType::FirecrackerSnapshotV1]
-    );
-    assert!(with.performance.cold_restore_p50_ms > 0);
+        let with = for_worker(networked, true);
+        assert!(with.snapshot.can_checkpoint_running.is_supported() && with.snapshot.can_restore.is_supported());
+        assert_eq!(
+            with.snapshot.supported_artifact_types,
+            vec![ArtifactType::FirecrackerSnapshotV1]
+        );
+        assert!(with.performance.cold_restore_p50_ms > 0);
+    }
 }
 
 #[test]

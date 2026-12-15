@@ -234,7 +234,7 @@ parts empty; it does not remove the code that would read them.
 
 ### 6. How styles relate to the other harness decisions
 
-#### ADR#0043: instruction placement
+#### [ADR#0043](./0043-agent-instructions-ownership-and-shape.md): instruction placement
 
 [ADR#0043](./0043-agent-instructions-ownership-and-shape.md) makes instruction
 content and its injection mechanics runtime-owned, carried in the runtime's
@@ -260,7 +260,7 @@ variants to keep. Placing the guidance in the system prompt means it carries
 the authority of the system prompt rather than the person's message, and no
 user message carries it.
 
-This is a style-scoped exception to one part of ADR#0043: a style's injection
+This is a style-scoped exception to one part of [ADR#0043](./0043-agent-instructions-ownership-and-shape.md): a style's injection
 mechanics are fixed in its code and pinned by its binary release, not carried
 in settings, because a style has no settings. The ownership rule stands. The
 content is still the workspace's own file, and no platform instruction field
@@ -272,7 +272,7 @@ FreeHand's first user message means:
 - The system prompt stays identical across workspaces, so its cached prefix
   holds.
 
-#### ADR#0101: the finish-time check
+#### [ADR#0101](./0101-shared-context-is-checked-before-a-turn-finishes.md): the finish-time check
 
 The FreeHand and Pi styles opt out of
 [ADR#0101](./0101-shared-context-is-checked-before-a-turn-finishes.md). They set
@@ -281,10 +281,10 @@ shared notes changed, and command effects are not staged. A turn can therefore
 finish on notes another writer changed while it ran. Each style accepts this
 because its model is meant to see only its own conversation. The opt-out is
 scoped to the style: the default harness, and any style that does not say
-otherwise, keep ADR#0101. A style records the checks it drops in its crate
+otherwise, keep [ADR#0101](./0101-shared-context-is-checked-before-a-turn-finishes.md). A style records the checks it drops in its crate
 documentation.
 
-#### ADR#0103: styles and profiles
+#### [ADR#0103](./0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md): styles and profiles
 
 A profile and a style vary different things:
 
@@ -302,15 +302,15 @@ Decision 5). A per-model difference inside a style is a profile entry, not a
 branch in the style's code.
 
 A style's prompt changes are not default changes. They change no shipped
-definition text and no request the default harness sends, so ADR#0103's rule
+definition text and no request the default harness sends, so [ADR#0103](./0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md)'s rule
 that guidance stays shared unless a measurement says otherwise still governs
 the default harness. A style's results are evidence. Moving anything from a
-style into the default goes through the measurement ADR#0103 Decision 1
-requires. The drift ADR#0103 warns about, prompt variants falling out of sync
+style into the default goes through the measurement [ADR#0103](./0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md) Decision 1
+requires. The drift [ADR#0103](./0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md) warns about, prompt variants falling out of sync
 with new tools, is bounded here: a style advertises only its own tools, and
 its integration test asserts its exact tool list and system message.
 
-#### ADR#0104 and ADR#0105: replay and provenance
+#### [ADR#0104](./0104-recorded-steps-replace-model-calls-only-as-measured-candidates.md) and [ADR#0105](./0105-programs-call-the-model-through-child-sessions-and-keep-session-scoped-values.md): replay and provenance
 
 A `ModelCallHook` that replaces the messages of a call makes the model see a
 conversation the journal does not hold.
@@ -350,7 +350,7 @@ What is journaled now:
 
 What is still open:
 
-- The journal does not yet mark the call itself as replaced, as ADR#0104
+- The journal does not yet mark the call itself as replaced, as [ADR#0104](./0104-recorded-steps-replace-model-calls-only-as-measured-candidates.md)
   Decision 4 marks a replayed one. The event records what was adopted and
   when, not which step chose it.
 - Only a session with a native writable log keeps adoptions. A session whose
@@ -370,7 +370,7 @@ runtime and no Agent revision runs on it.
 
 Tool calls the model makes from an adopted transcript are its own calls. They
 pass every gate a call from the journaled conversation passes, as
-ADR#0104 Decision 3 requires of replayed steps.
+[ADR#0104](./0104-recorded-steps-replace-model-calls-only-as-measured-candidates.md) Decision 3 requires of replayed steps.
 
 ## Alternatives Rejected
 
@@ -406,7 +406,7 @@ tool changes that hold for a whole turn.
 
 Rejected. The small loop in the agent crate injects nothing and never
 compacts, which is close to the FreeHand shape, but it skips the journal,
-recovery, permission gates and replay, so it cannot honor ADR#0104
+recovery, permission gates and replay, so it cannot honor [ADR#0104](./0104-recorded-steps-replace-model-calls-only-as-measured-candidates.md)
 Decision 3, which holds every step to the gates a chosen call passes. It stays a loop tests can
 compare against, not a place to ship a style.
 

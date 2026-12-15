@@ -119,6 +119,9 @@ a model to remember.
 
 <AgentWorkflow />
 
+[Explore agent teams](./agent-teams.md) to see how a lead could assign work,
+ask for independent reviews and recover a task after a tester disconnects.
+
 ## What we promise
 
 <FeatureGrid :items="$frontmatter.guarantees" />

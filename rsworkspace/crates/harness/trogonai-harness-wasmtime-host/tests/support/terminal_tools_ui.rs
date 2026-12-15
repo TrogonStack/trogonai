@@ -13,7 +13,8 @@ use trogonai_harness_wasmtime_host::terminal::trogonstack::trogonai::terminal_ho
     Background, Cursor, InputReadiness, Rgb, TerminalError,
 };
 use wasmtime_wasi::cli::{IsTerminal, StdinStream, StdoutStream};
-const WAIT: Duration = Duration::from_secs(20);
+/// A paint is waited for, not timed: the bound only catches a hang.
+const WAIT: Duration = crate::support::HANG_GUARD;
 
 /// Admits complete JIT-heavy journeys without spending their interaction deadline waiting for capacity.
 pub async fn terminal_journey_permit() -> tokio::sync::SemaphorePermit<'static> {

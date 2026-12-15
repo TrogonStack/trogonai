@@ -484,3 +484,7 @@ pub(crate) const MAX_LEGACY_BYTES: u64 = 64 * 1024 * 1024;
 pub const INVALID_CLEANUP_SCOPE: &str = "targeted cleanup requires exact verified assignment authority";
 
 pub(crate) const TERMINAL_RECEIPT_PURPOSE: &str = "trogon.sandbox.worker.terminal_receipt.v1";
+
+/// The `error` code of the reply a worker's verified subscription sends in place of a response when it refuses a
+/// request that is unsigned, signed with the wrong key, expired, or scoped to a different assignment.
+pub const DISPATCH_AUTH_REFUSAL: &str = "dispatch_auth";

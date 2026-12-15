@@ -29,6 +29,12 @@ mod forms_public_tests;
 mod gateway_ingress_tests;
 #[path = "sdk/generic_sync_records.rs"]
 mod generic_sync_records_tests;
+#[path = "sdk/github_automation.rs"]
+mod github_automation_tests;
+#[path = "sdk/inbox.rs"]
+mod inbox_tests;
+#[path = "sdk/insights.rs"]
+mod insights_tests;
 #[path = "sdk/inspector_task_access.rs"]
 mod inspector_task_access_tests;
 #[path = "sdk/inspector.rs"]
@@ -39,6 +45,8 @@ mod issue_api_tests;
 mod message_reactions_tests;
 #[path = "sdk/multi_select.rs"]
 mod multi_select_tests;
+#[path = "sdk/projects.rs"]
+mod projects_tests;
 #[path = "sdk/provider_sources.rs"]
 mod provider_sources_tests;
 #[path = "sdk/slack_delivery.rs"]
@@ -51,6 +59,8 @@ mod source_import_tests;
 mod suggestions_tests;
 #[path = "sdk/tenant_definitions.rs"]
 mod tenant_definitions_tests;
+#[path = "sdk/triage.rs"]
+mod triage_tests;
 #[path = "sdk/trogonai_source_backend.rs"]
 mod trogonai_source_backend_tests;
 #[path = "sdk/trogonai_sync_backend.rs"]
@@ -102,6 +112,8 @@ use ulid::Ulid;
 
 #[path = "sdk/thread_search.rs"]
 mod thread_search_tests;
+#[path = "sdk/workflow.rs"]
+mod workflow_tests;
 
 struct TestAuthority {
     owner: String,

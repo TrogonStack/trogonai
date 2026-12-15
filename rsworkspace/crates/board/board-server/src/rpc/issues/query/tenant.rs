@@ -58,8 +58,16 @@ impl Gateway {
         };
         let mut records = Vec::new();
         let mut names = BTreeMap::new();
+        let mut workflows = BTreeMap::new();
         for board in self.store.tenant_board_ids().await.map_err(service_error)? {
             let caller = self.caller(&ctx, &board).await?;
+            workflows.insert(
+                board.clone(),
+                self.store
+                    .board_workflow(&board, &caller)
+                    .await
+                    .map_err(service_error)?,
+            );
             let visible = Box::pin(self.store.list_issues(&board, &caller))
                 .await
                 .map_err(service_error)?;
@@ -69,7 +77,13 @@ impl Gateway {
                 }
             }
         }
-        let page = selection.select_located("", &principal.actor(), &format!("discover:{inbox:?}"), records)?;
+        let page = selection.select_located_with_workflows(
+            "",
+            &principal.actor(),
+            &format!("discover:{inbox:?}"),
+            records,
+            &workflows,
+        )?;
         let mut issues = Vec::with_capacity(page.issues.len());
         for (board_id, issue) in page.issues {
             if !names.contains_key(&board_id) {

@@ -25,6 +25,8 @@ fn groups_and_literal_labels_follow_boolean_precedence() {
             issue_type: None,
             fields: Default::default(),
         },
+        workflow_step_id: None,
+        started_at_ms: None,
     };
     for q in [
         "(label:bug AND \"slow build\") OR is:closed",

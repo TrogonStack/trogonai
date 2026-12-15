@@ -1,3 +1,4 @@
+export { StatusSchema, type Status } from '@buf/googleapis_googleapis.bufbuild_es/google/rpc/status_pb.js';
 export * from './gen/trogon/hierarchy/v1alpha1/node_pb';
 export { DigestSchema, type Digest } from './gen/trogonai/agents/agents/v1alpha1/digest_pb';
 export { ModelVersionRefSchema, type ModelVersionRef } from './gen/trogonai/agents/agents/v1alpha1/model_selection_pb';
@@ -25,6 +26,9 @@ export {
   ConnectorReleaseParentSchema,
   type ConnectorReleaseParent,
 } from './gen/trogonai/connections/types/v1alpha1/resource_parent_pb';
+export { DecideRequestSchema, type DecideRequest } from './gen/trogonai/decider/v1/decide_request_pb';
+export { DecideResponseSchema, type DecideResponse } from './gen/trogonai/decider/v1/decide_response_pb';
+export { DecidedEventSchema, type DecidedEvent } from './gen/trogonai/decider/v1/decided_event_pb';
 export * from './gen/trogonai/model_access/provider_connections/state/v1alpha1/state_pb';
 export * from './gen/trogonai/model_access/provider_connections/v1alpha1/authentication_pb';
 export * from './gen/trogonai/model_access/provider_connections/v1alpha1/commands_pb';
@@ -107,6 +111,27 @@ export {
   CreatedProjectSchema,
   type CreatedProject,
 } from './gen/trogonai/projects/projects/state/v1alpha1/state_pb';
+export {
+  GetScheduleRequestSchema,
+  type GetScheduleRequest,
+} from './gen/trogonai/scheduler/schedules/queries/v1/get_schedule_request_pb';
+export {
+  GetScheduleResponseSchema,
+  type GetScheduleResponse,
+} from './gen/trogonai/scheduler/schedules/queries/v1/get_schedule_response_pb';
+export {
+  ListSchedulesRequestSchema,
+  type ListSchedulesRequest,
+} from './gen/trogonai/scheduler/schedules/queries/v1/list_schedules_request_pb';
+export {
+  ListSchedulesResponseSchema,
+  type ListSchedulesResponse,
+} from './gen/trogonai/scheduler/schedules/queries/v1/list_schedules_response_pb';
+export {
+  ScheduleSummarySchema,
+  type ScheduleSummary,
+} from './gen/trogonai/scheduler/schedules/queries/v1/schedule_summary_pb';
+export { ScheduleCreatedSchema, type ScheduleCreated } from './gen/trogonai/scheduler/schedules/v1/schedule_created_pb';
 export { CreateScheduleSchema, type CreateSchedule } from './gen/trogonai/scheduler/schedules/v1/create_schedule_pb';
 export {
   ScheduleSchema as ScheduleDefinitionSchema,

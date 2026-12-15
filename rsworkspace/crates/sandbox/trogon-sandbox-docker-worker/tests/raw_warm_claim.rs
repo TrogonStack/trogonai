@@ -12,6 +12,7 @@ use trogon_sandbox_docker_worker::warm_pool::{WarmContainer, WarmPoolConfig};
 use trogon_sandbox_protocol::Provider;
 use trogon_sandbox_providers::LocalDockerProvider;
 
+mod cpu_limit_support;
 mod image_support;
 mod raw_warm_claim_support;
 #[path = "targeted_process_support/snapshot.rs"]
@@ -46,6 +47,9 @@ async fn command(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_raw_warm_container_cannot_borrow_foreign_or_owner_label_lookalike_native_custody() -> anyhow::Result<()> {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let nats = Nats::start().await?;
     let nonce = fresh_id();
     let owner = format!("raw-warm-provider-{nonce}");

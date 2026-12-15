@@ -1674,6 +1674,7 @@ dependencies = [
  "trogon-std",
  "trogonai-proto",
  "ulid",
+ "url",
  "uuid",
 ]
 
@@ -11297,6 +11298,22 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.118",
+]
+
+[[package]]
+name = "t3code-scheduler"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "tokio",
+ "tracing",
+ "trogon-decider-runtime",
+ "trogon-nats",
+ "trogon-scheduler",
+ "trogon-std",
+ "trogon-telemetry",
+ "uuid",
 ]
 
 [[package]]
