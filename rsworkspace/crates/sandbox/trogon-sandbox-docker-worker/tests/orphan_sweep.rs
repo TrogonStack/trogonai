@@ -1,6 +1,5 @@
 //! Startup sweep against a live Docker daemon: it removes only the containers of its own owner.
 
-mod cpu_limit_support;
 mod docker_support;
 
 use std::sync::Arc;
@@ -32,9 +31,6 @@ fn spec(provider: &LocalDockerProvider, role: &str) -> ContainerRunSpec {
 
 #[tokio::test]
 async fn sweep_removes_only_this_owners_containers() -> TestResult {
-    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let engine = Arc::new(BollardEngine::connect()?);
     let run = fresh_id();
     let mine = LocalDockerProvider::new(Arc::clone(&engine) as Arc<dyn DockerEngine>, "unused".to_string())

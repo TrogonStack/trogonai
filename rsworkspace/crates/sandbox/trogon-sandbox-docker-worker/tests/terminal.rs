@@ -4,7 +4,6 @@
 //! cargo test -p trogon-sandbox-docker-worker --test terminal
 //! ```
 
-mod cpu_limit_support;
 mod docker_support;
 
 use docker_support::{TestResult, build_provider, fresh_lease_id, lease_request};
@@ -85,9 +84,6 @@ fn bare_lease_request() -> TestResult<LeaseRequest> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn pty_terminal_runs_a_shell_resizes_and_closes() -> TestResult {
-    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let provider = build_provider("terminal").await?;
     let nats = async_nats::connect(provider.server.address()).await?;
     let lease_id = lease(&provider).await?;
@@ -174,9 +170,6 @@ async fn pty_terminal_runs_a_shell_resizes_and_closes() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_that_exits_ends_the_terminal_with_its_code() -> TestResult {
-    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let provider = build_provider("terminal").await?;
     let nats = async_nats::connect(provider.server.address()).await?;
     let lease_id = lease(&provider).await?;

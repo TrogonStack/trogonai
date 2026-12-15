@@ -12,7 +12,6 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::AttemptLedger;
 use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope};
 
-mod cpu_limit_support;
 mod image_support;
 mod inspect_failure_support;
 mod targeted_process_support;
@@ -136,9 +135,6 @@ async fn cleanup(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_failed_post_allocation_inspection_retains_the_real_native_receipt_durably() -> anyhow::Result<()> {
-    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let nats = Nats::start().await?;
     let directory = tempfile::tempdir()?;
     let state = directory.path().join("state");

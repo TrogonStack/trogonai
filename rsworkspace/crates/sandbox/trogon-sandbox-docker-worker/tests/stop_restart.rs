@@ -5,7 +5,6 @@
 //! cargo test -p trogon-sandbox-docker-worker stop_restart
 //! ```
 
-mod cpu_limit_support;
 mod docker_support;
 
 use docker_support::{TestResult, build_provider, fresh_lease_id, lease_request};
@@ -56,9 +55,6 @@ fn bare_lease_request() -> TestResult<LeaseRequest> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_ends_a_cooperative_command_with_sigterm() -> TestResult {
-    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let provider = build_provider("stop_restart").await?;
     let lease_id = leased(&provider).await?;
     let execution_id = start(&provider, &lease_id, "sleep 300", None).await?;
@@ -101,9 +97,6 @@ async fn stop_ends_a_cooperative_command_with_sigterm() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_escalates_to_sigkill_when_sigterm_is_ignored() -> TestResult {
-    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let provider = build_provider("stop_restart").await?;
     let lease_id = leased(&provider).await?;
     // An ignored SIGTERM disposition is inherited by the children, so only
@@ -131,9 +124,6 @@ async fn stop_escalates_to_sigkill_when_sigterm_is_ignored() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn restart_reruns_a_named_process_under_a_new_execution_id() -> TestResult {
-    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let provider = build_provider("stop_restart").await?;
     let lease_id = leased(&provider).await?;
     let spec = ProcessSpec {
