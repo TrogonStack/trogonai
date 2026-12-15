@@ -8,6 +8,8 @@ import subprocess
 
 
 PREFIXES = (
+    ".cargo/",
+    "projects/.cargo/",
     "rsworkspace/",
     "proto/",
     "projects/scheduler-journal-proof/",
@@ -16,6 +18,8 @@ PREFIXES = (
     ".github/workflows/",
 )
 FILES = {
+    ".cargo",
+    "projects/.cargo",
     "mise.toml",
     ".mise.toml",
     "mise.lock",
@@ -24,6 +28,20 @@ FILES = {
 
 def needs_proof(paths):
     return any(path in FILES or path.startswith(PREFIXES) for path in paths)
+
+
+def has_configuration_symlinks(root):
+    extraction = Path(root).absolute() / "projects/scheduler-journal-proof/.evidence"
+    home = Path(os.environ["CARGO_HOME"]) if "CARGO_HOME" in os.environ else Path.home() / ".cargo"
+    if not home.is_absolute():
+        return True
+    directories = [Path(root) / "rsworkspace/.cargo", home]
+    directories.extend(ancestor / ".cargo" for ancestor in (extraction, *extraction.parents))
+    try:
+        return any((path.exists() or path.is_symlink()) and path.resolve() != path.absolute()
+                   for directory in directories for path in (directory / "config", directory / "config.toml"))
+    except (OSError, RuntimeError):
+        return True
 
 
 def selection(event_name, event, root):
@@ -51,6 +69,8 @@ def selection(event_name, event, root):
     except OSError:
         return True, "change inventory unavailable"
     paths = changed.stdout.decode("utf-8", errors="surrogateescape").split("\0")
+    if has_configuration_symlinks(root):
+        return True, "Cargo configuration symlink dependencies may have changed"
     return needs_proof(paths), "source inventory checked"
 
 

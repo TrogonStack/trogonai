@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 from extract import (CONTROLS, HERE, REPO, RUST, SHARED, WORKSPACE, digest, extract, extract_mir,
                      compiler_env, files, mutate, prepare, setup)
@@ -108,6 +109,50 @@ ASSUMPTIONS = [
 ]
 
 
+def cargo_configurations(workspace, environment):
+    workspace = workspace.resolve()
+    if workspace != WORKSPACE.resolve():
+        if workspace.parent.parent != OUTPUT.resolve():
+            raise ValueError("Unsupported extraction snapshot location")
+        if any((workspace.parent / ".cargo" / name).exists() or
+               (workspace.parent / ".cargo" / name).is_symlink() for name in ("config", "config.toml")):
+            raise ValueError("Unplanned snapshot Cargo configuration")
+    home = Path(environment["CARGO_HOME"]) if "CARGO_HOME" in environment else Path.home() / ".cargo"
+    if not home.is_absolute():
+        raise ValueError("Unsupported relative Cargo home")
+    directories = {"workspace": workspace / ".cargo", "cargo-home": home}
+    output = OUTPUT.resolve()
+    for ancestor in (output, *output.parents):
+        key = "ancestor-" + hashlib.sha256(os.fsencode(ancestor)).hexdigest()
+        directories[key] = ancestor / ".cargo"
+    configurations = {}
+    def origin(path):
+        resolved = path.resolve()
+        location = "workspace/" + str(resolved.relative_to(workspace)) if resolved.is_relative_to(workspace) else str(resolved)
+        return hashlib.sha256(os.fsencode(location)).hexdigest()
+    for key, directory in directories.items():
+        active = None
+        for name in ("config", "config.toml"):
+            path = directory / name
+            present = path.exists() or path.is_symlink()
+            if present and not path.is_file():
+                raise ValueError("Unsupported Cargo configuration file")
+            configurations[key + "/" + name] = ({"contents_sha256": digest(path), "origin_sha256": origin(path),
+                "symlink_sha256": hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest() if path.is_symlink() else None}
+                if present else None)
+            if present and active is None:
+                active = path
+        if active is not None:
+            try:
+                configuration = tomllib.loads(active.read_text())
+            except (OSError, UnicodeError, tomllib.TOMLDecodeError):
+                raise ValueError("Unsupported Cargo configuration contents") from None
+            if "include" in configuration:
+                raise ValueError("Unsupported Cargo configuration include")
+    return {"files": configurations, "cargo_home_path_sha256": hashlib.sha256(os.fsencode(home)).hexdigest(),
+            "cargo_home_sha256": hashlib.sha256(os.fsencode(home.resolve())).hexdigest()}
+
+
 def inputs(tools, workspace=WORKSPACE):
     selected = [*HERE.glob("*.py"), *HERE.glob("*.lean"), HERE / "README.md",
                 SHARED / "llbc.py", SHARED / "setup.py", SHARED / "toolchain.json",
@@ -151,12 +196,13 @@ def inputs(tools, workspace=WORKSPACE):
         sdk_identity["version"] = subprocess.check_output(["/usr/bin/xcrun", "--sdk", sdk, "--show-sdk-version"], text=True).strip()
     compiler_variables = {key: hashlib.sha256(value.encode()).hexdigest() for key, value in effective_environment.items()
                           if key in {"RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC_BOOTSTRAP", "RUSTC_WRAPPER",
-                                     "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_TARGET", "CC", "CXX", "SDKROOT",
+                                     "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_TARGET", "CARGO_BUILD_RUSTFLAGS", "CC", "CXX", "SDKROOT",
                                      "CFLAGS", "CXXFLAGS", "MACOSX_DEPLOYMENT_TARGET"}
                           or (key.startswith("CARGO_TARGET_") and key.endswith("_RUSTFLAGS"))
                           or key.startswith(("CC_", "CXX_", "CFLAGS_", "CXXFLAGS_"))
                           or key in {"HOST_CC", "HOST_CXX", "TARGET_CC", "TARGET_CXX"}}
-    return {"files_sha256": hashes, "source_symlinks_sha256": links, "compiler_environment_sha256": compiler_variables, "native_sdk": sdk_identity,
+    return {"files_sha256": hashes, "source_symlinks_sha256": links, "compiler_environment_sha256": compiler_variables,
+            "cargo_configurations": cargo_configurations(workspace, effective_environment), "native_sdk": sdk_identity,
             "tools_sha256": tool_hashes,
             "rustc": subprocess.check_output(["rustup", "run", RUST, "rustc", "-Vv"], text=True),
             "lean": subprocess.check_output(["lean", "--version"], text=True).strip()}
@@ -286,6 +332,7 @@ def rejection(directory, control):
             "skippedPayload": {"Review unsupported compiler source attribute"},
             "eventCloneDropsPayload": {"Review source Event::clone field flow"},
             "idOnlyEnvelope": {"Unsupported iterator equality"},
+            "serializedMapperDropsPayload": {"Encoded event mapper field flow differs from encodeEvent"},
         }.get(control, set())
         effect_control = control == "headerInsertTwice" and text.startswith("Unsupported HashSet source effect inventory:")
         if text not in allowed and not effect_control:
@@ -406,36 +453,40 @@ def main():
         return validate(identity)
     OUTPUT.mkdir(exist_ok=True)
     RECEIPT.unlink(missing_ok=True)
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
-    with verification_directory() as root:
-        prepare(root / "rsworkspace")
-        shutil.copyfile(HERE / "Properties.lean", root / "Properties.lean")
-        if inputs(tools, root / "rsworkspace") != identity:
-            raise ValueError("Journal proof snapshot differs from checkout inputs")
-        extract(tools, root / "rsworkspace", "record", root / "record.llbc")
-        extract(tools, root / "rsworkspace", "inspect", root / "inspect.llbc")
-        extract_mir(root / "rsworkspace", root / "scheduler.mir")
-        environment = dict(os.environ, JOURNAL_RECORD_LLBC=str(root / "record.llbc"),
-                           JOURNAL_INSPECT_LLBC=str(root / "inspect.llbc"), JOURNAL_CALLER_MIR=str(root / "scheduler.mir"))
-        subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(HERE), "-p", "test_*.py"],
-                       env=environment, check=True, timeout=300)
-        generate(root, root / "record.llbc", root / "inspect.llbc", root / "scheduler.mir")
-        check_properties(root, identity)
-        axioms = prove(root)
-        print("Lean accepted " + str(len(axioms)) + " source-derived journal laws", flush=True)
-        checker_controls(root)
-        rejected = controls(tools, root / "rsworkspace", root)
-        contracts = contract_inventory(root)
-        if inputs(tools, root / "rsworkspace") != identity or inputs(tools) != identity:
-            raise ValueError("Journal source, snapshot, tools or properties changed during verification")
-        report = result(identity, revision, axioms, rejected, contracts, root)
-        for artifact in GENERATED:
-            (OUTPUT / artifact).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(root / artifact, OUTPUT / artifact)
-        pending = root / "result.json"
-        pending.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
-        pending.replace(RECEIPT)
-    validate(identity)
+    try:
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+        with verification_directory() as root:
+            prepare(root / "rsworkspace")
+            shutil.copyfile(HERE / "Properties.lean", root / "Properties.lean")
+            if inputs(tools, root / "rsworkspace") != identity:
+                raise ValueError("Journal proof snapshot differs from checkout inputs")
+            extract(tools, root / "rsworkspace", "record", root / "record.llbc")
+            extract(tools, root / "rsworkspace", "inspect", root / "inspect.llbc")
+            extract_mir(root / "rsworkspace", root / "scheduler.mir")
+            environment = dict(os.environ, JOURNAL_RECORD_LLBC=str(root / "record.llbc"),
+                               JOURNAL_INSPECT_LLBC=str(root / "inspect.llbc"), JOURNAL_CALLER_MIR=str(root / "scheduler.mir"))
+            subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(HERE), "-p", "test_*.py"],
+                           env=environment, check=True, timeout=300)
+            generate(root, root / "record.llbc", root / "inspect.llbc", root / "scheduler.mir")
+            check_properties(root, identity)
+            axioms = prove(root)
+            print("Lean accepted " + str(len(axioms)) + " source-derived journal laws", flush=True)
+            checker_controls(root)
+            rejected = controls(tools, root / "rsworkspace", root)
+            contracts = contract_inventory(root)
+            if inputs(tools, root / "rsworkspace") != identity or inputs(tools) != identity:
+                raise ValueError("Journal source, snapshot, tools or properties changed during verification")
+            report = result(identity, revision, axioms, rejected, contracts, root)
+            for artifact in GENERATED:
+                (OUTPUT / artifact).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(root / artifact, OUTPUT / artifact)
+            pending = root / "result.json"
+            pending.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+            pending.replace(RECEIPT)
+        validate(inputs(tools))
+    except BaseException:
+        RECEIPT.unlink(missing_ok=True)
+        raise
 
 
 if __name__ == "__main__":

@@ -41,12 +41,44 @@ class JournalScopeTests(unittest.TestCase):
             ".github/workflows/ci-journal-source-proof.yml",
             ".github/workflows/ci-other.yml",
             "mise.lock",
+            ".cargo/config",
+            ".cargo/config.toml",
+            ".cargo/proof-options.toml",
+            ".cargo",
+            "projects/.cargo",
+            "projects/.cargo/config",
+            "projects/.cargo/config.toml",
         ):
             with self.subTest(path=path):
                 self.assertTrue(self.scope.needs_proof([path]))
 
     def test_unrelated_change_does_not_select_proof(self):
         self.assertFalse(self.scope.needs_proof(["docs/product/board.md", "goworkspace/go.sum"]))
+
+    def test_configuration_symlink_targets_outside_selected_prefixes_select_proof(self):
+        for kind in ("file", "directory", "home"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                target = root / "build-config.toml"
+                target.write_text("[build]\njobs = 4\n")
+                home = root / "cargo-home"
+                home.mkdir()
+                if kind == "directory":
+                    directory = root / "build-configuration"
+                    directory.mkdir()
+                    (directory / "config.toml").write_text(target.read_text())
+                    (root / ".cargo").symlink_to(directory, target_is_directory=True)
+                else:
+                    directory = home if kind == "home" else root / ".cargo"
+                    directory.mkdir(exist_ok=True)
+                    (directory / "config.toml").symlink_to(target)
+                replies = [subprocess.CompletedProcess([], 0, stdout=b""),
+                           subprocess.CompletedProcess([], 0, stdout=b"build-config.toml\0")]
+                event = {"pull_request": {"base": {"sha": "1" * 40}}}
+                with patch.object(self.scope.subprocess, "run", side_effect=replies), \
+                     patch.dict(os.environ, {"CARGO_HOME": str(home)}):
+                    selected, _ = self.scope.selection("pull_request", event, root)
+                self.assertTrue(selected)
 
     def test_missing_or_invalid_base_selects_proof(self):
         for event in ({}, {"pull_request": {"base": {"sha": "not-a-commit"}}}):
