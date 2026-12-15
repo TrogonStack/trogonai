@@ -78,9 +78,10 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-it('offers native Claude Code separately from managed OAuth and project credentials', () => {
+it('shows the local Claude CLI endpoint separately from managed OAuth and project credentials', () => {
   const { request } = setup('bedrock');
-  expect(screen.getByRole('link', { name: 'Open Claude Code' })).toHaveAttribute('href', 'claude-cli://open');
+  expect(screen.getByText('trogon-provider-gateway serve-claude --port 8318')).toBeVisible();
+  expect(screen.getByText('ANTHROPIC_BASE_URL=http://127.0.0.1:8318 claude')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Check personal account' })).toBeEnabled();
   expect(request).not.toHaveBeenCalled();
 });

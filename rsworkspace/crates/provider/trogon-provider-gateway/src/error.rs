@@ -1,6 +1,8 @@
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
     #[error(transparent)]
+    Claude(#[from] crate::claude::ClaudeError),
+    #[error(transparent)]
     Console(#[from] crate::console::ConsoleError),
     #[error(transparent)]
     SettingsRpc(#[from] crate::settings_rpc::SettingsError),

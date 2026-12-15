@@ -6,7 +6,9 @@ Its name is retained for deployment compatibility. The separate
 [webhook gateway](../../platform/trogon-gateway/README.md) handles inbound
 events only and has no role in provider enrollment, validation or inference.
 
-The HTTP listener serves operational endpoints. The `model-request` command
+The default HTTP listener serves operational endpoints. For Claude Code
+on your own computer, see [Route Claude CLI through Model Access](#route-claude-cli-through-model-access).
+The `model-request` command
 runs one operator-scoped OpenAI Responses stream through an active Provider
 Connection and the native secrets exchange.
 
@@ -59,6 +61,67 @@ Readiness changes before graceful shutdown starts draining in-flight requests.
 Operational paths are unauthenticated and create no server spans. The server
 stops accepting connections when draining starts. `/`, `/healthz`, `/metrics`,
 inference and management paths return `404`.
+
+## Route Claude CLI through Model Access
+
+Use this on your own trusted computer. Claude Code handles the account
+login, usage limits and refresh. The local TrogonAI process receives the
+CLI's authenticated inference requests and forwards them over HTTPS to
+`api.anthropic.com`. It keeps no account database, writes no request logs
+and has no upstream override. The webhook gateway, the provider account
+picker and managed Session grants are outside this path.
+
+1. Run `claude`, sign in with the desired Claude subscription, verify the
+   account with `/status`, then exit. Review
+   [Subscriptions and gateways](https://code.claude.com/docs/en/llm-gateway#subscriptions-and-gateways).
+   A separate gateway credential, API key, company login or managed policy
+   can override the subscription. Do not paste a Claude login into Console.
+1. In one terminal start the local endpoint. From the repository root:
+
+   ```sh
+   mise exec -- bazel run //rsworkspace/crates/provider/trogon-provider-gateway:trogon-provider-gateway_bin -- serve-claude --port 8318
+   ```
+
+   With the executable on your path, use
+   `trogon-provider-gateway serve-claude --port 8318`. Wait for the process
+   to announce `http://127.0.0.1:8318`. If it cannot bind, stop here.
+   Only use a listener you started and control. Never publish this port.
+1. In another terminal on the same computer, set the base URL only for
+   this invocation.
+
+   ```sh
+   ANTHROPIC_BASE_URL=http://127.0.0.1:8318 claude
+   ```
+
+   Verify the selected account and endpoint with `/status` before sending
+   a prompt. Inference uses the active CLI credential. Sign-in, refresh and
+   some background traffic can still go directly to Anthropic.
+1. To switch accounts, use Claude Code's
+   [separate configuration directories](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts).
+   Sign in once with `CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude`, exit,
+   then use that profile with the same endpoint.
+
+   ```sh
+   CLAUDE_CONFIG_DIR="$HOME/.claude-work" ANTHROPIC_BASE_URL=http://127.0.0.1:8318 claude
+   ```
+
+   Each profile owns its login and history. The relay never chooses a
+   different account when the selected one reaches a usage limit.
+1. Exit the CLI before stopping the local endpoint. A subsequent plain
+   `claude` invocation uses its previous settings.
+
+### Claude CLI endpoint contract
+
+The opt-in command accepts `POST /v1/messages` and
+`POST /v1/messages/count_tokens`, with an optional `?beta=true`. It answers
+`HEAD /api/hello` locally. Only the numeric loopback origin is accepted.
+A request must carry a single Authorization header and an Anthropic version.
+Requests with an API key or browser origin are refused. JSON requests are
+bounded at 32 MiB and eight concurrent requests. The relay preserves
+the JSON bytes and beta capabilities, streams SSE including pings and
+passes through Anthropic error bodies and usage-limit headers. It neither
+follows redirects nor retries requests. Claude Code can independently retry.
+See the [Claude Code gateway protocol](https://code.claude.com/docs/en/llm-gateway-protocol).
 
 ## Run an enrolled model connection
 
@@ -838,20 +901,6 @@ uses the same signed-in person, browser binding and sealed Connections
 handoff as the automatic GET. Keep the provider registered for GET redirects.
 The POST returns 204 with a local settings location identifying the matched
 account. The Console reads its status again before enabling a Session.
-
-### Use a Claude subscription locally
-
-Select **Open Claude Code** in Provider Settings. The
-[official launch link](https://code.claude.com/docs/en/deep-links) opens
-Claude Code in a local terminal. On first use, run `claude`, sign in with
-Anthropic and enter `/help` to register the handler on supported systems.
-If your computer blocks launch links, continue in the terminal.
-
-Claude Code manages the subscription. This action creates no provider
-connection or grant for a managed Session. See
-[Anthropic's authentication rules](https://code.claude.com/docs/en/legal-and-compliance)
-and the [Trogon peer plugin](../../../../plugins/claude/peer/README.md)
-for optional collaboration from an independently authorized CLI.
 
 ### Register, validate, and activate from the operator CLI
 

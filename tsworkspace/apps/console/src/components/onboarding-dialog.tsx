@@ -28,7 +28,7 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
-import { NativeClaudeCode } from '@/components/native-claude-code';
+import { ClaudeCliSetup } from '@/components/claude-cli-setup';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Segmented } from '@/components/ui/segmented';
@@ -222,7 +222,7 @@ function ConnectStep() {
           ))}
         </div>
       </div>
-      <NativeClaudeCode />
+      <ClaudeCliSetup />
       <div className="flex flex-col gap-3">
         <div className="text-muted-foreground flex items-center gap-3 text-[12px]">
           <span className="bg-border/70 h-px flex-1" />
@@ -624,7 +624,7 @@ ${baseUrl}/v1  # for OpenAI API-compatible agents`;
     return (
       <div className="flex flex-col gap-7">
         {picker}
-        <NativeClaudeCode />
+        <ClaudeCliSetup />
         <details className="text-sm">
           <summary className="text-primary-ink cursor-pointer font-medium">
             Optional TrogonAI tools for Claude Code
@@ -632,7 +632,7 @@ ${baseUrl}/v1  # for OpenAI API-compatible agents`;
           <div className="flex flex-col gap-2 pt-3">
             <p>
               If your administrator provides an HTTP MCP server, replace the example URL with its approved endpoint.
-              This adds tools to Claude Code for your user account. Model requests stay in Claude Code.
+              Adding MCP tools to Claude Code leaves the model endpoint unchanged.
             </p>
             <CopyCode
               label="terminal"

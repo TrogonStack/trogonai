@@ -5,6 +5,7 @@
 use trogon_model_access::test_registration;
 
 mod activation;
+mod claude;
 mod cli;
 mod config;
 mod connection_approval;
@@ -31,8 +32,12 @@ use trogon_std::fs::SystemFs;
 async fn main() -> Result<(), error::Error> {
     let cli = cli::Cli::parse();
     if let Some(command) = cli.command {
-        init_runtime();
+        // Keep the local CLI transport independent of application telemetry.
+        if !matches!(command, cli::Command::ServeClaude { .. }) {
+            init_runtime();
+        }
         let result: Result<(), error::Error> = match command {
+            cli::Command::ServeClaude { port } => return claude::run(port).await.map_err(Into::into),
             cli::Command::ServeProviderConsole {
                 origin,
                 issuer,

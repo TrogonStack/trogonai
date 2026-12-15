@@ -27,6 +27,12 @@ pub(crate) struct Cli {
 
 #[derive(clap::Subcommand, Debug)]
 pub(crate) enum Command {
+    /// Forward local Claude CLI requests to Anthropic using the CLI's own login.
+    ServeClaude {
+        /// Bind only to 127.0.0.1 on this port.
+        #[arg(long, default_value = "8318")]
+        port: std::num::NonZeroU16,
+    },
     /// Serve signed-in Provider Settings behind a same-origin HTTPS proxy.
     ServeProviderConsole {
         /// Canonical public HTTPS origin, without a trailing slash.
