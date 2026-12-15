@@ -1,5 +1,69 @@
 # Paired FreeHand and Pi runs
 
+## Follow-up tool outputs at `e94166ad72`
+
+Do the stock agents return the same ordered tool results to the model?
+On 2026-12-15 from 05:06 to 05:16 UTC, we ran the 33 scripts
+with observable follow-up results four times per side. We alternated
+which side ran first, with one collector at a time and a fresh home
+per case. The other 18 scripts have no retained tool results. This
+includes the budget case, whose input the recorder hashes and discards.
+
+| Across all four repeats | FreeHand | Pi |
+| --- | ---: | ---: |
+| Exact output items | 13/18 | 13/15 |
+| Output items with run-dependent values checked separately | 18/18 | 15/15 |
+| Reference repeated its own exact output | 15/18 | 13/15 |
+| Candidate repeated its own exact output | 14/18 | 13/15 |
+
+The [comparison rules](README.md#compare-follow-up-tool-outputs) keep
+the two measures separate. A case passes only if every repeat passes.
+Of 132 trial pairs, 112 matched exactly and 132 passed the second
+check. All 264 runs finished their scripts. The recorders checked
+872 request bodies before redaction and blocked none. The checks cover
+known patterns in JSON bodies and exclude headers. No external model ran.
+
+Four cases differed on every repeat. Both styles printed their own
+session and recovery locations. Some FreeHand footers also differed
+in those cases. Three other FreeHand cases differed only in elapsed
+time. The timeout range and notes probes differed once each, and the
+transcript write probe differed twice. No probe changed its exit code,
+tool call order or other output text.
+
+The shell environment probes used the actual session records in each
+disposable home. Pi printed the same six fixed settings in a different
+order alongside its own session ID and file. All 16 advertised recovery
+files had the expected bytes. A recorded interval bounds the duration
+in FreeHand's exit footer but cannot establish the precise elapsed time.
+The comparison leaves every original output intact.
+
+### Controls and limits
+
+We used the same Linux arm64 reference image, macOS arm64 locked debug
+build procedure, fixture digests, synthetic login, loopback Responses
+endpoint and model settings as the full sweep below. Other builds shared
+the machine. These observations cannot attribute timing differences to
+a particular implementation.
+
+| Stock binary | SHA-256 |
+| --- | --- |
+| FreeHand | `c74df698325ca626bd07c793e6c1a8790cd42af52c31727ff3141665bca67863` |
+| Pi | `67aab99888828f80f0b6cb5e922d84c72383b7902cb4c2401c40bde559e428e7` |
+
+From 05:00 to 05:05 UTC, we ran the same focused procedure as a
+control with the saved binaries from `3929a8c33d`. Exact matches were 15/18
+and 13/15. All 33 passed the separate checks. One repeat of the
+FreeHand image rejection probe differed only in the elapsed footer.
+The earlier full sweep used concurrent collectors. Its lower exact
+count alone cannot show a runtime improvement.
+
+Two fixes have separate evidence outside the 33 scripts. The pinned
+FreeHand Bash method returned `-15` when the shell terminated itself
+with SIGTERM. Pi's pinned output accumulator and formatter reported
+`50.3KB` for 51,456 bytes, `0B` after a terminating newline and
+`1.3MB` for 1,310,720 bytes. These isolated component probes and
+the corresponding Rust regression tests do not add cases to the table.
+
 ## Opening and summary requests at `3929a8c33d`
 
 On 2026-12-15 from 02:12 to 02:16 UTC, four collectors per

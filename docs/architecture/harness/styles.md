@@ -613,6 +613,22 @@ time, rerun both sides against the same inventory, and review the changed
 fields before updating expectations. Count partial variants and missing
 continuations explicitly.
 
+### How closely do tool outputs match?
+
+At `e94166ad72`, the exact output items matched in 13/18 FreeHand
+cases and 13/15 Pi cases on all four repeats. Both styles printed their
+own session and recovery paths. Pi also printed a distinct session ID
+and ordered its environment differently. Three more FreeHand cases
+differed only in the elapsed seconds shown after Bash ran.
+
+A separate check passed for 18/18 FreeHand and 15/15 Pi cases. It
+verified the printed session values against the session on disk, the
+saved output against expected file bytes and the six fixed Pi settings.
+It allowed one tenth of a second of variation within the measured
+exchange interval. This leaves the exact comparison unchanged. See
+`experiments/harness-fidelity/live/results.md` for repeat counts and
+the limits of each check.
+
 ### What the paired runs showed
 
 At `3929a8c33d`, the stock binaries matched the ordered tool
