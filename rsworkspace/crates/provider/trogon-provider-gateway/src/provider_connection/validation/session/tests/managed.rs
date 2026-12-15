@@ -7,6 +7,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use rand_core::OsRng;
 use sha2::{Digest as _, Sha256};
 use tokio::sync::watch;
+use trogon_key_management::test_support::TestAdmission;
 use trogon_nats::jetstream::ClaimBucket;
 
 use super::super::attestation::tests::Lease;
@@ -58,7 +59,7 @@ impl ManagedSession {
         provider: ProviderConnectionHistory,
     ) -> (Self, Routes) {
         let (admission, command, plan) = plan::managed(project, route);
-        let mut history = History::create(js, admission, &command).await;
+        let mut history = History::create(js, tenant, admission, &command).await;
         let started = history.start().await;
         let namespace = history.key.namespace().clone();
         js.create_object_store(Config {
@@ -191,6 +192,11 @@ impl ManagedSession {
             routes.launches.launch.confirmation_key
         );
         assert!(!verified.confirmation_thumbprint().is_empty());
+        self.history.set_sealing_admission(TestAdmission::Paused);
+        assert!(matches!(self.verify(routes).await, Err(SessionRouteError::Unavailable)));
+        self.history.set_sealing_admission(TestAdmission::Enabled);
+        let restored = self.verify(routes).await.unwrap();
+        assert_eq!(restored.identity().plan_digest(), verified.identity().plan_digest());
         let other = SubjectPrincipal::from_tokens("person", "other").unwrap();
         assert!(
             routes

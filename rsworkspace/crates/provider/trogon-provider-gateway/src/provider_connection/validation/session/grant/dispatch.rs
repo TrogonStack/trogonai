@@ -132,7 +132,7 @@ where
             .map_err(|_| DispatchError::Custody)?;
 
         // A release may overlap Session cancellation or provider revocation.
-        self.revalidate().await?;
+        self.revalidate_invocation(invocation.id).await?;
         let guard = Arc::downgrade(&self.lifetime);
         let response = self
             .lifetime

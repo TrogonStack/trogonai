@@ -75,7 +75,21 @@ pub(super) async fn check_grants(
 
     let grant = issue(&policy).await.unwrap();
     let other = issue(&policy).await.unwrap();
-    let request = invocation();
+    let unrecorded = invocation();
+    let unrecorded_proof = session
+        .supervisor
+        .prove_primary(grant.ticket(), policy.audience(), &unrecorded)
+        .await
+        .unwrap();
+    assert!(matches!(
+        grant.admit(&unrecorded, &unrecorded_proof).await,
+        Err(GrantError::Denied)
+    ));
+    custody.assert_only_validation();
+    let request = PrimaryInvocation {
+        id: grant.primary_invocation_id("same-grant").unwrap(),
+        ..invocation()
+    };
     let wrong_audience = NatsToken::new("another-gateway").unwrap();
     assert!(matches!(
         session
@@ -132,7 +146,10 @@ pub(super) async fn check_grants(
     ));
 
     // Both proofs are valid for their own tickets. Only one grant may claim the operation.
-    let shared = invocation();
+    let shared = PrimaryInvocation {
+        id: grant.primary_invocation_id("cross-grant").unwrap(),
+        ..invocation()
+    };
     let first = session
         .supervisor
         .prove_primary(grant.ticket(), policy.audience(), &shared)

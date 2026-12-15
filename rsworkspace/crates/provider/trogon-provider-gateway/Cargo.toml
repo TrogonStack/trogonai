@@ -86,9 +86,11 @@ tower = { workspace = true, features = ["util"] }
 tracing-subscriber = { workspace = true }
 trogon-credential-aggregate = { workspace = true }
 trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-key-management = { workspace = true, features = ["test-support"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-secret-store = { workspace = true, features = ["test-support"] }
 trogon-secrets-client = { workspace = true, features = ["test-support"] }
 trogon-secrets-service = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }
 trogonai-proto = { workspace = true, features = ["gateway"] }
+zeroize = { workspace = true }

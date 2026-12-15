@@ -789,6 +789,22 @@ to `SessionRoutes::new`. All replicas and replacement grants must use the
 same history. Stop dispatch if that history is lost. Opening a fresh stream
 cannot recover earlier claims.
 
+### Record the generation
+
+After Ready, the trusted Session writer must persist an
+`AssistantMessageStarted` fact and confirm the append before requesting a
+grant. Use the Session ID, the durable turn ID, a canonical lowercase
+hyphenated non-nil UUID as `message_id`, and `openai/<dated-model>` as
+`model`. Leave `settings` unset. Preserve this identity across redelivery.
+The single-prompt driver cannot select a generation from a tool loop.
+
+The message UUID identifies the invocation. The model service checks the
+sealed Session history at grant issuance, admission and again before sending.
+It refuses a turn with multiple starts, a turn continued from an earlier
+attempt, or a start that disagrees with the pinned model. The Session fact
+provides identity only. The launch, model policy and custody checks still
+apply.
+
 ### Dispatch a signed request
 
 1. Keep the routes and Session runtime in `Arc` handles. The model service
@@ -798,9 +814,10 @@ cannot recover earlier claims.
    approve the principal, audience, exact model and driver release. Session
    read permission alone cannot authorize a call. The service rechecks
    the live route after policy lookup.
-1. The host assigns a non-nil invocation UUID and converts the request once.
-   The body must be a JSON object with exactly the pinned `model`, nonempty
-   string `input`, `stream: true` and `store: false`. The limit is 4 MiB.
+1. Resolve the invocation UUID with `grant.primary_invocation_id(turn_id)`.
+   Convert the request once. The body must be a JSON object with exactly
+   the pinned `model`, nonempty string `input`, `stream: true` and
+   `store: false`. The limit is 4 MiB.
 1. The trusted supervisor calls `SupervisorReady::prove_primary` with the
    opaque ticket, its configured audience and the invocation. The proof
    binds the grant, audience, Ready measurements, selection, route, operation
@@ -808,7 +825,8 @@ cannot recover earlier claims.
 1. The model service calls `PrimaryGrant::dispatch` with that invocation,
    proof and the deployment's native release client. Dispatch already calls
    `admit`. Calling it separately consumes the invocation ID. Reuse the
-   original ID across redeliveries, including after an attempt change.
+   original ID across redeliveries. Never restart an earlier turn on a
+   replacement attempt when the outcome is uncertain.
 1. Pass `PrimaryStream::chunk()` to the trusted Responses driver. The stream
    exposes event bytes only. Require a successful terminal event before
    reporting completion. Dropping the stream stops the local connection.
@@ -845,13 +863,14 @@ Use `PrimaryGrant::bind_primary` for a Harness turn. The returned backend
 performs conversion, proof and dispatch itself. Keep the grant in an `Arc`
 until the operation ends. Dropping the final grant handle revokes open streams.
 
-1. Assign one invocation UUID in the trusted host. Build a
-   `PrimaryHostOperation` with this ID, the confirmed supervisor, its
-   configured audience, the model service's release client and the installed
-   `ModelDriverRef`. Read that reference from the independently approved
-   driver release. Copying it from the Session would defeat the comparison.
-1. Call `grant.bind_primary(operation)`. It checks the audience and exact driver
-   version, definition digest and translation contract. Supply the result as
+1. Build a `PrimaryHostOperation` with the recorded `turn_id`, the
+   confirmed supervisor, its configured audience, the model service's
+   release client and the installed `ModelDriverRef`. Read that reference
+   from the independently approved driver release. Copying it from the
+   Session would defeat the comparison.
+1. Call `grant.bind_primary(operation)`. It resolves the recorded message
+   UUID and checks the audience, exact driver version, definition digest
+   and translation contract. Supply the result as
    an `Arc<dyn HostProviderBackend>` to the Wasmtime `HostProviderService`.
    Keep the host lease, scope and policy checks in place.
 1. Send one user text message to `openai/<dated-model>` through the existing
@@ -867,9 +886,11 @@ until the operation ends. Dropping the final grant handle revokes open streams.
    local reads. A disconnect or uncertain outcome must never trigger a
    transparent retry.
 
-The local Session test runs the validator against a TLS provider fixture.
-It checks the receipt in JetStream, activates the connection, and sends a
-streaming request through the Rust backend. The validator and model service
+The local Session test uses `SealedSessionFactCodec` with in-memory key
+management. It verifies that a key service outage blocks Ready verification.
+It runs the validator against a TLS provider fixture, checks the receipt
+in JetStream, activates the connection, and sends a streaming request
+through the Rust backend. The validator and model service
 use distinct runtime identities and the same pinned credential version in
 the in-memory custody service. The signed-in Console test separately exercises
 recovery from a previously completed validation command.
@@ -878,7 +899,8 @@ Hosted acceptance still requires installing the backend in the deployed
 Wasmtime host, exercising the guest import and cancellation, and verifying
 deployment-backed owners, signer, driver provenance and policy.
 The in-process ticket has no remote wire format or renewal service.
-The host still needs to persist the operation ID before first submission.
+The local fixture appends assistant starts directly. Hosted acceptance
+requires the authenticated Session writer and recovery after host restart.
 The operator `model-request` command supplies no Session authority.
 
 ## Telemetry

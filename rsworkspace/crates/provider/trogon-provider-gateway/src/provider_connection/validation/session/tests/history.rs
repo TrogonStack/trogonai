@@ -1,29 +1,38 @@
-use std::{io, sync::Arc};
+use std::{convert::Infallible, num::NonZeroU32, sync::Arc};
 
 use async_nats::jetstream;
 use buffa::{Message, MessageName};
 use sha2::{Digest as _, Sha256};
 use trogon_decider_nats::JetStreamStore;
 use trogon_decider_runtime::{
-    AppendStreamRequest, CommandId, Event, EventId, Headers, StreamAppend, StreamPosition, StreamWritePrecondition,
+    AppendStreamRequest, CommandId, Event, Headers, StreamAppend, StreamPosition, StreamWritePrecondition,
 };
 use trogon_identity_types::SubjectPrincipal;
+use trogon_key_management::{
+    KeyPurpose, KeyRef, TenantId,
+    test_support::{InMemoryKeyManagement, TestAdmission},
+};
 use trogon_nats::NatsToken;
 use trogon_session_plan::ManagedPlanAdmission;
 use trogon_session_store::{
-    SessionFactCodec, SessionKey, SessionRuntime, SessionStreamProfile, SessionSubjectResolver, wire,
+    KeyManagementSealing, SealedSessionFactCodec, SessionDataKeyRef, SessionFactCodec, SessionFactContext, SessionKey,
+    SessionKeyWrap, SessionRuntime, SessionSealingKeySet, SessionSealingKeySource, SessionStreamProfile,
+    SessionSubjectResolver, wire,
 };
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
-use super::plan::Owners;
+use super::{TenantAccount, plan::Owners};
 
 type Store = JetStreamStore<SessionSubjectResolver>;
+type Codec = SealedSessionFactCodec<KeyManagementSealing<TrustedKeys, InMemoryKeyManagement>>;
 
 pub(super) struct History {
-    pub(super) runtime: Arc<SessionRuntime<Store, ManagedPlanAdmission<Owners>, FixtureCodec>>,
+    pub(super) runtime: Arc<SessionRuntime<Store, ManagedPlanAdmission<Owners>, Codec>>,
     pub(super) key: SessionKey,
     pub(super) caller: SubjectPrincipal,
     store: Arc<Store>,
+    codec: Arc<Codec>,
     head: StreamPosition,
     plan_digest: wire::Digest,
 }
@@ -31,6 +40,7 @@ pub(super) struct History {
 impl History {
     pub(super) async fn create(
         js: &jetstream::Context,
+        tenant: &TenantAccount,
         admission: ManagedPlanAdmission<Owners>,
         command: &wire::CreateSession,
     ) -> Self {
@@ -65,7 +75,8 @@ impl History {
             .unwrap();
         let resolver = SessionSubjectResolver::new(SessionStreamProfile::new(name, namespace, 1).unwrap());
         let store = Arc::new(JetStreamStore::builder(js.clone(), stream, snapshots).with_subject_resolver(resolver));
-        let runtime = SessionRuntime::new(store.clone(), Arc::new(admission), Arc::new(FixtureCodec));
+        let codec = Arc::new(sealed_codec(tenant, name));
+        let runtime = SessionRuntime::new(store.clone(), Arc::new(admission), codec.clone());
         let head = runtime
             .create_session(&caller, &key, CommandId::new(Uuid::new_v4()), &command.encode_to_vec())
             .await
@@ -75,9 +86,14 @@ impl History {
             key,
             caller,
             store,
+            codec,
             head,
             plan_digest: command.execution_plan.plan_digest.as_option().unwrap().clone(),
         }
+    }
+
+    pub(super) fn set_sealing_admission(&self, admission: TestAdmission) {
+        self.codec.authority().kms().set_admission(admission).unwrap();
     }
 
     pub(super) async fn start(&mut self) -> Vec<u8> {
@@ -125,13 +141,13 @@ impl History {
         .await;
     }
 
-    async fn append<T: Message + MessageName>(&mut self, fact: T) -> Vec<u8> {
+    pub(super) async fn append<T: Message + MessageName>(&mut self, fact: T) -> Vec<u8> {
         let bytes = fact.encode_to_vec();
         let id = CommandId::new(Uuid::new_v4()).event_id(0);
         let event = Event {
             id,
             r#type: T::FULL_NAME.into(),
-            content: FixtureCodec.seal(&self.key, id, T::FULL_NAME, &bytes).await.unwrap(),
+            content: self.codec.seal(&self.key, id, T::FULL_NAME, &bytes).await.unwrap(),
             headers: Headers::empty(),
         };
         self.head = self
@@ -148,23 +164,40 @@ impl History {
     }
 }
 
-// Preserve the exact plaintext while making cross-session or cross-event
-// substitutions observable in this test store.
-pub(super) struct FixtureCodec;
+// Pin one generation independently of the stored envelope. KeyManagementSealing checks
+// the requested series, generation and wrapping key against this selection on every open.
+pub(super) struct TrustedKeys(SessionSealingKeySet);
 
-impl SessionFactCodec for FixtureCodec {
-    type Error = io::Error;
+impl SessionSealingKeySource for TrustedKeys {
+    type Error = Infallible;
 
-    async fn seal(&self, key: &SessionKey, id: EventId, kind: &str, plain: &[u8]) -> io::Result<Vec<u8>> {
-        let mut envelope = format!("{key}\0{id}\0{kind}\0").into_bytes();
-        envelope.extend_from_slice(plain);
-        Ok(envelope)
+    async fn current_key(&self, _: &SessionFactContext) -> Result<SessionSealingKeySet, Self::Error> {
+        Ok(self.0.clone())
     }
 
-    async fn open(&self, key: &SessionKey, id: EventId, kind: &str, sealed: &[u8]) -> io::Result<Vec<u8>> {
-        sealed
-            .strip_prefix(format!("{key}\0{id}\0{kind}\0").as_bytes())
-            .map(ToOwned::to_owned)
-            .ok_or_else(|| io::ErrorKind::InvalidData.into())
+    async fn stored_key(
+        &self,
+        _: &SessionFactContext,
+        _: &SessionDataKeyRef,
+        _: &[SessionKeyWrap],
+    ) -> Result<SessionSealingKeySet, Self::Error> {
+        Ok(self.0.clone())
     }
+}
+
+fn sealed_codec(tenant: &TenantAccount, stream: &str) -> Codec {
+    let kms = InMemoryKeyManagement::default();
+    let key = KeyRef::new(Uuid::new_v4().to_string()).unwrap();
+    let mut material = Zeroizing::new([0u8; 32]);
+    aws_lc_rs::rand::fill(material.as_mut_slice()).unwrap();
+    kms.install_key(
+        key.clone(),
+        TenantId::new(tenant.as_str()).unwrap(),
+        KeyPurpose::new("sealing").unwrap(),
+        material,
+    )
+    .unwrap();
+    let keys = SessionSealingKeySet::new(format!("{tenant}.{stream}"), NonZeroU32::MIN, vec![key]).unwrap();
+    let authority = KeyManagementSealing::new(TrustedKeys(keys), kms);
+    SealedSessionFactCodec::new(authority, tenant.as_str(), stream).unwrap()
 }

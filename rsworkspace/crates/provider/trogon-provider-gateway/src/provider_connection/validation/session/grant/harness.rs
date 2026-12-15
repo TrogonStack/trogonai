@@ -19,9 +19,9 @@ use super::super::SupervisorReady;
 use super::*;
 
 /// The driver identity and audience must come from the trusted deployment.
-/// Retain the same invocation ID for the entire operation, including recovery.
+/// The host selects a durable turn. The Session supplies the invocation ID.
 pub struct PrimaryHostOperation {
-    pub invocation_id: Uuid,
+    pub turn_id: String,
     pub installed_driver: ModelDriverRef,
     pub supervisor: Arc<SupervisorReady>,
     pub audience: NatsToken,
@@ -33,6 +33,7 @@ pub struct PrimaryBackend<G> {
     grant: Arc<G>,
     model: ModelId,
     operation: PrimaryHostOperation,
+    invocation_id: Uuid,
     submitted: OnceLock<()>,
 }
 
@@ -44,10 +45,8 @@ where
     pub fn bind_primary(self: &Arc<Self>, operation: PrimaryHostOperation) -> Result<PrimaryBackend<Self>, GrantError> {
         self.lifetime.require_live()?;
         let route = &self.route.identity.primary().route;
-        if operation.invocation_id.is_nil()
-            || operation.audience != self.ticket.audience
-            || route.driver.as_option() != Some(&operation.installed_driver)
-        {
+        let invocation_id = self.primary_invocation_id(&operation.turn_id)?;
+        if operation.audience != self.ticket.audience || route.driver.as_option() != Some(&operation.installed_driver) {
             return Err(GrantError::Denied);
         }
         let model = ModelId::new(format!("openai/{}", route.provider_model.value)).map_err(|_| GrantError::Denied)?;
@@ -55,6 +54,7 @@ where
             grant: self.clone(),
             model,
             operation,
+            invocation_id,
             submitted: OnceLock::new(),
         })
     }
@@ -112,7 +112,10 @@ where
     P: SessionAdmissionLease + 'static,
 {
     async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {
-        self.grant.revalidate().await.map_err(|_| denied())?;
+        self.grant
+            .revalidate_invocation(self.invocation_id)
+            .await
+            .map_err(|_| denied())?;
         Ok(vec![self.model.clone()])
     }
 
@@ -132,7 +135,7 @@ where
         )?;
         let op = &self.operation;
         let invocation = PrimaryInvocation {
-            id: op.invocation_id,
+            id: self.invocation_id,
             body: &body,
         };
         let proof = timeout_at(

@@ -13144,6 +13144,7 @@ dependencies = [
  "trogon-decider-nats",
  "trogon-decider-runtime",
  "trogon-identity-types",
+ "trogon-key-management",
  "trogon-nats",
  "trogon-proto-preflight",
  "trogon-secret-store",
@@ -13162,6 +13163,7 @@ dependencies = [
  "url",
  "uuid",
  "webpki-roots",
+ "zeroize",
 ]
 
 [[package]]

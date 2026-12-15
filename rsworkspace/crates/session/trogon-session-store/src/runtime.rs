@@ -49,6 +49,7 @@ pub struct ReadyAttemptEvidence<I> {
     host_artifact_digest: [u8; 32],
     remote_subject: Option<String>,
     attestation: wire::ClaimCheck,
+    assistant_starts: Vec<wire::AssistantMessageStarted>,
 }
 
 impl<I> ReadyAttemptEvidence<I> {
@@ -77,6 +78,12 @@ impl<I> ReadyAttemptEvidence<I> {
     /// Remote launches must also match the subject recorded at start.
     pub fn remote_subject(&self) -> Option<&str> {
         self.remote_subject.as_deref()
+    }
+
+    /// Assistant starts after Ready, excluding turns that already had a
+    /// generation in a previous attempt. These facts do not authorize dispatch.
+    pub fn new_turn_starts(&self) -> &[wire::AssistantMessageStarted] {
+        &self.assistant_starts
     }
 
     pub fn locator(&self) -> &wire::StorageLocator {
@@ -260,6 +267,7 @@ where
             host_artifact_digest,
             remote_subject,
             attestation,
+            assistant_starts: ready.history.assistant_starts,
         }))
     }
 }

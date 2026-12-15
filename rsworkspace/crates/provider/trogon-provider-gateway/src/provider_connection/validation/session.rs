@@ -7,6 +7,7 @@ mod grant;
 mod invocations;
 mod object_store;
 mod supervisor;
+mod turns;
 
 pub use attestation::{ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadyLaunchAuthority, ReadySignatures};
 pub use grant::{
@@ -88,6 +89,7 @@ pub struct VerifiedReadyRoute {
     credential: ValidatedCredentialPin,
     confirmation_thumbprint: String,
     ready_digest: [u8; 32],
+    turns: turns::PrimaryTurns,
 }
 
 impl VerifiedReadyRoute {
@@ -225,6 +227,10 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
             }
             Ok(VerifiedReadyRoute {
                 launch,
+                turns: turns::PrimaryTurns::from_starts(
+                    confirmed.new_turn_starts(),
+                    &identity.primary().route.provider_model.value,
+                ),
                 identity: confirmed.into_identity(),
                 credential: binding.pin,
                 confirmation_thumbprint,

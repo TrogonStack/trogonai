@@ -70,26 +70,25 @@ pub(super) async fn check_backend(
         )
     };
     let grant = issue().await;
-    let operation = |id| PrimaryHostOperation {
-        invocation_id: id,
+    let operation = |turn: &str| PrimaryHostOperation {
+        turn_id: turn.to_owned(),
         installed_driver: plan::driver(),
         supervisor: session.supervisor.clone(),
         audience: policy.audience.clone(),
         custody: custody.client(),
     };
-    let mut wrong = operation(Uuid::new_v4());
+    let mut wrong = operation("complete");
     wrong.installed_driver.version = Some("2".into());
     assert!(matches!(grant.bind_primary(wrong), Err(GrantError::Denied)));
-    let mut wrong = operation(Uuid::new_v4());
+    let mut wrong = operation("complete");
     wrong.installed_driver.definition_digest.get_or_insert_default().value[0] ^= 1;
     assert!(matches!(grant.bind_primary(wrong), Err(GrantError::Denied)));
     assert!(matches!(
-        grant.bind_primary(operation(Uuid::nil())),
+        grant.bind_primary(operation("absent")),
         Err(GrantError::Denied)
     ));
 
-    let denied_id = Uuid::new_v4();
-    let refused = grant.bind_primary(operation(denied_id)).unwrap();
+    let refused = grant.bind_primary(operation("complete")).unwrap();
     assert!(matches!(
         refused.stream_admitted(prompt(), &Refuse).await,
         Err(ProviderError::Unauthorized(_))
@@ -97,8 +96,9 @@ pub(super) async fn check_backend(
     custody.assert_only_validation();
 
     for withdraw in [false, true] {
-        let id = Uuid::new_v4();
-        let backend: Arc<dyn HostProviderBackend> = Arc::new(grant.bind_primary(operation(id)).unwrap());
+        let turn = if withdraw { "withdraw" } else { "complete" };
+        let id = grant.primary_invocation_id(turn).unwrap();
+        let backend: Arc<dyn HostProviderBackend> = Arc::new(grant.bind_primary(operation(turn)).unwrap());
         assert_eq!(backend.models().await.unwrap(), vec![prompt().model]);
         let admission = Admission(AtomicUsize::new(0));
         let before = custody.audit.releases().len();
@@ -177,7 +177,8 @@ pub(super) async fn check_backend(
         if !withdraw {
             // A new backend and a fresh grant have no local record of the completed operation.
             let replacement = issue().await;
-            let recovered = replacement.bind_primary(operation(id)).unwrap();
+            assert_eq!(replacement.primary_invocation_id(turn).unwrap(), id);
+            let recovered = replacement.bind_primary(operation(turn)).unwrap();
             let admission = Admission(AtomicUsize::new(0));
             let denials = custody.audit.denials().len();
             assert!(matches!(

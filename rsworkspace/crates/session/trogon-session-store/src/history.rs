@@ -22,6 +22,7 @@ pub(crate) struct History {
     pub originals: Vec<(Event, Zeroizing<Vec<u8>>, StreamPosition)>,
     pub attempt: Option<OriginalFact<wire::ExecutionAttemptStarted>>,
     pub ready: Option<OriginalFact<wire::ExecutionAttemptReady>>,
+    pub assistant_starts: Vec<wire::AssistantMessageStarted>,
 }
 
 impl History {
@@ -86,6 +87,9 @@ where
     let mut last_attempt_id = None;
     let mut last_attempt_number = 0u64;
     let mut reservations = BTreeSet::new();
+    let mut assistant_starts = Vec::new();
+    let mut previous_turns = BTreeSet::new();
+    let mut message_ids = BTreeSet::new();
     for (index, source) in response.events.into_iter().enumerate() {
         total = total.saturating_add(source.event.content.len());
         if total > 64 * 1024 * 1024 || source.event.content.len() > 262144 {
@@ -216,6 +220,20 @@ where
                     ordinal,
                 });
             }
+            wire::AssistantMessageStarted::FULL_NAME if ready.is_some() => {
+                let value: wire::AssistantMessageStarted = wire.decode(&original)?;
+                if value.session_id != key.session_id()
+                    || !valid_id(&value.turn_id)
+                    || !valid_id(&value.message_id)
+                    || value.model.is_empty()
+                    || !message_ids.insert(value.message_id.clone())
+                {
+                    return Err(SessionError::UnsupportedHistory);
+                }
+                if !previous_turns.contains(&value.turn_id) {
+                    assistant_starts.push(value);
+                }
+            }
             wire::ExecutionAttemptEnded::FULL_NAME if attempt.is_some() => {
                 let value: wire::ExecutionAttemptEnded = wire.decode(&original)?;
                 if value.session_id != key.session_id()
@@ -238,6 +256,7 @@ where
                 }
                 attempt = None;
                 ready = None;
+                previous_turns.extend(assistant_starts.drain(..).map(|start| start.turn_id));
             }
             wire::OperationReserved::FULL_NAME if started.is_some() => {
                 let value: wire::OperationReserved = wire.decode(&original)?;
@@ -296,6 +315,7 @@ where
         position: previous.ok_or(SessionError::UnsupportedHistory)?,
         terminal,
         originals,
+        assistant_starts,
         attempt,
         ready,
     }))

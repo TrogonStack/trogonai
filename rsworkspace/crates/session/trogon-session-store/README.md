@@ -51,11 +51,20 @@ force. Reauthorization cannot extend an already-held lease or the operation's
 
 The supported history contains Session genesis, optional creation-time parent
 lineage, delegation dispatches, child-delegation reservations, ordinary attempt
-start, Ready and end facts, and Session terminal facts. Attempt fold checks
-preserve the monotonic attempt number, exact predecessor, immutable plan and
-Ready-after-start relationship. Original attempt and Ready bytes are passed to
-the admission owner. A reference claiming Ready is not attestation verification.
+start, Ready and end facts, assistant message starts after Ready, and Session
+terminal facts. Attempt fold checks preserve the monotonic attempt number,
+exact predecessor, immutable plan and Ready-after-start relationship. The
+admission owner receives the original attempt and Ready bytes. A Ready
+reference alone cannot establish attestation.
 Checkpoint restoration and other event families are refused by this profile.
+
+`ReadyAttemptEvidence::new_turn_starts()` returns authenticated
+`AssistantMessageStarted` facts for turns first seen in the current Ready
+attempt. Ending an attempt clears its starts from the result. Message IDs
+remain unique across the Session, and another start on a prior turn cannot
+make it a new turn. The calling model service must check the pinned model,
+settings and live permissions. This reader does not append message facts
+or support a full conversation history.
 
 The native resolver validates the current protected stream configuration on
 each access. The lifecycle reader accepts at most 1,024 facts, a 64 MiB aggregate

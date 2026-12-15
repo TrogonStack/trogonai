@@ -27,7 +27,13 @@ pub(super) async fn check_dispatch(
     custody: &SessionCustody,
 ) {
     use Scenario::*;
-    for scenario in [Complete, WrongContentType, Interrupted, Withdraw, Rotated] {
+    for (turn, scenario) in [
+        ("dispatch", Complete),
+        ("wrong-media", WrongContentType),
+        ("interrupted", Interrupted),
+        ("revoked", Withdraw),
+        ("rotated", Rotated),
+    ] {
         let grant = routes
             .issue_primary(
                 &session.history.runtime,
@@ -39,7 +45,10 @@ pub(super) async fn check_dispatch(
             )
             .await
             .unwrap();
-        let request = invocation();
+        let request = PrimaryInvocation {
+            id: grant.primary_invocation_id(turn).unwrap(),
+            ..invocation()
+        };
         let proof = session
             .supervisor
             .prove_primary(grant.ticket(), policy.audience(), &request)

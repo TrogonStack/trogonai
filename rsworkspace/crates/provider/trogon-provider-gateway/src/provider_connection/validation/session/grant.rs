@@ -71,7 +71,7 @@ pub trait PrimaryGrantAuthority: Send + Sync {
     ) -> impl Future<Output = Result<Option<Self::Lease>, GrantError>> + Send;
 }
 
-/// Host-minted invocation identity and exact serialized POST body.
+/// Recorded assistant message UUID and exact serialized POST body.
 pub struct PrimaryInvocation<'a> {
     pub id: Uuid,
     pub body: &'a [u8],
@@ -144,6 +144,14 @@ pub struct PrimaryGrant<S, A, C, E, L: ReadyLaunchAuthority, P> {
     #[cfg(test)]
     pub(in crate::provider_connection::validation::session) transport:
         Mutex<Option<crate::provider_connection::transport::ProviderTransport>>,
+}
+
+impl<S, A, C, E, L: ReadyLaunchAuthority, P> PrimaryGrant<S, A, C, E, L, P> {
+    /// Resolve a single text generation recorded before grant issuance.
+    /// This lookup alone gives no permission to dispatch.
+    pub fn primary_invocation_id(&self, turn_id: &str) -> Result<Uuid, GrantError> {
+        self.route.turns.resolve(turn_id).ok_or(GrantError::Denied)
+    }
 }
 
 impl<S, A, C, E, L: ReadyLaunchAuthority, P> Drop for PrimaryGrant<S, A, C, E, L, P> {
@@ -262,7 +270,7 @@ where
         self.lifetime.revoked.cancel();
     }
 
-    async fn revalidate(&self) -> Result<(), GrantError> {
+    async fn revalidate(&self) -> Result<VerifiedReadyRoute, GrantError> {
         self.lifetime.require_live()?;
         let launch = &self.route.launch;
         let digest = wire::Digest {
@@ -293,7 +301,16 @@ where
             self.revoke();
             return Err(GrantError::Denied);
         }
-        self.lifetime.require_live()
+        self.lifetime.require_live()?;
+        Ok(current)
+    }
+
+    async fn revalidate_invocation(&self, id: Uuid) -> Result<(), GrantError> {
+        let current = self.revalidate().await?;
+        if !self.route.turns.retained(id, &current.turns) {
+            return Err(GrantError::Denied);
+        }
+        Ok(())
     }
 
     /// Admit one invocation after conversion. This consumes its id even if
@@ -304,7 +321,7 @@ where
         let launch = &self.route.launch;
         proof::verify(&self.ticket, invocation, &launch.confirmation_key, &proof.0)?;
         invocation.check_profile(&self.route.identity.primary().route.provider_model.value)?;
-        self.revalidate().await?;
+        self.revalidate_invocation(invocation.id).await?;
         {
             let mut used = self.used.lock().map_err(|_| GrantError::Unavailable)?;
             self.lifetime.require_live()?;
