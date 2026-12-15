@@ -109,6 +109,7 @@ export default async () => {
               {
                 text: "Explanation",
                 items: [
+                  { text: "Agent teams", link: "/product/agent-teams" },
                   { text: "Agent Platform", link: "/architecture/agent-platform" },
                   { text: "Workflows", link: "/architecture/workflows" },
                   { text: "Sandbox Client", link: "/architecture/sandbox-foundation" },

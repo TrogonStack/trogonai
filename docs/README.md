@@ -7,6 +7,12 @@ runtime acceptance evidence.
 Explore [the TrogonAI stack](./stack.md) for the tools that model behavior,
 execute decisions, store events, deploy services, and observe them.
 
+## Agent teams
+
+[Follow a checkout fix](./product/agent-teams.md) through a private handoff,
+a review channel and a tester reassignment. The interactive example uses
+sample data to explain the proposed coordination model.
+
 ## Harness
 
 The [Harness product page](./product/harness.md) shows how an application embeds
