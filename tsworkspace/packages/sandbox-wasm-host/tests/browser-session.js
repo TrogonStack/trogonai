@@ -87,7 +87,14 @@ async function exchangeFile(assets, machine, session, file, signal, controller) 
   );
   try {
     if (controller) watchColdMachine(returned, controller);
-    await command(returned, resumed, 'cat ' + file.path + '; echo', /[\r\n]managed-update[\r\n]/, true, signal);
+    await command(
+      returned,
+      resumed,
+      `while IFS= read -r line || [ -n "$line" ]; do printf '%s\\n' "$line"; done <${file.path}`,
+      /[\r\n]managed-update[\r\n]/,
+      true,
+      signal,
+    );
     return (await command(machine, session, 'cksum ' + file.path, file.checksum, false, signal)).replace(/\s+/g, ' ');
   } finally {
     returned.close();
@@ -108,6 +115,7 @@ export async function proveFirstPartyCold(assets, fixture) {
       initrd: fixture.initrd,
       initrdGzip: true,
       arguments: 'serial=3 rd=disk0s2 -s',
+      entropy: 'darwin-xnu',
     },
     { onConsole: session.onConsole, signal },
   );
@@ -181,6 +189,7 @@ async function prove() {
       initrd: fixture.initrd,
       initrdGzip: true,
       arguments: 'serial=3 rd=disk0s2 -s',
+      entropy: 'darwin-xnu',
     },
     { metal: { sharedMemoryMiB: 64 }, onConsole },
   );

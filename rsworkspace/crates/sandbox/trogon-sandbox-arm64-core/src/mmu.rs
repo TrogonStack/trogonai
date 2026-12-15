@@ -374,6 +374,9 @@ impl Machine {
                 return self.physical_read(mapping.address, count);
             };
             if let Some(mapping) = self.instruction_memo.lookup(&context, &self.ram, addr) {
+                if Machine::proven_instruction_ram(mapping.address, count) {
+                    return self.ram_read(mapping.address, count);
+                }
                 return self.physical_read(mapping.address, count);
             }
             let mut trace = DescriptorTrace::default();

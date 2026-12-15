@@ -5,6 +5,10 @@ mod abi;
 mod abi_tests;
 mod access;
 pub mod air;
+mod board_clock;
+#[cfg(test)]
+#[path = "board_clock_tests.rs"]
+mod board_clock_tests;
 #[cfg(any(target_arch = "wasm32", test))]
 mod boot_tree;
 mod comparator;
@@ -71,6 +75,7 @@ pub struct Machine {
     gpu: Option<virtio_gpu::GpuDevice>,
     gic: gic::Gic,
     uart: uart::Uart,
+    board_clock: board_clock::BoardClockSource,
 }
 
 pub use constants::UART;
@@ -115,6 +120,7 @@ impl Machine {
             gpu: None,
             gic: Default::default(),
             uart: Default::default(),
+            board_clock: Default::default(),
         })
     }
 
@@ -138,6 +144,14 @@ impl Machine {
             return self.ram_read(addr, count);
         }
         self.device_read(addr, count)
+    }
+
+    /// True when a four-byte span is inside the generic RAM window that
+    /// `physical_read` already serves without device dispatch.
+    fn proven_instruction_ram(addr: u64, count: usize) -> bool {
+        count == 4
+            && (virtio_pci::BAR_WINDOW + virtio_pci::BAR_WINDOW_BYTES..rom::DISK_BASE).contains(&addr)
+            && addr.checked_add(count as u64).is_some_and(|end| end <= rom::DISK_BASE)
     }
 
     fn ram_read(&self, addr: u64, count: usize) -> Result<u64, Fault> {
@@ -287,7 +301,8 @@ impl Machine {
     pub fn console_input(&mut self, input: &[u8]) {
         self.input.extend(input.iter().copied());
         if !input.is_empty() {
-            self.uart.reset_timeout(self.cpu.counter(), self.input.len());
+            self.uart
+                .reset_timeout(self.cpu.counter(), self.input.len(), self.board_clock);
             self.cpu.resume();
         }
     }

@@ -1,4 +1,5 @@
 import { resolveAsset } from './asset.js';
+import { fillBootSeed } from './boot-entropy.js';
 import { checkpointBlob, readCheckpoint } from './checkpoint.js';
 import { sha256 } from './digest.js';
 import { prepareDisk } from './disk.js';
@@ -134,7 +135,7 @@ export class CoreMachine {
       new Uint8Array(kernel),
       new Uint8Array(initrd),
       new TextEncoder().encode(boot.arguments),
-      crypto.getRandomValues(new Uint8Array(32)),
+      fillBootSeed(boot.entropy),
     ];
     const pointers = [];
     try {
@@ -155,6 +156,7 @@ export class CoreMachine {
         ),
       );
     } finally {
+      inputs[3].fill(0);
       for (const [p, n] of pointers) this.#api.wasm_dealloc(p, n);
     }
   }

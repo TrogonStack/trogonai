@@ -15,6 +15,7 @@ fn machine() -> Machine {
         gpu: None,
         gic: Default::default(),
         uart: Default::default(),
+        board_clock: Default::default(),
     }
 }
 

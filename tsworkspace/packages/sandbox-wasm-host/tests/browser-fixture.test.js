@@ -8,7 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { BrowserMachine } from '../src/index.js';
-import { browserCatalog, firstPartyColdConfig } from './browser-fixture.js';
+import { browserCatalog, firstPartyColdConfig, isHostModule } from './browser-fixture.js';
 import { proveFirstPartyCold } from './browser-session.js';
 
 test('cold catalog serves the explicit core and pinned guest files without a warm snapshot', async (t) => {
@@ -95,7 +95,11 @@ test('cold proof exchanges distinct guest bytes and reads both living copies', a
           "printf 'first-party-browser\\n' >/tmp/first-party-browser-state && sync && cksum /tmp/first-party-browser-state"
         )
           output = checksum;
-        else if (text === 'cat /tmp/first-party-browser-state; echo' && boot.kind === 'checkpoint')
+        else if (
+          text ===
+            'while IFS= read -r line || [ -n "$line" ]; do printf \'%s\\n\' "$line"; done </tmp/first-party-browser-state' &&
+          boot.kind === 'checkpoint'
+        )
           output = 'managed-update';
         else if (text === 'cksum /tmp/first-party-browser-state' && boot.kind === 'cold') output = checksum;
         else assert.fail('Unexpected guest command ' + text);
@@ -180,4 +184,12 @@ test('the cold CLI refuses an absent exchange before spawning the browser', asyn
   assert.equal(output.status, 1);
   assert.match(output.stdout + output.stderr, /SANDBOX_DARWIN_CHECKPOINT_TEST/);
   await assert.rejects(stat(marker), { code: 'ENOENT' });
+});
+
+test('browser servers serve the boot entropy module and restrict requests to host modules', () => {
+  assert.equal(isHostModule('/src/boot-entropy.js'), true);
+  assert.equal(isHostModule('/src/worker.js'), true);
+  for (const path of ['/src/../test.js', '/src/nested/module.js', '/src/index.d.ts', '/src/worker.js?x']) {
+    assert.equal(isHostModule(path), false);
+  }
 });

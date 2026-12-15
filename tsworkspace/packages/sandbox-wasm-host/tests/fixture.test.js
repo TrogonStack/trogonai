@@ -74,6 +74,7 @@ test(
       initrdGzip: true,
       memoryMiB: 512,
       arguments: 'serial=3 rd=disk0s2 -s',
+      entropy: 'darwin-xnu',
     };
     const restored = { kind: 'bootSnapshot', state: await blob('snapshot.kwsn') };
     for (const source of [cold, restored]) {

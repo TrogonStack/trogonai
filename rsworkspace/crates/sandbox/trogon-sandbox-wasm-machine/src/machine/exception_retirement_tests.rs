@@ -5,7 +5,7 @@ use crate::ExceptionRetirementStatus;
     feature = "exception-retirement-observation",
     any(target_os = "linux", target_vendor = "apple")
 ))]
-use crate::{ColdBoot, Initrd};
+use crate::{BootEntropy, ColdBoot, Initrd};
 use crate::{Compression, MachineLimits};
 #[cfg(all(
     feature = "exception-retirement-observation",
@@ -550,6 +550,7 @@ fn exception_retirement_actual_pinned_core_compatibility() -> TestResult {
             kernel: &image,
             initrd: Initrd::Raw(&[0]),
             arguments: "",
+            entropy: BootEntropy::LinuxRngSeed,
         },
     )?;
     observe(&mut machine, &mut file, 1, 0)?;

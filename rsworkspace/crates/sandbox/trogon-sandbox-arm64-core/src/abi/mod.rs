@@ -418,6 +418,8 @@ pub extern "C" fn vm_metal_compile_metallib(
 }
 
 #[cfg(test)]
+mod boot_entropy_tests;
+#[cfg(test)]
 mod disk_snapshot_tests;
 
 #[cfg(feature = "boot-observation")]

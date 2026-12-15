@@ -117,7 +117,7 @@ fn load_machine(args: &Args) -> Result<Machine, HostError> {
     if args.cpus.get() != 1 || args.guest_agent_port.get() == u16::MAX || args.memory_mib.get() > 2048 {
         return Err(HostError::Configuration);
     }
-    let mut machine = MachineAssets::load(&args.module, &args.disk, &args.disk_sha256)?.cold_boot(
+    let mut machine = MachineAssets::load(&args.module, &args.disk, &args.disk_sha256)?.cold_boot_managed(
         &args.kernel,
         &args.initrd,
         args.memory_mib,

@@ -11,6 +11,139 @@ pub(crate) enum Sha1Operation {
     Majority,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum AesOperation {
+    Encrypt,
+    Decrypt,
+    MixColumns,
+    InverseMixColumns,
+}
+
+fn gf_mul(left: u8, right: u8) -> u8 {
+    let mut product = 0_u8;
+    let mut multiplicand = left;
+    let mut multiplier = right;
+    for _ in 0..8 {
+        let mask = 0_u8.wrapping_sub(multiplier & 1);
+        product ^= multiplicand & mask;
+        let high = multiplicand >> 7;
+        multiplicand = (multiplicand << 1) ^ (0x1b & 0_u8.wrapping_sub(high));
+        multiplier >>= 1;
+    }
+    product
+}
+
+fn gf_inv(value: u8) -> u8 {
+    let square = |input: u8| gf_mul(input, input);
+    let x2 = square(value);
+    let x3 = gf_mul(x2, value);
+    let x6 = square(x3);
+    let x7 = gf_mul(x6, value);
+    let x14 = square(x7);
+    let x15 = gf_mul(x14, value);
+    let x30 = square(x15);
+    let x31 = gf_mul(x30, value);
+    let x62 = square(x31);
+    let x63 = gf_mul(x62, value);
+    let x126 = square(x63);
+    let x127 = gf_mul(x126, value);
+    square(x127)
+}
+
+fn aes_affine(value: u8) -> u8 {
+    value ^ value.rotate_left(1) ^ value.rotate_left(2) ^ value.rotate_left(3) ^ value.rotate_left(4) ^ 0x63
+}
+
+fn aes_inv_affine(value: u8) -> u8 {
+    value.rotate_left(1) ^ value.rotate_left(3) ^ value.rotate_left(6)
+}
+
+fn aes_sbox(value: u8) -> u8 {
+    aes_affine(gf_inv(value))
+}
+
+fn aes_inv_sbox(value: u8) -> u8 {
+    gf_inv(aes_inv_affine(value) ^ 0x05)
+}
+
+fn aes_shift_rows(bytes: [u8; 16], inverse: bool) -> [u8; 16] {
+    let mut result = [0_u8; 16];
+    for column in 0..4 {
+        for row in 0..4 {
+            let source = if inverse {
+                (column + 4 - row) % 4
+            } else {
+                (column + row) % 4
+            };
+            result[column * 4 + row] = bytes[source * 4 + row];
+        }
+    }
+    result
+}
+
+fn aes_sub_bytes(bytes: [u8; 16], inverse: bool) -> [u8; 16] {
+    bytes.map(|value| if inverse { aes_inv_sbox(value) } else { aes_sbox(value) })
+}
+
+fn aes_mix_column(column: [u8; 4], inverse: bool) -> [u8; 4] {
+    if inverse {
+        [
+            gf_mul(column[0], 0x0e) ^ gf_mul(column[1], 0x0b) ^ gf_mul(column[2], 0x0d) ^ gf_mul(column[3], 0x09),
+            gf_mul(column[0], 0x09) ^ gf_mul(column[1], 0x0e) ^ gf_mul(column[2], 0x0b) ^ gf_mul(column[3], 0x0d),
+            gf_mul(column[0], 0x0d) ^ gf_mul(column[1], 0x09) ^ gf_mul(column[2], 0x0e) ^ gf_mul(column[3], 0x0b),
+            gf_mul(column[0], 0x0b) ^ gf_mul(column[1], 0x0d) ^ gf_mul(column[2], 0x09) ^ gf_mul(column[3], 0x0e),
+        ]
+    } else {
+        let total = column[0] ^ column[1] ^ column[2] ^ column[3];
+        [
+            column[0] ^ total ^ gf_mul(column[0] ^ column[1], 0x02),
+            column[1] ^ total ^ gf_mul(column[1] ^ column[2], 0x02),
+            column[2] ^ total ^ gf_mul(column[2] ^ column[3], 0x02),
+            column[3] ^ total ^ gf_mul(column[3] ^ column[0], 0x02),
+        ]
+    }
+}
+
+fn aes_mix_columns(bytes: [u8; 16], inverse: bool) -> [u8; 16] {
+    let mut result = [0_u8; 16];
+    for column in 0..4 {
+        let offset = column * 4;
+        let mixed = aes_mix_column(
+            [bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]],
+            inverse,
+        );
+        result[offset..offset + 4].copy_from_slice(&mixed);
+    }
+    result
+}
+
+fn aes_encrypt_round(state: u128, key: u128) -> u128 {
+    let mixed = (state ^ key).to_le_bytes();
+    u128::from_le_bytes(aes_sub_bytes(aes_shift_rows(mixed, false), false))
+}
+
+fn aes_decrypt_round(state: u128, key: u128) -> u128 {
+    let mixed = (state ^ key).to_le_bytes();
+    u128::from_le_bytes(aes_sub_bytes(aes_shift_rows(mixed, true), true))
+}
+
+fn poly_mul(left: u128, right: u128, bits: u32) -> u128 {
+    let mut product = 0_u128;
+    for bit in 0..bits {
+        let mask = 0_u128.wrapping_sub((right >> bit) & 1);
+        product ^= (left << bit) & mask;
+    }
+    product
+}
+
+fn extend_element(value: u128, bits: usize, signed: bool) -> i128 {
+    if signed && value & (1 << (bits - 1)) != 0 {
+        value as i128 - (1i128 << bits)
+    } else {
+        value as i128
+    }
+}
+
 fn lanes(value: u128) -> [u32; 4] {
     [
         value as u32,
@@ -52,6 +185,49 @@ fn small_sigma1(value: u32) -> u32 {
 }
 
 impl Machine {
+    pub(crate) fn pmull(&mut self, op: u32) -> Result<(), Fault> {
+        let size = (op >> 22) & 3;
+        if size != 0 && size != 3 {
+            return Err(Fault::Instruction { pc: self.cpu.pc, op });
+        }
+        self.cpu.require_simd()?;
+        let destination = (op & 31) as usize;
+        let left = self.cpu.vectors[((op >> 5) & 31) as usize];
+        let right = self.cpu.vectors[((op >> 16) & 31) as usize];
+        let offset = ((op >> 30) & 1) * 64;
+        self.cpu.vectors[destination] = if size == 3 {
+            poly_mul(
+                (left >> offset) & u128::from(u64::MAX),
+                (right >> offset) & u128::from(u64::MAX),
+                64,
+            )
+        } else {
+            let lhs = (left >> offset).to_le_bytes();
+            let rhs = (right >> offset).to_le_bytes();
+            let mut result = [0_u8; 16];
+            for lane in 0..8 {
+                let product = poly_mul(u128::from(lhs[lane]), u128::from(rhs[lane]), 8) as u16;
+                result[lane * 2..lane * 2 + 2].copy_from_slice(&product.to_le_bytes());
+            }
+            u128::from_le_bytes(result)
+        };
+        Ok(())
+    }
+
+    pub(crate) fn aes(&mut self, op: u32, operation: AesOperation) -> Result<(), Fault> {
+        self.cpu.require_simd()?;
+        let destination = (op & 31) as usize;
+        let source = self.cpu.vectors[((op >> 5) & 31) as usize];
+        let state = self.cpu.vectors[destination];
+        self.cpu.vectors[destination] = match operation {
+            AesOperation::Encrypt => aes_encrypt_round(state, source),
+            AesOperation::Decrypt => aes_decrypt_round(state, source),
+            AesOperation::MixColumns => u128::from_le_bytes(aes_mix_columns(source.to_le_bytes(), false)),
+            AesOperation::InverseMixColumns => u128::from_le_bytes(aes_mix_columns(source.to_le_bytes(), true)),
+        };
+        Ok(())
+    }
+
     pub(crate) fn sha256_hash(&mut self, op: u32, part1: bool) -> Result<(), Fault> {
         self.cpu.require_simd()?;
         let d = (op & 31) as usize;
@@ -185,6 +361,26 @@ impl Machine {
         Ok(())
     }
 
+    pub(crate) fn float_to_integer(&mut self, op: u32) -> Result<(), Fault> {
+        self.cpu.require_simd()?;
+        let kind = (op >> 22) & 3;
+        if kind > 1 {
+            return Err(Fault::Instruction { pc: self.cpu.pc, op });
+        }
+        let bits = self.cpu.vectors[((op >> 5) & 31) as usize];
+        let signed = op & (1 << 16) == 0;
+        let wide = op >> 31 != 0;
+        let source = if kind == 0 {
+            RawFloat::Single(bits as u32)
+        } else {
+            RawFloat::Double(bits as u64)
+        };
+        let (result, exceptions) = source.convert_to_integer(signed, wide, Control::from_fpcr(self.cpu.fpcr));
+        self.cpu.write((op & 31) as usize, false, result);
+        self.cpu.fpsr |= exceptions.bits();
+        Ok(())
+    }
+
     pub(crate) fn simd_scalar_integer_to_float(&mut self, op: u32) -> Result<(), Fault> {
         self.cpu.require_simd()?;
         let input = self.cpu.vectors[((op >> 5) & 31) as usize];
@@ -201,6 +397,30 @@ impl Machine {
             RawFloat::Single(0)
         };
         let result = precision.convert_integer(integer, Control::from_fpcr(self.cpu.fpcr));
+        self.cpu.vectors[(op & 31) as usize] = u128::from(result.value.bits());
+        self.cpu.fpsr |= result.exceptions.bits();
+        Ok(())
+    }
+
+    pub(crate) fn scalar_fused(&mut self, op: u32) -> Result<(), Fault> {
+        self.cpu.require_simd()?;
+        let operand = |index: usize| {
+            let bits = self.cpu.vectors[index];
+            if op & (1 << 22) == 0 {
+                RawFloat::Single(bits as u32)
+            } else {
+                RawFloat::Double(bits as u64)
+            }
+        };
+        let negate_product = (op & (1 << 21) != 0) != (op & (1 << 15) != 0);
+        let negate_addend = op & (1 << 21) != 0;
+        let result = operand(((op >> 5) & 31) as usize).fused_multiply_add(
+            operand(((op >> 16) & 31) as usize),
+            operand(((op >> 10) & 31) as usize),
+            negate_product,
+            negate_addend,
+            Control::from_fpcr(self.cpu.fpcr),
+        );
         self.cpu.vectors[(op & 31) as usize] = u128::from(result.value.bits());
         self.cpu.fpsr |= result.exceptions.bits();
         Ok(())
@@ -284,6 +504,20 @@ impl Machine {
         Ok(())
     }
 
+    pub(crate) fn scalar_precision(&mut self, op: u32) -> Result<(), Fault> {
+        self.cpu.require_simd()?;
+        let input = self.cpu.vectors[((op >> 5) & 31) as usize];
+        let (source, dest) = match op & 0xffff_fc00 {
+            0x1e22_c000 => (RawFloat::Single(input as u32), RawFloat::Double(0)),
+            0x1e62_4000 => (RawFloat::Double(input as u64), RawFloat::Single(0)),
+            _ => return Err(Fault::Instruction { pc: self.cpu.pc, op }),
+        };
+        let result = source.convert_precision(dest, Control::from_fpcr(self.cpu.fpcr));
+        self.cpu.vectors[(op & 31) as usize] = u128::from(result.value.bits());
+        self.cpu.fpsr |= result.exceptions.bits();
+        Ok(())
+    }
+
     pub(crate) fn scalar_sqrt(&mut self, op: u32) -> Result<(), Fault> {
         self.cpu.require_simd()?;
         let input = self.cpu.vectors[((op >> 5) & 31) as usize];
@@ -339,6 +573,49 @@ impl Machine {
         }
         bytes[width..].fill(0);
         self.cpu.vectors[(op & 31) as usize] = u128::from_le_bytes(bytes);
+        Ok(())
+    }
+
+    pub(crate) fn accumulate_pairwise_long(&mut self, op: u32) -> Result<(), Fault> {
+        let size = (op >> 22) & 3;
+        if size == 3 {
+            return Err(Fault::Instruction { pc: self.cpu.pc, op });
+        }
+        self.cpu.require_simd()?;
+        let source_bits = 8 << size;
+        let dest_bits = source_bits * 2;
+        let vector_bits = if op & (1 << 30) == 0 { 64 } else { 128 };
+        let lanes = vector_bits / dest_bits;
+        let signed = op & (1 << 29) == 0;
+        let source = self.cpu.vectors[((op >> 5) & 31) as usize];
+        let dest_index = (op & 31) as usize;
+        let mut dest = self.cpu.vectors[dest_index];
+        let source_mask = (1u128 << source_bits) - 1;
+        let dest_mask = (1u128 << dest_bits) - 1;
+        for lane in 0..lanes {
+            let left = (source >> (lane * 2 * source_bits)) & source_mask;
+            let right = (source >> ((lane * 2 + 1) * source_bits)) & source_mask;
+            let shift = lane * dest_bits;
+            let accumulated = (dest >> shift) & dest_mask;
+            let value = extend_element(accumulated, dest_bits, signed)
+                .wrapping_add(extend_element(left, source_bits, signed))
+                .wrapping_add(extend_element(right, source_bits, signed)) as u128
+                & dest_mask;
+            dest = (dest & !(dest_mask << shift)) | (value << shift);
+        }
+        if vector_bits == 64 {
+            dest &= u128::from(u64::MAX);
+        }
+        self.cpu.vectors[dest_index] = dest;
+        Ok(())
+    }
+
+    pub(crate) fn invert_vector_bits(&mut self, op: u32) -> Result<(), Fault> {
+        self.cpu.require_simd()?;
+        let width = if op & (1 << 30) == 0 { 8 } else { 16 };
+        let mask = if width == 16 { u128::MAX } else { u128::from(u64::MAX) };
+        let source = self.cpu.vectors[((op >> 5) & 31) as usize];
+        self.cpu.vectors[(op & 31) as usize] = !source & mask;
         Ok(())
     }
 
@@ -430,11 +707,36 @@ impl Machine {
         for offset in (0..64).step_by(bits as usize) {
             narrowed |= ((input >> (offset * 2)) & mask) << offset;
         }
+        self.write_narrowed_half(op, destination, narrowed);
+        Ok(())
+    }
+
+    fn write_narrowed_half(&mut self, op: u32, destination: usize, narrowed: u128) {
         self.cpu.vectors[destination] = if op & (1 << 30) == 0 {
             narrowed
         } else {
             (self.cpu.vectors[destination] & u128::from(u64::MAX)) | (narrowed << 64)
         };
+    }
+
+    pub(crate) fn shrn_vector(&mut self, op: u32) -> Result<(), Fault> {
+        let imm = (op >> 16) & 127;
+        if !(8..64).contains(&imm) {
+            return Err(Fault::Instruction { pc: self.cpu.pc, op });
+        }
+        self.cpu.require_simd()?;
+        let bits = 1 << imm.ilog2();
+        let shift = 2 * bits - imm;
+        let input = self.cpu.vectors[((op >> 5) & 31) as usize];
+        let destination = (op & 31) as usize;
+        let mask = (1u128 << bits) - 1;
+        let source_mask = (1u128 << (bits * 2)) - 1;
+        let mut narrowed = 0;
+        for offset in (0..64).step_by(bits as usize) {
+            let lane = (input >> (offset * 2)) & source_mask;
+            narrowed |= ((lane >> shift) & mask) << offset;
+        }
+        self.write_narrowed_half(op, destination, narrowed);
         Ok(())
     }
 
@@ -506,8 +808,13 @@ impl Machine {
         let imm = (op >> 16) & 127;
         let operation = (op >> 12) & 15;
         let unsigned = op & (1 << 29) != 0;
-        let vector_bits = if op & (1 << 30) == 0 { 64 } else { 128 };
-        if imm < 8 || (imm >= 64 && vector_bits == 64) || (operation == 4 && !unsigned) {
+        let scalar = op & 0xff80_fc00 == 0x5f00_5400;
+        let vector_bits = if scalar || op & (1 << 30) == 0 { 64 } else { 128 };
+        if scalar {
+            if imm < 64 || operation != 5 || unsigned {
+                return Err(Fault::Instruction { pc: self.cpu.pc, op });
+            }
+        } else if imm < 8 || (imm >= 64 && vector_bits == 64) || (operation == 4 && !unsigned) {
             return Err(Fault::Instruction { pc: self.cpu.pc, op });
         }
         self.cpu.require_simd()?;
@@ -624,6 +931,41 @@ impl Machine {
             };
             self.cpu.write(rn, true, base.wrapping_add(increment));
         }
+        Ok(())
+    }
+
+    pub(crate) fn pairwise_add(&mut self, op: u32) -> Result<(), Fault> {
+        self.cpu.require_simd()?;
+        let dest = (op & 31) as usize;
+        if op & 0xffff_fc00 == 0x5ef1_b800 {
+            let source = self.cpu.vectors[((op >> 5) & 31) as usize];
+            let sum = (source as u64).wrapping_add((source >> 64) as u64);
+            self.cpu.vectors[dest] = u128::from(sum);
+            return Ok(());
+        }
+        let size = (op >> 22) & 3;
+        let vector_bits = if op & (1 << 30) == 0 { 64 } else { 128 };
+        if size == 3 && vector_bits == 64 {
+            return Err(Fault::Instruction { pc: self.cpu.pc, op });
+        }
+        let lane_bits = 8 << size;
+        let lanes = vector_bits / lane_bits;
+        let mask = (1u128 << lane_bits) - 1;
+        let left = self.cpu.vectors[((op >> 5) & 31) as usize];
+        let right = self.cpu.vectors[((op >> 16) & 31) as usize];
+        let mut result = 0;
+        for lane in 0..lanes {
+            let source = if lane < lanes / 2 { left } else { right };
+            let index = if lane < lanes / 2 {
+                lane * 2
+            } else {
+                (lane - lanes / 2) * 2
+            };
+            let first = (source >> (index * lane_bits)) & mask;
+            let second = (source >> ((index + 1) * lane_bits)) & mask;
+            result |= ((first + second) & mask) << (lane * lane_bits);
+        }
+        self.cpu.vectors[dest] = result;
         Ok(())
     }
 
@@ -872,7 +1214,8 @@ impl Machine {
 
     pub(crate) fn rev64_vector(&mut self, _op: u32) -> Result<(), Fault> {
         let lane_bits = 8 << ((_op >> 22) & 3);
-        if lane_bits == 64 {
+        let container_bits = if _op & (1 << 29) == 0 { 64 } else { 32 };
+        if lane_bits >= container_bits {
             return Err(Fault::Instruction {
                 pc: self.cpu.pc,
                 op: _op,
@@ -880,15 +1223,15 @@ impl Machine {
         }
         self.cpu.require_simd()?;
         let vector_bits = if _op & (1 << 30) == 0 { 64 } else { 128 };
-        let lanes_per_doubleword = 64 / lane_bits;
+        let lanes_per_container = container_bits / lane_bits;
         let mask = (1u128 << lane_bits) - 1;
         let source = self.cpu.vectors[((_op >> 5) & 31) as usize];
         let mut result = 0;
-        for doubleword in (0..vector_bits).step_by(64) {
-            for lane in 0..lanes_per_doubleword {
-                let source_offset = doubleword + (lanes_per_doubleword - 1 - lane) * lane_bits;
+        for container in (0..vector_bits).step_by(container_bits) {
+            for lane in 0..lanes_per_container {
+                let source_offset = container + (lanes_per_container - 1 - lane) * lane_bits;
                 let value = (source >> source_offset) & mask;
-                result |= value << (doubleword + lane * lane_bits);
+                result |= value << (container + lane * lane_bits);
             }
         }
         self.cpu.vectors[(_op & 31) as usize] = result;

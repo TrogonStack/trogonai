@@ -23,6 +23,7 @@ fn earlier_snapshots_restore_new_system_registers_to_reset_values() -> Result<()
         uart: Default::default(),
         net: Default::default(),
         gpu: None,
+        board_clock: Default::default(),
     };
     let current = machine.snapshot();
     let restored = Machine::restore(&current)?;
