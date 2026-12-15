@@ -5,6 +5,7 @@ use board_domain::board::{Board, Principal};
 use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation};
 use board_domain::issue::IssueError;
 use board_domain::thread::{Content, ThreadAction, ThreadCommand};
+use sha2::{Digest, Sha256};
 
 use super::{
     AutomationAccess, AutomationReason, AutomationRule, EvaluationContext, GitHubAutomationInbound,
@@ -787,7 +788,6 @@ impl Store {
 }
 
 fn notification_reply_id(notification_id: &str) -> String {
-    use sha2::{Digest, Sha256};
     let digest = Sha256::digest(notification_id.as_bytes());
     let mut bytes = [0_u8; 16];
     bytes.copy_from_slice(&digest[..16]);
@@ -795,5 +795,4 @@ fn notification_reply_id(notification_id: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "runtime/recovery_tests.rs"]
 mod recovery_tests;
