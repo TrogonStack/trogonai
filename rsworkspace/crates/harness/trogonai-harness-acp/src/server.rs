@@ -26,9 +26,8 @@ use trogonai_harness_agent::startup_state::{
 };
 use trogonai_harness_agent::worker_runtime::WorkerRuntime;
 use trogonai_harness_auth::{
-    AuthMode, CredentialResolver, LoadMode, MISSING_CREDENTIAL_MESSAGE, NoOAuthTransport, SelectedCredential,
-    SessionStore as AuthSessionStore, catalog_access_for_credential, catalog_access_for_credential_and_account,
-    missing_credential_message,
+    AuthMode, CredentialResolver, LoadMode, NoOAuthTransport, SelectedCredential, SessionStore as AuthSessionStore,
+    catalog_access_for_credential, catalog_access_for_credential_and_account, missing_credential_message,
 };
 use trogonai_harness_config::MaxAgentSteps;
 use trogonai_harness_config::context_limits::Limits;
@@ -2151,7 +2150,11 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
         startup.credential.take()
     };
     if selected.is_none() && state.cfg.stream_provider.is_none() {
-        return write_error(state, msg, error_code::INVALID_REQUEST, MISSING_CREDENTIAL_MESSAGE);
+        let message = trogonai_harness_auth::configured_credentials::missing_credential_help(
+            startup.active_provider,
+            &startup.configured_providers,
+        );
+        return write_error(state, msg, error_code::INVALID_REQUEST, message);
     }
     let selected_for_review = selected.clone();
     let credential_source = selected.as_ref().map(|selected| selected.source);

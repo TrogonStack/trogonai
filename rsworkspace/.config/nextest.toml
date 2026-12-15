@@ -13,3 +13,13 @@ max-threads = 8
 [[profile.default.overrides]]
 filter = "package(board-runtime) | package(board-server) | package(board-mcp) | package(board-acp-worker)"
 test-group = "board-nats"
+
+# Most Docker worker tests drive a real container engine. Rootless Podman removes containers one at a time
+# (about 0.7 s each), so at 8 concurrent tests teardowns queue past the worker's disposal and test deadlines
+# (#2815); at 4 the full suite passes on the same engine.
+[test-groups.docker-worker-engine]
+max-threads = 4
+
+[[profile.default.overrides]]
+filter = "package(trogon-sandbox-docker-worker)"
+test-group = "docker-worker-engine"

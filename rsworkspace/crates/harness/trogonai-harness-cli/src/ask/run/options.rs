@@ -149,7 +149,7 @@ pub(crate) fn parse_options_with_stdin(args: &[String], stdin: StdinSource) -> R
         }
         String::new()
     } else if !prompt_parts.is_empty() {
-        join_prompt_slices(&prompt_parts)
+        prompt_from_arguments(&prompt_parts)?
     } else {
         read_prompt_from_stdin_source(stdin)?
     };
@@ -618,6 +618,16 @@ pub(crate) fn parse_timeout_ms(raw: &str) -> Option<usize> {
 /// Joins positional prompt words with single spaces.
 fn join_prompt_slices(parts: &[&str]) -> String {
     parts.join(" ")
+}
+
+/// The prompt the command line supplies, refused when it is only whitespace so a blank
+/// argument (`""`, spaces, tabs, newlines) is a missing prompt, exactly as blank stdin is.
+fn prompt_from_arguments(parts: &[&str]) -> Result<String, AskOptionsError> {
+    let prompt = join_prompt_slices(parts);
+    if prompt.trim().is_empty() {
+        return Err(AskOptionsError::MissingPrompt);
+    }
+    Ok(prompt)
 }
 
 /// Reads the prompt from `stdin` when the command line supplied none.

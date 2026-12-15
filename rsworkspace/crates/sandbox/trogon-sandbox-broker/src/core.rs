@@ -219,7 +219,8 @@ enum CheckpointedSource {
 
 enum NameClaimOutcome {
     Claimed,
-    Existing(LeaseGranted),
+    /// The name already maps to this running lease.
+    Running(Box<LeaseRecord>),
 }
 
 /// Outcome of one port probe.

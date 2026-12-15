@@ -278,10 +278,10 @@ async fn append_skill_candidate(
     };
 
     let skill_file = directory.join(SKILL_FILE_NAME);
-    match files.entry_identity(&skill_file).await {
-        Ok(identity) if identity.kind == FileKind::File => {}
-        Err(FsError::NotFound(_)) => return,
-        Ok(_) | Err(_) => {
+    match skill_file_entry(files, &skill_file).await {
+        SkillFileEntry::Regular => {}
+        SkillFileEntry::Absent => return,
+        SkillFileEntry::NotRegular => {
             return refuse_candidate(discovery, root, candidate_path, SkillDiagnosticCause::Unreadable);
         }
     }
@@ -375,6 +375,52 @@ enum Inspection {
     Unreadable,
     /// The frontmatter does not close inside the bound.
     Oversized,
+}
+
+/// Why discovery would skip the skill file at `path`, or `None` when it would
+/// load it.
+///
+/// This is the verdict discovery itself reaches for one `SKILL.md` once its
+/// candidate directory is open, so a checker that reports skipped skills
+/// agrees with the loader about that file. It does not judge the directory
+/// (a linked candidate outside its read authority). `fallback_name` is the
+/// candidate directory's own name.
+pub async fn skill_file_refusal(
+    files: &dyn FileSystem,
+    path: &Path,
+    fallback_name: &str,
+) -> Option<SkillDiagnosticCause> {
+    match skill_file_entry(files, path).await {
+        SkillFileEntry::Regular => {}
+        SkillFileEntry::Absent => return None,
+        SkillFileEntry::NotRegular => return Some(SkillDiagnosticCause::Unreadable),
+    }
+    match inspect_skill_file(files, path, fallback_name).await {
+        Inspection::Valid { .. } => None,
+        Inspection::Invalid(cause) => Some(SkillDiagnosticCause::InvalidMetadata(cause)),
+        Inspection::Unreadable => Some(SkillDiagnosticCause::Unreadable),
+        Inspection::Oversized => Some(SkillDiagnosticCause::Oversized),
+    }
+}
+
+/// What the name `SKILL.md` itself is, before anything is read through it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SkillFileEntry {
+    /// A regular file, which is the only kind discovery reads.
+    Regular,
+    /// Nothing is there, so the directory is not a skill and nothing is reported.
+    Absent,
+    /// A link, a directory, or an entry the host would not describe.
+    NotRegular,
+}
+
+/// Asks about the entry rather than its target, so a link is never followed.
+async fn skill_file_entry(files: &dyn FileSystem, path: &Path) -> SkillFileEntry {
+    match files.entry_identity(path).await {
+        Ok(identity) if identity.kind == FileKind::File => SkillFileEntry::Regular,
+        Err(FsError::NotFound(_)) => SkillFileEntry::Absent,
+        Ok(_) | Err(_) => SkillFileEntry::NotRegular,
+    }
 }
 
 /// Reads only as much of a skill file as its frontmatter needs.

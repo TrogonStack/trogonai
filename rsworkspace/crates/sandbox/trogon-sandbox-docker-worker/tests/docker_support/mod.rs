@@ -16,7 +16,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_docker_worker::adapter::{self, DockerWorkerProvider};
 use trogon_sandbox_docker_worker::digest_cache::DigestCache;
-use trogon_sandbox_providers::{BollardEngine, DockerEngine, LocalDockerProvider};
+use trogon_sandbox_providers::{BollardEngine, DOCKER_LABEL_OWNER, DockerEngine, LocalDockerProvider};
 use trogon_sandbox_volumes::VolumeRegion;
 
 pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -146,6 +146,43 @@ fn lease_request_full(tenant: &str, boot_mode: BootMode, image: &str, ports: &[u
 pub struct Rig {
     pub provider: Arc<DockerWorkerProvider>,
     pub server: JetStreamTestServer,
+}
+
+/// Removes every container this rig's provider labelled, so a test that fails or panics before its own cleanup,
+/// or leaves containers in the warm pool, does not leave them running on the shared engine. Kills first: rootless
+/// Podman's forced removal waits out the stop timeout of a process that ignores SIGTERM (#2840). A pass that found
+/// containers lists again, because a lease or warm-pool start that was in flight can land after the first listing.
+impl Drop for Rig {
+    fn drop(&mut self) {
+        const PASSES: usize = 3;
+        let Some(owner) = self.provider.inner.owner() else {
+            return;
+        };
+        let filter = format!("label={DOCKER_LABEL_OWNER}={owner}");
+        for pass in 0..PASSES {
+            let Ok(listed) = std::process::Command::new("docker")
+                .args(["ps", "-aq", "--filter", &filter])
+                .output()
+            else {
+                return;
+            };
+            let ids = String::from_utf8_lossy(&listed.stdout);
+            if ids.trim().is_empty() {
+                return;
+            }
+            for verb in [["kill"].as_slice(), &["rm", "-f"]] {
+                let _ = std::process::Command::new("docker")
+                    .args(verb)
+                    .args(ids.split_whitespace())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+            if pass + 1 < PASSES {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
+    }
 }
 
 impl std::ops::Deref for Rig {

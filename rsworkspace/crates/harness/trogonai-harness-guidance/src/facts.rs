@@ -8,6 +8,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use trogonai_harness_skills::SkillDiagnosticCause;
+
 /// A JavaScript package manager, told apart by the lockfile it writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PackageManager {
@@ -102,6 +104,9 @@ pub struct WorkspaceFacts {
     /// Directory names the workspace ignores (`target`, `node_modules`, ...),
     /// under which a missing path is a build output, not a stale reference.
     pub ignored_names: BTreeSet<String>,
+    /// Skill files the skill loader would skip, and why, keyed by the
+    /// workspace-relative `SKILL.md` path.
+    pub skipped_skills: BTreeMap<PathBuf, SkillDiagnosticCause>,
 }
 
 impl WorkspaceFacts {
