@@ -268,6 +268,14 @@ where
         Ok(records)
     }
 
+    pub(crate) async fn has_failure(&self, stream_name: &str, sequence: u64) -> Result<bool, CheckpointStoreError> {
+        self.kv
+            .get(super::failure::failure_key(stream_name, sequence))
+            .await
+            .map(|value| value.is_some())
+            .map_err(CheckpointStoreError::backend)
+    }
+
     /// Durably records a processing failure. An already-present failure record
     /// for the same coordinates is treated as success so redelivery converges.
     pub async fn record_failure(&self, failure: &ProcessingFailureRecord) -> Result<(), CheckpointStoreError> {
