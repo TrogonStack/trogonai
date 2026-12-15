@@ -19,16 +19,74 @@ use trogonai_harness_types::{Credential, ModelId, ReasoningEffort};
 use super::{freehand, system_prompt};
 
 #[test]
-fn the_prompt_names_the_session_files_by_absolute_path() {
+fn the_headless_prompt_preserves_the_source_bytes_and_fills_both_transcript_paths() {
     let paths = SessionFiles::in_directory(Path::new("/profile/sessions/s-1"));
-
+    let prompt = system_prompt(&paths);
+    let transcript = paths.transcript().display().to_string();
+    assert_eq!(prompt.matches(&transcript).count(), 2);
+    assert!(prompt.ends_with('\n'));
+    let template = prompt
+        .replace(&transcript, "{transcript_path}")
+        .replace("an input_image part", "{image_part}");
+    // src/freehand/prompt.md at 67a968330f376e5b3791e2778caf27cd908c5781.
     assert_eq!(
-        system_prompt(&paths),
-        "You are working in a software repository through one tool, `bash`, which runs a command in the repository root and returns its output and exit code. Read, edit, build and test by running commands.\n\
-         The whole conversation so far is kept as JSON at /profile/sessions/s-1/transcript.json. You may read it, and you may rewrite it to drop or shorten earlier content you no longer need; the next request is built from your edited copy. If the provider refuses an edited copy, the last accepted one comes back and you are told why.\n\
-         After each completed step the conversation receives a status note with the step number, context size, tokens, cost and elapsed time. A line in /profile/sessions/s-1/transcript.log records the same call for the host.\n\
-         When the task is done, reply with a short summary of what you changed and how you checked it, and make no tool call."
+        trogonai_harness_types::ContentHash::of(template.as_bytes()).to_string(),
+        "aea7a9a804c2c1fa32fc42b90b36dd4cc49cc320afddf1f8ea624766e010802c"
     );
+}
+
+#[test]
+fn the_opening_renders_supplied_facts_then_trimmed_instructions_and_the_task() {
+    use trogonai_harness_host::memory::MemoryFileSystem;
+    use trogonai_harness_style::{InstructionGrant, InstructionTrust, compose_opening};
+
+    let work = Path::new("/work");
+    let user = Path::new("/personal/AGENTS.md");
+    let files = MemoryFileSystem::new()
+        .with_file(user, "  User guidance  \r\n")
+        .with_file("/work/AGENTS.md", "  Project guidance  \r\n");
+    let mut discovery = super::freehand_instructions(work);
+    discovery.trust = InstructionTrust::Trusted;
+    discovery.user_file = Some(user);
+    discovery.grant = InstructionGrant::of([work.to_owned(), user.to_owned()]);
+    let mut opening = super::freehand_opening(work, &[]);
+    opening.facts.date = Some("2026-01-02");
+    opening.facts.os = Some("Linux 6.12");
+    opening.facts.arch = Some("aarch64");
+    opening.facts.shell = Some("bash");
+    opening.facts.git_root = Some(work);
+    let context = futures_executor::block_on(compose_opening(&files, &discovery, &opening)).unwrap();
+    assert_eq!(
+        context.apply_first_prompt("Task"),
+        "<context>\n<environment>\ncwd: /work\nos: Linux 6.12 (aarch64)\n\
+         shell: bash (commands run in bash -lc)\ndate: 2026-01-02\ngit repository: /work\n</environment>\n\
+         <user_instructions path=\"/personal/AGENTS.md\">\nUser guidance\n</user_instructions>\n\
+         <project_instructions path=\"/work/AGENTS.md\">\nProject guidance\n</project_instructions>\n\
+         </context>\n\nTask"
+    );
+    assert!(context.system_prompt().is_none());
+}
+
+#[test]
+fn truncation_counts_characters_after_newline_conversion_and_skills_are_compact() {
+    use trogonai_harness_host::memory::MemoryFileSystem;
+    use trogonai_harness_style::compose_opening;
+
+    let work = Path::new("/work");
+    let files = MemoryFileSystem::new()
+        .with_file("/work/AGENTS.md", "é\r\n短more")
+        .with_file(
+            "/work/.agents/skills/build/SKILL.md",
+            "---\nname: make\ndescription: Build  the   product\n---\n",
+        );
+    let discovery = super::freehand_instructions(work);
+    let skills = super::freehand_skill_roots(work);
+    let mut opening = super::freehand_opening(work, &skills);
+    opening.max_instruction_chars = Some(3);
+    let context = futures_executor::block_on(compose_opening(&files, &discovery, &opening)).unwrap();
+    let prefix = context.first_user_prefix();
+    assert!(prefix.contains("é\n短\n…[truncated; full file: /work/AGENTS.md]\n</project_instructions>\n<skills>"));
+    assert!(prefix.ends_with("- make: Build the product (/work/.agents/skills/build/SKILL.md)\n</skills>\n</context>\n\n"));
 }
 
 #[test]

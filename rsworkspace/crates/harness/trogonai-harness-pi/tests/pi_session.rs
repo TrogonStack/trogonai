@@ -19,7 +19,7 @@ use trogonai_harness_gateway::BASE_URL_ENV;
 use trogonai_harness_gateway::model_catalog::{CatalogEntry, CatalogFailureError, CatalogRequest, CatalogSource};
 use trogonai_harness_host::MapEnvironment;
 use trogonai_harness_host_native::{SystemEntropy, open_profile_parent};
-use trogonai_harness_pi::{PI_SUMMARY_RESERVE, launch, open};
+use trogonai_harness_pi::{PI_SUMMARY_RESERVE, PI_SYSTEM_PROMPT, launch, open};
 use trogonai_harness_session::title_generation::INSTRUCTIONS_TEXT as TITLE_INSTRUCTIONS;
 use trogonai_harness_types::completion::ProviderCompletion;
 use trogonai_harness_types::service_tier::PremiumLatencyCapability;
@@ -518,7 +518,7 @@ fn pi_session() {
         );
         let systems = systems(request);
         let system = systems.first().copied().unwrap_or_default();
-        assert!(system.contains("<preamble>"), "request {index} {system}");
+        assert!(system.starts_with(PI_SYSTEM_PROMPT), "request {index} {system}");
         assert!(system.contains("<cwd>"), "request {index} {system}");
         assert!(system.contains(&workspace), "request {index} names cwd");
         assert!(
@@ -979,9 +979,9 @@ fn a_workspace_without_guidance_gets_the_prompt_alone() {
         let seen = provider.seen();
         assert_eq!(seen.len(), 1);
         let system = systems(&seen[0].request).join("\n");
-        assert!(system.contains("<preamble>"), "{system}");
+        assert!(system.starts_with(PI_SYSTEM_PROMPT), "{system}");
         assert!(system.contains("<cwd>"), "{system}");
-        assert!(!system.contains("# Project context"), "{system}");
+        assert!(!system.contains("<project_context>"), "{system}");
     });
 }
 
@@ -1131,7 +1131,7 @@ fn pi_prefers_the_workspace_override_and_strips_its_bom() {
 
 #[test]
 fn explicit_grants_and_project_trust_control_the_system_message() {
-    use trogonai_harness_pi::{pi, pi_instructions};
+    use trogonai_harness_pi::{pi, pi_instructions, pi_opening};
     use trogonai_harness_style::{InstructionGrant, InstructionTrust, StyleSession};
 
     on_big_stack(|| {
@@ -1157,11 +1157,13 @@ fn explicit_grants_and_project_trust_control_the_system_message() {
             policy.grant = InstructionGrant::only(parent);
             policy.trust = trust;
             policy.agent_dir = Some(&agent);
-            let session = block_on(StyleSession::start_with_discovery(
+            let sections = pi_opening(&launch.workspace, &[], &[], &[]);
+            let session = block_on(StyleSession::start_with_opening(
                 &pi(),
                 block_on(opening).unwrap(),
                 rig.deps.machine.files.clone(),
                 &policy,
+                &sections,
             ))
             .unwrap();
             block_on(session.prompt("hello")).unwrap();

@@ -312,7 +312,8 @@ fn rig(guidance: &[(&str, &str)]) -> Rig {
         Arc::new(
             MapEnvironment::new()
                 .with(BASE_URL_ENV, UNREACHABLE_GATEWAY)
-                .with("USER", "fixture"),
+                .with("USER", "fixture")
+                .with("SHELL", "/bin/fish"),
         ),
         work.clone(),
         SystemEntropy::open().unwrap(),
@@ -581,7 +582,8 @@ fn freehand_session() {
     );
     let expected_prompt = system_prompt(&paths);
     assert!(expected_prompt.contains(&transcript.display().to_string()));
-    assert!(expected_prompt.contains(&log.display().to_string()));
+    assert!(!expected_prompt.contains(&log.display().to_string()));
+    assert!(expected_prompt.ends_with('\n'));
     let workspace = rig.work.display().to_string();
     for (index, Seen { request, .. }) in seen.iter().enumerate() {
         assert_eq!(request.tools, vec![bash.clone()], "request {index} offers only bash");
@@ -640,6 +642,8 @@ fn freehand_session() {
             "request {index} read CLAUDE.md beside AGENTS.md"
         );
         let first = first_user(request);
+        assert!(first.contains("\nshell: fish (commands run in bash -lc)\ndate: "));
+        assert!(first.contains("\nos: "));
         assert!(
             first.starts_with("<context>"),
             "request {index} opens its first prompt with context"

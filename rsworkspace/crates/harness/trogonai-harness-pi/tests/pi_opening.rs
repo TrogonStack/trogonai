@@ -16,10 +16,10 @@ use trogonai_harness_contracts::provider::{EventStream, ProviderError, ProviderR
 use trogonai_harness_gateway::BASE_URL_ENV;
 use trogonai_harness_host::MapEnvironment;
 use trogonai_harness_host_native::{SystemEntropy, open_profile_parent};
-use trogonai_harness_pi::{PI_SYSTEM_PROMPT, launch, pi, pi_instructions};
+use trogonai_harness_pi::{PI_SYSTEM_PROMPT, launch, pi, pi_instructions, pi_opening};
 use trogonai_harness_session::title_generation::INSTRUCTIONS_TEXT as TITLE_INSTRUCTIONS;
 use trogonai_harness_style::{
-    InstructionGrant, InstructionTrust, Opening, OpeningFacts, OpeningKind, OpeningModel, SkillCollision, StyleSession,
+    InstructionGrant, InstructionTrust, Opening, OpeningModel, StyleSession,
 };
 use trogonai_harness_types::completion::ProviderCompletion;
 use trogonai_harness_types::{FinishReason, Message, ModelId, Profile, ProviderUsage};
@@ -173,31 +173,15 @@ fn users(request: &ProviderRequest) -> Vec<&str> {
 }
 
 fn opening_for(cwd: &Path) -> Opening<'_> {
-    Opening {
-        kind: OpeningKind::SystemSections,
-        collision: SkillCollision::FirstWins,
-        max_instruction_chars: None,
-        facts: OpeningFacts {
-            cwd,
-            date: Some("2026-12-13"),
-            os: Some("macos"),
-            arch: Some("aarch64"),
-            shell: Some("zsh"),
-            git_root: None,
-            model: Some(OpeningModel {
-                id: "synthetic-reasoner",
-                name: "Reasoner",
-                provider: "offline",
-            }),
-            tools: &["read", "bash", "edit", "write"],
-            docs: None,
-            integrations: &[],
-            include_environment: false,
-        },
-        skill_roots: &[],
-        replace_candidates: &[],
-        append_candidates: &[],
-    }
+    let mut opening = pi_opening(cwd, &[], &[], &[]);
+    opening.facts.date = Some("2026-12-13");
+    opening.facts.os = Some("macos");
+    opening.facts.model = Some(OpeningModel {
+        id: "synthetic-reasoner",
+        name: "Reasoner",
+        provider: "offline",
+    });
+    opening
 }
 
 fn trusted(workspace: &Path) -> trogonai_harness_style::InstructionDiscovery<'_> {
@@ -235,7 +219,7 @@ fn a_pi_opening_emits_system_sections_and_names_cwd() {
 
         let seen = provider.seen();
         let system = systems(&seen[0]).join("\n");
-        assert!(system.contains("<preamble>"), "{system}");
+        assert!(system.starts_with(PI_SYSTEM_PROMPT), "{system}");
         assert!(system.contains("<tools>"), "{system}");
         assert!(system.contains("<rules>"), "{system}");
         assert!(system.contains("<project_context>"), "{system}");
@@ -245,7 +229,8 @@ fn a_pi_opening_emits_system_sections_and_names_cwd() {
         assert!(system.contains("Run the tests before you finish."), "{system}");
         assert!(!system.contains("2026-12-13"), "{system}");
         assert!(!system.contains("macos"), "{system}");
-        assert!(!system.contains(PI_SYSTEM_PROMPT), "{system}");
+        assert!(!system.contains("<preamble>"), "{system}");
+        assert!(system.contains("Reasoner (id: synthetic-reasoner, provider: offline)."), "{system}");
         assert_eq!(users(&seen[0]), ["hello"]);
     });
 }

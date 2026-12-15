@@ -10,6 +10,46 @@ from observe import check_script, file_state, make_recorder
 
 
 class LiveTests(unittest.TestCase):
+    def test_empty_model_input_budget_is_rejected(self):
+        from candidate import model_output_limit
+
+        for window in (8192, 16384):
+            with self.subTest(window=window), self.assertRaises(ValueError):
+                model_output_limit(window)
+
+    def test_native_model_allows_the_summary_reserve_inside_the_window(self):
+        from candidate import native
+
+        for window, expected in ((32000, 16384), (200000, 64000)):
+            with (
+                self.subTest(window=window),
+                tempfile.TemporaryDirectory() as tmp,
+                patch("candidate.confined", return_value=["fixture"]),
+            ):
+                root = Path(tmp)
+                record = {
+                    "case_id": "fh.prompt.structure",
+                    "model": {"context_window": window, "supports_images": False},
+                }
+                native(
+                    "fixture",
+                    root,
+                    root,
+                    root,
+                    "http://127.0.0.1:9999/v1",
+                    "model",
+                    record,
+                    {},
+                    "task",
+                )
+                settings = json.loads(
+                    (root / ".trogonai-agent/settings.json").read_text()
+                )
+                metadata = settings["providers"]["loopback"]["model_metadata"]["model"]
+                self.assertEqual(metadata["context_window"], window)
+                self.assertEqual(metadata["max_output_tokens"], expected)
+                self.assertLess(metadata["max_output_tokens"], window)
+
     def test_both_launchers_record_only_the_synthetic_user(self):
         from observe import run
 
