@@ -1,0 +1,21 @@
+edition = "2024";
+
+package trogonai.scheduler.schedules.queries.v1;
+
+import "trogon/nats/micro/v1alpha1/options.proto";
+import "trogonai/scheduler/schedules/queries/v1/get_schedule_request.proto";
+import "trogonai/scheduler/schedules/queries/v1/get_schedule_response.proto";
+import "trogonai/scheduler/schedules/queries/v1/list_schedules_request.proto";
+import "trogonai/scheduler/schedules/queries/v1/list_schedules_response.proto";
+
+// The caller's principal comes from the delivered subject (ADR 0082).
+service ScheduleQueryService {
+  option (trogon.nats.micro.v1alpha1.service) = {
+    version: "1.0.0"
+    description: "Reads schedules belonging to the caller"
+    content_type: CONTENT_TYPE_PROTOBUF
+  };
+
+  rpc GetSchedule(GetScheduleRequest) returns (GetScheduleResponse);
+  rpc ListSchedules(ListSchedulesRequest) returns (ListSchedulesResponse);
+}

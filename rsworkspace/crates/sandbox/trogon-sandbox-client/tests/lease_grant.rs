@@ -153,6 +153,31 @@ async fn a_durable_create_reports_a_held_name_without_asking_again() -> TestResu
 }
 
 #[tokio::test]
+async fn lease_asks_again_while_the_names_lease_wakes() -> TestResult {
+    // A suspended named lease starts waking when a create asks for its name;
+    // once it runs, the next ask gets it back.
+    let mut granted = sample_granted();
+    granted.created = LeaseCreation::Existing;
+    let bus = MockBus::scripted(vec![
+        Reply::json(&LeaseResponse::Denied(LeaseError::LeaseWaking {
+            lease_id: lease_id(),
+            retry_after_ms: 10,
+        }))?,
+        Reply::json(&LeaseResponse::Granted(granted.clone()))?,
+    ]);
+    let log = bus.log();
+    let got = bus
+        .into_client()
+        .lease(&sample_request()?, Duration::from_secs(5))
+        .await?;
+    assert_eq!(got.lease_id, granted.lease_id);
+    let sent = log.all();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].payload, sent[1].payload);
+    Ok(())
+}
+
+#[tokio::test]
 async fn strict_lease_leaves_a_grant_it_waited_for_under_a_held_name() -> TestResult {
     // The lease that held the name belongs to another request, so a strict
     // request that gets it without the CPU limit refuses it but does not

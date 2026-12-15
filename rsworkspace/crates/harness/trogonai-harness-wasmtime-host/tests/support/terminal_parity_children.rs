@@ -3,7 +3,6 @@ use super::{native_image_disk, support, terminal_artifact, terminal_tools_ui};
 use async_trait::async_trait;
 use futures_util::stream;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use terminal_tools_ui::{Keys, Screen, ScriptedTerminal};
 use trogonai_harness_contracts::provider::{
     EventStream, ProviderAdmission, ProviderError, ProviderRequest, StreamEvent,
@@ -352,7 +351,7 @@ async fn journey(answer: Answer) -> anyhow::Result<()> {
         keys.press(&[4]);
         Ok(())
     };
-    let (ran, person) = tokio::time::timeout(Duration::from_secs(40), async { tokio::join!(run, person) })
+    let (ran, person) = tokio::time::timeout(crate::support::HANG_GUARD, async { tokio::join!(run, person) })
         .await
         .map_err(|_| anyhow::anyhow!("child approval timed out: {}", screen.text()))?;
     person.map_err(|error| anyhow::anyhow!("{error}: {}", screen.text()))?;

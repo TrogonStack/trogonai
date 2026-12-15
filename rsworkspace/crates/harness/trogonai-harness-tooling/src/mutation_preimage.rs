@@ -14,7 +14,8 @@ use crate::mutation::{MutationPrepareError, SemanticError};
 use crate::mutation_change::{IDENTITY_CHANGED, MAX_CONTENT_BYTES};
 
 mod constants;
-use constants::{NOT_A_REGULAR_FILE, PREIMAGE_TOO_LARGE, UNREADABLE_PREIMAGE};
+pub use constants::UNREADABLE_PREIMAGE;
+use constants::{NOT_A_REGULAR_FILE, PREIMAGE_TOO_LARGE};
 
 /// Walks the proof again and reads the file it was approved against.
 ///

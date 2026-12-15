@@ -11301,6 +11301,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "t3code-scheduler"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "tokio",
+ "tracing",
+ "trogon-decider-runtime",
+ "trogon-nats",
+ "trogon-scheduler",
+ "trogon-std",
+ "trogon-telemetry",
+ "uuid",
+]
+
+[[package]]
 name = "tagptr"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

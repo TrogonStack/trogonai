@@ -2,6 +2,7 @@ mod codec;
 
 pub use crate::r#gen::trogonai::scheduler::schedules::checkpoints::v1 as checkpoints_v1;
 pub use crate::r#gen::trogonai::scheduler::schedules::projections::v1 as projections_v1;
+pub use crate::r#gen::trogonai::scheduler::schedules::queries::v1 as queries_v1;
 pub use crate::r#gen::trogonai::scheduler::schedules::state::v1 as state_v1;
 pub use crate::r#gen::trogonai::scheduler::schedules::v1;
 
