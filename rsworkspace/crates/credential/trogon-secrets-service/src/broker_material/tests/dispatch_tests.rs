@@ -1,19 +1,23 @@
 use std::convert::Infallible;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, UNIX_EPOCH};
+use tokio::sync::Notify;
 
 use buffa::{Message, MessageField};
 use sha2::{Digest as _, Sha256};
 use trogon_std::time::FixedEpochClock;
 use trogonai_proto::connections::types::v1alpha1::{
-    AccessExpiry, AuditCorrelationId, ConnectionRef, CredentialOperationId, CredentialRoleName, Digest,
-    GrantedAuthority, PrincipalId, ProviderScope, ScopeEvidence,
+    AccessExpiry, AuditCorrelationId, ConnectionId, ConnectionRef, CredentialOperationId, CredentialRoleName, Digest,
+    GrantedAuthority, PrincipalId, ProviderAppId, ProviderAppParent, ProviderAppRef, ProviderScope, ScopeEvidence,
+    provider_app_parent,
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::secrets::broker::custody::v1alpha1::{CredentialRefreshRef, CustodyOperationRef};
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquisitionAcceptance, AcquisitionFailureReason, AcquisitionPurpose, AcquisitionRecipient, AcquisitionRef,
-    CredentialReply, SealedCredentialReply, acquisition_purpose, credential_reply,
+    AcquisitionAcceptance, AcquisitionFailureReason, AcquisitionMethod, AcquisitionPurpose, AcquisitionRecipient,
+    AcquisitionRef, CredentialReply, SealedCredentialReply, StoredOAuthGrant, acquisition_method, acquisition_purpose,
+    credential_reply,
 };
 use trogonai_proto::secrets::credentials::v1alpha1::{RefreshRejectionReason, RefreshTrigger};
 
@@ -57,7 +61,31 @@ fn request() -> CustodyMaterialRequest {
                 value: "custody-op".to_owned(),
             }),
         },
-        acceptance: AcquisitionAcceptance::default(),
+        acceptance: AcquisitionAcceptance {
+            connection_ref: MessageField::some(ConnectionRef {
+                connection_id: MessageField::some(ConnectionId {
+                    value: "connection-1".to_owned(),
+                }),
+                ..Default::default()
+            }),
+            authorization_generation: 1,
+            credential_role: MessageField::some(CredentialRoleName {
+                value: "oauth".to_owned(),
+            }),
+            method: MessageField::some(AcquisitionMethod {
+                method: Some(acquisition_method::Method::StoredOauth(Box::new(StoredOAuthGrant {
+                    provider_app_ref: MessageField::some(ProviderAppRef {
+                        provider_app_id: MessageField::some(ProviderAppId {
+                            value: "app-1".to_owned(),
+                        }),
+                        resource_parent: MessageField::some(ProviderAppParent {
+                            scope: Some(provider_app_parent::Scope::Platform(Box::default())),
+                        }),
+                    }),
+                }))),
+            }),
+            ..Default::default()
+        },
         credential_generation: 1,
         correlation_id: audit_correlation(),
     }
@@ -584,4 +612,204 @@ fn authority() -> GrantedAuthority {
         resource_refs: Vec::new(),
         evidence: ScopeEvidence::ProviderReported.into(),
     }
+}
+
+#[derive(Default)]
+struct HeldRefresh {
+    calls: AtomicUsize,
+    finish: Notify,
+    invalid_grant: bool,
+}
+
+impl RefreshRunner for HeldRefresh {
+    async fn refresh(&self, request: RefreshRequest) -> Result<RefreshSettlement, BrokerMaterialError> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.finish.notified().await;
+        if self.invalid_grant {
+            return Ok(RefreshSettlement::InvalidGrant {
+                operation_id: CredentialOperationId {
+                    value: "refresh-op".to_owned(),
+                },
+            });
+        }
+        committed(request.material.credential_generation + 1)
+    }
+}
+
+#[tokio::test]
+async fn simultaneous_acquisitions_share_only_the_generation_and_recheck_each_recipient() {
+    let read = FakeRead::returning(vec![
+        Err(BrokerMaterialError::RefreshRequired),
+        Err(BrokerMaterialError::RefreshRequired),
+        Ok(outcome(2)),
+        Err(BrokerMaterialError::RecipientMismatch),
+    ]);
+    let material = AdmittedOAuthMaterial::new(read.clone(), HeldRefresh::default());
+    let mut second = request();
+    second.operation.credential_operation_id = MessageField::some(CredentialOperationId {
+        value: "other-operation".to_owned(),
+    });
+    second.acceptance.recipient = MessageField::some(AcquisitionRecipient {
+        principal_id: MessageField::some(PrincipalId {
+            value: "other-recipient".to_owned(),
+        }),
+        ..Default::default()
+    });
+    let mut leader = Box::pin(material.acquire(request()));
+    let mut follower = Box::pin(material.acquire(second));
+    assert!(futures::poll!(&mut leader).is_pending());
+    assert!(futures::poll!(&mut follower).is_pending());
+    assert_eq!(material.refresh.calls.load(Ordering::Relaxed), 1);
+    material.refresh.finish.notify_one();
+    assert_eq!(leader.await.expect("leader").access_metadata.credential_generation, 2);
+    assert_eq!(
+        follower.await.expect_err("recipient changed"),
+        AdmittedOAuthMaterialError::Material(BrokerMaterialError::RecipientMismatch)
+    );
+    assert_eq!(read.generations(), vec![1, 1, 2, 2]);
+}
+
+#[tokio::test]
+async fn cancelled_sender_releases_the_slot_without_redispatching_a_waiter() {
+    let manager = OAuthRefreshManager::default();
+    let refresh = HeldRefresh::default();
+    let first = request();
+    let mut leader = Box::pin(manager.refresh(&first, &refresh));
+    let mut follower = Box::pin(manager.refresh(&first, &refresh));
+    assert!(futures::poll!(&mut leader).is_pending());
+    assert!(futures::poll!(&mut follower).is_pending());
+    drop(leader);
+    assert_eq!(
+        follower.await,
+        Err(AdmittedOAuthMaterialError::Material(BrokerMaterialError::Unavailable))
+    );
+    assert_eq!(refresh.calls.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        manager.refresh(&first, &FakeRefresh::returning(committed(2))).await,
+        Ok(2)
+    );
+}
+
+fn for_tenant(tenant: &str) -> CustodyMaterialRequest {
+    let mut input = request();
+    input
+        .operation
+        .acquisition_ref
+        .as_option_mut()
+        .expect("acquisition")
+        .tenant_id = MessageField::some(NodeId {
+        value: tenant.to_owned(),
+    });
+    input
+}
+
+#[tokio::test]
+async fn platform_app_reserves_capacity_for_other_tenants_and_bounds_the_total() {
+    let manager = OAuthRefreshManager::default();
+    let refresh = HeldRefresh::default();
+    let mut active = Vec::new();
+    for tenant in ["tenant-a", "tenant-b"] {
+        for generation in 1..=4 {
+            let mut input = for_tenant(tenant);
+            input.acceptance.authorization_generation = generation;
+            let shared = &manager;
+            let runner = &refresh;
+            let mut pending = Box::pin(async move { shared.refresh(&input, runner).await });
+            assert!(futures::poll!(&mut pending).is_pending());
+            active.push(pending);
+        }
+        let mut extra = for_tenant(tenant);
+        extra.credential_generation = 2;
+        assert_eq!(
+            manager.refresh(&extra, &FakeRefresh::returning(committed(3))).await,
+            Err(AdmittedOAuthMaterialError::Material(BrokerMaterialError::Unavailable))
+        );
+    }
+    assert_eq!(refresh.calls.load(Ordering::Relaxed), 8);
+    assert_eq!(
+        manager
+            .refresh(&for_tenant("tenant-c"), &FakeRefresh::returning(committed(2)))
+            .await,
+        Err(AdmittedOAuthMaterialError::Material(BrokerMaterialError::Unavailable))
+    );
+    drop(active);
+    assert_eq!(
+        manager.refresh(&request(), &FakeRefresh::returning(committed(2))).await,
+        Ok(2)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn rate_limit_blocks_the_shared_app_before_dispatch_but_leaves_other_apps_available() {
+    let manager = OAuthRefreshManager::default();
+    let limited = FakeRefresh::returning(Ok(RefreshSettlement::Rejected {
+        reason: RefreshRejectionReason::ProviderRateLimited,
+        retry_after: Some(Duration::from_secs(60)),
+    }));
+    let unavailable = Err(AdmittedOAuthMaterialError::Material(BrokerMaterialError::Unavailable));
+    assert_eq!(manager.refresh(&request(), &limited).await, unavailable);
+    let sender = FakeRefresh::returning(committed(2));
+    let mut other = for_tenant("another-tenant");
+    assert_eq!(manager.refresh(&other, &sender).await, unavailable);
+    assert!(sender.requests().is_empty());
+    let Some(acquisition_method::Method::StoredOauth(grant)) =
+        other.acceptance.method.as_option_mut().expect("method").method.as_mut()
+    else {
+        panic!("stored grant");
+    };
+    grant
+        .provider_app_ref
+        .as_option_mut()
+        .expect("provider app")
+        .provider_app_id = MessageField::some(ProviderAppId {
+        value: "app-2".to_owned(),
+    });
+    assert_eq!(manager.refresh(&other, &sender).await, Ok(2));
+    tokio::time::advance(Duration::from_secs(59)).await;
+    assert_eq!(manager.refresh(&request(), &limited).await, unavailable);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert_eq!(
+        manager.refresh(&request(), &FakeRefresh::returning(committed(2))).await,
+        Ok(2)
+    );
+}
+
+#[tokio::test]
+async fn missing_app_and_unexpected_generations_never_release_credentials() {
+    let manager = OAuthRefreshManager::default();
+    let sender = FakeRefresh::returning(committed(3));
+    let mut malformed = request();
+    malformed.acceptance.method = MessageField::default();
+    assert_eq!(
+        manager.refresh(&malformed, &sender).await,
+        Err(AdmittedOAuthMaterialError::Material(BrokerMaterialError::Denied))
+    );
+    assert!(sender.requests().is_empty());
+    assert_eq!(
+        manager.refresh(&request(), &sender).await,
+        Err(AdmittedOAuthMaterialError::Material(
+            BrokerMaterialError::IntegrityFailure
+        ))
+    );
+}
+
+#[tokio::test]
+async fn invalid_grant_requires_reconnect_for_the_sender_and_waiters() {
+    let manager = OAuthRefreshManager::default();
+    let refresh = HeldRefresh {
+        invalid_grant: true,
+        ..Default::default()
+    };
+    let first = request();
+    let mut leader = Box::pin(manager.refresh(&first, &refresh));
+    let mut follower = Box::pin(manager.refresh(&first, &refresh));
+    assert!(futures::poll!(&mut leader).is_pending());
+    assert!(futures::poll!(&mut follower).is_pending());
+    assert_eq!(refresh.calls.load(Ordering::Relaxed), 1);
+    refresh.finish.notify_one();
+    let reconnect = Err(AdmittedOAuthMaterialError::Material(
+        BrokerMaterialError::ReconnectRequired,
+    ));
+    assert_eq!(leader.await, reconnect);
+    assert_eq!(follower.await, reconnect);
 }

@@ -77,6 +77,38 @@ The local integration suite uses a loopback provider. Hosted acceptance needs
 the deployed Console, a signed-in person, approved custody and a Ready host
 that records a real Bedrock completion and denies an unauthorized caller.
 
-This version supports administrator-managed static credentials. A future
-personal OAuth connection should use the credential broker for grants,
-refresh and rotation. Model Access should keep the reference and scope only.
+## Personal OAuth and credential refresh
+
+Provider Settings currently admits administrator-managed static credentials.
+A personal OAuth grant belongs to Connections. The authoring contract can
+[pin a Connection reference](../../../../proto/trogonai/model_access/provider_management/v1alpha1/authentication.proto).
+That reference identifies a configuration. Using it requires an authorized
+Session grant and a trusted executor with the matching destination and scope.
+The Model Access runtime does not yet admit personal OAuth connections.
+
+For an admitted stored OAuth grant, the [credential broker](../../credential/trogon-secrets-service/src/broker_material/dispatch/refresh_manager.rs)
+coordinates refreshes inside the secrets service. Suppose two authorized
+requests find the same access token expired.
+
+1. One request drives the refresh. Custody records
+   `CredentialRefreshDispatched` before contacting the provider. It seals
+   the replacement token set, writes it with compare-and-set and records
+   `CredentialRefreshCommitted`.
+1. A concurrent waiter on that broker receives the committed generation
+   number. Each request rechecks its own binding, key policy and recipient
+   before custody seals the access credential to that recipient.
+1. If the provider returns `invalid_grant`, custody records
+   `CredentialRefreshRejected` and `CredentialInvalidated`. The owner needs
+   to reconnect. If the outcome is uncertain, recovery checks durable
+   evidence. A waiter never retries the provider call on the sender's behalf.
+
+The on-demand limit is eight refreshes per provider app per broker replica.
+A tenant can use up to four slots on a shared platform app. A rate limit
+pauses new refreshes for that app for the provider's retry interval, or
+30 seconds without a positive interval. Requests over budget receive a
+temporary failure. The [credential journal](../../credential/trogon-secrets-service/src/broker_credential_history)
+coordinates writes across replicas. Capacity and cooldowns are local to
+each running broker.
+
+Refresh tokens stay in custody. Console, the Wasm guest and Model Access
+events never need them. The webhook ingress gateway has no role in refresh.

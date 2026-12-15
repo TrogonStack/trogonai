@@ -1,6 +1,11 @@
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
+/// On-demand refreshes per provider app on one broker replica (ADR 0095).
+pub(crate) const OAUTH_APP_REFRESH_LIMIT: usize = 8;
+/// Cooldown when a rate-limited provider supplies no positive retry interval.
+pub(crate) const OAUTH_REFRESH_BACKOFF: Duration = Duration::from_secs(30);
+
 /// The longest a released value may be held, per the ADR#0049 staleness bound.
 ///
 /// A policy may shorten it and never lengthen it, so a revoked credential
