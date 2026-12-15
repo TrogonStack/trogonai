@@ -2,8 +2,6 @@
 //! verified inbound observations, audits, and idempotent transition intents.
 
 mod constants;
-mod intent;
-mod runtime;
 
 pub use board_domain::github_automation::{
     AuditEntry, AuditOutcome, AutomationAccess, AutomationReason, AutomationRule, AutomationTransition,
