@@ -12,7 +12,8 @@ fn private_recovery_bounds_files_and_preserves_other_entries() {
     let mut latest = String::new();
     for i in 0..RECOVERY_FILE_LIMIT + 2 {
         let output = format!("captured {i}");
-        let Recovery::Path(path) = block_on(save_in(directory.as_ref(), Path::new("session"), "call", &output)) else {
+        let Recovery::Path(path) = block_on(save_in(directory.as_ref(), Path::new("session"), "call", &output, None))
+        else {
             panic!("private output should have been saved");
         };
         latest = path.strip_prefix("session/").unwrap().to_owned();
@@ -30,7 +31,13 @@ fn private_recovery_bounds_files_and_preserves_other_entries() {
 fn private_recovery_cleans_up_a_failed_write() {
     let directory = MemoryPrivateDir::new();
     directory.faults().fail_writes_on_payload(b"refuse");
-    let result = block_on(save_in(directory.as_ref(), Path::new("session"), "call", "refuse"));
+    let result = block_on(save_in(
+        directory.as_ref(),
+        Path::new("session"),
+        "call",
+        "refuse",
+        None,
+    ));
     assert!(matches!(result, Recovery::Failed(_)));
     assert!(directory.names().is_empty());
 }
@@ -42,4 +49,25 @@ fn an_existing_private_recovery_file_is_never_overwritten() {
     directory.put_file(name.as_str(), b"previous output", Mode::PRIVATE_FILE);
     assert!(!block_on(write_new(directory.as_ref(), &name, "new output")).unwrap());
     assert_eq!(directory.read(name.as_str()).unwrap(), b"previous output");
+}
+
+#[test]
+fn a_preferred_leaf_is_exclusive_and_never_replaces_a_previous_file() {
+    let directory = MemoryPrivateDir::new();
+    let leaf = LeafName::new("first.log").unwrap();
+    for text in ["first", "second"] {
+        let result = block_on(save_in(
+            directory.as_ref(),
+            Path::new("private"),
+            "call",
+            text,
+            Some(&leaf),
+        ));
+        let Recovery::Path(path) = result else {
+            panic!("save failed")
+        };
+        assert_eq!(path == "private/first.log", text == "first");
+    }
+    assert_eq!(directory.read("first.log").unwrap(), b"first");
+    assert_eq!(directory.names().len(), 2);
 }

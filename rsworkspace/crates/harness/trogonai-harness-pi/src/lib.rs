@@ -178,13 +178,24 @@ pub fn tools_with_wording(
     edit: ToolWording<'_>,
     write: ToolWording<'_>,
 ) -> Vec<Arc<dyn Tool>> {
+    configured_tools(shape, read, bash, edit, write, std::convert::identity)
+}
+
+fn configured_tools(
+    shape: OutputShape,
+    read: ToolWording<'_>,
+    bash: ToolWording<'_>,
+    edit: ToolWording<'_>,
+    write: ToolWording<'_>,
+    configure: impl FnOnce(BashTool) -> BashTool,
+) -> Vec<Arc<dyn Tool>> {
     vec![
         Arc::new(ReadTool::presented(ReadPresentation::Pi).with_wording(&read)),
-        Arc::new(
+        Arc::new(configure(
             BashTool::presented(BashPresentation::Pi, shape)
                 .with_wording(&bash)
                 .with_shell_session(),
-        ),
+        )),
         Arc::new(EditTool::presented(EditPresentation::Pi).with_wording(&edit)),
         Arc::new(
             WriteTool::presented(WritePresentation::Pi)
@@ -223,7 +234,24 @@ pub enum PiError {
 /// # Errors
 /// Fails when the style does not compose.
 pub fn launch(deps: &EntryDeps) -> Result<Launch, PiError> {
-    launch_with_tools(deps, four_tools)
+    launch_with_bash(deps, std::convert::identity)
+}
+
+/// Configure the stock shell tool without replacing its wording or sibling tools.
+///
+/// # Errors
+/// Fails if the configured tools or run settings cannot be composed.
+pub fn launch_with_bash(deps: &EntryDeps, configure: impl FnOnce(BashTool) -> BashTool) -> Result<Launch, PiError> {
+    launch_with_tools(deps, |shape| {
+        configured_tools(
+            shape,
+            wording::read(),
+            wording::bash(),
+            wording::edit(),
+            wording::write(),
+            configure,
+        )
+    })
 }
 
 /// Launch with a replacement tool factory, preserving the style's other choices.

@@ -188,11 +188,19 @@ fn account_label(environment: &dyn trogonai_harness_host::Environment) -> Option
 /// Input checking, approval, execution and output shaping stay with each tool.
 #[must_use]
 pub fn tools_with_wording(shape: OutputShape, bash: ToolWording<'_>) -> Vec<Arc<dyn Tool>> {
-    vec![Arc::new(
+    configured_tools(shape, bash, std::convert::identity)
+}
+
+fn configured_tools(
+    shape: OutputShape,
+    bash: ToolWording<'_>,
+    configure: impl FnOnce(BashTool) -> BashTool,
+) -> Vec<Arc<dyn Tool>> {
+    vec![Arc::new(configure(
         BashTool::presented(BashPresentation::FreeHand, shape)
             .with_wording(&bash)
             .with_shell_session(),
-    )]
+    ))]
 }
 
 fn transcript_hook(files: Arc<dyn FileSystem>, paths: SessionFiles) -> Arc<dyn ModelCallHook> {
@@ -228,11 +236,21 @@ pub enum FreeHandError {
 /// # Errors
 /// Fails when the style does not compose.
 pub fn launch(deps: &EntryDeps) -> Result<Launch, FreeHandError> {
-    let account = account_label(deps.machine.environment.as_ref());
+    launch_with_bash(deps, std::convert::identity)
+}
+
+/// Configure the stock shell tool without replacing its wording or sibling tools.
+///
+/// # Errors
+/// Fails if the configured tools or run settings cannot be composed.
+pub fn launch_with_bash(
+    deps: &EntryDeps,
+    configure: impl FnOnce(BashTool) -> BashTool,
+) -> Result<Launch, FreeHandError> {
+    let user = account_label(deps.machine.environment.as_ref());
+    let description = wording::description(user.as_deref().unwrap_or("the current user"));
     launch_with_tools(deps, |shape| {
-        account
-            .as_deref()
-            .map_or_else(|| bash_only(shape), |user| bash_for_user(shape, user))
+        configured_tools(shape, wording::bash(&description), configure)
     })
 }
 

@@ -16,6 +16,7 @@ use trogonai_harness_contracts::{
     CallPresentation, CapturedCommandHost, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk,
     ToolSpec,
 };
+use trogonai_harness_host::private_state::LeafName;
 use trogonai_harness_host::{Command, Host, ProcessError, ProcessOutput, RetainedProcess};
 use trogonai_harness_tooling::command_admission::CommandExecutionAuthority;
 use trogonai_harness_types::{ToolActivityKind, ToolName};
@@ -26,6 +27,8 @@ use constants::BASH_PROGRAM;
 pub use constants::{BASH_TOOL_NAME, DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S};
 use input::{decode, input_schema};
 pub use presentation::BashPresentation;
+
+type StartTimer = fn() -> Box<dyn FnOnce() -> Duration>;
 
 /// Runs a Bash command in the workspace. The presentation selects the
 /// shell invocation, argument contract and status formatting. Output
@@ -39,6 +42,8 @@ pub struct BashTool {
     presentation: BashPresentation,
     shape: OutputShape,
     session_output: bool,
+    timer: Option<StartTimer>,
+    preferred_leaf: Option<LeafName>,
     authority: Option<CommandExecutionAuthority>,
 }
 
@@ -68,6 +73,8 @@ impl BashTool {
             presentation,
             shape,
             session_output: false,
+            timer: None,
+            preferred_leaf: None,
             authority: None,
         }
     }
@@ -84,6 +91,22 @@ impl BashTool {
     #[must_use]
     pub const fn with_shell_session(mut self) -> Self {
         self.session_output = !matches!(self.presentation, BashPresentation::Shared);
+        self
+    }
+
+    /// Start a separate stopwatch per native command for the elapsed footer.
+    /// Host scheduling, cancellation and process deadlines use their own clocks.
+    #[must_use]
+    pub const fn with_command_timer(mut self, start: fn() -> Box<dyn FnOnce() -> Duration>) -> Self {
+        self.timer = Some(start);
+        self
+    }
+
+    /// Try this leaf in the granted session output directory before allocating
+    /// a unique name. An existing file is never overwritten.
+    #[must_use]
+    pub fn with_preferred_recovery_name(mut self, leaf: LeafName) -> Self {
+        self.preferred_leaf = Some(leaf);
         self
     }
 
@@ -207,8 +230,10 @@ impl Tool for BashTool {
                 self.report(&input, result, elapsed)
             }
             BashPresentation::FreeHand | BashPresentation::Pi => {
+                let timer = self.timer.map(|start| start());
                 let retained = process.run_cancellable_retaining(command, &context.cancel).await;
-                let elapsed = context.host.clock().elapsed().saturating_sub(started);
+                let elapsed =
+                    timer.map_or_else(|| context.host.clock().elapsed().saturating_sub(started), |stop| stop());
                 self.native_report(&input, retained, elapsed, context, root).await
             }
         }
@@ -289,7 +314,13 @@ impl BashTool {
                 if self.presentation == BashPresentation::FreeHand {
                     saved.insert_str(0, &format!("$ {}\n", input.command));
                 }
-                recovery::save_private(context.tool_result_store.as_deref(), context.call_id.as_str(), &saved).await
+                recovery::save_private(
+                    context.tool_result_store.as_deref(),
+                    context.call_id.as_str(),
+                    &saved,
+                    self.preferred_leaf.as_ref(),
+                )
+                .await
             } else {
                 recovery::save(
                     context.host.files(),

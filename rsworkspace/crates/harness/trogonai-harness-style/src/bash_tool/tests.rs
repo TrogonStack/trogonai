@@ -1225,3 +1225,16 @@ fn pi_shell_replaces_stale_metadata_and_propagates_offline_mode() {
     let output = block_on(ctx.host.process().unwrap().run(command)).unwrap();
     assert_eq!(output.stdout, b":1:1");
 }
+
+#[test]
+fn command_timer_measures_the_footer_without_changing_process_deadlines() {
+    let root = workspace();
+    let tool = freehand_bash().with_command_timer(|| Box::new(|| std::time::Duration::from_millis(2750)));
+    let result = run_with(
+        &tool,
+        json!({"command":"printf ran", "description":"show text", "timeout_s":1}),
+        root.path(),
+    )
+    .expect("command completed");
+    assert_eq!(result.content, "ran\n[exit 0, 2.8s]");
+}

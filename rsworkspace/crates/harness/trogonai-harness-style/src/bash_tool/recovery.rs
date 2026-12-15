@@ -22,7 +22,12 @@ pub(super) enum Recovery {
 }
 
 /// Saves through the session handle. The displayed path never grants access.
-pub(super) async fn save_private(store: Option<&dyn ToolResultStore>, call_id: &str, output: &str) -> Recovery {
+pub(super) async fn save_private(
+    store: Option<&dyn ToolResultStore>,
+    call_id: &str,
+    output: &str,
+    preferred: Option<&LeafName>,
+) -> Recovery {
     let Some(store) = store else {
         return Recovery::Failed("no session store".to_owned());
     };
@@ -30,12 +35,22 @@ pub(super) async fn save_private(store: Option<&dyn ToolResultStore>, call_id: &
         Ok(directory) => directory,
         Err(error) => return Recovery::Failed(error.to_string()),
     };
-    save_in(directory.handle().as_ref(), &path, call_id, output).await
+    save_in(directory.handle().as_ref(), &path, call_id, output, preferred).await
 }
 
-async fn save_in(handle: &dyn PrivateDirHandle, path: &Path, call_id: &str, output: &str) -> Recovery {
-    for _ in 0..ALLOCATE_ATTEMPTS {
-        let name = match LeafName::new(next_name(call_id)) {
+async fn save_in(
+    handle: &dyn PrivateDirHandle,
+    path: &Path,
+    call_id: &str,
+    output: &str,
+    preferred: Option<&LeafName>,
+) -> Recovery {
+    for attempt in 0..ALLOCATE_ATTEMPTS {
+        let name = match preferred
+            .filter(|_| attempt == 0)
+            .cloned()
+            .map_or_else(|| LeafName::new(next_name(call_id)), Ok)
+        {
             Ok(name) => name,
             Err(error) => return Recovery::Failed(error.to_string()),
         };
