@@ -4,11 +4,11 @@ mod common;
 
 use board_domain::board::{AccessContext, BoardAction, ChannelPattern, Grant, Grantee, Permission, Principal};
 use board_domain::issue::{IssueStatus, NewIssue};
-use board_domain::project::{ProjectHealth, ProjectLifecycle};
+use board_domain::project::{ProjectHealth, ProjectLifecycle, ProjectMilestone};
 use board_runtime::Store;
 use board_runtime::access::Caller;
 use board_runtime::issue_relationships::BoardCallers;
-use board_runtime::projects::{MembershipRequest, NewProject};
+use board_runtime::projects::{MembershipRequest, NewHealthUpdate, NewProject};
 
 const A: &str = "brd-0000000000000000000000000a";
 const B: &str = "brd-0000000000000000000000000b";
@@ -117,11 +117,21 @@ async fn project_progress_is_permission_filtered_durable_and_independent_of_life
             None,
         )
         .await?;
-    let not_planned = store
+    let deferred = store
         .create_issue(
             B,
             &owner,
-            issue("private", "Hidden not planned", IssueStatus::NotPlanned),
+            issue("private", "Hidden not planned", IssueStatus::Todo),
+            None,
+        )
+        .await?;
+    let not_planned = store
+        .update_issue(
+            B,
+            &owner,
+            &deferred.id,
+            Some(deferred.revision),
+            vec![board_domain::issue::IssueChange::Status(IssueStatus::NotPlanned)],
             None,
         )
         .await?;
@@ -223,10 +233,12 @@ async fn project_progress_is_permission_filtered_durable_and_independent_of_life
             &owner,
             PROJECT,
             replay.project.revision,
-            "health-1".into(),
-            ProjectHealth::AtRisk,
-            "Vendor delivery is late.".into(),
-            "2026-12-10".into(),
+            NewHealthUpdate {
+                id: "health-1".into(),
+                health: ProjectHealth::AtRisk,
+                explanation: "Vendor delivery is late.".into(),
+                occurred_on: "2026-12-10".into(),
+            },
         )
         .await?;
     assert_eq!(health.project.health_updates.len(), 1);
@@ -241,10 +253,12 @@ async fn project_progress_is_permission_filtered_durable_and_independent_of_life
             &owner,
             PROJECT,
             health.project.revision,
-            "milestone-1".into(),
-            "Rollout".into(),
-            "2026-12-20".into(),
-            0,
+            ProjectMilestone {
+                id: "milestone-1".into(),
+                name: "Rollout".into(),
+                date: "2026-12-20".into(),
+                position: 0,
+            },
         )
         .await?;
     assert_eq!(milestone.project.milestones.len(), 1);
@@ -254,10 +268,12 @@ async fn project_progress_is_permission_filtered_durable_and_independent_of_life
             &owner,
             PROJECT,
             milestone.project.revision,
-            "milestone-2".into(),
-            "Too late".into(),
-            "2027-01-01".into(),
-            1,
+            ProjectMilestone {
+                id: "milestone-2".into(),
+                name: "Too late".into(),
+                date: "2027-01-01".into(),
+                position: 1,
+            },
         )
         .await;
     assert!(invalid.is_err());

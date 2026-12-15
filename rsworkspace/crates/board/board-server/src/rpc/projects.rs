@@ -1,8 +1,8 @@
 use super::{api, invalid, issue_relationships::RequestCallers, issues::status_out, service_error};
 use crate::Gateway;
 use api::change_board_project_request::Action;
-use board_domain::project::{ProjectError, ProjectHealth, ProjectLifecycle};
-use board_runtime::projects::{MembershipRequest, NewProject, ProjectDetailsUpdate, ProjectView};
+use board_domain::project::{ProjectError, ProjectHealth, ProjectLifecycle, ProjectMilestone};
+use board_runtime::projects::{MembershipRequest, NewHealthUpdate, NewProject, ProjectDetailsUpdate, ProjectView};
 use connectrpc::{ConnectError, ErrorCode, RequestContext, Response, ServiceRequest, ServiceResult};
 
 fn project_error(error: anyhow::Error) -> ConnectError {
@@ -206,10 +206,12 @@ impl Gateway {
                         &viewer,
                         id,
                         revision,
-                        v.id,
-                        health,
-                        v.explanation,
-                        v.occurred_on,
+                        NewHealthUpdate {
+                            id: v.id,
+                            health,
+                            explanation: v.explanation,
+                            occurred_on: v.occurred_on,
+                        },
                     )
                     .await
             }
@@ -221,7 +223,18 @@ impl Gateway {
             }
             Action::SaveMilestone(v) => {
                 self.store
-                    .save_project_milestone(callers, &viewer, id, revision, v.id, v.name, v.date, v.position)
+                    .save_project_milestone(
+                        callers,
+                        &viewer,
+                        id,
+                        revision,
+                        ProjectMilestone {
+                            id: v.id,
+                            name: v.name,
+                            date: v.date,
+                            position: v.position,
+                        },
+                    )
                     .await
             }
             Action::RemoveMilestone(v) => {

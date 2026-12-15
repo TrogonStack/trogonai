@@ -158,10 +158,9 @@ impl Project {
                 _ => progress.eligible_members = progress.eligible_members.saturating_add(1),
             }
         }
-        if progress.eligible_members > 0 {
-            progress.percent_completed =
-                Some(progress.completed_members.saturating_mul(100) / progress.eligible_members);
-        }
+        progress.percent_completed = (u64::from(progress.completed_members) * 100)
+            .checked_div(u64::from(progress.eligible_members))
+            .and_then(|percent| u32::try_from(percent).ok());
         progress
     }
 

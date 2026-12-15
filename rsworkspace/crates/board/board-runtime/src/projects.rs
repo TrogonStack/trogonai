@@ -413,19 +413,16 @@ impl Store {
         viewer: &Caller,
         project_id: &str,
         expected_revision: u64,
-        update_id: String,
-        health: ProjectHealth,
-        explanation: String,
-        occurred_on: String,
+        request: NewHealthUpdate,
     ) -> Result<ProjectView> {
         let (project, rights) = self.require_project_view(callers, viewer, project_id).await?;
         ensure!(rights.can_edit, AccessError::Denied);
         let update = ProjectHealthUpdate {
-            id: update_id,
+            id: request.id,
             author: viewer.actor(),
-            health,
-            explanation,
-            occurred_on,
+            health: request.health,
+            explanation: request.explanation,
+            occurred_on: request.occurred_on,
             created_at_ms: clock_ms()?,
         };
         let command = ProjectCommand {
@@ -464,17 +461,13 @@ impl Store {
         self.get_project(callers, viewer, project_id).await
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub async fn save_project_milestone(
         &self,
         callers: &impl BoardCallers,
         viewer: &Caller,
         project_id: &str,
         expected_revision: u64,
-        milestone_id: String,
-        name: String,
-        date: String,
-        position: u32,
+        milestone: ProjectMilestone,
     ) -> Result<ProjectView> {
         let (project, rights) = self.require_project_view(callers, viewer, project_id).await?;
         ensure!(rights.can_edit, AccessError::Denied);
@@ -485,14 +478,7 @@ impl Store {
             actor: viewer.actor(),
             can_edit: true,
             now: clock_ms()?,
-            intent: ProjectIntent::SaveMilestone {
-                milestone: ProjectMilestone {
-                    id: milestone_id,
-                    name,
-                    date,
-                    position,
-                },
-            },
+            intent: ProjectIntent::SaveMilestone { milestone },
         };
         self.run_project_command(&command).await?;
         self.get_project(callers, viewer, project_id).await
@@ -522,6 +508,14 @@ impl Store {
         self.run_project_command(&command).await?;
         self.get_project(callers, viewer, project_id).await
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct NewHealthUpdate {
+    pub id: String,
+    pub health: ProjectHealth,
+    pub explanation: String,
+    pub occurred_on: String,
 }
 
 fn member_view(membership: &ProjectMembership, issue: &Issue) -> ProjectMemberView {

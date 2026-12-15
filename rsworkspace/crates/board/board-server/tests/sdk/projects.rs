@@ -132,7 +132,7 @@ async fn board_project_sdk_filters_cross_board_progress_after_restart() -> anyho
         "startDate":"2026-01-01","targetDate":"2026-04-01"
     }))?;
     let empty = owner.create_board_project(create.clone()).await?.into_owned();
-    assert_eq!(empty.progress.as_ref().unwrap().percent_completed, None);
+    assert_eq!(empty.progress.as_option().unwrap().percent_completed, None);
     assert_eq!(owner.create_board_project(create).await?.into_owned().id, empty.id);
     let request = change(
         &home,
@@ -144,7 +144,7 @@ async fn board_project_sdk_filters_cross_board_progress_after_restart() -> anyho
     )?;
     let linked = owner.change_board_project(request).await?.into_owned();
     assert_eq!(linked.members.len(), 3);
-    let progress = linked.progress.as_ref().unwrap();
+    let progress = linked.progress.as_option().unwrap();
     assert_eq!(progress.percent_completed, Some(50));
     assert_eq!((progress.completed_members, progress.eligible_members), (1, 2));
     let request = change(
@@ -170,7 +170,7 @@ async fn board_project_sdk_filters_cross_board_progress_after_restart() -> anyho
     assert!(!visible.can_edit);
     assert_eq!(visible.members.len(), 2);
     assert!(visible.members.iter().all(|member| member.board_id == home));
-    let scoped = visible.progress.as_ref().unwrap();
+    let scoped = visible.progress.as_option().unwrap();
     assert_eq!(scoped.calculation_scope, progress.calculation_scope);
     assert_eq!(scoped.percent_completed, Some(100));
     assert_eq!(scoped.visible_members, 2);
@@ -191,7 +191,7 @@ async fn board_project_sdk_filters_cross_board_progress_after_restart() -> anyho
         .into_owned();
     assert_eq!(list.projects.len(), 1);
     let reopened = &list.projects[0];
-    assert_eq!(reopened.progress.as_ref().unwrap().percent_completed, Some(0));
+    assert_eq!(reopened.progress.as_option().unwrap().percent_completed, Some(0));
     assert_eq!(reopened.lifecycle, "completed");
     assert_eq!(reopened.latest_health_update_id.as_deref(), Some("risk"));
     Ok(())
