@@ -43,6 +43,68 @@ function ReferenceRow({ reference }: { reference: SecretRefId }) {
   );
 }
 
+function RevocationControls({ directory }: { directory: ReturnType<typeof useDirectory> }) {
+  const { state, project, connectionId, reviewRevocation, cancelRevocation, revoke } = directory;
+  switch (state.kind) {
+    case 'checked':
+      return state.status.lifecycle === 'Revoked' ? null : (
+        <Button type="button" variant="destructive" className="self-start" onClick={reviewRevocation}>
+          Revoke connection
+        </Button>
+      );
+    case 'confirming':
+      return (
+        <div
+          role="group"
+          aria-label="Confirm revocation"
+          className="border-danger/40 flex flex-col gap-3 rounded-lg border p-3"
+        >
+          <p className="text-sm" id="revocation-warning">
+            Revoke <bdi className="font-mono break-all">{connectionId}</bdi> in project{' '}
+            <bdi className="font-mono break-all">{project.trim()}</bdi> at revision{' '}
+            <span className="font-mono">{state.status.revision.toString()}</span>? This is permanent.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" onClick={cancelRevocation}>
+              Cancel
+            </Button>
+            <Button type="button" variant="danger" aria-describedby="revocation-warning" onClick={revoke}>
+              Confirm revocation
+            </Button>
+          </div>
+        </div>
+      );
+    case 'revoking':
+      return (
+        <p role="status" className="text-sm">
+          Revoking connection…
+        </p>
+      );
+    case 'unconfirmed':
+      return (
+        <>
+          <p role="alert" id="revocation-retry" className="text-danger-ink text-sm">
+            Revocation could not be confirmed. Check the connection again or retry the same permanent revocation of{' '}
+            <bdi className="font-mono break-all">{state.command.connectionId}</bdi> in project{' '}
+            <bdi className="font-mono break-all">{state.command.parentNodeId}</bdi> at revision{' '}
+            <span className="font-mono">{state.command.expectedRevision.toString()}</span>.
+          </p>
+          <Button
+            type="button"
+            variant="destructive"
+            className="self-start"
+            aria-describedby="revocation-retry"
+            onClick={revoke}
+          >
+            Retry revocation
+          </Button>
+        </>
+      );
+    default:
+      return null;
+  }
+}
+
 function ConnectionStatusCard({ directory }: { directory: ReturnType<typeof useDirectory> }) {
   const { project, connectionId, invalidConnection, editConnection, check, canCheck, state } = directory;
   const checking = state.kind === 'checking';
@@ -92,7 +154,7 @@ function ConnectionStatusCard({ directory }: { directory: ReturnType<typeof useD
           </p>
         ) : null}
         <div aria-live="polite" aria-busy={checking} className="empty:hidden">
-          {state.kind === 'checked' ? (
+          {state.kind === 'checked' || state.kind === 'confirming' ? (
             <>
               <dl className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
                 <div>
@@ -108,6 +170,7 @@ function ConnectionStatusCard({ directory }: { directory: ReturnType<typeof useD
             </>
           ) : null}
         </div>
+        <RevocationControls directory={directory} />
       </CardContent>
     </Card>
   );
@@ -146,9 +209,7 @@ export default function ProviderSettings() {
           {!signingOut ? (
             <form action="/auth/login" method="post" onSubmit={() => clear()}>
               <Button type="submit" variant="outline">
-                {state.kind === 'loaded' || state.kind === 'enrolled' || state.kind === 'checked'
-                  ? 'Switch account'
-                  : 'Sign in'}
+                {directory.canSwitchAccount ? 'Switch account' : 'Sign in'}
               </Button>
             </form>
           ) : null}
@@ -163,7 +224,7 @@ export default function ProviderSettings() {
         <PageHeader
           eyebrow="Model access"
           title="Provider settings"
-          description="Find or enroll OpenAI credentials and check a provider connection for your project."
+          description="Find or enroll OpenAI credentials and check or revoke a provider connection for your project."
         />
         <Card>
           <CardHeader className="justify-start">

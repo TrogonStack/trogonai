@@ -61,6 +61,12 @@ pub(crate) enum Command {
         #[arg(long)]
         access: PathBuf,
     },
+    /// Serve approved connection revocations with a dedicated writer identity.
+    ServeProviderRevocations {
+        /// Operator-managed revocation grants, independent of status access.
+        #[arg(long)]
+        access: PathBuf,
+    },
     /// Publish an enrolled key reference and print its Provider Settings metadata.
     PublishProviderCredential {
         /// Non-secret custody entry JSON.

@@ -5,6 +5,8 @@ import {
   ProviderConnectionStatusService,
   ProviderCredentialService,
   ProviderEnrollmentService,
+  ProviderRevocationService,
+  type RevokeConnectionRequest,
 } from '@trogonai/proto';
 
 import { parseSecretRefId, type SecretRefId } from '@/features/secrets/domain/secret-ref';
@@ -23,8 +25,30 @@ const transport = createConnectTransport({
 const directory = createClient(ProviderCredentialService, transport);
 const enrollment = createClient(ProviderEnrollmentService, transport);
 const connections = createClient(ProviderConnectionStatusService, transport);
+const revocations = createClient(ProviderRevocationService, transport);
 
 export type ConnectionStatus = { lifecycle: 'Pending' | 'Active' | 'Revoked'; revision: bigint };
+export type Revocation = Readonly<
+  Pick<RevokeConnectionRequest, 'parentNodeId' | 'connectionId' | 'expectedRevision' | 'commandId'>
+>;
+
+function validRevision(revision: bigint) {
+  return typeof revision === 'bigint' && revision > 0n && revision <= 0xffff_ffff_ffff_ffffn;
+}
+
+export async function revokeConnection(command: Revocation, signal: AbortSignal): Promise<ConnectionStatus> {
+  const reply = await revocations.revokeConnection(command, { signal, timeoutMs: 45_000 });
+  if (
+    reply.parentNodeId !== command.parentNodeId ||
+    reply.connectionId !== command.connectionId ||
+    reply.commandId !== command.commandId ||
+    !validRevision(reply.revision) ||
+    reply.revision <= command.expectedRevision
+  ) {
+    throw new ConnectError('Invalid revocation receipt', Code.DataLoss);
+  }
+  return { lifecycle: 'Revoked', revision: reply.revision };
+}
 
 export async function readConnectionStatus(
   parentNodeId: string,
@@ -33,13 +57,7 @@ export async function readConnectionStatus(
 ): Promise<ConnectionStatus> {
   const reply = await connections.getConnectionStatus({ parentNodeId, connectionId }, { signal });
   const { revision, lifecycle } = reply;
-  if (
-    reply.parentNodeId !== parentNodeId ||
-    reply.connectionId !== connectionId ||
-    typeof revision !== 'bigint' ||
-    revision <= 0n ||
-    revision > 0xffff_ffff_ffff_ffffn
-  ) {
+  if (reply.parentNodeId !== parentNodeId || reply.connectionId !== connectionId || !validRevision(revision)) {
     throw new ConnectError('Invalid connection status', Code.DataLoss);
   }
   switch (lifecycle) {

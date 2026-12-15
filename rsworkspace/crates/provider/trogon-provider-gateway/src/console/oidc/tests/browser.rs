@@ -121,9 +121,10 @@ async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_p
     let subject = format!("{tenant}.model_access.v1.person.*.ProviderCredentialService.ListEligibleCredentials");
     let enrollment = format!("{tenant}.model_access.v1.person.*.ProviderEnrollmentService.EnrollApprovedCredential");
     let status = format!("{tenant}.model_access.v1.person.*.ProviderConnectionStatusService.GetConnectionStatus");
+    let revoke = format!("{tenant}.model_access.v1.person.*.ProviderRevocationService.RevokeConnection");
     let users = json!([
         {"nkey":operator.public_key()},
-        {"nkey":relay.public_key(), "permissions":{"publish":[subject,enrollment,status],"subscribe":[format!("_INBOX.{tenant}.person.*.>")]}}
+        {"nkey":relay.public_key(), "permissions":{"publish":[subject,enrollment,status,revoke],"subscribe":[format!("_INBOX.{tenant}.person.*.>")]}}
     ]);
     let server = TlsTestServer::start_with_configuration(&format!(
         "jetstream {{store_dir: \"/data\"}}\nauthorization {{users: {users}}}"
@@ -235,4 +236,5 @@ fn only_canonical_https_origins_can_be_configured() {
 }
 
 mod enrollment;
+mod revocation;
 mod status;

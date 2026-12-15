@@ -50,6 +50,7 @@ export * from './gen/trogonai/model_access/provider_management/v1alpha1/manageme
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/models_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/presets_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/pricing_pb';
+export * from './gen/trogonai/model_access/provider_management/v1alpha1/revocation_service_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/validation_pb';
 export * from './gen/trogonai/model_access/provider_management/v1alpha1/views_pb';
 export * from './provider-configuration-artifact';

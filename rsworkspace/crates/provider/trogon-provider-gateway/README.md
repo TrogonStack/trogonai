@@ -355,6 +355,36 @@ requested project and returns the IDs, lifecycle and exact revision.
 Missing connections and connections registered to another project produce
 the same result.
 
+### Allow permanent revocation
+
+Use a separate writer for the approved connections. Give its NATS identity
+the status reader's stream replay permissions, NATS micro discovery, bounded
+replies, and request handling on
+`*.model_access.v1.person.*.ProviderRevocationService.RevokeConnection`.
+Permit event publication only to each approved
+`model-access.events.provider-connections.<tenant account>.<connection ID>`.
+This workload needs no validator, enrollment or credential release privileges.
+
+Create `revocations.toml` with an explicit grant for each person and target.
+The writer rejects a status reader's access file.
+
+```toml
+[[revocations]]
+tenant = "<tenant NATS account public key>"
+person = "<person subject token>"
+project = "<registered parent node ID>"
+connection_id = "<registered connection ID>"
+```
+
+```sh
+trogon-provider-gateway serve-provider-revocations --access revocations.toml
+```
+
+The writer checks access before replay, checks the registered parent and
+current grant after replay, then checks access again before replying.
+Replace the file atomically to withdraw permission. Withdrawal and signing
+out cannot undo an event that was already committed.
+
 ### Connect signed-in Provider Settings
 
 Serve the Console production build at a dedicated HTTPS origin. Serve its
@@ -369,9 +399,10 @@ query strings, cookies and redirect locations from proxy logs.
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService/ListEligibleCredentials`
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderConnectionStatusService/GetConnectionStatus` for status
 - `POST /trogonai.model_access.provider_management.v1alpha1.ProviderEnrollmentService/EnrollApprovedCredential` for enrollment
+- `POST /trogonai.model_access.provider_management.v1alpha1.ProviderRevocationService/RevokeConnection` for revocation
 
-Allow the proxy enough time for enrollment. The browser waits up to 45
-seconds, the relay up to 40 seconds and the custody writer up to 30 seconds.
+Allow enough time for enrollment and revocation. The browser waits up to
+45 seconds, the relay up to 40 seconds and each writer up to 30 seconds.
 
 Register a public OIDC client with the exact callback URI
 `https://console.example/auth/callback`, substituting the deployed origin.
@@ -388,6 +419,8 @@ For status, grant publish to
 `{tenant}.model_access.v1.person.*.ProviderConnectionStatusService.GetConnectionStatus`.
 For enrollment, grant publish to
 `{tenant}.model_access.v1.person.*.ProviderEnrollmentService.EnrollApprovedCredential`.
+For revocation, grant publish to
+`{tenant}.model_access.v1.person.*.ProviderRevocationService.RevokeConnection`.
 Keep custody writes, stream access and secret exchange on separate identities.
 
 ```sh
@@ -412,6 +445,14 @@ To inspect a registered connection, enter the project and connection IDs
 and select **Check connection**. The revision identifies the last committed
 transition. Check again after an operator changes the connection. An active
 connection still requires separate Session authorization for inference.
+
+To permanently revoke a pending or active connection, select **Revoke
+connection**. Review the project, connection ID and revision before selecting
+**Confirm revocation**. If the outcome is uncertain, **Retry revocation**
+resends the same command ID and expected revision. The writer checks the
+recorded transition before applying a new one. The browser keeps the retry
+in memory only. After a conflict, reload or account change, check the
+connection again. Revocation leaves the credential in custody.
 
 Run a single relay instance or keep a browser on the same instance. Login
 state and sessions live in memory and disappear on restart. A login expires

@@ -9,7 +9,10 @@ import {
   ListEligibleCredentialsRequestSchema,
   ListEligibleCredentialsResponseSchema,
   ProviderConnectionLifecycle,
+  RevokeConnectionRequestSchema,
+  RevokeConnectionResponseSchema,
   type GetConnectionStatusResponse,
+  type RevokeConnectionResponse,
 } from '@trogonai/proto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -23,6 +26,23 @@ const enrollPath =
   '/trogonai.model_access.provider_management.v1alpha1.ProviderEnrollmentService/EnrollApprovedCredential';
 const statusPath =
   '/trogonai.model_access.provider_management.v1alpha1.ProviderConnectionStatusService/GetConnectionStatus';
+const revokePath = '/trogonai.model_access.provider_management.v1alpha1.ProviderRevocationService/RevokeConnection';
+const checkedRevision = 9007199254740993n;
+
+function revocationReply(init?: RequestInit, overrides: Partial<RevokeConnectionResponse> = {}) {
+  const { parentNodeId, connectionId, commandId } = fromBinary(RevokeConnectionRequestSchema, init?.body as Uint8Array);
+  const body = toBinary(
+    RevokeConnectionResponseSchema,
+    create(RevokeConnectionResponseSchema, {
+      parentNodeId,
+      connectionId,
+      commandId,
+      revision: checkedRevision + 2n,
+      ...overrides,
+    }),
+  );
+  return new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
+}
 
 function statusReply(overrides: Partial<GetConnectionStatusResponse> = {}) {
   const body = toBinary(
@@ -89,6 +109,15 @@ function statusForm() {
   return { ...context, input, submit, enter };
 }
 
+async function beginRevocation(lifecycle = ProviderConnectionLifecycle.ACTIVE) {
+  const context = statusForm();
+  context.request.mockResolvedValueOnce(statusReply({ lifecycle, revision: checkedRevision }));
+  await context.user.click(context.submit);
+  await context.user.click(await screen.findByRole('button', { name: 'Revoke connection' }));
+  const confirm = screen.getByRole('button', { name: 'Confirm revocation' });
+  return { ...context, confirm };
+}
+
 function pending() {
   let resolve!: (response: Response) => void;
   const response = new Promise<Response>((complete) => {
@@ -101,6 +130,181 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   window.history.replaceState(null, '', '/');
+});
+
+describe('connection revocation', () => {
+  it('does not offer revocation until status is checked or on a revoked connection', async () => {
+    const { user, request, submit } = statusForm();
+    expect(screen.queryByRole('button', { name: 'Revoke connection' })).not.toBeInTheDocument();
+    request.mockResolvedValueOnce(statusReply({ lifecycle: ProviderConnectionLifecycle.REVOKED }));
+    await user.click(submit);
+    await screen.findByText('Revoked');
+    expect(screen.queryByRole('button', { name: 'Revoke connection' })).not.toBeInTheDocument();
+  });
+
+  it('allows cancellation after reviewing the scope, revision and permanence without writing', async () => {
+    const { user, request, confirm } = await beginRevocation();
+    const review = screen.getByRole('group', { name: 'Confirm revocation' });
+    expect(review).toHaveTextContent('project-a');
+    expect(review).toHaveTextContent('connection-a');
+    expect(review).toHaveTextContent(checkedRevision.toString());
+    expect(review).toHaveTextContent(/permanent/i);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(confirm).not.toBeInTheDocument();
+    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops an unsubmitted confirmation after editing the connection ID', async () => {
+    const { enter, request, confirm } = await beginRevocation();
+    enter('connection-b');
+    enter('connection-a');
+    expect(confirm).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Revoke connection' })).not.toBeInTheDocument();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not send a revocation when secure UUID generation is unavailable', async () => {
+    const { user, request, confirm } = await beginRevocation();
+    vi.stubGlobal('crypto', {});
+    await user.click(confirm);
+    expect(await screen.findByRole('alert')).toHaveTextContent('secure browser connection');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: /revok|revocation/i })).not.toBeInTheDocument();
+  });
+
+  it.each([ProviderConnectionLifecycle.ACTIVE, ProviderConnectionLifecycle.PENDING])(
+    'revokes lifecycle %s only after confirmation',
+    async (lifecycle) => {
+      const { user, request, confirm } = await beginRevocation(lifecycle);
+      expect(request).toHaveBeenCalledTimes(1);
+      request.mockImplementationOnce(async (_, init) => revocationReply(init));
+      await user.click(confirm);
+      expect(await screen.findByText('Revoked')).toBeInTheDocument();
+      expect(screen.getByText((checkedRevision + 2n).toString())).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Revoke connection' })).not.toBeInTheDocument();
+      const [url, init] = request.mock.calls[1]!;
+      expect(url).toBe(window.location.origin + revokePath);
+      expect(init).toMatchObject({
+        method: 'POST',
+        credentials: 'same-origin',
+        mode: 'same-origin',
+        redirect: 'error',
+        cache: 'no-store',
+      });
+      const headers = new Headers(init?.headers);
+      expect(headers.get('content-type')).toBe('application/proto');
+      expect(headers.get('connect-timeout-ms')).toBe('45000');
+      expect(headers.has('authorization')).toBe(false);
+      const command = fromBinary(RevokeConnectionRequestSchema, init?.body as Uint8Array);
+      expect(command.commandId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(command).toEqual(
+        create(RevokeConnectionRequestSchema, {
+          parentNodeId: 'project-a',
+          connectionId: 'connection-a',
+          expectedRevision: checkedRevision,
+          commandId: command.commandId,
+        }),
+      );
+    },
+  );
+
+  it.each([
+    'network',
+    'timeout',
+    { parentNodeId: 'other' },
+    { connectionId: 'other' },
+    { commandId: 'other' },
+    { revision: checkedRevision },
+    { revision: checkedRevision - 1n },
+  ] as const)('retries only the same confirmed intent after an unconfirmed write %o', async (reason) => {
+    const { user, request, confirm } = await beginRevocation();
+    if (reason === 'network') request.mockRejectedValueOnce(new Error('private upstream detail'));
+    else if (reason === 'timeout') request.mockResolvedValueOnce(failure(504, 'deadline_exceeded'));
+    else request.mockImplementationOnce(async (_, init) => revocationReply(init, reason));
+    request.mockImplementationOnce(async (_, init) => revocationReply(init));
+    await user.click(confirm);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Revocation could not be confirmed');
+    expect(screen.queryByText('Revoked')).not.toBeInTheDocument();
+    expect(screen.queryByText('Active')).not.toBeInTheDocument();
+    expect(screen.queryByText(/private upstream/)).not.toBeInTheDocument();
+    expect(request).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole('button', { name: 'Retry revocation' }));
+    expect(await screen.findByText('Revoked')).toBeInTheDocument();
+    expect(request.mock.calls[2]?.[1]?.body).toEqual(request.mock.calls[1]?.[1]?.body);
+  });
+
+  it.each([
+    [403, 'permission_denied'],
+    [409, 'aborted'],
+    [400, 'failed_precondition'],
+    [404, 'not_found'],
+  ] as const)('requires a new status check and new confirmation after %s', async (status, code) => {
+    const { user, request, submit, confirm } = await beginRevocation();
+    request
+      .mockResolvedValueOnce(failure(status, code))
+      .mockResolvedValueOnce(statusReply({ revision: checkedRevision + 1n }))
+      .mockImplementationOnce(async (_, init) => revocationReply(init));
+    await user.click(confirm);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Check the connection again');
+    expect(screen.queryByText(/private upstream/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /revok|revocation/i })).not.toBeInTheDocument();
+    await user.click(submit);
+    await user.click(await screen.findByRole('button', { name: 'Revoke connection' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm revocation' }));
+    await screen.findByText('Revoked');
+    const original = fromBinary(RevokeConnectionRequestSchema, request.mock.calls[1]?.[1]?.body as Uint8Array);
+    const fresh = fromBinary(RevokeConnectionRequestSchema, request.mock.calls[3]?.[1]?.body as Uint8Array);
+    expect(fresh.commandId).not.toEqual(original.commandId);
+    expect(fresh.expectedRevision).toBe(checkedRevision + 1n);
+  });
+
+  it('requires sign-in after session expiry and drops the retry on connection edits', async () => {
+    const { user, request, submit, confirm, enter } = await beginRevocation();
+    request
+      .mockResolvedValueOnce(failure(503, 'unavailable'))
+      .mockResolvedValueOnce(statusReply({ revision: checkedRevision }))
+      .mockResolvedValueOnce(failure(401, 'unauthenticated'));
+    await user.click(confirm);
+    await screen.findByRole('button', { name: 'Retry revocation' });
+    enter('connection-b');
+    enter('connection-a');
+    expect(screen.queryByRole('button', { name: /revok|revocation/i })).not.toBeInTheDocument();
+    await user.click(submit);
+    await user.click(await screen.findByRole('button', { name: 'Revoke connection' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm revocation' }));
+    expect(await screen.findByText(/Sign in to view/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /revok|revocation/i })).not.toBeInTheDocument();
+  });
+
+  it.each(['project', 'connection', 'logout', 'pagehide', 'account'])(
+    'discards an in-flight revocation on %s change',
+    async (change) => {
+      const { user, request, submit, confirm, project, enter } = await beginRevocation();
+      const delayed = pending();
+      request.mockReturnValueOnce(delayed.response);
+      await user.click(confirm);
+      expect(submit).toBeDisabled();
+      expect(confirm).not.toBeInTheDocument();
+      expect(request).toHaveBeenCalledTimes(2);
+      if (change === 'project') await user.type(project, 'b');
+      if (change === 'connection') enter('connection-b');
+      if (change === 'logout') {
+        request.mockResolvedValueOnce(new Response(null, { status: 204 }));
+        await user.click(screen.getByRole('button', { name: 'Sign out' }));
+      }
+      if (change === 'pagehide')
+        act(() => {
+          window.dispatchEvent(new PageTransitionEvent('pagehide'));
+        });
+      if (change === 'account')
+        fireEvent.submit(screen.getByRole('button', { name: 'Switch account' }).closest('form')!);
+      expect(request.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+      await act(async () => delayed.resolve(revocationReply(request.mock.calls[1]?.[1])));
+      expect(screen.queryByText('Revoked')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /revok|revocation/i })).not.toBeInTheDocument();
+    },
+  );
 });
 
 describe('connection status', () => {

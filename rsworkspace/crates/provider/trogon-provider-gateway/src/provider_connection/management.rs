@@ -43,6 +43,8 @@ pub enum ProviderConnectionManagementError {
     Open(#[source] GetStreamError),
     #[error("could not read protected provider connection history")]
     History(#[from] ProviderConnectionHistoryError),
+    #[error("provider connection operation is no longer authorized")]
+    Denied,
     #[error("provider connection is already registered")]
     AlreadyRegistered,
     #[error("provider connection revision changed: expected {expected:?}, observed {actual:?}")]
@@ -108,7 +110,8 @@ impl ProviderConnectionManagement {
         command_id: CommandId,
         command: RegisterProviderConnection,
     ) -> Result<StreamPosition, ProviderConnectionManagementError> {
-        self.execute(tenant, command_id, None, None, &command).await
+        self.execute(tenant, command_id, None, None, &command, |_| std::future::ready(true))
+            .await
     }
 
     /// Appends activation using evidence already verified by trusted dispatch.
@@ -126,6 +129,7 @@ impl ProviderConnectionManagement {
             Some(expected_revision),
             Some(receipt_expires_at),
             &command,
+            |_| std::future::ready(true),
         )
         .await
     }
@@ -164,17 +168,35 @@ impl ProviderConnectionManagement {
         expected_revision: StreamPosition,
         command: RevokeProviderConnection,
     ) -> Result<StreamPosition, ProviderConnectionManagementError> {
-        self.execute(tenant, command_id, Some(expected_revision), None, &command)
+        self.revoke_checked(tenant, command_id, expected_revision, command, |_| {
+            std::future::ready(true)
+        })
+        .await
+    }
+
+    /// Check the registered parent and live grant on the exact state used for
+    /// revocation or delivery recovery. Callers must also authorize the target
+    /// before reading its protected history.
+    pub async fn revoke_checked<F: Future<Output = bool>>(
+        &self,
+        tenant: &TenantAccount,
+        command_id: CommandId,
+        expected_revision: StreamPosition,
+        command: RevokeProviderConnection,
+        authorize: impl FnOnce(&ProviderConnectionState) -> F,
+    ) -> Result<StreamPosition, ProviderConnectionManagementError> {
+        self.execute(tenant, command_id, Some(expected_revision), None, &command, authorize)
             .await
     }
 
-    async fn execute<C>(
+    async fn execute<C, F: Future<Output = bool>>(
         &self,
         tenant: &TenantAccount,
         command_id: CommandId,
         expected: Option<StreamPosition>,
         not_after: Option<SystemTime>,
         command: &C,
+        authorize: impl FnOnce(&ProviderConnectionState) -> F,
     ) -> Result<StreamPosition, ProviderConnectionManagementError>
     where
         C: Decider<
@@ -192,6 +214,9 @@ impl ProviderConnectionManagement {
         let subject = self.history.subject(tenant, connection_id)?;
         let event_id = scoped_event_id(command_id, &subject);
         let history = self.read_history(&subject, connection_id).await?;
+        if !authorize(&history.state).await {
+            return Err(ProviderConnectionManagementError::Denied);
+        }
         if let Some((preceding, stored)) = find_delivery(&history, event_id, expected)? {
             return confirm_delivery(preceding, stored, command);
         }

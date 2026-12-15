@@ -1,4 +1,4 @@
-//! Common NATS admission for independently deployed Provider Settings readers.
+//! Common NATS admission for independently deployed Provider Settings services.
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -24,31 +24,36 @@ use crate::model_request::connect_operator;
 const MAX_ACCESS_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum ReaderError {
-    #[error("settings reader access policy unavailable or invalid")]
+pub(crate) enum SettingsError {
+    #[error("settings service access policy unavailable or invalid")]
     Policy,
-    #[error("settings reader requires an authenticated TLS connection to NATS")]
+    #[error("settings service requires an authenticated TLS connection to NATS")]
     Connection,
-    #[error("settings reader could not open the protected inventory")]
+    #[error("settings service could not open the protected inventory")]
     Inventory,
-    #[error("settings reader could not open protected connection history")]
+    #[error("settings service could not open protected connection history")]
     History,
-    #[error("settings reader endpoint is invalid")]
+    #[error("settings service endpoint is invalid")]
     Endpoint,
-    #[error("settings reader could not serve requests")]
+    #[error("settings service could not serve requests")]
     Serve,
 }
 
-pub(crate) async fn load_policy<T: DeserializeOwned>(path: &Path) -> Result<T, ReaderError> {
+pub(crate) async fn load_policy<T: DeserializeOwned>(path: &Path) -> Result<T, SettingsError> {
     let mut file = tokio::fs::File::open(path)
         .await
-        .map_err(|_| ReaderError::Policy)?
+        .map_err(|_| SettingsError::Policy)?
         .take(MAX_ACCESS_BYTES + 1);
     let mut text = String::new();
-    if file.read_to_string(&mut text).await.map_err(|_| ReaderError::Policy)? > MAX_ACCESS_BYTES as usize {
-        return Err(ReaderError::Policy);
+    if file
+        .read_to_string(&mut text)
+        .await
+        .map_err(|_| SettingsError::Policy)?
+        > MAX_ACCESS_BYTES as usize
+    {
+        return Err(SettingsError::Policy);
     }
-    toml::from_str(&text).map_err(|_| ReaderError::Policy)
+    toml::from_str(&text).map_err(|_| SettingsError::Policy)
 }
 
 pub(crate) struct Caller {
@@ -82,11 +87,12 @@ impl Caller {
     }
 }
 
-pub(crate) trait Reader: Send + Sync + 'static {
+pub(crate) trait Operation: Send + Sync + 'static {
     const SERVICE: &'static str;
     const METHOD: &'static str;
     const DESCRIPTION: &'static str;
-    fn read(
+    const TIMEOUT: std::time::Duration = NATS_TIMEOUT;
+    fn call(
         &self,
         caller: &Caller,
         bytes: &[u8],
@@ -96,21 +102,21 @@ pub(crate) trait Reader: Send + Sync + 'static {
 
 struct Endpoint<R>(R);
 
-impl<R: Reader> EndpointAdmission for Endpoint<R> {
+impl<R: Operation> EndpointAdmission for Endpoint<R> {
     fn admit(&self, metadata: RequestMetadata<'_>) -> Option<Box<dyn EndpointHandler + '_>> {
-        Some(Box::new(Lookup {
-            reader: &self.0,
+        Some(Box::new(Invocation {
+            operation: &self.0,
             caller: Caller::parse(R::SERVICE, R::METHOD, metadata)?,
         }))
     }
 }
 
-struct Lookup<'a, R> {
-    reader: &'a R,
+struct Invocation<'a, R> {
+    operation: &'a R,
     caller: Caller,
 }
 
-impl<R: Reader> EndpointHandler for Lookup<'_, R> {
+impl<R: Operation> EndpointHandler for Invocation<'_, R> {
     fn handle<'a>(
         &'a self,
         bytes: &'a [u8],
@@ -120,7 +126,7 @@ impl<R: Reader> EndpointHandler for Lookup<'_, R> {
             if bytes.len() as u64 > MAX_CONTROL_RECORD_BYTES || encoding != ContentType::Protobuf {
                 return Err(ServiceFault::invalid_argument("invalid settings request"));
             }
-            tokio::time::timeout(NATS_TIMEOUT, self.reader.read(&self.caller, bytes, encoding))
+            tokio::time::timeout(R::TIMEOUT, self.operation.call(&self.caller, bytes, encoding))
                 .await
                 .map_err(|_| unavailable())?
         })
@@ -140,23 +146,23 @@ pub(crate) fn unavailable() -> ServiceFault {
     fault(Code::UNAVAILABLE, "provider settings unavailable")
 }
 
-pub(crate) async fn serve<R: Reader>(
+pub(crate) async fn serve<R: Operation>(
     client: &async_nats::Client,
-    reader: R,
-) -> Result<async_nats::service::Service, ReaderError> {
+    operation: R,
+) -> Result<async_nats::service::Service, SettingsError> {
     let service_name = R::SERVICE;
     let method = R::METHOD;
     let descriptor = ServiceDescriptor::new(
-        ServiceName::from_input(&ServiceNameInput::new(service_name)).map_err(|_| ReaderError::Endpoint)?,
-        ServiceVersion::from_input(&ServiceVersionInput::new("0.1.0")).map_err(|_| ReaderError::Endpoint)?,
+        ServiceName::from_input(&ServiceNameInput::new(service_name)).map_err(|_| SettingsError::Endpoint)?,
+        ServiceVersion::from_input(&ServiceVersionInput::new("0.1.0")).map_err(|_| SettingsError::Endpoint)?,
     )
     .with_description(R::DESCRIPTION);
     let endpoint = NamedAdmittedEndpoint {
-        method_name: MethodName::from_input(&MethodNameInput::new(method)).map_err(|_| ReaderError::Endpoint)?,
+        method_name: MethodName::from_input(&MethodNameInput::new(method)).map_err(|_| SettingsError::Endpoint)?,
         metadata: DiscoveryMetadata::default(),
         subject: ServerSubjectPattern::new(&format!("*.model_access.v1.person.*.{service_name}.{method}"))
-            .map_err(|_| ReaderError::Endpoint)?,
-        admission: Box::new(Endpoint(reader)),
+            .map_err(|_| SettingsError::Endpoint)?,
+        admission: Box::new(Endpoint(operation)),
     };
     let service = grpc_nats_micro::serve_named_admitted(
         client,
@@ -168,19 +174,19 @@ pub(crate) async fn serve<R: Reader>(
         vec![endpoint],
     )
     .await
-    .map_err(|_| ReaderError::Serve)?;
-    client.flush().await.map_err(|_| ReaderError::Serve)?;
+    .map_err(|_| SettingsError::Serve)?;
+    client.flush().await.map_err(|_| SettingsError::Serve)?;
     Ok(service)
 }
 
 pub(crate) async fn run(
     access: PathBuf,
-    start: impl AsyncFnOnce(&async_nats::Client, PathBuf) -> Result<async_nats::service::Service, ReaderError>,
-) -> Result<(), ReaderError> {
+    start: impl AsyncFnOnce(&async_nats::Client, PathBuf) -> Result<async_nats::service::Service, SettingsError>,
+) -> Result<(), SettingsError> {
     let client = connect_operator(&NatsConfig::from_env(&SystemEnv))
         .await
-        .map_err(|_| ReaderError::Connection)?;
+        .map_err(|_| SettingsError::Connection)?;
     let service = start(&client, access).await?;
     trogon_std::signal::shutdown_signal().await;
-    service.stop().await.map_err(|_| ReaderError::Serve)
+    service.stop().await.map_err(|_| SettingsError::Serve)
 }

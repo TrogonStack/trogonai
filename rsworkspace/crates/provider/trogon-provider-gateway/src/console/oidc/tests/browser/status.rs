@@ -1,9 +1,7 @@
 use super::*;
 use crate::connection_status::{self, PREFIX, STREAM};
 use trogon_decider_runtime::CommandId;
-use trogon_provider_gateway::provider_connection::commands::{
-    RegisterProviderConnection, RevokeProviderConnection, domain::ProviderConnectionId,
-};
+use trogon_provider_gateway::provider_connection::commands::RegisterProviderConnection;
 use trogon_provider_gateway::provider_connection::management::ProviderConnectionManagement;
 use trogonai_proto::model_access::provider_connections::v1alpha1::{self, ProviderConnectionLifecycle as Lifecycle};
 use trogonai_proto::model_access::provider_management::v1alpha1::{
@@ -95,10 +93,9 @@ pub(super) async fn check_history(
     std::fs::write(access.path(), grant("node_2")).unwrap();
     send(app, query(), StatusCode::FORBIDDEN).await;
     send(app, request(active, "node_2", "connection-1"), StatusCode::NOT_FOUND).await;
-    let revoke = RevokeProviderConnection::new(ProviderConnectionId::parse("connection-1").unwrap());
-    let revoked = management.revoke(tenant, command_id(), position, revoke).await.unwrap();
+    let revoked = super::revocation::check_revoke(app, client, active, tenant, person, position.as_u64()).await;
     std::fs::write(access.path(), grant("node_1")).unwrap();
-    check(Lifecycle::Revoked, revoked.as_u64()).await;
+    check(Lifecycle::Revoked, revoked).await;
     std::fs::write(access.path(), "connections = []").unwrap();
     send(app, query(), StatusCode::FORBIDDEN).await;
     for wrong_grant in [

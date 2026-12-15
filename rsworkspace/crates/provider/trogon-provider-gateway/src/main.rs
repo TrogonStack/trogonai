@@ -13,8 +13,9 @@ mod credential_directory;
 mod error;
 mod model_request;
 mod provider_connection_cli;
+mod revocation;
 mod server;
-mod settings_reader;
+mod settings_rpc;
 mod telemetry;
 
 use clap::Parser;
@@ -37,15 +38,16 @@ async fn main() -> Result<(), error::Error> {
             } => console::run(&origin, &issuer, &client_id, &tenant, port)
                 .await
                 .map_err(Into::into),
-            cli::Command::ServeProviderCredentials { access } => {
-                settings_reader::run(access, credential_directory::serve)
+            cli::Command::ServeProviderCredentials { access } => settings_rpc::run(access, credential_directory::serve)
+                .await
+                .map_err(Into::into),
+            cli::Command::ServeProviderConnectionStatus { access } => {
+                settings_rpc::run(access, connection_status::serve)
                     .await
                     .map_err(Into::into)
             }
-            cli::Command::ServeProviderConnectionStatus { access } => {
-                settings_reader::run(access, connection_status::serve)
-                    .await
-                    .map_err(Into::into)
+            cli::Command::ServeProviderRevocations { access } => {
+                settings_rpc::run(access, revocation::serve).await.map_err(Into::into)
             }
             cli::Command::ModelRequest { settings } => model_request::run(&settings).await.map_err(Into::into),
             cli::Command::PublishProviderCredential { entry } => provider_connection_cli::publish_credential(&entry)

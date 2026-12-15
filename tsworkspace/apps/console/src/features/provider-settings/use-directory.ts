@@ -4,13 +4,57 @@ import { flushSync } from 'react-dom';
 
 import { parseSecretRefId, type SecretRefId } from '@/features/secrets/domain/secret-ref';
 
-import { type ConnectionStatus, enrollReference, listReferences, readConnectionStatus, signOut } from './directory';
+import {
+  type ConnectionStatus,
+  type Revocation,
+  enrollReference,
+  listReferences,
+  readConnectionStatus,
+  revokeConnection,
+  signOut,
+} from './directory';
 
 type State =
-  | { kind: 'idle' | 'loading' | 'enrolling' | 'enrolled' | 'checking' | 'signing-out' | 'signed-out' | 'sign-in' }
+  | {
+      kind:
+        | 'idle'
+        | 'loading'
+        | 'enrolling'
+        | 'enrolled'
+        | 'checking'
+        | 'revoking'
+        | 'signing-out'
+        | 'signed-out'
+        | 'sign-in';
+    }
   | { kind: 'failed' | 'enrollment-failed' | 'status-failed'; message: string }
-  | { kind: 'checked'; status: ConnectionStatus }
+  | { kind: 'checked' | 'confirming'; status: ConnectionStatus }
+  | { kind: 'unconfirmed'; command: Revocation }
   | { kind: 'loaded'; references: SecretRefId[] };
+
+function revocationFailed(error: unknown, command: Revocation): State {
+  switch (ConnectError.from(error).code) {
+    case Code.Unauthenticated:
+      return { kind: 'sign-in' };
+    case Code.PermissionDenied:
+      return {
+        kind: 'status-failed',
+        message: 'You need permission to revoke this connection. Check the connection again after requesting access.',
+      };
+    case Code.InvalidArgument:
+    case Code.NotFound:
+    case Code.Aborted:
+    case Code.FailedPrecondition:
+    case Code.AlreadyExists:
+    case Code.OutOfRange:
+      return {
+        kind: 'status-failed',
+        message: 'The revocation was rejected. Check the connection again before trying to revoke it.',
+      };
+    default:
+      return { kind: 'unconfirmed', command };
+  }
+}
 
 function statusFailed(error: unknown): State {
   switch (ConnectError.from(error).code) {
@@ -80,8 +124,17 @@ export function useDirectory() {
     new TextEncoder().encode(connectionId).length > 256 || /[\s\p{Cc}\p{Cs}.*>]/u.test(connectionId);
   const secretRef = parseSecretRefId(reference);
   const signedOut = state.kind === 'sign-in' || state.kind === 'signed-out';
+  const checkedConnection =
+    state.kind === 'checked' ||
+    state.kind === 'confirming' ||
+    state.kind === 'revoking' ||
+    state.kind === 'unconfirmed';
   const busy =
-    state.kind === 'signing-out' || state.kind === 'enrolling' || state.kind === 'loading' || state.kind === 'checking';
+    state.kind === 'signing-out' ||
+    state.kind === 'enrolling' ||
+    state.kind === 'loading' ||
+    state.kind === 'checking' ||
+    state.kind === 'revoking';
   const canLookup = !!parentNodeId && !invalidProject && !busy;
   const canEnroll = canLookup && !signedOut && !!secretRef;
   const canCheck = canLookup && !signedOut && !!connectionId && !invalidConnection;
@@ -128,7 +181,7 @@ export function useDirectory() {
   }, [clear]);
 
   const run = async (
-    kind: 'loading' | 'enrolling' | 'checking',
+    kind: 'loading' | 'enrolling' | 'checking' | 'revoking',
     operation: (signal: AbortSignal) => Promise<State>,
     failure: (error: unknown) => State,
   ) => {
@@ -159,10 +212,43 @@ export function useDirectory() {
 
   const editConnection = (value: string) => {
     setConnectionId(value);
-    if (state.kind === 'checking') current.current?.abort();
-    if (state.kind === 'checking' || state.kind === 'checked' || state.kind === 'status-failed') {
+    if (state.kind === 'checking' || state.kind === 'revoking') current.current?.abort();
+    if (checkedConnection || state.kind === 'checking' || state.kind === 'status-failed') {
       setState({ kind: 'idle' });
     }
+  };
+
+  const reviewRevocation = () => {
+    if (state.kind === 'checked' && state.status.lifecycle !== 'Revoked') {
+      setState({ kind: 'confirming', status: state.status });
+    }
+  };
+
+  const cancelRevocation = () => {
+    if (state.kind === 'confirming') setState({ kind: 'checked', status: state.status });
+  };
+
+  const revoke = () => {
+    let command: Revocation;
+    if (state.kind === 'unconfirmed') {
+      command = state.command;
+    } else if (state.kind === 'confirming' && state.status.lifecycle !== 'Revoked') {
+      if (typeof globalThis.crypto?.randomUUID !== 'function') {
+        setState({
+          kind: 'status-failed',
+          message: 'Revocation requires a secure browser connection. Check the connection again over HTTPS.',
+        });
+        return;
+      }
+      command = { parentNodeId, connectionId, expectedRevision: state.status.revision, commandId: crypto.randomUUID() };
+    } else {
+      return;
+    }
+    return run(
+      'revoking',
+      async (signal) => ({ kind: 'checked', status: await revokeConnection(command, signal) }),
+      (error) => revocationFailed(error, command),
+    );
   };
 
   const check = () => {
@@ -213,9 +299,13 @@ export function useDirectory() {
     canCheck,
     editConnection,
     check,
+    reviewRevocation,
+    cancelRevocation,
+    revoke,
     reference,
     invalidReference: !!reference && !secretRef,
     signedOut,
+    canSwitchAccount: checkedConnection || state.kind === 'loaded' || state.kind === 'enrolled',
     canLookup,
     canEnroll,
     clear,

@@ -16,7 +16,7 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{
     GetConnectionStatusRequest as Query, GetConnectionStatusResponse as View,
 };
 
-use crate::settings_reader::{self, Caller, ReaderError, fault, unavailable};
+use crate::settings_rpc::{self, Caller, SettingsError, fault, unavailable};
 
 pub(crate) const METHOD: &str = "GetConnectionStatus";
 pub(crate) const STREAM: &str = "PROVIDER_CONNECTIONS";
@@ -30,7 +30,7 @@ struct Policy {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Grant {
+pub(crate) struct Grant {
     tenant: String,
     person: String,
     project: String,
@@ -54,15 +54,29 @@ pub(crate) fn matches(query: &Query, view: &View) -> bool {
         )
 }
 
+impl Grant {
+    pub(crate) fn validate(&self) -> Result<(), SettingsError> {
+        TenantAccount::parse(&self.tenant).map_err(|_| SettingsError::Policy)?;
+        SubjectPrincipal::from_tokens("person", &self.person).map_err(|_| SettingsError::Policy)?;
+        if !valid_scope(&self.project, &self.connection_id) {
+            return Err(SettingsError::Policy);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn allows(&self, caller: &Caller, project: &str, connection: &str) -> bool {
+        self.tenant == caller.tenant.as_str()
+            && self.person == caller.person.id().as_str()
+            && self.project == project
+            && self.connection_id == connection
+    }
+}
+
 impl Policy {
-    async fn load(path: &Path) -> Result<Self, ReaderError> {
-        let policy: Self = settings_reader::load_policy(path).await?;
-        for row in &policy.connections {
-            TenantAccount::parse(&row.tenant).map_err(|_| ReaderError::Policy)?;
-            SubjectPrincipal::from_tokens("person", &row.person).map_err(|_| ReaderError::Policy)?;
-            if !valid_scope(&row.project, &row.connection_id) {
-                return Err(ReaderError::Policy);
-            }
+    async fn load(path: &Path) -> Result<Self, SettingsError> {
+        let policy: Self = settings_rpc::load_policy(path).await?;
+        for grant in &policy.connections {
+            grant.validate()?;
         }
         Ok(policy)
     }
@@ -76,24 +90,23 @@ struct Status {
 impl Status {
     async fn authorize(&self, caller: &Caller, request: &Query) -> Result<(), ServiceFault> {
         let policy = Policy::load(&self.access).await.map_err(|_| unavailable())?;
-        if !policy.connections.iter().any(|row| {
-            row.tenant == caller.tenant.as_str()
-                && row.person == caller.person.id().as_str()
-                && row.project == request.parent_node_id
-                && row.connection_id == request.connection_id
-        }) {
+        if !policy
+            .connections
+            .iter()
+            .any(|row| row.allows(caller, &request.parent_node_id, &request.connection_id))
+        {
             return Err(fault(Code::PERMISSION_DENIED, "connection status access denied"));
         }
         Ok(())
     }
 }
 
-impl settings_reader::Reader for Status {
+impl settings_rpc::Operation for Status {
     const SERVICE: &'static str = "ProviderConnectionStatusService";
     const METHOD: &'static str = METHOD;
     const DESCRIPTION: &'static str = "Reads provider connection status for Provider Settings";
 
-    async fn read(&self, caller: &Caller, bytes: &[u8], encoding: ContentType) -> Result<Vec<u8>, ServiceFault> {
+    async fn call(&self, caller: &Caller, bytes: &[u8], encoding: ContentType) -> Result<Vec<u8>, ServiceFault> {
         let invalid = || ServiceFault::invalid_argument("invalid connection status scope");
         let request: Query = encoding.decode(bytes).map_err(|_| invalid())?;
         if !valid_scope(&request.parent_node_id, &request.connection_id) {
@@ -131,10 +144,10 @@ impl settings_reader::Reader for Status {
 pub(crate) async fn serve(
     client: &async_nats::Client,
     access: PathBuf,
-) -> Result<async_nats::service::Service, ReaderError> {
+) -> Result<async_nats::service::Service, SettingsError> {
     Policy::load(&access).await?;
     let management = ProviderConnectionManagement::open(async_nats::jetstream::new(client.clone()), STREAM, PREFIX)
         .await
-        .map_err(|_| ReaderError::History)?;
-    settings_reader::serve(client, Status { access, management }).await
+        .map_err(|_| SettingsError::History)?;
+    settings_rpc::serve(client, Status { access, management }).await
 }

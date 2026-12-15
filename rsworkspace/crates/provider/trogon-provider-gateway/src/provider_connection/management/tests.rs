@@ -235,3 +235,50 @@ async fn scopes_event_identity_to_the_tenant_and_serializes_concurrent_transitio
         Some(v1alpha1::ProviderConnectionLifecycle::Pending)
     );
 }
+
+#[tokio::test]
+async fn lost_authority_blocks_both_revocation_and_confirmation_of_an_existing_delivery() {
+    let server = start().await;
+    let management = open(&server).await;
+    let tenant = tenant();
+    let register = register_command(&registration());
+    let connection = register.stream_id().clone();
+    let revision = management.register(&tenant, command_id(1), register).await.unwrap();
+    let revoke = RevokeProviderConnection::new(connection.clone());
+    let denied = async |expected| {
+        let before = management.read(&tenant, &connection).await.unwrap();
+        let result = management
+            .revoke_checked(&tenant, command_id(2), expected, revoke.clone(), |observed| {
+                assert_eq!(observed, &before.state);
+                std::future::ready(false)
+            })
+            .await;
+        assert!(matches!(result, Err(ProviderConnectionManagementError::Denied)));
+        assert_eq!(management.read(&tenant, &connection).await.unwrap(), before);
+    };
+    denied(revision).await;
+    let activated = management
+        .activate(
+            &tenant,
+            command_id(3),
+            revision,
+            valid_deadline(),
+            activation_for(&registration()),
+        )
+        .await
+        .unwrap();
+    let final_revision = management
+        .revoke_checked(&tenant, command_id(2), activated, revoke.clone(), |observed| {
+            let Some(state_v1::state::State::Present(record)) = observed.state.as_ref() else {
+                panic!("expected an active connection");
+            };
+            std::future::ready(record.lifecycle.as_known() == Some(v1alpha1::ProviderConnectionLifecycle::Active))
+        })
+        .await
+        .unwrap();
+    denied(activated).await;
+    assert_eq!(
+        management.read(&tenant, &connection).await.unwrap().revision,
+        Some(final_revision)
+    );
+}

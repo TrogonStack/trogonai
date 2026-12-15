@@ -15,7 +15,7 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{
     ListEligibleCredentialsRequest, ListEligibleCredentialsResponse,
 };
 
-use crate::settings_reader::{self, Caller, ReaderError, fault, unavailable};
+use crate::settings_rpc::{self, Caller, SettingsError, fault, unavailable};
 
 const SERVICE: &str = "ProviderCredentialService";
 pub(crate) const METHOD: &str = "ListEligibleCredentials";
@@ -35,12 +35,12 @@ struct Reader {
 }
 
 impl Policy {
-    async fn load(path: &Path) -> Result<Self, ReaderError> {
-        let policy: Self = settings_reader::load_policy(path).await?;
+    async fn load(path: &Path) -> Result<Self, SettingsError> {
+        let policy: Self = settings_rpc::load_policy(path).await?;
         for row in &policy.readers {
-            TenantAccount::parse(&row.tenant).map_err(|_| ReaderError::Policy)?;
-            SubjectPrincipal::from_tokens("person", &row.person).map_err(|_| ReaderError::Policy)?;
-            CredentialOwnerId::new(&row.project).map_err(|_| ReaderError::Policy)?;
+            TenantAccount::parse(&row.tenant).map_err(|_| SettingsError::Policy)?;
+            SubjectPrincipal::from_tokens("person", &row.person).map_err(|_| SettingsError::Policy)?;
+            CredentialOwnerId::new(&row.project).map_err(|_| SettingsError::Policy)?;
         }
         Ok(policy)
     }
@@ -71,12 +71,12 @@ impl Directory {
     }
 }
 
-impl settings_reader::Reader for Directory {
+impl settings_rpc::Operation for Directory {
     const SERVICE: &'static str = SERVICE;
     const METHOD: &'static str = METHOD;
     const DESCRIPTION: &'static str = "Lists eligible custody references for Provider Settings";
 
-    async fn read(&self, caller: &Caller, bytes: &[u8], encoding: ContentType) -> Result<Vec<u8>, ServiceFault> {
+    async fn call(&self, caller: &Caller, bytes: &[u8], encoding: ContentType) -> Result<Vec<u8>, ServiceFault> {
         let invalid = || ServiceFault::invalid_argument("invalid provider credential scope");
         let request: ListEligibleCredentialsRequest = encoding.decode(bytes).map_err(|_| invalid())?;
         if !(1..=256).contains(&request.parent_node_id.len())
@@ -106,12 +106,12 @@ impl settings_reader::Reader for Directory {
 pub(crate) async fn serve(
     client: &async_nats::Client,
     access: PathBuf,
-) -> Result<async_nats::service::Service, ReaderError> {
+) -> Result<async_nats::service::Service, SettingsError> {
     Policy::load(&access).await?;
     let inventory = ProviderCustodyInventory::open(&async_nats::jetstream::new(client.clone()))
         .await
-        .map_err(|_| ReaderError::Inventory)?;
-    settings_reader::serve(client, Directory { inventory, access }).await
+        .map_err(|_| SettingsError::Inventory)?;
+    settings_rpc::serve(client, Directory { inventory, access }).await
 }
 
 #[cfg(test)]
