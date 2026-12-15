@@ -112,6 +112,44 @@ fn a_turn_that_runs_out_of_steps_exits_6() {
 }
 
 #[test]
+fn an_ask_mode_run_that_needs_approval_stops_at_the_first_call_and_exits_1() {
+    let provider = Provider::new(vec![
+        Reply::Tool {
+            id: "w1",
+            name: "write_file",
+            arguments: json!({"path":"made.txt","content":"hi"}),
+        },
+        Reply::Shell {
+            id: "s1",
+            command: "touch made.txt",
+        },
+        Reply::Text("done"),
+    ]);
+    let profile = Profile::new("exit-ask-permission", Some(provider.url()), false);
+    let output = ask(&profile, &["--json", "--no-save"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert_eq!(code(&output), 1, "stderr={stderr}");
+    let result = result(&output);
+    assert_eq!(result["exit_code"], 1);
+    assert_eq!(result["error"], "NonInteractivePermissionRequired");
+    assert_eq!(result["tool_calls"][0]["name"], "write_file", "{result}");
+    assert_eq!(result["tool_calls"][0]["status"], "error", "{result}");
+    assert_eq!(result["tool_calls"].as_array().map(Vec::len), Some(1), "{result}");
+    assert_eq!(
+        provider.request_count(),
+        1,
+        "the model was asked again after the refusal"
+    );
+    assert!(
+        stderr.contains("permission required for tool execution in noninteractive mode"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("rerun with --auto"), "{stderr}");
+    assert!(!profile.workspace().join("made.txt").exists());
+}
+
+#[test]
 fn a_run_longer_than_max_duration_is_stopped_and_exits_124() {
     let provider = Provider::new(vec![Reply::PendingStream("the answer starts and never ends")]);
     let profile = Profile::new("exit-max-duration", Some(provider.url()), false);

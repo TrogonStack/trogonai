@@ -126,6 +126,36 @@ pub(crate) fn finish_cli_permission_outcome<'ctx, 'mutation, T: HttpTransport + 
     Err(NonInteractivePermissionRequiredError)
 }
 
+/// Where a call nobody could be asked about is finished for a headless run.
+///
+/// [`super::tool_world::AskCallPermission`] is not generic over the transport,
+/// so it reaches [`finish_cli_permission_outcome`] through this.
+pub(crate) trait UnaskedPermission {
+    /// See [`finish_cli_permission_outcome`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NonInteractivePermissionRequiredError`] when `outcome` needed a
+    /// person's approval.
+    fn finish<'mutation>(
+        &self,
+        call: &ToolCall,
+        permission_mode: PermissionMode,
+        outcome: PermissionOutcome<'mutation>,
+    ) -> Result<PermissionOutcome<'mutation>, NonInteractivePermissionRequiredError>;
+}
+
+impl<'ctx, T: HttpTransport + Clone + 'static> UnaskedPermission for AskContext<'ctx, T> {
+    fn finish<'mutation>(
+        &self,
+        call: &ToolCall,
+        permission_mode: PermissionMode,
+        outcome: PermissionOutcome<'mutation>,
+    ) -> Result<PermissionOutcome<'mutation>, NonInteractivePermissionRequiredError> {
+        finish_cli_permission_outcome(self, call, permission_mode, outcome)
+    }
+}
+
 /// Records one call the run's own tool execution failed, for the run's own
 /// JSON output.
 ///
