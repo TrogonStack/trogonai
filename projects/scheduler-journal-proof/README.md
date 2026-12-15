@@ -38,12 +38,17 @@ event and the expected insertion callback; additional set effects are
 rejected. [event_clone.py](event_clone.py) checks the compiled `Event::clone`
 field flow before treating vector cloning as envelope preservation.
 Identifier and header-map clones remain named library contracts.
+Every serialized event mapper must match the checked event encoding before
+the renderer can substitute `encodeEvent`. Boolean negation requires a
+concrete boolean; unsupported operand types are rejected.
 
 [history.py](history.py) projects the original pure history inspector into
 `Inspect.lean`. It retains the stream, head, ordering, guard lookup, envelope
 comparison and indexed terminal-position checks. Positions are ordered
 values and can have gaps. They are not replaced by dense prefix lengths.
 Event equality includes the ID, type, content and headers.
+Checked arithmetic is supported only for `usize` operands and retains the
+compiler target's overflow and underflow guards. Other widths require review.
 
 [caller.py](caller.py) reads pinned rustc MIR for the async recovery caller.
 This is a separate connection because Charon cannot currently translate
@@ -86,6 +91,18 @@ succeeds. The receipt records source, dependency, tool and projector
 fingerprints, generated artifact hashes, theorem dependencies and rejected
 mutations. `verified_revision` records provenance. A commit that changes
 only unrelated files does not itself change the semantic input identity.
+
+Cargo configuration inherited from the extraction directory, its ancestors
+and Cargo home enters the identity, including configuration outside the
+repository. External locations are represented by opaque fingerprints.
+Active Cargo configuration includes are unsupported and rejected. Changes
+to inherited configuration inside the repository select verification;
+configuration symlinks conservatively select the gate for any change. Inherited
+`CARGO_BUILD_RUSTFLAGS` also affects the identity.
+
+After publishing the artifacts, the gate refreshes the input identity before
+its final validation. A mismatch or validation failure removes the completed
+receipt, so failed publication cannot leave a receipt claiming success.
 
 Mutations run against disposable source copies with the properties fixed.
 A compiler failure is not evidence that a property caught a regression.
