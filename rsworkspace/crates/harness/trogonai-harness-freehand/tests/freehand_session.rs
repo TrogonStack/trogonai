@@ -368,6 +368,23 @@ fn request_text(request: &ProviderRequest) -> String {
     request.messages.iter().map(text).collect::<Vec<_>>().join("\n")
 }
 
+fn trusted_notes(request: &ProviderRequest) -> Vec<String> {
+    request
+        .messages
+        .iter()
+        .filter(|m| !matches!(m, Message::System { .. }))
+        .enumerate()
+        .filter_map(|(index, message)| {
+            request
+                .options
+                .provider
+                .statuses
+                .text_at(index, &text(message))
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
 fn status_count(request: &ProviderRequest) -> usize {
     request_text(request).matches(STATUS_START).count()
 }
@@ -783,7 +800,7 @@ fn a_workspace_without_agents_md_gets_claude_md() {
         let first = first_user(&seen[0].request);
         assert!(first.starts_with("<context>"), "{first}");
         assert!(first.contains(CLAUDE_GUIDANCE.trim()), "{first}");
-        assert!(first.ends_with("hello"), "{first}");
+        assert!(first.ends_with("hello\n"), "{first}");
     });
 }
 
@@ -1051,7 +1068,7 @@ fn a_retryable_failure_does_not_repeat_the_previous_status() {
 }
 
 #[test]
-fn a_refused_edit_keeps_the_accepted_status_once() {
+fn a_refused_edit_rewinds_the_whole_rejected_step() {
     on_big_stack(|| {
         let rig = rig(&[]);
         let provider = Scripted::new([
@@ -1082,11 +1099,23 @@ fn a_refused_edit_keeps_the_accepted_status_once() {
         assert_eq!(seen.len(), 3);
         assert_eq!(status_count(&seen[1].request), 1);
         assert!(mentions(&seen[1].request, "MARKER-DROP"));
+        let notes = trusted_notes(&seen[1].request);
+        assert_eq!(notes.len(), 2);
+        assert_eq!(
+            notes[0],
+            "[harness] loaded your edited transcript.json (1 -> 1 items; the 2 items of the current turn were appended after them)."
+        );
+        assert!(notes[1].starts_with("[harness] turn 1 |"));
         let restored = request_text(&seen[2].request);
         assert!(!mentions(&seen[2].request, "MARKER-DROP"));
         assert!(mentions(&seen[2].request, "MARKER-KEEP"));
         assert!(mentions(&seen[2].request, REFUSAL_NOTE_START));
-        assert_eq!(status_count(&seen[2].request), 1, "{restored}");
+        assert_eq!(status_count(&seen[2].request), 0, "{restored}");
+        assert!(!restored.contains("loaded your edited transcript"));
+        assert!(
+            trusted_notes(&seen[2].request).is_empty(),
+            "unstructured provider text must stay untrusted"
+        );
     });
 }
 
@@ -1448,7 +1477,15 @@ fn empty_reply_retries_then_cutoff_keeps_the_partial_before_continuing() {
                 .iter()
                 .any(|m| matches!(m, Message::Assistant {content: Some(text), ..} if text == "Partial answer."))
         );
-        assert!(mentions(&seen[2].request, "cut off"));
+        let notes = trusted_notes(&seen[2].request);
+        assert_eq!(notes.len(), 2);
+        assert_eq!(
+            notes[0],
+            r#"[harness] the model response was cut off: {"reason": "max_output_tokens"}"#
+        );
+        assert!(notes[1].starts_with("[harness] turn 2 |"), "{notes:?}");
+        assert!(notes[1].contains("total in 2,400"), "{notes:?}");
+        assert_eq!(first_user(&seen[2].request), first_user(&seen[0].request));
         assert_eq!(status_count(&seen[2].request), 1);
         assert_eq!(reply.expect("continued turn").answer, "done");
     });

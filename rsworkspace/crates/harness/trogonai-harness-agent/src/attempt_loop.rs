@@ -721,7 +721,9 @@ pub async fn run_attempt_loop(
                 .history
                 .reduced_output(turn.capabilities, cost.estimated_input_tokens)
             {
-                sent.options.max_output_tokens = Some(cap);
+                let policy = sent.options.provider.responses.output_limit;
+                let catalog = turn.capabilities.max_output_tokens().map(NonZeroU32::get);
+                sent.options.max_output_tokens = fit_reply(policy, sent.options.max_output_tokens, catalog, cap);
             } else if plan
                 .usable_input_tokens
                 .is_some_and(|usable| cost.estimated_input_tokens > usable)
@@ -915,7 +917,7 @@ pub async fn run_attempt_loop(
                 .is_some_and(|refusal| !refusal.rejected_the_credential() && !refusal.worth_asking_again())
             && seams.stream.progress().is_attempt_replay_safe()
             && !seams.cancel.is_cancelled()
-            && let Some(correction) = seam.recover(hooked, error, request.messages()).await
+            && let Some(correction) = seam.recover(hooked, error, &request.hook_messages(seam.hook)).await
         {
             if let RefusalRecovery::Restore(note) = &correction {
                 seams.suffix.messages_mut().push(refusal_note(note.clone()));
@@ -971,8 +973,9 @@ pub async fn run_attempt_loop(
                     turn.config.history.keep_recent_tokens(),
                     seams.suffix.messages(),
                     turn.listing_in_history,
-                    (turn.config.history.includes_active_task() && turn.durable_history.is_empty())
-                        .then_some(turn.current_user_message),
+                    ((turn.config.history.includes_active_task() || recovery.summarizes_first_task())
+                        && turn.durable_history.is_empty())
+                    .then_some(turn.current_user_message),
                 )
                 .await
         {
@@ -1087,7 +1090,7 @@ pub async fn run_attempt_loop(
                     started_at: request_started,
                     elapsed: seams.clock.now().duration_since(request_started).unwrap_or_default(),
                     replaced: hooked.carried.is_some(),
-                    sent: request.messages(),
+                    sent: &request.hook_messages(seam.hook),
                     reply: &settled.completion,
                 })
                 .await;
@@ -1529,6 +1532,23 @@ async fn settle_unanswered(
         },
     )
     .await
+}
+
+// A host may leave a catalog-default reply to the Responses endpoint.
+// A caller-supplied ceiling must never increase, even when the window grows.
+fn fit_reply(
+    policy: trogonai_harness_contracts::provider::ResponsesOutputLimit,
+    requested: Option<u32>,
+    catalog: Option<u32>,
+    available: u32,
+) -> Option<u32> {
+    if policy == trogonai_harness_contracts::provider::ResponsesOutputLimit::ProviderWindow
+        && requested.is_some()
+        && requested == catalog
+    {
+        return None;
+    }
+    Some(requested.unwrap_or(available).min(available))
 }
 
 /// Measures what a request would cost before it is ever sent.

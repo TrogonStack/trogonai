@@ -43,8 +43,8 @@ pub use instructions::{
 };
 pub use meter::{Meter, MeterLine};
 pub use opening::{
-    FirstUserRenderer, ListedSkill, Opening, OpeningContext, OpeningDocs, OpeningError, OpeningFacts, OpeningKind,
-    OpeningModel, SkillCollision, SkillRoot, SystemRenderer, compose_opening,
+    FirstUserRenderer, ListedSkill, Opening, OpeningContext, OpeningDocs, OpeningError, OpeningFacts, OpeningHost,
+    OpeningKind, OpeningModel, SkillCollision, SkillRoot, SystemRenderer, compose_opening,
 };
 pub use output_shape::{FREEHAND_MAX_CHARS, OutputShape, PI_MAX_BYTES, PI_MAX_LINES};
 pub use prompt_command::PromptCommand;

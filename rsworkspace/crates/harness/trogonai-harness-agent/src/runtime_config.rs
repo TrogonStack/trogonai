@@ -148,9 +148,31 @@ pub enum SummaryFraming {
     Headings,
 }
 
+/// How calls and results appear in an active turn's summarization request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SummaryTranscript {
+    /// A separate line per tool call with its original JSON object.
+    JsonArguments,
+    /// One line per assistant batch, with named arguments.
+    NamedArguments,
+}
+
+/// Presentation of a summary that replaces the opening task and older steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SplitSummary {
+    /// How the summarizer sees tool exchanges.
+    pub transcript: SummaryTranscript,
+    /// Text before the validated summary in the continuation.
+    pub prefix: &'static str,
+    /// Text after the validated summary in the continuation.
+    pub suffix: &'static str,
+}
+
 /// Instructions around the runtime's quoted transcript for standalone summaries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SummaryPrompt {
+    /// Optional split-turn layout. Other summaries use the standard quoted handoff.
+    pub split: Option<SplitSummary>,
     /// Delimiters for the quoted conversation.
     pub framing: SummaryFraming,
     /// System instructions for a summarizer with no tools.
@@ -200,6 +222,9 @@ impl TurnPolicy {
         if let MaxAgentSteps::UpTo(limit) = config.steps.limit {
             if self.stall_until_limit {
                 config.tool_progress = config.tool_progress.with_stall_limit(StalledRoundLimit::new(limit));
+                if config.steps.pacing == StepPacing::Silent {
+                    config.tool_progress = config.tool_progress.without_stall_reminder();
+                }
             }
             config.steps.on_limit = self.on_limit;
             if let StepLimitPolicy::ReturnNotice(label) = self.on_limit {

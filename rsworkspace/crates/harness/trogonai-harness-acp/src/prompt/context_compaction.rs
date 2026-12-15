@@ -311,11 +311,12 @@ async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 
 pub(crate) async fn summarize_active_prefix<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
     handles: &crate::prompt_seam::PromptHandles<T>,
     messages: &[trogonai_harness_types::Message],
+    includes_first_task: bool,
 ) -> Option<String> {
     if messages.is_empty() || handles.session.cancel_token.is_cancelled() {
         return None;
     }
-    request_summary(handles, messages, SummarySource::ActivePrefix)
+    request_summary(handles, messages, SummarySource::ActivePrefix { includes_first_task })
         .await
         .ok()
 }
@@ -323,7 +324,7 @@ pub(crate) async fn summarize_active_prefix<T: trogonai_harness_host::http::Http
 #[derive(Clone, Copy)]
 enum SummarySource<'a> {
     History(Option<&'a ProviderRequest>),
-    ActivePrefix,
+    ActivePrefix { includes_first_task: bool },
 }
 
 fn summary_options<T>(
@@ -332,7 +333,7 @@ fn summary_options<T>(
 ) -> (
     ProviderOptions,
     Option<u32>,
-    Option<&'static trogonai_harness_agent::runtime_config::SummaryPrompt>,
+    Option<trogonai_harness_agent::runtime_config::SummaryPrompt>,
 ) {
     use super::agent_config::{cache_partition, configured_responses};
     use trogonai_harness_contracts::provider::ResponsesOutputLimit;
@@ -356,8 +357,14 @@ fn summary_options<T>(
     let limit = trogonai_harness_agent::request_shape::request_max_output_tokens(&capabilities)
         .map(|budget| summary.ceiling.map_or(budget, |cap| cap.min(budget)).get());
     let prompt = match source {
-        SummarySource::History(_) => summary.prompt,
-        SummarySource::ActivePrefix => summary.active_prompt.or(summary.prompt),
+        SummarySource::History(_) => summary.prompt.copied(),
+        SummarySource::ActivePrefix { includes_first_task } => {
+            let mut prompt = summary.active_prompt.or(summary.prompt).copied();
+            if !includes_first_task && let Some(prompt) = &mut prompt {
+                prompt.split = None;
+            }
+            prompt
+        }
     };
     (options, limit, prompt)
 }
@@ -392,7 +399,7 @@ async fn request_summary<T: trogonai_harness_host::http::HttpTransport + Clone +
         messages,
         &mut ResultStorage::Unavailable,
         ContextCompactionRequest {
-            summary_prompt,
+            summary_prompt: summary_prompt.as_ref(),
             cooperative_pulse: None,
             model: settings.model,
             retry_count: 0,
@@ -414,7 +421,7 @@ async fn request_summary<T: trogonai_harness_host::http::HttpTransport + Clone +
             network: Some(handles.session.diagnostics.as_ref()),
             cached_prefix: match source {
                 SummarySource::History(prefix) => prefix,
-                SummarySource::ActivePrefix => None,
+                SummarySource::ActivePrefix { .. } => None,
             },
         },
     )

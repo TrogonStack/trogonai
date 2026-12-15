@@ -501,6 +501,16 @@ def run(case, binary=None, *, staging=None, pair=None):
                     controlled=controls is not None,
                 )
                 if controls:
+                    if record["time"]["fixed_utc"] != "2026-12-13T15:00:00Z":
+                        raise ValueError("unexpected fixture clock")
+                    env.update(
+                        FIXTURE_PROJECT=str(work),
+                        FIXTURE_TRUST=record["trust"],
+                        FIXTURE_HOME=str(home),
+                        FIXTURE_DATE=record["time"]["fixed_utc"][:10],
+                        FIXTURE_OS="Linux 6.12.0",
+                        FIXTURE_ARCH="aarch64",
+                    )
                     cmd = controls.candidate(cmd, binary)
             if env.get("LOGNAME") != FIXTURE_USER or env.get("USER") != FIXTURE_USER:
                 raise ValueError("inconsistent fixture user")

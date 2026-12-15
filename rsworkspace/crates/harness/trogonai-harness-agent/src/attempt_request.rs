@@ -188,6 +188,21 @@ impl AttemptRequest {
         let mode = projected.mode();
         let mut messages = note_attachment_locations(projected.into_messages(), reading);
         collapse_repeated_reads(&mut messages, |call| only_reads(registry, call));
+        for message in &mut messages {
+            let Message::Assistant { tool_calls, .. } = message else {
+                continue;
+            };
+            for call in tool_calls {
+                if matches!(call.provenance, trogonai_harness_types::chat::Provenance::Local)
+                    && call.arguments_are_wellformed()
+                    && let Some(rendered) = registry
+                        .get(&call.name)
+                        .and_then(|tool| tool.replay_arguments(&call.arguments_json))
+                {
+                    call.arguments_json = rendered;
+                }
+            }
+        }
         let image_history_end = current_user_ordinal
             .and_then(|ordinal| {
                 messages
@@ -233,6 +248,17 @@ impl AttemptRequest {
     #[must_use]
     pub fn messages(&self) -> &[Message] {
         &self.messages
+    }
+
+    pub(crate) fn hook_messages(
+        &self,
+        hook: &dyn crate::model_call_hook::ModelCallHook,
+    ) -> std::borrow::Cow<'_, [Message]> {
+        if hook.typed_statuses() {
+            self.provider_options.statuses.restore(&self.messages)
+        } else {
+            std::borrow::Cow::Borrowed(&self.messages)
+        }
     }
 
     /// How the request is showing the model its images.

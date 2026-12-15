@@ -19,8 +19,18 @@ pub trait HistoryRecovery {
     /// suffix for the retry. `None` means nothing older could be compacted.
     async fn compact_overflow(&self) -> Option<Vec<Message>>;
 
+    /// Whether active compaction supplies its own continuation for the first task.
+    fn summarizes_first_task(&self) -> bool {
+        false
+    }
+
     /// Summarize completed steps without replacing the journal of the open turn.
     async fn summarize_steps(&self, messages: &[Message]) -> Option<String>;
+
+    /// Summarize the opening task and any steps that precede the retained region.
+    async fn summarize_first_task(&self, messages: &[Message]) -> Option<String> {
+        self.summarize_steps(messages).await
+    }
 }
 
 /// A summary changes the provider's view, never the source used for replay,
@@ -90,13 +100,21 @@ impl CompactedHistory {
                 source.push(task.clone());
             }
             source.extend_from_slice(older);
-            let Some(summary) = recovery.summarize_steps(&source).await else {
+            let handoff = if include_task && recovery.summarizes_first_task() {
+                recovery.summarize_first_task(&source).await
+            } else {
+                recovery
+                    .summarize_steps(&source)
+                    .await
+                    .map(|summary| format_compacted_continuation_message(&summary))
+            };
+            let Some(handoff) = handoff else {
                 return false;
             };
             self.active = Some(StepSummary {
                 end: start + older.len(),
                 includes_task: include_task,
-                handoff: Message::user(format_compacted_continuation_message(&summary)),
+                handoff: Message::user(handoff),
             });
             return true;
         }

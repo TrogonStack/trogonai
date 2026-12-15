@@ -57,12 +57,12 @@ fn the_opening_renders_supplied_facts_then_trimmed_instructions_and_the_task() {
     opening.facts.git_root = Some(work);
     let context = futures_executor::block_on(compose_opening(&files, &discovery, &opening)).unwrap();
     assert_eq!(
-        context.apply_first_prompt("Task"),
+        context.apply_first_prompt("  Task\n"),
         "<context>\n<environment>\ncwd: /work\nos: Linux 6.12 (aarch64)\n\
          shell: bash (commands run in bash -lc)\ndate: 2026-01-02\ngit repository: /work\n</environment>\n\
          <user_instructions path=\"/personal/AGENTS.md\">\nUser guidance\n</user_instructions>\n\
          <project_instructions path=\"/work/AGENTS.md\">\nProject guidance\n</project_instructions>\n\
-         </context>\n\nTask"
+         </context>\n\nTask\n"
     );
     assert!(context.system_prompt().is_none());
 }
@@ -288,6 +288,16 @@ fn summary_wording_matches_the_pinned_source() {
         .unwrap();
     assert_eq!(active.system, prompt.system);
     let digest = |value: &str| trogonai_harness_types::ContentHash::of(value.as_bytes()).to_string();
+    assert!(prompt.split.is_none());
+    let split = active.split.unwrap();
+    assert_eq!(
+        split.transcript,
+        trogonai_harness_agent::runtime_config::SummaryTranscript::JsonArguments
+    );
+    assert_eq!(
+        digest(&format!("{}text{}", split.prefix, split.suffix)),
+        "56a45035abe72ca1099c84fdec0ee7f2c9b8763b640bb3db40eff035ef3863a3"
+    );
     assert_eq!(
         digest(active.task),
         "3c960fdf75a9159db658059f6e8a277a4af15e359c23f6a78e7f8c32fd28237b"
@@ -300,4 +310,29 @@ fn summary_wording_matches_the_pinned_source() {
         digest(prompt.task),
         "35e31a845c4384f3f27548fb1302a60088ca2d36dab0e7b1127baff303331be6"
     );
+}
+
+#[test]
+fn personal_skill_directories_must_resolve_inside_the_grant_and_outside_untrusted_projects() {
+    use trogonai_harness_host::memory::MemoryFileSystem;
+    use trogonai_harness_style::{InstructionGrant, InstructionOrigin, InstructionTrust, SkillRoot, compose_opening};
+
+    let workspace = Path::new("/project");
+    let link = Path::new("/personal/skills");
+    let roots = [SkillRoot {
+        directory: link.to_owned(),
+        origin: InstructionOrigin::User,
+    }];
+    let mut discovery = super::freehand_instructions(workspace);
+    discovery.trust = InstructionTrust::Untrusted;
+    discovery.grant = InstructionGrant::of([workspace.to_owned(), link.to_owned()]);
+    let opening = super::freehand_opening(workspace, &roots);
+    for target in ["/outside", "/project"] {
+        let files = MemoryFileSystem::new()
+            .with_file(Path::new(target).join("review/SKILL.md"), "---\nname: review\n---\n")
+            .with_link(link, target);
+        let context = futures_executor::block_on(compose_opening(&files, &discovery, &opening))
+            .expect("a skill root outside the allowed scope is skipped before listing its entries");
+        assert!(!context.first_user_prefix().contains("<skills>"));
+    }
 }

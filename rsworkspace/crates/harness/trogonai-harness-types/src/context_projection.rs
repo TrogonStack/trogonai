@@ -17,6 +17,51 @@ pub fn project_context_notes(messages: &[Message], current_user: usize) -> (Vec<
 pub struct ProjectedStatuses(std::collections::BTreeMap<usize, crate::context_note::ContextNote>);
 
 impl ProjectedStatuses {
+    /// Reattach source information for a hook which edits the request. A
+    /// textual copy without the original position is still a user message.
+    #[must_use]
+    pub fn restore<'a>(&self, messages: &'a [Message]) -> std::borrow::Cow<'a, [Message]> {
+        if self.0.is_empty() {
+            return std::borrow::Cow::Borrowed(messages);
+        }
+        let mut restored = messages.to_vec();
+        for (index, message) in restored
+            .iter_mut()
+            .filter(|m| !matches!(m, Message::System { .. }))
+            .enumerate()
+        {
+            if let Message::User { content, images } = message
+                && images.is_empty()
+                && let Some(note) = self.0.get(&index)
+                && note.render() == *content
+            {
+                *message = Message::ContextNote { note: note.clone() };
+            }
+        }
+        std::borrow::Cow::Owned(restored)
+    }
+
+    /// Project only typed status records on an otherwise projected request.
+    /// The hook must validate imported records before adding its own notes.
+    #[must_use]
+    pub fn project_statuses(messages: &mut [Message]) -> Self {
+        let mut statuses = Self::default();
+        for (index, message) in messages
+            .iter_mut()
+            .filter(|m| !matches!(m, Message::System { .. }))
+            .enumerate()
+        {
+            if let Message::ContextNote { note } = message
+                && matches!(note.kind, ContextNoteKind::StepStatus | ContextNoteKind::AnswerStatus)
+                && note.sources.is_empty()
+            {
+                statuses.0.insert(index, note.clone());
+                *message = Message::user(note.render());
+            }
+        }
+        statuses
+    }
+
     /// Return only runtime-authored text, never text parsed from a carrier.
     #[must_use]
     pub fn text_at(&self, index: usize, carrier: &str) -> Option<&str> {

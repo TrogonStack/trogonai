@@ -13,11 +13,35 @@ HOST = Path(__file__).resolve().with_name("native_controls.rs")
 
 
 def example(main):
+    freehand = "use trogonai_harness_freehand::" in main
+    style = "freehand" if freehand else "pi"
+    opening = HOST.with_name("native_opening.rs")
+    setup = """let Some(host) = native_opening::host(STYLE_NAME) else {
+        return ExitCode::from(2);
+    };
+    """
+    if freehand:
+        setup += """let mut style = freehand();
+    style.call_hook = Some(|files, paths| {
+        std::sync::Arc::new(trogonai_harness_style::TranscriptFile::new(files, paths)
+            .with_response_notes()
+            .with_status_elapsed(|_| std::time::Duration::ZERO))
+    });"""
+    else:
+        setup += "let style = pi();"
     edits = {
         "use std::io::Write;": f"""#[path = {json.dumps(str(HOST))}]
 mod fixture;
+#[path = {json.dumps(str(opening))}]
+mod native_opening;
 use std::io::Write;""",
-        "STYLE_NAME, launch, open, reopen": "STYLE_NAME, launch_with_bash, open, reopen",
+        "STYLE_NAME, launch, open, reopen": f"STYLE_NAME, launch_with_bash, open_with_host, {style}",
+        "let workspace = launch.workspace.clone();": setup
+        + "\n    let workspace = launch.workspace.clone();",
+        """|id| match id {
+        Some(id) => reopen(&deps, launch, id),
+        None => open(&deps, launch),
+    }""": "|id| open_with_host(&deps, launch, id, &host, &style)",
         "let mut err = std::io::stderr().lock();": """let Some((bytes, leaf)) = fixture::inputs() else {
         return ExitCode::from(2);
     };

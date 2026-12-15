@@ -1037,8 +1037,9 @@ async fn run_step_loop(
                     config.history.keep_recent_tokens(),
                     suffix.messages(),
                     opening.listing_in_history.as_ref(),
-                    (config.history.includes_active_task() && opening.history_messages.is_empty())
-                        .then_some(&opening.current_user_message),
+                    ((config.history.includes_active_task() || recovery.summarizes_first_task())
+                        && opening.history_messages.is_empty())
+                    .then_some(&opening.current_user_message),
                 )
                 .await
         {
@@ -1757,11 +1758,20 @@ async fn run_step_loop(
                         standalone_response: true,
                     });
                 }
-                suffix.messages_mut().push(Message::ContextNote { note: ContextNote {
-                    kind: ContextNoteKind::RuntimeGuidance,
-                    sources: Vec::new(),
-                    text: "The model response was cut off at the output token limit. Continue from the partial answer.".into(),
-                }});
+                let (kind, text) = seams.model_call.and_then(ModelCallHook::cutoff_notice).map_or(
+                    (
+                        ContextNoteKind::RuntimeGuidance,
+                        "The model response was cut off at the output token limit. Continue from the partial answer.",
+                    ),
+                    |notice| (ContextNoteKind::StepStatus, notice),
+                );
+                suffix.messages_mut().push(Message::ContextNote {
+                    note: ContextNote {
+                        kind,
+                        sources: Vec::new(),
+                        text: text.into(),
+                    },
+                });
                 append_completed_step_status(
                     seams.model_call,
                     seams.clock,

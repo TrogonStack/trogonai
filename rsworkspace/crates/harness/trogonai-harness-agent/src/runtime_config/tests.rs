@@ -178,3 +178,25 @@ fn bounded_reply_recovery_preserves_ordinary_and_unlimited_guards() {
     assert_eq!(ordinary.steps.notice, "steps=42 reached");
     assert!(ordinary.replies.continue_cutoff);
 }
+
+#[test]
+fn a_silent_finite_turn_waiting_for_its_limit_does_not_inject_a_stall_reminder() {
+    let mut config = a_config();
+    config.steps = StepBudget::of(MaxAgentSteps::from_count(10)).paced(StepPacing::Silent);
+    TurnPolicy {
+        stall_until_limit: true,
+        ..Default::default()
+    }
+    .apply(&mut config);
+    assert_eq!(config.tool_progress.stall_limit().get(), 10);
+    assert_eq!(
+        config.tool_progress.live_wait_limit(),
+        ToolProgressPolicy::DEFAULT.live_wait_limit()
+    );
+    assert_eq!(
+        config.tool_progress,
+        ToolProgressPolicy::DEFAULT
+            .with_stall_limit(config.tool_progress.stall_limit())
+            .without_stall_reminder()
+    );
+}

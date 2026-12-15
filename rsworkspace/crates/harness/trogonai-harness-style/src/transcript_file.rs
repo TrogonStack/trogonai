@@ -9,6 +9,7 @@
 //! disk and in the request. A later call that only carries that accepted
 //! transcript is not restored when the provider refuses it.
 
+mod notes;
 #[cfg(test)]
 mod refusal_tests;
 mod repair;
@@ -33,9 +34,11 @@ use crate::session_files::SessionFiles;
 /// A [`ModelCallHook`] that keeps the conversation in an editable file and
 /// meters every call.
 pub struct TranscriptFile {
+    response_notes: bool,
     files: Arc<dyn FileSystem>,
     paths: SessionFiles,
     state: Mutex<State>,
+    status_elapsed: fn(std::time::Duration) -> std::time::Duration,
 }
 
 struct State {
@@ -44,6 +47,7 @@ struct State {
     steps: StepMeter,
     /// Imported data has the same lifetime as the edit that introduced it.
     pending_edit: Option<responses::Imported>,
+    refusal_status: Option<String>,
     accepted: responses::Imported,
 }
 
@@ -71,14 +75,32 @@ impl TranscriptFile {
         Self {
             files,
             paths,
+            response_notes: false,
+            status_elapsed: std::convert::identity,
             state: Mutex::new(State {
                 exported: None,
                 meter: Meter::new(),
                 steps: StepMeter::new(),
                 pending_edit: None,
+                refusal_status: None,
                 accepted: responses::Imported::default(),
             }),
         }
+    }
+
+    /// Select the elapsed time shown to the model for each completed step.
+    /// Deadlines, the host meter and journal timestamps use their original clocks.
+    #[must_use]
+    pub const fn with_status_elapsed(mut self, elapsed: fn(std::time::Duration) -> std::time::Duration) -> Self {
+        self.status_elapsed = elapsed;
+        self
+    }
+
+    /// Show runtime notices as separate items before the step status.
+    #[must_use]
+    pub const fn with_response_notes(mut self) -> Self {
+        self.response_notes = true;
+        self
     }
 
     /// Where the transcript and its log live.
@@ -97,11 +119,26 @@ impl TranscriptFile {
 
     fn set_pending_edit(&self, imported: Option<responses::Imported>) -> bool {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.refusal_status = None;
         std::mem::replace(&mut state.pending_edit, imported).is_some()
     }
 
     async fn export(&self, conversation: &[Message]) -> Result<Vec<u8>, String> {
-        let bytes = serde_json::to_vec_pretty(conversation).map_err(|error| error.to_string())?;
+        let mut exported = std::borrow::Cow::Borrowed(conversation);
+        // The editable copy carries no authority. Only the in-memory version
+        // keeps typed messages, so an imported copy stays a user message.
+        if self.response_notes
+            && conversation
+                .iter()
+                .any(|message| matches!(message, Message::ContextNote { .. }))
+        {
+            for message in exported.to_mut() {
+                if let Message::ContextNote { note } = message {
+                    *message = Message::user(note.render());
+                }
+            }
+        }
+        let bytes = serde_json::to_vec_pretty(&exported).map_err(|error| error.to_string())?;
         if let Some(parent) = self.paths.transcript().parent() {
             self.files
                 .create_dir_all(parent)
@@ -144,6 +181,15 @@ The last accepted transcript is back in use, and {file}."
 
 #[async_trait(?Send)]
 impl ModelCallHook for TranscriptFile {
+    fn typed_statuses(&self) -> bool {
+        self.response_notes
+    }
+
+    fn cutoff_notice(&self) -> Option<&'static str> {
+        self.response_notes
+            .then_some(r#"[harness] the model response was cut off: {"reason": "max_output_tokens"}"#)
+    }
+
     async fn before_call(&self, call: ModelCallIndex, assembled: &[Message]) -> CallMessages {
         let _ = call;
         let Some(exported) = self.exported() else {
@@ -168,7 +214,11 @@ impl ModelCallHook for TranscriptFile {
         match parse(&edited, assembled, &exported.conversation) {
             Ok(edit) => {
                 self.set_pending_edit(Some(edit.imported));
-                CallMessages::Replace(carried_forward(edit.messages, added, assembled))
+                let mut messages = carried_forward(edit.messages, added, assembled);
+                if self.response_notes && added.iter().any(|m| matches!(m, Message::ToolResult { .. })) {
+                    notes::loaded(&exported.conversation, &mut messages);
+                }
+                CallMessages::Replace(messages)
             }
             Err(unusable) => {
                 self.set_pending_edit(None);
@@ -177,6 +227,11 @@ impl ModelCallHook for TranscriptFile {
                 } else {
                     assembled.to_vec()
                 };
+                if self.response_notes {
+                    let mut messages = base;
+                    notes::unreadable(&edited, &unusable, &mut messages);
+                    return CallMessages::Replace(messages);
+                }
                 CallMessages::Replace(with_note(base, &self.unreadable_note(&unusable)))
             }
         }
@@ -192,6 +247,13 @@ impl ModelCallHook for TranscriptFile {
             Some(bytes) => self.files.write(self.paths.transcript(), bytes).await.is_ok(),
             None => false,
         };
+        if self.response_notes
+            && restored
+            && let Some(note) = notes::refusal(error)
+        {
+            self.state.lock().unwrap_or_else(PoisonError::into_inner).refusal_status = Some(note.clone());
+            return Some(note);
+        }
         Some(self.refusal_note(error, restored))
     }
 
@@ -210,7 +272,20 @@ impl ModelCallHook for TranscriptFile {
             matches!(message, Message::ToolResult {tool_call_id, ..}
             if tool_calls.iter().any(|call| call.id == *tool_call_id))
         })?;
-        restored.extend_from_slice(sent.get(result + 1..)?);
+        if let Some(trusted) = self
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .refusal_status
+            .take()
+            && trusted == note
+        {
+            restored.push(notes::status(trusted));
+            return Some(restored);
+        }
+        if !self.response_notes {
+            restored.extend_from_slice(sent.get(result + 1..)?);
+        }
         restored.push(Message::user(note));
         Some(restored)
     }
@@ -237,7 +312,7 @@ impl ModelCallHook for TranscriptFile {
     }
 
     fn repair(&self, error: &ProviderError, sent: &[Message]) -> Option<Vec<Message>> {
-        repair::correct(error, sent)
+        repair::correct(error, sent, self.response_notes)
     }
 
     async fn after_call(&self, report: &ModelCallReport<'_>) -> Option<String> {
@@ -252,6 +327,20 @@ impl ModelCallHook for TranscriptFile {
         let line = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             state.steps.note_start(report.started_at);
+            if self.response_notes
+                && report.reply.tool_calls.is_empty()
+                && report
+                    .reply
+                    .content
+                    .as_deref()
+                    .is_none_or(|text| text.trim().is_empty())
+                && report.reply.disposition() == trogonai_harness_types::completion::Disposition::Completed
+            {
+                // An empty completion is charged but leaves no visible status.
+                let _ = state
+                    .steps
+                    .record(&report.usage, None, report.started_at, report.started_at);
+            }
             let line = state.meter.record(&report.usage, report.elapsed);
             if let Some(imported) = state.pending_edit.take() {
                 state.accepted.calls = imported.calls;
@@ -286,12 +375,13 @@ impl ModelCallHook for TranscriptFile {
 
     async fn after_step(&self, report: &ModelStepReport<'_>) -> Option<String> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let line = state.steps.record(
+        let mut line = state.steps.record(
             &report.usage,
             report.context_window,
             report.started_at,
             report.completed_at,
         );
+        line.elapsed = (self.status_elapsed)(line.elapsed);
         Some(line.to_string())
     }
 }
@@ -341,7 +431,7 @@ fn parse(bytes: &[u8], assembled: &[Message], exported: &[Message]) -> Result<re
 /// are descriptive and never dispatched from this file.
 fn editable(message: &Message, exported: &[Message]) -> bool {
     match message {
-        Message::System { .. } => false,
+        Message::System { .. } | Message::ContextNote { .. } => false,
         Message::User { images, .. } if images.is_empty() => true,
         Message::Assistant {
             provider_replay: None,

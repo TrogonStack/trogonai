@@ -1,5 +1,6 @@
 """FreeHand controls supply inputs before the original tool runs."""
 
+import platform
 import tempfile
 import time
 import unittest
@@ -23,6 +24,15 @@ def create(*, interactive=False):
     )
 
 
+def environment():
+    return (
+        platform.system(),
+        platform.release(),
+        platform.machine(),
+        time.strftime("%Y-%m-%d"),
+    )
+
+
 def now():
     return 123
 
@@ -36,6 +46,7 @@ class ControlsTests(unittest.TestCase):
         class Agent:
             def __init__(self):
                 self.h = root
+                self.meta = {"t0": now(), "session_id": uuid.uuid4().hex}
                 self.turn = 1
                 self.journal = []
 
@@ -48,14 +59,32 @@ class ControlsTests(unittest.TestCase):
                 self.journal.append((now() - start, self.timestamp()))
                 return result
 
+            def status_line(self):
+                return now() - self.meta["t0"]
+
             def timestamp(self):
                 return now()
 
         self.session = SimpleNamespace(
-            create=create, auth=SimpleNamespace(home=lambda: root)
+            create=create,
+            environment=environment,
+            auth=SimpleNamespace(home=lambda: root),
         )
         _install(self.session, Agent, SID)
         self.agent = Agent()
+
+    def test_request_inputs_do_not_change_live_clocks_or_storage_ids(self):
+        self.assertEqual(
+            self.session.environment(), ("Linux", "6.12.0", "aarch64", "2026-12-13")
+        )
+        self.agent.meta["t0"] = 1
+        self.assertEqual(self.agent.status_line(), 0)
+        self.assertEqual(self.agent.timestamp(), 123)
+        self.assertEqual(
+            self.agent.meta["session_id"], type(self.agent)().meta["session_id"]
+        )
+        self.assertNotEqual(self.agent.meta["session_id"], SID)
+        self.assertEqual(len(self.agent.meta["session_id"]), 32)
 
     def test_clock_belongs_to_each_call_and_does_not_touch_the_result(self):
         sentinel = object()

@@ -1,5 +1,6 @@
 """Select real Pi session and output files before a controlled reference run."""
 
+import hashlib
 import json
 import os
 import re
@@ -7,6 +8,7 @@ import stat
 from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import quote
+from uuid import UUID
 
 _SESSION = re.compile(r"[0-9a-f]{5}-[0-9a-f]{6}")
 _RECOVERY = re.compile(r"pi-bash-([0-9a-f]{16})\.log")
@@ -30,7 +32,18 @@ export function randomBytes(size) {
     used = true;
     return Buffer.from("FIXTURE_HEX", "hex");
 }`;
+// Choose the agent's routing identity at SDK construction. The session
+// manager retains its separate log identity. No provider payload hook.
+const sdk = "file:///opt/pi/packages/coding-agent/src/core/sdk.ts";
 registerHooks({
+    load(url, context, next) {
+        const result = next(url, context);
+        if (url !== sdk) return result;
+        const code = result.source.toString();
+        const binding = "sessionId: sessionManager.getSessionId(),";
+        if (code.split(binding).length !== 2) throw Error("unexpected SDK session binding");
+        return {...result, source: code.replace(binding, 'sessionId: "FIXTURE_ROUTE",')};
+    },
     resolve(specifier, context, next) {
         if (context.parentURL === allocator && specifier === "node:crypto") {
             return {shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(source)};
@@ -78,7 +91,14 @@ def controlled_command(cmd, *, home, cwd, session_id, recovery_name, env):
     private = session / ".bash-output"
     private.mkdir(mode=0o700)
     env["TMPDIR"] = str(private)
-    loader = "data:text/javascript," + quote(_LOADER.replace("FIXTURE_HEX", match[1]))
+    partition = hashlib.sha256(b"responses-cache-v1\0" + session_id.encode()).digest()[
+        :16
+    ]
+    loader = "data:text/javascript," + quote(
+        _LOADER.replace("FIXTURE_HEX", match[1]).replace(
+            "FIXTURE_ROUTE", str(UUID(bytes=partition))
+        )
+    )
     return [cmd[0], "--import", loader, *cmd[1:-2], "--session", str(log), *cmd[-2:]]
 
 

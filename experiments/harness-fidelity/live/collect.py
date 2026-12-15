@@ -147,10 +147,10 @@ def collect(side, output, cases, bins, revision, *, pair=None):
     if pair is not None:
         from controls import Controls
 
-        eligible = set(selected(tool_outputs=True))
+        eligible = set(selected())
         for case in cases:
             if case not in eligible:
-                raise ValueError("control inputs require an observable tool script")
+                raise ValueError("control inputs require a reviewed script")
             Controls(pair, case)
     if side == "reference":
         image = subprocess.check_output(
@@ -209,8 +209,6 @@ def main():
         help="opt into controlled host inputs with a fresh 32-hex label shared by one pair",
     )
     args = parser.parse_args()
-    if args.pair is not None and not (args.tool_outputs or args.case):
-        parser.error("--pair requires --tool-outputs or an explicit --case")
     if args.side == "candidate" and (
         not args.bin_dir or not args.revision or sys.platform != "darwin"
     ):

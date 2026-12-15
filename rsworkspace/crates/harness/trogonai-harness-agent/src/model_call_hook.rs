@@ -100,6 +100,17 @@ pub struct ModelCallReport<'a> {
 /// Every method has a default that changes nothing, so a hook implements only what it needs.
 #[async_trait(?Send)]
 pub trait ModelCallHook {
+    /// Opt into receiving typed runtime statuses for edits and returning them
+    /// separately from user content. The hook must reject imported note records.
+    fn typed_statuses(&self) -> bool {
+        false
+    }
+
+    /// A standalone runtime notice when generation reached the output limit.
+    fn cutoff_notice(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Decides what this call goes out with, given the messages the turn laid out for it.
     ///
     /// The same call can be asked more than once when the turn lays its request out again
@@ -193,8 +204,13 @@ impl AdoptedTranscript {
         if !same_reply(reply, kept) {
             return None;
         }
+        if carried.iter().any(|item| matches!(item, Message::ContextNote { .. })) {
+            return None;
+        }
         let mut messages = carried.to_vec();
-        messages.extend_from_slice(layout.get(anchor..)?);
+        // The adopted prefix carries no role authority. Only the live suffix
+        // can contribute new typed statuses.
+        messages.extend_from_slice(laid_out.with_typed_statuses().get(anchor..)?);
         let prompt = laid_out.current_user_message_index();
         let current = if prompt > anchor && prompt < layout.len() {
             carried.len() + (prompt - anchor)
@@ -204,7 +220,7 @@ impl AdoptedTranscript {
                 .and_then(|prompt| messages.iter().rposition(|message| message == prompt))
                 .unwrap_or(usize::MAX)
         };
-        Some(GatewayRequestMessages::adopted(messages, current))
+        Some(GatewayRequestMessages::adopted(messages, current).project_hook_statuses())
     }
 }
 
@@ -497,6 +513,7 @@ impl ModelCallSeam<'_> {
         let base = replayed.clone().unwrap_or(assembled);
         let choice = match recovery {
             Some(RefusalRecovery::Replace(messages)) => CallMessages::Replace(messages.clone()),
+            _ if self.hook.typed_statuses() => self.hook.before_call(call, &base.with_typed_statuses()).await,
             _ => self.hook.before_call(call, base.messages()).await,
         };
         match choice {
@@ -506,8 +523,11 @@ impl ModelCallSeam<'_> {
                     .get(base.current_user_message_index())
                     .and_then(|prompt| messages.iter().rposition(|message| message == prompt))
                     .unwrap_or(usize::MAX);
-                let fresh = !same_bytes(&messages, base.messages());
-                let replaced = GatewayRequestMessages::adopted(messages, current);
+                let mut replaced = GatewayRequestMessages::adopted(messages, current);
+                if self.hook.typed_statuses() {
+                    replaced = replaced.project_hook_statuses();
+                }
+                let fresh = !same_bytes(replaced.messages(), base.messages());
                 (
                     replaced.clone(),
                     HookedCall {

@@ -286,6 +286,16 @@ fn summary_wording_matches_the_pinned_source() {
         .unwrap();
     assert_eq!(active.system, prompt.system);
     let digest = |value: &str| trogonai_harness_types::ContentHash::of(value.as_bytes()).to_string();
+    assert!(prompt.split.is_none());
+    let split = active.split.unwrap();
+    assert_eq!(
+        split.transcript,
+        trogonai_harness_agent::runtime_config::SummaryTranscript::NamedArguments
+    );
+    assert_eq!(
+        digest(&format!("{}text{}", split.prefix, split.suffix)),
+        "9330cf629c9e44b131b29260572f087eeeea827b38958a687bff75caf514ad8b"
+    );
     assert_eq!(
         digest(active.task),
         "7b0a15be5e0fdcce338ce7c1ef1fdd386faed258cc25d03915a05b05e7a6a183"

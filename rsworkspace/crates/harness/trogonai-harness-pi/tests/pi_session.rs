@@ -1388,3 +1388,57 @@ fn pi_bash_points_at_its_own_session_file() {
         assert_eq!(results(&provider.seen()[1].request)[0].1, expected);
     });
 }
+
+#[test]
+fn a_pi_follow_up_replays_repaired_arrays_and_keeps_legacy_fields() {
+    on_big_stack(|| {
+        let rig = rig(&[]);
+        std::fs::write(rig.work.join("doc"), "alpha").unwrap();
+        let provider = Scripted::new([
+            Step::Call {
+                id: "first",
+                tool: "edit",
+                arguments: json!({
+                    "edits": r#"[{"oldText":"alpha", "newText":"beta"}]"#, "path": "doc"
+                }),
+            },
+            Step::Call {
+                id: "second",
+                tool: "edit",
+                arguments: json!({
+                    "path": "doc", "edits": {"oldText":"beta", "newText":"gamma"}
+                }),
+            },
+            Step::Call {
+                id: "third",
+                tool: "edit",
+                arguments: json!({
+                    "path": "doc", "oldText":"gamma", "newText":"delta"
+                }),
+            },
+            Step::Answer {
+                text: "done",
+                input: BELOW,
+            },
+        ]);
+        let session = session(&rig, &provider);
+        block_on(session.prompt("apply the edits")).unwrap();
+        session.close();
+        let seen = provider.seen();
+        let mut args = Vec::new();
+        for message in &seen[3].request.messages {
+            if let Message::Assistant { tool_calls, .. } = message {
+                args.extend(tool_calls.iter().map(|call| call.arguments_json.as_str()));
+            }
+        }
+        assert_eq!(
+            args,
+            [
+                r#"{"edits":[{"oldText":"alpha","newText":"beta"}],"path":"doc"}"#,
+                r#"{"path":"doc","edits":[{"oldText":"beta","newText":"gamma"}]}"#,
+                r#"{"path":"doc","oldText":"gamma","newText":"delta"}"#,
+            ]
+        );
+        assert_eq!(std::fs::read_to_string(rig.work.join("doc")).unwrap(), "delta");
+    });
+}

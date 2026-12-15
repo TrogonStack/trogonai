@@ -167,6 +167,13 @@ impl Tool for EditTool {
         &self.spec
     }
 
+    fn replay_arguments(&self, arguments: &str) -> Option<String> {
+        match self.presentation {
+            EditPresentation::Pi => input::replay_pi(arguments),
+            EditPresentation::Shared => None,
+        }
+    }
+
     fn validate(&self, arguments: &Value) -> Result<(), String> {
         match self.presentation {
             EditPresentation::Shared => decode(arguments).map(|_| ()),

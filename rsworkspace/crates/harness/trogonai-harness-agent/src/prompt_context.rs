@@ -1116,6 +1116,16 @@ impl GatewayRequestMessages {
         }
     }
 
+    pub(crate) fn with_typed_statuses(&self) -> std::borrow::Cow<'_, [Message]> {
+        self.statuses.restore(&self.messages)
+    }
+
+    pub(crate) fn project_hook_statuses(mut self) -> Self {
+        self.statuses =
+            trogonai_harness_types::context_projection::ProjectedStatuses::project_statuses(&mut self.messages);
+        self
+    }
+
     pub(crate) fn into_parts(
         self,
     ) -> (

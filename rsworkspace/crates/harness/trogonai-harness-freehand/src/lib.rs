@@ -36,9 +36,9 @@ use trogonai_harness_contracts::{PermissionMode, Tool};
 use trogonai_harness_host::FileSystem;
 use trogonai_harness_style::{
     BashPresentation, BashTool, ComposeError, ComposeInputs, FREEHAND_INSTRUCTION_FILES, InstructionDiscovery,
-    InstructionOrigin, InstructionPlacement, InstructionWalk, Opening, OpeningFacts, OpeningKind, OutputShape, Reply,
-    SessionFiles, SkillCollision, SkillRoot, Style, StyleSession, StyleSessionError, ToolWording, TranscriptFile,
-    compose_with_tools, named_reasoning,
+    InstructionOrigin, InstructionPlacement, InstructionWalk, Opening, OpeningFacts, OpeningHost, OpeningKind,
+    OutputShape, Reply, SessionFiles, SkillCollision, SkillRoot, Style, StyleSession, StyleSessionError, ToolWording,
+    TranscriptFile, compose_with_tools, named_reasoning,
 };
 use trogonai_harness_types::local_time::LocalReading;
 use trogonai_harness_types::{SessionId, UnixMillis};
@@ -81,7 +81,7 @@ pub fn freehand_skill_roots(workspace: &std::path::Path) -> Vec<SkillRoot> {
 #[must_use]
 pub fn freehand_opening<'a>(workspace: &'a std::path::Path, skill_roots: &'a [SkillRoot]) -> Opening<'a> {
     Opening {
-        kind: OpeningKind::RenderedFirstUser(wording::first_user),
+        kind: OpeningKind::TaskFile(wording::first_user),
         collision: SkillCollision::LaterWins,
         max_instruction_chars: Some(40_000),
         facts: OpeningFacts {
@@ -125,7 +125,7 @@ pub fn freehand() -> Style {
                 instructions: ResponsesInstructions::TopLevel,
                 messages: ResponsesMessages::Explicit,
                 omit_reasoning_summary: true,
-                output_limit: ResponsesOutputLimit::OmitModelDefault,
+                output_limit: ResponsesOutputLimit::ProviderWindow,
                 session_cache: Some(ResponsesCacheFormat::Compact),
                 parallel_tool_calls: Some(true),
                 include_empty_tools: true,
@@ -204,7 +204,7 @@ fn configured_tools(
 }
 
 fn transcript_hook(files: Arc<dyn FileSystem>, paths: SessionFiles) -> Arc<dyn ModelCallHook> {
-    Arc::new(TranscriptFile::new(files, paths))
+    Arc::new(TranscriptFile::new(files, paths).with_response_notes())
 }
 
 /// A FreeHand launch over the person's profile, not yet opened.
@@ -309,34 +309,78 @@ async fn workspace_is_repository(files: &dyn FileSystem, workspace: &std::path::
 /// Fails when the session does not open, keeps no files on disk, or finds a
 /// guidance file it cannot read.
 pub fn open(deps: &EntryDeps, launch: Launch) -> Result<StyleSession<Transport>, FreeHandError> {
-    let opening = deps.open_embedded_session(launch.cfg, launch.credential)?;
+    let host = OpeningHost::workspace_only(&launch.workspace);
+    open_with_host(deps, launch, None, &host, &freehand())
+}
+
+/// Open or resume with explicit guidance grants and platform facts.
+/// A resumed session keeps the original task without another prefix.
+///
+/// # Errors
+/// Fails if the session or granted guidance cannot be loaded.
+pub fn open_with_host(
+    deps: &EntryDeps,
+    launch: Launch,
+    id: Option<&SessionId>,
+    host: &OpeningHost,
+    style: &Style,
+) -> Result<StyleSession<Transport>, FreeHandError> {
+    let runtime = match id {
+        Some(id) => block_on(deps.reopen_embedded_session(launch.cfg, launch.credential, id)?)?,
+        None => block_on(deps.open_embedded_session(launch.cfg, launch.credential)?)?,
+    };
     block_on(async {
-        let runtime = opening.await?;
-        let discovery = freehand_instructions(&launch.workspace);
-        let skills = freehand_skill_roots(&launch.workspace);
+        let workspace = &launch.workspace;
+        let root = host.repository(workspace);
+        let user = host.agent_dir.as_ref().map(|dir| dir.join("AGENTS.md"));
+        let discovery = InstructionDiscovery {
+            workspace: root.unwrap_or(workspace),
+            project_root: Some(root.unwrap_or(workspace)),
+            user_file: user.as_deref(),
+            grant: host.grant.clone(),
+            trust: host.trust,
+            ..freehand_instructions(workspace)
+        };
+        let mut skills = Vec::new();
+        if let Some(agent) = &host.agent_dir {
+            skills.push(SkillRoot {
+                directory: agent.join("skills"),
+                origin: InstructionOrigin::User,
+            });
+        }
+        if let Some(root) = root.filter(|root| *root != workspace) {
+            skills.extend(freehand_skill_roots(root));
+        }
+        skills.extend(freehand_skill_roots(workspace));
         let shell = deps.machine.environment.var("SHELL").unwrap_or_default();
         let date = UnixMillis::from_system_time(deps.machine.clock.now())
             .and_then(|now| LocalReading::at(now.as_millis()))
             .map(|time| time.date().to_string());
-        let mut opening = freehand_opening(&launch.workspace, &skills);
+        let mut opening = freehand_opening(workspace, &skills);
         opening.facts.shell = Some(shell_name(&shell));
-        opening.facts.date = date.as_deref();
-        opening.facts.os = Some(match std::env::consts::OS {
+        opening.facts.date = host.date.as_deref().or(date.as_deref());
+        opening.facts.os = Some(host.os.as_deref().unwrap_or(match std::env::consts::OS {
             "macos" => "macOS",
             "linux" => "Linux",
             "windows" => "Windows",
             other => other,
-        });
-        opening.facts.arch = Some(match (std::env::consts::OS, std::env::consts::ARCH) {
-            ("macos", "aarch64") => "arm64",
-            (_, arch) => arch,
-        });
-        if workspace_is_repository(deps.machine.files.as_ref(), &launch.workspace).await {
-            opening.facts.git_root = Some(&launch.workspace);
-        }
-        let session =
-            StyleSession::start_with_opening(&freehand(), runtime, deps.machine.files.clone(), &discovery, &opening)
-                .await?;
+        }));
+        opening.facts.arch = Some(host.arch.as_deref().unwrap_or(
+            match (std::env::consts::OS, std::env::consts::ARCH) {
+                ("macos", "aarch64") => "arm64",
+                (_, arch) => arch,
+            },
+        ));
+        let files = deps.machine.files.clone();
+        opening.facts.git_root = match root {
+            Some(root) => Some(root),
+            None if workspace_is_repository(files.as_ref(), workspace).await => Some(workspace),
+            None => None,
+        };
+        let session = match id {
+            Some(_) => StyleSession::resume_with_opening(style, runtime, files, &discovery, &opening).await?,
+            None => StyleSession::start_with_opening(style, runtime, files, &discovery, &opening).await?,
+        };
         Ok(session)
     })
 }
@@ -354,17 +398,8 @@ pub fn open(deps: &EntryDeps, launch: Launch) -> Result<StyleSession<Transport>,
 /// Fails when the store does not hold the session or it does not load, keeps
 /// no files on disk, or finds a guidance file it cannot read.
 pub fn reopen(deps: &EntryDeps, launch: Launch, id: &SessionId) -> Result<StyleSession<Transport>, FreeHandError> {
-    let loading = deps.reopen_embedded_session(launch.cfg, launch.credential, id)?;
-    block_on(async {
-        let runtime = loading.await?;
-        let discovery = freehand_instructions(&launch.workspace);
-        let skills = freehand_skill_roots(&launch.workspace);
-        let opening = freehand_opening(&launch.workspace, &skills);
-        let session =
-            StyleSession::resume_with_opening(&freehand(), runtime, deps.machine.files.clone(), &discovery, &opening)
-                .await?;
-        Ok(session)
-    })
+    let host = OpeningHost::workspace_only(&launch.workspace);
+    open_with_host(deps, launch, Some(id), &host, &freehand())
 }
 
 /// Runs `prompt` in a new FreeHand session and returns its final answer.

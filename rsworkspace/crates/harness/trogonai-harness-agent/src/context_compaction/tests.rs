@@ -853,6 +853,7 @@ fn a_standalone_summary_uses_style_wording_without_replaying_the_tools_or_changi
     let ordinary = summary_provider_request(&req, &source, 0);
     assert_eq!(ordinary.messages[0], Message::system(summary_system_prompt()));
     req.summary_prompt = Some(&crate::runtime_config::SummaryPrompt {
+        split: None,
         framing: crate::runtime_config::SummaryFraming::Conversation,
         system: "Summarize.",
         task: "List decisions.",
@@ -869,6 +870,7 @@ fn a_standalone_summary_uses_style_wording_without_replaying_the_tools_or_changi
     assert_eq!(sent.tool_choice, ToolChoice::None);
     assert_eq!(sent.options.max_output_tokens, ordinary.options.max_output_tokens);
     req.summary_prompt = Some(&crate::runtime_config::SummaryPrompt {
+        split: None,
         framing: crate::runtime_config::SummaryFraming::Headings,
         system: "Summarize.",
         task: "Keep earlier progress.",
@@ -890,6 +892,7 @@ fn standalone_wording_prevents_reuse_of_a_tool_bearing_cached_prefix() {
     let mut req = request(prefix.model.clone(), &cancel, &clock, &tracer);
     req.cached_prefix = Some(&prefix);
     req.summary_prompt = Some(&crate::runtime_config::SummaryPrompt {
+        split: None,
         framing: crate::runtime_config::SummaryFraming::Conversation,
         system: "Summarize.",
         task: "List decisions.",
@@ -900,4 +903,58 @@ fn standalone_wording_prevents_reuse_of_a_tool_bearing_cached_prefix() {
     assert!(requests[0].tools.is_empty());
     assert_eq!(requests[0].messages[0], Message::system("Summarize."));
     assert!(requests[0].messages[1].content().unwrap().ends_with("List decisions."));
+}
+
+#[test]
+fn split_summary_uses_the_selected_transcript_and_bounded_continuation() {
+    use crate::runtime_config::{SplitSummary, SummaryFraming, SummaryPrompt, SummaryTranscript};
+
+    const PROMPT: SummaryPrompt = SummaryPrompt {
+        framing: SummaryFraming::Headings,
+        split: Some(SplitSummary {
+            transcript: SummaryTranscript::NamedArguments,
+            prefix: "<checkpoint>\n",
+            suffix: "\n</checkpoint>",
+        }),
+        system: "Summarize.",
+        task: "Keep earlier progress.",
+    };
+    let call = ToolCall::local(
+        ToolCallId::new("first").unwrap(),
+        ToolName::from_static("read"),
+        r#"{"path":"abc","limit":5}"#.into(),
+    );
+    let source = [
+        Message::user("read the file"),
+        Message::assistant(Some("Looking up.\n".into()), vec![call.clone()]),
+        Message::tool_result(call.id, call.name, "done", ToolStatus::Success),
+    ];
+    let provider = FakeProvider::new("The file was read.");
+    let (cancel, clock, tracer) = (CancelToken::new(), FixedClock::new(), Tracer::disabled());
+    let mut req = request(ModelId::new("compactor").unwrap(), &cancel, &clock, &tracer);
+    req.summary_prompt = Some(&PROMPT);
+    let result = block_on(compact(&provider, &source, &mut unavailable_storage(), req)).unwrap();
+    let calls = provider.requests.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0].messages[1],
+        Message::user(concat!(
+            "# Conversation\n[User]: read the file\n\n[Assistant]: Looking up.\n\n\n",
+            "[Assistant tool calls]: read(path=\"abc\", limit=5)\n\n[Tool result]: done",
+            "\n\n# Instructions\nKeep earlier progress."
+        ))
+    );
+    assert_eq!(
+        result.handoff,
+        "<checkpoint>\nThe file was read. [source: T:first]\n</checkpoint>"
+    );
+    drop(calls);
+
+    let oversized = FakeProvider::new("word ".repeat(350));
+    let mut req = request(ModelId::new("compactor").unwrap(), &cancel, &clock, &tracer);
+    req.summary_prompt = Some(&PROMPT);
+    assert_eq!(
+        block_on(compact(&oversized, &source, &mut unavailable_storage(), req)),
+        Err(ContextCompactionError::CompactionHandoffTooLarge)
+    );
 }

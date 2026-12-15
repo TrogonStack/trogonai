@@ -515,6 +515,13 @@ pub trait Tool {
         None
     }
 
+    /// Render a prior local call in the form this tool understood. This only
+    /// affects the next model request. Admission and the journal retain the
+    /// original arguments. Return None to replay the call verbatim.
+    fn replay_arguments(&self, _arguments: &str) -> Option<String> {
+        None
+    }
+
     /// Returns this tool bound to one call's admitted execution authority.
     ///
     /// Most tools do not consume a typed execution authority and keep the

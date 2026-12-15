@@ -1,5 +1,7 @@
 //! Summarising semantic context into a bounded handoff block.
 
+mod split;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -67,7 +69,7 @@ pub struct ContextCompactionRequest<'a> {
     pub compactor_input_tokens: Option<usize>,
     /// Optional wording for standalone legacy summaries. Source selection,
     /// quoting, output validation and the handoff budget remain runtime-owned.
-    pub summary_prompt: Option<&'static crate::runtime_config::SummaryPrompt>,
+    pub summary_prompt: Option<&'a crate::runtime_config::SummaryPrompt>,
     /// Provider knobs the summary call carries.
     pub provider_options: ProviderOptions,
     /// Whether compaction uses legacy or assistant-first framing.
@@ -350,6 +352,12 @@ pub async fn compact(
             stage = "finish";
             let handoff = if let Some(ref prepared) = policy {
                 compaction_policy::finish(prepared, &summaries, storage).await?
+            } else if let Some(layout) = request.summary_prompt.and_then(|prompt| prompt.split) {
+                let body = summaries.join("\n\n");
+                if body.trim().is_empty() {
+                    return Err(ContextCompactionError::InvalidCompactionHandoff);
+                }
+                format!("{}{}{}", layout.prefix, body.trim(), layout.suffix)
             } else {
                 let summary_refs = summaries.iter().map(String::as_bytes).collect::<Vec<_>>();
                 render_handoff(&summary_refs).map_err(map_handoff_error)?
@@ -505,7 +513,19 @@ async fn chunked_summaries(
     let mut summaries = Vec::with_capacity(ranges.len());
     let mut total_usage = ToolUsage::default();
     for range in ranges {
-        let source_text = render_semantic_messages(&bounded_messages[range.start..range.end]);
+        let messages = &bounded_messages[range.start..range.end];
+        let source_text = match (&request.policy, request.summary_prompt.and_then(|prompt| prompt.split)) {
+            (CompactionPolicy::Legacy, Some(layout)) => {
+                let text = split::transcript(messages, layout.transcript);
+                if chunk_source_tokens
+                    .is_some_and(|limit| estimate_compaction_source_tokens(&[Message::user(&text)]) > limit)
+                {
+                    return Err(ContextCompactionError::CompactionSourceTooLarge);
+                }
+                text
+            }
+            _ => render_semantic_messages(messages),
+        };
         let call = run_summary_call(provider, request, &source_text, summary_max_bytes(request)).await?;
         let (marked, diagnostics) = mark_summary_diagnostics(
             &call.text,

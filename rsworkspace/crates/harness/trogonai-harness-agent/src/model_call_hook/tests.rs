@@ -153,3 +153,29 @@ fn messages_that_serialize_alike_are_the_same_request() {
     edited[0] = Message::system("edited");
     assert!(!same_bytes(&messages, &edited));
 }
+
+#[test]
+fn replay_keeps_only_live_status_origins_even_when_an_imported_user_copies_the_same_text() {
+    use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
+
+    let status = ContextNote {
+        kind: ContextNoteKind::StepStatus,
+        sources: vec![],
+        text: "runtime notice".to_owned(),
+    };
+    let mut history = adopted();
+    let carrier = status.render();
+    history.messages[1] = Message::user(carrier.clone());
+    let mut messages = layout().into_messages();
+    messages[5] = Message::ContextNote { note: status.clone() };
+    let projected = GatewayRequestMessages::adopted(messages, 6).project_hook_statuses();
+    let replayed = history.replay(&projected).unwrap();
+    let (messages, statuses) = replayed.into_parts();
+    assert_eq!(messages[1], Message::user(carrier.clone()));
+    assert_eq!(statuses.text_at(0, &carrier), None);
+    assert_eq!(messages[4], Message::user(carrier.clone()));
+    assert_eq!(statuses.text_at(3, &carrier), Some("runtime notice"));
+
+    history.messages[1] = Message::ContextNote { note: status };
+    assert!(history.replay(&projected).is_none());
+}

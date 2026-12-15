@@ -235,3 +235,46 @@ fn a_pi_opening_emits_system_sections_and_names_cwd() {
         assert_eq!(users(&seen[0]), ["hello"]);
     });
 }
+
+#[test]
+fn granted_agent_files_and_documentation_are_part_of_the_pi_opening() {
+    use trogonai_harness_pi::open_with_host;
+    use trogonai_harness_style::OpeningHost;
+
+    on_big_stack(|| {
+        let rig = rig(&[("AGENTS.md", "Project guidance")]);
+        let personal = tempfile::tempdir().unwrap();
+        let agent = personal.path().canonicalize().unwrap();
+        std::fs::write(agent.join("AGENTS.md"), "Agent guidance").unwrap();
+        std::fs::create_dir_all(agent.join("skills/probe")).unwrap();
+        std::fs::write(
+            agent.join("skills/probe/SKILL.md"),
+            "---\nname: probe\ndescription: Try this skill\n---\n",
+        )
+        .unwrap();
+        let mut host = OpeningHost {
+            agent_dir: Some(agent.clone()),
+            package_root: Some(PathBuf::from("/package")),
+            trust: InstructionTrust::Trusted,
+            ..OpeningHost::workspace_only(&rig.work)
+        };
+        for granted in [false, true] {
+            if granted {
+                host.grant = InstructionGrant::of([rig.work.clone(), agent.clone()]);
+            }
+            let provider = Scripted::new([Step::Answer("ok")]);
+            let mut composed = launch(&rig.deps).unwrap();
+            composed.cfg = composed.cfg.with_stream_provider(provider.clone());
+            let session = open_with_host(&rig.deps, composed, None, &host, &pi()).unwrap();
+            block_on(session.prompt("hello")).unwrap();
+            session.close();
+            let seen = provider.seen();
+            let system = systems(&seen[0]).join("\n");
+            assert!(system.contains("Main documentation: /package/README.md"));
+            assert!(system.contains("Project guidance"));
+            assert_eq!(system.contains("Agent guidance"), granted);
+            assert_eq!(system.contains("Try this skill"), granted);
+            assert_eq!(users(&seen[0]), ["hello"]);
+        }
+    });
+}

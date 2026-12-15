@@ -154,6 +154,9 @@ pub enum ResponsesOutputLimit {
     Explicit,
     /// Leave the catalog default implicit, preserving other limits.
     OmitModelDefault,
+    /// Let the provider fit a catalog-default reply to the remaining context
+    /// window. Explicit request limits and standalone summary limits still apply.
+    ProviderWindow,
 }
 
 /// How to spell an opaque 128-bit session cache partition.

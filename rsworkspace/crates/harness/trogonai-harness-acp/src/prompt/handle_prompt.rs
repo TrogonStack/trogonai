@@ -298,9 +298,26 @@ impl<Transport> ParentTurnContext for SharedTurn<Transport> {
 impl<Transport: HttpTransport + Clone + 'static> trogonai_harness_agent::history_recovery::HistoryRecovery
     for SharedTurn<Transport>
 {
+    fn summarizes_first_task(&self) -> bool {
+        let turn = self.turn.borrow();
+        let handles = turn.handles();
+        handles
+            .cfg
+            .turn_policy
+            .responses_summary
+            .and_then(|settings| settings.active_prompt)
+            .is_some_and(|prompt| prompt.split.is_some())
+            && super::agent_config::configured_responses(handles)
+    }
+
     async fn summarize_steps(&self, messages: &[trogonai_harness_types::Message]) -> Option<String> {
         let handles = self.turn.borrow().handles().clone();
-        crate::prompt::context_compaction::summarize_active_prefix(&handles, messages).await
+        crate::prompt::context_compaction::summarize_active_prefix(&handles, messages, false).await
+    }
+
+    async fn summarize_first_task(&self, messages: &[trogonai_harness_types::Message]) -> Option<String> {
+        let handles = self.turn.borrow().handles().clone();
+        crate::prompt::context_compaction::summarize_active_prefix(&handles, messages, true).await
     }
 
     async fn compact_overflow(&self) -> Option<Vec<trogonai_harness_types::Message>> {

@@ -91,6 +91,24 @@ fn prepare_pi_arguments(arguments: &Value) -> Value {
         return arguments.clone();
     };
     let mut prepared = object.clone();
+    repair_array(&mut prepared);
+    append_legacy(&mut prepared);
+    Value::Object(prepared)
+}
+
+// The array repair mutates the assistant call in Pi. Legacy fields are
+// converted on a separate execution copy and survive in the conversation.
+pub(super) fn replay_pi(arguments: &str) -> Option<String> {
+    let mut fields = serde_json::from_str::<Map<String, Value>>(arguments).ok()?;
+    if !matches!(fields.get(PI_EDITS_FIELD)?, Value::String(_) | Value::Object(_)) {
+        return None;
+    }
+    repair_array(&mut fields);
+    fields.get(PI_EDITS_FIELD)?.as_array()?;
+    serde_json::to_string(&fields).ok()
+}
+
+fn repair_array(prepared: &mut Map<String, Value>) {
     match prepared.get(PI_EDITS_FIELD) {
         Some(Value::String(text)) => {
             if let Ok(parsed) = serde_json::from_str::<Value>(text) {
@@ -106,6 +124,9 @@ fn prepare_pi_arguments(arguments: &Value) -> Value {
         }
         _ => {}
     }
+}
+
+fn append_legacy(prepared: &mut Map<String, Value>) {
     let legacy_old = prepared.get(PI_OLD_TEXT_FIELD).and_then(Value::as_str);
     let legacy_new = prepared.get(PI_NEW_TEXT_FIELD).and_then(Value::as_str);
     if let (Some(old_text), Some(new_text)) = (legacy_old, legacy_new) {
@@ -121,5 +142,4 @@ fn prepare_pi_arguments(arguments: &Value) -> Value {
         prepared.remove(PI_OLD_TEXT_FIELD);
         prepared.remove(PI_NEW_TEXT_FIELD);
     }
-    Value::Object(prepared)
 }

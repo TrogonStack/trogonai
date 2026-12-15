@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use super::notes;
 use trogonai_harness_contracts::ProviderError;
 use trogonai_harness_types::{Message, Provenance, ToolStatus};
 
@@ -14,7 +15,7 @@ const MISSING_PAIR_ERRORS: &[&str] = &[
     "not the same number of function calls and responses",
 ];
 
-pub(super) fn correct(error: &ProviderError, sent: &[Message]) -> Option<Vec<Message>> {
+pub(super) fn correct(error: &ProviderError, sent: &[Message], response_notes: bool) -> Option<Vec<Message>> {
     let (status, detail) = match error {
         ProviderError::BadRequest(detail) => (400, detail),
         ProviderError::Upstream { status, message } if matches!(status, 400 | 422) => (*status, message),
@@ -22,18 +23,18 @@ pub(super) fn correct(error: &ProviderError, sent: &[Message]) -> Option<Vec<Mes
     };
     let lower = detail.to_ascii_lowercase();
     if status == 400 && MISSING_PAIR_ERRORS.iter().any(|pattern| lower.contains(pattern)) {
-        return pair_calls(sent);
+        return pair_calls(sent, response_notes);
     }
     if lower
         .split(|c: char| !c.is_ascii_alphanumeric())
         .any(|word| matches!(word, "image" | "vision" | "multimodal"))
     {
-        return strip_images(sent);
+        return strip_images(sent, response_notes, status, detail);
     }
     None
 }
 
-fn pair_calls(sent: &[Message]) -> Option<Vec<Message>> {
+fn pair_calls(sent: &[Message], response_notes: bool) -> Option<Vec<Message>> {
     let mut answered = sent
         .iter()
         .filter_map(|message| match message {
@@ -67,13 +68,15 @@ fn pair_calls(sent: &[Message]) -> Option<Vec<Message>> {
     if count == 0 {
         return None;
     }
-    repaired.push(Message::user(format!(
-        "[harness] {count} tool call(s) were missing results. Error results were added without executing those calls."
-    )));
+    repaired.push(if response_notes {
+        notes::status(format!("[harness] {count} tool call(s) had no result because the agent process stopped before they returned; each got an error result. Re-run them if still needed."))
+    } else {
+        Message::user(format!("[harness] {count} tool call(s) were missing results. Error results were added without executing those calls."))
+    });
     Some(repaired)
 }
 
-fn strip_images(sent: &[Message]) -> Option<Vec<Message>> {
+fn strip_images(sent: &[Message], response_notes: bool, status: u16, detail: &str) -> Option<Vec<Message>> {
     let mut repaired = sent.to_vec();
     let mut removed = false;
     for message in &mut repaired {
@@ -81,7 +84,11 @@ fn strip_images(sent: &[Message]) -> Option<Vec<Message>> {
             && !images.is_empty()
         {
             for _ in images.drain(..) {
-                content.push_str("[harness] the API rejected an attached image and it was removed.");
+                content.push_str(if response_notes {
+                    "[harness] an attached image was removed because the API rejected it as invalid image data]"
+                } else {
+                    "[harness] the API rejected an attached image and it was removed."
+                });
             }
             removed = true;
         }
@@ -89,6 +96,17 @@ fn strip_images(sent: &[Message]) -> Option<Vec<Message>> {
     if !removed {
         return None;
     }
-    repaired.push(Message::user("[harness] Image attachments were removed after the API rejected them. Inspect the files before viewing them again."));
+    if response_notes {
+        let mut note = format!(
+            "[harness] the API rejected an attached image (HTTP {status}), so every image attached so far was removed from your transcript. Inspect such files with bash before viewing them."
+        );
+        if let Some(diagnostic) = notes::diagnostic(detail) {
+            note.push_str(" Error: ");
+            note.push_str(&diagnostic);
+        }
+        repaired.push(notes::status(note));
+    } else {
+        repaired.push(Message::user("[harness] Image attachments were removed after the API rejected them. Inspect the files before viewing them again."));
+    }
     Some(repaired)
 }

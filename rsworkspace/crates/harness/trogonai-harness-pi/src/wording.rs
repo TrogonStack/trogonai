@@ -231,6 +231,7 @@ pub(super) fn system_prompt(
 
 pub(super) const SUMMARY: trogonai_harness_agent::runtime_config::SummaryPrompt =
     trogonai_harness_agent::runtime_config::SummaryPrompt {
+        split: None,
         system: "You are a context summarization assistant. Your task is to read a conversation between a user and an AI assistant, then produce a structured summary following the exact format specified.
 
 Do NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the structured summary.",
@@ -271,6 +272,11 @@ Keep each section concise. Preserve exact file paths, function names, and error 
 
 pub(super) const ACTIVE_SUMMARY: trogonai_harness_agent::runtime_config::SummaryPrompt =
     trogonai_harness_agent::runtime_config::SummaryPrompt {
+        split: Some(trogonai_harness_agent::runtime_config::SplitSummary {
+            transcript: trogonai_harness_agent::runtime_config::SummaryTranscript::NamedArguments,
+            prefix: "The conversation history before this point was compacted into the following summary:\n\n<summary>\nNo prior history.\n\n---\n\n**Turn Context (split turn):**\n\n",
+            suffix: "\n</summary>",
+        }),
         framing: trogonai_harness_agent::runtime_config::SummaryFraming::Headings,
         task: "The messages above are earlier context from an ongoing conversation. Later messages are stored separately and do not need to be reconstructed.
 

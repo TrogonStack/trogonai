@@ -9,7 +9,7 @@ from collections import Counter
 from pathlib import Path
 
 from collect import has_follow_up
-from controls import validate_controls
+from controls import MODE, validate_controls
 from observations import declaration_paths, facts
 from observe import BASE, BUDGET_CASE, FIXTURE_USER, PINS, TASK, script_for
 from variants import RESUMES
@@ -96,7 +96,23 @@ def requests(case, row, side):
             or e["kind"] != ("request", "response")[n % 2]
         ):
             raise ValueError(f"{case}: invalid event sequence")
-    return [e["payload"] for e in events[::2]]
+    calls = [e["payload"] for e in events[::2]]
+    for call in calls:
+        if case == BUDGET_CASE and (
+            not isinstance(call.get("body_sha256"), str)
+            or not re.fullmatch("[0-9a-f]{64}", call["body_sha256"])
+            or type(call.get("input_count")) is not int
+            or call["input_count"] < 0
+        ):
+            raise ValueError(f"{case}: missing complete request digest or input count")
+        if row.get("control_mode") == MODE and (
+            not call.get("path")
+            or not isinstance(call.get("body"), dict)
+            or (case != BUDGET_CASE and "input" not in call["body"])
+            or "[redacted]" in json.dumps(call)
+        ):
+            raise ValueError(f"{case}: incomplete or redacted request")
+    return calls
 
 
 def tools(request):
@@ -190,7 +206,9 @@ def completed(case, row):
 def compare(case, ref, candidate):
     left = requests(case, ref, "reference")
     right = requests(case, candidate, "candidate")
-    if ref.get("pair") != candidate.get("pair"):
+    if ref.get("pair") != candidate.get("pair") or ref.get(
+        "control_mode"
+    ) != candidate.get("control_mode"):
         raise ValueError(f"{case}: mismatched control inputs")
     if ref.get("fixture_user") != candidate.get("fixture_user"):
         raise ValueError(f"{case}: mismatched fixture user settings")
@@ -198,11 +216,12 @@ def compare(case, ref, candidate):
         raise ValueError(f"{case}: mismatched starting files")
     diff = first_diff(left, right, "requests")
     first, second = left[0]["body"], right[0]["body"]
+    finished = completed(case, ref) and completed(case, candidate)
     result = {
         "first_request_fields_changed": changed_fields(first, second),
         "tool_fields_changed": tool_fields_changed(first, second),
-        "both_completed": completed(case, ref) and completed(case, candidate),
-        "same_requests": diff is None,
+        "both_completed": finished,
+        "same_requests": finished and diff is None,
         "same_request_count": len(left) == len(right),
         "same_tool_order": tools(left[0]) == tools(right[0]),
         "same_declarations": first_diff(first.get("tools"), second.get("tools"))

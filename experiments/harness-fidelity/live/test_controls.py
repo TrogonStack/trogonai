@@ -20,6 +20,8 @@ CASE = "fh.bash.exit-footer"
 def controlled(label, side, seconds="0.0"):
     controls = Controls(label, CASE)
     row = capture(CASE, f"[exit 7, {seconds}s]", side)
+    for event in row["events"][::2]:
+        event["payload"]["path"] = "/v1/responses"
     root = str(controls.root / "tree/home")
     row.update(
         home=root,
@@ -85,6 +87,25 @@ class ControlTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare(CASE, a, b)
 
+    def test_full_sequences_require_complete_unredacted_inputs_and_one_mode(self):
+        left = controlled("b" * 32, "reference")
+        right = controlled("b" * 32, "candidate")
+        self.assertTrue(compare(CASE, left, right)["same_requests"])
+        right["control_mode"] = "paired-host-inputs-v1"
+        with self.assertRaises(ValueError):
+            compare(CASE, left, right)
+        right["control_mode"] = MODE
+        body = right["events"][2]["payload"]["body"]
+        body["prompt_cache_key"] = "changed"
+        self.assertFalse(compare(CASE, left, right)["same_requests"])
+        body["prompt_cache_key"] = "[redacted]"
+        with self.assertRaisesRegex(ValueError, "redacted"):
+            compare(CASE, left, right)
+        for row in (left, right):
+            row["events"] = row["events"][:2]
+            row["audit"]["checked"] = 1
+        self.assertFalse(compare(CASE, left, right)["same_requests"])
+
     def test_report_rejects_repeated_labels_and_keeps_labels_private(self):
         with tempfile.TemporaryDirectory() as tmp:
             dirs = []
@@ -115,7 +136,9 @@ class ControlTests(unittest.TestCase):
             main = path.read_text()
             wrapper = example(main)
             self.assertEqual(
-                wrapper.split("let workspace =")[1], main.split("let workspace =")[1]
+                wrapper.split("Ok(reply) =>")[1], main.split("Ok(reply) =>")[1]
             )
+            self.assertIn("open_with_host(&deps, launch, id, &host, &style)", wrapper)
+            self.assertIn("command.run(&deps.profile.store", wrapper)
             with self.assertRaises(ValueError):
                 example("unknown entry")

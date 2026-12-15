@@ -12,7 +12,7 @@ import freehand_controls
 import pi_controls
 from pi_shell import reference_shell
 
-MODE = "paired-host-inputs-v1"
+MODE = "paired-host-inputs-v2"
 
 
 class Controls:
@@ -83,7 +83,9 @@ class Controls:
 def validate_controls(row):
     if "control_mode" not in row and "pair" not in row:
         return
-    if row.get("control_mode") != MODE or not isinstance(row.get("pair"), str):
+    if row.get("control_mode") not in ("paired-host-inputs-v1", MODE) or not isinstance(
+        row.get("pair"), str
+    ):
         raise ValueError("invalid control metadata")
     controls = Controls(row["pair"], row["case_id"])
     if (

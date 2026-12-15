@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use trogonai_harness_host::{FileSystem, FsError};
 
 use crate::instructions::{
-    DiscoveredInstruction, InstructionDiscovery, InstructionOrigin, InstructionTrust, InstructionsError,
-    discover_instructions,
+    DiscoveredInstruction, InstructionDiscovery, InstructionGrant, InstructionOrigin, InstructionTrust,
+    InstructionsError, discover_instructions,
 };
 
 use constants::TRUNCATION_MARK;
@@ -33,6 +33,8 @@ pub enum OpeningKind {
     SystemSections,
     /// Use a supplied prefix renderer, retaining first-prompt placement.
     RenderedFirstUser(FirstUserRenderer),
+    /// Write the first task as a trimmed, newline-terminated file after a rendered prefix.
+    TaskFile(FirstUserRenderer),
     /// Use a supplied system renderer, retaining granted file selection.
     RenderedSystem(SystemRenderer),
 }
@@ -53,6 +55,53 @@ pub struct SkillRoot {
     pub directory: PathBuf,
     /// Whether this directory is user, agent or project material.
     pub origin: InstructionOrigin,
+}
+
+/// Explicit host inputs for a launch. A path identifies a source but grants
+/// no access to it. File discovery still checks the grant and project trust.
+#[derive(Debug, Clone)]
+pub struct OpeningHost {
+    /// The only paths available to guidance and skill discovery.
+    pub grant: InstructionGrant,
+    /// Whether the project may contribute instructions and skills.
+    pub trust: InstructionTrust,
+    /// Repository containing the working directory.
+    pub project_root: Option<PathBuf>,
+    /// The style's user configuration directory, if provided.
+    pub agent_dir: Option<PathBuf>,
+    /// Installation root used for documentation references only.
+    pub package_root: Option<PathBuf>,
+    /// Operating system including its release, when supplied.
+    pub os: Option<String>,
+    /// Machine architecture, when supplied.
+    pub arch: Option<String>,
+    /// Local calendar date, when supplied.
+    pub date: Option<String>,
+}
+
+impl OpeningHost {
+    /// The stock launch grants only the workspace, with no additional paths.
+    #[must_use]
+    pub fn workspace_only(workspace: &Path) -> Self {
+        Self {
+            grant: InstructionGrant::only(workspace),
+            trust: InstructionTrust::Unavailable,
+            project_root: None,
+            agent_dir: None,
+            package_root: None,
+            os: None,
+            arch: None,
+            date: None,
+        }
+    }
+
+    /// Use only a granted root containing the working directory.
+    #[must_use]
+    pub fn repository(&self, cwd: &Path) -> Option<&Path> {
+        self.project_root
+            .as_deref()
+            .filter(|root| cwd.starts_with(root) && self.grant.covers(root))
+    }
 }
 
 /// Host-supplied documentation locations, when the host granted them.
@@ -128,6 +177,7 @@ pub struct Opening<'a> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OpeningContext {
     first_user: String,
+    task_file: bool,
     system_prompt: Option<String>,
 }
 
@@ -147,7 +197,9 @@ impl OpeningContext {
     /// `prompt` with this opening in front of it.
     #[must_use]
     pub fn apply_first_prompt(&self, prompt: &str) -> String {
-        if self.first_user.is_empty() {
+        if self.task_file {
+            format!("{}{}\n", self.first_user, prompt.trim())
+        } else if self.first_user.is_empty() {
             prompt.to_owned()
         } else {
             format!("{}{prompt}", self.first_user)
@@ -181,13 +233,14 @@ pub async fn compose_opening(
     let discovered = discover_instructions(files, discovery).await?;
     let skills = collect_skills(files, discovery, opening).await?;
     match opening.kind {
-        OpeningKind::FirstUser | OpeningKind::RenderedFirstUser(_) => {
+        OpeningKind::FirstUser | OpeningKind::RenderedFirstUser(_) | OpeningKind::TaskFile(_) => {
             let render = match opening.kind {
-                OpeningKind::RenderedFirstUser(render) => render,
+                OpeningKind::RenderedFirstUser(render) | OpeningKind::TaskFile(render) => render,
                 _ => first_user_opening,
             };
             Ok(OpeningContext {
                 first_user: render(opening, &discovered, &skills),
+                task_file: matches!(opening.kind, OpeningKind::TaskFile(_)),
                 system_prompt: None,
             })
         }
@@ -200,6 +253,7 @@ pub async fn compose_opening(
             };
             Ok(OpeningContext {
                 first_user: String::new(),
+                task_file: false,
                 system_prompt: Some(render(
                     opening,
                     &discovered,
@@ -456,10 +510,10 @@ async fn collect_skills(
         if root.origin == InstructionOrigin::Project && discovery.trust == InstructionTrust::Untrusted {
             continue;
         }
-        if !discovery.grant.covers(&root.directory) {
+        let Some(directory) = granted_landing(files, discovery, &root.directory).await? else {
             continue;
-        }
-        let children = match files.read_dir(&root.directory).await {
+        };
+        let children = match files.read_dir(&directory).await {
             Ok(children) => children,
             Err(FsError::NotFound(_)) => continue,
             Err(source) => {
@@ -549,11 +603,11 @@ fn is_truthy(value: &str) -> bool {
     matches!(value.to_ascii_lowercase().as_str(), "true" | "yes" | "1")
 }
 
-async fn read_granted_text(
+async fn granted_landing(
     files: &dyn FileSystem,
     discovery: &InstructionDiscovery<'_>,
     path: &Path,
-) -> Result<Option<String>, OpeningError> {
+) -> Result<Option<PathBuf>, OpeningError> {
     if !discovery.grant.covers(path) {
         return Ok(None);
     }
@@ -574,6 +628,17 @@ async fn read_granted_text(
     if discovery.trust == InstructionTrust::Untrusted && canonical.starts_with(discovery.workspace) {
         return Ok(None);
     }
+    Ok(Some(canonical))
+}
+
+async fn read_granted_text(
+    files: &dyn FileSystem,
+    discovery: &InstructionDiscovery<'_>,
+    path: &Path,
+) -> Result<Option<String>, OpeningError> {
+    let Some(canonical) = granted_landing(files, discovery, path).await? else {
+        return Ok(None);
+    };
     match files.read_to_string(&canonical).await {
         Ok(text) => Ok(Some(text)),
         Err(FsError::NotFound(_)) => Ok(None),

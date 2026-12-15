@@ -5,6 +5,7 @@ import re
 
 
 def _install(session, agent, session_id):
+    import hashlib
     import time
     from types import FunctionType, SimpleNamespace
     from uuid import UUID
@@ -33,6 +34,32 @@ def _install(session, agent, session_id):
         time=SimpleNamespace(strftime=strftime),
         uuid=SimpleNamespace(uuid4=lambda: UUID(hex=suffix.ljust(32, "0"))),
     )
+    # Only the model-facing host facts and status clock are virtual. The
+    # loop still has its real wall clock, journal timestamps and deadlines.
+    session.environment = bind(
+        session.environment,
+        platform=SimpleNamespace(
+            system=lambda: "Linux", release=lambda: "6.12.0", machine=lambda: "aarch64"
+        ),
+        time=SimpleNamespace(
+            strftime=lambda fmt: (
+                "2026-12-13" if fmt == "%Y-%m-%d" else time.strftime(fmt)
+            )
+        ),
+    )
+    partition = hashlib.sha256(b"responses-cache-v1\0" + session_id.encode()).digest()[
+        :16
+    ]
+    agent.__init__ = bind(
+        agent.__init__,
+        uuid=SimpleNamespace(uuid4=lambda: UUID(bytes=partition)),
+    )
+    status = agent.status_line
+
+    def status_line(self):
+        return bind(status, now=lambda: self.meta["t0"])(self)
+
+    agent.status_line = status_line
     allocate = agent.out_path
     run = agent.tool_bash
 

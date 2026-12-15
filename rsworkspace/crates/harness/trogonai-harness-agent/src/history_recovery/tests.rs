@@ -41,3 +41,55 @@ fn steering_and_unpaired_results_prevent_a_cut() {
     messages.insert(2, Message::user("new instructions"));
     assert!(older_steps(&messages, 1).is_none());
 }
+
+#[test]
+fn a_split_summary_replaces_the_first_task_once_and_keeps_recent_tool_pairs() {
+    struct Split;
+    #[async_trait(?Send)]
+    impl HistoryRecovery for Split {
+        fn summarizes_first_task(&self) -> bool {
+            true
+        }
+
+        async fn compact_overflow(&self) -> Option<Vec<Message>> {
+            None
+        }
+
+        async fn summarize_steps(&self, messages: &[Message]) -> Option<String> {
+            assert_eq!(messages, batch(&["old"]));
+            Some("older steps".to_owned())
+        }
+
+        async fn summarize_first_task(&self, messages: &[Message]) -> Option<String> {
+            assert_eq!(messages[0], Message::user("the task"));
+            assert_eq!(&messages[1..], batch(&["old"]));
+            Some("checkpoint".to_owned())
+        }
+    }
+    let mut state = CompactedHistory::default();
+    let mut messages = batch(&["old"]);
+    let recent = batch(&["recent"]);
+    messages.extend(recent.clone());
+    let task = Message::user("the task");
+    assert!(futures_executor::block_on(state.compact(
+        &Split,
+        1,
+        &messages,
+        None,
+        Some(&task)
+    )));
+    assert_eq!(state.task(&task), &Message::user("checkpoint"));
+    assert_eq!(state.suffix(&messages).as_ref(), recent.as_slice());
+
+    let mut later = CompactedHistory::default();
+    assert!(futures_executor::block_on(
+        later.compact(&Split, 1, &messages, None, None)
+    ));
+    assert_eq!(later.task(&task), &task);
+    let suffix = later.suffix(&messages);
+    assert_eq!(
+        suffix[0],
+        Message::user(format_compacted_continuation_message("older steps"))
+    );
+    assert_eq!(&suffix[1..], recent.as_slice());
+}

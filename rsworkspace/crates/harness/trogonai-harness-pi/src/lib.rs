@@ -32,9 +32,10 @@ use trogonai_harness_contracts::provider::{ResponsesCacheFormat, ResponsesPresen
 use trogonai_harness_contracts::{PermissionMode, Tool};
 use trogonai_harness_style::{
     BashPresentation, BashTool, ComposeError, ComposeInputs, EditPresentation, EditTool, InstructionDiscovery,
-    InstructionOrigin, InstructionPlacement, InstructionWalk, Opening, OpeningFacts, OpeningKind, OpeningModel,
-    OutputShape, ReadPresentation, ReadTool, Reply, SessionFiles, SessionId, SkillCollision, SkillRoot, Style,
-    StyleSession, StyleSessionError, ToolWording, WritePresentation, WriteTool, compose_with_tools, named_reasoning,
+    InstructionOrigin, InstructionPlacement, InstructionWalk, Opening, OpeningDocs, OpeningFacts, OpeningHost,
+    OpeningKind, OpeningModel, OutputShape, ReadPresentation, ReadTool, Reply, SessionFiles, SessionId, SkillCollision,
+    SkillRoot, Style, StyleSession, StyleSessionError, ToolWording, WritePresentation, WriteTool, compose_with_tools,
+    named_reasoning,
 };
 
 pub use constants::{
@@ -292,7 +293,8 @@ pub fn launch_with_tools(
 /// Fails when the session does not open, keeps no files on disk, or finds a
 /// guidance file it cannot read.
 pub fn open(deps: &EntryDeps, launch: Launch) -> Result<StyleSession<Transport>, PiError> {
-    open_session(deps, launch, None)
+    let host = OpeningHost::workspace_only(&launch.workspace);
+    open_with_host(deps, launch, None, &host, &pi())
 }
 
 /// Loads the named Pi session and rebuilds its system sections for this run.
@@ -301,31 +303,64 @@ pub fn open(deps: &EntryDeps, launch: Launch) -> Result<StyleSession<Transport>,
 /// # Errors
 /// Fails if the session cannot be loaded or guidance cannot be read.
 pub fn reopen(deps: &EntryDeps, launch: Launch, id: &SessionId) -> Result<StyleSession<Transport>, PiError> {
-    open_session(deps, launch, Some(id))
+    let host = OpeningHost::workspace_only(&launch.workspace);
+    open_with_host(deps, launch, Some(id), &host, &pi())
 }
 
-fn open_session(deps: &EntryDeps, launch: Launch, id: Option<&SessionId>) -> Result<StyleSession<Transport>, PiError> {
+/// Open or resume with explicit guidance grants and installation paths.
+/// Documentation paths only name locations and grant no extra file access.
+///
+/// # Errors
+/// Fails if the session or granted guidance cannot be loaded.
+pub fn open_with_host(
+    deps: &EntryDeps,
+    launch: Launch,
+    id: Option<&SessionId>,
+    host: &OpeningHost,
+    style: &Style,
+) -> Result<StyleSession<Transport>, PiError> {
     let tools: Vec<_> = launch.cfg.active_tools().names().cloned().collect();
     let runtime = match id {
         Some(id) => block_on(deps.reopen_embedded_session(launch.cfg, launch.credential, id)?)?,
         None => block_on(deps.open_embedded_session(launch.cfg, launch.credential)?)?,
     };
     block_on(async {
-        let discovery = pi_instructions(&launch.workspace);
-        let skills = pi_skill_roots(&launch.workspace);
-        let replace = pi_replace_candidates(&launch.workspace);
-        let append = pi_append_candidates(&launch.workspace);
+        let discovery = InstructionDiscovery {
+            workspace: host.repository(&launch.workspace).unwrap_or(&launch.workspace),
+            grant: host.grant.clone(),
+            trust: host.trust,
+            agent_dir: host.agent_dir.as_deref(),
+            ..pi_instructions(&launch.workspace)
+        };
+        let mut skills = pi_skill_roots(&launch.workspace);
+        let mut replace = pi_replace_candidates(&launch.workspace);
+        let mut append = pi_append_candidates(&launch.workspace);
+        if let Some(agent) = &host.agent_dir {
+            skills.push(SkillRoot {
+                directory: agent.join("skills"),
+                origin: InstructionOrigin::Agent,
+            });
+            replace.push(agent.join("SYSTEM.md"));
+            append.push(agent.join("APPEND_SYSTEM.md"));
+        }
         let names: Vec<_> = tools.iter().map(|name| name.as_str()).collect();
         let model = runtime.opening_model();
         let mut opening = pi_opening(&launch.workspace, &skills, &replace, &append);
+        let docs = host
+            .package_root
+            .as_ref()
+            .map(|root| (root.join("README.md"), root.join("docs"), root.join("examples")));
+        opening.facts.docs = docs
+            .as_ref()
+            .map(|(readme, docs, examples)| OpeningDocs { readme, docs, examples });
         opening.facts.tools = &names;
         opening.facts.model = model
             .as_ref()
             .map(|(id, provider)| OpeningModel { id, name: id, provider });
         let files = deps.machine.files.clone();
         let session = match id {
-            Some(_) => StyleSession::resume_with_opening(&pi(), runtime, files, &discovery, &opening).await?,
-            None => StyleSession::start_with_opening(&pi(), runtime, files, &discovery, &opening).await?,
+            Some(_) => StyleSession::resume_with_opening(style, runtime, files, &discovery, &opening).await?,
+            None => StyleSession::start_with_opening(style, runtime, files, &discovery, &opening).await?,
         };
         Ok(session)
     })

@@ -295,3 +295,48 @@ fn a_resumed_freehand_session_does_not_repeat_the_first_user_opening() {
         assert!(first_user(&seen[0]).contains("<context>"));
     });
 }
+
+#[test]
+fn a_host_supplies_the_repository_boundary_and_honors_the_project_trust_decision() {
+    use trogonai_harness_freehand::open_with_host;
+    use trogonai_harness_style::OpeningHost;
+
+    on_big_stack(|| {
+        let rig = rig(&[("CLAUDE.md", "Nested guidance")]);
+        let root = rig.work.parent().unwrap();
+        let agent = tempfile::tempdir().unwrap();
+        let agent = agent.path().canonicalize().unwrap();
+        std::fs::write(agent.join("AGENTS.md"), "Personal guidance").unwrap();
+        std::fs::write(root.join("AGENTS.md"), "Repository guidance").unwrap();
+        let mut host = OpeningHost {
+            grant: InstructionGrant::of([agent.clone(), root.to_owned()]),
+            project_root: Some(root.to_owned()),
+            agent_dir: Some(agent),
+            os: Some("Linux 6.12".to_owned()),
+            arch: Some("aarch64".to_owned()),
+            date: Some("2026-01-02".to_owned()),
+            ..OpeningHost::workspace_only(&rig.work)
+        };
+        for trust in [InstructionTrust::Untrusted, InstructionTrust::Trusted] {
+            host.trust = trust;
+            let provider = Scripted::new([Step::Answer("ok")]);
+            let mut composed = launch(&rig.deps).unwrap();
+            composed.cfg = composed.cfg.with_stream_provider(provider.clone());
+            let session = open_with_host(&rig.deps, composed, None, &host, &freehand()).unwrap();
+            block_on(session.prompt("  First task  ")).unwrap();
+            session.close();
+            let seen = provider.seen();
+            let first = first_user(&seen[0]);
+            assert!(first.contains("os: Linux 6.12 (aarch64)"));
+            assert!(first.contains("date: 2026-01-02"));
+            assert!(first.contains(&format!("git repository: {}\n", root.display())));
+            assert!(first.contains("Personal guidance"));
+            assert_eq!(
+                first.contains("Repository guidance"),
+                trust == InstructionTrust::Trusted
+            );
+            assert_eq!(first.contains("Nested guidance"), trust == InstructionTrust::Trusted);
+            assert!(first.ends_with("</context>\n\nFirst task\n"));
+        }
+    });
+}
