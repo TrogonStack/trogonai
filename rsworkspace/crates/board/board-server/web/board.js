@@ -11,7 +11,7 @@ import { configureSwimlanes, selectedSwimlane, groupSwimlanes } from "./swimlane
 import { mountGitHubAutomation } from "./github-automation.js";
 import {
   activeSteps, colorFor, currentStepValue, fillStepSelect, hasCustomSteps, loadWorkflow,
-  mountWorkflow, selectedStepId, stepById, stepForIssue, stepValue, visibleSteps,
+  mountWorkflow, selectedStepId, stepById, stepForIssue, visibleSteps,
 } from "./workflow.js";
 const $ = selector => document.querySelector(selector);
 const statuses = [
