@@ -225,7 +225,10 @@ async fn validates_a_pending_route_and_issues_the_attested_credential_version() 
     assert_eq!(fake.received().len(), 1);
 }
 
-fn validator_registration(model: &str, reference: &str) -> v1alpha1::ProviderConnectionRegistration {
+pub(in crate::provider_connection::validation) fn validator_registration(
+    model: &str,
+    reference: &str,
+) -> v1alpha1::ProviderConnectionRegistration {
     let mut registration = registration();
     let mut configuration = registration.configuration.as_option().unwrap().clone();
     configuration.supported_protocols = vec![v1alpha1::ProviderProtocol::OpenaiResponses.into()];

@@ -478,7 +478,7 @@ where
     }
 }
 
-fn credential_digest(key: &CredentialKey) -> Sha256Digest {
+pub(super) fn credential_digest(key: &CredentialKey) -> Sha256Digest {
     let owner = key.owner_id().as_str();
     let address = format!(
         "trogonai:model-access:credential:v1:{}:{owner}:{}",

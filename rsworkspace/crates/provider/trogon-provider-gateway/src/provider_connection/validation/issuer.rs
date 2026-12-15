@@ -56,7 +56,7 @@ impl ApprovedOpenAiModel {
         })
     }
 
-    fn permits(&self, route: &ResponsesRoute<'_>) -> bool {
+    pub(super) fn permits(&self, route: &ResponsesRoute<'_>) -> bool {
         route.provider == "openai"
             && route.base_url == OPENAI_BASE_URL
             && route.served_model == self.served_model
@@ -358,4 +358,4 @@ fn is_dated_model(model: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

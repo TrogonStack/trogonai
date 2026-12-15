@@ -33,6 +33,12 @@ pub(crate) enum Command {
         #[arg(long)]
         settings: PathBuf,
     },
+    /// Serve the scoped, read-only Provider Settings credential directory on NATS.
+    ServeProviderCredentials {
+        /// Operator-managed project access file. Reloaded for each lookup.
+        #[arg(long)]
+        access: PathBuf,
+    },
     /// Publish an enrolled key reference and print its Provider Settings metadata.
     PublishProviderCredential {
         /// Non-secret custody entry JSON.

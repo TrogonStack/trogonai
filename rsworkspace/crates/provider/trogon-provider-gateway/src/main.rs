@@ -4,6 +4,7 @@
 mod cli;
 mod config;
 mod constants;
+mod credential_directory;
 mod error;
 mod model_request;
 mod provider_connection_cli;
@@ -21,6 +22,9 @@ async fn main() -> Result<(), error::Error> {
     if let Some(command) = cli.command {
         init_runtime();
         let result: Result<(), error::Error> = match command {
+            cli::Command::ServeProviderCredentials { access } => {
+                credential_directory::run(access).await.map_err(Into::into)
+            }
             cli::Command::ModelRequest { settings } => model_request::run(&settings).await.map_err(Into::into),
             cli::Command::PublishProviderCredential { entry } => provider_connection_cli::publish_credential(&entry)
                 .await

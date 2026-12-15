@@ -32,6 +32,7 @@ use super::commands::{
 
 mod constants;
 pub mod issuer;
+pub mod session;
 
 use constants::SUBJECT_PREFIX;
 pub use constants::{PROVIDER_VALIDATION_STREAM, PROVIDER_VALIDATION_SUBJECTS};

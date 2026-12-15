@@ -248,6 +248,45 @@ trogon-provider-gateway export-provider-credential \
 The command reads the protected inventory entry for that tenant and reference.
 The export contains the parent, provider, endpoint, and opaque reference.
 
+### Serve the Provider Settings credential directory
+
+Run the directory with a separate NATS identity in the platform account.
+Restrict it to NATS micro discovery and request handling, bounded replies,
+and stream info and message reads for `PROVIDER_CREDENTIAL_CUSTODY`. It
+needs no inventory writes, credential release permission or OpenBao access.
+
+Create a read-only access file for the service. Each row authorizes a person
+to list the project's OpenAI references at `https://api.openai.com/v1`.
+Use the principal token from the authenticated subject, including its digest
+form when applicable. Replace the file atomically to change access.
+
+```toml
+[[readers]]
+tenant = "<tenant NATS account public key>"
+person = "<person subject token>"
+project = "<credential project ID>"
+```
+
+```sh
+trogon-provider-gateway serve-provider-credentials --access directory.toml
+```
+
+The Console relay must derive the tenant and person from authenticated access
+and publish only under the matching NATS permissions. The platform delivery
+subject is
+`{tenant}.model_access.v1.person.{id}.ProviderCredentialService.ListEligibleCredentials`.
+Configure the relay's inbox prefix as `_INBOX.{tenant}.person.{id}`. The server
+requires connection and request tokens after that prefix. Restrict subscriptions
+to the relay's own inbox. The server never reads identity from an HTTP or NATS
+header. It checks the access file before reading inventory and before replying.
+
+The protobuf request supplies `parent_node_id`, `provider_id` and `base_url`.
+The response contains sorted opaque references only. The directory refuses
+partial lists when the tenant has more than 256 entries, the inventory contains
+invalid or duplicate records, or the lookup exceeds its deadline. A listed
+reference conveys no permission to release a key. The Console demo continues
+to use its local inventory until a browser gateway supplies a signed-in session.
+
 ### Register, validate, and activate
 
 In the Console's Provider Settings, configure one managed OpenAI Responses
@@ -316,6 +355,20 @@ trogon-provider-gateway provider-connection --settings model-route.toml \
 Generate a UUID for each new management command and preserve it with the exact
 arguments and revision when retrying. A mutation returns the revision and
 lifecycle of its committed transition. Use `show` for the latest state.
+
+## Ready Session route checks
+
+`SessionRoutes::verify_ready` joins the opt-in managed Session profile to an
+active provider connection in the configured tenant and Session namespace.
+It checks the current attempt and plan digest, project, dated OpenAI model,
+catalog pin, connection and binding configuration digests, validation receipt
+and custody key identity. It rechecks the provider history and Session head
+before returning the plan identity and validated credential pin.
+
+The result is evidence for grant verification. A host still needs a registered
+runtime and model owner, supervisor attestation, a live sender-bound grant,
+and a version-checked credential release at dispatch. The operator
+`model-request` command does not supply any Session authority.
 
 ## Telemetry
 
