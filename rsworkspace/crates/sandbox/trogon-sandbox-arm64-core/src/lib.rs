@@ -321,3 +321,6 @@ mod boot_observation;
 mod observation_policy;
 #[cfg(all(feature = "boot-observation", any(target_arch = "wasm32", test)))]
 mod observation_refusal;
+
+#[cfg(test)]
+mod ram_clone_tests;
