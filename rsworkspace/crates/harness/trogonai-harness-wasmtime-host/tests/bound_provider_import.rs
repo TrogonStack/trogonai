@@ -35,7 +35,7 @@ use trogonai_harness_wasmtime_host::core::trogonstack::trogonai::{
 };
 use trogonai_harness_wasmtime_host::durable_bound_embed::trogonstack::trogonai_provider::host_provider_binding as binding;
 use trogonai_harness_wasmtime_host::durable_embed::exports::trogonstack::trogonai::agent::{
-    Disposition, Observation, SessionError, SessionEvent, TextOrigin, TurnOutcome,
+    CommandResult, Disposition, Observation, SessionError, SessionEvent, TextOrigin, TurnOutcome,
 };
 use trogonai_harness_wasmtime_host::host_provider_service::DurableProviderRegistration;
 use trogonai_harness_wasmtime_host::provider_component::trogonstack::trogonai_provider::types as wit;
@@ -137,6 +137,7 @@ impl HostPolicy for Policy {
 }
 #[derive(Default)]
 struct Backend {
+    interrupt_after_delta: AtomicBool,
     model_reads: AtomicUsize,
     starts: AtomicUsize,
     admissions: AtomicUsize,
@@ -191,14 +192,19 @@ impl HostProviderBackend for Backend {
             .admit()
             .map_err(|error| ProviderError::Unauthorized(error.to_string()))?;
         self.admissions.fetch_add(1, Ordering::SeqCst);
+        let terminal = if self.interrupt_after_delta.load(Ordering::SeqCst) {
+            Err(ProviderError::OutcomeUnknown("internal delivery diagnostic".into()))
+        } else {
+            Ok(StreamEvent::Finished(Box::new(ProviderCompletion {
+                content: Some("actual bound backend event".to_owned()),
+                finish_reason: Some(FinishReason::Stop),
+                ..ProviderCompletion::default()
+            })))
+        };
         Ok(Box::pin(BackendEvents {
             events: VecDeque::from([
                 Ok(StreamEvent::Content("actual bound backend event".to_owned())),
-                Ok(StreamEvent::Finished(Box::new(ProviderCompletion {
-                    content: Some("actual bound backend event".to_owned()),
-                    finish_reason: Some(FinishReason::Stop),
-                    ..ProviderCompletion::default()
-                }))),
+                terminal,
             ]),
             observations: self.observations.clone(),
         }))
@@ -573,7 +579,87 @@ async fn real_bound_guest_prompt_requires_provider_answer_and_completed_turn() {
     let Some(artifact) = support::required_component(ARTIFACT) else {
         return;
     };
-    let mut fixture = Fixture::new(true, &artifact).await;
+    let (events, status) = run_bound_prompt(&artifact, Delivery::Completed).await;
+    let diagnostic = format!("status={status:?}; events={events:?}");
+    assert!(
+        !events.iter().any(|event| matches!(&event.event, Observation::Error(_))),
+        "guest delivery reported an error: {diagnostic}"
+    );
+    let answer: String = events
+        .iter()
+        .filter_map(|event| match &event.event {
+            Observation::TextChunk(chunk) if matches!(&chunk.origin, TextOrigin::Assistant) => {
+                Some(chunk.text.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        answer, "actual bound backend event",
+        "actual guest must deliver the exact backend answer: {diagnostic}"
+    );
+    let outcomes: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.event {
+            Observation::TurnFinished(outcome) => Some(outcome),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        matches!(outcomes.as_slice(), [TurnOutcome::Completed]),
+        "exactly one completed turn is required: {diagnostic}"
+    );
+    assert!(
+        matches!(
+            events.last().map(|event| &event.event),
+            Some(Observation::TurnFinished(TurnOutcome::Completed))
+        ),
+        "completed turn must be the final observation: {diagnostic}"
+    );
+    assert_eq!(status.disposition, Disposition::Accepted, "{diagnostic}");
+    assert!(status.message.is_none(), "{diagnostic}");
+}
+
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires official trogonai-durable-bound-embed.wasm"
+)]
+#[tokio::test]
+async fn real_bound_guest_does_not_redispatch_uncertain_delivery() {
+    let Some(artifact) = support::required_component(ARTIFACT) else {
+        return;
+    };
+    let (events, status) = run_bound_prompt(&artifact, Delivery::Uncertain).await;
+    let diagnostic = format!("status={status:?}; events={events:?}");
+    assert!(!diagnostic.contains("internal delivery diagnostic"));
+    assert!(!diagnostic.contains(ProviderError::WIT_OUTCOME_UNKNOWN));
+    assert!(
+        matches!(
+            events.last().map(|event| &event.event),
+            Some(Observation::TurnFinished(TurnOutcome::Failed))
+        ),
+        "{diagnostic}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event.event, Observation::TurnFinished(TurnOutcome::Completed))),
+        "{diagnostic}"
+    );
+}
+
+#[derive(Clone, Copy)]
+enum Delivery {
+    Completed,
+    Uncertain,
+}
+
+async fn run_bound_prompt(artifact: &Path, delivery: Delivery) -> (Vec<SessionEvent>, CommandResult) {
+    let mut fixture = Fixture::new(true, artifact).await;
+    fixture
+        .backend
+        .interrupt_after_delta
+        .store(matches!(delivery, Delivery::Uncertain), Ordering::SeqCst);
     assert_eq!(fixture.metadata().await.unwrap(), Some(words_a()));
     fixture.no_backend_delivery();
     let agent = fixture.instance.trogonstack_trogonai_agent();
@@ -676,42 +762,7 @@ async fn real_bound_guest_prompt_requires_provider_answer_and_completed_turn() {
         fixture.backend.observations.eof.load(Ordering::SeqCst),
         fixture.backend.observations.drops.load(Ordering::SeqCst)
     );
-    assert!(
-        !events.iter().any(|event| matches!(&event.event, Observation::Error(_))),
-        "guest delivery reported an error: {diagnostic}"
-    );
-    let answer: String = events
-        .iter()
-        .filter_map(|event| match &event.event {
-            Observation::TextChunk(chunk) if matches!(&chunk.origin, TextOrigin::Assistant) => {
-                Some(chunk.text.as_str())
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        answer, "actual bound backend event",
-        "actual guest must deliver the exact backend answer: {diagnostic}"
-    );
-    let outcomes: Vec<_> = events
-        .iter()
-        .filter_map(|event| match &event.event {
-            Observation::TurnFinished(outcome) => Some(outcome),
-            _ => None,
-        })
-        .collect();
-    assert!(
-        matches!(outcomes.as_slice(), [TurnOutcome::Completed]),
-        "exactly one completed turn is required: {diagnostic}"
-    );
-    assert!(
-        matches!(
-            events.last().map(|event| &event.event),
-            Some(Observation::TurnFinished(TurnOutcome::Completed))
-        ),
-        "completed turn must be the final observation: {diagnostic}"
-    );
-    let turn_id = events.first().expect("completed guest turn has observations").turn_id;
+    let turn_id = events.first().expect("guest turn has observations").turn_id;
     assert!(turn_id > 0);
     for (index, event) in events.iter().enumerate() {
         assert_eq!(event.protocol_version, 1);
@@ -719,8 +770,6 @@ async fn real_bound_guest_prompt_requires_provider_answer_and_completed_turn() {
         assert_eq!(event.session_id, session_id);
         assert_eq!(event.turn_id, turn_id);
     }
-    assert_eq!(status.disposition, Disposition::Accepted, "{diagnostic}");
-    assert!(status.message.is_none(), "{diagnostic}");
     assert_eq!(fixture.backend.starts.load(Ordering::SeqCst), 1, "{diagnostic}");
     assert_eq!(fixture.backend.admissions.load(Ordering::SeqCst), 1, "{diagnostic}");
     assert_eq!(
@@ -730,7 +779,7 @@ async fn real_bound_guest_prompt_requires_provider_answer_and_completed_turn() {
     );
     assert_eq!(
         fixture.backend.observations.stop_yields.load(Ordering::SeqCst),
-        1,
+        usize::from(matches!(delivery, Delivery::Completed)),
         "{diagnostic}"
     );
     assert_eq!(
@@ -738,6 +787,7 @@ async fn real_bound_guest_prompt_requires_provider_answer_and_completed_turn() {
         1,
         "{diagnostic}"
     );
+    (events.clone(), status)
 }
 
 #[cfg_attr(

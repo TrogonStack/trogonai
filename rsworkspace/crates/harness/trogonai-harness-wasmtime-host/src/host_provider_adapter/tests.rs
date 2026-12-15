@@ -125,14 +125,17 @@ fn zero_capacity_read_does_not_consume_an_item() {
 fn managed_text_reaches_wit_only_as_deltas_and_a_confirmed_completion() {
     use trogonai_harness_gateway::primary_text_stream;
 
-    for complete in [false, true] {
-        let terminal = if complete {
-            r#"{"type":"response.completed","response":{"id":"upstream-only","status":"completed","usage":{"output_tokens":2}}}"#
-        } else {
-            r#"{"type":"response.failed","response":{"error":{"message":"upstream-only"}}}"#
-        };
-        let wire =
-            format!("data: {{\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}}\n\ndata: {terminal}\n\n");
+    use crate::provider_conversion::error_from_wit;
+
+    let failed = r#"{"type":"response.failed","response":{"error":{"message":"upstream-only"}}}"#;
+    let completed = r#"{"type":"response.completed","response":{"id":"upstream-only","status":"completed","usage":{"output_tokens":2}}}"#;
+    for (terminal, complete) in [(None, false), (Some(failed), false), (Some(completed), true)] {
+        let mut wire = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n".to_owned();
+        if let Some(terminal) = terminal {
+            wire.push_str("data: ");
+            wire.push_str(terminal);
+            wire.push_str("\n\n");
+        }
         let body = Box::pin(stream::iter([Ok(bytes::Bytes::from(wire))]));
         let mut producer = NativeEventProducer::new(primary_text_stream(body, "pinned"));
         let mut cx = Context::from_waker(noop_waker_ref());
@@ -152,8 +155,14 @@ fn managed_text_reaches_wit_only_as_deltas_and_a_confirmed_completion() {
                 assert!(done.generation_id.is_none());
                 assert!(done.provider_state_json.is_none());
             }
-            Err(wit::ProviderError::Malformed(message)) if !complete => {
-                assert!(!message.contains("upstream-only"));
+            Err(error) if !complete => {
+                assert!(matches!(
+                    &error,
+                    wit::ProviderError::Malformed(message) if message == ProviderError::WIT_OUTCOME_UNKNOWN
+                ));
+                let restored = error_from_wit(error);
+                assert!(matches!(restored, ProviderError::OutcomeUnknown(_)));
+                assert!(!restored.is_retryable());
             }
             _ => panic!("unexpected managed terminal outcome"),
         }

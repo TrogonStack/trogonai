@@ -725,7 +725,7 @@ fn error_from_wit(value: wit::ProviderError) -> ProviderError {
                 },
             },
         },
-        wit::ProviderError::Malformed(value) => ProviderError::Malformed(value),
+        wit::ProviderError::Malformed(value) => ProviderError::from_wit_malformed(value),
         wit::ProviderError::Cancelled => ProviderError::Cancelled,
     }
 }

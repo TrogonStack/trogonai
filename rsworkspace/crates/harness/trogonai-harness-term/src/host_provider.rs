@@ -522,6 +522,9 @@ fn fault_from_wit(value: wit::ProviderResultFault) -> ProviderResultFault {
     }
 }
 
+#[cfg(test)]
+mod tests;
+
 fn error_from_wit(value: wit::ProviderError) -> ProviderError {
     match value {
         wit::ProviderError::Unauthorized(value) => ProviderError::Unauthorized(value),
@@ -545,7 +548,7 @@ fn error_from_wit(value: wit::ProviderError) -> ProviderError {
                 },
             },
         },
-        wit::ProviderError::Malformed(value) => ProviderError::Malformed(value),
+        wit::ProviderError::Malformed(value) => ProviderError::from_wit_malformed(value),
         wit::ProviderError::Cancelled => ProviderError::Cancelled,
     }
 }

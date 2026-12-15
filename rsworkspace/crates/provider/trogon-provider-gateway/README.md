@@ -917,6 +917,21 @@ until the operation ends. Dropping the final grant handle revokes open streams.
    unresolved. Both new and existing grants exclude settled turns on
    their next live check.
 
+### Uncertain delivery across the guest boundary
+
+Provider WIT 0.1.0 has no separate case for uncertain delivery. The host
+sends `malformed("trogonai:provider/outcome-unknown@1")` without the
+original diagnostic. The guest runtime and terminal recover
+`ProviderError::OutcomeUnknown` from that exact code. Older guests treat
+it as a non-retryable malformed response. An older host cannot convey
+the distinction. Upgrade both sides to preserve it.
+
+Use `ProviderError::encode_wit_malformed` for ordinary malformed responses.
+It doubles a leading reserved code so even a diagnostic equal to the code
+round-trips as malformed. A guest turn that stops with an error does
+not establish that the provider rejected the request. Check the sealed
+Session outcome before deciding how to recover.
+
 The local Session test uses `SealedSessionFactCodec` with in-memory key
 management. It verifies that a key service outage blocks Ready verification
 and that an interrupted completion write recovers without a second release.

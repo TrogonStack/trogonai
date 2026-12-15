@@ -1,5 +1,17 @@
 use super::*;
 
+#[test]
+fn uncertain_host_delivery_cannot_trigger_another_turn() {
+    let code = ProviderError::WIT_OUTCOME_UNKNOWN;
+    let error = error_from_wit(wit::ProviderError::Malformed(code.into()));
+    assert!(matches!(error, ProviderError::OutcomeUnknown(_)));
+    assert!(!error.is_retryable());
+    for message in [format!("{code} "), format!("diagnostic {code}"), String::new()] {
+        let error = error_from_wit(wit::ProviderError::Malformed(message.clone()));
+        assert!(matches!(error, ProviderError::Malformed(detail) if detail == message));
+    }
+}
+
 fn described(model: &str, efforts: &[&str]) -> wit::ModelCapabilities {
     wit::ModelCapabilities {
         premium_latency: wit::PremiumLatencyCapability::Unknown,
