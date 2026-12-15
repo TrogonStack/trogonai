@@ -1,3 +1,5 @@
+pub(super) mod triage;
+
 use super::*;
 use board_domain::{
     Assignments,
