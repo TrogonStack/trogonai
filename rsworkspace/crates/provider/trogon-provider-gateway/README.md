@@ -504,10 +504,25 @@ the tenant, Session key and execution attempt and stream the entire object.
 Opening and reading share a five-second deadline. Empty objects and objects
 larger than 64 KiB fail verification.
 
+For JetStream, provision a dedicated file-backed Object Store containing
+only non-secret Ready attestations. Use limits retention, discard new, rollups
+and synchronous persistence. Disable expiration, per-message TTL, mirroring,
+sources, republishing and subject transforms. Give the reader stream info
+and message get access to `OBJ_<bucket>` and reply inbox access. This
+workload must be trusted to read the entire bucket.
+
+Bind `JetStreamReadyEvidenceReader::bind` to the existing bucket, tenant and
+Session namespace. Give the resulting reader to `SessionRoutes::new`. The
+trusted publisher must use `ready_evidence_object_name` with the same bucket,
+tenant, Session key, attempt and opaque locator. Store the original bytes
+using Object Store put in at most 64 chunks. The reader rejects links,
+inconsistent metadata, extra chunks and changes of bucket identity. After
+replacing the bucket, bind a new reader.
+
 The gateway compares the original bytes against the Ready claim's SHA-256
-digest before and after provider lookup. This checks byte integrity. A
-deployment still needs a production evidence reader and independent checks
-of the supervisor signature, configuration, attempt and confirmation key.
+digest before and after provider lookup. This checks byte integrity. The
+supervisor signature, configuration, attempt and confirmation key still
+need independent verification.
 
 The result is evidence for grant verification. A host still needs a registered
 runtime and model owner, supervisor attestation, a live sender-bound grant,

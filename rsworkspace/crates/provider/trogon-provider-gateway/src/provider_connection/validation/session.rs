@@ -2,6 +2,9 @@
 //! This check neither issues a grant nor releases a credential.
 
 mod constants;
+mod object_store;
+
+pub use object_store::{JetStreamReadyEvidenceReader, ready_evidence_object_name};
 
 use std::time::Duration;
 
