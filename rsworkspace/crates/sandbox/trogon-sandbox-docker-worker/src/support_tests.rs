@@ -74,39 +74,34 @@ pub(crate) fn lease_request_with(key: &str, spec: SandboxSpec) -> Result<LeaseRe
     })
 }
 
-/// Whether this daemon creates a container with a CPU limit, which the worker asks for on every container it creates.
-/// Prints `skipped:` and returns `false` when the daemon refuses one for lack of CPU CFS support; any other failure is
-/// an error. The integration tests have the same probe in `tests/cpu_limit_support`.
+/// Whether this daemon accepts a CPU limit, which the worker asks for on every container it creates. Prints `skipped:`
+/// and returns `false` when the daemon refuses one for lack of CPU CFS support; any other failure is an error. The
+/// integration tests have the same probe in `tests/cpu_limit_support`.
+///
+/// The daemon validates the limit before it looks up the image, so the probe names an image that does not exist: it
+/// pulls nothing and creates nothing, and "no such image" means the limit was accepted.
 pub(crate) async fn engine_enforces_cpu_limit() -> anyhow::Result<bool> {
     use bollard::models::{ContainerCreateBody, HostConfig};
     use bollard::query_parameters::CreateContainerOptions;
-    use trogon_sandbox_providers::{BollardEngine, DockerEngine};
+    use trogon_sandbox_providers::BollardEngine;
 
     static PROBE: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
     PROBE
         .get_or_try_init(|| async {
-            let engine = BollardEngine::connect()?;
-            engine.ensure_image("alpine:3.20").await?;
             let body = ContainerCreateBody {
-                image: Some("alpine:3.20".to_string()),
+                image: Some("cpu-limit-probe.invalid/absent:none".to_string()),
                 host_config: Some(HostConfig {
                     nano_cpus: Some(1_000_000_000),
                     ..Default::default()
                 }),
                 ..Default::default()
             };
-            match engine
+            match BollardEngine::connect()?
                 .client()
                 .create_container(None::<CreateContainerOptions>, body)
                 .await
             {
-                Ok(created) => {
-                    // The answer is in; a leftover created-only container must not fail an unrelated test.
-                    if let Err(error) = engine.remove(&created.id).await {
-                        eprintln!("warning: could not remove CPU probe container {}: {error}", created.id);
-                    }
-                    Ok(true)
-                }
+                Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => Ok(true),
                 Err(bollard::errors::Error::DockerResponseServerError { message, .. })
                     if message.contains("NanoCPUs") =>
                 {
@@ -116,6 +111,7 @@ pub(crate) async fn engine_enforces_cpu_limit() -> anyhow::Result<bool> {
                     Ok(false)
                 }
                 Err(error) => Err(error.into()),
+                Ok(created) => anyhow::bail!("the CPU limit probe created container {}", created.id),
             }
         })
         .await
