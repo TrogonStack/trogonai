@@ -199,6 +199,7 @@ def inputs(tools, workspace=WORKSPACE):
                                      "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_TARGET", "CARGO_BUILD_RUSTFLAGS", "CC", "CXX", "SDKROOT",
                                      "CFLAGS", "CXXFLAGS", "MACOSX_DEPLOYMENT_TARGET"}
                           or (key.startswith("CARGO_TARGET_") and key.endswith("_RUSTFLAGS"))
+                          or key.startswith("CARGO_PROFILE_")
                           or key.startswith(("CC_", "CXX_", "CFLAGS_", "CXXFLAGS_"))
                           or key in {"HOST_CC", "HOST_CXX", "TARGET_CC", "TARGET_CXX"}}
     return {"files_sha256": hashes, "source_symlinks_sha256": links, "compiler_environment_sha256": compiler_variables,
@@ -376,8 +377,9 @@ def controls(tools, workspace, root):
         for artifact in ["record.llbc", "inspect.llbc", "scheduler.mir", "Properties.lean"]:
             shutil.copyfile(root / artifact, directory / artifact)
         path = workspace / file
-        original = mutate(path, control)
+        original = path.read_bytes()
         try:
+            mutate(path, control)
             mutant = directory / ("scheduler.mir" if lane == "mir" else lane + ".llbc")
             if lane == "mir":
                 extract_mir(workspace, mutant)
@@ -391,7 +393,7 @@ def controls(tools, workspace, root):
         except Exception as error:
             retain_proof_failure(directory, "control-" + control, str(error))
         finally:
-            path.write_text(original)
+            path.write_bytes(original)
         shutil.copyfile(mutant, directory / "mutant.llbc")
         (directory / "control.json").write_text(json.dumps(outcomes[control], sort_keys=True) + "\n")
         print("Rejected actual Rust source mutation " + control, flush=True)

@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import verify
+from extract import compiler_env
 
 
 class IdentityTests(unittest.TestCase):
@@ -183,6 +184,30 @@ class IdentityTests(unittest.TestCase):
         before = self.identity()
         self.environment["CARGO_BUILD_RUSTFLAGS"] = "-C overflow-checks=off"
         self.assertNotEqual(before, self.identity())
+
+    def test_cargo_profile_overrides_change_identity_and_removal_restores_it(self):
+        for name, value, changed in (("CARGO_PROFILE_DEV_OVERFLOW_CHECKS", "false", "true"),
+                                     ("CARGO_PROFILE_RELEASE_PANIC", "abort", "unwind"),
+                                     ("CARGO_PROFILE_PROOF_OPT_LEVEL", "3", "2")):
+            with self.subTest(name=name):
+                before = self.identity()
+                self.environment[name] = value
+                after = self.identity()
+                self.assertNotEqual(before, after)
+                self.environment[name] = changed
+                self.assertNotEqual(after, self.identity())
+                del self.environment[name]
+                self.assertEqual(before, self.identity())
+
+    def test_forced_debug_profile_uses_its_effective_value(self):
+        with patch.dict(os.environ, {"CARGO_PROFILE_DEV_DEBUG": "1"}, clear=True), \
+             patch("extract.sys.platform", "linux"):
+            self.environment = compiler_env()
+            before = self.identity()
+            os.environ["CARGO_PROFILE_DEV_DEBUG"] = "2"
+            self.environment = compiler_env()
+            self.assertEqual(before, self.identity())
+        self.assertIn("CARGO_PROFILE_DEV_DEBUG", before["compiler_environment_sha256"])
 
 
 class PublicationTests(unittest.TestCase):

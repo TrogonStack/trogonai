@@ -187,8 +187,9 @@ CONTROLS = {
 
 def mutate(path, control):
     _, _, before, after = CONTROLS[control]
-    original = path.read_text()
-    if original.count(before) != 1:
+    original = path.read_bytes()
+    text = original.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    if text.count(before) != 1:
         raise ValueError("Source mutation site changed: " + control)
-    path.write_text(original.replace(before, after))
+    path.write_text(text.replace(before, after), encoding="utf-8")
     return original
