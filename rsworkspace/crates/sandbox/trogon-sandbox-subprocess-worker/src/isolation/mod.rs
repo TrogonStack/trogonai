@@ -2,6 +2,8 @@
 pub mod appcontainer;
 mod constants;
 
+#[cfg(target_os = "linux")]
+mod account_files;
 #[cfg(unix)]
 mod backend;
 #[cfg(target_os = "linux")]
@@ -39,6 +41,8 @@ pub mod limits;
     )
 )]
 mod mandatory;
+#[cfg(target_os = "linux")]
+mod memfd;
 #[cfg(target_os = "linux")]
 pub mod mount_plan;
 #[cfg(target_os = "linux")]

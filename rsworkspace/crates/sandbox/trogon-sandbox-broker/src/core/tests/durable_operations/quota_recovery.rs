@@ -1,3 +1,4 @@
+use super::super::named_leases::{NameReadsLag, named_request};
 use super::*;
 use crate::operations::NatsKvOperationStore;
 use crate::quota::NatsKvQuotaStore;
@@ -49,7 +50,11 @@ impl InterruptedQuotaStepStore {
             QuotaStepCut::Cleared => {
                 matches!(
                     before,
-                    Some(CreateQuotaStep::Reserved { .. } | CreateQuotaStep::Releasing { .. })
+                    Some(
+                        CreateQuotaStep::Reserved { .. }
+                            | CreateQuotaStep::Releasing { .. }
+                            | CreateQuotaStep::Reconnecting { .. }
+                    )
                 ) && after.is_none()
             }
         }
@@ -552,5 +557,65 @@ async fn durable_quota_nats_replay_and_release_preserve_the_exact_receipt() -> T
         assert_eq!((quota.prewarm.active_count, quota.prewarm.total_cpu_seconds), (0, 0));
         assert_eq!(bus.launches()?, 1);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_create_that_reconnected_a_named_holder_settles_after_a_crash_before_its_receipt() -> TestResult {
+    let operation = "reconnect-crash";
+    let fault = InterruptedQuotaStepStore::new(operation, QuotaStepCut::Cleared, 1)?;
+    let store: Arc<dyn OperationStore> = fault.clone();
+    let bus = LaunchBus::new(false);
+    let mut first = durable_core(bus.clone(), store.clone(), "reconnect/a")?;
+    first.named_leases = Arc::new(NameReadsLag(Default::default()));
+    let mut core = Arc::new(first);
+    let mut holder_request = named_request("holder-key")?;
+    holder_request.operation_id = Some(op_id("holder-create")?);
+    let LeaseResponse::Granted(holder) = core.handle_lease_request(holder_request).await else {
+        return Err("fixture denied".into());
+    };
+    let mut request = named_request("other-key")?;
+    let tenant = request.tenant.clone();
+    let before = durable_quota_values(&core, &tenant).await?;
+    request.operation_id = Some(op_id(operation)?);
+    let creating = core.clone();
+    let crashed = interrupt_quota_drive(
+        &fault.entered,
+        async move { creating.handle_lease_request(request).await },
+    )
+    .await?;
+    assert!(
+        crashed.is_none(),
+        "the create must stop before its receipt settles: {crashed:?}"
+    );
+
+    let key = crate::operations::op_key(&tenant, &op_id(operation)?);
+    for owner in ["reconnect/b", "reconnect/c", "reconnect/d"] {
+        let found = store.get(&key).await?.ok_or("record missing")?;
+        let mut due: OperationRecord = serde_json::from_slice(&found.value)?;
+        if due.state.is_terminal() {
+            break;
+        }
+        due.next_attempt_at = None;
+        store
+            .update(&key, Bytes::from(serde_json::to_vec(&due)?), found.revision)
+            .await?
+            .ok_or("the record changed under the test")?;
+        core = quota_restarted(&core, bus.clone(), store.clone(), owner)?;
+        core.recover_operations().await;
+    }
+    let done = store_record(&store, &tenant, operation).await?;
+    assert_eq!(done.state, OperationState::Succeeded, "{:?}", done.error);
+    assert!(
+        matches!(&done.result, Some(OperationResult::Granted(grant)) if grant.lease_id == holder.lease_id),
+        "the redrive answers with the reconnected holder: {:?}",
+        done.result
+    );
+    assert_eq!(
+        durable_quota_values(&core, &tenant).await?,
+        before,
+        "the reservation went back once"
+    );
+    assert_eq!(bus.launches()?, 1);
     Ok(())
 }

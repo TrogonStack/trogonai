@@ -287,6 +287,42 @@ fn missing_prompt_falls_back_to_stdin_and_a_tty_source_is_rejected() {
 }
 
 #[test]
+fn an_empty_prompt_argument_is_rejected_as_missing() {
+    let err = parse_options_with_stdin(&args(&[""]), StdinSource::Tty).unwrap_err();
+    assert_eq!(err, AskOptionsError::MissingPrompt);
+}
+
+#[test]
+fn a_prompt_of_only_spaces_is_rejected_as_missing() {
+    let err = parse_options_with_stdin(&args(&["   "]), StdinSource::Tty).unwrap_err();
+    assert_eq!(err, AskOptionsError::MissingPrompt);
+}
+
+#[test]
+fn prompt_arguments_of_only_tabs_and_newlines_are_rejected_as_missing() {
+    let err = parse_options_with_stdin(&args(&["\t", "\n", " \r\n "]), StdinSource::Tty).unwrap_err();
+    assert_eq!(err, AskOptionsError::MissingPrompt);
+}
+
+#[test]
+fn a_blank_prompt_argument_is_not_rescued_by_stdin() {
+    let err = parse_options_with_stdin(&args(&["  "]), StdinSource::Bytes(b"hello".to_vec())).unwrap_err();
+    assert_eq!(err, AskOptionsError::MissingPrompt);
+}
+
+#[test]
+fn a_blank_prompt_with_an_image_is_rejected_as_missing() {
+    let err = parse_options_with_stdin(&args(&["--image", "shot.png", " "]), StdinSource::Tty).unwrap_err();
+    assert_eq!(err, AskOptionsError::MissingPrompt);
+}
+
+#[test]
+fn a_prompt_argument_keeps_its_surrounding_spaces() {
+    let opts = parse_options_with_stdin(&args(&["  fix the bug "]), StdinSource::Tty).unwrap();
+    assert_eq!(opts.prompt, "  fix the bug ");
+}
+
+#[test]
 fn stdin_bytes_source_is_trimmed() {
     let opts = parse_options_with_stdin(&args(&[]), StdinSource::Bytes(b"  hello there  \n".to_vec())).unwrap();
     assert_eq!(opts.prompt, "hello there");

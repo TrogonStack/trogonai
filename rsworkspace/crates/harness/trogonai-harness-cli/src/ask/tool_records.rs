@@ -233,9 +233,9 @@ pub(crate) fn capture_tool_execution_error(
 /// produces a [`ToolExecutionResult`] and never reaches this function at
 /// all. The two `Rejected` producers sit on either side of "did dispatch
 /// run for this call" and are mutually exclusive by construction, not by
-/// current wiring; `record_tool_call_rejected`'s other caller,
-/// `finish_cli_permission_outcome`, is unwired in production today, but that
-/// has no bearing on this disjointness.
+/// current wiring. `record_tool_call_rejected`'s other caller,
+/// `finish_cli_permission_outcome`, ends the turn instead of settling the
+/// call, so it never reaches `settle_denied_call` or this function either.
 pub(crate) fn capture_tool_execution_result(
     records: &RefCell<Vec<ToolCallRecord>>,
     captures_json: bool,

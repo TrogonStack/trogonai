@@ -1474,3 +1474,48 @@ fn a_configured_route_never_walks_the_gateway_precedence_order() {
     assert_eq!(resolution.stored_key_status, StoredKeyReadStatus::NotAttempted);
     assert_eq!(resolution.trogonai_login_status, TrogonaiLoginReadStatus::NotAttempted);
 }
+
+#[test]
+fn a_configured_provider_key_alone_is_not_reported_as_the_gateway() {
+    let home = MemoryPrivateDir::new();
+    let time = FakeTime::at(1_000);
+    let sessions = session_store(&home, &time);
+    let secrets = NoSecretStore;
+    let registry = custom_bearer_provider();
+    let env = MapEnvironment::new().with("CUSTOM_PROVIDER_KEY", "configured-token");
+    let resolver = CredentialResolver::new(&sessions, &secrets, &NoOAuthTransport, &env, time.as_ref())
+        .with_configured_providers(&registry);
+
+    let status = block_on(resolver.status_snapshot_for_provider(Some(configured("custom")), None, &CancelToken::new()));
+
+    assert_eq!(status.active_source(), Some(CredentialSource::Configured));
+    assert!(!status.gateway_connected());
+}
+
+#[test]
+fn a_configured_provider_status_still_reports_a_gateway_key_that_exists() {
+    let home = MemoryPrivateDir::new();
+    let time = FakeTime::at(1_000);
+    let sessions = session_store(&home, &time);
+    let secrets = NoSecretStore;
+    let registry = custom_bearer_provider();
+    let env = MapEnvironment::new()
+        .with("CUSTOM_PROVIDER_KEY", "configured-token")
+        .with(API_KEY_VARIABLE, "api-key");
+    let resolver = CredentialResolver::new(&sessions, &secrets, &NoOAuthTransport, &env, time.as_ref())
+        .with_configured_providers(&registry);
+
+    let status = block_on(resolver.status_snapshot_for_provider(Some(configured("custom")), None, &CancelToken::new()));
+
+    assert_eq!(status.active_source(), Some(CredentialSource::Configured));
+    assert!(status.gateway_connected());
+}
+
+fn custom_bearer_provider() -> FakeConfiguredProviders {
+    FakeConfiguredProviders::declaring(vec![(
+        "custom",
+        ConfiguredCredentialSlot::Bearer {
+            env_var: "CUSTOM_PROVIDER_KEY".to_owned(),
+        },
+    )])
+}

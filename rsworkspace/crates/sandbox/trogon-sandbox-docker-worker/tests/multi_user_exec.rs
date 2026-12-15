@@ -5,6 +5,7 @@
 //! cargo test -p trogon-sandbox-docker-worker multi_user_exec
 //! ```
 
+mod cpu_limit_support;
 mod docker_support;
 
 use docker_support::{TestResult, build_provider, fresh_lease_id, lease_request_on_image};
@@ -44,6 +45,9 @@ fn bare_lease_request() -> TestResult<LeaseRequest> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn multi_user_exec_isolates_homes_and_shares_group_dir() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     build_alpine_shadow_image()?;
     let provider = build_provider("multi_user_exec").await?;
 

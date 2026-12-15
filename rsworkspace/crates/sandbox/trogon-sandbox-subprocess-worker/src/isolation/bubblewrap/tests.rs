@@ -120,6 +120,7 @@ fn argument_file_layout_starts_a_new_session_and_drops_every_capability() -> Res
         None,
         None,
         None,
+        None,
         &NamespaceGuard::decide(&LinuxOptions::default(), true),
     )?;
     assert!(args.windows(2).any(|p| p[0] == "--args" && p[1] == "5"));
@@ -140,6 +141,7 @@ fn the_guest_init_is_the_first_process_and_starts_the_payload() -> Result<(), Bo
         None,
         None,
         Some(&init),
+        None,
         &NamespaceGuard::decide(&LinuxOptions::default(), true),
     )?;
     let separator = args.iter().position(|a| a == "--").ok_or("separator")?;

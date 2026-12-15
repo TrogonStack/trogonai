@@ -1054,6 +1054,53 @@ fn a_run_with_no_resolvable_credential_never_starts_a_turn_through_the_shipped_e
 }
 
 #[test]
+fn a_configured_provider_without_its_key_is_named_with_the_variable_it_reads() {
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let environment = trogonai_harness_host::MapEnvironment::new();
+    let paths = ConfigPaths::in_home("/home/ada", "/w").expect("an absolute workspace root");
+    let files: Arc<dyn trogonai_harness_host::FileSystem> =
+        Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new());
+    let mut startup = futures_executor::block_on(trogonai_harness_agent::startup_state::load_startup_state(
+        &paths,
+        None,
+        files,
+        &environment,
+        "model",
+        MaxAgentSteps::from_count(4),
+        &resolver,
+    ))
+    .expect("resolving startup state with nothing configured is not itself an error");
+    startup.active_provider = ProviderId::parse("openrouter").expect("the built-in openrouter provider");
+    assert!(startup.credential.is_none());
+
+    let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> =
+        Rc::new(|_ctx, _sink, _lifecycle, _runtime_config, _prompt| {
+            Box::pin(async move {
+                panic!("a run with no key for its provider must never reach the turn loop");
+                #[allow(unreachable_code)]
+                Ok(())
+            }) as Pin<Box<dyn std::future::Future<Output = Result<(), ProcessQueuedPromptError>>>>
+        });
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(process);
+    deps.load_startup_state = Rc::new(move |_model, _steps, _run| Ok(startup.clone()));
+    let (write_stderr, stderr) = capturing_write();
+    deps.write_stderr = write_stderr;
+
+    let code = run_with_deps(&["hello".to_owned()], config_deps.config(&resolver), deps)
+        .expect("a missing key is a reported result, not a raised error");
+
+    assert_eq!(code, 3);
+    assert_eq!(
+        stderr
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_str(),
+        "trogonai-agent ask: Provider openrouter has no key. Set OPENROUTER_API_KEY, or save a key with trogonai-agent setup openrouter.\n"
+    );
+}
+
+#[test]
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     expect(
@@ -1970,6 +2017,48 @@ fn a_tools_value_that_is_neither_all_nor_adjustments_is_invalid_ask_args() {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains("\"error\":\"InvalidAskArgs\"")
     );
+}
+
+fn run_counting_turns(arguments: &[&str]) -> (u8, String, String, usize) {
+    let (process, turns) = crate::ask::test_fixtures::test_count_image_preflight_process(
+        crate::ask::test_fixtures::test_process_queued_prompt(),
+    );
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(process);
+    let (write_stdout, stdout) = capturing_write();
+    let (write_stderr, stderr) = capturing_write();
+    deps.write_stdout = write_stdout;
+    deps.write_stderr = write_stderr;
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let arguments: Vec<String> = arguments.iter().map(|argument| (*argument).to_owned()).collect();
+
+    let code =
+        run_with_deps(&arguments, config_deps.config(&resolver), deps).expect("the arguments are refused, not the run");
+
+    let stdout = stdout.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let stderr = stderr.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    (code, stdout, stderr, turns.get())
+}
+
+#[test]
+fn a_prompt_argument_of_only_spaces_is_a_missing_prompt_and_starts_no_turn() {
+    let (code, _stdout, stderr, turns) = run_counting_turns(&["   "]);
+
+    assert_eq!(code, AskExit::Usage.code());
+    assert!(stderr.starts_with("trogonai-agent ask: missing prompt\n"), "{stderr}");
+    assert!(stderr.contains("usage:"), "{stderr}");
+    assert_eq!(turns, 0);
+}
+
+#[test]
+fn an_empty_prompt_argument_is_reported_as_missing_prompt_in_json() {
+    let (code, stdout, _stderr, turns) = run_counting_turns(&["--json", ""]);
+
+    assert_eq!(code, AskExit::Usage.code());
+    let document: serde_json::Value = serde_json::from_str(stdout.trim()).expect("the run wrote one JSON object");
+    assert_eq!(document["error"], "MissingPrompt");
+    assert_eq!(document["exit_code"], 2);
+    assert_eq!(turns, 0);
 }
 
 #[test]
@@ -10256,3 +10345,78 @@ fn optional_credential_field_equal_treats_absent_fields_as_equal() {
     assert!(!optional_credential_field_equal(Some("only-left"), None));
 }
 mod cancellation_acceptance_tests;
+
+/// What one run writes to stderr when its only tool call opens a "Reading note.txt" row,
+/// drawn by the same provisional-row code a streamed `read_file` call goes through.
+fn stderr_of_a_reading_row(output_mode: OutputMode, stderr_is_tty: bool, color_enabled: bool) -> String {
+    let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> =
+        Rc::new(|ctx, _sink, _lifecycle, _runtime_config, _prompt| {
+            Box::pin(async move {
+                let tool_name = trogonai_harness_types::ToolName::new("read_file").expect("a tool name");
+                trogonai_harness_agent::tool_presentation::ProvisionalToolStatuses::new()
+                    .publish(
+                        ctx,
+                        &trogonai_harness_host::Tracer::disabled(),
+                        trogonai_harness_types::TurnId::new(1),
+                        trogonai_harness_agent::tool_presentation::ProvisionalRow {
+                            tool_id: "q-call",
+                            tool_name: &tool_name,
+                            activity_kind: trogonai_harness_types::lifecycle::ToolActivityKind::Read,
+                            action_label: "Reading",
+                            label_value: Some("note.txt"),
+                        },
+                    )
+                    .expect("the row is published");
+                Ok(())
+            }) as Pin<Box<dyn std::future::Future<Output = Result<(), ProcessQueuedPromptError>>>>
+        });
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(process);
+    deps.initialize_session_stores = test_session_stores_holding(None);
+    let (write_stderr, stderr) = capturing_write();
+    deps.write_stderr = write_stderr;
+    deps.stderr_is_tty = Rc::new(move || stderr_is_tty);
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let options = RunOptions {
+        output_mode,
+        color_enabled,
+        ..run_options_for(deps, false, false)
+    };
+
+    run_prompt_internal("read note.txt", None, config_deps.config(&resolver), options, None).expect("the turn runs");
+
+    stderr.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+#[test]
+fn tool_progress_on_a_redirected_stderr_carries_no_ansi_sequences() {
+    for output_mode in [OutputMode::Raw, OutputMode::Terminal] {
+        let stderr = stderr_of_a_reading_row(output_mode, false, true);
+
+        assert!(
+            stderr.contains("● Reading note.txt"),
+            "{output_mode:?} stderr: {stderr:?}"
+        );
+        assert!(!stderr.contains('\x1b'), "{output_mode:?} stderr: {stderr:?}");
+    }
+}
+
+#[test]
+fn tool_progress_with_no_color_on_a_terminal_stderr_carries_no_ansi_sequences() {
+    for output_mode in [OutputMode::Raw, OutputMode::TerminalNoColor] {
+        let stderr = stderr_of_a_reading_row(output_mode, true, false);
+
+        assert!(
+            stderr.contains("● Reading note.txt"),
+            "{output_mode:?} stderr: {stderr:?}"
+        );
+        assert!(!stderr.contains('\x1b'), "{output_mode:?} stderr: {stderr:?}");
+    }
+}
+
+#[test]
+fn tool_progress_on_a_colour_terminal_stderr_keeps_its_styling() {
+    let stderr = stderr_of_a_reading_row(OutputMode::Terminal, true, true);
+
+    assert!(stderr.contains("● Reading\x1b[0m"), "stderr: {stderr:?}");
+}

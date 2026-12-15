@@ -457,6 +457,24 @@ fn a_call_admitted_under_an_authority_a_parallel_run_cannot_use_is_refused() {
 }
 
 #[test]
+fn a_run_whose_asking_fails_closes_the_row_it_opened_before_the_failure_ends_the_turn() {
+    let cancel = CancelToken::new();
+    let sink = Rows::default();
+    let prepared = vec![
+        PreparedToolCall::Ready(a_read("a-call")),
+        PreparedToolCall::Ready(a_read("b-call")),
+    ];
+    let mut group = ParallelGroup::of(prepared.len());
+    let answering = Answering::saying(Says::Nothing);
+
+    let failure = dispatched(&cancel, &answering, &sink, &mut group, &prepared).expect_err("nobody could answer");
+
+    assert!(matches!(failure, GroupDispatchError::Permission(_)));
+    assert_eq!(answering.asked(), vec!["a-call".to_owned()]);
+    assert_eq!(endings(&sink), vec![ToolOutcomeKind::Denied]);
+}
+
+#[test]
 fn a_run_stopped_while_it_was_being_asked_about_closes_the_rows_it_had() {
     let cancel = CancelToken::new();
     let sink = Rows::default();
