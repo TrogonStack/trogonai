@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import json
 
-from source import name
+from source import index, name
 
 INSPECT = "trogon_decider_runtime::stream::recover_append::inspect"
 EVENT_EQ = "trogon_decider_runtime::event::eq"
@@ -358,6 +358,16 @@ class Inspector:
                 return place(value.get("Move", value.get("Copy")), state)
             raise ValueError("Unsupported inspector operand")
 
+        def usize_operand(value):
+            if "Move" in value or "Copy" in value:
+                place = value.get("Move", value.get("Copy"))
+                return self._resolve_type(place["ty"]) == {"Scalar": {"Integer": {"Unsigned": "Usize"}}}
+            if "Const" in value:
+                constant = self.crate.constants[index(value["Const"])]
+                unsigned = constant.get("Integer", {}).get("Unsigned")
+                return isinstance(unsigned, list) and len(unsigned) == 2 and unsigned[0] == "Usize"
+            return False
+
         def value(expression, state):
             if "Use" in expression:
                 return operand(expression["Use"][0], state)
@@ -376,6 +386,8 @@ class Inspector:
                     equal = operation("equal", left, right, ty="Bool")
                     return operation("not", equal, ty="Bool") if kind == "Ne" else equal
                 if isinstance(kind, dict) and kind in ({"Sub": "Panic"}, {"Add": "Panic"}):
+                    if not all(usize_operand(argument) for argument in expression["BinaryOp"][1:]):
+                        raise ValueError("Unsupported non-usize inspector arithmetic")
                     op = "sub" if "Sub" in kind else "add"
                     result = operation(op, left, right, ty="Nat")
                     condition = (operation("le", right, left, ty="Bool") if op == "sub"

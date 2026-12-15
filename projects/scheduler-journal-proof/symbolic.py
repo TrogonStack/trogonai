@@ -152,6 +152,8 @@ class Interpreter:
             self.controls = saved
 
     def comparison(self, operation, left, right):
+        if isinstance(left, bool) != isinstance(right, bool):
+            raise ValueError("Unsupported mixed boolean comparison")
         if left == right:
             return operation in {"Eq", "Le", "Ge"}
         if isinstance(left, (int, bool, str)) and isinstance(right, type(left)):
@@ -372,7 +374,10 @@ class Interpreter:
                 operation, argument = value["UnaryOp"]
                 if operation != "Not":
                     raise ValueError("Unsupported source unary operation")
-                return not operand(argument)
+                result = operand(argument)
+                if not isinstance(result, bool):
+                    raise ValueError("Unsupported source unary operand")
+                return not result
             if "Aggregate" in value:
                 aggregate, fields = value["Aggregate"]
                 if "Adt" not in aggregate:
