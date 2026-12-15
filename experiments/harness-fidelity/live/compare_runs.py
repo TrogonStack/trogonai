@@ -9,6 +9,7 @@ from collections import Counter
 from pathlib import Path
 
 from collect import has_follow_up
+from controls import validate_controls
 from observations import declaration_paths, facts
 from observe import BASE, BUDGET_CASE, FIXTURE_USER, PINS, TASK, script_for
 from variants import RESUMES
@@ -62,6 +63,7 @@ def expected(case):
 
 def requests(case, row, side):
     keys, script = expected(case)
+    validate_controls(row)
     if "fixture_user" in row:
         keys["fixture_user"] = FIXTURE_USER
     if (
@@ -188,6 +190,8 @@ def completed(case, row):
 def compare(case, ref, candidate):
     left = requests(case, ref, "reference")
     right = requests(case, candidate, "candidate")
+    if ref.get("pair") != candidate.get("pair"):
+        raise ValueError(f"{case}: mismatched control inputs")
     if ref.get("fixture_user") != candidate.get("fixture_user"):
         raise ValueError(f"{case}: mismatched fixture user settings")
     if ref["before"] != candidate["before"]:
@@ -228,6 +232,8 @@ def provenance(row, side):
         }[field]
         if not re.fullmatch(pattern, row[field]):
             raise ValueError("invalid build identity")
+    if "control_mode" in row:
+        fields = (*fields, "control_mode")
     if "fixture_user" in row:
         fields = (*fields, "fixture_user")
     return {k: row[k] for k in (*fields, "platform", "arch")}
@@ -245,6 +251,8 @@ def report(references, candidates, *, tool_outputs=False):
     families = {}
     details = {}
     builds = {}
+    labels = {}
+    modes = set()
     for spec in SCOPE["cases"]:
         case, style = spec["case_id"], spec["style"]
         _, script = expected(case)
@@ -275,7 +283,9 @@ def report(references, candidates, *, tool_outputs=False):
         )
         trials = []
         repeated = {"reference": [], "candidate": []}
-        for reference, candidate in zip(references, candidates, strict=True):
+        for number, (reference, candidate) in enumerate(
+            zip(references, candidates, strict=True)
+        ):
             pair = {}
             trial = {}
             for side, directory in (("reference", reference), ("candidate", candidate)):
@@ -299,6 +309,14 @@ def report(references, candidates, *, tool_outputs=False):
                         f"{case}: mixed builds, platforms or fixture users"
                     )
                 calls = requests(case, row, side)
+                modes.add(row.get("control_mode"))
+                if len(modes) > 1:
+                    raise ValueError("cannot pool stock and controlled trials")
+                if "pair" in row:
+                    if labels.setdefault(number, row["pair"]) != row["pair"]:
+                        raise ValueError("mixed control inputs within one trial")
+                    if len(set(labels.values())) != len(labels):
+                        raise ValueError("reused control inputs across trials")
                 trial[side] = {
                     "status": "completed" if completed(case, row) else "observed",
                     "facts": facts(row, calls),

@@ -44,6 +44,12 @@ RUNNER = (
     "recorder/privacy.py",
     "recorder/runner.py",
 )
+CONTROL_RUNNER = (
+    "live/controls.py",
+    "live/freehand_controls.py",
+    "live/pi_controls.py",
+    "live/pi_shell.py",
+)
 BOOTSTRAP = """
 import io, json, sys, tempfile, zipfile
 from pathlib import Path
@@ -56,12 +62,13 @@ with stage as folder:
     sys.path.insert(0, str(root / "live"))
     import observe
     case = (root / "scenario").read_text()
-    row = observe.run(case, staging=stage)
+    pair = (root / "pair").read_text() if (root / "pair").is_file() else None
+    row = observe.run(case, staging=stage, pair=pair)
     print(json.dumps(row))
 """
 
 
-def reference_bundle(case):
+def reference_bundle(case, pair=None):
     """Send verified fixture bytes, never a checkout or a directory archive."""
     if Path(case).name != case or not case.startswith(("fh.", "pi.")):
         raise ValueError("invalid fixture name")
@@ -84,6 +91,10 @@ def reference_bundle(case):
 
         for module in RUNNER:
             add_file(module)
+        if pair is not None:
+            for module in CONTROL_RUNNER:
+                add_file(module)
+            archive.writestr("pair", pair)
         record = json.loads(add_file(fixture / "run.json"))
         if record["case_id"] != case:
             raise ValueError("inconsistent fixture")
@@ -98,7 +109,7 @@ def reference_bundle(case):
     return data.getvalue()
 
 
-def docker_reference(case, image):
+def docker_reference(case, image, pair=None):
     command = [
         "docker",
         "run",
@@ -113,6 +124,7 @@ def docker_reference(case, image):
         "--memory=1024m",
         "--tmpfs",
         "/tmp:rw,size=192m",
+        *(["--tmpfs", "/private/tmp:rw,size=192m,mode=1777"] if pair else []),
         "--interactive",
         image,
         "python3",
@@ -123,7 +135,7 @@ def docker_reference(case, image):
     ]
     result = subprocess.run(
         command,
-        input=reference_bundle(case),
+        input=reference_bundle(case, pair),
         capture_output=True,
         timeout=660 if case == BUDGET_CASE else 110,
         check=True,
@@ -131,13 +143,22 @@ def docker_reference(case, image):
     return json.loads(result.stdout)
 
 
-def collect(side, output, cases, bins, revision):
+def collect(side, output, cases, bins, revision, *, pair=None):
+    if pair is not None:
+        from controls import Controls
+
+        eligible = set(selected(tool_outputs=True))
+        for case in cases:
+            if case not in eligible:
+                raise ValueError("control inputs require an observable tool script")
+            Controls(pair, case)
     if side == "reference":
         image = subprocess.check_output(
             ["docker", "image", "inspect", IMAGE, "--format", "{{.Id}}"], text=True
         ).strip()
     else:
-        binaries = {"fh": bins / "trogonai-freehand", "pi": bins / "trogonai-pi"}
+        prefix = "controlled" if pair else "trogonai"
+        binaries = {"fh": bins / f"{prefix}-freehand", "pi": bins / f"{prefix}-pi"}
         digests = {}
         for style, binary in binaries.items():
             with binary.open("rb") as f:
@@ -146,11 +167,11 @@ def collect(side, output, cases, bins, revision):
     for case in cases:
         try:
             if side == "reference":
-                row = docker_reference(case, image)
+                row = docker_reference(case, image, pair)
                 row["image"] = image
             else:
                 style = case.split(".")[0]
-                row = run(case, binaries[style].resolve())
+                row = run(case, binaries[style].resolve(), pair=pair)
                 row["candidate_revision"] = revision
                 row["binary_sha256"] = digests[style]
             if (
@@ -183,7 +204,13 @@ def main():
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--tool-outputs", action="store_true")
     scope.add_argument("--case", action="append", choices=list(selected()))
+    parser.add_argument(
+        "--pair",
+        help="opt into controlled host inputs with a fresh 32-hex label shared by one pair",
+    )
     args = parser.parse_args()
+    if args.pair is not None and not (args.tool_outputs or args.case):
+        parser.error("--pair requires --tool-outputs or an explicit --case")
     if args.side == "candidate" and (
         not args.bin_dir or not args.revision or sys.platform != "darwin"
     ):
@@ -195,6 +222,7 @@ def main():
         args.case or list(selected(tool_outputs=args.tool_outputs)),
         args.bin_dir,
         args.revision,
+        pair=args.pair,
     )
 
 

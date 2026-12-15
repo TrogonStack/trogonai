@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from observe import config
+from pi_shell import install_shell
 from variants import RESUMES
 
 SESSION_MARKER = b"TROGONAI_SESSION_ID="
@@ -35,7 +36,33 @@ def resume_native(cmd, stderr, task):
     return [*cmd[:-3], "--resume", markers[0].decode("ascii"), "--", task]
 
 
-def confined(binary, home, private, work, api):
+def bash_files():
+    # The system Bash 3 and the reference Bash 5 export variables in different orders.
+    prefix = Path("/opt/homebrew")
+    cellar = (prefix / "Cellar").resolve(strict=True)
+    files = []
+    for package, name in (
+        ("bash", "bin/bash"),
+        ("readline", "lib/libreadline.8.dylib"),
+        ("readline", "lib/libhistory.8.dylib"),
+        ("ncurses", "lib/libncursesw.6.dylib"),
+        ("gettext", "lib/libintl.8.dylib"),
+    ):
+        path = (prefix / "opt" / package / name).resolve(strict=True)
+        versions = cellar / package
+        if (
+            not path.is_file()
+            or path.parent.parent.parent != versions
+            or path.parent.name != Path(name).parent.name
+        ):
+            raise ValueError("unexpected Bash installation")
+        if package == "bash" and not path.parent.parent.name.startswith("5."):
+            raise ValueError("controlled Pi requires Bash 5")
+        files.append(path)
+    return tuple(files)
+
+
+def confined(binary, home, private, work, api, *, shell_files=()):
     target = urlsplit(api)
     if sys.platform != "darwin" or target.hostname != "127.0.0.1" or not target.port:
         raise ValueError("the native adapter requires macOS and a loopback recorder")
@@ -55,8 +82,13 @@ def confined(binary, home, private, work, api):
            (subpath (param "TEMP")) (literal "/dev/null"))
     (allow network-outbound (remote ip "localhost:PORT"))
     """.replace("PORT", str(target.port))
+    grants = []
+    for index, path in enumerate(shell_files):
+        grants.extend(["-D", f"BASH{index}={path}"])
+        policy += f'\n(allow file-read* (literal (param "BASH{index}")))'
     return [
         "/usr/bin/sandbox-exec",
+        *grants,
         "-D",
         "BINARY=" + str(Path(binary).resolve()),
         "-D",
@@ -75,7 +107,9 @@ def confined(binary, home, private, work, api):
     ]
 
 
-def native(binary, home, private, work, api, model, record, env, task):
+def native(
+    binary, home, private, work, api, model, record, env, task, *, controlled=False
+):
     config(
         home / ".trogonai-agent/settings.json",
         {
@@ -118,7 +152,11 @@ def native(binary, home, private, work, api, model, record, env, task):
         TROGONAI_AGENT_AUTO_UPGRADE="0",
         TROGONAI_AGENT_BENCH="1",
     )
-    cmd = confined(binary, home, private, work, api)
+    shell_files = ()
+    if controlled and record["case_id"].startswith("pi."):
+        shell_files = bash_files()
+        install_shell(private, env, shell_files[0])
+    cmd = confined(binary, home, private, work, api, shell_files=shell_files)
     if record["case_id"] in RESUMES:
         return [*cmd, "--print-session-id", "--", task]
     return [*cmd, task]

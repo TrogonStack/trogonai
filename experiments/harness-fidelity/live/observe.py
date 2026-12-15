@@ -202,12 +202,16 @@ def _session_record(parent, name):
         return record if isinstance(record, dict) else None
 
 
-def shell_session(home, cwd, style, *, reference):
+def shell_session(home, cwd, style, *, reference, controlled=False):
     """Bind shell values to a single session created in the restored home."""
     if not reference:
         parts = (".trogonai-agent", "sessions")
         pattern = r"([A-Za-z0-9_-]{12})"
         log = "events.jsonl"
+    elif controlled and style == "fh":
+        parts = (".trogonai-agent", "sessions")
+        pattern = r"([0-9a-f]{5}-[0-9a-f]{6})"
+        log = "session.json"
     elif style == "fh":
         parts = ("sessions",)
         pattern = r"([0-9]{8}-[0-9]{6}-[0-9a-f]{6})"
@@ -415,7 +419,7 @@ def require_reference_container(staging):
         )
 
 
-def run(case, binary=None, *, staging=None):
+def run(case, binary=None, *, staging=None, pair=None):
     if Path(case).name != case or case.split(".")[0] not in PINS:
         raise ValueError("unknown scenario")
     source = BASE / "cases/fixtures" / case
@@ -428,7 +432,17 @@ def run(case, binary=None, *, staging=None):
     check_script(replies)
     if binary is None:
         require_reference_container(staging)
-    with tempfile.TemporaryDirectory(dir="/private/tmp" if binary else None) as tmp:
+    controls = None
+    if pair is not None:
+        from controls import MODE, Controls
+
+        controls = Controls(pair, case)
+    directory = (
+        controls.directory()
+        if controls
+        else tempfile.TemporaryDirectory(dir="/private/tmp" if binary else None)
+    )
+    with directory as tmp:
         root = Path(tmp).resolve()
         home, work, cwd = _restore_inputs(root, source / "tree", record)
         if staging is not None:
@@ -464,6 +478,8 @@ def run(case, binary=None, *, staging=None):
         try:
             if binary is None:
                 cmd = reference(style, home, work, api, model, record, env)
+                if controls:
+                    cmd = controls.reference(cmd, home, cwd, private, env)
             else:
                 from candidate import (
                     SESSION_MARKER,
@@ -472,7 +488,20 @@ def run(case, binary=None, *, staging=None):
                     resume_native,
                 )
 
-                cmd = native(binary, home, private, work, api, model, record, env, TASK)
+                cmd = native(
+                    binary,
+                    home,
+                    private,
+                    work,
+                    api,
+                    model,
+                    record,
+                    env,
+                    TASK,
+                    controlled=controls is not None,
+                )
+                if controls:
+                    cmd = controls.candidate(cmd, binary)
             if env.get("LOGNAME") != FIXTURE_USER or env.get("USER") != FIXTURE_USER:
                 raise ValueError("inconsistent fixture user")
             before = file_state(work)
@@ -550,12 +579,18 @@ def run(case, binary=None, *, staging=None):
             result["model_output_limit"] = model_output_limit(
                 record["model"]["context_window"]
             )
-        if case in {"fh.bash.login-shell", "pi.bash.session-env"}:
+        if controls:
+            result["control_mode"] = MODE
+            result["pair"] = pair
+            result["shell_session"] = controls.evidence(
+                home, cwd, binary is None, shell_session
+            )
+        elif case in {"fh.bash.login-shell", "pi.bash.session-env"}:
             result["shell_session"] = shell_session(
                 home, cwd, style, reference=binary is None
             )
         if case in {"fh.bash.output-recovery", "pi.bash.tail-recovery"}:
-            if binary is None:
+            if binary is None and not controls:
                 result["session_recovery"] = recovery_files(
                     private if style == "pi" else home, style
                 )
