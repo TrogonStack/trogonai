@@ -5,6 +5,10 @@
 //! `#[ignore]` cannot be decided at run time, so each of those tests is
 //! `#[cfg_attr(trogonai_missing_tool_components, ignore = "..")]`: without the
 //! components it lands in the runner's skipped column, never in passed.
+//!
+//! A run that must not skip them (the pull request job that runs this crate's
+//! tests) sets `TROGONAI_REQUIRE_TOOL_COMPONENTS`, and then a missing component
+//! fails this build script instead of setting the cfg.
 
 use std::io::{self, Write};
 use std::path::Path;
@@ -41,12 +45,28 @@ fn main() -> io::Result<()> {
 
     let mut directives = io::stdout().lock();
     writeln!(directives, "cargo:rerun-if-env-changed=TROGONAI_HARNESS_COMPONENTS_DIR")?;
+    writeln!(
+        directives,
+        "cargo:rerun-if-env-changed=TROGONAI_REQUIRE_TOOL_COMPONENTS"
+    )?;
     writeln!(directives, "cargo:rerun-if-changed={}", directory.display())?;
     writeln!(
         directives,
         "cargo:rustc-check-cfg=cfg(trogonai_missing_tool_components)"
     )?;
-    if !ARTIFACTS.iter().all(|artifact| directory.join(artifact).is_file()) {
+    let missing: Vec<&str> = ARTIFACTS
+        .iter()
+        .copied()
+        .filter(|artifact| !directory.join(artifact).is_file())
+        .collect();
+    if !missing.is_empty() {
+        if env::var_os("TROGONAI_REQUIRE_TOOL_COMPONENTS").is_some() {
+            return Err(io::Error::other(format!(
+                "TROGONAI_REQUIRE_TOOL_COMPONENTS is set but {} is missing {}; build them with `mise run harness:file-tool-components`",
+                directory.display(),
+                missing.join(", ")
+            )));
+        }
         writeln!(directives, "cargo:rustc-cfg=trogonai_missing_tool_components")?;
         writeln!(
             directives,
