@@ -11,6 +11,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::DispatchSigner;
 
+mod cpu_limit_support;
 mod image_support;
 #[path = "targeted_process_support/snapshot.rs"]
 mod snapshot;
@@ -118,6 +119,9 @@ async fn event_barrier(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody() -> anyhow::Result<()> {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let nats = Nats::start().await?;
     let directory = tempfile::tempdir()?;
     let signer = targeted_process_support::signer()?;

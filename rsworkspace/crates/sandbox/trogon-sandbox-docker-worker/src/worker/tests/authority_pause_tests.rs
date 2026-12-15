@@ -114,10 +114,16 @@ async fn docker_manual_pause_is_preserved(preexisting_pause: bool) -> anyhow::Re
 
 #[tokio::test]
 async fn authority_reclaim_does_not_resume_a_container_already_paused_by_the_user() -> anyhow::Result<()> {
+    if !crate::support_tests::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     docker_manual_pause_is_preserved(true).await
 }
 
 #[tokio::test]
 async fn authority_reclaim_preserves_a_user_pause_made_after_the_guard_froze_the_container() -> anyhow::Result<()> {
+    if !crate::support_tests::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     docker_manual_pause_is_preserved(false).await
 }

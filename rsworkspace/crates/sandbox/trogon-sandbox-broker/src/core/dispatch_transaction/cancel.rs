@@ -128,6 +128,13 @@ impl BrokerCore {
             )
             .await
             .map_err(DispatchTransactionError::bus)?;
+        // A refusal replaces the cleanup response, so decode it first; otherwise it surfaces as a missing `outcome`.
+        if let Some(refusal) = trogon_sandbox_protocol::DispatchAuthRefusal::from_reply(&reply) {
+            return Err(DispatchTransactionError::CleanupRefused {
+                code: refusal.code().to_owned(),
+                message: refusal.message().to_owned(),
+            });
+        }
         let receipt: ProviderCleanupResponse = serde_json::from_slice(&reply)?;
         let confirmed = matches!(
             receipt,
