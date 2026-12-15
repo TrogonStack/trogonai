@@ -19,6 +19,7 @@ mod enqueue;
 mod gateway_ingress;
 mod github_automation;
 mod inbox;
+mod insights;
 mod issue_artifacts;
 mod issue_catalog;
 mod issue_comments;
