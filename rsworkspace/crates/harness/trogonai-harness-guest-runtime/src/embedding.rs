@@ -141,6 +141,8 @@ impl SessionObserver for Journal {
 }
 
 pub struct Session {
+    #[cfg(feature = "durable-bound-worker")]
+    profile: crate::host_provider::BoundRequestProfile,
     pub(super) runtime: LiveRuntime,
     pub(super) journal: Rc<Journal>,
     #[cfg(feature = "durable-worker")]
@@ -263,6 +265,8 @@ async fn open_session(
     #[cfg(feature = "durable-worker")]
     let runtime = Rc::new(runtime);
     Ok(wit::Session::new(Session {
+        #[cfg(feature = "durable-bound-worker")]
+        profile: component.profile,
         runtime,
         journal,
         #[cfg(feature = "durable-worker")]
@@ -345,6 +349,8 @@ impl Session {
         let runtime = Rc::new(runtime);
         Ok(Self {
             runtime,
+            #[cfg(feature = "durable-bound-worker")]
+            profile: component.profile,
             journal,
             #[cfg(feature = "durable-worker")]
             bound: RefCell::new(bound),
@@ -419,6 +425,10 @@ impl wit::GuestSession for Session {
     }
 
     async fn prompt(&self, request_id: String, text: String, images: Vec<wit::EmbeddedImage>) -> wit::CommandResult {
+        #[cfg(feature = "durable-bound-worker")]
+        if self.profile.admit_prompt(&text, !images.is_empty()).is_err() {
+            return rejected(request_id, "expected a single managed text prompt".into());
+        }
         let images = match resolve_images(images, &self.pending_images).await {
             Ok(images) => images,
             Err(message) => return rejected(request_id, message),

@@ -931,11 +931,33 @@ until the operation ends. Dropping the final grant handle revokes open streams.
    UUID and checks the audience, exact driver version, definition digest
    and translation contract. It also checks that the model name, 64 KiB
    of answer text and 1 KiB of metadata fit in one Session fact.
-   Retain the concrete backend in an `Arc` for recovery. Pass a clone as an
-   `Arc<dyn HostProviderBackend>` to the Wasmtime `HostProviderService`.
-   Keep the host lease, scope and policy checks in place.
-1. Send one user text message to `openai/<dated-model>` through the existing
-   host provider import. The backend refuses other models, instructions,
+   Retain the concrete backend in an `Arc` for recovery.
+1. For the bound Harness profile, identify the guest as the product
+   artifact in the launch record. Pass the `durable-bound-embed` bytes and
+   the SHA-256 from the trusted release registry to
+   `headless::ManagedComponent::compile`. It checks the bytes before
+   compiling them. The supervisor and launch authority must agree on that
+   measurement in Ready evidence. The host rejects a guest whose digest
+   differs from the product approved for this attempt.
+1. Call `headless::run_managed_component` with that guest and a
+   `HostState` scoped to the authenticated Session. Leave its provider slot empty. Pass a
+   `ManagedTurn` with a clone of the backend, the host lease and clock,
+   the recorded prompt and an optional timeout. The host obtains the model
+   and binding from the backend. A replacement grant for the same operation
+   retains that binding. Another turn or writer gets a different binding.
+   Hosts that drive the guest directly can use `HostProviderService::managed`
+   with their store scope and independently measured product digest.
+   Set `providerRequestProfile` to
+   `managed-user-text-v1` in the guest configuration. The headless runner
+   selects this profile automatically. Managed backends refuse the unbound import.
+1. Use this profile only for a plain text turn. The guest sends the single
+   user message to `openai/<dated-model>`. Before the agent adds context,
+   the guest records the submitted UTF-8 byte length and hash. It verifies
+   the original text at that boundary and excludes appended context notes,
+   the local instruction prefix, tool catalog and generation defaults.
+   Do not use this profile for a workflow that relies on system instructions
+   or tool calls. The backend requires the recorded prompt
+   digest to match and refuses other models, instructions,
    conversation history, images, tools and generation overrides. A request
    deadline can shorten the grant lifetime for this turn. The host admission
    hook runs after serialization and before dispatch. A second submission
@@ -996,14 +1018,38 @@ round-trips as malformed. A guest turn that stops with an error does
 not establish that the provider rejected the request. Check the sealed
 Session outcome before deciding how to recover.
 
+### Exercise a managed turn locally
+
+Run these commands from the repository root with Docker available.
+The local provider serves a fixed response over TLS. The test uses
+temporary custody and JetStream services and makes no paid model request.
+
+```sh
+mise run harness:components
+cd rsworkspace
+mise exec -- env TROGONAI_AGENT_SKIP_COMPONENT_TESTS=0 \
+  TROGONAI_AGENT_ALLOW_STALE_COMPONENTS=0 \
+  cargo test --locked -p trogon-provider-gateway --lib \
+  managed_session_delivers_through_bound_guest -- --ignored --nocapture
+```
+
+Check the component provenance in the test output and require one passing
+test. The ordinary gateway suite exercises the host service without
+loading the guest. The explicit test loads the compiled guest and checks
+the assistant output, the sealed Session result and one credential release
+for that generation. Two more turns stop after the provider receives the
+request, one by revoking the host lease and one by interrupting the guest.
+Both leave delivery unresolved and block a second dispatch.
+
 The local Session test uses `SealedSessionFactCodec` with in-memory key
 management. It verifies that a key service outage blocks Ready verification
 and that a new backend can recover an interrupted completion write after
 the original backend is dropped. It reopens the journal with the same
 in-memory key authority and confirms a single append without another release.
-It runs the validator against a TLS provider fixture, checks the receipt
-in JetStream, activates the connection, and sends a streaming request
-through the Rust backend. The validator and model service
+It runs the validator against a TLS provider fixture, recovers a signed-in
+validation receipt by its linked ID, confirms activation by command ID
+after discarding the response and sends a streaming request through the
+managed backend. The validator and model service
 use distinct runtime identities and the same pinned credential version in
 the in-memory custody service. The signed-in Console test separately
 interrupts validation after saving the receipt ID. It checks that a retry

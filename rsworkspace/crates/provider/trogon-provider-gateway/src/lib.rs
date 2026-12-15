@@ -1,6 +1,10 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
 #[cfg(test)]
+#[path = "../../../harness/trogonai-harness-wasmtime-host/tests/support/artifacts.rs"]
+mod guest_artifacts;
+
+#[cfg(test)]
 mod test_registration;
 
 mod health;

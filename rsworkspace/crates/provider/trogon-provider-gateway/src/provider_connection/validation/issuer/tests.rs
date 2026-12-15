@@ -224,6 +224,7 @@ async fn validates_a_pending_route_and_issues_the_attested_credential_version() 
         &validator,
         &route,
         revision,
+        None,
         (listener, connector, acceptor),
         |bearer| !bearer.is_empty(),
     )
@@ -287,6 +288,7 @@ pub(in crate::provider_connection::validation) async fn local_probe<N: RequestCl
     validator: &OpenAiResponsesValidator<N, C>,
     route: &ModelCredentialBinding,
     revision: StreamPosition,
+    command: Option<CommandId>,
     (listener, connector, acceptor): (TcpListener, TlsConnector, TlsAcceptor),
     matches: impl FnOnce(&str) -> bool,
 ) -> ProviderValidationId
@@ -296,14 +298,19 @@ where
     let address = listener.local_addr().unwrap();
     let serve = serve_probe(listener, acceptor, &validator.approved.served_model, matches);
     let checks = std::cell::Cell::new(0);
+    let linked = std::cell::OnceCell::new();
     let probe = validator.probe_and_issue(
         route,
         |current| {
             checks.set(checks.get() + 1);
             std::future::ready(current == revision)
         },
-        None,
-        |_| std::future::ready(true),
+        command,
+        |id| {
+            assert_eq!(checks.get(), 3);
+            linked.set(id).unwrap();
+            std::future::ready(true)
+        },
         |uri| async move {
             Ok(ProviderTransport::for_local_tls_fixture(
                 uri,
@@ -319,8 +326,15 @@ where
     })
     .await
     .unwrap();
-    assert_eq!(checks.get(), 3);
-    id
+    if command.is_some() {
+        assert_eq!(checks.get(), 4);
+        // Recover by the ID captured before publication, as after a lost validation response.
+        linked.into_inner().unwrap()
+    } else {
+        assert_eq!(checks.get(), 3);
+        assert!(linked.get().is_none());
+        id
+    }
 }
 
 pub(in crate::provider_connection::validation) fn validator_registration(

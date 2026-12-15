@@ -15,9 +15,11 @@ use trogon_std::time::SystemClock;
 use trogonai_harness_contracts::provider::{
     EventStream, ProviderAdmission, ProviderError, ProviderRequest, RequestOptions, StreamEvent, ToolChoice,
 };
-use trogonai_harness_gateway::{HostProviderBackend, PRIMARY_MAX_TEXT_BYTES, primary_text_stream};
+use trogonai_harness_gateway::{
+    HostProviderBackend, ManagedProviderRegistration, PRIMARY_MAX_TEXT_BYTES, primary_text_stream,
+};
 use trogonai_harness_host::http::HttpError;
-use trogonai_harness_types::{Message, ModelId};
+use trogonai_harness_types::{ContentHash, HostProviderBinding, Message, ModelId};
 
 use super::super::{PrimaryCompletionJournal, SupervisorReady, journal::Scope};
 use super::*;
@@ -84,6 +86,35 @@ where
     }
 }
 
+impl<S, A, C, E, L: ReadyLaunchAuthority, P> PrimaryBackend<PrimaryGrant<S, A, C, E, L, P>> {
+    fn operation_digest(&self, domain: &[u8]) -> [u8; 32] {
+        let grant = &self.grant;
+        // A replacement grant has a new ticket ID. Bind the stable evidence
+        // and both principals, never the ticket ID or an ephemeral lease.
+        let mut hash = Sha256::new();
+        for part in [
+            domain,
+            &grant.ticket.ready_digest,
+            &self.prompt_digest,
+            grant.route.credential.credential_digest().as_bytes(),
+            &grant.route.credential.version().get().to_be_bytes(),
+            &grant.ticket.route_digest,
+            &grant.ticket.selection_digest,
+            grant.route.identity.plan_digest(),
+            grant.route.launch.attempt.as_bytes(),
+            grant.ticket.audience.as_str().as_bytes(),
+            grant.reader.to_string().as_bytes(),
+            self.operation.outcome_writer.to_string().as_bytes(),
+            self.operation.turn_id.as_bytes(),
+            self.model.as_str().as_bytes(),
+        ] {
+            hash.update((part.len() as u64).to_be_bytes());
+            hash.update(part);
+        }
+        hash.finalize().into()
+    }
+}
+
 fn denied() -> ProviderError {
     ProviderError::Unauthorized("managed model access denied".into())
 }
@@ -136,6 +167,18 @@ where
     L::Lease: 'static,
     P: SessionAdmissionLease + 'static,
 {
+    fn managed_registration(&self) -> Result<Option<ManagedProviderRegistration>, ProviderError> {
+        self.grant.lifetime.require_live().map_err(|_| denied())?;
+        let mut hash = Sha256::new();
+        hash.update(self.operation_digest(b"trogonai.primary-host-binding.v1"));
+        hash.update(self.invocation_id.as_bytes());
+        Ok(Some(ManagedProviderRegistration {
+            product_digest: ContentHash::from_bytes(self.grant.route.launch.product_artifact_digest),
+            binding: HostProviderBinding::new(ContentHash::from_bytes(hash.finalize().into())),
+            model: self.model.clone(),
+        }))
+    }
+
     async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {
         self.grant
             .revalidate_invocation(self.invocation_id)

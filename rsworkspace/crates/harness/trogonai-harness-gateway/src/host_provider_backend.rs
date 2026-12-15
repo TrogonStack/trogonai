@@ -3,13 +3,30 @@ use trogonai_harness_contracts::provider::{
     EventStream, ProviderAdmission, ProviderError, ProviderRequest, StreamProvider,
 };
 use trogonai_harness_host::http::HttpTransport;
-use trogonai_harness_types::ModelId;
+use trogonai_harness_types::{ContentHash, HostProviderBinding, ModelId};
 
 use crate::{CatalogEntry, GatewayProvider};
+
+/// Host-owned identity of a backend restricted to the bound provider import.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManagedProviderRegistration {
+    /// Stable identity across renewals of the same approved operation.
+    pub binding: HostProviderBinding,
+    /// Product artifact pinned by the authenticated launch.
+    pub product_digest: ContentHash,
+    /// The only model admitted for this operation.
+    pub model: ModelId,
+}
 
 /// Backend contract whose implementation owns credentials and wire serialization.
 #[async_trait]
 pub trait HostProviderBackend: Send + Sync {
+    /// Managed backends require an exact registration. Withdrawal is an
+    /// error, never a downgrade to an unrestricted backend.
+    fn managed_registration(&self) -> Result<Option<ManagedProviderRegistration>, ProviderError> {
+        Ok(None)
+    }
+
     /// Models available through this credential-owning backend.
     async fn models(&self) -> Result<Vec<ModelId>, ProviderError>;
 

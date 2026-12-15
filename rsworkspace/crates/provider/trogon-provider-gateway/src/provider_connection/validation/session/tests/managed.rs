@@ -44,6 +44,7 @@ impl ReadyLaunchAuthority for LaunchOwner {
 type Routes = SessionRoutes<JetStreamReadyEvidenceReader, LaunchOwner>;
 
 pub(super) struct ManagedSession {
+    guest: Option<ManagedComponent>,
     js: Context,
     pub(super) history: History,
     digest: wire::Digest,
@@ -58,6 +59,7 @@ impl ManagedSession {
         project: &str,
         route: ResolvedModelRoute,
         provider: ProviderConnectionHistory,
+        guest: Option<ManagedComponent>,
     ) -> (Self, Routes) {
         let (admission, command, plan) = plan::managed(project, route);
         let mut history = History::create(js, tenant, admission, &command).await;
@@ -84,7 +86,10 @@ impl ManagedSession {
             start_digest: Sha256::digest(started).into(),
             host_artifact_digest: Sha256::digest(b"host").into(),
             supervisor_artifact_digest: Sha256::digest(b"supervisor").into(),
-            product_artifact_digest: Sha256::digest(b"product").into(),
+            product_artifact_digest: *guest
+                .as_ref()
+                .map_or_else(|| ContentHash::of(b"product"), ManagedComponent::digest)
+                .as_bytes(),
             adapter_artifact_digest: Sha256::digest(b"adapter").into(),
             supervisor_key: signer.verifying_key(),
             confirmation_key: key.public_key(),
@@ -144,6 +149,7 @@ impl ManagedSession {
         );
         (
             Self {
+                guest,
                 js: js.clone(),
                 history,
                 digest,

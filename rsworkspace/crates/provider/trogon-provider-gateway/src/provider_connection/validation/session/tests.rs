@@ -9,6 +9,8 @@ use async_nats::jetstream::stream::Config;
 use nkeys::KeyPair;
 use trogon_decider_runtime::CommandId;
 use trogon_nats::test_support::JetStreamTestServer;
+use trogonai_harness_types::ContentHash;
+use trogonai_harness_wasmtime_host::headless::ManagedComponent;
 use uuid::Uuid;
 
 use super::super::{
@@ -30,6 +32,22 @@ use crate::provider_connection::{
 
 #[tokio::test]
 async fn managed_session_requires_signed_ready_and_live_provider_authority() {
+    managed_session(None).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the official durable-bound-embed component and its provenance"]
+async fn managed_session_delivers_through_bound_guest() {
+    let path = crate::guest_artifacts::required_component("trogonai-durable-bound-embed.wasm")
+        .expect("managed delivery requires a compiled guest");
+    let engine = trogonai_harness_wasmtime_host::engine().unwrap();
+    let bytes = std::fs::read(path).unwrap();
+    assert!(ManagedComponent::compile(&engine, &bytes, ContentHash::of(b"other release")).is_err());
+    let guest = ManagedComponent::compile(&engine, &bytes, ContentHash::of(&bytes)).unwrap();
+    managed_session(Some(guest)).await;
+}
+
+async fn managed_session(guest: Option<ManagedComponent>) {
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let js = server.jetstream().await;
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
@@ -81,7 +99,7 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
     .unwrap();
     let provider = ProviderConnectionHistory::new(js.get_stream(stream).await.unwrap(), prefix).unwrap();
     let (mut session, mut routes) =
-        managed::ManagedSession::start(&js, &tenant, project, route.clone(), provider).await;
+        managed::ManagedSession::start(&js, &tenant, project, route.clone(), provider, guest).await;
     session.mark_ready(&routes).await;
     assert!(matches!(session.verify(&routes).await, Err(SessionRouteError::Route)));
     let pending = management.read(&tenant, &connection).await.unwrap();
@@ -113,34 +131,57 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
         custody.validator(ModelCredentialMappings::new([mapping]).unwrap()),
         approved,
     );
-    let receipt = local_probe(&validator, &pinned, revision, local_openai_fixture().await, |bearer| {
-        custody.matches(bearer)
-    })
+    let validation = CommandId::new(Uuid::new_v4());
+    let receipt = local_probe(
+        &validator,
+        &pinned,
+        revision,
+        Some(validation),
+        local_openai_fixture().await,
+        |bearer| custody.matches(bearer),
+    )
     .await;
+    drop(validator);
     custody.assert_only_validation();
     let issued = js.get_stream(PROVIDER_VALIDATION_STREAM).await.unwrap();
     assert_eq!(issued.get_info().await.unwrap().state.messages, 1);
     assert!(management.read(&tenant, &connection).await.unwrap() == pending);
     assert!(matches!(session.verify(&routes).await, Err(SessionRouteError::Route)));
-    let verified = routes
-        .stores
-        .receipts
+    let verified = ProviderValidationReceipts::open(&js)
+        .await
+        .unwrap()
         .verify(&tenant, &pending.state, revision, &receipt)
         .await
         .unwrap();
+    assert_eq!(verified.command_id(), Some(validation));
     let pin = verified.credential_pin().unwrap();
     assert_eq!(pin.version(), version);
     assert_eq!(pin.credential_digest(), &credential_digest(credential));
-    let activated = management
+    let activation = CommandId::new(Uuid::new_v4());
+    management
         .activate(
             &tenant,
-            CommandId::new(Uuid::new_v4()),
+            activation,
             revision,
             verified.expires_at(),
             ActivateProviderConnection::from_trusted_validation(connection.clone(), verified.into_validation()),
         )
         .await
         .unwrap();
+    let activated = ProviderConnectionManagement::open(js.clone(), stream, prefix)
+        .await
+        .unwrap()
+        .recover_activation(&tenant, &connection, activation, revision, &receipt)
+        .await
+        .unwrap()
+        .expect("activation must be confirmable without a second dispatch");
+    assert_eq!(
+        management.read(&tenant, &connection).await.unwrap().revision,
+        Some(activated)
+    );
+    let history = js.get_stream(stream).await.unwrap();
+    assert_eq!(history.get_info().await.unwrap().state.messages, 2);
+    custody.assert_only_validation();
     assert!(matches!(
         session.verify(&routes).await,
         Err(SessionRouteError::Credential)

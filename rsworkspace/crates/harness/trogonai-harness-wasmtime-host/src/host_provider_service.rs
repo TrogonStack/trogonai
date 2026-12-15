@@ -15,7 +15,7 @@ use trogonai_harness_contracts::provider::{
 pub use trogonai_harness_gateway::HostProviderBackend;
 use trogonai_harness_gateway::model_catalog::CatalogEntry;
 use trogonai_harness_host::clock::Clock;
-use trogonai_harness_types::{HostProviderBinding, ModelId, ProviderId, UnixMillis};
+use trogonai_harness_types::{ContentHash, HostProviderBinding, ModelId, ProviderId, UnixMillis};
 
 use crate::host_provider_adapter::{HostProviderAdmission, NativeEventProducer};
 use crate::provider_component::trogonstack::trogonai_provider::types as wit;
@@ -269,6 +269,7 @@ impl ProviderAdmission for BoundAdmission<'_> {
 /// Explicit durable authority supplied by trusted host configuration.
 #[derive(Debug, Clone)]
 pub struct DurableProviderRegistration {
+    product_digest: Option<ContentHash>,
     binding: HostProviderBinding,
     scope: StoreScope,
     allowed_model: ModelId,
@@ -279,6 +280,7 @@ impl DurableProviderRegistration {
     #[must_use]
     pub fn new(binding: HostProviderBinding, scope: StoreScope, allowed_model: ModelId) -> Self {
         Self {
+            product_digest: None,
             binding,
             scope,
             allowed_model,
@@ -353,6 +355,41 @@ impl HostProviderService {
         }
     }
 
+    /// Install one managed turn using only the registration supplied by the
+    /// backend. Measure the loaded product independently of that registration.
+    /// The host owns the store scope and may withdraw its own lease.
+    pub fn managed(
+        backend: Arc<dyn HostProviderBackend>,
+        scope: StoreScope,
+        product_digest: ContentHash,
+        lease: HostProviderLease,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, ProviderBindingError> {
+        let service = Self::new(ProviderId::Gateway, backend, lease, clock);
+        service.validate_lease()?;
+        let registration = service
+            .backend
+            .managed_registration()?
+            .ok_or(ProviderBindingError::MissingRegistration)?;
+        if product_digest != registration.product_digest {
+            return Err(ProviderBindingError::BindingMismatch);
+        }
+        Ok(service.with_durable_registration(DurableProviderRegistration {
+            binding: registration.binding,
+            scope,
+            allowed_model: registration.model,
+            product_digest: Some(product_digest),
+        }))
+    }
+
+    pub(crate) fn managed_model(&self, context: &BoundProviderContext) -> Result<&ModelId, ProviderBindingError> {
+        self.current_binding(context)?;
+        self.durable_registration
+            .as_ref()
+            .map(|registration| &registration.allowed_model)
+            .ok_or(ProviderBindingError::MissingRegistration)
+    }
+
     /// Admits the immutable backend selected by this service for explicit durable use.
     #[must_use]
     pub fn with_durable_registration(mut self, registration: DurableProviderRegistration) -> Self {
@@ -370,9 +407,25 @@ impl HostProviderService {
             .session_access()
             .map_err(|_| ProviderBindingError::PolicyDenied)?;
         self.validate_lease()?;
+        let managed = self.backend.managed_registration()?;
         let Some(registration) = &self.durable_registration else {
-            return Ok(None);
+            return if managed.is_some() {
+                Err(ProviderBindingError::MissingRegistration)
+            } else {
+                Ok(None)
+            };
         };
+        if let Some(expected) = managed {
+            if self.route != ProviderId::Gateway || expected.binding != registration.binding {
+                return Err(ProviderBindingError::BindingMismatch);
+            }
+            if expected.model != registration.allowed_model {
+                return Err(ProviderBindingError::ModelDenied);
+            }
+            if registration.product_digest != Some(expected.product_digest) {
+                return Err(ProviderBindingError::BindingMismatch);
+            }
+        }
         if registration.scope != context.scope {
             return Err(ProviderBindingError::ScopeMismatch);
         }
@@ -470,6 +523,11 @@ impl HostProviderService {
 
     /// Starts a non-buffering native stream and holds the lease until drop.
     pub async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
+        if self.backend.managed_registration()?.is_some() {
+            return Err(ProviderError::Unauthorized(
+                "managed provider requires a bound request".into(),
+            ));
+        }
         let now = self.now();
         let permit = self.lease.acquire(self.route, now).map_err(lease_provider_error)?;
         let admission = LeaseAdmission {

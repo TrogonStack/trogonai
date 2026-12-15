@@ -142,8 +142,96 @@ pub fn provider() -> Arc<dyn StreamProvider> {
     Arc::new(HostStreamProvider)
 }
 
+#[cfg(any(test, feature = "durable-bound-worker"))]
+#[derive(Clone)]
+pub(crate) enum BoundRequestProfile {
+    Agent,
+    ManagedUserText(Arc<std::sync::OnceLock<(usize, trogonai_harness_types::ContentHash)>>),
+}
+
+#[cfg(any(test, feature = "durable-bound-worker"))]
+impl BoundRequestProfile {
+    pub(crate) fn parse(configuration: Option<&[u8]>) -> Result<Self, ProviderError> {
+        let invalid = || ProviderError::BadRequest("invalid bound request profile".into());
+        let Some(bytes) = configuration else {
+            return Ok(Self::Agent);
+        };
+        let config: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+        match config.get("providerRequestProfile") {
+            None => Ok(Self::Agent),
+            Some(serde_json::Value::String(value)) if value == "managed-user-text-v1" => {
+                Ok(Self::ManagedUserText(Arc::default()))
+            }
+            Some(_) => Err(invalid()),
+        }
+    }
+
+    // Capture the submitted byte boundary before context notes are rendered.
+    // Keep only a fingerprint, scoped to this one managed operation.
+    pub(crate) fn admit_prompt(&self, text: &str, has_images: bool) -> Result<(), ProviderError> {
+        let Self::ManagedUserText(pin) = self else {
+            return Ok(());
+        };
+        if text.is_empty()
+            || has_images
+            || pin
+                .set((text.len(), trogonai_harness_types::ContentHash::of(text.as_bytes())))
+                .is_err()
+        {
+            return Err(ProviderError::BadRequest(
+                "expected a single managed text prompt".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    // The agent adds a local instruction prefix, tool catalog and model defaults.
+    // Only the original user text belongs to the approved Session operation.
+    fn project(&self, mut request: ProviderRequest) -> Result<ProviderRequest, ProviderError> {
+        let Self::ManagedUserText(pin) = self else {
+            return Ok(request);
+        };
+        let invalid = || ProviderError::BadRequest("managed turns require one user text message".into());
+        let Some(Message::User { mut content, images }) = request.messages.pop() else {
+            return Err(invalid());
+        };
+        let (len, hash) = pin.get().ok_or_else(invalid)?;
+        let (original, suffix) = content.split_at_checked(*len).ok_or_else(invalid)?;
+        if trogonai_harness_types::ContentHash::of(original.as_bytes()) != *hash
+            || !(suffix.is_empty() || suffix.starts_with("\n\n"))
+            || !images.is_empty()
+            || !request
+                .messages
+                .iter()
+                .all(|entry| matches!(entry, Message::System { .. }))
+            || !request.images.is_empty()
+            || !request.selected_dynamic.is_empty()
+            || !matches!(request.tool_choice, ToolChoice::Auto | ToolChoice::None)
+            || request.options.response_format.is_some()
+            || request.options.vision == VisionMode::Required
+        {
+            return Err(invalid());
+        }
+        content.truncate(*len);
+        Ok(ProviderRequest {
+            model: request.model,
+            messages: vec![Message::user(content)],
+            tools: Vec::new(),
+            selected_dynamic: Vec::new(),
+            tool_choice: ToolChoice::None,
+            options: trogonai_harness_contracts::provider::RequestOptions {
+                deadline: request.options.deadline,
+                retries: request.options.retries,
+                ..Default::default()
+            },
+            images: request.images,
+        })
+    }
+}
+
 #[cfg(feature = "durable-bound-worker")]
 struct BoundHostStreamProvider {
+    profile: BoundRequestProfile,
     admitted: trogonai_harness_contracts::provider::HostProviderBinding,
 }
 
@@ -163,7 +251,7 @@ impl StreamProvider for BoundHostStreamProvider {
     }
 
     async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
-        let request = request_to_wit(request)?;
+        let request = request_to_wit(self.profile.project(request)?)?;
         let reader = crate::bindings::trogonstack::trogonai_provider::host_provider_binding::stream_bound(
             encode_binding(self.admitted),
             request,
@@ -179,12 +267,15 @@ impl StreamProvider for BoundHostStreamProvider {
 }
 
 #[cfg(feature = "durable-bound-worker")]
-pub(crate) async fn required_bound_provider() -> Result<Arc<dyn StreamProvider>, ProviderError> {
+pub(crate) async fn required_bound_provider(
+    profile: BoundRequestProfile,
+) -> Result<Arc<dyn StreamProvider>, ProviderError> {
     let fixed = crate::bindings::trogonstack::trogonai_provider::host_provider_binding::current_binding()
         .await
         .map_err(error_from_wit)?
         .ok_or_else(|| ProviderError::Unauthorized("durable host-provider binding is unavailable".to_owned()))?;
     Ok(Arc::new(BoundHostStreamProvider {
+        profile,
         admitted: decode_binding(fixed),
     }))
 }

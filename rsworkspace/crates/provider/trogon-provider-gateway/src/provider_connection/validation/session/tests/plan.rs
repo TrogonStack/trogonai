@@ -180,7 +180,7 @@ impl ManagedOutcomeWriter for Owners {
                 assert_eq!(result.message.usage.input_tokens, Some(3));
                 let (expected, tokens) = match material.start.turn_id.as_str() {
                     "complete" => (format!("hi{}", "x".repeat(64 * 1024 - 2)), 4096),
-                    "recover" | "restart" => ("hi".to_owned(), 1),
+                    "host" | "recover" | "restart" => ("hi".to_owned(), 1),
                     _ => panic!("unexpected completion"),
                 };
                 assert_eq!(result.message.usage.output_tokens, Some(tokens));

@@ -219,6 +219,9 @@ impl History {
         ));
         for turn in [
             "cross-grant",
+            "host",
+            "host-withdraw",
+            "host-interrupt",
             "complete",
             "recover",
             "restart",
@@ -233,7 +236,17 @@ impl History {
             "no-input",
         ] {
             if turn != "no-input" {
-                let text = if matches!(turn, "complete" | "withdraw" | "recover" | "restart" | "oversize") {
+                let text = if matches!(
+                    turn,
+                    "host"
+                        | "host-withdraw"
+                        | "host-interrupt"
+                        | "complete"
+                        | "withdraw"
+                        | "recover"
+                        | "restart"
+                        | "oversize"
+                ) {
                     "hello"
                 } else {
                     "test"

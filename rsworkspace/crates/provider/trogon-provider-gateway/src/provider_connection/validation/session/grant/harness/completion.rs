@@ -35,29 +35,8 @@ where
         backend: &PrimaryBackend<PrimaryGrant<S, A, C, E, L, P>>,
     ) -> Self {
         let grant = &backend.grant;
-        // A replacement grant has a new ticket ID. Bind the stable evidence
-        // and both principals, never the ticket ID or an ephemeral lease.
-        let mut hash = Sha256::new();
-        for part in [
-            b"trogonai.primary-completion.v1".as_slice(),
-            &grant.ticket.ready_digest,
-            &backend.prompt_digest,
-            grant.route.credential.credential_digest().as_bytes(),
-            &grant.route.credential.version().get().to_be_bytes(),
-            &grant.ticket.route_digest,
-            &grant.ticket.selection_digest,
-            grant.route.identity.plan_digest(),
-            grant.route.launch.attempt.as_bytes(),
-            grant.ticket.audience.as_str().as_bytes(),
-            grant.reader.to_string().as_bytes(),
-            backend.operation.outcome_writer.to_string().as_bytes(),
-            backend.operation.turn_id.as_bytes(),
-            backend.model.as_str().as_bytes(),
-        ] {
-            hash.update((part.len() as u64).to_be_bytes());
-            hash.update(part);
-        }
-        let event = CommandId::derive(&backend.invocation_id, &hash.finalize()).event_id(0);
+        let context = backend.operation_digest(b"trogonai.primary-completion.v1");
+        let event = CommandId::derive(&backend.invocation_id, &context).event_id(0);
         Self {
             runtime: grant.sessions.clone(),
             writer: backend.operation.outcome_writer.clone(),

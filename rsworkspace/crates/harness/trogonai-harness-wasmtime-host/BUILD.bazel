@@ -1,6 +1,11 @@
 load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
+exports_files(
+    ["tests/support/artifacts.rs"],
+    visibility = ["//rsworkspace/crates/provider/trogon-provider-gateway:__pkg__"],
+)
+
 cargo_build_script(
     name = "trogonai-harness-wasmtime-host_bs",
     srcs = ["build.rs"],

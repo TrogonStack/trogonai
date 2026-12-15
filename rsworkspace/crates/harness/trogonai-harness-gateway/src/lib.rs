@@ -116,7 +116,7 @@ pub use history::{
     BrokenHistory, BrokenHistoryError, PENDING_TOOL_REVIEW_RESULT, UnreviewableTurn, UnreviewableTurnError,
     pending_tool_review_history, validate_tool_message_history,
 };
-pub use host_provider_backend::HostProviderBackend;
+pub use host_provider_backend::{HostProviderBackend, ManagedProviderRegistration};
 pub use marker::marked_line;
 pub use model_catalog::{
     AccessLevel, AccessMetadata, CatalogEntry, CatalogFailure, CatalogFailureError, CatalogLoader, CatalogOutcome,

@@ -1,3 +1,5 @@
+mod host;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::http::Uri;
@@ -166,7 +168,19 @@ pub(super) async fn check_backend(
     ));
     custody.assert_only_validation();
 
-    for turn in ["complete", "recover", "restart", "oversize", "withdraw"] {
+    for turn in [
+        "host",
+        "host-withdraw",
+        "host-interrupt",
+        "complete",
+        "recover",
+        "restart",
+        "oversize",
+        "withdraw",
+    ] {
+        if turn == "host-interrupt" && session.guest.is_none() {
+            continue;
+        }
         let id = grant.primary_invocation_id(turn).unwrap();
         let bound = Arc::new(grant.bind_primary(operation(turn).await).unwrap());
         let backend: Arc<dyn HostProviderBackend> = bound.clone();
@@ -208,12 +222,26 @@ pub(super) async fn check_backend(
             "oversize" => "x".repeat(64 * 1024 - 1),
             _ => String::new(),
         };
+        let lease = host::lease();
+        let interrupted = matches!(turn, "host-withdraw" | "host-interrupt");
+        let interrupt = tokio::sync::Notify::new();
+        let stopped = tokio::sync::Notify::new();
         let upstream = async {
             let (socket, _) = listener.accept().await.unwrap();
             let mut stream = acceptor.accept(socket).await.unwrap();
             let expected = serde_json::json!({"model":"gpt-4.1-2025-04-14","stream":true,"input":"hello","store":false,"max_output_tokens":4096});
             let (_, body) = read_request(&mut stream, serde_json::to_vec(&expected).unwrap().len()).await;
             assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), expected);
+            if interrupted {
+                if turn == "host-withdraw" {
+                    lease.revoke();
+                } else {
+                    interrupt.notify_one();
+                }
+                // Keep TLS open so an upstream disconnect cannot cause the failure.
+                stopped.notified().await;
+                return;
+            }
             let mut wire = String::from("data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n");
             if !suffix.is_empty() {
                 let event = serde_json::json!({"type":"response.output_text.delta","delta":suffix});
@@ -235,6 +263,38 @@ pub(super) async fn check_backend(
             stream.write_all(reply.as_bytes()).await.unwrap();
             stream.shutdown().await.unwrap();
         };
+        if turn == "host" || interrupted {
+            let fresh = issue().await.bind_primary(operation(turn).await).unwrap();
+            let registration = backend.managed_registration().unwrap().unwrap();
+            assert_eq!(registration, fresh.managed_registration().unwrap().unwrap());
+            assert_ne!(registration, refused.managed_registration().unwrap().unwrap());
+            let deliver = async {
+                host::deliver(backend, session.guest.as_ref(), lease.clone(), turn, &interrupt).await;
+                stopped.notify_one();
+            };
+            timeout(Duration::from_secs(20), async { tokio::join!(deliver, upstream) })
+                .await
+                .unwrap();
+            let outcome = evidence().await.assistant_outcome(&id.to_string());
+            if interrupted {
+                assert_eq!(outcome, None);
+                assert!(fresh.recover_completion().await.unwrap().is_none());
+                assert!(matches!(
+                    fresh.stream_admitted(prompt(), &admission).await,
+                    Err(ProviderError::OutcomeUnknown(_))
+                ));
+            } else {
+                assert_eq!(outcome, Some(AssistantOutcome::Completed));
+                assert!(matches!(fresh.models().await, Err(ProviderError::Unauthorized(_))));
+            }
+            let releases = custody.audit.releases();
+            assert_eq!(releases.len(), before + 1);
+            assert_eq!(
+                releases[before].request().correlation_id(),
+                &AuditCorrelationId::new(id.to_string()).unwrap()
+            );
+            continue;
+        }
         let (events, ()) = timeout(Duration::from_secs(15), async {
             tokio::join!(backend.stream_admitted(prompt(), &admission), upstream)
         })

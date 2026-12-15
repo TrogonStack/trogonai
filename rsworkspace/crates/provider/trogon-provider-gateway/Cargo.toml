@@ -94,4 +94,7 @@ trogon-secret-store = { workspace = true, features = ["test-support"] }
 trogon-secrets-client = { workspace = true, features = ["test-support"] }
 trogon-secrets-service = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+trogonai-harness-session = { workspace = true }
+trogonai-harness-wasmtime-host = { workspace = true }
 trogonai-proto = { workspace = true, features = ["gateway"] }
