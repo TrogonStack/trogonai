@@ -150,29 +150,37 @@ pub struct Rig {
 
 /// Removes every container this rig's provider labelled, so a test that fails or panics before its own cleanup,
 /// or leaves containers in the warm pool, does not leave them running on the shared engine. Kills first: rootless
-/// Podman's forced removal waits out the stop timeout of a process that ignores SIGTERM (#2840).
+/// Podman's forced removal waits out the stop timeout of a process that ignores SIGTERM (#2840). A pass that found
+/// containers lists again, because a lease or warm-pool start that was in flight can land after the first listing.
 impl Drop for Rig {
     fn drop(&mut self) {
+        const PASSES: usize = 3;
         let Some(owner) = self.provider.inner.owner() else {
             return;
         };
-        let Ok(listed) = std::process::Command::new("docker")
-            .args(["ps", "-aq", "--filter", &format!("label={DOCKER_LABEL_OWNER}={owner}")])
-            .output()
-        else {
-            return;
-        };
-        let ids = String::from_utf8_lossy(&listed.stdout);
-        if ids.trim().is_empty() {
-            return;
-        }
-        for verb in [["kill"].as_slice(), &["rm", "-f"]] {
-            let _ = std::process::Command::new("docker")
-                .args(verb)
-                .args(ids.split_whitespace())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
+        let filter = format!("label={DOCKER_LABEL_OWNER}={owner}");
+        for pass in 0..PASSES {
+            let Ok(listed) = std::process::Command::new("docker")
+                .args(["ps", "-aq", "--filter", &filter])
+                .output()
+            else {
+                return;
+            };
+            let ids = String::from_utf8_lossy(&listed.stdout);
+            if ids.trim().is_empty() {
+                return;
+            }
+            for verb in [["kill"].as_slice(), &["rm", "-f"]] {
+                let _ = std::process::Command::new("docker")
+                    .args(verb)
+                    .args(ids.split_whitespace())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+            if pass + 1 < PASSES {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
         }
     }
 }
