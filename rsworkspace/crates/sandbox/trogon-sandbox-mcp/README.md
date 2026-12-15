@@ -134,7 +134,7 @@ Request a lease. An image is the whole request:
 }
 ```
 
-The tenant comes from `--tenant`, so `tenant` is not an input. Whatever the call leaves out is filled in:
+The tenant comes from `--tenant`. A request may still carry `tenant` when it equals the flag; any other value is refused. Whatever the call leaves out is filled in:
 
 | Omitted | Default |
 | --- | --- |
@@ -142,7 +142,7 @@ The tenant comes from `--tenant`, so `tenant` is not an input. Whatever the call
 | `ttl_seconds` | 600 |
 | `cpu_seconds` | 300 |
 | `memory_mib` | 512 |
-| `idempotency_key` | a fresh `mcp-<16 hex digits>` key on every call; pass one to make a retry safe |
+| `idempotency_key` | a fresh `mcp-<16 hex digits>` key on every call, so an unkeyed retry after a timeout creates a second lease: pass your own key whenever the call may be retried. A key reused after its lease was cancelled returns the ended lease (#2899), so use a new key for a new lease |
 | workspace | empty |
 
 The published input schema lists every field. Anything the shorthand fields do not cover goes in `spec`, which takes the contract's `SandboxSpec` fields (for example `platform`, `network_policy`, `working_dir`, or a full `image` object):

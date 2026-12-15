@@ -24,11 +24,12 @@ use crate::{lease_plan, parse};
 #[tool_router(router = lease_router, vis = "pub(super)")]
 impl SandboxMcpServer {
     #[tool(
-        description = "Request a sandbox lease from the NATS broker. `{\"image\": \"python:3-slim\"}` is a complete request: the tenant comes from the server --tenant flag, the provider is any one with a live worker, the workspace is empty, and ttl_seconds, cpu_seconds, memory_mib and the idempotency key have defaults. Every field is in the input schema. Returns the lease id; run commands with sandbox_run_command."
+        description = "Request a sandbox lease from the NATS broker. `{\"image\": \"python:3-slim\"}` is a complete request: the tenant comes from the server --tenant flag, the provider is any one with a live worker, the workspace is empty, and ttl_seconds, cpu_seconds, memory_mib and the idempotency key have defaults. Every field is in the input schema. If the call may be retried (a timeout, a dropped connection), set idempotency_key: the default is a fresh key per call, so an unkeyed retry creates a second lease. Returns the lease id; run commands with sandbox_run_command."
     )]
     async fn sandbox_lease(&self, params: Parameters<LeaseInput>) -> JsonReply {
         self.state.require_auth()?;
         let input = params.0;
+        lease_plan::check_tenant(&input, self.state.tenant())?;
         let providers = match lease_plan::named_providers(&input)? {
             Some(providers) => providers,
             None => self.live_providers().await?,

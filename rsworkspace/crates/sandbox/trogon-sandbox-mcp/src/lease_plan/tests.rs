@@ -1,7 +1,7 @@
 use serde_json::json;
 use trogon_sandbox_contract::{ProviderKind, TenantId};
 
-use super::{build, named_providers};
+use super::{build, check_tenant, named_providers};
 use crate::inputs::lease_inputs::LeaseInput;
 use crate::testing::TestResult;
 use crate::tool_error::ToolError;
@@ -91,8 +91,23 @@ fn a_field_set_twice_is_refused() -> TestResult {
 }
 
 #[test]
-fn the_tenant_is_not_an_input() {
-    assert!(input(json!({"image": "alpine", "tenant": "other"})).is_err());
+fn the_servers_own_tenant_may_be_repeated() -> TestResult {
+    let request = request(json!({"image": "alpine", "tenant": "acme"}))?;
+    assert_eq!(request["tenant"], json!("acme"));
+    Ok(())
+}
+
+#[test]
+fn another_tenant_is_refused_and_named() -> TestResult {
+    let tenant: TenantId = "acme".parse()?;
+    let other = input(json!({"image": "alpine", "tenant": "other"}))?;
+    let error = check_tenant(&other, &tenant).err().ok_or("accepted")?;
+    assert!(matches!(error, ToolError::Rejected { field: "tenant", .. }));
+    let message = error.to_string();
+    assert!(message.contains("acme") && message.contains("other"), "{message}");
+    assert!(check_tenant(&input(json!({"image": "alpine", "tenant": "acme"}))?, &tenant).is_ok());
+    assert!(check_tenant(&input(json!({"image": "alpine"}))?, &tenant).is_ok());
+    Ok(())
 }
 
 #[test]

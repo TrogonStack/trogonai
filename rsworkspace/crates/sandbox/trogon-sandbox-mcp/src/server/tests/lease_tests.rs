@@ -110,13 +110,15 @@ async fn an_image_alone_leases_on_a_live_provider_for_the_server_tenant() -> Tes
 }
 
 #[tokio::test]
-async fn named_providers_skip_the_capability_listing_and_tenant_is_not_an_input() -> TestResult {
+async fn named_providers_skip_the_capability_listing_and_another_tenant_is_refused() -> TestResult {
     let args = json!({"image": "alpine", "provider_pref": ["docker"], "tenant": "someone-else"});
     let rejected = call("sandbox_lease", args, &LeaseResponse::Granted(granted())).await?;
     assert!(rejected.is_error());
     assert!(rejected.sent.is_empty());
 
-    let args = json!({"image": "alpine", "provider_pref": ["docker"], "idempotency_key": "k-1"});
+    assert!(rejected.text()?.contains("acme"));
+
+    let args = json!({"image": "alpine", "provider_pref": ["docker"], "tenant": "acme", "idempotency_key": "k-1"});
     let outcome = call("sandbox_lease", args, &LeaseResponse::Granted(granted())).await?;
     assert!(!outcome.is_error(), "{}", outcome.text()?);
     let [lease] = outcome.sent.as_slice() else {
@@ -200,7 +202,7 @@ async fn the_published_schema_is_the_accepted_shape() -> TestResult {
     ] {
         assert!(properties.contains_key(field), "no {field} in {schema}");
     }
-    assert!(!properties.contains_key("tenant"), "{schema}");
+    assert!(properties.contains_key("tenant"), "{schema}");
     assert_eq!(schema["additionalProperties"], json!(false), "{schema}");
     assert!(
         schema.get("required").is_none_or(|required| required == &json!([])),

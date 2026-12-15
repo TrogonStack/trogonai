@@ -10,6 +10,17 @@ use crate::fresh_hex::fresh_hex;
 use crate::inputs::lease_inputs::LeaseInput;
 use crate::tool_error::ToolError;
 
+/// Refuses a `tenant` that is not the server's: the flag decides the tenant, the input may only repeat it.
+pub(crate) fn check_tenant(input: &LeaseInput, tenant: &TenantId) -> Result<(), ToolError> {
+    match &input.tenant {
+        Some(given) if *given != tenant.to_string() => Err(ToolError::Rejected {
+            field: "tenant",
+            message: format!("this server serves tenant `{tenant}`, not `{given}`; leave `tenant` out"),
+        }),
+        _ => Ok(()),
+    }
+}
+
 /// The providers the caller named, or `None` when the server has to pick them.
 pub(crate) fn named_providers(input: &LeaseInput) -> Result<Option<Vec<ProviderKind>>, ToolError> {
     input

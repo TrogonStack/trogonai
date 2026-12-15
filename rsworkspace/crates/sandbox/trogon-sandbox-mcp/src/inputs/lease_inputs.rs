@@ -6,10 +6,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// The input of `sandbox_lease`. A request with only `image` is complete; everything else has a default. The
-/// tenant is never an input: the server's `--tenant` flag sets it.
+/// tenant comes from the server's `--tenant` flag.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LeaseInput {
+    /// Optional. Leave it out: the server's `--tenant` flag sets the tenant. A value is accepted only when it
+    /// equals that tenant, so a client written for the old contract keeps working.
+    pub tenant: Option<String>,
     /// What to boot, as an OCI image reference such as `python:3-slim` or `ghcr.io/team/app:1.0`. Required unless
     /// `spec.image` names a non-registry image (a snapshot).
     pub image: Option<String>,
@@ -34,8 +37,10 @@ pub(crate) struct LeaseInput {
     pub name: Option<String>,
     /// Whether a named lease resumes from and captures to a snapshot derived from its name. Default true.
     pub persistent: Option<bool>,
-    /// Makes a retried call return the same lease instead of creating another. Letters, digits, `-` and `_`.
-    /// Default: a fresh key per call, so a retry after a timeout can create a second lease.
+    /// Set this whenever the call may be retried (a timeout, a dropped connection): the same key returns the
+    /// same lease instead of creating a second one that leaks. Letters, digits, `-` and `_`, at most 256.
+    /// Left out, every call gets a fresh key and so a retry can create another lease. Reusing the key of a
+    /// lease that was cancelled returns that ended lease (#2899), so use a new key for a new lease.
     pub idempotency_key: Option<String>,
     /// Further `SandboxSpec` fields as a JSON object, merged over the defaults: `workspace` (default
     /// `{"empty":{}}`), `network_policy`, `platform`, `working_dir`, `user`, `mounts`, `exposed_ports` and the rest of
