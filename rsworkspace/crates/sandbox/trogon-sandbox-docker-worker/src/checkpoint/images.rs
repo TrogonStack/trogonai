@@ -17,7 +17,7 @@ use bollard::query_parameters::{ListImagesOptionsBuilder, RemoveImageOptionsBuil
 use tokio::sync::OnceCell;
 use trogon_sandbox_contract::Digest;
 
-use super::constants::TEMPORARY_REPOSITORY;
+use super::constants::{DOCKER_HUB_LIBRARY_PREFIX, TEMPORARY_REPOSITORY};
 
 /// A restored lease's hold on the image its container was created from.
 pub(crate) type CheckpointImage = Arc<OnceCell<LoadedImage>>;
@@ -65,7 +65,7 @@ impl ImageLoads {
         for tag in images
             .into_iter()
             .flat_map(|image| image.repo_tags)
-            .filter(|tag| tag.starts_with(&prefix))
+            .filter(|tag| has_scope_prefix(tag, &prefix))
         {
             let options = RemoveImageOptionsBuilder::new().build();
             match docker.remove_image(&tag, Some(options), None).await {
@@ -87,6 +87,16 @@ impl ImageLoads {
         loads.insert(digest.clone(), Arc::downgrade(&cell));
         cell
     }
+}
+
+/// Docker lists a tag as it was given, while Podman's Docker API qualifies it.
+/// Only that qualification is undone: the same name under any other registry or
+/// repository is someone else's image, even when the engine's filter returns it.
+fn has_scope_prefix(reference: &str, prefix: &str) -> bool {
+    reference
+        .strip_prefix(DOCKER_HUB_LIBRARY_PREFIX)
+        .unwrap_or(reference)
+        .starts_with(prefix)
 }
 
 pub(crate) struct LoadedImage {
@@ -121,3 +131,6 @@ impl Drop for TemporaryTag {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
