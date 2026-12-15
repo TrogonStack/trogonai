@@ -142,22 +142,6 @@ impl FirecrackerProvider {
         self.capture_active(lease_id).await?.push(&self.oci, target).await
     }
 
-    pub async fn checkpoint_to(
-        &self,
-        lease_id: &LeaseId,
-        target: &trogon_sandbox_contract::SnapshotPushTarget,
-    ) -> anyhow::Result<trogon_sandbox_contract::SnapshotReceipt> {
-        if self.snapshots.is_some() {
-            return self.checkpoint_inner(lease_id).await.map_err(Into::into);
-        }
-        anyhow::ensure!(
-            target.artifact_type == trogon_sandbox_contract::ArtifactType::FirecrackerSnapshotV1,
-            "snapshot target must use FirecrackerSnapshotV1"
-        );
-        let _gate = self.lease_gates.lock(lease_id).await;
-        self.capture_active(lease_id).await?.push(&self.oci, target).await
-    }
-
     pub(super) async fn capture_active(&self, lease_id: &LeaseId) -> anyhow::Result<crate::snapshot::LocalSnapshot> {
         let snapshot = {
             let active = self.active.lock().await;

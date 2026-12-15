@@ -46,6 +46,9 @@ use trogonai_harness_types::{ToolCall, ToolCallId, ToolName, UnixMillis};
 /// something stopped bounding at all -- rather than on ordinary scheduling
 /// noise.
 const EXIT_BUDGET: Duration = Duration::from_secs(8);
+/// Hang guard for a whole multi-turn scenario. Waits for a state run until
+/// it; only `EXIT_BUDGET` and the explicit `until_within` budgets are claims.
+const SCENARIO_WATCHDOG: Duration = Duration::from_secs(45);
 
 fn declare_local_mcp_server(home: &Path, args: &[&str]) {
     let settings = serde_json::json!({"mcp":{"wire":{
@@ -782,10 +785,13 @@ fn unavailable_owner_scenario(test: &str, yield_time_ms: u64, permission: OwnerP
         ("TROGONAI_AGENT_TERMINAL_HOST_IDLE_MS", "30000"),
         ("TROGONAI_AGENT_TERMINAL_TEST_OWNER_PRESENCE", "unavailable"),
     ];
-    let workflow_deadline = std::time::Instant::now() + pty_harness::CHILD_TIMEOUT;
-    let pty = AcceptancePty::start_with_environment(test, &profile, &["tui"], &environment);
+    // The tool yields for `yield_time_ms` before the turn can answer, so the
+    // default 12 s watchdog left a 6 s yield about 6 s for startup and two
+    // provider turns, which a loaded machine misses. The watchdog is only a
+    // hang guard here; the claims are the owner-presence checks below.
+    let pty = AcceptancePty::start_with_watchdog(test, &profile, &["tui"], &environment, SCENARIO_WATCHDOG);
     let mut terminal = UnavailableOwnerTerminal::new(pty, profile.home());
-    let workflow = pty_harness::WorkflowWait::capture(terminal.terminal(), workflow_deadline);
+    let workflow = pty_harness::WorkflowWait::capture(terminal.terminal(), terminal.terminal().deadline());
     let pty = terminal.terminal_mut();
     pty.submit("Start the heartbeat.");
     if matches!(permission, OwnerPermission::Ask) {
@@ -1334,7 +1340,7 @@ fn registered_exit_and_timeout_matrix(test: &str, tty: bool) {
         &profile,
         &["tui"],
         pty_harness::HOST_IDLE_ENVIRONMENT,
-        Duration::from_secs(45),
+        SCENARIO_WATCHDOG,
     );
     let workspace = profile.home().join("workspace");
     pty.submit("Run the command that exits with status 37.");
@@ -1433,7 +1439,7 @@ fn registered_silent_and_stop_matrix(test: &str, tty: bool) {
         &profile,
         &["tui"],
         pty_harness::HOST_IDLE_ENVIRONMENT,
-        Duration::from_secs(45),
+        SCENARIO_WATCHDOG,
     );
     let workspace = profile.home().join("workspace");
     pty.submit("Run the silent job with no command deadline; retain its owned handle.");
@@ -1544,8 +1550,8 @@ fn registered_active_cancellation_with_startup(test: &str, tty: bool, command: &
     );
     provider.retain_requests(&profile);
     allow_fixture_shells(&profile);
-    let scenario_deadline = std::time::Instant::now() + Duration::from_secs(45);
-    let mut pty = AcceptancePty::start_with_watchdog(test, &profile, &["tui"], &[], Duration::from_secs(45));
+    let mut pty = AcceptancePty::start_with_watchdog(test, &profile, &["tui"], &[], SCENARIO_WATCHDOG);
+    let scenario_deadline = pty.deadline();
     let workspace = profile.home().join("workspace");
     pty.submit("Run the silent command without a deadline; I will cancel this active tool call.");
     if delayed_startup {
@@ -1679,7 +1685,7 @@ fn registered_published_wait_cancellation_matrix(test: &str, tty: bool) {
         ("TROGONAI_AGENT_TRACE_LOG", trace.to_str().expect("native trace path")),
         ("TROGONAI_AGENT_TRACE_SCOPES", "tool"),
     ];
-    let mut pty = AcceptancePty::start_with_watchdog(test, &profile, &["tui"], &environment, Duration::from_secs(45));
+    let mut pty = AcceptancePty::start_with_watchdog(test, &profile, &["tui"], &environment, SCENARIO_WATCHDOG);
     let workspace = profile.home().join("workspace");
     pty.submit("Run the silent job without a deadline and return its owned handle.");
     pty.until("TROGONAI_REGISTERED_WAIT_OWNER_READY");
@@ -1696,23 +1702,18 @@ fn registered_published_wait_cancellation_matrix(test: &str, tty: bool) {
 
     const WAIT_PROMPT: &str = "Observe the published job; I will cancel this observation without stopping it.";
     pty.submit(WAIT_PROMPT);
-    let wait_deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        if std::fs::read_to_string(&trace).is_ok_and(|trace| {
-            trace.lines().any(|line| {
-                line.contains("[tool]")
-                    && line.contains("event=execution_start")
-                    && line.contains("call_id=outcome-wait-cancel name=shell")
+    pty.wait_until(
+        "the native tool executor must admit this exact observation before cancellation",
+        || {
+            std::fs::read_to_string(&trace).is_ok_and(|trace| {
+                trace.lines().any(|line| {
+                    line.contains("[tool]")
+                        && line.contains("event=execution_start")
+                        && line.contains("call_id=outcome-wait-cancel name=shell")
+                })
             })
-        }) {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < wait_deadline,
-            "the native tool executor must admit this exact observation before cancellation"
-        );
-        pty_harness::read_master_for(&pty.master, Duration::from_millis(20));
-    }
+        },
+    );
     assert_eq!(
         provider.request_count(),
         3,
@@ -1720,14 +1721,9 @@ fn registered_published_wait_cancellation_matrix(test: &str, tty: bool) {
     );
     pair.assert_running();
     pty_harness::send_ctrl_c(&pty.master);
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !interrupted_turn_was_cancelled(&profile) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the cancelled observation must settle"
-        );
-        pty_harness::read_master_for(&pty.master, Duration::from_millis(20));
-    }
+    pty.wait_until("the cancelled observation must settle", || {
+        interrupted_turn_was_cancelled(&profile)
+    });
     pair.assert_running();
     assert!(!workspace.join("after-stop").exists());
     assert_eq!(
@@ -1847,15 +1843,10 @@ fn actual_terminal_record(
 }
 
 fn wait_for_fixture_marker(pty: &AcceptancePty, marker: &Path) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !marker.is_file() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "native reader milestone missing: {}",
-            marker.display()
-        );
-        pty_harness::read_master_for(&pty.master, Duration::from_millis(20));
-    }
+    pty.wait_until(
+        &format!("native reader milestone missing: {}", marker.display()),
+        || marker.is_file(),
+    );
 }
 
 fn wait_for_agent_write_admission(
@@ -1944,7 +1935,6 @@ fn registered_tty_write_lease_matrix_with_arguments(
     let workspace = profile.home().join("workspace");
     let barrier = LeaseReadBarrier(workspace.join("lease.allow-remaining"));
     let trace = profile.home().join("lease-worker-trace.internal.trogonai.md");
-    let scenario_deadline = std::time::Instant::now() + Duration::from_secs(45);
     let mut pty = AcceptancePty::start_with_watchdog(
         test,
         &profile,
@@ -1954,8 +1944,9 @@ fn registered_tty_write_lease_matrix_with_arguments(
             ("TROGONAI_AGENT_TRACE_SCOPES", "worker"),
             ("TROGONAI_AGENT_TERMINAL_HOST_IDLE_MS", "500"),
         ],
-        Duration::from_secs(45),
+        SCENARIO_WATCHDOG,
     );
+    let scenario_deadline = pty.deadline();
     pty.submit("Start the owned TTY reader without a command deadline.");
     pty.until("TROGONAI_LEASE_STARTED");
     let started = shell_result(&provider, 1, "lease-run");
@@ -1990,13 +1981,12 @@ fn registered_tty_write_lease_matrix_with_arguments(
     pair.assert_running();
     if cancel {
         pty_harness::send_ctrl_c(&pty.master);
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
             if std::fs::read_to_string(&trace).is_ok_and(|trace| trace.contains("cancel requested processing=true")) {
                 break;
             }
             assert!(
-                std::time::Instant::now() < deadline,
+                std::time::Instant::now() < scenario_deadline,
                 "the native owner must actually request cancellation"
             );
             pty_harness::read_master_for(&pty.master, Duration::from_millis(20));
@@ -2004,9 +1994,11 @@ fn registered_tty_write_lease_matrix_with_arguments(
     }
     barrier.release();
     if cancel {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while !interrupted_turn_was_cancelled(&profile) {
-            assert!(std::time::Instant::now() < deadline, "the cancelled write must settle");
+            assert!(
+                std::time::Instant::now() < scenario_deadline,
+                "the cancelled write must settle"
+            );
             pty_harness::read_master_for(&pty.master, Duration::from_millis(20));
         }
         interrupted_shell_call(&profile, "lease-write");

@@ -1,6 +1,7 @@
 use super::*;
 use crate::adapter::test_support::{lease_request, spec_parts};
 use crate::config::{BaseRootfs, FirecrackerBinary, KernelImage, StateDir};
+use trogon_sandbox_contract::WorkerCapabilities;
 
 fn worker() -> anyhow::Result<WorkerId> {
     Ok(WorkerId::new("w1")?)
@@ -25,6 +26,44 @@ fn the_heartbeat_reports_this_provider_and_its_live_capacity() -> anyhow::Result
     assert_eq!(heartbeat.capacity.max_concurrent_leases, 8);
     assert_eq!(heartbeat.capacity.current_leases, 3);
     assert!(heartbeat.cached_digests.is_empty());
+    Ok(())
+}
+
+/// The heartbeat a worker publishes claims running checkpoints only when it has a snapshot dir to keep them in:
+/// without one a checkpoint would go to the registry unsigned, and restore refuses it (#2858).
+#[tokio::test]
+async fn the_heartbeat_claims_running_checkpoints_only_with_a_snapshot_dir() -> anyhow::Result<()> {
+    let state = tempfile::tempdir()?;
+    for snapshots in [false, true] {
+        let mut config = crate::FirecrackerConfig::new(
+            FirecrackerBinary::new("false"),
+            KernelImage::new("/k"),
+            BaseRootfs::new(state.path().join("base")),
+            StateDir::new(state.path().join(format!("state-{snapshots}"))),
+        );
+        config.snapshots = snapshots.then(|| crate::config::SnapshotConfig {
+            dir: crate::config::SnapshotDir::new(state.path().join("snapshots")),
+            keep: std::num::NonZeroUsize::MIN,
+        });
+        let launcher = Arc::new(crate::process::DirectLauncher::new(config.binary.clone()));
+        let provider = FirecrackerProvider::new(config, launcher)?;
+
+        let heartbeat = current_heartbeat(&provider, &worker()?).await;
+
+        let snapshot = &heartbeat.profile.snapshot;
+        assert_eq!(
+            snapshot.can_checkpoint_running.is_supported(),
+            snapshots,
+            "snapshot dir: {snapshots}"
+        );
+        assert!(snapshot.can_snapshot.is_supported() && snapshot.can_restore.is_supported());
+        assert!(
+            heartbeat
+                .capacity
+                .capabilities
+                .contains(WorkerCapabilities::SUPPORTS_SNAPSHOT | WorkerCapabilities::SUPPORTS_RESTORE)
+        );
+    }
     Ok(())
 }
 

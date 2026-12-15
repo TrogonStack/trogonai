@@ -1,0 +1,16 @@
+edition = "2024";
+
+package trogonai.scheduler.schedules.queries.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Schedule timing as seen by its owner, without delivery payload or headers.
+message ScheduleSummary {
+  string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  bool enabled = 2 [features.field_presence = LEGACY_REQUIRED];
+  bool completed = 3 [features.field_presence = LEGACY_REQUIRED];
+  // Absent until armed and while paused or completed.
+  google.protobuf.Timestamp next_occurrence_at = 4;
+  // Absent until an occurrence has been recorded.
+  google.protobuf.Timestamp last_occurrence_at = 5;
+}
