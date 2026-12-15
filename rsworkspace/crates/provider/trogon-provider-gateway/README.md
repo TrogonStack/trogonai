@@ -689,11 +689,20 @@ active provider connection in the configured tenant and Session namespace.
 It checks the current attempt and plan digest, project, dated OpenAI model,
 catalog pin, connection and binding configuration digests, validation receipt
 and custody key identity. It rechecks the provider history and Session head
-before returning the plan identity and validated credential pin.
+before returning a `VerifiedReadyRoute` snapshot.
 
-Configure `SessionRoutes` with a trusted `ReadyEvidenceReader`. The gateway
-calls `SessionRuntime::authorize_ready_evidence` and uses the opaque locator
-from that authorized Session history. The reader must scope the lookup to
+Configure `SessionRoutes` with a trusted `ReadyEvidenceReader` and a separate
+`ReadyLaunchAuthority`. The launch authority must authenticate the execution
+subject, pin the supervisor public key and expected host, supervisor, native
+product and adapter measurements, and register a fresh confirmation public
+key per attempt. It must bind these to the tenant, Session key, attempt and
+SHA-256 of the original plaintext `ExecutionAttemptStarted` bytes. Use an
+independent launch record and release registry. Never take these values
+from the request or evidence bucket. Return a revocable lease with a bounded
+deadline. Withdrawal or expiry during provider lookup rejects the result.
+
+The gateway calls `SessionRuntime::authorize_ready_evidence` and uses the
+opaque locator from that authorized Session history. The reader must scope the lookup to
 the tenant, Session key and execution attempt and stream the entire object.
 Opening and reading share a five-second deadline. Empty objects and objects
 larger than 64 KiB fail verification.
@@ -709,29 +718,42 @@ In the trusted supervisor, bind `JetStreamReadyEvidencePublisher::bind`
 to the existing bucket, tenant and Session namespace. Use a dedicated
 identity with the reader permissions plus publication on
 `$O.<bucket>.C.*` and `$O.<bucket>.M.*`. Keep write access off the gateway
-reader. Call `publish` with the tenant, Session key, attempt and the exact
-signed attestation bytes. It chooses a fresh opaque locator, writes the
+reader.
+
+Use `ReadyLaunch::challenge` with the actual measured launch and
+`ReadyConfiguration`. Include the admitted plan digest, registered extension
+id and version, definition digest, original AgentConfiguration digest and
+effective native configuration digest. Sign `supervisor_message()` with the
+supervisor's Ed25519 key and `confirmation_message()` with the separate
+attempt key. Keep both private keys in the supervisor. Pass the signatures
+to `ReadyChallenge::seal` and call `publish` with the tenant, Session key,
+attempt and exact returned bytes. It chooses a fresh opaque locator, writes the
 object and verifies the stored bytes within five seconds. Put the returned
 claim in `ready_attestation_ref` and reuse it when retrying the Ready
 transition. A failed publication can leave an unreferenced object. Never
 announce readiness without a confirmed claim.
 
 In the gateway, bind `JetStreamReadyEvidenceReader::bind` to the same
-bucket, tenant and Session namespace. Give the reader to
-`SessionRoutes::new`. Both adapters derive the object name with
+bucket, tenant and Session namespace. Give both the reader and the launch
+authority to `SessionRoutes::new`. Both adapters derive the object name with
 `ready_evidence_object_name`. The reader rejects links, inconsistent
 metadata, more than 64 chunks, extra chunks and changes of bucket identity.
 Rebind both adapters after replacing the bucket.
 
 The gateway compares the original bytes against the Ready claim's SHA-256
-digest before and after provider lookup. This checks byte integrity. The
-supervisor signature, configuration, attempt and confirmation key still
-need independent verification.
+digest before and after provider lookup. The v1 object contains exactly two
+64-byte detached signatures in supervisor then confirmation order. The
+gateway reconstructs both signed messages from the launch and Session,
+checks the remote subject when recorded, and verifies both signatures.
+The snapshot exposes the RFC 7638 confirmation thumbprint, plan identity,
+launch and validated credential pin for grant admission.
 
-The result is evidence for grant verification. A host still needs a registered
-runtime and model owner, supervisor attestation, a live sender-bound grant,
-and a version-checked credential release at dispatch. The operator
-`model-request` command does not supply any Session authority.
+This library requires a deployment to supply the launch authority, registered
+runtime, model owner and supervisor integration. A Ready signature proves
+possession at launch only. Dispatch still requires a live sender-bound grant,
+fresh request proof, current Session and provider authority and version-checked
+credential release. The operator `model-request` command supplies no Session
+authority.
 
 ## Telemetry
 

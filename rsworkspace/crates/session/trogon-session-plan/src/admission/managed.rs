@@ -31,6 +31,9 @@ pub struct ManagedReadyPlanIdentity {
     key: SessionKey,
     identity: ReadyPlanIdentity,
     plan_digest: [u8; 32],
+    implementation: agent::AgentImplementation,
+    effective_runtime_digest: [u8; 32],
+    configuration_digest: [u8; 32],
     primary: plan::ResolvedModel,
     selection_digest: [u8; 32],
     route_digest: [u8; 32],
@@ -51,6 +54,20 @@ impl ManagedReadyPlanIdentity {
 
     pub fn plan_digest(&self) -> &[u8; 32] {
         &self.plan_digest
+    }
+
+    pub fn implementation(&self) -> &agent::AgentImplementation {
+        &self.implementation
+    }
+
+    /// SHA-256 of the interpreter's effective native configuration bytes.
+    pub fn effective_runtime_digest(&self) -> &[u8; 32] {
+        &self.effective_runtime_digest
+    }
+
+    /// SHA-256 of the original AgentConfiguration bytes at the admitted revision.
+    pub fn configuration_digest(&self) -> &[u8; 32] {
+        &self.configuration_digest
     }
 
     pub fn primary(&self) -> &plan::ResolvedModel {
@@ -100,16 +117,33 @@ impl<O: PlanOwners<PlanLease: ManagedPlanSourceLease>> ManagedPlanAdmission<O> {
             return Err(PlanError::OriginalSourceMismatch);
         }
         source::live(&lease)?;
+        // verify_runtime checked these digests against the source and interpreter bytes.
+        let value = plan.value();
         let identity = ManagedReadyPlanIdentity {
             key: key.clone(),
-            identity: ReadyPlanIdentity::from_plan(plan.value())?,
+            identity: ReadyPlanIdentity::from_plan(value)?,
             plan_digest: *plan.digest(),
+            implementation: original
+                .runtime
+                .as_option()
+                .cloned()
+                .ok_or(PlanError::UnsupportedRuntime)?,
+            effective_runtime_digest: admitted_digest(&value.effective_runtime_configuration.configuration_digest)?,
+            configuration_digest: admitted_digest(&value.effective_configuration.configuration_digest)?,
             primary: expected,
             selection_digest,
             route_digest,
         };
         Ok((identity, lease))
     }
+}
+
+fn admitted_digest(digest: &agent::Digest) -> Result<[u8; 32], PlanError> {
+    digest
+        .value
+        .as_slice()
+        .try_into()
+        .map_err(|_| PlanError::DigestMismatch)
 }
 
 impl<O: PlanOwners<PlanLease: ManagedPlanSourceLease>> SessionAdmission for ManagedPlanAdmission<O> {

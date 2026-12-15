@@ -1,9 +1,11 @@
 //! Reconcile a Ready Session's primary route with live provider authority.
 //! This check neither issues a grant nor releases a credential.
 
+mod attestation;
 mod constants;
 mod object_store;
 
+pub use attestation::{ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadyLaunchAuthority, ReadySignatures};
 pub use object_store::{JetStreamReadyEvidencePublisher, JetStreamReadyEvidenceReader, ready_evidence_object_name};
 
 use std::time::Duration;
@@ -44,13 +46,42 @@ pub trait ReadyEvidenceReader: Send + Sync {
 
 /// The deployment binds one Session namespace to a tenant account. Neither
 /// comes from the model request or its route.
-pub struct SessionRoutes<E> {
+pub struct SessionRoutes<E, L> {
     tenant: TenantAccount,
     namespace: NatsToken,
     history: ProviderConnectionHistory,
     receipts: ProviderValidationReceipts,
     inventory: ProviderCustodyInventory,
     evidence: E,
+    launches: L,
+}
+
+/// A verified snapshot for grant admission. Dispatch still needs live Session,
+/// provider and custody checks, plus proof of possession on the request.
+pub struct VerifiedReadyRoute {
+    launch: ReadyLaunch,
+    identity: ManagedReadyPlanIdentity,
+    credential: ValidatedCredentialPin,
+    confirmation_thumbprint: String,
+}
+
+impl VerifiedReadyRoute {
+    pub fn launch(&self) -> &ReadyLaunch {
+        &self.launch
+    }
+
+    pub fn identity(&self) -> &ManagedReadyPlanIdentity {
+        &self.identity
+    }
+
+    pub fn credential(&self) -> &ValidatedCredentialPin {
+        &self.credential
+    }
+
+    /// RFC 7638 SHA-256, unpadded base64url.
+    pub fn confirmation_thumbprint(&self) -> &str {
+        &self.confirmation_thumbprint
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -67,7 +98,7 @@ pub enum SessionRouteError {
     Unavailable,
 }
 
-impl<E: ReadyEvidenceReader> SessionRoutes<E> {
+impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
     pub fn new(
         tenant: TenantAccount,
         namespace: NatsToken,
@@ -75,6 +106,7 @@ impl<E: ReadyEvidenceReader> SessionRoutes<E> {
         receipts: ProviderValidationReceipts,
         inventory: ProviderCustodyInventory,
         evidence: E,
+        launches: L,
     ) -> Self {
         Self {
             tenant,
@@ -83,13 +115,12 @@ impl<E: ReadyEvidenceReader> SessionRoutes<E> {
             receipts,
             inventory,
             evidence,
+            launches,
         }
     }
 
-    /// Resolve the authorized history's locator through the configured reader.
-    /// Digest equality checks byte integrity only. The supervisor signature,
-    /// attempt and configuration binding, proof key, grant and current
-    /// credential version still require independent verification.
+    /// Verify both detached signatures against the independently authorized
+    /// launch and retain launch authority through the final Session read.
     pub async fn verify_ready<S, A, C>(
         &self,
         sessions: &SessionRuntime<S, A, C>,
@@ -97,7 +128,7 @@ impl<E: ReadyEvidenceReader> SessionRoutes<E> {
         key: &SessionKey,
         attempt: &str,
         digest: &wire::Digest,
-    ) -> Result<(ManagedReadyPlanIdentity, ValidatedCredentialPin), SessionRouteError>
+    ) -> Result<VerifiedReadyRoute, SessionRouteError>
     where
         S: StreamRead<SessionKey>,
         A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
@@ -131,21 +162,35 @@ impl<E: ReadyEvidenceReader> SessionRoutes<E> {
             |bytes| observed.matches_attestation(bytes),
         )
         .await?;
-        let pin = self
-            .check_binding(&identity.project_id().value, &identity.primary().route)
-            .await?;
-        let confirmed = current().await?;
-        if confirmed.position() != observed.position()
-            || confirmed.locator() != observed.locator()
-            || !confirmed.matches_attestation(&attestation)
-            || confirmed.identity().session_key() != key
-            || confirmed.identity().plan_digest() != identity.plan_digest()
-            || confirmed.identity().route_digest() != identity.route_digest()
-            || confirmed.identity().selection_digest() != identity.selection_digest()
-        {
-            return Err(SessionRouteError::Attempt);
-        }
-        Ok((confirmed.into_identity(), pin))
+        let (launch, lease) =
+            tokio::time::timeout(ATTESTATION_TIMEOUT, self.launches.authorize(&self.tenant, key, attempt))
+                .await
+                .map_err(|_| SessionRouteError::Unavailable)??
+                .ok_or(SessionRouteError::Attestation)?;
+        attestation::while_live(&lease, async {
+            let challenge = launch.for_attempt(&self.tenant, key, attempt, &observed)?;
+            let confirmation_thumbprint = challenge.verify(&attestation)?.to_owned();
+            let credential = self
+                .check_binding(&identity.project_id().value, &identity.primary().route)
+                .await?;
+            let confirmed = current().await?;
+            if confirmed.position() != observed.position()
+                || confirmed.locator() != observed.locator()
+                || !confirmed.matches_attestation(&attestation)
+                || confirmed.identity().route_digest() != identity.route_digest()
+                || confirmed.identity().selection_digest() != identity.selection_digest()
+                || launch.for_attempt(&self.tenant, key, attempt, &confirmed)? != challenge
+            {
+                return Err(SessionRouteError::Attempt);
+            }
+            Ok(VerifiedReadyRoute {
+                launch,
+                identity: confirmed.into_identity(),
+                credential,
+                confirmation_thumbprint,
+            })
+        })
+        .await
     }
 
     async fn check_binding(

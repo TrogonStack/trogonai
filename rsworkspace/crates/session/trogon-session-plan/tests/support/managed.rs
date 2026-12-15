@@ -129,6 +129,89 @@ async fn managed_ready_rechecks_independent_primary_and_retains_authority() {
 }
 
 #[tokio::test]
+async fn managed_ready_pins_the_original_configuration_and_effective_runtime_bytes() {
+    let (mut source, original, _live) = fixture_material();
+    let mut command = managed_command(&original, primary());
+    let mut value = plan::SessionExecutionPlan::decode_from_slice(&command.execution_plan.plan_bytes).unwrap();
+
+    // Move field 1 to the end so re-encoding the configuration would change its digest.
+    let runtime_len = source.implementation.encode_to_vec().len();
+    assert_eq!(&source.original[..2], &[10, u8::try_from(runtime_len).unwrap()]);
+    source.original.rotate_left(2 + runtime_len);
+    let configuration_digest: [u8; 32] = Sha256::digest(&source.original).into();
+    let configuration = source.revision.configuration.get_or_insert_default();
+    configuration.configuration_digest.get_or_insert_default().value = configuration_digest.to_vec();
+    value.agent_revision = source.revision.clone().into();
+    value.effective_configuration = source.revision.configuration.clone();
+
+    // Exercise a projection distinct from both the empty settings and the native envelope.
+    source.effective.configuration_bytes = vec![8, 1];
+    let runtime_digest: [u8; 32] = Sha256::digest(&source.effective.configuration_bytes).into();
+    source.effective.configuration_digest.get_or_insert_default().value = runtime_digest.to_vec();
+    value.effective_runtime_configuration = source.effective.clone().into();
+    command.execution_plan = support::stored_bytes(value.encode_to_vec()).into();
+
+    let (identity, _) = ready(&managed(source.clone()), &command).await.unwrap();
+    assert_eq!(identity.implementation(), &source.implementation);
+    assert_eq!(identity.configuration_digest(), &configuration_digest);
+    assert_eq!(identity.effective_runtime_digest(), &runtime_digest);
+}
+
+#[tokio::test]
+async fn managed_create_and_ready_reject_tampered_runtime_pins() {
+    let (source, original, _live) = fixture_material();
+    let admission = managed(source);
+    let mut command = managed_command(&original, primary());
+    let plan = plan::SessionExecutionPlan::decode_from_slice(&command.execution_plan.plan_bytes).unwrap();
+    for mutation in 0..6 {
+        let mut value = plan.clone();
+        let runtime = value.effective_runtime_configuration.get_or_insert_default();
+        let error = match mutation {
+            0 => {
+                let implementation = value.implementation.get_or_insert_default();
+                implementation.definition_digest.get_or_insert_default().value[0] ^= 1;
+                PlanError::UnsupportedRuntime
+            }
+            1 => {
+                runtime.configuration_bytes = vec![8, 1];
+                PlanError::DigestMismatch
+            }
+            2 => {
+                runtime.configuration_bytes = vec![8, 1];
+                runtime.configuration_digest.get_or_insert_default().value = Sha256::digest([8, 1]).to_vec();
+                PlanError::OriginalSourceMismatch
+            }
+            3 => {
+                runtime.configuration_digest.get_or_insert_default().algorithm = "sha512".into();
+                PlanError::DigestMismatch
+            }
+            4 => {
+                let configuration = value.effective_configuration.get_or_insert_default();
+                configuration
+                    .configuration_digest
+                    .get_or_insert_default()
+                    .value
+                    .truncate(31);
+                PlanError::DigestMismatch
+            }
+            _ => {
+                let configuration = value.effective_configuration.get_or_insert_default();
+                configuration.configuration_digest.get_or_insert_default().value[0] ^= 1;
+                value.agent_revision.get_or_insert_default().configuration = value.effective_configuration.clone();
+                PlanError::OriginalSourceMismatch
+            }
+        };
+        command.execution_plan = support::stored_bytes(value.encode_to_vec()).into();
+        assert_eq!(
+            check(&admission, &command).await.err(),
+            Some(error.clone()),
+            "{mutation}"
+        );
+        assert_eq!(ready(&admission, &command).await.err(), Some(error), "{mutation}");
+    }
+}
+
+#[tokio::test]
 async fn managed_create_and_ready_refuse_substitutions_even_with_a_fresh_plan_digest() {
     let (source, original, _live) = fixture_material();
     let admission = managed(source);

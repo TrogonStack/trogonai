@@ -74,6 +74,7 @@ async fn live_route_requires_matching_project_catalog_binding_and_active_credent
             tenant: tenant.clone(),
             reply: Reply::Missing,
         },
+        attestation::tests::NoLaunch,
     );
     let route: ResolvedModelRoute = serde_json::from_value(serde_json::json!({
         "providerModel":{"value":model},

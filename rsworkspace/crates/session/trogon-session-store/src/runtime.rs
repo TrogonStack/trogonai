@@ -45,6 +45,9 @@ pub struct RecordedDispatch {
 pub struct ReadyAttemptEvidence<I> {
     position: StreamPosition,
     identity: I,
+    start_digest: [u8; 32],
+    host_artifact_digest: [u8; 32],
+    remote_subject: Option<String>,
     attestation: wire::ClaimCheck,
 }
 
@@ -59,6 +62,21 @@ impl<I> ReadyAttemptEvidence<I> {
 
     pub fn into_identity(self) -> I {
         self.identity
+    }
+
+    /// SHA-256 of the original authenticated ExecutionAttemptStarted plaintext.
+    pub fn start_digest(&self) -> &[u8; 32] {
+        &self.start_digest
+    }
+
+    /// SHA-256 claimed for the host artifact by this same attempt's start fact.
+    pub fn host_artifact_digest(&self) -> &[u8; 32] {
+        &self.host_artifact_digest
+    }
+
+    /// Remote launches must also match the subject recorded at start.
+    pub fn remote_subject(&self) -> Option<&str> {
+        self.remote_subject.as_deref()
     }
 
     pub fn locator(&self) -> &wire::StorageLocator {
@@ -173,8 +191,8 @@ where
             .map(|ready| (ready.position, ready.identity)))
     }
 
-    /// Reads the claim check from the same history whose head was reconfirmed
-    /// under both source and plan leases.
+    /// Binds the attempt start, host artifact and Ready claim to a single
+    /// history head reconfirmed under both source and plan leases.
     pub async fn authorize_ready_evidence(
         &self,
         caller: &SubjectPrincipal,
@@ -200,6 +218,22 @@ where
                 .map_err(|error| SessionError::Admission(Box::new(error)))
         })
         .await?;
+        let attempt = ready.history.attempt_source().ok_or(SessionError::UnsupportedHistory)?;
+        let start_digest = Sha256::digest(attempt.original_started).into();
+        let remote_subject = attempt.started.authenticated_remote_subject.clone();
+        let host_artifact_digest = attempt
+            .started
+            .host_artifact_ref
+            .as_option()
+            .and_then(|claim| claim.digest.as_option())
+            .filter(|digest| digest.algorithm == "sha256")
+            .and_then(|digest| digest.value.as_slice().try_into().ok())
+            .ok_or(SessionError::UnsupportedHistory)?;
+        let attestation = attempt
+            .ready
+            .and_then(|fact| fact.ready_attestation_ref.as_option())
+            .ok_or(SessionError::UnsupportedHistory)?
+            .clone();
         let position = ready.history.position;
         let confirmed = guarded(&[&ready.source, &plan_lease], ready.deadline, async {
             self.store
@@ -219,16 +253,12 @@ where
         if confirmed.current_position != Some(position) || retained_head.is_none() || retained_head != confirmed_head {
             return Ok(None);
         }
-        let attestation = ready
-            .history
-            .ready
-            .as_ref()
-            .and_then(|fact| fact.value.ready_attestation_ref.as_option())
-            .ok_or(SessionError::UnsupportedHistory)?
-            .clone();
         Ok(Some(ReadyAttemptEvidence {
             position,
             identity,
+            start_digest,
+            host_artifact_digest,
+            remote_subject,
             attestation,
         }))
     }

@@ -26,6 +26,7 @@ base64 = { workspace = true }
 buffa = { workspace = true }
 clap = { workspace = true }
 connectrpc = { workspace = true, features = ["server", "axum"] }
+ed25519-dalek = { workspace = true }
 grpc-nats-micro = { workspace = true }
 hex = { workspace = true }
 http-body = { workspace = true }
@@ -46,6 +47,7 @@ tokio-util = { workspace = true, features = ["rt"] }
 toml = { workspace = true }
 tracing = { workspace = true }
 tracing-opentelemetry = { workspace = true }
+trogon-aauth-verify = { workspace = true }
 trogon-credential-domain = { workspace = true }
 trogon-decider = { workspace = true }
 trogon-decider-nats = { workspace = true }
