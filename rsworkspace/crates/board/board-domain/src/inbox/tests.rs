@@ -1,3 +1,5 @@
+#![allow(clippy::disallowed_methods)]
+
 use super::*;
 use trogon_decider::evaluate_decision;
 
@@ -40,6 +42,76 @@ where
     C::DecideError: std::fmt::Debug,
 {
     evaluate_decision(state, command).unwrap().0
+}
+
+#[test]
+fn scan_advance_requires_the_matching_predecessor_without_ordering_opaque_tokens() {
+    let state = apply(
+        InboxState::default(),
+        &AdvanceInboxScan {
+            expected_cursor: None,
+            cursor: "zzz-opaque".into(),
+        },
+    );
+    assert_eq!(state.cursor.as_deref(), Some("zzz-opaque"));
+
+    // The successor is deliberately lexicographically smaller. Opaque cursors
+    // are compared by predecessor identity, never by their string order.
+    let state = apply(
+        state,
+        &AdvanceInboxScan {
+            expected_cursor: Some("zzz-opaque".into()),
+            cursor: "aaa-opaque".into(),
+        },
+    );
+    assert_eq!(state.cursor.as_deref(), Some("aaa-opaque"));
+
+    let stale = AdvanceInboxScan {
+        expected_cursor: Some("zzz-opaque".into()),
+        cursor: "mmm-opaque".into(),
+    };
+    assert_eq!(
+        AdvanceInboxScan::decide(&state, &stale).unwrap_err(),
+        InboxError::ScanConflict
+    );
+    assert_eq!(state.cursor.as_deref(), Some("aaa-opaque"));
+}
+
+#[test]
+fn stale_scan_observations_cannot_replay_old_attention() {
+    let state = apply(
+        InboxState::default(),
+        &AdvanceInboxScan {
+            expected_cursor: None,
+            cursor: "scan-1".into(),
+        },
+    );
+    let state = apply(
+        state,
+        &ObserveScannedInbox {
+            expected_cursor: Some("scan-1".into()),
+            observation: observe("event-1", "cursor-1"),
+        },
+    );
+    assert_eq!(state.items["thr-1"].revision, 1);
+
+    let state = apply(
+        state,
+        &AdvanceInboxScan {
+            expected_cursor: Some("scan-1".into()),
+            cursor: "scan-2".into(),
+        },
+    );
+    let before = state.clone();
+    let stale = ObserveScannedInbox {
+        expected_cursor: Some("scan-1".into()),
+        observation: observe("event-2", "cursor-2"),
+    };
+    assert_eq!(
+        ObserveScannedInbox::decide(&state, &stale).unwrap_err(),
+        InboxError::ScanConflict
+    );
+    assert_eq!(state, before);
 }
 
 #[test]
