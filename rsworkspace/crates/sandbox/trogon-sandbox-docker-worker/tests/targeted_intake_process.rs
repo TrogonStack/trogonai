@@ -2,6 +2,7 @@
 
 #[path = "targeted_process_support/authority.rs"]
 mod authority;
+mod cpu_limit_support;
 mod image_support;
 use authority::*;
 
@@ -290,6 +291,9 @@ async fn assert_exit_before_reclaim(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn production_worker_adopts_exact_signed_targeted_assignment_once() -> anyhow::Result<()> {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let nats = Nats::start().await?;
     let directory = tempfile::tempdir()?;
     let signer = targeted_process_support::signer()?;
@@ -422,6 +426,9 @@ async fn production_worker_adopts_exact_signed_targeted_assignment_once() -> any
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn assigned_rollback_refuses_before_restoring_or_replacing_exact_native_custody() -> anyhow::Result<()> {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let nats = Nats::start().await?;
     let directory = tempfile::tempdir()?;
     let state = directory.path().join("state");
@@ -642,6 +649,9 @@ async fn assigned_rollback_refuses_before_restoring_or_replacing_exact_native_cu
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn assigned_lease_cleanup_survives_canonical_fence_loss_without_restoring_fresh_admission() -> anyhow::Result<()>
 {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let nats = Nats::start().await?;
     let directory = tempfile::tempdir()?;
     let state = directory.path().join("state");
