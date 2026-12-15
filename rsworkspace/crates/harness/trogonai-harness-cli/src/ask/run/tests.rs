@@ -10256,3 +10256,63 @@ fn optional_credential_field_equal_treats_absent_fields_as_equal() {
     assert!(!optional_credential_field_equal(Some("only-left"), None));
 }
 mod cancellation_acceptance_tests;
+
+fn run_refused(arguments: &[&str]) -> (u8, String, String) {
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
+        crate::ask::test_fixtures::test_process_queued_prompt(),
+    );
+    let (write_stdout, stdout) = capturing_write();
+    let (write_stderr, stderr) = capturing_write();
+    deps.write_stdout = write_stdout;
+    deps.write_stderr = write_stderr;
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let arguments: Vec<String> = arguments.iter().map(|argument| (*argument).to_owned()).collect();
+
+    let code =
+        run_with_deps(&arguments, config_deps.config(&resolver), deps).expect("the arguments are refused, not the run");
+
+    let stdout = stdout.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let stderr = stderr.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    (code, stdout, stderr)
+}
+
+#[test]
+fn a_usage_error_names_the_flag_before_the_usage_line() {
+    let (code, _stdout, stderr) = run_refused(&["--max-duration", "abc", "hi"]);
+
+    assert_eq!(code, AskExit::Usage.code());
+    assert!(
+        stderr.starts_with(
+            "trogonai-agent ask: --max-duration: expected a whole number of seconds above 0, got \"abc\"\nusage: "
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn an_image_flag_with_no_path_says_so_instead_of_missing_prompt() {
+    let (code, _stdout, stderr) = run_refused(&["--image"]);
+
+    assert_eq!(code, AskExit::Usage.code());
+    assert!(
+        stderr.starts_with("trogonai-agent ask: --image needs a path\nusage: "),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_json_run_keeps_the_error_names_it_reported_before() {
+    for (arguments, error) in [
+        (&["--json", "--image"][..], "MissingPrompt"),
+        (&["--json", "--timeout"][..], "MissingPrompt"),
+        (&["--json", "--bogus", "hi"][..], "InvalidAskArgs"),
+        (&["--json", "--auto", "--yolo", "hi"][..], "InvalidAskArgs"),
+    ] {
+        let (code, stdout, _stderr) = run_refused(arguments);
+
+        assert_eq!(code, AskExit::Usage.code(), "{arguments:?}");
+        let document: serde_json::Value = serde_json::from_str(stdout.trim()).expect("the run wrote one JSON object");
+        assert_eq!(document["error"], error, "{arguments:?}");
+    }
+}

@@ -2798,7 +2798,7 @@ fn handle_options_error<T: HttpTransport + Clone + 'static>(
     let json_format = options::json_format_flag(args);
     let json_output = json_format.is_some();
     let error_name = error.to_string();
-    let json_name = match error {
+    let json_name = match &error {
         options::AskOptionsError::NoSaveResumeConflict => "InvalidAskArgs",
         _ => error_name.as_str(),
     };
@@ -2827,7 +2827,8 @@ fn handle_options_error<T: HttpTransport + Clone + 'static>(
         options::AskOptionsError::PromptInputReadFailed => {
             (deps.write_stderr)("trogonai-agent ask: failed to read prompt from stdin\n")?;
         }
-        options::AskOptionsError::InvalidAskArgs => {
+        options::AskOptionsError::InvalidAskArgs(message) | options::AskOptionsError::MissingFlagValue(message) => {
+            (deps.write_stderr)(&format!("trogonai-agent ask: {message}\n"))?;
             write_ask_usage(&deps.write_stderr, command_usage)?;
         }
         options::AskOptionsError::InvalidPromptText => {
