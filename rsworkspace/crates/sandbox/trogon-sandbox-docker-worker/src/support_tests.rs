@@ -4,10 +4,13 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::num::NonZeroU32;
 
+use bollard::models::{ContainerCreateBody, HostConfig};
+use bollard::query_parameters::CreateContainerOptions;
 use trogon_sandbox_contract::{
     LeasePersistence, LeasePrewarm, LeaseRequest, LeaseRequestKey, OciImageRef, ProviderKind, SandboxImage,
     SandboxSpec, SandboxSpecParts, SandboxTags, TenantId, WorkspaceSource,
 };
+use trogon_sandbox_providers::BollardEngine;
 
 pub(crate) type TestResult = Result<(), Box<dyn Error>>;
 
@@ -81,10 +84,6 @@ pub(crate) fn lease_request_with(key: &str, spec: SandboxSpec) -> Result<LeaseRe
 /// The daemon validates the limit before it looks up the image, so the probe names an image that does not exist: it
 /// pulls nothing and creates nothing, and "no such image" means the limit was accepted.
 pub(crate) async fn engine_enforces_cpu_limit() -> anyhow::Result<bool> {
-    use bollard::models::{ContainerCreateBody, HostConfig};
-    use bollard::query_parameters::CreateContainerOptions;
-    use trogon_sandbox_providers::BollardEngine;
-
     static PROBE: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
     PROBE
         .get_or_try_init(|| async {
