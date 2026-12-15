@@ -34,8 +34,35 @@ struct Record {
 #[serde(rename_all = "snake_case")]
 enum Outcome {
     Started,
+    Publishing(String),
     Validated(String),
     Failed,
+}
+
+/// Only the owner of a fresh Started record can reserve its receipt.
+pub(crate) struct Claim<'a> {
+    ledger: &'a Commands,
+    subject: String,
+    position: u64,
+    record: Record,
+}
+
+impl Claim<'_> {
+    pub(crate) async fn link(&mut self, id: ProviderValidationId) -> Result<(), ServiceFault> {
+        if !matches!(self.record.outcome, Outcome::Started) {
+            return Err(conflict());
+        }
+        self.record.outcome = Outcome::Publishing(id.to_string());
+        self.position = self.ledger.append(&self.subject, self.position, &self.record).await?;
+        Ok(())
+    }
+}
+
+/// A link alone cannot authorize activation. The service must verify the
+/// protected receipt against current state before returning it to the caller.
+pub(crate) struct Candidate {
+    pub(crate) id: ProviderValidationId,
+    pub(crate) publishing: bool,
 }
 
 fn protected(config: &Config) -> bool {
@@ -82,8 +109,8 @@ impl Commands {
         caller: &Caller,
         id: CommandId,
         request: &Request,
-        probe: impl Future<Output = Result<ProviderValidationId, ServiceFault>>,
-    ) -> Result<ProviderValidationId, ServiceFault> {
+        probe: impl AsyncFnOnce(&mut Claim<'_>) -> Result<ProviderValidationId, ServiceFault>,
+    ) -> Result<Candidate, ServiceFault> {
         let subject = format!("model-access.validation.commands.{}.{id}", caller.tenant);
         let fingerprint = hex::encode(
             Sha256::new()
@@ -96,7 +123,7 @@ impl Commands {
         if !protected(&info.config) {
             return Err(unavailable());
         }
-        let mut record = Record {
+        let record = Record {
             fingerprint,
             outcome: Outcome::Started,
         };
@@ -117,16 +144,39 @@ impl Commands {
             return match stored.outcome {
                 Outcome::Started => Err(unavailable()),
                 Outcome::Failed => Err(ineligible()),
-                Outcome::Validated(id) => ProviderValidationId::parse(id).map_err(|_| unavailable()),
+                Outcome::Publishing(id) => Ok(Candidate {
+                    id: ProviderValidationId::parse(id).map_err(|_| unavailable())?,
+                    publishing: true,
+                }),
+                Outcome::Validated(id) => Ok(Candidate {
+                    id: ProviderValidationId::parse(id).map_err(|_| unavailable())?,
+                    publishing: false,
+                }),
             };
         };
-        let result = probe.await;
-        record.outcome = match &result {
-            Ok(receipt) => Outcome::Validated(receipt.as_str().to_owned()),
-            Err(_) => Outcome::Failed,
+        let mut claim = Claim {
+            ledger: self,
+            subject,
+            position,
+            record,
         };
-        self.append(&subject, position, &record).await?;
-        result
+        let id = match probe(&mut claim).await {
+            Ok(id) => id,
+            Err(error) => {
+                // A lost publication acknowledgement must leave the exact link recoverable.
+                if matches!(claim.record.outcome, Outcome::Started) {
+                    claim.record.outcome = Outcome::Failed;
+                    self.append(&claim.subject, claim.position, &claim.record).await?;
+                }
+                return Err(error);
+            }
+        };
+        if !matches!(&claim.record.outcome, Outcome::Publishing(link) if link == id.as_str()) {
+            return Err(unavailable());
+        }
+        claim.record.outcome = Outcome::Validated(id.to_string());
+        self.append(&claim.subject, claim.position, &claim.record).await?;
+        Ok(Candidate { id, publishing: false })
     }
 }
 

@@ -166,9 +166,9 @@ impl Validations {
             return Err(denied());
         }
         let digest = mappings.credential_digest(&route.binding).ok_or_else(ineligible)?;
-        let receipt = self
+        let candidate = self
             .commands
-            .once(caller, id, request, async {
+            .once(caller, id, request, async |claim| {
                 let (config, model) = self.workload.config().map_err(|_| unavailable())?;
                 let release = ReleaseClient::new(self.client.clone(), SystemClock, config);
                 let credentials =
@@ -180,33 +180,46 @@ impl Validations {
                     approval.approved_model().map_err(|_| unavailable())?,
                 );
                 validator
-                    .validate_checked(&route.binding, |revision| async move {
-                        revision == expected
-                            && self
-                                .authorize(caller, request)
-                                .await
-                                .is_ok_and(|current| current == *approval)
-                    })
+                    .validate_linked(
+                        &route.binding,
+                        id,
+                        |revision| async move {
+                            revision == expected
+                                && self
+                                    .authorize(caller, request)
+                                    .await
+                                    .is_ok_and(|current| current == *approval)
+                        },
+                        |receipt| async move { claim.link(receipt).await.is_ok() },
+                    )
                     .await
                     .map_err(|error| match error {
                         OpenAiValidationError::Denied => denied(),
                         OpenAiValidationError::ConnectionChanged => conflict(),
                         OpenAiValidationError::Management(_)
                         | OpenAiValidationError::Receipts(_)
+                        | OpenAiValidationError::Timeout
                         | OpenAiValidationError::Publish(_)
                         | OpenAiValidationError::UnconfirmedPublish => unavailable(),
                         _ => ineligible(),
                     })
             })
             .await?;
+        let receipt = candidate.id;
         let verified = self
             .receipts
             .verify(&caller.tenant, &snapshot.state, expected, &receipt)
             .await
             .map_err(|err| match err {
+                ProviderValidationReceiptError::NotFound if candidate.publishing => unavailable(),
                 ProviderValidationReceiptError::Read(_) | ProviderValidationReceiptError::Inspect(_) => unavailable(),
                 _ => ineligible(),
             })?;
+        if verified.command_id().is_some_and(|command| command != id)
+            || (candidate.publishing && verified.command_id().is_none())
+        {
+            return Err(ineligible());
+        }
         if verified.credential_pin().map(|pin| pin.credential_digest()) != Some(&digest) {
             return Err(ineligible());
         }

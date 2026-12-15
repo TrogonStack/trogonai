@@ -205,6 +205,8 @@ async fn validates_a_pending_route_and_issues_the_attested_credential_version() 
         .probe_and_issue(
             &route,
             |_| std::future::ready(false),
+            None,
+            |_| std::future::ready(true),
             |uri| {
                 std::future::ready(Ok(ProviderTransport::for_local_tls_fixture(
                     uri,
@@ -229,7 +231,56 @@ async fn validates_a_pending_route_and_issues_the_attested_credential_version() 
     let pending = management.read(&tenant, &connection).await.unwrap();
     let receipt = receipts.verify(&tenant, &pending.state, revision, &id).await.unwrap();
     assert_eq!(receipt.credential_pin().unwrap().version(), version);
+    assert_eq!(receipt.command_id(), None);
     assert_eq!(fake.received().len(), 1);
+
+    for (acknowledged, withdraw) in [(false, false), (true, true), (true, false)] {
+        fake.script(FakeOutcome::release_static_version(
+            SecretString::new(KeyPair::new_user().public_key()).unwrap(),
+            SystemTime::now() + Duration::from_secs(60),
+            version,
+        ));
+        let (listener, connector, acceptor) = local_openai_fixture().await;
+        let address = listener.local_addr().unwrap();
+        let serve = serve_probe(listener, acceptor, model, |bearer| !bearer.is_empty());
+        let command = CommandId::new(Uuid::new_v4());
+        let linked = std::cell::OnceCell::new();
+        let probe = validator.probe_and_issue(
+            &route,
+            |current| std::future::ready(current == revision && (!withdraw || linked.get().is_none())),
+            Some(command),
+            |id| {
+                linked.set(id).unwrap();
+                std::future::ready(acknowledged)
+            },
+            |uri| async move {
+                Ok(ProviderTransport::for_local_tls_fixture(
+                    uri,
+                    address,
+                    ServerName::try_from("api.openai.com").unwrap(),
+                    connector,
+                    VALIDATION_TIMEOUT,
+                ))
+            },
+        );
+        let (result, ()) = tokio::time::timeout(VALIDATION_TIMEOUT, async { tokio::join!(probe, serve) })
+            .await
+            .unwrap();
+        let linked = linked.into_inner().unwrap();
+        let verified = receipts.verify(&tenant, &pending.state, revision, &linked).await;
+        if !acknowledged {
+            assert!(matches!(result, Err(OpenAiValidationError::UnconfirmedPublish)));
+            assert!(matches!(verified, Err(ProviderValidationReceiptError::NotFound)));
+        } else if withdraw {
+            assert!(matches!(result, Err(OpenAiValidationError::Denied)));
+            assert!(matches!(verified, Err(ProviderValidationReceiptError::NotFound)));
+        } else {
+            assert_eq!(result.unwrap(), linked);
+            let receipt = verified.unwrap();
+            assert_eq!(receipt.command_id(), Some(command));
+            assert_eq!(receipt.credential_pin().unwrap().version(), version);
+        }
+    }
 }
 
 pub(in crate::provider_connection::validation) async fn local_probe<N: RequestClient, C: EpochClock>(
@@ -251,6 +302,8 @@ where
             checks.set(checks.get() + 1);
             std::future::ready(current == revision)
         },
+        None,
+        |_| std::future::ready(true),
         |uri| async move {
             Ok(ProviderTransport::for_local_tls_fixture(
                 uri,

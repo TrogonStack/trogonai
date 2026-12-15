@@ -33,9 +33,14 @@ fn activate(cookie: &str, command: &Activate) -> Request<Body> {
     rpc(cookie, "ProviderActivationService/ActivateConnection", command.clone())
 }
 
-// Seed a completed probe as if the validator stopped after committing but before
-// replying. The issuer's own TLS fixture covers probe execution and release.
-async fn completed(js: &jetstream::Context, caller: &Caller, request: &Validate, credential: &str) -> String {
+// Stop the validator after it durably links the probe result, before the
+// publication is visible. The issuer's TLS fixture covers probe execution.
+async fn interrupted_publication(
+    js: &jetstream::Context,
+    caller: &Caller,
+    request: &Validate,
+    credential: &str,
+) -> (String, Vec<u8>) {
     for (name, subject) in [
         (PROVIDER_VALIDATION_STREAM, PROVIDER_VALIDATION_SUBJECTS),
         (commands::STREAM, commands::SUBJECTS),
@@ -69,7 +74,8 @@ async fn completed(js: &jetstream::Context, caller: &Caller, request: &Validate,
         .as_secs();
     let key = format!("trogonai:model-access:credential:v1:9:project-a:{credential}");
     let record = json!({
-        "kind":"openai_responses_bearer_activation_v2","tenant":tenant.as_str(),"revision":request.expected_revision,
+        "kind":"openai_responses_bearer_activation_v3","tenant":tenant.as_str(),"command_id":request.command_id,
+        "revision":request.expected_revision,
         "connection_id":request.connection_id,"binding_id":binding.id.value,
         "configuration_sha256":hex::encode(&connection.configuration_digest.value),
         "binding_configuration_sha256":hex::encode(&binding.configuration_digest.value),
@@ -80,24 +86,24 @@ async fn completed(js: &jetstream::Context, caller: &Caller, request: &Validate,
     });
     let body = serde_json::to_vec(&record).unwrap();
     let id = hex::encode(Sha256::digest(&body));
+    let receipt_id = ProviderValidationId::parse(&id).unwrap();
     let commands = commands::Commands::open(js).await.unwrap();
-    commands
-        .once(
-            caller,
-            crate::settings_rpc::command_id(&request.command_id).unwrap(),
-            request,
-            async {
-                js.publish(format!("model-access.validation.receipts.{tenant}.{id}"), body.into())
-                    .await
-                    .unwrap()
-                    .await
-                    .unwrap();
-                Ok(ProviderValidationId::parse(&id).unwrap())
-            },
-        )
-        .await
-        .unwrap();
-    id
+    let linked = tokio::sync::Notify::new();
+    let validation = commands.once(
+        caller,
+        crate::settings_rpc::command_id(&request.command_id).unwrap(),
+        request,
+        async |claim| {
+            claim.link(receipt_id.clone()).await.unwrap();
+            linked.notify_one();
+            std::future::pending().await
+        },
+    );
+    tokio::select! {
+        () = linked.notified() => {},
+        _ = validation => panic!("validation returned before publication"),
+    }
+    (id, body)
 }
 
 pub(super) struct ActivatedConnection {
@@ -138,7 +144,7 @@ pub(super) async fn check_activation(
         tenant: tenant.clone(),
         person: person.clone(),
     };
-    let id = completed(&js, &caller, &validate_request, credential).await;
+    let (id, body) = interrupted_publication(&js, &caller, &validate_request, credential).await;
     let scope = format!(
         "tenant='{tenant}'\nperson='{}'\nproject='project-a'\nconnection_id='connection-1'\n",
         person.id()
@@ -192,13 +198,47 @@ catalog_definition_sha256='{}'
         ..validate_request.clone()
     };
     send(app, validate(active, &stale), StatusCode::CONFLICT).await;
+    send(
+        app,
+        validate(active, &validate_request),
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
+    .await;
+    let ledger = js.get_stream(commands::STREAM).await.unwrap();
+    assert_eq!(ledger.get_info().await.unwrap().state.messages, 2);
+    // Let the delayed publication finish without running another probe.
+    js.publish(format!("model-access.validation.receipts.{tenant}.{id}"), body.into())
+        .await
+        .unwrap()
+        .await
+        .unwrap();
     let reply = send(app, validate(active, &validate_request), StatusCode::OK).await;
     let bytes = to_bytes(reply.into_body(), 1024).await.unwrap();
     let receipt = Validated::decode_from_slice(&bytes).unwrap();
     assert!(crate::validation::matches(&validate_request, &receipt));
     assert_eq!(receipt.validation_id, id);
-    let ledger = js.get_stream(commands::STREAM).await.unwrap();
     assert_eq!(ledger.get_info().await.unwrap().state.messages, 2);
+
+    // A different command cannot recover this receipt even with an identical route.
+    let other = Validate {
+        command_id: uuid::Uuid::new_v4().to_string(),
+        ..validate_request.clone()
+    };
+    let commands = commands::Commands::open(&js).await.unwrap();
+    let interrupted = commands
+        .once(
+            &caller,
+            crate::settings_rpc::command_id(&other.command_id).unwrap(),
+            &other,
+            async |claim| {
+                claim.link(ProviderValidationId::parse(&id).unwrap()).await?;
+                Err(crate::settings_rpc::unavailable())
+            },
+        )
+        .await;
+    assert!(interrupted.is_err());
+    send(app, validate(active, &other), StatusCode::BAD_REQUEST).await;
+    assert_eq!(ledger.get_info().await.unwrap().state.messages, 4);
     validator.stop().await.unwrap();
 
     assert!(
@@ -248,6 +288,7 @@ catalog_definition_sha256='{}'
     assert!(crate::activation::matches(&command, &receipt));
     send(app, activate(active, &wrong), StatusCode::CONFLICT).await;
     assert_eq!(stream.get_info().await.unwrap().state.messages, initial + 1);
+    assert_eq!(ledger.get_info().await.unwrap().state.messages, 4);
     ActivatedConnection {
         revision: receipt.revision,
         command,

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use trogon_credential_domain::CredentialVersion;
 use trogon_decider::evaluate_decision;
 use trogon_decider_nats::{ProtectedHistoryError, require_protected_history};
-use trogon_decider_runtime::StreamPosition;
+use trogon_decider_runtime::{CommandId, StreamPosition};
 use trogon_secrets_client::TenantAccount;
 use trogonai_proto::{
     agents::agents::v1alpha1::Digest,
@@ -47,11 +47,17 @@ pub struct ProviderValidationReceipts {
 #[derive(Debug)]
 pub struct VerifiedValidationReceipt {
     validation: VerifiedProviderValidation,
+    command_id: Option<CommandId>,
     expires_at: SystemTime,
     credential_pin: Option<ValidatedCredentialPin>,
 }
 
 impl VerifiedValidationReceipt {
+    /// Signed-in validation command, absent on operator and legacy receipts.
+    pub const fn command_id(&self) -> Option<CommandId> {
+        self.command_id
+    }
+
     pub const fn expires_at(&self) -> SystemTime {
         self.expires_at
     }
@@ -210,6 +216,7 @@ fn receipt_subject(
 enum ValidationKind {
     OpenaiResponsesBearerActivationV1,
     OpenaiResponsesBearerActivationV2,
+    OpenaiResponsesBearerActivationV3,
 }
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
@@ -225,6 +232,12 @@ enum SubjectEvidence {
 #[serde(deny_unknown_fields)]
 struct ReceiptRecord {
     kind: ValidationKind,
+    #[serde(
+        default,
+        deserialize_with = "receipt_command",
+        skip_serializing_if = "Option::is_none"
+    )]
+    command_id: Option<CommandId>,
     tenant: String,
     revision: u64,
     connection_id: String,
@@ -256,13 +269,25 @@ impl ReceiptRecord {
         type Error = ProviderValidationReceiptError;
         match (&self.kind, &self.credential_pin) {
             (ValidationKind::OpenaiResponsesBearerActivationV1, None) => Ok(None),
-            (ValidationKind::OpenaiResponsesBearerActivationV2, Some(pin)) => Ok(Some(ValidatedCredentialPin {
+            (
+                ValidationKind::OpenaiResponsesBearerActivationV2 | ValidationKind::OpenaiResponsesBearerActivationV3,
+                Some(pin),
+            ) => Ok(Some(ValidatedCredentialPin {
                 version: CredentialVersion::new(pin.version).map_err(|_| Error::Malformed)?,
                 credential_digest: parse_sha256(&pin.credential_sha256)?,
             })),
             _ => Err(Error::Malformed),
         }
     }
+}
+
+fn receipt_command<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<CommandId>, D::Error> {
+    let raw = String::deserialize(deserializer)?;
+    raw.parse::<CommandId>()
+        .ok()
+        .filter(|id| !id.as_uuid().is_nil() && id.to_string() == raw)
+        .map(Some)
+        .ok_or_else(|| serde::de::Error::custom("invalid validation command"))
 }
 
 fn receipt_record(
@@ -277,6 +302,9 @@ fn receipt_record(
     let record: ReceiptRecord = serde_json::from_slice(bytes).map_err(|_| Error::Malformed)?;
     if record.tenant != tenant.as_str() {
         return Err(Error::Mismatch);
+    }
+    if matches!(record.kind, ValidationKind::OpenaiResponsesBearerActivationV3) != record.command_id.is_some() {
+        return Err(Error::Malformed);
     }
     Ok(record)
 }
@@ -350,6 +378,7 @@ fn verify_record(
     evaluate_decision(state.clone(), &command).map_err(|_| Error::Mismatch)?;
     Ok(VerifiedValidationReceipt {
         validation: verified,
+        command_id: record.command_id,
         expires_at,
         credential_pin,
     })

@@ -49,6 +49,7 @@ fn record_for(
     let version = catalog_pin.version_ref.as_option().unwrap();
     ReceiptRecord {
         kind: ValidationKind::OpenaiResponsesBearerActivationV1,
+        command_id: None,
         tenant: tenant.as_str().to_owned(),
         revision: revision.as_u64(),
         connection_id: registration.id.as_option().unwrap().value.clone(),
@@ -99,6 +100,39 @@ fn verify_fixture(
         &id,
         UNIX_EPOCH + Duration::from_secs(now),
     )
+}
+
+#[test]
+fn only_v3_receipts_carry_a_canonical_non_nil_command() {
+    let (registration, _) = state_with_subject(None);
+    let tenant = tenant();
+    let mut record = record_for(&tenant, &registration, revision(5), 100);
+    record.kind = ValidationKind::OpenaiResponsesBearerActivationV3;
+    let command = uuid::Uuid::new_v4();
+    let mut value = serde_json::to_value(&record).unwrap();
+    let decode = |value: &serde_json::Value| {
+        let bytes = serde_json::to_vec(value).unwrap();
+        let id = ProviderValidationId::parse(hex::encode(Sha256Digest::of(&bytes).as_bytes())).unwrap();
+        receipt_record(&bytes, &tenant, &id)
+    };
+    assert!(matches!(decode(&value), Err(Error::Malformed)));
+    for invalid in [
+        uuid::Uuid::nil().to_string(),
+        command.simple().to_string(),
+        "invalid".to_owned(),
+    ] {
+        value["command_id"] = invalid.into();
+        assert!(matches!(decode(&value), Err(Error::Malformed)));
+    }
+    value["command_id"] = command.to_string().into();
+    assert_eq!(decode(&value).unwrap().command_id, Some(CommandId::new(command)));
+    for kind in [
+        ValidationKind::OpenaiResponsesBearerActivationV1,
+        ValidationKind::OpenaiResponsesBearerActivationV2,
+    ] {
+        value["kind"] = serde_json::to_value(kind).unwrap();
+        assert!(matches!(decode(&value), Err(Error::Malformed)));
+    }
 }
 
 #[test]
@@ -288,6 +322,15 @@ async fn reads_exact_immutable_receipt_under_authenticated_tenant() {
 
 #[tokio::test]
 async fn publishes_a_first_write_only_receipt_and_pins_the_active_credential() {
+    check_active_pin(None).await;
+}
+
+#[tokio::test]
+async fn signed_in_receipt_pins_the_session_credential_after_activation() {
+    check_active_pin(Some(CommandId::new(uuid::Uuid::new_v4()))).await;
+}
+
+async fn check_active_pin(command_id: Option<CommandId>) {
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let js = server.jetstream().await;
     js.create_stream(stream_config()).await.unwrap();
@@ -299,7 +342,11 @@ async fn publishes_a_first_write_only_receipt_and_pins_the_active_credential() {
     let issued_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     let mut record = record_for(&tenant, &registration, position, issued_at);
     let fingerprint = Sha256Digest::of(b"custody-assigned credential digest");
-    record.kind = ValidationKind::OpenaiResponsesBearerActivationV2;
+    record.command_id = command_id;
+    record.kind = match command_id {
+        None => ValidationKind::OpenaiResponsesBearerActivationV2,
+        Some(_) => ValidationKind::OpenaiResponsesBearerActivationV3,
+    };
     record.credential_pin = Some(CredentialPinRecord {
         version: 7,
         credential_sha256: hex::encode(fingerprint.as_bytes()),
@@ -308,6 +355,7 @@ async fn publishes_a_first_write_only_receipt_and_pins_the_active_credential() {
     assert!(issuer::publish_receipt(&receipts, &tenant, &record).await.is_err());
 
     let verified = receipts.verify(&tenant, &pending, position, &id).await.unwrap();
+    assert_eq!(verified.command_id(), command_id);
     let pin = verified.credential_pin().unwrap();
     assert_eq!(pin.version().get(), 7);
     assert_eq!(pin.credential_digest(), &fingerprint);

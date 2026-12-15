@@ -404,7 +404,7 @@ these streams with the protection settings shown for connection history.
 | Stream | Exact subject scope | Purpose |
 | --- | --- | --- |
 | `PROVIDER_CONNECTION_VALIDATIONS` | `model-access.validation.receipts.*.*` | Store the validator's content-addressed receipts. |
-| `PROVIDER_VALIDATION_COMMANDS` | `model-access.validation.commands.*.*` | Record each signed-in probe attempt before sending it and save its outcome. |
+| `PROVIDER_VALIDATION_COMMANDS` | `model-access.validation.commands.*.*` | Claim each signed-in probe and link its receipt ID before publication. |
 
 Grant the validator stream info and message reads on both streams. Allow
 publication only to its tenant's receipt and command subjects. Grant the
@@ -442,9 +442,15 @@ catalog_definition_sha256 = "<64 hexadecimal digits>"
 trogon-provider-gateway serve-provider-validations --access validations.toml
 ```
 
+Upgrade the activation and Session receipt readers before deploying the
+signed-in validator. Signed-in probes issue v3 receipts that include the
+validation command ID. Operator probes continue to issue v2 receipts.
+Both formats pin the credential version. Older readers reject v3 receipts.
+
 Replace grants atomically. The validator checks authorization before
 credential release, before sending the probe and before publishing its
-receipt. Restart the validator for workload changes.
+receipt. It checks again after saving the receipt ID to the command
+stream. Restart the validator for workload changes.
 
 Give the activation writer stream info and message reads on
 `PROVIDER_CONNECTION_VALIDATIONS` and request handling on
@@ -586,11 +592,16 @@ Pending. Select **Activate connection** while the receipt is valid, within
 If a reply is lost, select **Retry validation** or **Retry activation**.
 The browser keeps the original command in memory. A duplicate validation
 can recover an unexpired receipt for the same person and pending revision.
-If the validator stopped after claiming the command and before recording
-its outcome, that command remains unconfirmed. Retrying it cannot send a
-second probe. Checking status and starting a new validation creates a new
-command and may incur another charge. An activation retry can confirm a
-committed transition after receipt expiry or subsequent revocation.
+The validator saves the receipt ID before publishing the receipt. A retry
+can recover the published receipt even if the validator stopped before
+recording success. It verifies the receipt, command ID, current approval
+and custody mapping. The saved ID alone cannot activate a connection.
+
+If the validator stopped before saving the ID or the receipt never
+appears, the command stays unconfirmed. Retrying the same command cannot
+send a second probe. Checking status and starting a new validation creates
+a new command and may incur another charge. An activation retry can confirm
+a committed transition after receipt expiry or subsequent revocation.
 
 To permanently revoke a pending or active connection, select **Revoke
 connection**. Review the project, connection ID and revision before selecting
@@ -950,8 +961,10 @@ It runs the validator against a TLS provider fixture, checks the receipt
 in JetStream, activates the connection, and sends a streaming request
 through the Rust backend. The validator and model service
 use distinct runtime identities and the same pinned credential version in
-the in-memory custody service. The signed-in Console test separately exercises
-recovery from a previously completed validation command.
+the in-memory custody service. The signed-in Console test separately
+interrupts validation after saving the receipt ID. It checks that a retry
+waits for the matching synthetic receipt and rejects a different command.
+The local TLS issuer test covers publication and approval withdrawal.
 
 Hosted acceptance still requires installing the backend in the deployed
 Wasmtime host, exercising the guest import and cancellation, and verifying

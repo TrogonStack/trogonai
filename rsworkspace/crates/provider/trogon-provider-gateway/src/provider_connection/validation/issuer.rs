@@ -9,7 +9,7 @@ use axum::http::header::{ACCEPT, CONTENT_TYPE};
 use axum::http::{Request, StatusCode, Uri};
 use serde::{Deserialize, Serialize};
 use trogon_credential_domain::AuditCorrelationId;
-use trogon_decider_runtime::StreamPosition;
+use trogon_decider_runtime::{CommandId, StreamPosition};
 use trogon_nats::{RequestClient, jetstream::JetStreamPublishMessage};
 use trogon_std::time::EpochClock;
 use uuid::Uuid;
@@ -151,9 +151,35 @@ where
         route: &ModelCredentialBinding,
         authorize: impl Fn(StreamPosition) -> A,
     ) -> Result<ProviderValidationId, OpenAiValidationError> {
+        self.run_probe(route, authorize, None, |_| std::future::ready(true))
+            .await
+    }
+
+    /// Persist the command's receipt ID before publication. The callback
+    /// must acknowledge a durable link before the validator can publish.
+    pub async fn validate_linked<A: Future<Output = bool>, L: Future<Output = bool>>(
+        &self,
+        route: &ModelCredentialBinding,
+        command: CommandId,
+        authorize: impl Fn(StreamPosition) -> A,
+        link: impl FnOnce(ProviderValidationId) -> L,
+    ) -> Result<ProviderValidationId, OpenAiValidationError> {
+        if command.as_uuid().is_nil() {
+            return Err(OpenAiValidationError::InvalidApproval);
+        }
+        self.run_probe(route, authorize, Some(command), link).await
+    }
+
+    async fn run_probe<A: Future<Output = bool>, L: Future<Output = bool>>(
+        &self,
+        route: &ModelCredentialBinding,
+        authorize: impl Fn(StreamPosition) -> A,
+        command: Option<CommandId>,
+        link: impl FnOnce(ProviderValidationId) -> L,
+    ) -> Result<ProviderValidationId, OpenAiValidationError> {
         tokio::time::timeout(
             VALIDATION_TIMEOUT,
-            self.probe_and_issue(route, authorize, |uri| async move {
+            self.probe_and_issue(route, authorize, command, link, |uri| async move {
                 ProviderTransport::prepare(&uri, VALIDATION_TIMEOUT).await
             }),
         )
@@ -161,10 +187,12 @@ where
         .map_err(|_| OpenAiValidationError::Timeout)?
     }
 
-    async fn probe_and_issue<F, A: Future<Output = bool>>(
+    async fn probe_and_issue<F, A: Future<Output = bool>, L: Future<Output = bool>>(
         &self,
         binding: &ModelCredentialBinding,
         authorize: impl Fn(StreamPosition) -> A,
+        command: Option<CommandId>,
+        link: impl FnOnce(ProviderValidationId) -> L,
         prepare: impl FnOnce(Uri) -> F,
     ) -> Result<ProviderValidationId, OpenAiValidationError>
     where
@@ -223,7 +251,11 @@ where
             .checked_add(RECEIPT_LIFETIME.as_secs())
             .ok_or(OpenAiValidationError::Clock)?;
         let record = ReceiptRecord {
-            kind: ValidationKind::OpenaiResponsesBearerActivationV2,
+            kind: match command {
+                Some(_) => ValidationKind::OpenaiResponsesBearerActivationV3,
+                None => ValidationKind::OpenaiResponsesBearerActivationV2,
+            },
+            command_id: command,
             tenant: binding.tenant().as_str().to_owned(),
             revision: revision.as_u64(),
             connection_id: route.connection_id.to_owned(),
@@ -241,7 +273,18 @@ where
             issued_at,
             expires_at,
         };
-        publish_receipt(&self.receipts, binding.tenant(), &record).await
+        let (id, payload) = encode_receipt(&record)?;
+        if command.is_some() {
+            if !link(id.clone()).await {
+                return Err(OpenAiValidationError::UnconfirmedPublish);
+            }
+            self.receipts.check_stream().await?;
+            self.check_unchanged(binding, &pending).await?;
+            if !authorize(revision).await {
+                return Err(OpenAiValidationError::Denied);
+            }
+        }
+        publish_encoded(&self.receipts, binding.tenant(), id, payload).await
     }
 
     async fn check_unchanged(
@@ -319,14 +362,29 @@ fn verify_probe(body: &[u8], expected_model: &str) -> Result<(), OpenAiValidatio
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) async fn publish_receipt(
     receipts: &ProviderValidationReceipts,
     tenant: &TenantAccount,
     record: &ReceiptRecord,
 ) -> Result<ProviderValidationId, OpenAiValidationError> {
+    let (id, payload) = encode_receipt(record)?;
+    publish_encoded(receipts, tenant, id, payload).await
+}
+
+fn encode_receipt(record: &ReceiptRecord) -> Result<(ProviderValidationId, Vec<u8>), OpenAiValidationError> {
     let payload = serde_json::to_vec(record).map_err(|_| OpenAiValidationError::UnconfirmedPublish)?;
     let id = ProviderValidationId::parse(hex::encode(Sha256Digest::of(&payload).as_bytes()))
         .map_err(|_| OpenAiValidationError::UnconfirmedPublish)?;
+    Ok((id, payload))
+}
+
+async fn publish_encoded(
+    receipts: &ProviderValidationReceipts,
+    tenant: &TenantAccount,
+    id: ProviderValidationId,
+    payload: Vec<u8>,
+) -> Result<ProviderValidationId, OpenAiValidationError> {
     let subject = receipt_subject(tenant, &id)?;
     let request = PublishMessage::build()
         .payload(payload.into())
