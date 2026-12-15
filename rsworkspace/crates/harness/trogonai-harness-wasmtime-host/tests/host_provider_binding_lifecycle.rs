@@ -6,7 +6,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -57,6 +57,7 @@ impl HostPolicy for Policy {
 #[derive(Clone, Copy)]
 enum Mode {
     Gated,
+    PendingAfterAdmission,
     Immediate,
     ErrorBeforeAdmission,
     ErrorAfterAdmission,
@@ -147,6 +148,9 @@ impl HostProviderBackend for Backend {
                 .second_admission_refused
                 .store(admission.admit().is_err(), Ordering::SeqCst);
         }
+        if matches!(self.mode, Mode::PendingAfterAdmission) {
+            std::future::pending::<()>().await;
+        }
         if matches!(self.mode, Mode::ErrorAfterAdmission) {
             return Err(ProviderError::Malformed(
                 "controlled reply failure after admission".to_owned(),
@@ -222,6 +226,34 @@ impl Fixture {
         assert_eq!(probe.live_streams.load(Ordering::SeqCst), 0);
         assert_eq!(probe.stream_drops.load(Ordering::SeqCst), 1);
     }
+
+    fn pending_bound_stream(&self, cx: &mut Context<'_>) -> EventStream {
+        let mut call = Box::pin(
+            self.service
+                .stream_bound(&self.context, binding(), request("admitted request")),
+        );
+        let Poll::Ready(Ok(mut stream)) = poll_once(call.as_mut()) else {
+            panic!("expected immediate admission");
+        };
+        assert!(stream.as_mut().poll_next(cx).is_pending());
+        assert_eq!(self.probe.deliveries.load(Ordering::SeqCst), 1);
+        assert_eq!(self.probe.live_streams.load(Ordering::SeqCst), 1);
+        stream
+    }
+
+    fn assert_interrupted(&self, stream: &mut EventStream) {
+        let mut cx = Context::from_waker(noop_waker_ref());
+        let Poll::Ready(Some(Err(error))) = stream.as_mut().poll_next(&mut cx) else {
+            panic!("authority loss must terminate the pending backend on this poll");
+        };
+        assert!(matches!(error, ProviderError::OutcomeUnknown(_)));
+        assert!(!error.is_retryable());
+        assert_eq!(self.probe.live_streams.load(Ordering::SeqCst), 0);
+        assert_eq!(self.probe.stream_drops.load(Ordering::SeqCst), 1);
+        assert!(matches!(stream.as_mut().poll_next(&mut cx), Poll::Ready(None)));
+        assert_eq!(self.probe.starts.load(Ordering::SeqCst), 1);
+        assert_eq!(self.probe.deliveries.load(Ordering::SeqCst), 1);
+    }
 }
 fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
     future.poll(&mut Context::from_waker(noop_waker_ref()))
@@ -267,6 +299,82 @@ enum LeaseChange {
     Expired,
 }
 
+impl LeaseChange {
+    fn apply(self, fixture: &Fixture) {
+        match self {
+            Self::Revoked => fixture.lease.revoke(),
+            Self::Rotated => fixture.lease.rotate_to(LeaseGeneration::new(2)),
+            Self::Expired => fixture.clock.advance(Duration::from_millis(100)),
+        }
+    }
+}
+
+#[test]
+fn access_loss_while_awaiting_an_admitted_reply_cancels_the_callback_without_replay() {
+    let fixture = Fixture::new(Mode::PendingAfterAdmission, None);
+    let mut call = Box::pin(fixture.service.stream_bound(
+        &fixture.context,
+        binding(),
+        request("awaiting a provider response"),
+    ));
+    assert!(poll_once(call.as_mut()).is_pending());
+    assert_eq!(fixture.probe.deliveries.load(Ordering::SeqCst), 1);
+    fixture.policy.0.store(false, Ordering::SeqCst);
+    assert!(matches!(
+        poll_once(call.as_mut()),
+        Poll::Ready(Err(ProviderBindingError::Provider(ProviderError::OutcomeUnknown(_))))
+    ));
+    assert_eq!(fixture.probe.active_callbacks.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.probe.callback_drops.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.probe.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.probe.deliveries.load(Ordering::SeqCst), 1);
+    fixture.policy.0.store(true, Ordering::SeqCst);
+    fixture.independent_capacity_probe();
+}
+
+#[test]
+fn policy_denial_ends_an_admitted_stream_and_releases_capacity_before_reader_drop() {
+    let fixture = Fixture::new(Mode::Immediate, None);
+    let mut stream = fixture.pending_bound_stream(&mut Context::from_waker(noop_waker_ref()));
+    fixture.policy.0.store(false, Ordering::SeqCst);
+    fixture.assert_interrupted(&mut stream);
+    fixture.policy.0.store(true, Ordering::SeqCst);
+    fixture.independent_capacity_probe();
+    assert_eq!(fixture.probe.starts.load(Ordering::SeqCst), 1);
+    drop(stream);
+    assert_eq!(fixture.probe.stream_drops.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn lease_loss_ends_an_admitted_stream_on_the_next_poll_without_redelivery() {
+    for change in [LeaseChange::Revoked, LeaseChange::Rotated, LeaseChange::Expired] {
+        let fixture = Fixture::new(Mode::Immediate, Some(UnixMillis::new(100)));
+        let mut stream = fixture.pending_bound_stream(&mut Context::from_waker(noop_waker_ref()));
+        change.apply(&fixture);
+        fixture.assert_interrupted(&mut stream);
+    }
+}
+
+#[test]
+fn revoking_the_lease_wakes_a_pending_bound_stream_reader() {
+    #[derive(Default)]
+    struct ReaderWake(AtomicBool);
+    impl Wake for ReaderWake {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let fixture = Fixture::new(Mode::Immediate, None);
+    let reader = Arc::new(ReaderWake::default());
+    let waker = Waker::from(reader.clone());
+    let mut stream = fixture.pending_bound_stream(&mut Context::from_waker(&waker));
+    reader.0.store(false, Ordering::SeqCst);
+    fixture.lease.revoke();
+    assert!(reader.0.load(Ordering::SeqCst), "revocation must wake the reader");
+    fixture.assert_interrupted(&mut stream);
+}
+
 #[test]
 fn actual_lease_changes_after_backend_entry_are_rechecked_at_admit() {
     for change in [LeaseChange::Revoked, LeaseChange::Rotated, LeaseChange::Expired] {
@@ -281,11 +389,7 @@ fn actual_lease_changes_after_backend_entry_are_rechecked_at_admit() {
             "actual backend must enter before lease change"
         );
         require_live_backend_before_admit(&fixture);
-        match change {
-            LeaseChange::Revoked => fixture.lease.revoke(),
-            LeaseChange::Rotated => fixture.lease.rotate_to(LeaseGeneration::new(2)),
-            LeaseChange::Expired => fixture.clock.advance(Duration::from_millis(100)),
-        }
+        change.apply(&fixture);
         fixture.probe.release();
         assert!(matches!(
             block_on(call),

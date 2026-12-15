@@ -919,6 +919,17 @@ until the operation ends. Dropping the final grant handle revokes open streams.
 
 ### Uncertain delivery across the guest boundary
 
+For a registered `stream_bound` call, the Wasmtime host checks the
+Session policy and lease before and after polling the backend. Revoking
+or rotating the lease wakes a pending call. The host observes policy
+changes and expiry on the next poll. To interrupt an idle stream when
+access ends, revoke its lease as part of the withdrawal.
+
+Before admission the host can refuse the call. After admission it drops
+the pending request or stream and reports uncertain delivery if the guest
+has yet to receive a terminal result. The provider may already have
+processed the request. The host cannot retract earlier deltas.
+
 Provider WIT 0.1.0 has no separate case for uncertain delivery. The host
 sends `malformed("trogonai:provider/outcome-unknown@1")` without the
 original diagnostic. The guest runtime and terminal recover
