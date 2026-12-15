@@ -9,7 +9,7 @@ if [[ -z "$workspace" ]]; then
     echo "Run a durable-nats check with bazel run //projects/durable-nats:<check>." >&2
     exit 2
 fi
-check="${1:?usage: check <conformance|rust_fmt|recovery_quickstart|python_package|python_sdk|engine|wasm_worker|typescript>}"
+check="${1:?usage: check <conformance|broker|replicated|lean|tlc|rust_fmt|recovery_quickstart|python_package|python_sdk|engine|wasm_worker|typescript>}"
 cd "$workspace/projects/durable-nats"
 
 # build.rs generates the Connect bindings with protoc, which the repository
@@ -26,18 +26,27 @@ build_engine() {
 
 case "$check" in
     conformance)
-        with_protoc cargo test --locked \
-            --test pipeline_fault_test \
-            --test task_state_machine_test \
-            --test handler_contract_test \
-            --test wire_format_test \
-            --test conformance_fixtures_test \
-            --test wire_vectors_test \
-            --test wire_transport_vectors_test
+        with_protoc ./scripts/check-correctness.sh conformance
         # The live transport test starts NATS in Docker, so it is ignored by
         # default and runs alone here.
         with_protoc cargo test --locked --test wire_transport_live_test -- \
             --ignored --test-threads=1
+        # A terminated test run must not leave its NATS container running. Also
+        # needs Docker.
+        with_protoc cargo test --locked --test container_watchdog_test -- --ignored
+        ;;
+    broker)
+        with_protoc ./scripts/check-correctness.sh broker
+        ;;
+    replicated)
+        ./scripts/run-replicated-gate.sh
+        ;;
+    lean)
+        ./lean/check.sh
+        ;;
+    tlc)
+        cd "$workspace"
+        mise run --skip-tools check:durable-nats-tlc
         ;;
     rust_fmt)
         # Each crate is checked even after one fails, so a run reports them all.
@@ -51,7 +60,8 @@ case "$check" in
     recovery_quickstart)
         with_protoc cargo test --locked \
             --manifest-path sdks/rust/durable-nats-sdk/Cargo.toml \
-            --example recovery_quickstart
+            --example recovery_quickstart --test booking_compensation_test \
+            --test provider_key_test --test replay_safety_test
         with_protoc ./scripts/smoke-recovery-quickstart.sh
         ;;
     python_package)

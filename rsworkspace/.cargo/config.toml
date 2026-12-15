@@ -16,3 +16,10 @@ rustflags = ['--cfg', 'getrandom_backend="unsupported"']
 
 [target.wasm32-unknown-unknown]
 rustflags = ['--cfg', 'getrandom_backend="unsupported"']
+
+# The stack Bazel gives every test (_TEST_ENV in .config/bazel/rust.bzl). Debug
+# builds give an async fn's poll frame a slot for every temporary, so the Board
+# transfer tests leave little of the 2 MiB default: at 1.5 MiB, 39 of them
+# overflow (#2683). Threads that set their own stack size keep it.
+[env]
+RUST_MIN_STACK = "67108864"

@@ -44,8 +44,31 @@ fn digest(bytes: &[u8]) -> String {
 #[derive(Default)]
 struct Effects {
     mutations: Vec<(String, String)>,
-    barriers: HashMap<String, (String, Option<String>, bool)>,
+    barriers: HashMap<String, (String, bool)>,
     failed: bool,
+}
+
+/// Marks the barriers of `container` whose marker is in the command of the finished `exec`. The command is read from
+/// the exec itself because Podman's events do not carry it.
+async fn complete_barriers(docker: &Docker, state: &Mutex<Effects>, container: &str, exec: &str) {
+    let lock = || state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !lock()
+        .barriers
+        .values()
+        .any(|(id, completed)| id == container && !completed)
+    {
+        return;
+    }
+    // An exec that cannot be inspected completes nothing, and the barrier's own deadline reports it.
+    let Ok(Some(config)) = docker.inspect_exec(exec).await.map(|exec| exec.process_config) else {
+        return;
+    };
+    let arguments = config.arguments.unwrap_or_default();
+    for (marker, (id, completed)) in &mut lock().barriers {
+        if id == container && arguments.iter().any(|argument| argument.contains(marker.as_str())) {
+            *completed = true;
+        }
+    }
 }
 
 pub struct NativeEffects {
@@ -97,29 +120,24 @@ impl NativeEffects {
                         state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).failed = true;
                         break;
                     };
+                    // Podman's Docker API reports `remove` for `destroy` and `exec_died` for `exec_die`.
+                    let mutation = match action.as_str() {
+                        "create" => "create",
+                        "destroy" | "remove" => "destroy",
+                        "exec_die" | "exec_died" => {
+                            if let Some(exec) = labels.get("execID") {
+                                complete_barriers(&docker, &state, &id, exec).await;
+                            }
+                            continue;
+                        }
+                        _ => continue,
+                    };
                     let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     if state.mutations.len() >= 64 {
                         state.failed = true;
                         break;
                     }
-                    match action.as_str() {
-                        "create" | "destroy" => state.mutations.push((id, action)),
-                        _ => {
-                            for (marker, (container, exec, completed)) in &mut state.barriers {
-                                if container != &id {
-                                    continue;
-                                }
-                                if action.starts_with("exec_create:") && action.contains(marker.as_str()) {
-                                    *exec = labels.get("execID").cloned();
-                                } else if action == "exec_die"
-                                    && exec.is_some()
-                                    && labels.get("execID") == exec.as_ref()
-                                {
-                                    *completed = true;
-                                }
-                            }
-                        }
-                    }
+                    state.mutations.push((id, mutation.into()));
                 }
             }
         });
@@ -142,7 +160,7 @@ impl NativeEffects {
             state.barriers.len() < 4 && !state.barriers.contains_key(marker),
             "native effect barrier bound exceeded"
         );
-        state.barriers.insert(marker.into(), (container.into(), None, false));
+        state.barriers.insert(marker.into(), (container.into(), false));
         Ok(())
     }
 
@@ -156,7 +174,7 @@ impl NativeEffects {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .barriers
                     .get(marker)
-                    .is_some_and(|(_, _, completed)| *completed)
+                    .is_some_and(|(_, completed)| *completed)
                 {
                     return Ok::<_, anyhow::Error>(());
                 }

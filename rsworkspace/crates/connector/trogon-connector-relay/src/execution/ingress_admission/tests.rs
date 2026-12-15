@@ -46,10 +46,13 @@ use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::broker::v1alpha1::{acquisition_purpose, connector_credential_use};
 use trogonai_proto::session::sessions::v1alpha1::SessionId;
 
+mod signed_request_tests;
+mod workload_revalidation_tests;
+
 use super::*;
 use crate::execution::http_admission::WorkloadConfirmationKeyFuture;
 use crate::execution::journaled_http::{AdmittedHttpBinding, HttpRequestFacts};
-use crate::execution::{AttestedConfirmationKey, HttpGrantError};
+use crate::execution::{AdmittedInvocation, AttestedConfirmationKey, HttpGrantError};
 use crate::journal::{RelayInvocationKey, protected_relay_stream_config};
 
 const TENANT: &str = "tenant-a";
@@ -182,6 +185,18 @@ fn workload_permit_ref() -> PolicyRuleRef {
 fn workload_terms(grant_ref: &ConnectionGrantRef, key: &AttestedConfirmationKey) -> ConnectionGrantTerms {
     ConnectionGrantTerms {
         resource_parent: grant_ref.resource_parent.clone(),
+        authority_ceiling: MessageField::some(AuthorityCeiling {
+            scopes: vec![ProviderScope {
+                value: "read".to_owned(),
+            }],
+            http_requests: MessageField::some(HttpRequestRestrictions {
+                rules: vec![HttpRequestRule {
+                    host: proxy_binding().upstream,
+                    methods: vec![HttpMethod::Get.into()],
+                    path_prefix: "/issues".to_owned(),
+                }],
+            }),
+        }),
         confirmation_key_thumbprint: MessageField::some(Digest {
             algorithm: "sha256".to_owned(),
             value: URL_SAFE_NO_PAD.decode(key.key_id()).expect("thumbprint"),
@@ -667,12 +682,14 @@ async fn admits_live_grant_permit_and_binding() {
     let context = context(&binding, &invocation, &binding_ref_value);
     let admission = valid_adapter().admit(context).await.expect("admit");
 
+    let granted = admission.granted_use().expect("Session use");
+    assert!(admission.workload_use().is_none());
     assert_eq!(
-        admission.granted_use().session_id.as_option(),
+        granted.session_id.as_option(),
         session_holder(&terms()).session_id.as_option()
     );
-    assert_eq!(admission.granted_use().execution_attempt_id, "attempt-1");
-    assert_eq!(admission.granted_use().grant_ref.as_option(), Some(&grant_ref()));
+    assert_eq!(granted.execution_attempt_id, "attempt-1");
+    assert_eq!(granted.grant_ref.as_option(), Some(&grant_ref()));
     let Some(connector_credential_use::Binding::HttpProxy(use_binding)) = admission.credential_use().binding.as_ref()
     else {
         panic!("expected HTTP proxy use");
@@ -1577,9 +1594,15 @@ async fn admits_a_workload_grant_and_audits_the_signed_file_attribution() {
     };
     let file_import = file_import_id();
     let account = provider_account("T123");
-    let context = context(&binding, &invocation, &binding_ref)
-        .with_file_import_id(&file_import)
-        .with_provider_account(&account);
+    let context = context_with(
+        &binding,
+        &invocation,
+        &binding_ref,
+        "GET",
+        "https://relay.example.invalid/v1/connection-proxy/issues",
+    )
+    .with_file_import_id(&file_import)
+    .with_provider_account(&account);
 
     let admission = adapter.admit(context).await.expect("workload admission");
     let workload = admission.workload_use().expect("workload use");
@@ -1594,10 +1617,22 @@ async fn admits_a_workload_grant_and_audits_the_signed_file_attribution() {
         expected_principal.spiffe_id.as_str()
     );
 
-    adapter
+    let acceptance = adapter
         .record_acceptance(context, &admission)
         .await
         .expect("durable acceptance");
+    let admitted = AdmittedInvocation::from_authorized(
+        admission.authorized_use().clone(),
+        admission.credential_use().clone(),
+        invocation,
+        admission.correlation_id().clone(),
+        admission.purpose().clone(),
+        acceptance,
+    )
+    .expect("acknowledged workload invocation");
+    assert_eq!(admitted.workload_use(), Some(workload));
+    assert!(admission.granted_use().is_none());
+    assert!(admitted.granted_use().is_none());
     let facts = audit.facts.lock().unwrap();
     let (key, _, fact) = facts.first().expect("one audit fact");
     assert!(matches!(key.authorization(), AuditAuthorization::Workload(_)));
@@ -1649,9 +1684,15 @@ async fn person_owned_workload_use_requires_an_exact_connection_delegation() {
                 }),
             };
             let file_import_id = file_import_id();
-            let context = context(&binding, &invocation, &binding_ref)
-                .with_file_import_id(&file_import_id)
-                .with_provider_account(&context_account);
+            let context = context_with(
+                &binding,
+                &invocation,
+                &binding_ref,
+                "GET",
+                "https://relay.example.invalid/v1/connection-proxy/issues",
+            )
+            .with_file_import_id(&file_import_id)
+            .with_provider_account(&context_account);
             adapter.admit(context).await
         }
     };
@@ -1745,9 +1786,15 @@ async fn person_owned_workload_use_requires_an_exact_connection_delegation() {
     };
     let file_import_id = file_import_id();
     let provider_account = provider_account("T123");
-    let context = context(&binding, &invocation, &binding_ref)
-        .with_file_import_id(&file_import_id)
-        .with_provider_account(&provider_account);
+    let context = context_with(
+        &binding,
+        &invocation,
+        &binding_ref,
+        "GET",
+        "https://relay.example.invalid/v1/connection-proxy/issues",
+    )
+    .with_file_import_id(&file_import_id)
+    .with_provider_account(&provider_account);
     assert_eq!(
         adapter.admit(context).await.unwrap_err(),
         IngressAdmissionError::NotPermitted

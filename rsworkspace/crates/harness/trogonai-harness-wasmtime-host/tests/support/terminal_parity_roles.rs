@@ -11,7 +11,6 @@ use super::{support, terminal_tools_ui};
 use async_trait::async_trait;
 use futures_util::{FutureExt, stream};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use terminal_tools_ui::{Keys, Screen, ScriptedTerminal};
 use trogonai_harness_contracts::provider::{
     EventStream, ProviderAdmission, ProviderError, ProviderRequest, StreamEvent,
@@ -514,7 +513,7 @@ async fn journey_with(role: Role, decision: Decision) -> anyhow::Result<()> {
         Ok::<(), anyhow::Error>(())
     };
     let (ran, person) =
-        tokio::time::timeout(Duration::from_secs(40), async { tokio::join!(run, person) })
+        tokio::time::timeout(crate::support::HANG_GUARD, async { tokio::join!(run, person) })
             .await
             .map_err(|_| anyhow::anyhow!("terminal role {role:?} timed out: admitted configured dispatches={:?}; result_exists={}; control={:?}; screen={}", *role_calls.lock().unwrap(),root.join("result.txt").exists(),std::fs::read_to_string(root.join("control.txt")),screen.text()))?;
     person.map_err(|error| anyhow::anyhow!("{error}: {}", screen.text()))?;

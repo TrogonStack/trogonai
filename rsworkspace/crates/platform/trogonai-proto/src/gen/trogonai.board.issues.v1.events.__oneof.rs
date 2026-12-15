@@ -47,6 +47,10 @@ pub mod issue_book_event {
         RootAttemptFinished(
             ::buffa::alloc::boxed::Box<super::super::super::IssueRootAttemptFinished>,
         ),
+        TriageChanged(::buffa::alloc::boxed::Box<super::super::super::TriageChanged>),
+        WorkflowChanged(
+            ::buffa::alloc::boxed::Box<super::super::super::WorkflowChanged>,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::IssueCreated> for Event {
@@ -230,6 +234,26 @@ pub mod issue_book_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::TriageChanged> for Event {
+        fn from(v: super::super::super::TriageChanged) -> Self {
+            Self::TriageChanged(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TriageChanged> for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TriageChanged) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::WorkflowChanged> for Event {
+        fn from(v: super::super::super::WorkflowChanged) -> Self {
+            Self::WorkflowChanged(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::WorkflowChanged> for ::core::option::Option<Event> {
+        fn from(v: super::super::super::WorkflowChanged) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -288,6 +312,12 @@ pub mod issue_book_event {
                 }
                 Self::RootAttemptFinished(v) => {
                     map.serialize_entry("rootAttemptFinished", &**v)?;
+                }
+                Self::TriageChanged(v) => {
+                    map.serialize_entry("triageChanged", &**v)?;
+                }
+                Self::WorkflowChanged(v) => {
+                    map.serialize_entry("workflowChanged", &**v)?;
                 }
             }
             map.end()

@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+#MISE description="Check durable-nats lifecycle, history and outbox models and replay the stale read"
+set -euo pipefail
+
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+model="$root/tlaworkspace/durable-nats"
+docker info >/dev/null || { echo 'UNEXECUTED: TLC requires Docker' >&2; exit 1; }
+# Match tla:check. Here we also need TLC's exit status and the actual trace.
+version=1.7.4
+digest=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+java=eclipse-temurin@sha256:d77e090ae1f6970c047b443c6f0a6c1358b0426d44432bb5a7753408cd43de0d
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/trogonai/tla/$version"
+jar="$cache/tla2tools.jar"
+mkdir -p "$cache"
+run=$(mktemp -d "$cache/durable-nats.XXXXXXXX")
+trap 'rm -rf "$run"' EXIT
+
+verified() {
+  local hash
+  [[ -f "$1" ]] || return 1
+  if command -v sha256sum >/dev/null; then
+    hash=$(sha256sum "$1")
+  else
+    hash=$(shasum -a 256 "$1")
+  fi
+  [[ ${hash%% *} == "$digest" ]]
+}
+
+if ! verified "$jar"; then
+  curl -fsSL --retry 3 -o "$run/tools" \
+    "https://github.com/tlaplus/tlaplus/releases/download/v$version/tla2tools.jar"
+  verified "$run/tools" || { echo 'TLC checksum mismatch' >&2; exit 1; }
+  mv "$run/tools" "$jar"
+fi
+
+check() {
+  local name=$1 expected=$2 cfg="$model/$1.cfg" log="$run/$1.log"
+  local module exit_code signature status=0 count
+  module=$(sed -n '2s/^\\\* spec: *//p' "$cfg")
+  if [[ $expected == pass ]]; then
+    awk '/^(INVARIANTS?|PROPERTY) / {for (i = 2; i <= NF; i++) print $i}' "$cfg" >"$run/$module.rules"
+  elif [[ $name == Mutant_* ]]; then
+    local rule=$expected
+    if [[ $expected == liveness ]]; then
+      rule=Drains
+      grep -Fxq "PROPERTY $rule" "$cfg"
+    fi
+    if ! grep -Fxq "$rule" "$run/$module.rules"; then
+      echo "Missing $rule in the passing $module configuration" >&2
+      exit 1
+    fi
+  fi
+  case "$expected" in
+    pass) exit_code=0; signature='Model checking completed. No error has been found.' ;;
+    liveness) exit_code=13; signature='Error: Temporal properties were violated.' ;;
+    *) exit_code=12; signature="Error: Invariant $expected is violated." ;;
+  esac
+  docker run --rm --tmpfs /tmp -v "$model:/spec:ro" -v "$jar:/opt/tla2tools.jar:ro" \
+    -w /spec "$java" java -XX:+UseParallelGC -cp /opt/tla2tools.jar tlc2.TLC \
+    -config "$name.cfg" -metadir /tmp/states -workers 1 -seed 1 -fp 0 -deadlock \
+    "${module%.tla}" >"$log" 2>&1 || status=$?
+
+  count=$(sed -n 's/.*generated, \([0-9,]*\) distinct states found.*/\1/p' "$log" | tail -1)
+  if [[ $status != "$exit_code" || -z $count ]] || ! grep -Fxq "$signature" "$log"; then
+    cat "$log" >&2
+    echo "$name expected $expected (exit $exit_code), got exit $status" >&2
+    exit 1
+  fi
+  echo "$name  $expected  $count distinct states"
+  if [[ ${TLC_VERBOSE:-0} == 1 ]]; then cat "$log"; fi
+  if [[ $name == Mutant_StaleRead ]]; then
+    sed -n 's|^/\\ event = <<\(.*\)>>$|[\1]|p' "$log" >"$run/events"
+    diff -u "$root/projects/durable-nats/tests/fixtures/tlc-stale-read.jsonl" "$run/events"
+  fi
+}
+
+# Name each required control independently of its config's expectation.
+check Race pass
+check Mutant_BlindSave ConditionalSave
+check Mutant_WallClock NoEarlyExpiry
+check Mutant_EarlyWake NoEarlyWake
+check Mutant_OldWake CurrentWake
+check Mutant_StaleOwner CurrentOwner
+check Mutant_Rewrite RetainedOutcome
+check Mutant_Renumber RetainedOutcome
+check Mutant_ReuseSeq UniqueSequence
+check Witness_Fulfillment NoFulfillmentAtLease
+check Witness_Takeover NoTakeoverWin
+check History pass
+check Mutant_StalePrefix TerminalHistory
+check Mutant_StaleRead RecoveredHistory
+check Delivery pass
+check Mutant_Premature CommittedEffects
+check Mutant_Resettle SettleOnce
+check Mutant_Forget NoLostIntent
+check Mutant_Strand liveness
+check Witness_Duplicate NoDuplicateAfterLoss
+check Witness_AckLoss NoRecoveryAfterAckLoss
+
+cd "$root/projects/durable-nats"
+mise exec protoc@36.2 -- cargo test --locked --test tlc_history_test

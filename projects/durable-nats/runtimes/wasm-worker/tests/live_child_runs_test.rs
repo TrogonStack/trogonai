@@ -8,12 +8,13 @@ use common::{LiveServer, Path};
 use durable_nats_sdk::codec;
 use durable_nats_sdk::context::DependencyMap;
 use durable_nats_sdk::durable::{ArgsDigest, ChildIdentity};
+use durable_nats_sdk::error::ClientError;
 use durable_nats_sdk::network::Transport;
 use durable_nats_sdk::promises::{CreateOptions, PromiseClient};
 use durable_nats_sdk::recorded::FLUSH_FUNCTION;
 use durable_nats_sdk::wire::{DurablePromise, Value};
 use durable_nats_sdk::worker::{Registry, Worker, WorkerConfig};
-use durable_nats_wasm_worker::{Batch, WasmWorker};
+use durable_nats_wasm_worker::{Batch, Capture, Outcome, WasmWorker};
 use serde_json::json;
 
 fn guest(wat: &str, transport: &Arc<Transport>) -> WasmWorker {
@@ -99,6 +100,8 @@ async fn run_all_scenarios(path: Path) {
 
     let rpc_remote = guest(&rpc_guest("double", "[21]", false), &transport);
     let rpc_inline = guest(&rpc_guest("local-double", "[21]", false), &transport);
+    let failed_guest = rpc_guest("local-fail", "[]", false);
+    let failed_child = guest(&failed_guest, &transport);
     let rpc_json = guest(&rpc_guest("remote", "[\"a\",1]", false), &transport);
     let detached = guest(&detached_guest("double", "[4]"), &transport);
     let detached_local = guest(&detached_guest("local-double", "[5]"), &transport);
@@ -112,6 +115,10 @@ async fn run_all_scenarios(path: Path) {
         let n = codec::decode::<i64>(&args[0]).unwrap().unwrap();
         codec::encode(&(n * 2))
     });
+    guests.register("local-fail", |_, _| async {
+        Err::<Value, _>(ClientError::Rejected("declined".into()))
+    });
+    register_guest(&mut guests, "failed-child", &failed_child);
     register_guest(&mut guests, "rpc-remote", &rpc_remote);
     register_guest(&mut guests, "rpc-inline", &rpc_inline);
     register_guest(&mut guests, "rpc-json", &rpc_json);
@@ -141,11 +148,59 @@ async fn run_all_scenarios(path: Path) {
     a_detached_start_runs_on_another_worker(&promises, &detached).await;
     a_detached_start_of_a_local_function_is_delivered(&promises, &detached_local).await;
     a_detached_handle_can_be_awaited_later(&promises, &awaiting).await;
-    an_external_promise_is_resolved_by_a_client(&promises, &external).await;
+    let pending =
+        an_external_promise_is_resolved_by_a_client(&server, origin, &promises, &external).await;
     an_external_promise_is_rejected_by_a_client(&promises, &rejected).await;
+    failed_child
+        .start("live-failure", "failed-child", 0)
+        .await
+        .unwrap();
+    let root = settled(&promises, "live-failure").await;
+    assert!(root.is_resolved() && int(&root.value) < 0);
+    assert!(promises.get("live-failure/0").await.unwrap().is_rejected());
 
     guest_loop.abort();
     service_loop.abort();
+    let _ = tokio::join!(guest_loop, service_loop);
+    let resolved = server.capture(origin, "live-external").await;
+    let awaited = server.capture(origin, "live-awaiting").await;
+    let failed = server.capture(origin, "live-failure").await;
+    drop(server);
+
+    let original = wat::parse_str(external_guest("live-approval", true)).unwrap();
+    let other_target = wat::parse_str(external_guest("other-target", true)).unwrap();
+    let report = Capture::parse(&pending)
+        .unwrap()
+        .replay(&original, Some(&other_target))
+        .await;
+    assert_eq!(
+        report.original.outcome,
+        Outcome::Frontier {
+            position: "live-approval".into()
+        }
+    );
+    assert_eq!(
+        report.patch.unwrap().outcome,
+        Outcome::Diverged {
+            position: "live-external/0".into(),
+            expected: "external(live-approval)".into(),
+            observed: "external(other-target)".into(),
+        }
+    );
+
+    for (bytes, module) in [
+        (resolved, original),
+        (
+            awaited,
+            wat::parse_str(detach_then_await_guest("double", "[4]")).unwrap(),
+        ),
+        (failed, wat::parse_str(failed_guest).unwrap()),
+    ] {
+        let report = Capture::parse(&bytes).unwrap().replay(&module, None).await;
+        assert_eq!(report.original.outcome, Outcome::Match);
+        assert_eq!(report.original.denied_writes, 0);
+        assert_eq!(report.original.denied_subscriptions, 0);
+    }
 }
 
 async fn a_guest_rpc_runs_on_another_worker(promises: &PromiseClient, worker: &WasmWorker) {
@@ -229,9 +284,11 @@ async fn a_detached_handle_can_be_awaited_later(promises: &PromiseClient, worker
 }
 
 async fn an_external_promise_is_resolved_by_a_client(
+    server: &LiveServer,
+    origin: &str,
     promises: &PromiseClient,
     worker: &WasmWorker,
-) {
+) -> Vec<u8> {
     worker.start("live-external", "external", 0).await.unwrap();
     let flush = created(promises, "live-external/0").await;
     assert_eq!(
@@ -246,6 +303,7 @@ async fn an_external_promise_is_resolved_by_a_client(
     );
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!promises.get("live-external").await.unwrap().is_settled());
+    let pending = server.capture(origin, "live-external").await;
 
     promises
         .resolve(
@@ -258,6 +316,7 @@ async fn an_external_promise_is_resolved_by_a_client(
     assert!(root.is_resolved(), "root: {root:?}");
     assert_eq!(int(&root.value), r#"{"by":"client"}"#.len() as i64);
     assert!(promises.get("live-external/1").await.is_err());
+    pending
 }
 
 async fn an_external_promise_is_rejected_by_a_client(

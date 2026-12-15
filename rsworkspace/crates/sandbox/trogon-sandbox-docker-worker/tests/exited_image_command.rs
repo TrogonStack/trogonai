@@ -5,6 +5,7 @@
 //! cargo test -p trogon-sandbox-docker-worker exited_image_command
 //! ```
 
+mod cpu_limit_support;
 mod docker_support;
 
 use docker_support::{TestResult, build_provider, fresh_lease_id, lease_request};
@@ -14,6 +15,9 @@ use trogon_sandbox_protocol::Provider;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lease_on_an_image_whose_command_exits_stays_usable() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let provider = build_provider("exited-image-command").await?;
     let lease_id = fresh_lease_id();
     provider

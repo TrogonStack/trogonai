@@ -1674,6 +1674,7 @@ dependencies = [
  "trogon-std",
  "trogonai-proto",
  "ulid",
+ "url",
  "uuid",
 ]
 
@@ -11300,6 +11301,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "t3code-scheduler"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "tokio",
+ "tracing",
+ "trogon-decider-runtime",
+ "trogon-nats",
+ "trogon-scheduler",
+ "trogon-std",
+ "trogon-telemetry",
+ "uuid",
+]
+
+[[package]]
 name = "tagptr"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -15528,6 +15545,7 @@ dependencies = [
  "trogonai-harness-usage",
  "trogonai-harness-usage-ledger",
  "trogonai-harness-workspace",
+ "wasmtime 51.0.1",
  "zeroize",
 ]
 
@@ -15862,6 +15880,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "trogon-std",
  "trogonai-harness-agent-definition",
  "trogonai-harness-contracts",
@@ -15877,6 +15896,7 @@ dependencies = [
  "wasmtime 51.0.1",
  "wasmtime-wasi",
  "wasmtime-wasi-http",
+ "wat",
  "webpki-root-certs",
  "x509-parser",
 ]

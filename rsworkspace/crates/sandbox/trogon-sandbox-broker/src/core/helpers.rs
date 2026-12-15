@@ -286,6 +286,17 @@ pub(super) fn build_dispatch_payload(
 }
 
 pub(super) fn decode_dispatch_reply(provider: ProviderKind, reply: &[u8]) -> Result<CoreProviderLease, LeaseError> {
+    // Not a refusal of the attempt: the worker could not verify the request, so the attempt stays pending and is
+    // sent again, signed afresh.
+    if let Some(refusal) = trogon_sandbox_protocol::DispatchAuthRefusal::from_reply(reply) {
+        return Err(LeaseError::Backend {
+            message: format!(
+                "worker refused the dispatch ({}): {}",
+                refusal.code(),
+                refusal.message()
+            ),
+        });
+    }
     match serde_json::from_slice::<ProviderDispatchReply>(reply) {
         Ok(ProviderDispatchReply::Granted(lease)) => Ok(lease),
         Ok(ProviderDispatchReply::LaunchFailed { provider_error }) => Err(LeaseError::ProviderLaunchFailed {

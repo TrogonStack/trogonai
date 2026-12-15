@@ -12,26 +12,39 @@ Install the component's build tools and prefetch each SDK's dependencies, includ
 bash scripts/run-offline-gate.sh
 ```
 
-Keep its receipt and per-gate logs. The gate checks server formatting, the state machine, pipeline faults, handler responses and side effects, wire formats and protocol fixtures, selected Rust SDK targets, TypeScript tests and typechecks, Python tests and compilation, and Elixir wire vectors. Run the same engine targets individually with the following command.
+Keep the receipt and logs under `target/durable-release-gate`. The offline
+gate includes engine formatting, state machines, pipeline faults, wire and
+conformance vectors, the [seeded simulator](simulation.md), stored cases,
+freshness, terminal races, fault intersections, [history checks](lifecycle-model.md)
+and the Rust replay of the TLC trace. It also exercises selected Rust SDK
+targets, TypeScript build, tests and typechecks, Python tests and compilation,
+and Elixir wire vectors. Reproduce the engine portion with
+`./scripts/check-correctness.sh offline`.
 
-```sh
-cargo test --offline \
-  --test pipeline_fault_test \
-  --test task_state_machine_test \
-  --test handler_contract_test \
-  --test wire_format_test \
-  --test conformance_fixtures_test \
-  --test wire_vectors_test \
-  --test wire_transport_vectors_test
-```
+The [workflow](../../../.github/workflows/ci-durable-nats.yml) remains opt-in
+through workflow dispatch or the `ci:durable-nats` pull request label.
+Run each check independently from the repository root with
+`mise exec -- bazel run --config=ci //projects/durable-nats:NAME`.
+Replace `NAME` with one of the following targets.
 
-With Docker available, exercise the same vectors through both live request transports.
+| Target | Required evidence |
+| --- | --- |
+| `conformance` | Offline engine cases with locked dependencies, followed by the Docker wire vectors. Record the exact revision, effective seeds, bounds, both trace digests, fault counters, replayed fixtures and ignored cases. |
+| `broker` | Docker drift comparisons, clock synchronization and unavailability, replacement, redelivery and the mixed NATS and Connect race. Record transport observations and published obligations separately from final state. |
+| `replicated` | Three replicas per stream, one partition, two container engines. Retain the executable digest, broker version, measured skew, leader identities before and after each cut, no-quorum response, recovery observations and cleanup status. |
+| `tlc` | [Versioned bounds, fairness, distinct states, expected violations and replay trace](../../../tlaworkspace/durable-nats/README.md). Use `TLC_VERBOSE=1` to retain full counterexamples. |
+| `lean` | [Theorem and source inventory](../lean/README.md), compiler identity, axiom checks, mutations and remaining correspondence gaps. |
 
-```sh
-cargo test --locked --test wire_transport_live_test -- --ignored --test-threads=1
-```
-
-The selected tests exercise individual transitions and fault cases. [Lifecycle specification](lifecycle-spec.md)
+Repeat the default `0..24` seed range with 64 worker events, seven pipeline
+decisions per seed and the healthy bound of 256 rounds and 300,000 ms.
+Compare both digest lines across runs. Retain the minimized JSON, invariant,
+event ID and fresh-process replay result for failures. Record empty defect
+coverage, fixture regeneration skips and unavailable infrastructure explicitly.
+A missing Docker daemon fails the broker checks. Neither the proof checks nor
+the default Docker run establishes multi-host behavior. Run
+`mise exec -- ./scripts/run-replicated-gate.sh --vm-hosts` from the component
+directory for separate Linux guests on a shared hypervisor. Record independent
+physical host or production deployment results separately.
 
 ## Exercise SDKs and the WASM worker
 

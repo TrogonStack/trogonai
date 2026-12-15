@@ -38,6 +38,20 @@ async function sendError(net: { send: NatsNetwork["send"] }): Promise<unknown> {
 }
 
 describe("NatsNetwork error classification", () => {
+  it("accepts the empty debug.tick result only for a tick", async () => {
+    const send = (kind: string, data: unknown) => {
+      const net = natsNetwork(replyingWith(JSON.stringify({
+        kind, head: { corrId: "c", status: 200, version: "" }, data,
+      })));
+      return net.send({ kind, head: { corrId: "", version: "" }, data: { time: 100 } });
+    };
+    await expect(send("debug.tick", [])).resolves.toMatchObject({ data: [] });
+    for (const data of [{}, [1], null]) {
+      await expect(send("debug.tick", data)).rejects.toMatchObject({ reason: "malformed_body" });
+    }
+    await expect(send("debug.snap", [])).rejects.toMatchObject({ reason: "malformed_body" });
+  });
+
   it("classifies a subscribe failure on a closed connection as infrastructure", async () => {
     const net = natsNetwork({
       subscribe: (() => {

@@ -120,6 +120,21 @@ impl LiveServer {
         }
     }
 
+    pub async fn capture(&self, origin: &str, id: &str) -> Vec<u8> {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("capture.json");
+        let status = tokio::process::Command::new(server_binary())
+            .args(["wasm-capture", "--nats-url", &self.nats_url])
+            .args(["--origin", origin, "--run", id, "--output"])
+            .arg(&file)
+            .kill_on_drop(true)
+            .status()
+            .await
+            .expect("spawn durable-nats wasm-capture");
+        assert!(status.success(), "capture failed for {id}");
+        std::fs::read(file).unwrap()
+    }
+
     pub async fn wait_for_workers(&self, group: &str, count: usize) {
         let subject = format!("workers.{group}");
         let url = format!("{}/subsz?subs=1&test={subject}", self.monitor_url);

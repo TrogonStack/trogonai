@@ -637,3 +637,4 @@ async fn every_kind_delivers_its_recorded_slot_on_first_delivery_and_redelivery(
 
 mod expiry_tests;
 mod restart_tests;
+mod runtime_tests;

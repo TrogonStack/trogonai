@@ -1,6 +1,6 @@
 # Wasm runtime
 
-How a Wasm runtime fits on top of the current engine: what kind of worker it is, which host imports a guest gets, how each host call lands in the journal, where fine-grained values are stored, how a run is pinned to its module, and which host runs the guest. This is a design with a working prototype. The runtime in [`runtimes/wasm-worker`](../runtimes/wasm-worker) implements the journal mapping with Wasmtime and the Rust SDK against the in-process local network; everything not named under "What the tests prove" is a proposal. Background: [`determinism.md`](./determinism.md) and [`replay-semantics.md`](./replay-semantics.md).
+The [Wasm worker prototype](../runtimes/wasm-worker) runs guests under Wasmtime and journals host calls through the Rust SDK. See [Replay a Wasm run offline](how-to/replay-a-wasm-run.md) for capture and debugging, [determinism](./determinism.md) for the execution model, and [replay semantics](./replay-semantics.md) for SDK behavior.
 
 ## Architecture
 
@@ -36,8 +36,8 @@ The guest sees one import namespace, `durable`. Anything outside it, including W
 | `http` | HTTP request as a coarse effect, returns the status or `-1` | Coarse child of the reserved function `wasm-worker:http` |
 | `rpc` | Call a child function by name with a JSON array of arguments and await it; returns `0` with the result JSON, or `-1` with the rejection text | Coarse child, identity is the function name, carries the args digest |
 | `detached` | Start a child by name without awaiting it; returns `0` and leaves the handle id in the outcome buffer | Coarse child, created and not awaited |
-| `await_child` | Await a handle from `detached` (or any promise id); same `0` or `-1` result shape as `rpc` | None, reads the existing promise |
-| `external` | Create or reference an external promise by id and await it; same result shape | The promise itself, tagged `workflow:external` |
+| `await_child` | Await a handle from `detached` (or any promise id); same `0` or `-1` result shape as `rpc` | Sequenced wait marker and existing promise |
+| `external` | Create or reference an external promise by id and await it; same result shape | Sequenced wait marker and external promise |
 | `outcome_len`, `outcome_read` | Read the body, failure message, result JSON, handle id, or error text left by the last `try_call`, `http`, `rpc`, `detached`, `await_child`, or `external` | None, a view of the stored child value |
 
 Engine configuration also removes nondeterminism the import table cannot: NaN bit patterns are canonicalized, relaxed SIMD is disabled, and threads are not compiled in. Resource limits are covered below.
@@ -61,9 +61,11 @@ Results are data. Each import returns `0` on success and `-1` on rejection, with
 
 - **`rpc`.** Goes through the SDK step path with the function name as identity and the digest of the encoded arguments, so a changed function or changed arguments at the same position diverges on replay, and a stored outcome is returned without running the function again. A function registered in the worker runs inline and gets no target, so nothing else runs it a second time. An unregistered one is delivered to a worker in the same group and the run suspends until that worker settles the child. The replay kind recorded for it is Rpc.
 - **`detached`.** Goes through `Context::detached_with`, which creates the child with the identity, digest, and batch headers and returns without awaiting. The handle is the child id. A replay returns the same handle and creates nothing; a changed function or arguments diverge. The child is addressed to the task's own worker group, so a worker in the group runs it, including one that registers the function the guest worker does not.
-- **`await_child`.** Reads the promise by id through `Context::await_handle`. It takes no sequence number: the promise store is the journal. A missing id is `Terminal`. A pending one suspends the run exactly as `sleep` does, with no polling, and the settle resumes it.
-- **`external`.** Goes through `Context::external`, which creates the promise with the tag `workflow:external` and the longest timeout, or references an existing one, and then waits as `await_child` does. It takes no sequence number. An id that names an existing promise that is not awaitable externally is `Terminal`. A promise already settled before the guest reaches it returns at once without suspending.
-- **Flush before a wait.** The wait promises are not children of the run, so they cannot carry the pending `now` and `random` values. Before suspending on `await_child` or `external`, the host flushes a non-empty buffer as a `durable-nats:flush` marker child, so those values are durable before the run suspends. On replay a guest that consumed values before the wait expects the next stored child to be a flush marker holding exactly that many values; anything else is a nondeterminism error. With no buffered values nothing is written.
+- **`await_child`.** Reads the promise by id through `Context::await_handle`. A missing id is `Terminal`. A pending one suspends the run exactly as `sleep` does, with no polling, and the settle resumes it.
+- **`external`.** Goes through `Context::external`, which creates the promise with the tag `workflow:external` and the longest timeout, or references an existing one, and then waits as `await_child` does. An id that names an existing promise that is not awaitable externally is `Terminal`. A promise already settled before the guest reaches it returns at once without suspending.
+- **Wait identity.** New Wasm roots carry `workflow:wasm-journal=1`. Before every wait the host claims a `durable-nats:flush` child even when the batch is empty. Its `workflow:wasm-wait` param header stores JSON with `kind`, `target` and the zero-based child `sequence`. Only capacity flushes can be consumed automatically by another clock or random read. Older live roots keep their old child numbering. Offline replay stops at an unmarked wait.
+- **Call identity.** The `workflow:wasm-call` param header identifies the import, including the requested milliseconds for `sleep`. This distinguishes a detached start from a blocking call with the same function and arguments.
+- **Independent promises.** Replay follows the order of waits in the guest. If B settles before A and the guest waits for A then B, it observes A then B. Duplicate settlements retain the first outcome. The [signal inbox](signal-inbox.md) assigns a cursor per signal name for repeated messages. That cursor cannot order unrelated promise IDs. The markers record observation order across worker replacements, without reconstructing network arrival order.
 
 Routing. Every child a context creates carries `workflow:fn`. A child that is not run inline (a remote `rpc` or any `detached`) also carries `workflow:target` set to `nats://workers.<group>`, the group of the task being run, which is the only form the server delivers. The group subscription is a plain subscribe, so every worker in it receives every execute message. A worker therefore reads the promise before acquiring the task and ignores it when it does not register the function. Arguments of a child a context created are decoded from the param as a list of values.
 
@@ -86,7 +88,7 @@ The task fulfill value is written once, when the run ends. It cannot cover a run
 - **Replay.** If the next stored child exists, values are served from its batch by index. Values are parsed with exact float round-tripping, so a replayed `random` is bit-for-bit the value the live attempt used. The args digest does not cover the batch: the batch is journal data, not an argument.
 - **Divergence inside a batch.** A kind mismatch at an index, a guest that asks for more values than the batch holds, and a guest that reaches its coarse call after consuming fewer values than the batch holds are each a nondeterminism error naming the child (with `#journal/<index>` for a position inside a batch).
 - **Cap.** When the buffer reaches the batch cap (default 256), the host forces a flush: a child with the reserved identity `durable-nats:flush`, created and resolved immediately, that carries the batch and nothing else. It takes a sequence number, replays like any child, and a replaying guest that consumes fewer values than a stored flush marker holds diverges on it. A recorded value costs about 34 bytes of header, so a full batch at the default cap is about 9 KB, far under the measured transport limit below.
-- **Tail.** Values consumed after the last coarse child ride on the root's resolved value as the same header when the run completes. They are for debugging; no replay path reads them yet.
+- **Tail.** Values consumed after the last coarse child ride on the root's resolved value as the same header when the run completes. Offline replay consumes this batch after the last child, including when the root has no children. Missing values stop replay. It never samples a replacement.
 
 ### Why it is safe
 
@@ -146,7 +148,7 @@ Each run is pinned to the SHA-256 of the compiled module bytes, stored as the ta
 
 - Before instantiating, the worker reads the root and compares its tag with the hash of the module it holds. A mismatch is refused with a transient error: the task is released without consuming a retry, so a worker that holds the right module can pick it up, and the journal is untouched. A failure to read the root for the check is also transient, so a resumed run is released for retry and never reported as a divergence. This is proven by the prototype.
 - A root without the tag is accepted, so runs started by other means still work. Whether that should instead be refused is an open question.
-- Replay with a patched module is an explicit mode that skips the pin check and runs the patched module against the stored journal. Patched code may consume what is stored but any new host call past the journal is an error. The runtime exposes this as `patched()`, which skips the pin check; it is the same SDK nondeterminism error, and running it through the SDK replay entry point, so that it writes nothing, is future work.
+- Only the [offline debugger](how-to/replay-a-wasm-run.md) accepts a patch. The live worker has no pin override. The debugger checks the original hash, replays the original, and compares the patch only after a matching result, reproduced failure or pending wait.
 - Worker deployment needs a module store keyed by hash so that old runs can be served by the module they started with while new runs use a new one. A hash on the root also gives versioning a place to hang the policy: finish old runs on the old module, or migrate through `version` markers when the new module is replay-compatible.
 
 ## Host choice
@@ -204,19 +206,15 @@ The limits run starts a server per probe and takes about eleven minutes.
 
 The SDK tests cover the header-bearing `step_with`, `sleep_with`, and `flush`, their replay and divergence, the transient error on a header mismatch, and `Terminal` rejecting without a retry.
 
-Not implemented: a replay entry point that reads the tail, and a patched-module report. Not tested: concurrent attempts racing to create the same batch-bearing child beyond the SDK-level header check.
+The live tests export real NATS and Connect-RPC runs and replay the captures after the server fixture is dropped. Concurrent attempts creating the same batch-bearing child remain covered only at the SDK header check.
 
 ## Open questions
 
 - Should a root without `workflow:module` be refused, and should the pin apply to child runs a guest starts?
 - Large HTTP bodies: responses over the cap are refused today. Should they instead go to an external store with the promise holding a reference?
-- Should the replay debugger read the tail and compare it with a patched module's final values?
 - Guest-visible resource errors: a guest cannot catch fuel or memory exhaustion today. Is a soft limit that lets the guest finish worth the nondeterminism risk?
 - Fuel calibration across Wasmtime upgrades: record the engine version beside the module hash so a changed instruction cost is visible before it changes an outcome.
 - Module size and instantiation cost per resume: the compiled module is cached, but instantiate-and-replay time for long journals is not measured.
-- Inbound messages: external promises now exist, so a message can be a promise a client resolves. The delivery order across several external promises is not recorded in the journal, because awaiting an id is not a sequence child.
-- Changing the id passed to `await_child` or `external` between runs is not detected, for the same reason, and a flush marker made for a wait cannot be told apart from a cap flush, so a patched guest that takes extra values before the wait is not caught.
 - External promises are created with the longest timeout. Should a guest be able to give a deadline, or cancel a wait?
 - Children are addressed only to the task's own worker group. Targeting another group (`group/fn`) is not supported. Should the guest name a group, and how does the host validate it?
 - A worker that does not register a function ignores its task, so a task for a function no worker in the group registers is never run and never fails. Should the server or the SDK surface it?
-- Should the replay entry point accept a patched module and report, like the SDK replay debugger, rather than only erroring on divergence?

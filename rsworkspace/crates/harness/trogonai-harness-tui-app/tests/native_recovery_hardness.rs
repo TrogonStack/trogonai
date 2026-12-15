@@ -26,12 +26,11 @@ use trogonai_harness_types::chat::ProviderReplay;
 use trogonai_harness_types::provider::ProviderSelection;
 use trogonai_harness_types::{ModelId, ProviderId, SessionId, UnixMillis};
 
-fn committed(profile: &Profile, count: usize, master: &rustix::fd::OwnedFd) {
-    let deadline = Instant::now() + Duration::from_secs(8);
-    while profile.committed_turn_count() < count {
-        assert!(Instant::now() < deadline, "turn was not durably committed");
-        pty_harness::read_master_for(master, Duration::from_millis(20));
-    }
+/// Waits, until the scenario's watchdog, for `count` turns to be durable.
+fn committed(profile: &Profile, count: usize, terminal: &pty_harness::AcceptancePty) {
+    terminal.wait_until("turn was not durably committed", || {
+        profile.committed_turn_count() >= count
+    });
 }
 
 fn queue(profile: &Profile) -> Value {
@@ -56,12 +55,18 @@ fn full_access(profile: &Profile) {
     std::fs::write(path, settings.to_string()).unwrap();
 }
 
+/// Hang guard for each terminal of the 18 MiB scenario. Every step waits on
+/// its own signal; rendering and replaying 18 MiB is CPU-bound, so on a
+/// machine running many tests at once it needs a multiple of its idle ~10 s.
+const LARGE_OUTPUT_WATCHDOG: Duration = Duration::from_secs(120);
+
 /// Reads until `needle` appears, scanning only the new bytes each time so a
-/// many-megabyte stream is not rescanned per read.
+/// many-megabyte stream is not rescanned per read. Rendering 18 MiB is
+/// CPU-bound, so this waits until the scenario's watchdog, not a fixed time.
 fn until_large_output(terminal: &pty_harness::AcceptancePty, needle: &str) -> Vec<u8> {
     let scanned = std::cell::Cell::new(0usize);
     let found = std::cell::Cell::new(false);
-    let bytes = pty_harness::read_master_until(&terminal.master, Duration::from_secs(20), |bytes| {
+    let bytes = pty_harness::read_master_until(&terminal.master, terminal.remaining(), |bytes| {
         let start = scanned.get().saturating_sub(needle.len());
         scanned.set(bytes.len());
         let matched = bytes[start..]
@@ -110,10 +115,10 @@ pathlib.Path("listing-produced.bytes").write_text(str(total))'"#
     let profile = Profile::new("large-listing-recovery", Some(provider.url()), false);
     full_access(&profile);
     provider.retain_requests(&profile);
-    let first = pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], Duration::from_secs(45));
+    let first = pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], LARGE_OUTPUT_WATCHDOG);
     first.submit("Run the fixture directory listing and summarize its bounded result.");
     until_large_output(&first, "LARGE_LISTING_FINISHED");
-    committed(&profile, 1, &first.master);
+    committed(&profile, 1, &first);
     assert_eq!(
         std::fs::read_to_string(profile.workspace().join("listing-produced.bytes")).unwrap(),
         (18 * 1024 * 1024).to_string()
@@ -128,7 +133,7 @@ pathlib.Path("listing-produced.bytes").write_text(str(total))'"#
     assert!(!result.contains("tool_failed"), "{result}");
     first.submit("Finish another ordinary turn after the large listing.");
     first.until("LARGE_LISTING_LATER_TURN");
-    committed(&profile, 2, &first.master);
+    committed(&profile, 2, &first);
     let session = profile.only_session_id();
     first.finish();
     let mut resumed = pty_harness::AcceptancePty::start_with_watchdog(
@@ -136,13 +141,12 @@ pathlib.Path("listing-produced.bytes").write_text(str(total))'"#
         &profile,
         &["resume", "--id", &session],
         &[],
-        Duration::from_secs(45),
+        LARGE_OUTPUT_WATCHDOG,
     );
     assert_eq!(provider.request_count(), 3, "resume does not rerun the listing");
     // Resume replays the saved 18 MiB command output before it takes new
     // input. That replay alone takes about 5.6 s on 2 vCPUs (3.4 s on 4), so
-    // it must finish before the 5 s bound below starts, or the bound measures
-    // replay speed instead of the fresh turn.
+    // wait for it before sending the fresh turn.
     if !pty_harness::contains(&resumed.startup, b"LARGE_LISTING_LATER_TURN") {
         let replayed = until_large_output(&resumed, "LARGE_LISTING_LATER_TURN");
         resumed.startup.extend_from_slice(&replayed);
@@ -154,7 +158,10 @@ pathlib.Path("listing-produced.bytes").write_text(str(total))'"#
     });
     let response_started = Instant::now();
     resumed.submit("Continue with a fresh request after large-output replay.");
-    let bytes = pty_harness::read_master_until(&resumed.master, Duration::from_secs(5), |bytes| {
+    // What would poison this turn is checked directly below: the listing
+    // runs once and the request stays small. How long the answer takes is
+    // machine speed, so the wait is the scenario's hang guard.
+    let bytes = pty_harness::read_master_until(&resumed.master, resumed.remaining(), |bytes| {
         pty_harness::contains(bytes, b"LARGE_LISTING_RESUMED")
     });
     let mut replay = resumed.startup.clone();
@@ -172,15 +179,13 @@ pathlib.Path("listing-produced.bytes").write_text(str(total))'"#
             &bytes,
         )
         .unwrap();
-        std::fs::write(
-            profile.home().join("large-resume-phase.internal.trogonai.md"),
-            json!({"before_submit": before, "response_elapsed_ms": response_started.elapsed().as_millis(),
-                "request_count_after": provider.request_count(),
-                "shepherd_status_after": format!("{:?}", resumed.shepherd.child.try_wait()),
-                "queue_after": queue(&profile)})
-            .to_string(),
-        )
-        .unwrap();
+        let phase = json!({"before_submit": before, "response_elapsed_ms": response_started.elapsed().as_millis(),
+            "request_count_after": provider.request_count(),
+            "shepherd_status_after": format!("{:?}", resumed.shepherd.child.try_wait()),
+            "queue_after": queue(&profile)})
+        .to_string();
+        eprintln!("large resume phase: {phase}");
+        std::fs::write(profile.home().join("large-resume-phase.internal.trogonai.md"), phase).unwrap();
     }
     assert!(
         answered,
@@ -192,7 +197,7 @@ pathlib.Path("listing-produced.bytes").write_text(str(total))'"#
         "the saved final answer was not replayed: {}",
         String::from_utf8_lossy(&replay)
     );
-    committed(&profile, 3, &resumed.master);
+    committed(&profile, 3, &resumed);
     resumed.finish();
     assert_eq!(provider.request_count(), 4);
     assert!(serde_json::to_vec(&provider.request(3)).unwrap().len() < 512 * 1024);
@@ -222,7 +227,7 @@ fn rejected_input_is_not_reflushed_by_reopen_or_explicit_pending_queue_resume() 
     let first = pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], Duration::from_secs(30));
     first.submit("Save the conversation before the rejected input.");
     first.until("POISON_SEED");
-    committed(&profile, 1, &first.master);
+    committed(&profile, 1, &first);
     first.submit(POISON);
     pty_harness::read_master_until(&first.master, Duration::from_secs(8), |_| {
         queue_if_written(&profile).is_some_and(|queue| {
@@ -265,7 +270,7 @@ fn rejected_input_is_not_reflushed_by_reopen_or_explicit_pending_queue_resume() 
         );
         resumed.submit(prompt);
         resumed.until(answer);
-        committed(&profile, committed_before + 1, &resumed.master);
+        committed(&profile, committed_before + 1, &resumed);
         let request = provider.request(expected_before);
         assert!(
             !serde_json::to_string(&request).unwrap().contains(POISON),
@@ -289,7 +294,6 @@ fn seed_large_conversation(profile: &Profile, session: &str) -> String {
     let metadata_path = directory.join("session.json");
     let previous: Value = serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
     assert_eq!(previous["id"], session);
-    assert_eq!(previous["schema_version"], 3);
     let workspace =
         trogonai_harness_session::layout::WorkspaceRoot::new(profile.workspace().to_str().unwrap()).unwrap();
     let metadata = SessionMetadata::new(
@@ -302,6 +306,12 @@ fn seed_large_conversation(profile: &Profile, session: &str) -> String {
     let encoded = encode_session_metadata(&metadata).unwrap();
     assert_eq!(decode_session_metadata(&encoded).unwrap(), metadata);
     std::fs::write(&metadata_path, encoded).unwrap();
+    // The recovery record names the log the seed replaces, so it goes too.
+    match std::fs::remove_file(directory.join("recovery.json")) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("the replaced log's recovery record is removable: {error}"),
+    }
     let events_path = directory.join("events.jsonl");
     let mut output = std::io::BufWriter::new(std::fs::File::create(&events_path).unwrap());
     let payload = "r".repeat(3 * 1024 * 1024);
@@ -368,7 +378,7 @@ fn a_native_resume_from_a_ten_mebibyte_log_accepts_a_new_turn() {
     let first = pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], Duration::from_secs(45));
     first.submit("Seed the real native session before extending its log.");
     first.until("LARGE_REPLAY_SEED");
-    committed(&profile, 1, &first.master);
+    committed(&profile, 1, &first);
     let session = profile.only_session_id();
     first.finish();
     let session = seed_large_conversation(&profile, &session);

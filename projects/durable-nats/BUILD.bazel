@@ -13,6 +13,10 @@ load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
     )
     for check in [
         "conformance",
+        "broker",
+        "replicated",
+        "lean",
+        "tlc",
         "rust_fmt",
         "recovery_quickstart",
         "python_package",

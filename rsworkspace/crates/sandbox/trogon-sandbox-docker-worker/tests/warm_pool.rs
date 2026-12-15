@@ -1,5 +1,6 @@
 //! Warm pool reuse for snapshot leases.
 
+mod cpu_limit_support;
 mod docker_support;
 mod zot_support;
 
@@ -52,6 +53,9 @@ fn pool_config(max_per_digest: usize) -> WarmPoolConfig {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn warm_pool_reuses_containers_for_same_digest() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let zot = Zot::start().await?;
     let artifact_ref = push_test_snapshot(&zot, "snapshots/test/warm-pool").await?;
     let provider = build_registry_provider(&zot, pool_config(3)).await?;
@@ -98,6 +102,9 @@ async fn warm_pool_reuses_containers_for_same_digest() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn snapshot_stops_the_container() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let zot = Zot::start().await?;
     let artifact_ref = push_test_snapshot(&zot, "snapshots/test/warm-pool-snapshot").await?;
     let provider = build_registry_provider(&zot, WarmPoolConfig::default()).await?;
@@ -129,6 +136,9 @@ async fn snapshot_stops_the_container() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn warm_pool_reset_does_not_leak_state_across_tenants() -> TestResult {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let zot = Zot::start().await?;
     let artifact_ref = push_test_snapshot(&zot, "snapshots/test/warm-pool-reset").await?;
     let provider = build_registry_provider(&zot, pool_config(1)).await?;

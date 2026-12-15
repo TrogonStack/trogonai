@@ -123,3 +123,6 @@ pub fn shutdown() {
         let _ = crate::surface::run::write_real_stderr(&format!("trogonai-agent: telemetry: {trouble}\n"));
     }
 }
+
+#[cfg(test)]
+mod tests;

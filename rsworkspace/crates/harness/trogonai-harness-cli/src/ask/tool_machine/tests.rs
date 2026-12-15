@@ -95,7 +95,7 @@ fn open_writable_session(ctx: &AskContext<'_, OfflineTransport>) {
     ))
     .expect("a fresh in-memory session starts writable");
     *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-        Some(NativeWritableSession::from_event_log(writable));
+        Some(NativeWritableSession::from_conversation(writable));
     ctx.remember_tool_session_id_from_writable();
 }
 
