@@ -295,7 +295,7 @@ async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 
     let mut last_turn = Vec::new();
     trogonai_harness_session::history_messages::append_history_messages(&mut last_turn, &history[retain..]);
     let cached_prefix = handles.session.last_turn_request.prefix_for(&last_turn);
-    let handoff = request_summary(handles, &messages, cached_prefix.as_ref()).await?;
+    let handoff = request_summary(handles, &messages, SummarySource::History(cached_prefix.as_ref())).await?;
     commit_compaction(
         &handles.session,
         &handles.host,
@@ -315,15 +315,24 @@ pub(crate) async fn summarize_active_prefix<T: trogonai_harness_host::http::Http
     if messages.is_empty() || handles.session.cancel_token.is_cancelled() {
         return None;
     }
-    request_summary(handles, messages, None).await.ok()
+    request_summary(handles, messages, SummarySource::ActivePrefix)
+        .await
+        .ok()
+}
+
+#[derive(Clone, Copy)]
+enum SummarySource<'a> {
+    History(Option<&'a ProviderRequest>),
+    ActivePrefix,
 }
 
 fn summary_options<T>(
     handles: &crate::prompt_seam::PromptHandles<T>,
+    source: SummarySource<'_>,
 ) -> (
     ProviderOptions,
     Option<u32>,
-    Option<trogonai_harness_agent::runtime_config::SummaryPrompt>,
+    Option<&'static trogonai_harness_agent::runtime_config::SummaryPrompt>,
 ) {
     use super::agent_config::{cache_partition, configured_responses};
     use trogonai_harness_contracts::provider::ResponsesOutputLimit;
@@ -346,13 +355,17 @@ fn summary_options<T>(
     options.prompt_cache_key = cache_partition(options.responses.session_cache, handles.session.session_id.as_str());
     let limit = trogonai_harness_agent::request_shape::request_max_output_tokens(&capabilities)
         .map(|budget| summary.ceiling.map_or(budget, |cap| cap.min(budget)).get());
-    (options, limit, summary.prompt)
+    let prompt = match source {
+        SummarySource::History(_) => summary.prompt,
+        SummarySource::ActivePrefix => summary.active_prompt.or(summary.prompt),
+    };
+    (options, limit, prompt)
 }
 
 async fn request_summary<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
     handles: &crate::prompt_seam::PromptHandles<T>,
     messages: &[trogonai_harness_types::Message],
-    cached_prefix: Option<&ProviderRequest>,
+    source: SummarySource<'_>,
 ) -> Result<String, CompactionCommitError> {
     let settings = handles.session.settings().clone();
     let provider = crate::server::stream_provider_for(
@@ -373,7 +386,7 @@ async fn request_summary<T: trogonai_harness_host::http::HttpTransport + Clone +
         .telemetry
         .as_ref()
         .map(|sink| crate::prompt::trace_context::session_telemetry(handles, sink).detached());
-    let (provider_options, max_output_tokens, summary_prompt) = summary_options(handles);
+    let (provider_options, max_output_tokens, summary_prompt) = summary_options(handles, source);
     let compacted = compact(
         &provider,
         messages,
@@ -399,7 +412,10 @@ async fn request_summary<T: trogonai_harness_host::http::HttpTransport + Clone +
             observation: None,
             telemetry: telemetry.as_ref(),
             network: Some(handles.session.diagnostics.as_ref()),
-            cached_prefix,
+            cached_prefix: match source {
+                SummarySource::History(prefix) => prefix,
+                SummarySource::ActivePrefix => None,
+            },
         },
     )
     .await

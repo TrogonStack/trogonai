@@ -234,6 +234,7 @@ pub(super) const SUMMARY: trogonai_harness_agent::runtime_config::SummaryPrompt 
         system: "You are a context summarization assistant. Your task is to read a conversation between a user and an AI assistant, then produce a structured summary following the exact format specified.
 
 Do NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the structured summary.",
+        framing: trogonai_harness_agent::runtime_config::SummaryFraming::Conversation,
         task: r#"The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.
 
 Use this EXACT format:
@@ -266,4 +267,24 @@ Use this EXACT format:
 - [Or "(none)" if not applicable]
 
 Keep each section concise. Preserve exact file paths, function names, and error messages."#,
+    };
+
+pub(super) const ACTIVE_SUMMARY: trogonai_harness_agent::runtime_config::SummaryPrompt =
+    trogonai_harness_agent::runtime_config::SummaryPrompt {
+        framing: trogonai_harness_agent::runtime_config::SummaryFraming::Headings,
+        task: "The messages above are earlier context from an ongoing conversation. Later messages are stored separately and do not need to be reconstructed.
+
+Create a concise checkpoint of the user's request and the progress shown above. This checkpoint will be placed before the later messages so the conversation can continue with the necessary context.
+
+## Original Request
+[What did the user ask for?]
+
+## Progress So Far
+- [Key decisions and work completed in these messages]
+
+## Context Needed to Continue
+- [Information from these messages needed to understand the later work]
+
+Only summarize information explicitly present above. Do not infer or recreate later messages.",
+        ..SUMMARY
     };

@@ -139,9 +139,20 @@ pub struct ReplyPolicy {
     pub continue_cutoff: bool,
 }
 
+/// How to separate quoted history from a summarizer's task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SummaryFraming {
+    /// Enclose the conversation in tags before the task.
+    Conversation,
+    /// Introduce the conversation and instructions with separate headings.
+    Headings,
+}
+
 /// Instructions around the runtime's quoted transcript for standalone summaries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SummaryPrompt {
+    /// Delimiters for the quoted conversation.
+    pub framing: SummaryFraming,
     /// System instructions for a summarizer with no tools.
     pub system: &'static str,
     /// Summary format requested after the quoted conversation.
@@ -153,7 +164,9 @@ pub struct SummaryPrompt {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResponsesSummary {
     /// Optional style wording for a standalone summary.
-    pub prompt: Option<SummaryPrompt>,
+    pub prompt: Option<&'static SummaryPrompt>,
+    /// Wording for the beginning of a turn whose later steps remain visible.
+    pub active_prompt: Option<&'static SummaryPrompt>,
     /// Optional upper bound within the model's output budget.
     pub ceiling: Option<std::num::NonZeroU32>,
     /// Whether a summary shares the session's prompt cache.

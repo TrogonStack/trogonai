@@ -280,7 +280,18 @@ fn the_repository_marker_stays_in_the_workspace() {
 #[test]
 fn summary_wording_matches_the_pinned_source() {
     let prompt = super::freehand().turn_policy.responses_summary.unwrap().prompt.unwrap();
+    let active = super::freehand()
+        .turn_policy
+        .responses_summary
+        .unwrap()
+        .active_prompt
+        .unwrap();
+    assert_eq!(active.system, prompt.system);
     let digest = |value: &str| trogonai_harness_types::ContentHash::of(value.as_bytes()).to_string();
+    assert_eq!(
+        digest(active.task),
+        "3c960fdf75a9159db658059f6e8a277a4af15e359c23f6a78e7f8c32fd28237b"
+    );
     assert_eq!(
         digest(prompt.system),
         "c37b545b3a3af957cccc694ee5195b5f3b8e9fbeaabe2ef1edc42ca9a975c5dc"

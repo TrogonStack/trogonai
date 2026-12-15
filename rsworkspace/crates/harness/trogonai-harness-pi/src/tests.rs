@@ -278,7 +278,18 @@ fn stock_wording_covers_every_pi_tool_and_nested_edit_parameters() {
 #[test]
 fn summary_wording_matches_the_pinned_source() {
     let prompt = super::pi().turn_policy.responses_summary.unwrap().prompt.unwrap();
+    let active = super::pi()
+        .turn_policy
+        .responses_summary
+        .unwrap()
+        .active_prompt
+        .unwrap();
+    assert_eq!(active.system, prompt.system);
     let digest = |value: &str| trogonai_harness_types::ContentHash::of(value.as_bytes()).to_string();
+    assert_eq!(
+        digest(active.task),
+        "7b0a15be5e0fdcce338ce7c1ef1fdd386faed258cc25d03915a05b05e7a6a183"
+    );
     assert_eq!(
         digest(prompt.system),
         "c464889dcfa60441e642f291445b49523f263e6fb2725d0c25075543a2ec3f8f"

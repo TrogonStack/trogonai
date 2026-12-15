@@ -852,7 +852,8 @@ fn a_standalone_summary_uses_style_wording_without_replaying_the_tools_or_changi
     let source = render_semantic_messages(&[Message::user("continue")]);
     let ordinary = summary_provider_request(&req, &source, 0);
     assert_eq!(ordinary.messages[0], Message::system(summary_system_prompt()));
-    req.summary_prompt = Some(crate::runtime_config::SummaryPrompt {
+    req.summary_prompt = Some(&crate::runtime_config::SummaryPrompt {
+        framing: crate::runtime_config::SummaryFraming::Conversation,
         system: "Summarize.",
         task: "List decisions.",
     });
@@ -867,6 +868,18 @@ fn a_standalone_summary_uses_style_wording_without_replaying_the_tools_or_changi
     assert!(sent.tools.is_empty());
     assert_eq!(sent.tool_choice, ToolChoice::None);
     assert_eq!(sent.options.max_output_tokens, ordinary.options.max_output_tokens);
+    req.summary_prompt = Some(&crate::runtime_config::SummaryPrompt {
+        framing: crate::runtime_config::SummaryFraming::Headings,
+        system: "Summarize.",
+        task: "Keep earlier progress.",
+    });
+    let active = summary_provider_request(&req, &source, 0);
+    assert_eq!(
+        active.messages[1],
+        Message::user(format!(
+            "# Conversation\n{source}\n\n# Instructions\nKeep earlier progress."
+        ))
+    );
 }
 
 #[test]
@@ -876,7 +889,8 @@ fn standalone_wording_prevents_reuse_of_a_tool_bearing_cached_prefix() {
     let (cancel, clock, tracer) = (CancelToken::new(), FixedClock::new(), Tracer::disabled());
     let mut req = request(prefix.model.clone(), &cancel, &clock, &tracer);
     req.cached_prefix = Some(&prefix);
-    req.summary_prompt = Some(crate::runtime_config::SummaryPrompt {
+    req.summary_prompt = Some(&crate::runtime_config::SummaryPrompt {
+        framing: crate::runtime_config::SummaryFraming::Conversation,
         system: "Summarize.",
         task: "List decisions.",
     });

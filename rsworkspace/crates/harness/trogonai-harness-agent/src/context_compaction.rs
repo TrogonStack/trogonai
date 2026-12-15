@@ -67,7 +67,7 @@ pub struct ContextCompactionRequest<'a> {
     pub compactor_input_tokens: Option<usize>,
     /// Optional wording for standalone legacy summaries. Source selection,
     /// quoting, output validation and the handoff budget remain runtime-owned.
-    pub summary_prompt: Option<crate::runtime_config::SummaryPrompt>,
+    pub summary_prompt: Option<&'static crate::runtime_config::SummaryPrompt>,
     /// Provider knobs the summary call carries.
     pub provider_options: ProviderOptions,
     /// Whether compaction uses legacy or assistant-first framing.
@@ -1022,7 +1022,14 @@ fn summary_provider_request(
     let (system, summary_input) = match (&request.policy, request.summary_prompt) {
         (CompactionPolicy::Legacy, Some(prompt)) => (
             prompt.system,
-            format!("<conversation>\n{source_text}\n</conversation>\n\n{}", prompt.task),
+            match prompt.framing {
+                crate::runtime_config::SummaryFraming::Conversation => {
+                    format!("<conversation>\n{source_text}\n</conversation>\n\n{}", prompt.task)
+                }
+                crate::runtime_config::SummaryFraming::Headings => {
+                    format!("# Conversation\n{source_text}\n\n# Instructions\n{}", prompt.task)
+                }
+            },
         ),
         (policy, _) => {
             let system = if matches!(policy, CompactionPolicy::AssistantFirst { .. }) {

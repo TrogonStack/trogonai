@@ -1140,10 +1140,10 @@ mod presentation {
         turn.options.provider.responses.developer_status = false;
         assert_eq!(sent(&spec(), turn.clone())["input"][2]["role"], "user");
         turn.options.provider.responses.developer_status = true;
-        *turn.messages.last_mut().unwrap() = Message::user(format!("{} edited", note.render()));
+        *turn.messages.last_mut().expect("status carrier") = Message::user(format!("{} edited", note.render()));
         assert_eq!(sent(&spec(), turn.clone())["input"][2]["role"], "user");
         turn.options.provider.statuses = Default::default();
-        *turn.messages.last_mut().unwrap() = Message::user(note.render());
+        *turn.messages.last_mut().expect("status carrier") = Message::user(note.render());
         assert_eq!(sent(&spec(), turn)["input"][2]["role"], "user");
     }
 
