@@ -2019,6 +2019,48 @@ fn a_tools_value_that_is_neither_all_nor_adjustments_is_invalid_ask_args() {
     );
 }
 
+fn run_counting_turns(arguments: &[&str]) -> (u8, String, String, usize) {
+    let (process, turns) = crate::ask::test_fixtures::test_count_image_preflight_process(
+        crate::ask::test_fixtures::test_process_queued_prompt(),
+    );
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(process);
+    let (write_stdout, stdout) = capturing_write();
+    let (write_stderr, stderr) = capturing_write();
+    deps.write_stdout = write_stdout;
+    deps.write_stderr = write_stderr;
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let arguments: Vec<String> = arguments.iter().map(|argument| (*argument).to_owned()).collect();
+
+    let code =
+        run_with_deps(&arguments, config_deps.config(&resolver), deps).expect("the arguments are refused, not the run");
+
+    let stdout = stdout.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let stderr = stderr.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    (code, stdout, stderr, turns.get())
+}
+
+#[test]
+fn a_prompt_argument_of_only_spaces_is_a_missing_prompt_and_starts_no_turn() {
+    let (code, _stdout, stderr, turns) = run_counting_turns(&["   "]);
+
+    assert_eq!(code, AskExit::Usage.code());
+    assert!(stderr.starts_with("trogonai-agent ask: missing prompt\n"), "{stderr}");
+    assert!(stderr.contains("usage:"), "{stderr}");
+    assert_eq!(turns, 0);
+}
+
+#[test]
+fn an_empty_prompt_argument_is_reported_as_missing_prompt_in_json() {
+    let (code, stdout, _stderr, turns) = run_counting_turns(&["--json", ""]);
+
+    assert_eq!(code, AskExit::Usage.code());
+    let document: serde_json::Value = serde_json::from_str(stdout.trim()).expect("the run wrote one JSON object");
+    assert_eq!(document["error"], "MissingPrompt");
+    assert_eq!(document["exit_code"], 2);
+    assert_eq!(turns, 0);
+}
+
 #[test]
 fn a_run_advertises_and_dispatches_through_the_registry_it_was_given() {
     let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
