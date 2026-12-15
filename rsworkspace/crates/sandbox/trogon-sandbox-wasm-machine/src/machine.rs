@@ -394,6 +394,26 @@ impl Machine {
         })
     }
 
+    pub(crate) fn prepare_template(mut self, output: &mut Vec<u8>) -> Result<(), MachineError> {
+        // Mode 3 executes up to one million kernel instructions per operation.
+        for _ in 0..2_000 {
+            self.store.set_fuel(self.fuel)?;
+            let code = self.call("vm_save_snapshot", 3_u32)?;
+            self.check(code)?;
+            let len: u32 = self.call("vm_snapshot_len", ())?;
+            if len != 0 {
+                let ptr = self.call("vm_snapshot_ptr", ())?;
+                let state = self.view(ptr, len)?;
+                if !state.starts_with(b"TRGARM26") {
+                    return Err(MachineError::CheckpointFormat);
+                }
+                output.extend_from_slice(state);
+                return Ok(());
+            }
+        }
+        Err(MachineError::CheckpointFormat)
+    }
+
     pub fn checkpoint(&mut self) -> Result<Vec<u8>, MachineError> {
         if self.metal.as_ref().is_some_and(metal::Metal::busy) {
             return Err(MachineError::ComputeBusy);

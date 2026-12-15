@@ -46,6 +46,28 @@ trogon-sandbox-pack-disk --input "$RAW_DISK" --output "$PACKED_DIRECTORY"
 
 Set `PACKED_DISK_DIGEST` to the printed `sha256:...` value. This identity covers the packed disk manifest and its chunk digests. Hashing `disk.json` alone produces a different identity.
 
+### Optionally prepare a RAM template for new leases
+
+Use an operator-controlled image with no preinstalled lease or application credentials. Install the [XNU checkpoint hook](https://github.com/TrogonStack/trogonai/tree/main/rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine#clone-a-darwin-ram-checkpoint) before compiling the kernel. Include the managed network extensions in the rebuilt kernel collection and initrd. The interactive console's network configuration can leave the helper without `en0`.
+
+Set `RAM_TEMPLATE` to an unused file in a private directory owned by the worker account. Run this command as that account after packing the disk.
+
+```sh
+GUEST_BOOT_ARGS="$GUEST_BOOT_ARGS -trgclone"
+"$WASM_HOST" --prepare-ram-template "$RAM_TEMPLATE" \
+  --kernel "$KERNEL" --initrd "$INITRD" --module "$MACHINE_CORE" \
+  --disk "$PACKED_DIRECTORY/disk.json" --disk-sha256 "${PACKED_DISK_DIGEST#sha256:}" \
+  --memory-mib 512 --cpus 1 --boot-args "$GUEST_BOOT_ARGS"
+```
+
+The host boots without a control sector or a network bridge. It stops at the first kernel checkpoint and refuses any transition to userspace before capture. Keep the file private. It contains kernel memory, including state established at boot. Clones share a kernel boot lineage. Use separate cold boots when workloads require independent boot identities.
+
+Add `--ram-template "$RAM_TEMPLATE"` to the image command below and keep the same boot arguments and memory size. The trusted manifest pins the template digest. Rebuild the template when the core, kernel, initrd, packed disk, boot arguments or memory size changes. A console checkpoint or a running lease cannot serve as this template.
+
+Each new lease restores a private machine and receives new host entropy and UTC before XNU returns to userspace. The actor starts after this handoff and receives its own lease credentials. Provider-native disk restores continue to cold boot with the disk overlay. Omit the template to cold boot every lease.
+
+### Create the manifest
+
 Set `IMAGE` to a fully qualified, digest-pinned OCI reference used to identify this image to the broker. Set `TROGON_SANDBOX_DARWIN_MANIFEST` to a new manifest filename whose parent exists. The image tool pins the local executable, core and boot files; it does not fetch an image from that reference.
 
 ```sh

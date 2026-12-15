@@ -9,6 +9,7 @@ struct Instance {
     disk: Option<Rom>,
     gpu_config: Option<crate::GpuConfig>,
     machine: Option<Machine>,
+    preparing: Option<Machine>,
     network: Option<Network>,
     wisp_frame: Vec<u8>,
     compiled_metal: Vec<u8>,
@@ -21,6 +22,45 @@ struct Instance {
 thread_local! { static STATE:RefCell<Instance>=RefCell::new(Instance::default()); }
 
 impl Instance {
+    // Drain boot output privately. The host repeats bounded batches until a
+    // snapshot exists. No other ABI entry can step the machine between batches.
+    fn prepare_template(&mut self) -> Result<(), Fault> {
+        use crate::ram_clone::CloneGate;
+        self.checkpoint.clear();
+        if self.network.is_some() || self.fault.is_some() {
+            return Err(Fault::Snapshot);
+        }
+        let mut machine = match self.preparing.take() {
+            Some(machine) if self.machine.is_none() => machine,
+            None => {
+                let mut machine = self.machine.take().ok_or(Fault::Snapshot)?;
+                if machine.cpu.retired != 0 || !matches!(machine.clone_gate, CloneGate::Ready) {
+                    return Err(Fault::Snapshot);
+                }
+                machine.clone_gate = CloneGate::Seeking;
+                machine
+            }
+            Some(_) => return Err(Fault::Snapshot),
+        };
+        for _ in 0..1_000_000 {
+            if machine.cpu.mode.is_user() || (machine.cpu.idle && !machine.wake_from_interrupt()) {
+                return Err(Fault::Snapshot);
+            }
+            machine.instruction()?;
+            if matches!(machine.clone_gate, CloneGate::Parked) {
+                machine.output.clear();
+                self.checkpoint = machine.try_snapshot()?;
+                self.checkpoint[..8].copy_from_slice(b"TRGARM26");
+                return Ok(());
+            }
+            if machine.output.len() >= 65536 {
+                machine.output.clear();
+            }
+        }
+        self.preparing = Some(machine);
+        Ok(())
+    }
+
     fn input(&self, p: u32, n: u32) -> Result<&[u8], Fault> {
         if n == 0 {
             return Ok(&[]);
@@ -208,6 +248,9 @@ pub extern "C" fn vm_stats(p: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn vm_save_snapshot(mode: u32) -> i32 {
     check(|s| {
+        if mode == 3 {
+            return s.prepare_template();
+        }
         if !matches!(mode, 1 | 2) || s.fault.is_some() {
             return Err(Fault::Snapshot);
         }

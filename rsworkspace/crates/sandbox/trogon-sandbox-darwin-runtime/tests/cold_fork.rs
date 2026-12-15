@@ -109,20 +109,7 @@ async fn operator_guest_cold_fork() -> Result<()> {
         "cold boot entropy sample was reused"
     );
     println!("Cold proof phase: credential_comparison");
-    let controls = control_records(state.path())?;
-    ensure!(controls.len() == 2, "expected exact parent/child owned control records");
-    ensure!(
-        controls[0].worker_ca != controls[1].worker_ca,
-        "parent/child worker trust reused"
-    );
-    ensure!(
-        controls[0].guest_cert != controls[1].guest_cert,
-        "parent/child guest certificate reused"
-    );
-    ensure!(
-        controls[0].guest_pkcs8 != controls[1].guest_pkcs8,
-        "parent/child guest private key reused"
-    );
+    verify_distinct_credentials(state.path())?;
     println!("Cold freshness proof passed independent kernel boots, random samples and per-lease mTLS credentials.");
     ensure!(command(&child, "child", &shell.read_file_script(&marker)).await? == b"captured\n");
     command(&child, "child", &format!("echo child > {marker}")).await?;
@@ -452,5 +439,88 @@ async fn install_boot_probe(lease: &DarwinLease, id: &str) -> Result<()> {
         matches!(lease.control().read_file(&request).await?, ReadFileResponse::Content { data } if data == bytes),
         "cold boot identity probe readback differs"
     );
+    Ok(())
+}
+
+fn verify_distinct_credentials(state: &Path) -> Result<()> {
+    let controls = control_records(state)?;
+    ensure!(controls.len() == 2, "expected exact sibling owned control records");
+    ensure!(
+        controls[0].worker_ca != controls[1].worker_ca,
+        "sibling worker trust reused"
+    );
+    ensure!(
+        controls[0].guest_cert != controls[1].guest_cert,
+        "sibling guest certificate reused"
+    );
+    ensure!(
+        controls[0].guest_pkcs8 != controls[1].guest_pkcs8,
+        "sibling guest private key reused"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a pinned pre-userspace Wasm template and the guest-linked boot identity probe"]
+async fn operator_authenticated_ram_clones() -> Result<()> {
+    let path = PathBuf::from(
+        SystemEnv
+            .var_os("TROGON_DARWIN_MANIFEST")
+            .context("missing TROGON_DARWIN_MANIFEST")?,
+    );
+    let manifest: Value = serde_json::from_reader(std::fs::File::open(&path)?)?;
+    ensure!(manifest["ram_template"].is_object(), "expected a pinned RAM template");
+    let state = tempfile::tempdir()?;
+    let runtime = DarwinRuntime::from_manifest(&path, state.path()).await?;
+    runtime.preflight().await?;
+    let dispatch = |id: &str| -> Result<ProviderDispatchPayload> {
+        Ok(serde_json::from_value(json!({
+            "lease_id":id,
+            "target":{"worker_id":"ram-proof","attempt_id":id,"epoch":1},
+            "request":{"tenant":"sandbox-conformance","provider_pref":["darwin_vm"],"ttl_seconds":600,
+                "idempotency_key":id,"persistent":false,
+                "spec":{"image":{"kind":"registry","reference":manifest["image"]},
+                    "workspace":{"empty":{}},"platform":{"guest":runtime.guest()},
+                    "cpu_seconds":60,"memory_mib":manifest["max_memory_mib"],"network_policy":"deny_all","working_dir":"/tmp"}}
+        }))?)
+    };
+    let mut first = runtime.launch(&dispatch("first")?).await.context("first clone bind")?;
+    command(&first, "first", "echo first > /tmp/clone-marker").await?;
+    let mut second = runtime
+        .launch(&dispatch("second")?)
+        .await
+        .context("second clone bind")?;
+    verify_distinct_credentials(state.path())?;
+    command(
+        &second,
+        "second",
+        "test ! -e /tmp/clone-marker && echo second > /tmp/clone-marker",
+    )
+    .await?;
+    let mut samples = Vec::new();
+    for (guest, id, sibling) in [(&first, "first", "second"), (&second, "second", "first")] {
+        let foreign = serde_json::from_value(json!({"lease_id":sibling,"path":"/tmp/clone-marker"}))?;
+        ensure!(
+            matches!(guest.control().read_file(&foreign).await?, ReadFileResponse::Denied(_)),
+            "foreign lease read succeeded"
+        );
+        install_boot_probe(guest, id).await?;
+        let sample = private_probe(guest, id, &GuestShell::MinimalWasm.random_sample_script()).await?;
+        ensure!(
+            sample.len() == 64 && !samples.contains(&sample),
+            "invalid or repeated clone entropy"
+        );
+        samples.push(sample);
+    }
+    let read = GuestShell::MinimalWasm.read_file_script("/tmp/clone-marker");
+    ensure!(command(&first, "first", &read).await? == b"first\n");
+    first.stop().await?;
+    ensure!(command(&second, "second", &read).await? == b"second\n");
+    second.stop().await?;
+    ensure!(
+        control_records(state.path())?.is_empty(),
+        "control records survived release"
+    );
+    runtime.recover().await?;
     Ok(())
 }

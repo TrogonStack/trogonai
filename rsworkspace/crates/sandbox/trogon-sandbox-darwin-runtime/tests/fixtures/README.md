@@ -46,3 +46,13 @@ shasum -a 256 "$GUEST_LIB_DIR/libSystem.B.dylib" "$TROGON_DARWIN_NETWORK_LISTENE
 ```
 
 Record these hashes with the selected managed guest. Run the signed preview and cold snapshot tests with their respective probes to verify guest upload, execution, and lease cleanup.
+
+## Verify authenticated RAM clones
+
+Set `TROGON_DARWIN_MANIFEST` to the managed Wasm manifest with a private `ram_template` and set `TROGON_DARWIN_BOOT_IDENTITY_PROBE` to the guest-linked executable built above. Run from the Rust workspace.
+
+```sh
+cargo test -p trogon-sandbox-darwin-runtime --test cold_fork operator_authenticated_ram_clones -- --ignored --exact
+```
+
+The test keeps both leases alive, checks independent mTLS credentials and random samples, verifies that sibling lease IDs are refused and checks file isolation. It stops one guest before reading from the survivor and checks that release removes the control records. The template shares kernel boot state, so this test makes no assertion about distinct cold boot UUIDs.

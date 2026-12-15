@@ -7,8 +7,8 @@ use crate::{
 };
 
 pub struct MachineAssets {
-    runtime: Runtime,
-    disk: SparseDisk,
+    pub(crate) runtime: Runtime,
+    pub(crate) disk: SparseDisk,
 }
 
 impl MachineAssets {

@@ -5,6 +5,8 @@ mod compression;
 mod disk_import;
 mod machine;
 mod machine_assets;
+mod managed_template;
+pub use managed_template::ManagedTemplate;
 pub mod packed_disk;
 pub use machine_assets::MachineAssets;
 mod artifact_error;
