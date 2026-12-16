@@ -23,7 +23,7 @@ class ControlRestorationTests(unittest.TestCase):
             original = b"\xef\xbb\xbf" + newline.join((b"// UTF-8: caf\xc3\xa9", b"if revision == 0 {}", b""))
             source.write_bytes(original)
             expected_digest = extract.digest(source)
-            for name in ("record.llbc", "inspect.llbc", "scheduler.mir", "Properties.lean"):
+            for name in ("record.llbc", "inspect.llbc", "scheduler.mir", "runtime.mir", "Properties.lean", "RecoveryProperties.lean"):
                 (evidence / name).write_text("baseline fixture\n")
             controls = {"alwaysReject": (Path("source.rs"), "record", "if revision == 0 {}\n", "if true {}\n")}
 

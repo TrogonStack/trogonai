@@ -65,6 +65,18 @@ request reconstruction and prepared-record equality are checked against
 their compiled bodies. The generated definitions include the selected
 recovery receiver and confirmation call.
 
+[recovery.py](recovery.py) projects the existing generic `recover_append`
+coroutine from a separate runtime-crate MIR extraction. It follows the
+request checks, full reads, inspector calls, unchanged resend and second
+read after append failure. Compiler-reported request layouts, enum tags,
+captured values and suspension state are checked before producing
+`Recovery.lean`. Unsupported operations require review.
+
+[RecoveryProperties.lean](RecoveryProperties.lean) composes that projection
+with the inspector and journal caller. The trace records calls on the
+recovery receiver, so an append call on the read-only receiver remains
+distinct from a call to the underlying event store.
+
 [Properties.lean](Properties.lean) states properties over the generated
 definitions. Its codec obligations distinguish the encoded payload from
 the revision supplied by the KV API: revision is external metadata and is
@@ -83,6 +95,11 @@ confirmation while using the supplied nonzero revision.
 | An arbitrary journal entry and external call outcomes | The recovery caller returns success | Validate command and schedule identities, preserve the prepared request, and match the recovered and confirmed receipts | `sourceRecoverCallerSuccessPreservesOriginal` |
 | An entry already has a receipt | The recovery caller returns success | Select the read-only recovery receiver and return the same terminal position | `sourceConfirmedCallerUsesReadOnlyRecovery` |
 | The read-only receiver receives an append request | Its append body returns | Return an error without calling the underlying append operation | `sourceReadOnlyWrapperNeverAppends` |
+| The first full read confirms the retained original batch | Recovery returns | Return its terminal position without a resend | `sourceRecoveryInitialConfirmationStops` |
+| The first inspection permits a resend, and append fails | Recovery continues | Read again and confirm only when the actual inspector finds the original batch | `sourceRecoveryResendErrorRechecks` |
+| Sound position lookup and a backend contract validating successful append acknowledgements | Recovery returns success | Establish exact retained batch evidence from a read or the acknowledged append | `sourceRecoverySuccessHasEvidence` |
+| The journal caller uses the source-projected recovery result | The caller returns success | Preserve command, schedule, original request and confirmation while carrying recovery evidence | `sourceComposedCallerSuccess` |
+| A journal entry already contains a receipt | The composed caller returns success | Use retained history, preserve the receipt and make no underlying append call | `sourceComposedConfirmedRecoveryReadOnly` |
 
 The inspector property also checks the observed stream head, stream
 identity, strict position order and total matching-ID count. Its lookup
@@ -114,7 +131,9 @@ Controls restore the original Rust bytes, including line endings, before the
 final input comparison.
 A compiler failure is not evidence that a property caught a regression.
 The control must reach extraction and then fail its intended projection
-check or Lean obligation. Checker controls separately reject unfinished
+check or Lean obligation. Runtime controls alter the actual generic
+coroutine's preflight, initial confirmation, resend guard and failure paths.
+Both proof modules enter the required theorem and axiom inventories. Checker controls separately reject unfinished
 proofs, undeclared axioms, missing obligations and stale artifacts.
 
 `Source.lean` permits unused parameters left by specialization, so a
@@ -164,13 +183,24 @@ Error-mapping callbacks, destructors and unwinding remain outside the
 caller's successful-trace property. The read-only append-body check is
 separate from that property.
 
-The caller models `recover_append` and journal confirmation as external
-futures with arbitrary outcomes. The inspector theorem proves the pure
-inspector's successful result; it does not prove that the generic
-`recover_append` coroutine invokes it correctly on every path. Journal
-CAS selection and the full recovery orchestration still rely on the
-separate protocol specifications and Rust tests. These properties are
-not a composed proof of the entire scheduler.
+The journal caller's external recovery result is now connected to the
+source-projected generic coroutine in the composition properties. Its reads
+and appends remain external operations. Rust returns a successful append
+acknowledgement directly; it does not independently inspect that reply.
+Accordingly, the append-success evidence branch requires an explicit backend
+receipt-validity contract. Read-confirmed branches use the actual inspector
+and its position-lookup contract. A failed append cannot be promoted to
+confirmation without the second retained-history check.
+
+These properties cover successful finite traces and safety of the supported
+control flow. Generic display, identifier hashing/equality and collection
+operations are interpreted through stable value contracts; arbitrary custom
+side effects and interior-mutating identifiers remain outside the projection.
+These properties do not prove arbitrary backend replies trustworthy or
+preserve Rust error categories, which are collapsed to a non-success marker
+in this projection. Journal confirmation and canonical CAS selection remain
+external to the composed proof. Full scheduler composition still relies on
+the separate protocol specifications, storage contracts and Rust tests.
 
 Cluster failover, power-loss durability, production deployment and external
 effects remain outside this proof. The [journal contract](../decider-store-contract/JOURNAL.md)
