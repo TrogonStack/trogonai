@@ -131,7 +131,7 @@ fn append_workspace_roots(
 #[must_use]
 pub fn workspace_skill_file_source(relative: &Path) -> Option<SkillSource> {
     let skill_dir = relative.parent()?;
-    if relative.file_name()? != crate::DEFAULT_SKILL_RESOURCE {
+    if relative.file_name()? != crate::diagnostic::SKILL_FILE_NAME {
         return None;
     }
     let skill_root = skill_dir.parent()?;
