@@ -379,12 +379,17 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
 #[test]
 fn a_teardown_error_follows_the_body_error_instead_of_hiding_it() -> anyhow::Result<()> {
     let mut teardown = Teardown::default();
-    teardown.record::<()>("native reconciliation", Err(anyhow::anyhow!("refuses unregistered native")));
+    teardown.record::<()>(
+        "native reconciliation",
+        Err(anyhow::anyhow!("refuses unregistered native")),
+    );
     let Err(error) = teardown.report::<bool>(Err(anyhow::anyhow!("pool heartbeat never arrived"))) else {
         anyhow::bail!("a failed body must fail the test");
     };
     let message = format!("{error:#}");
-    let body = message.find("pool heartbeat never arrived").context("the body error is reported")?;
+    let body = message
+        .find("pool heartbeat never arrived")
+        .context("the body error is reported")?;
     let teardown = message
         .find("native reconciliation: refuses unregistered native")
         .context("the teardown error is reported")?;
