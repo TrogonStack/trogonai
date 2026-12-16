@@ -160,10 +160,15 @@ impl ReleaseProcessor {
                 .map_err(|reason| accounting_failure("failed to persist SnapshotPublished", reason))?;
         }
 
-        let tag_failure = self.move_tag(event, policy, &receipt, &published, observed_at).await;
+        let post_publish_failure = self
+            .confirm_and_tag(event, policy, &receipt, &published, observed_at)
+            .await;
 
         info!(lease_id, digest = %receipt.digest, correlation_id, "snapshot published");
-        Ok(ReleaseOutcome { receipt, tag_failure })
+        Ok(ReleaseOutcome {
+            receipt,
+            post_publish_failure,
+        })
     }
 
     /// Exports the release's snapshot, unless the reservation is already bound to one, and binds the reservation to it.
@@ -221,7 +226,7 @@ impl ReleaseProcessor {
         Ok(receipt)
     }
 
-    async fn move_tag(
+    async fn confirm_and_tag(
         &self,
         event: &LeaseReleased,
         policy: &SnapshotPolicy,
@@ -230,9 +235,11 @@ impl ReleaseProcessor {
         observed_at: SystemTime,
     ) -> Option<ExportError> {
         match confirm_accounting(&self.nats, published).await {
-            Err(reason) => Some(ExportError::TagNotMoved(format!(
+            // Unconfirmed accounting is always reported, but only a release that asked for a tag has one held back.
+            Err(reason) if policy.tag_name.is_some() => Some(ExportError::TagNotMoved(format!(
                 "snapshot accounting remains unconfirmed: {reason:?}"
             ))),
+            Err(reason) => Some(ExportError::AccountingUnconfirmed(format!("{reason:?}"))),
             Ok(SnapshotAccountingDisposition::Live) => {
                 let tag_name = policy.tag_name.as_ref()?;
                 let release = ReleaseTag {
