@@ -187,48 +187,4 @@ workspace_crate(
     # The tests start the fixture servers through CARGO_MANIFEST_DIR, relative
     # to the runfiles root.
     rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
-    unit_test_args = [
-        # These run the file tools, which are components Bazel does not build
-        # (`mise run harness:components` does, with cargo). Under `cargo test`
-        # they run against them, and fail naming `mise run harness:components`
-        # when they are missing.
-        "--skip",
-        "ask::run::tests::a_read_file_call_with_no_rule_or_grant_is_admitted_through_the_real_ask_gate",
-        "--skip",
-        "ask::run::tests::a_run_advertises_and_dispatches_through_the_registry_it_was_given",
-        "--skip",
-        "ask::run::tests::a_run_advertises_the_tools_the_product_ships",
-        "--skip",
-        "ask::run::tests::a_write_file_call_with_no_rule_or_grant_does_not_reach_disk",
-        "--skip",
-        "ask::run::tests::tools_all_offers_what_an_unattended_run_holds_back",
-        "--skip",
-        "ask::subagent_child::outcome_tests::a_child_commits_write_and_edit_through_the_canonical_mutation_path",
-        "--skip",
-        "ask::subagent_child::outcome_tests::a_child_stops_at_its_own_step_cap_while_the_run_has_none",
-        "--skip",
-        "ask::subagent_child::outcome_tests::a_child_that_exhausts_its_steps_preserves_partial_work_without_claiming_completion",
-        "--skip",
-        "ask::subagent_child::outcome_tests::a_child_whose_tool_steps_stop_producing_evidence_reports_the_stall",
-        "--skip",
-        "ask::subagent_child::outcome_tests::a_child_with_steps_to_spare_under_both_caps_finishes_its_work",
-        "--skip",
-        "ask::subagent_child::outcome_tests::a_childs_action_that_needs_approval_is_reported_to_the_person_running_ask",
-        "--skip",
-        "ask::subagent_child::outcome_tests::a_childs_action_that_needs_no_approval_reports_nothing",
-        "--skip",
-        "ask::subagent_child::outcome_tests::a_looser_child_step_cap_does_not_lift_the_runs_own",
-        "--skip",
-        "ask::subagent_child::outcome_tests::an_absolute_path_into_the_parent_s_checkout_is_outside_an_isolated_child_s_workspace",
-        "--skip",
-        "ask::subagent_child::outcome_tests::an_isolated_child_s_file_tools_read_and_edit_its_worktree_not_its_parent_s_checkout",
-        "--skip",
-        "ask::subagent_child::outcome_tests::an_isolated_child_whose_file_tools_cannot_be_rebound_runs_no_turn",
-        "--skip",
-        "ask::subagent_child::tests::a_child_sees_tool_images_when_its_parent_resolves_native_vision",
-        "--skip",
-        "ask::subagent_child::tests::a_child_withholds_tool_images_when_its_parent_has_not_confirmed_vision",
-        "--skip",
-        "ask::subagent_child::tests::a_native_subagents_tool_call_names_itself_in_the_rendered_trace_report_not_just_the_recorded_journal",
-    ],
 )
