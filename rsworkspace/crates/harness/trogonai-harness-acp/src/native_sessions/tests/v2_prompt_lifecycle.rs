@@ -395,6 +395,33 @@ fn a_prompt_with_no_block_is_refused_before_the_model_and_the_session_still_answ
 }
 
 #[test]
+fn a_refused_empty_prompt_leaves_its_operation_id_free_for_the_prompt_that_follows() {
+    let provider = Arc::new(CountsRequests::default());
+    let (mut state, sink, backend) = connection(ProtocolVersion::V1, provider.clone());
+    let meta = json!({"trogonai": {"operationId": "op-1"}});
+
+    let frames = prompt_with(&mut state, &sink, &backend, json!([]), meta.clone());
+    assert_eq!(
+        answers_to_prompt(&frames)[0]["error"]["code"],
+        error_code::INVALID_PARAMS,
+        "{frames:#?}"
+    );
+
+    // Had the refusal been recorded under the id, a different prompt would be
+    // told the id was already used.
+    let frames = prompt_with(
+        &mut state,
+        &sink,
+        &backend,
+        json!([{"type": "text", "text": "hello"}]),
+        meta,
+    );
+    let answers = answers_to_prompt(&frames);
+    assert!(answers[0]["error"].is_null(), "{frames:#?}");
+    assert_eq!(provider.requests.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn blank_text_beside_a_resource_link_still_runs_a_turn() {
     let provider = Arc::new(CountsRequests::default());
     let (mut state, sink, backend) = connection(ProtocolVersion::V1, provider.clone());
@@ -734,7 +761,7 @@ fn a_version_two_prompt_refused_before_acceptance_leaves_its_key_free_to_run_aga
     let refused = request(
         9,
         "session/prompt",
-        json!({"sessionId": session, "prompt": [], "idempotencyKey": "k1"}),
+        json!({"sessionId": session, "prompt": [{"type": "text", "text": " "}], "idempotencyKey": "k1"}),
     );
     let before = sink.frames().len();
     send(&mut state, &backend, &refused);

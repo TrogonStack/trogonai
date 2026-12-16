@@ -145,7 +145,7 @@ fn the_async_server_answers_a_completed_prompt_while_client_input_is_withheld() 
     let eof = CancelToken::new();
     let source = WithheldClientInput {
         prompt: Some(
-            b"{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"session/prompt\",\"params\":{\"prompt\":[]}}\n".to_vec(),
+            b"{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"session/prompt\",\"params\":{\"prompt\":[{\"type\":\"text\",\"text\":\"hello\"}]}}\n".to_vec(),
         ),
         eof: eof.clone(),
     };
@@ -211,7 +211,7 @@ fn prompt_completion_preserves_an_incomplete_client_frame() {
     let eof = CancelToken::new();
     let source = FragmentedClientInput {
             frames: [
-                (ready_input(), b"{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"session/prompt\",\"params\":{\"prompt\":[]}}\n{\"jsonrpc\":\"2.0\",\"id\":43,".to_vec()),
+                (ready_input(), b"{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"session/prompt\",\"params\":{\"prompt\":[{\"type\":\"text\",\"text\":\"hello\"}]}}\n{\"jsonrpc\":\"2.0\",\"id\":43,".to_vec()),
                 (suffix.clone(), format!("\"method\":\"session/set_mode\",\"params\":{{\"sessionId\":\"{}\",\"modeId\":\"review\"}}}}\n", state.active_session.as_ref().unwrap().session_id.as_str()).into_bytes()),
             ].into(),
             eof: eof.clone(),
@@ -245,7 +245,7 @@ fn a_ready_prompt_is_not_starved_by_buffered_client_frames_or_eof() {
     state.connection.borrow_mut().initialized = true;
     state.active_session = Some(crate::fixture::active_session());
     let source = WithheldClientInput {
-            prompt: Some(b"{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"session/prompt\",\"params\":{\"prompt\":[]}}\n{\"jsonrpc\":\"2.0\",\"id\":43,\"result\":null}\n".to_vec()),
+            prompt: Some(b"{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"session/prompt\",\"params\":{\"prompt\":[{\"type\":\"text\",\"text\":\"hello\"}]}}\n{\"jsonrpc\":\"2.0\",\"id\":43,\"result\":null}\n".to_vec()),
             eof: ready_input(),
         };
     block_on(state.serve_async(
@@ -290,7 +290,7 @@ fn async_client_cancellation_remains_responsive_and_eof_finishes_the_server() {
         frames: [
             (
                 ready_input(),
-                b"{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"session/prompt\",\"params\":{\"prompt\":[]}}\n".to_vec(),
+                b"{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"session/prompt\",\"params\":{\"prompt\":[{\"type\":\"text\",\"text\":\"hello\"}]}}\n".to_vec(),
             ),
             (
                 cancel_frame.clone(),
@@ -1072,7 +1072,7 @@ fn mode_requests_change_future_turns_without_changing_captured_authority() {
         };
         let bytes = format!(
             "{}\n{}\n",
-            serde_json::json!({"jsonrpc":"2.0", "id":91, "method":"session/prompt", "params":{"prompt":[]}}),
+            serde_json::json!({"jsonrpc":"2.0", "id":91, "method":"session/prompt", "params":{"prompt":[{"type":"text","text":"hello"}]}}),
             serde_json::json!({"jsonrpc":"2.0", "id":92, "method":method, "params":mode_params})
         )
         .into_bytes();
@@ -2236,6 +2236,7 @@ fn start_prompt_stores_a_turn_that_resolves_through_the_handler() {
     let msg = Message {
         id: Some(RequestId::Integer(7)),
         method: "session/prompt".to_string(),
+        params: Some(serde_json::json!({"prompt": [{"type": "text", "text": "hello"}]})),
         ..Message::default()
     };
 
@@ -2255,7 +2256,7 @@ fn identified_prompt_retries_replay_the_terminal_response() {
     state.active_session = Some(crate::fixture::active_session());
     let handler: Rc<dyn PromptHandler<OfflineTransport>> = Rc::new(NoPromptHandler);
     let params = serde_json::json!({
-        "prompt": [],
+        "prompt": [{"type": "text", "text": "hello"}],
         "_meta": {"trogonai": {"operationId": "r-turn"}}
     });
     let first = Message {
@@ -2347,7 +2348,7 @@ fn ending_the_connection_leaves_a_named_turn_for_its_retry() {
         id: Some(RequestId::Integer(30)),
         method: "session/prompt".to_owned(),
         params: Some(serde_json::json!({
-            "prompt": [],
+            "prompt": [{"type": "text", "text": "hello"}],
             "_meta": {"trogonai": {"operationId": "turn-cut-off"}}
         })),
         ..Message::default()
@@ -2368,7 +2369,7 @@ fn cancelled_identified_prompt_replays_without_starting_another_turn() {
     state.active_session = Some(crate::fixture::active_session());
     let handler: Rc<dyn PromptHandler<OfflineTransport>> = Rc::new(CancelledPromptHandler);
     let params = serde_json::json!({
-        "prompt": [],
+        "prompt": [{"type": "text", "text": "hello"}],
         "_meta": {"trogonai": {"operationId": "turn-cancelled"}}
     });
     let first = Message {

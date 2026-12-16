@@ -40,7 +40,7 @@ fn a_version_two_prompt_needs_a_content_block() {
 }
 
 #[test]
-fn a_version_one_prompt_with_no_block_is_refused_unless_it_carries_on_an_open_turn() {
+fn a_version_one_prompt_with_no_block_is_refused_unless_it_continues_a_recovery() {
     for params in [
         json!({"sessionId": "s1"}),
         json!({"sessionId": "s1", "prompt": []}),
@@ -56,10 +56,15 @@ fn a_version_one_prompt_with_no_block_is_refused_unless_it_carries_on_an_open_tu
         block_on(parse_prompt_input(&empty_fs(), None)).map(|parsed| parsed.text),
         Err(PromptInputFailure::BlankPrompt)
     );
-    for meta in [json!({"continueRecovery": true}), json!({"journalResume": true})] {
-        let params = json!({"sessionId": "s1", "prompt": [], "_meta": {"trogonai": meta}});
-        assert_eq!(parse(&empty_fs(), params).text, "");
-    }
+    // A resume flag alone is no reason to read nothing as a message: with no
+    // open turn to resume it would start a turn on nothing.
+    let params = json!({"sessionId": "s1", "prompt": [], "_meta": {"trogonai": {"journalResume": true}}});
+    assert_eq!(
+        block_on(parse_prompt_input(&empty_fs(), Some(&params))).map(|parsed| parsed.text),
+        Err(PromptInputFailure::BlankPrompt)
+    );
+    let params = json!({"sessionId": "s1", "prompt": [], "_meta": {"trogonai": {"continueRecovery": true}}});
+    assert_eq!(parse(&empty_fs(), params).text, "");
 }
 
 #[test]
