@@ -75,6 +75,7 @@ class Recovery(Caller):
         self.pending_checks = set()
         self.slots = {}
         self.readonly_mode = False
+        self.closure_frames = []
 
     def select(self, suffix):
         label = "recover_append" + suffix
@@ -165,10 +166,36 @@ class Recovery(Caller):
                       "(_1: &mut " + closure.args[0] + "," in function.header]
         if len(candidates) != 1:
             raise UnsupportedRecovery("unsupported recovery closure provenance")
-        state = {("local", 1): View(closure), ("local", 2): argument}
-        return self.execute(candidates[0], 0, state, (), ())
+        function, = candidates
+        roles = {"recover_append::{closure#0}::{closure#0}": "ids",
+                 "recover_append::{closure#0}::{closure#1}": "read",
+                 "recover_append::{closure#0}::{closure#2}": "inspect"}
+        if function.name not in roles:
+            raise UnsupportedRecovery("unsupported recovery closure provenance")
+        frame = {"role": roles[function.name], "calls": [], "result": None}
+        self.closure_frames.append(frame)
+        try:
+            state = {("local", 1): View(closure), ("local", 2): argument}
+            result = self.execute(function, 0, state, (), ())
+            expected_count = 0 if frame["role"] == "ids" else 1
+            if len(frame["calls"]) != expected_count or (expected_count and result != frame["result"]):
+                raise UnsupportedRecovery("unsupported recovery closure effect inventory")
+            return result
+        finally:
+            self.closure_frames.pop()
 
     def call(self, label, operands, state, trace):
+        frame = self.closure_frames[-1] if self.closure_frames else None
+        if frame is not None:
+            allowed = (frame["role"] == "read" and label == "<S as StreamRead<Id>>::read_stream" or
+                       frame["role"] == "inspect" and label.startswith("recover_append::inspect::<"))
+            if not allowed:
+                message = ("recovery read closure contains an unsupported external effect" if frame["role"] == "read"
+                           else "unsupported recovery closure call")
+                raise UnsupportedRecovery(message)
+            if frame["calls"]:
+                raise UnsupportedRecovery("unsupported recovery closure effect inventory")
+            frame["calls"].append(label)
         args = [self.dereference(self.expression(operand, state), state) for operand in operands]
         self.contracts.add(label)
         if label == "<Vec<event::Event> as Deref>::deref" or label == "core::slice::<impl [event::Event]>::iter":
@@ -219,11 +246,19 @@ class Recovery(Caller):
         if label == "<S as StreamRead<Id>>::read_stream":
             if len(args) != 2 or args[0] != _value("store", "Store") or args[1].ty != "ReadRequest":
                 raise UnsupportedRecovery("unsupported read store or request")
-            return Value("future", ("read", args[1]), "Future"), trace
+            if frame is None or frame["role"] != "read":
+                raise UnsupportedRecovery("unsupported recovery read closure provenance")
+            result = Value("future", ("read", args[1]), "Future")
+            frame["result"] = result
+            return result, trace
         if label.startswith("recover_append::inspect::<"):
             if len(args) != 4:
                 raise UnsupportedRecovery("unsupported inspection call")
-            return Value("inspection", tuple(args)), trace
+            if frame is None or frame["role"] != "inspect":
+                raise UnsupportedRecovery("unsupported recovery inspection closure provenance")
+            result = Value("inspection", tuple(args))
+            frame["result"] = result
+            return result, trace
         if label == "<Vec<event::Event> as Clone>::clone":
             return args[0], trace
         if label == "Vec::<event::Event>::new" and not args:
@@ -328,6 +363,8 @@ class Recovery(Caller):
             if pending is not None:
                 raise UnsupportedRecovery("pending path failed to resume")
             if function.name != "recover_append::{closure#0}":
+                if trace:
+                    raise UnsupportedRecovery("unsupported recovery closure effect inventory")
                 return result
             if result.kind == "record" and result.ty == "Coroutine":
                 return result
@@ -378,6 +415,8 @@ class Recovery(Caller):
             if block != pending[0] or future != pending[1][0] or trace != pending[1][1] or saved != pending[1][2]:
                 raise UnsupportedRecovery("resumption changes future or semantic actions")
             return Value("resumed")
+        if function.name == "recover_append":
+            raise UnsupportedRecovery("unsupported recovery constructor call")
         result, actions = self.call(label, operands, state, trace)
         if isinstance(result, Choice):
             future = self.dereference(self.expression(operands[0], state), state)

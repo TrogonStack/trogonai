@@ -76,6 +76,46 @@ class RecoveryHarnessTests(unittest.TestCase):
                     self.assertIn(len(reads), {1, 2})
                 self.assertTrue(all(action.args[1].args[0] == "Beginning" for action in reads))
 
+    def test_read_closure_cannot_hide_an_unpolled_append(self):
+        model = self.model()
+        reader = model.select("::{closure#0}::{closure#1}")
+        original = "_0 = <S as StreamRead<Id>>::read_stream(copy _4, move _2) -> [return: bb1, unwind continue];"
+        self.assertIn(original, reader.blocks[0])
+        reader.blocks[0] = reader.blocks[0].replace(original, "_6 = Vec::<event::Event>::new() -> [return: bb2, unwind continue];")
+        reader.blocks[2] = """_7 = AppendStreamRequest::<'_, Id> { stream_id: copy _5, stream_write_precondition: StreamWritePrecondition::Any, events: move _6 };
+        _8 = <S as StreamAppend<Id>>::append_stream(copy _4, move _7) -> [return: bb3, unwind continue];"""
+        reader.blocks[3] = original.replace("return: bb1", "return: bb4")
+        reader.blocks[4] = "drop(_8) -> [return: bb1, unwind continue];"
+        with self.assertRaisesRegex(UnsupportedRecovery, "recovery read closure contains an unsupported external effect"):
+            model.project()
+
+    def test_read_closure_cannot_hide_a_second_read(self):
+        model = self.model()
+        reader = model.select("::{closure#0}::{closure#1}")
+        original = "_0 = <S as StreamRead<Id>>::read_stream(copy _4, move _2) -> [return: bb1, unwind continue];"
+        self.assertIn(original, reader.blocks[0])
+        reader.blocks[0] = reader.blocks[0].replace(original, original.replace("_0 =", "_6 =").replace("return: bb1", "return: bb2"))
+        reader.blocks[2] = """_2 = ReadStreamRequest::<'_, Id> { stream_id: copy _5, from: move _3 };
+        """ + original
+        with self.assertRaisesRegex(UnsupportedRecovery, "unsupported recovery closure effect inventory"):
+            model.project()
+
+    def test_id_mapper_cannot_hide_a_call_before_returning_the_id(self):
+        model = self.model()
+        mapper = model.select("::{closure#0}::{closure#0}")
+        mapper.blocks[0] = "_3 = Vec::<event::Event>::new() -> [return: bb1, unwind continue];"
+        mapper.blocks[1] = "_0 = copy ((*_2).0: event::event_id::EventId); return;"
+        with self.assertRaisesRegex(UnsupportedRecovery, "unsupported recovery closure call"):
+            model.project()
+
+    def test_inspection_closure_cannot_hide_a_call_before_inspecting(self):
+        model = self.model()
+        checker = model.select("::{closure#0}::{closure#2}")
+        checker.blocks[2] = checker.blocks[0]
+        checker.blocks[0] = "_7 = Vec::<event::Event>::new() -> [return: bb2, unwind continue];"
+        with self.assertRaisesRegex(UnsupportedRecovery, "unsupported recovery closure call"):
+            model.project()
+
     def test_unsupported_statement_is_rejected(self):
         model = self.model()
         body = model.select("::{closure#0}")
