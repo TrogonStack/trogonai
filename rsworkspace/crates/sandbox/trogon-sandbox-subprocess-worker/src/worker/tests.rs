@@ -288,3 +288,43 @@ async fn a_cancelled_lease_id_launches_afresh_when_dispatched_again() -> TestRes
     ensure_relaunches_after_cancel(&client, &counting, &LeaseId::new("redispatch-cancel"), handle, cancel).await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn intake_is_open_for_dispatch_when_the_worker_signals_it_is_ready() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let client = server.client().await;
+    let provider: Arc<dyn Provider> = Arc::new(FixedProvider {
+        outcome: Ok("proc-abc"),
+    });
+    let cancel = CancellationToken::new();
+    let (intake_ready, intake_open) = tokio::sync::oneshot::channel();
+    let serving = tokio::spawn(run(
+        client.clone(),
+        jetstream::new(client.clone()),
+        provider,
+        Registries {
+            workspaces: WorkspaceRegistry::new(),
+            port_forwards: PortForwardRegistry::new(),
+        },
+        cancel.clone(),
+        Some(WorkerId::new("intake-order")?),
+        intake_ready,
+    ));
+
+    tokio::time::timeout(Duration::from_secs(10), intake_open)
+        .await
+        .map_err(|_| "the worker never signalled that intake is open")?
+        .map_err(|_| "the worker stopped before it signalled that intake is open")?;
+    // A dispatch sent the moment the signal fires must find a subscriber, not "no responders".
+    let reply = client
+        .request(provider_dispatch(ProviderKind::Subprocess), "not a dispatch".into())
+        .await;
+    cancel.cancel();
+    serving.await??;
+
+    assert!(
+        reply.is_ok(),
+        "no one was subscribed to dispatch when intake was announced: {reply:?}"
+    );
+    Ok(())
+}

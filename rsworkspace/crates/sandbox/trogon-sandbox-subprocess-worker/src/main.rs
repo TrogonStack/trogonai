@@ -302,6 +302,7 @@ async fn serve() -> anyhow::Result<()> {
     let legacy = true;
     #[cfg(target_os = "linux")]
     let legacy = targeted.is_none();
+    let (intake_ready, intake_open) = tokio::sync::oneshot::channel();
     let legacy_worker = if legacy {
         let worker_id = WorkerId::new(uuid::Uuid::now_v7().simple().to_string())?;
         let authority_guard = trogon_sandbox_protocol::AuthorityGuard::new(
@@ -316,7 +317,9 @@ async fn serve() -> anyhow::Result<()> {
             Arc::new(trogon_sandbox_subprocess_worker::worker_authority::SubprocessAuthorityHost::new(worker)),
         );
         tokio::spawn(authority_guard.run(cancel.clone()));
-        trogon_sandbox_subprocess_worker::heartbeat::spawn_heartbeat_task(
+        // The broker routes to any worker it has heard from, so the heartbeat waits for intake to open.
+        trogon_sandbox_subprocess_worker::heartbeat::spawn_heartbeat_after_intake(
+            intake_open,
             nats.clone(),
             worker_id.clone(),
             u32::try_from(args.max_concurrent_leases).unwrap_or(u32::MAX),
@@ -353,10 +356,13 @@ async fn serve() -> anyhow::Result<()> {
         nats,
         js,
         provider,
-        workspaces,
-        port_forwards,
+        worker::Registries {
+            workspaces,
+            port_forwards,
+        },
         cancel.clone(),
         legacy_worker,
+        intake_ready,
     )
     .await;
     cancel.cancel();

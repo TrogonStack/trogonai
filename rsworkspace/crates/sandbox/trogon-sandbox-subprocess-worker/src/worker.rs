@@ -46,15 +46,25 @@ fn any_lease() -> LeaseId {
     LeaseId::new(">")
 }
 
+/// The registries the worker's verbs read and write.
+pub struct Registries {
+    pub workspaces: WorkspaceRegistry,
+    pub port_forwards: PortForwardRegistry,
+}
+
 pub async fn run(
     client: Client,
     js: jetstream::Context,
     provider: Arc<dyn Provider>,
-    workspaces: WorkspaceRegistry,
-    port_forwards: PortForwardRegistry,
+    registries: Registries,
     cancel: CancellationToken,
     legacy_worker: Option<WorkerId>,
+    _intake_ready: tokio::sync::oneshot::Sender<()>,
 ) -> anyhow::Result<()> {
+    let Registries {
+        workspaces,
+        port_forwards,
+    } = registries;
     let kind = ProviderKind::Subprocess;
     let any = any_lease();
     let (mut lease_sub, mut cancel_sub) = if legacy_worker.is_some() {
@@ -75,6 +85,10 @@ pub async fn run(
 
     let active: ActiveLeases = Arc::new(Mutex::new(HashMap::new()));
     let grants = Arc::new(RedispatchGuard::new());
+
+    // The server must have registered every subscription before anything advertises this worker.
+    client.flush().await?;
+    let _ = _intake_ready.send(());
 
     info!("worker ready");
 
