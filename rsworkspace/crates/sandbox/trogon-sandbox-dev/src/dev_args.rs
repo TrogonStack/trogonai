@@ -33,6 +33,16 @@ pub struct DevArgs {
     #[arg(long, env = "SANDBOX_IMAGE", default_value = "alpine:3.20")]
     pub image: String,
 
+    /// Image of the egress proxy the docker worker starts next to every sandbox. The worker refuses to start without
+    /// one, so this is always passed to it, as `SANDBOX_EGRESS_PROXY_IMAGE`, the way a deployment configures it. The
+    /// default is the tag `devops/docker/images/trogon-sandbox-egress-proxy` documents for a local build.
+    #[arg(
+        long,
+        env = "SANDBOX_EGRESS_PROXY_IMAGE",
+        default_value = "trogon-sandbox-egress-proxy:dev"
+    )]
+    pub egress_proxy_image: String,
+
     /// In-sandbox agent binary; required by the subprocess worker.
     #[arg(long, env = "SANDBOX_AGENT_BINARY")]
     pub agent_binary: Option<PathBuf>,
@@ -134,6 +144,7 @@ impl DevArgs {
         match worker {
             WorkerKind::Docker => {
                 worker_env.insert("SANDBOX_IMAGE".into(), self.image.clone());
+                worker_env.insert("SANDBOX_EGRESS_PROXY_IMAGE".into(), self.egress_proxy_image.clone());
                 worker_env.insert(
                     "SANDBOX_DOCKER_STATE_DIR".into(),
                     store_dir.join("docker-worker").display().to_string(),

@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use async_nats::client::RequestErrorKind;
 use bytes::Bytes;
+use futures::StreamExt;
 use trogon_sandbox_contract::{GetAccountLimitsRequest, GetAccountLimitsResponse, TenantId};
 use trogon_sandbox_protocol::subjects::TENANT_LIMITS_REQUEST;
 
@@ -85,6 +86,40 @@ async fn wait_for_broker_with_headers(
                 tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + Duration::from_millis(100))).await;
             }
             Err(error) => return Err(DevError::BrokerRequest(error)),
+        }
+    }
+}
+
+/// Every worker's heartbeat subject. The broker routes a lease only to a worker it has heard a heartbeat from, and a
+/// worker starts heartbeating after it has opened intake (the point it logs "worker ready"), so the first message
+/// here is the signal that a lease made now has somewhere to go.
+const WORKER_HEARTBEAT_SUBJECTS: &str = "sandbox.worker.heartbeat.>";
+
+/// A subscription to worker heartbeats. Subscribe before the worker starts: a heartbeat published earlier is lost.
+pub struct WorkerHeartbeats {
+    _client: async_nats::Client,
+    subscriber: async_nats::Subscriber,
+}
+
+impl WorkerHeartbeats {
+    pub async fn subscribe(nats_url: &str) -> Result<Self, DevError> {
+        let client = async_nats::connect(nats_url).await.map_err(DevError::NatsConnect)?;
+        let subscriber = client
+            .subscribe(WORKER_HEARTBEAT_SUBJECTS)
+            .await
+            .map_err(DevError::WorkerSubscribe)?;
+        Ok(Self {
+            _client: client,
+            subscriber,
+        })
+    }
+
+    /// Waits for the first heartbeat of any worker, or until `timeout` passes.
+    pub async fn wait_for_worker(mut self, timeout: Duration) -> Result<(), DevError> {
+        match tokio::time::timeout(timeout, self.subscriber.next()).await {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => Err(DevError::WorkerHeartbeatsClosed),
+            Err(_) => Err(DevError::WorkerDeadline { timeout }),
         }
     }
 }

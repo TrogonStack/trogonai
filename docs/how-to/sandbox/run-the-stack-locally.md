@@ -12,7 +12,7 @@ For unit tests of code that uses the client, do not start any of this. Use the i
 ## Prerequisites
 
 - `nats-server` on PATH, for example from `brew install nats-server`. `trogon-sandbox-dev` exits with an install hint when it is missing.
-- Docker, only if you want the Docker worker.
+- Docker (or rootless Podman with its Docker socket), only if you want the Docker worker. That worker also needs the egress proxy image; see [Run the Docker worker](#run-the-docker-worker).
 
 ## Start the stack
 
@@ -24,7 +24,7 @@ cargo build -p trogon-sandbox-dev -p trogon-sandbox-broker -p trogon-sandbox-ws-
 cargo run -p trogon-sandbox-dev
 ```
 
-The output looks like this:
+`trogon-sandbox-dev` prints this once a worker has opened intake and published its first heartbeat, the signal the broker routes leases by, so a lease made right after it is routed. The Docker worker can take tens of seconds to get there while it removes leftovers from a previous run; the command waits up to two minutes and then fails, naming the missing heartbeat. The output looks like this:
 
 ```text
 trogon-sandbox-dev is up (worker: Docker)
@@ -51,6 +51,16 @@ The command starts the broker with `SANDBOX_INSECURE_DEV=true`. By default the b
 
 Pass `--worker docker`, `--worker subprocess` or `--worker memory` to force one. A forced worker whose binary is missing fails with an error naming the binary to build.
 
+## Run the Docker worker
+
+The Docker worker starts an egress proxy container next to every sandbox and refuses to start without the image for it. `trogon-sandbox-dev` passes `--egress-proxy-image` to the worker as `SANDBOX_EGRESS_PROXY_IMAGE`, the way a deployment configures it, and defaults to `trogon-sandbox-egress-proxy:dev`. No registry publishes that image, so build it once from the repository root before the first lease that needs egress control:
+
+```sh
+docker build -f devops/docker/images/trogon-sandbox-egress-proxy/Dockerfile -t trogon-sandbox-egress-proxy:dev .
+```
+
+Then start the stack with `cargo run -p trogon-sandbox-dev -- --worker docker`. Pass `--egress-proxy-image <image>` to use another image, for example one a deployment already pulls.
+
 ## Flags
 
 | Flag | Default | Purpose |
@@ -59,6 +69,7 @@ Pass `--worker docker`, `--worker subprocess` or `--worker memory` to force one.
 | `--gateway-listen` (`SANDBOX_DEV_GATEWAY_LISTEN`) | `127.0.0.1:8443` | Gateway bind address. |
 | `--worker` (`SANDBOX_DEV_WORKER`) | `auto` | `auto`, `docker`, `subprocess` or `memory`. |
 | `--image` (`SANDBOX_IMAGE`) | `alpine:3.20` | Default image of the Docker worker. |
+| `--egress-proxy-image` (`SANDBOX_EGRESS_PROXY_IMAGE`) | `trogon-sandbox-egress-proxy:dev` | Egress proxy image of the Docker worker. |
 | `--agent-binary` (`SANDBOX_AGENT_BINARY`) | none | In-sandbox agent binary, required by the subprocess worker. |
 | `--isolation-backend` (`SANDBOX_ISOLATION_BACKEND`) | worker default | Isolation backend of the subprocess worker, for example `none`. |
 | `--bin-dir` (`SANDBOX_DEV_BIN_DIR`) | none | Directory holding the sandbox binaries. |
