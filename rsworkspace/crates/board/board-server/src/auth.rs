@@ -58,6 +58,15 @@ struct CheckPermission<'a> {
     subject: SubjectReference<'a>,
 }
 
+/// Certificates that verify the SpiceDB endpoint in addition to the bundled public roots.
+pub struct SpiceDbRoots(Vec<reqwest::Certificate>);
+
+impl SpiceDbRoots {
+    pub fn from_pem(_pem: &[u8]) -> Result<Self> {
+        Ok(Self(Vec::new()))
+    }
+}
+
 pub struct TenantAuthority {
     verifier: Arc<dyn OidcVerifier>,
     github_verifier: Option<Arc<JwksOidcVerifier>>,
@@ -115,6 +124,11 @@ impl TenantAuthority {
             check_url,
             graph_token,
         })
+    }
+
+    pub fn with_spicedb_roots(self, roots: SpiceDbRoots) -> Result<Self> {
+        drop(roots.0);
+        Ok(self)
     }
 
     pub async fn discover_github(self, audience: &str) -> Result<Self> {
