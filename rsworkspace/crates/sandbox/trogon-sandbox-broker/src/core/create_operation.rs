@@ -46,6 +46,9 @@ pub(super) struct CreateCtx {
     /// A worker may have launched although no usable reply came back.
     pub dispatch_unknown: bool,
     pub quota_reservation: Option<trogon_sandbox_contract::AttemptQuotaReservation>,
+    /// This drive reached its own quota reservation. Until it does, a
+    /// reservation saved by an earlier drive backs nothing this drive sent.
+    pub quota_reserved: bool,
     pub quota_retry: bool,
     pub quota_release_requested: bool,
     /// Told the lease id once a targeted attempt is journaled, from which point
@@ -274,6 +277,9 @@ impl BrokerCore {
         let key = request.idempotency_key.clone();
         let legacy_send = dispatch.as_ref().is_some_and(|payload| payload.target.is_none());
         let has_progress = quota.is_some();
+        // Every send stores its intent before it leaves, so a reservation with
+        // no stored dispatch was never sent.
+        let reserved_unsent = dispatch.is_none() && matches!(quota, Some(CreateQuotaStep::Reserved { .. }));
         let saved_reservation = match &quota {
             Some(CreateQuotaStep::Reserved { reservation, .. }) => reservation.clone(),
             Some(CreateQuotaStep::Releasing { reservation, error }) => {
@@ -338,7 +344,7 @@ impl BrokerCore {
             Err(error) => return Outcome::Unsettled(backend(error.to_string())),
         }
 
-        if legacy_send || (has_progress && !confirmed_unsent) {
+        if legacy_send || (has_progress && !confirmed_unsent && !reserved_unsent) {
             return Outcome::Unsettled(backend(
                 "create dispatch history is unconfirmed; reconcile the original allocation before retrying",
             ));
@@ -371,7 +377,17 @@ impl BrokerCore {
                 _ => Outcome::Done(Ok(OperationResult::Granted(grant))),
             },
             LeaseResponse::Denied(error) => {
-                if ctx.quota_release_requested
+                // Denied before this drive reserved, with no attempt of its own
+                // journaled: the saved reservation backs nothing.
+                let saved_unused = ctx.quota_reservation.is_some()
+                    && !ctx.quota_reserved
+                    && !ctx.dispatch_unknown
+                    && !ctx.quota_retry
+                    && matches!(
+                        self.idempotency.get_attempt(&tenant, &key).await,
+                        Ok(journal) if journal.as_ref().is_none_or(|journal| !is_ours(journal, &lease_id, &attempt_id))
+                    );
+                if (ctx.quota_release_requested || saved_unused)
                     && let Some(reservation) = &ctx.quota_reservation
                 {
                     let step = CreateQuotaStep::Releasing {
@@ -528,6 +544,7 @@ impl BrokerCore {
         prewarm: LeasePrewarm,
     ) -> Result<(), LeaseError> {
         if let Some(preassigned) = &ctx.preassigned {
+            ctx.quota_reserved = true;
             let reservation =
                 ctx.quota_reservation
                     .clone()
