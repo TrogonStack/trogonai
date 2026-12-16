@@ -1,5 +1,5 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -30,7 +30,7 @@ type State =
 
 const messages = {
   available: 'Connect your provider account to use it in an authorized Session.',
-  pending: 'Authorization is pending. Finish signing in with your provider, then check again.',
+  pending: 'Authorization is pending. Finish signing in with your provider.',
   active: 'Connected. Session access is checked separately.',
   reconnect: 'Sign in with the same provider account to restore access.',
   disconnected: 'Disconnected. Connect again to use your account.',
@@ -47,7 +47,15 @@ async function checkAccount(slot: AccountSlot, signal: AbortSignal): Promise<Sta
   return account ? { kind: 'checked', account } : { kind: 'unavailable' };
 }
 
-export function PersonalConnection({ onBack, requireSignIn }: { onBack: () => void; requireSignIn: () => void }) {
+export function PersonalConnection({
+  onBack,
+  requireSignIn,
+  awaitingConsent,
+}: {
+  onBack: () => void;
+  requireSignIn: () => void;
+  awaitingConsent: RefObject<boolean>;
+}) {
   const [initialSlot] = useState(() => returnedAccountSlot() ?? defaultSlot);
   const [slot, setSlot] = useState(initialSlot);
   const [profiles, setProfiles] = useState<AccountProfile[]>([]);
@@ -196,7 +204,17 @@ export function PersonalConnection({ onBack, requireSignIn }: { onBack: () => vo
           </div>
         ) : null}
         {state.kind === 'checked' && state.account.state !== 'active' ? (
-          <PersonalConsent account={state.account} submit={submit} />
+          <PersonalConsent
+            key={state.account.slot}
+            account={state.account}
+            submit={submit}
+            awaitingConsent={awaitingConsent}
+            onUpdate={(latest) => {
+              setProfiles(latest.accounts ?? []);
+              setState({ kind: 'checked', account: latest });
+            }}
+            requireSignIn={requireSignIn}
+          />
         ) : null}
         {state.kind === 'checked' && account?.state === 'active' ? (
           <SessionControls answer={state.answer} sendPrompt={send} />

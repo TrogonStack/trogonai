@@ -11,10 +11,14 @@ const GatewayDashboard = import.meta.env.DEV
   ? lazy(() => import('./features/gateway-dashboard/gateway-dashboard'))
   : null;
 
+const AccountLauncher = import.meta.env.DEV
+  ? lazy(() => import('./features/gateway-dashboard/account-launcher'))
+  : null;
+
 function App() {
   const { pathname } = window.location;
   if (pathname === '/provider-settings' || pathname === '/provider-settings/') {
-    return <ProviderSettings local={localConsole} />;
+    return AccountLauncher && localConsole ? <AccountLauncher /> : <ProviderSettings />;
   }
   if (GatewayDashboard && localConsole && pathname === '/') return <GatewayDashboard />;
   return <Demo />;

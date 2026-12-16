@@ -20,6 +20,8 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/componen
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
+import { settingsLink } from './settings-destination';
+
 const probe = z.object({
   port: z.number().int().min(1).max(65535),
   status: z.enum(['reachable', 'unreachable', 'unexpected']),
@@ -96,7 +98,7 @@ function Dashboard() {
             <span className="text-sm font-semibold tracking-tight">TrogonAi</span>
             <span className="micro text-muted-foreground text-[9.5px]">Console</span>
           </div>
-          <a className={buttonVariants()} href="/provider-settings">
+          <a className={buttonVariants({ variant: 'outline' })} href={settingsLink(false)} referrerPolicy="no-referrer">
             Provider settings <ArrowRightIcon aria-hidden="true" />
           </a>
         </div>
@@ -112,6 +114,17 @@ function Dashboard() {
             </Button>
           }
         />
+        <Card>
+          <CardContent className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-col gap-1">
+              <h2 className="font-semibold">Personal accounts</h2>
+              <p className="text-muted-foreground">Connect or manage your provider accounts with OAuth.</p>
+            </div>
+            <a className={buttonVariants()} href={settingsLink(true)} referrerPolicy="no-referrer">
+              Connect account <ArrowRightIcon aria-hidden="true" />
+            </a>
+          </CardContent>
+        </Card>
         <Card>
           <CardContent className="flex items-start gap-3 py-6">
             <Icon className={cn('mt-0.5 size-6 shrink-0', color)} aria-hidden="true" />

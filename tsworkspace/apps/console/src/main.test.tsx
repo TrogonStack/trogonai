@@ -11,6 +11,7 @@ vi.mock('./fake-backend', () => ({ createFakeBackend }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.doUnmock('./lib/local-console');
   vi.resetModules();
   window.history.replaceState(null, '', '/');
@@ -53,23 +54,43 @@ it('opens the live directory independently of the demo and all query parameters'
 });
 
 it('opens the local dashboard with a direct link to Provider Settings', async () => {
+  vi.stubEnv('VITE_PROVIDER_CONSOLE_ORIGIN', '');
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ port: 8319, status: 'unreachable' })));
   await openConsole('/?demo=true&port=9999', async () => {
     expect(await screen.findByRole('heading', { name: 'LLM Gateway' })).toBeVisible();
     expect(await screen.findByText('http://127.0.0.1:8319')).toBeVisible();
     expect(screen.getByRole('link', { name: 'Provider settings' })).toHaveAttribute('href', '/provider-settings');
+    expect(screen.getByRole('link', { name: 'Connect account' })).toHaveAttribute(
+      'href',
+      '/provider-settings?view=personal',
+    );
     expect(screen.getByRole('link', { name: /sample data/ })).toHaveAttribute('href', '/providers');
   });
 });
 
-it('offers a return path from local settings without submitting to a missing relay', async () => {
+it('opens personal OAuth at the configured Console without forwarding local query parameters', async () => {
+  vi.stubEnv('VITE_PROVIDER_CONSOLE_ORIGIN', 'https://localhost:8443');
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ port: 8319, status: 'unreachable' })));
+  await openConsole('/?origin=https://other.test&view=personal', async () => {
+    const connect = await screen.findByRole('link', { name: 'Connect account' });
+    expect(connect).toHaveAttribute('href', 'https://localhost:8443/provider-settings?view=personal');
+    expect(connect).toHaveAttribute('referrerpolicy', 'no-referrer');
+    expect(screen.getByRole('link', { name: 'Provider settings' })).toHaveAttribute(
+      'href',
+      'https://localhost:8443/provider-settings',
+    );
+  });
+});
+
+it('explains missing setup without trusting a query-supplied Console address', async () => {
+  vi.stubEnv('VITE_PROVIDER_CONSOLE_ORIGIN', '');
   const fetch = vi.fn();
   vi.stubGlobal('fetch', fetch);
-  await openConsole('/provider-settings/?view=personal', async () => {
-    expect(await screen.findByRole('heading', { name: 'Provider settings' })).toBeVisible();
+  await openConsole('/provider-settings/?origin=https://other.test', async () => {
+    expect(await screen.findByRole('heading', { name: 'Connect a provider account' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('href', '/');
-    expect(screen.queryByRole('button', { name: /Sign in|Switch account/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Project ID' })).toBeDisabled();
+    expect(screen.getByText(/Provider sign-in isn’t configured/)).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Connect account' })).not.toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalled();
   });
 });

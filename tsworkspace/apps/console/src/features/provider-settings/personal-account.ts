@@ -58,6 +58,14 @@ const scope = {
   project: description,
   slot: slot.default(defaultSlot),
   accounts: profiles.optional(),
+  authorizationOrigin: z
+    .string()
+    .refine((value) => {
+      if (!URL.canParse(value)) return false;
+      const url = new URL(value);
+      return url.protocol === 'https:' && url.origin === value;
+    })
+    .optional(),
 };
 const connectionId = description.refine((id) => !invalidConnectionToken(id));
 const revision = z
@@ -88,7 +96,12 @@ async function post(path: string, signal: AbortSignal, body?: URLSearchParams | 
   const response = await sessionFetch(path, {
     method: 'POST',
     signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-    headers: typeof body === 'string' ? { 'Content-Type': 'text/plain' } : undefined,
+    headers:
+      path === '/auth/provider/status'
+        ? { Accept: 'application/json' }
+        : typeof body === 'string'
+          ? { 'Content-Type': 'text/plain' }
+          : undefined,
     body,
   });
   if (response.status === 401) throw new ConnectError('Sign in required', Code.Unauthenticated);

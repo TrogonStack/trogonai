@@ -13,7 +13,7 @@ fn selection_is_explicit_and_bounded_to_configured_profiles() {
     let profiles = test_profiles();
     let first = selection(&profiles, &Action::Connect, b"").unwrap();
     assert_eq!(first.profile.slot(), "default");
-    for action in [Action::Connect, Action::Status] {
+    for action in [Action::Connect, Action::Status, Action::StatusWithOrigin] {
         let work = selection(&profiles, &action, b"slot=work").unwrap();
         assert_eq!(work.profile.label, "Work");
         assert_eq!(

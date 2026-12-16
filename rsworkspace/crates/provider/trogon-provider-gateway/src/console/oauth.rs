@@ -49,6 +49,8 @@ struct Account<'a> {
     project: &'a str,
     state: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
+    authorization_origin: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     connection_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     revision: Option<String>,
@@ -66,6 +68,7 @@ fn account<'a>(
         accounts: profiles,
         project,
         state: "available",
+        authorization_origin: None,
         connection_id: None,
         revision: None,
     };
@@ -124,7 +127,7 @@ fn selection<'a>(profiles: &'a Profiles, action: &Action, body: &[u8]) -> Result
     let profile = profiles.select(slot.as_deref()).ok_or(StatusCode::BAD_REQUEST)?;
     let existing = match (action, id, revision) {
         (Action::Reconnect | Action::Disconnect, Some(id), Some(revision)) => Some((id, revision)),
-        (Action::Connect | Action::Status, None, None) => None,
+        (Action::Connect | Action::Status | Action::StatusWithOrigin, None, None) => None,
         _ => return Err(StatusCode::BAD_REQUEST),
     };
     Ok(Selection { profile, existing })
@@ -132,6 +135,7 @@ fn selection<'a>(profiles: &'a Profiles, action: &Action, body: &[u8]) -> Result
 
 enum Action {
     Status,
+    StatusWithOrigin,
     Connect,
     Reconnect,
     Disconnect,
@@ -193,9 +197,13 @@ impl Personal {
     ) -> Result<Response, StatusCode> {
         let Selection { profile, existing } = selected;
         match action {
-            Action::Status => {
+            Action::Status | Action::StatusWithOrigin => {
                 let status = self.control.current(person, profile).await.map_err(failure)?;
-                Ok(Json(account(&self.profiles, profile, &self.project, status)?).into_response())
+                let mut view = account(&self.profiles, profile, &self.project, status)?;
+                if matches!(action, Action::StatusWithOrigin) {
+                    view.authorization_origin = Some(self.control.authorization_origin(profile).map_err(failure)?);
+                }
+                Ok(Json(view).into_response())
             }
             Action::Disconnect => {
                 let (id, revision) = existing.ok_or(StatusCode::BAD_REQUEST)?;
@@ -234,7 +242,14 @@ impl Personal {
 }
 
 pub(super) async fn status(State(app): State<Arc<Console>>, request: Request) -> Result<Response, StatusCode> {
-    post(app, request, Action::Status).await
+    // Older clients reject unknown response fields and send the default Accept: */*.
+    let accept = request.headers().get_all(header::ACCEPT);
+    let action = if accept.iter().eq(["application/json"]) {
+        Action::StatusWithOrigin
+    } else {
+        Action::Status
+    };
+    post(app, request, action).await
 }
 pub(super) async fn connect(State(app): State<Arc<Console>>, request: Request) -> Result<Response, StatusCode> {
     post(app, request, Action::Connect).await

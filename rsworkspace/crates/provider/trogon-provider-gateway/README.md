@@ -204,10 +204,48 @@ visible. If the gateway uses another port, set `TROGONAI_LLM_GATEWAY_PORT`
 to that port before starting the Console. A reachable listener returned
 HTTP 204. This check sends no credentials and makes no model calls.
 
-**Provider settings** opens a read-only view locally. Use
-[signed-in Provider Settings](#connect-signed-in-provider-settings)
-to manage accounts. The separate [Console demo](http://127.0.0.1:3017/providers)
-uses sample data.
+Select **Connect account** to open personal OAuth. Set
+`VITE_PROVIDER_CONSOLE_ORIGIN` to the HTTPS origin of your
+[signed-in Console](#connect-signed-in-provider-settings) before starting
+Vite to go there directly. Otherwise select **Use an existing Console**
+and enter its HTTPS origin. The dashboard sends no account details to Vite.
+The [Console demo](http://127.0.0.1:3017/providers) uses sample data.
+
+### Serve signed-in Provider Settings locally
+
+Use a separate development provider app that accepts a loopback HTTPS
+callback. The local HTTPS server serves the built settings page and forwards
+only the [allowed routes](#connect-signed-in-provider-settings) to the
+Console relay. Sign-in still requires a configured issuer, tenant and
+[personal OAuth workers](#enable-personal-oauth).
+
+1. Register `https://localhost:8443/auth/callback` for Console sign-in
+   and `https://localhost:8443/auth/provider/callback` for provider consent.
+   Use the same origin in the Console relay and the provider policy.
+1. Start the relay with its authenticated NATS environment. Use a free
+   loopback port dedicated to that process.
+
+   ```sh
+   trogon-provider-gateway serve-provider-console \
+     --origin https://localhost:8443 --issuer "$OIDC_ISSUER" \
+     --client-id "$OIDC_CLIENT_ID" --tenant "$TENANT_ACCOUNT" \
+     --provider-oauth "$PROVIDER_OAUTH_POLICY" --port 8316
+   ```
+
+1. In a separate terminal, set `TROGONAI_PROVIDER_TLS_CERT_FILE` and
+   `TROGONAI_PROVIDER_TLS_KEY_FILE` to absolute paths for your trusted
+   localhost certificate and its private key outside the workspace.
+   Keep relay credentials out of the frontend environment. From the repository root run
+
+   ```sh
+   cd tsworkspace/apps/console
+   TROGONAI_PROVIDER_RELAY_PORT=8316 mise exec -- pnpm run serve:settings
+   ```
+
+1. Open [personal accounts](https://localhost:8443/provider-settings?view=personal)
+   or start the dashboard with `VITE_PROVIDER_CONSOLE_ORIGIN=https://localhost:8443`.
+   Keep the development server on `127.0.0.1` so the sign-in host is separate.
+   Stop the HTTPS server before stopping the relay.
 
 ## Route Claude CLI through Model Access
 
@@ -1108,11 +1146,15 @@ authorized Session host.
 
 ### Complete sign-in from another browser
 
-1. In the original signed-in Console, select the desired account. Expand
-   **Finish sign-in from another browser** and select **Open sign-in in a new tab**.
-   Keep the original tab open. Start only one sign-in at a time per browser.
-1. Complete consent with the provider. If the redirect completes normally,
-   select **Check again** in the original tab.
+1. In the signed-in Console, select a provider and account. Select
+   **Connect with OAuth** or **Reconnect with OAuth**. Verify the provider
+   domain in the dialog, then select **Open link**. The server redirects
+   the new tab directly to the approved sign-in page. Keep the original
+   tab open and start only one sign-in at a time per browser.
+1. Complete consent with the provider. The Console checks the selected
+   account every three seconds for up to ten minutes. Closing the dialog
+   leaves the attempt in progress. Use **Finish sign-in** to reopen it or
+   **Check again** to refresh the account after automatic checks stop.
 1. If the other browser cannot complete the redirect, copy your own complete
    HTTPS callback URL into **Callback URL** in the original tab. Select
    **Submit callback URL**. Treat this URL as private. Never send it to support.
