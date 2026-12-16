@@ -406,18 +406,32 @@ async fn stdio_discovery_and_authorized_tools_use_real_gateway_and_jetstream() -
         message.contains("invalid channel path") && message.contains("channel `*`"),
         "{message}"
     );
-    let claimed = defaulted
+    // The default board reached the server: nothing rejected the call locally for its board ID.
+    let no_lease = defaulted
         .request(
             5,
             "tools/call",
             json!({"name":"board_claim_next","arguments":{"channel":"work","waitMs":"0"}}),
         )
         .await?;
-    // The default board reached the server: nothing rejected the call locally for its board ID.
-    let claimed_error = claimed["structuredContent"]["error"].as_str().unwrap_or_default();
+    assert_eq!(no_lease["isError"], true, "{no_lease}");
+    let no_lease_error = no_lease["structuredContent"]["error"].as_str().unwrap_or_default();
     assert!(
-        !claimed_error.contains("boardId is required") && !claimed_error.contains("invalid board id"),
-        "{claimed}"
+        no_lease_error.contains("leaseMs is required") && !no_lease_error.contains("internal"),
+        "{no_lease}"
+    );
+    // A channel with no ready task is not an error: the call returns without a claim.
+    let empty = defaulted
+        .request(
+            7,
+            "tools/call",
+            json!({"name":"board_claim_next","arguments":{"channel":"work","waitMs":"0","leaseMs":"30000"}}),
+        )
+        .await?;
+    assert_ne!(empty["isError"], true, "{empty}");
+    assert!(
+        empty["structuredContent"].get("claimed").is_none_or(Value::is_null),
+        "{empty}"
     );
     // An empty board ID still means the caller's own dashboard views, not the default board.
     let views = defaulted
