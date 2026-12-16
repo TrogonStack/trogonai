@@ -3,6 +3,10 @@ use std::path::{Path, PathBuf};
 use rcgen::{CertificateParams, KeyPair};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use tokio_rustls::rustls::server::WebPkiClientVerifier;
+use tokio_rustls::rustls::{RootCertStore, ServerConfig};
 
 use super::*;
 
@@ -239,11 +243,6 @@ async fn unreadable_material_fails_before_any_connection() -> TestResult {
 /// outlives one certificate must present the next one without a restart.
 #[tokio::test]
 async fn a_rotated_identity_is_presented_on_the_next_connection() -> TestResult {
-    use tokio_rustls::TlsAcceptor;
-    use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
-    use tokio_rustls::rustls::server::WebPkiClientVerifier;
-    use tokio_rustls::rustls::{RootCertStore, ServerConfig};
-
     let server = Material::new()?;
     let first = Material::new()?;
     let second = Material::new()?;
