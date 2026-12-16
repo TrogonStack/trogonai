@@ -8,6 +8,14 @@ The worker implements the provider side of `trogon-sandbox-protocol` for the `lo
 the daemon through `trogon-sandbox-providers`, reads leases and writes lifecycle events in the types of
 `trogon-sandbox-contract`, and pushes and pulls snapshots as OCI artifacts.
 
+## CPU limits
+
+A lease's CPU size rides on the container's CPU limit (`NanoCPUs`). A daemon without the CPU CFS scheduler or the
+cgroup `cpu` controller cannot set one; that is common on rootless Docker, where systemd does not delegate the `cpu`
+controller by default. The worker probes the daemon once at startup. When the daemon cannot set a limit, the worker
+logs a warning, creates its containers without one, leaves `vcpu_millis` out of the profile it advertises, and refuses
+any lease that asks for `vcpu_millis` instead of running it unlimited.
+
 ## Managed clone workspaces
 
 On Unix, initialize a dedicated workspace slot pool with the `trogon-sandbox-workspace-slots` tool.
@@ -144,11 +152,9 @@ In GitHub Actions, select **Docker live checkpoint restore** using the `docker_c
 **Sandbox Live Verification** workflow. Set the repository variable `SANDBOX_LIVE_DOCKER_CHECKPOINT` to
 `true` to include the same test in its nightly run.
 
-The worker asks the daemon for a CPU limit (`NanoCPUs`) on every container it creates, and a daemon without the CPU CFS
-scheduler or the cgroup `cpu` controller refuses all of them. That is common on rootless Docker, where systemd does
-not delegate the `cpu` controller by default. The Docker-backed tests probe for it once and, on such a daemon, print
-`skipped:` and pass without checking anything, so a green run there proves less. Make the controller available (for
-example, delegate `cpu` to the user's systemd slice) to run them.
+The tests whose leases ask for a CPU size (`vcpu_millis`) need a daemon that can set a CPU limit; see
+[CPU limits](#cpu-limits). On a daemon that cannot, they print `skipped:` and pass without checking anything. Make the
+controller available (for example, delegate `cpu` to the user's systemd slice) to run them.
 
 | Test target | Needs |
 | --- | --- |

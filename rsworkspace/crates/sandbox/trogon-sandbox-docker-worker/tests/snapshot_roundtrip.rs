@@ -1,6 +1,5 @@
 //! Snapshot push/restore round-trip via a local OCI registry and bollard.
 
-mod cpu_limit_support;
 mod docker_support;
 mod zot_support;
 
@@ -15,9 +14,6 @@ use zot_support::{Zot, sleeper_spec};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn snapshot_roundtrip() -> TestResult {
-    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let zot = Zot::start().await?;
     let oci = zot.oci_client()?;
 

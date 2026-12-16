@@ -78,3 +78,7 @@ pub const PROXY_BINARY: &str = "sandbox-egress-proxyd";
 
 /// Seconds bollard waits on one request to the daemon.
 pub const REQUEST_TIMEOUT_SECS: u64 = 120;
+
+/// The image the CPU limit probe names. It must not exist, so the probe pulls nothing and creates nothing: Docker
+/// validates the limit before it looks up the image, and "no such image" means it accepted the limit.
+pub const CPU_LIMIT_PROBE_IMAGE: &str = "cpu-limit-probe.invalid/absent:none";

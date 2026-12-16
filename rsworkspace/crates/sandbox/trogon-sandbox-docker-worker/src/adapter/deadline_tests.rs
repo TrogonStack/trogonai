@@ -904,5 +904,6 @@ async fn accepted_container_kill_retains_custody_until_exact_resource_absence() 
 }
 
 mod checkpoint_probe_tests;
+mod cpu_limit_tests;
 mod targeted_cleanup_tests;
 mod teardown_tests;

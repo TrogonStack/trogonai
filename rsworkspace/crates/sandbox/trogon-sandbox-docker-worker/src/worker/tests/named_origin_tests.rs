@@ -126,9 +126,6 @@ fn shell(script: &str) -> Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_named_launch_replies_identify_exactly_one_creation() -> anyhow::Result<()> {
-    if !crate::support_tests::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let lease = NamedLease::start("named-origin").await?;
     let observed = async {
         let (first, second) = tokio::join!(
@@ -178,9 +175,6 @@ async fn concurrent_named_launch_replies_identify_exactly_one_creation() -> anyh
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn unsupported_launch_cancellation_refuses_commands_before_native_effects() -> anyhow::Result<()> {
-    if !crate::support_tests::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     ensure!(
         !crate::PROFILE
             .isolation

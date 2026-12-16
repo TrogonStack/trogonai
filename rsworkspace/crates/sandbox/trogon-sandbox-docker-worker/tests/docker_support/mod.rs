@@ -205,6 +205,9 @@ pub async fn build_provider(worker: &str) -> TestResult<Rig> {
     let nats_url = server.address().to_string();
     let inner = LocalDockerProvider::with_default_engine("sandbox-egress-proxyd:dev".to_string())?
         .with_owner(format!("command-test-{}", fresh_id()));
+    // The worker binary probes CPU limit support once at startup, before it serves a lease; do the same here so the
+    // probe does not run inside the first lease and shift the timing the tests sample against.
+    inner.engine().enforces_cpu_limit().await?;
     let provider = DockerWorkerProvider::new(
         inner,
         ALPINE_IMAGE.to_string(),

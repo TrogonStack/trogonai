@@ -16,7 +16,7 @@ use bytes::Bytes;
 use futures::StreamExt;
 use trogon_std::env::{ReadEnv, SystemEnv};
 
-use crate::docker::constants::{DEFAULT_DOCKER_SOCKET, REQUEST_TIMEOUT_SECS};
+use crate::docker::constants::{CPU_LIMIT_PROBE_IMAGE, DEFAULT_DOCKER_SOCKET, REQUEST_TIMEOUT_SECS};
 use crate::{
     CheckpointCreateSpec, CheckpointRestoreSpec, ContainerRunSpec, ContainerStartResult, DockerEngine, DockerError,
     InspectStatus, is_missing_container,
@@ -49,6 +49,8 @@ pub struct BollardEngine {
     client: Docker,
     socket_path: Option<PathBuf>,
     checkpoint_mount_root: PathBuf,
+    /// Whether the daemon accepts `NanoCPUs`, probed once on first need.
+    cpu_limit: tokio::sync::OnceCell<bool>,
 }
 
 impl BollardEngine {
@@ -63,6 +65,7 @@ impl BollardEngine {
             client,
             socket_path,
             checkpoint_mount_root: std::env::temp_dir(),
+            cpu_limit: tokio::sync::OnceCell::new(),
         })
     }
 
@@ -79,6 +82,7 @@ impl BollardEngine {
             client,
             socket_path: Some(socket_path),
             checkpoint_mount_root: std::env::temp_dir(),
+            cpu_limit: tokio::sync::OnceCell::new(),
         })
     }
 
@@ -92,9 +96,44 @@ impl BollardEngine {
         &self.client
     }
 
-    fn container_config(spec: &ContainerRunSpec) -> ContainerCreateBody {
+    /// Asks the daemon for a container with a CPU limit from an image that does not exist. Docker checks the limit
+    /// before the image and refuses with a `NanoCPUs` error when it cannot set one; any other refusal than "no such
+    /// image" is a real failure. Podman looks up the image first, so its 404 only says the daemon did not refuse the
+    /// limit up front; on cgroup v2 it passes the limit to the OCI runtime rather than dropping it (#2948). A daemon
+    /// that creates the container anyway has accepted the limit, so the probe removes it and reports support.
+    async fn probe_cpu_limit(&self) -> Result<bool, DockerError> {
+        let body = ContainerCreateBody {
+            image: Some(CPU_LIMIT_PROBE_IMAGE.to_string()),
+            host_config: Some(HostConfig {
+                nano_cpus: Some(1_000_000_000),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        match self
+            .client
+            .create_container(None::<bollard::query_parameters::CreateContainerOptions>, body)
+            .await
+        {
+            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => Ok(true),
+            Err(bollard::errors::Error::DockerResponseServerError { message, .. }) if message.contains("NanoCPUs") => {
+                Ok(false)
+            }
+            Err(error) => Err(DockerError::api("probe CPU limit support")(error)),
+            Ok(created) => {
+                if let Err(cleanup) = self.remove(&created.id).await {
+                    tracing::warn!(container_id = %created.id, %cleanup, "failed to remove CPU limit probe container");
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    /// `cpu_limit` is whether the daemon accepts `NanoCPUs`; without it the container runs unlimited, and the caller
+    /// has already refused any request that asked for a CPU size.
+    fn container_config(spec: &ContainerRunSpec, cpu_limit: bool) -> ContainerCreateBody {
         let memory_bytes = (spec.memory_mib as i64).saturating_mul(1024 * 1024);
-        let nano_cpus = (container_cpus(spec.cpu, host_cpus()) * 1_000_000_000.0) as i64;
+        let nano_cpus = cpu_limit.then(|| (container_cpus(spec.cpu, host_cpus()) * 1_000_000_000.0) as i64);
 
         let host_config = HostConfig {
             memory: Some(memory_bytes),
@@ -111,7 +150,7 @@ impl BollardEngine {
                 .shm_size_mib
                 .map(|mib| (mib as i64).saturating_mul(1024 * 1024)),
             tmpfs: non_empty(&spec.hardening.tmpfs).map(|mounts| mounts.into_iter().collect()),
-            nano_cpus: Some(nano_cpus),
+            nano_cpus,
             storage_opt: spec
                 .disk_mib
                 .map(|mib| HashMap::from([("size".to_string(), format!("{mib}m"))])),
@@ -196,6 +235,10 @@ mod checkpoint;
 
 #[async_trait]
 impl DockerEngine for BollardEngine {
+    async fn enforces_cpu_limit(&self) -> Result<bool, DockerError> {
+        self.cpu_limit.get_or_try_init(|| self.probe_cpu_limit()).await.copied()
+    }
+
     async fn create_and_start(&self, spec: ContainerRunSpec) -> Result<ContainerStartResult, DockerError> {
         let exposed_ports = spec.exposed_ports.clone();
         let container_id = self.create_container_stopped(spec).await?;
@@ -253,7 +296,10 @@ impl DockerEngine for BollardEngine {
 
         let create = self
             .client
-            .create_container(Some(options), Self::container_config(&spec))
+            .create_container(
+                Some(options),
+                Self::container_config(&spec, self.enforces_cpu_limit().await?),
+            )
             .await
             .map_err(DockerError::api("create_container"))?;
 
