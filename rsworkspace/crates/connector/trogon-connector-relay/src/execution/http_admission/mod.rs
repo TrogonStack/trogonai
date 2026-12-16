@@ -4,7 +4,7 @@
 //! service-attested Ed25519 confirmation key, binds the exact method, target
 //! URI, connection context and content, and atomically consumes the
 //! invocation nonce in the relay's Decider journal. Only a claimed invocation
-//! can be handed to the broker-exclusive executor.
+//! can be handed to the journaled executor.
 
 mod attested_key;
 mod context;
@@ -198,7 +198,7 @@ impl<'request> AdmittedHttpRequest<'request> {
     }
 
     /// Joins the claimed invocation to the live grant and durable audit
-    /// evidence required by broker-exclusive execution.
+    /// evidence required by the journaled executor.
     pub fn admit_invocation(
         &self,
         authorized_use: impl Into<AuthorizedUse>,

@@ -584,15 +584,12 @@ impl HttpEffectPort<LinearReadRequest> for LinearEffect {
         _authorization: SendAuthorization,
     ) -> Result<HttpEffectResponse, Self::Error> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        let identity = self
-            .linear
-            .read_identity(request.credential())
-            .await
-            .map_err(|_| FixtureError)?;
+        let credential = request.credential().ok_or(FixtureError)?;
+        let identity = self.linear.read_identity(credential).await.map_err(|_| FixtureError)?;
         self.seen.lock().unwrap().push(SeenRead {
-            generation: request.credential().credential_generation(),
-            acquisition_ref: request.credential().acquisition_ref().clone(),
-            bearer: request.credential().material().as_bearer().unwrap_or_default().to_vec(),
+            generation: credential.credential_generation(),
+            acquisition_ref: credential.acquisition_ref().clone(),
+            bearer: credential.material().as_bearer().unwrap_or_default().to_vec(),
         });
         if self.fail_after_read {
             return Err(FixtureError);

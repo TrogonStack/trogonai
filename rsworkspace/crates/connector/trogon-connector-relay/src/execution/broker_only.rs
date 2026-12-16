@@ -1,6 +1,6 @@
 use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionFailure, AcquisitionStatus};
 
-use super::{AcquisitionPort, AdmissionError, AdmittedInvocation};
+use super::{AcquisitionPort, AdmissionError, AdmittedHttpBinding, AdmittedInvocation};
 use crate::acquisition::VerifiedCredential;
 
 /// Why a broker-only acquisition produced no usable credential.
@@ -40,10 +40,27 @@ impl<P> BrokerOnlyAcquisition<P>
 where
     P: AcquisitionPort,
 {
+    pub(super) async fn for_http_binding(
+        &self,
+        binding: &AdmittedHttpBinding,
+        invocation: &AdmittedInvocation,
+    ) -> Result<Option<VerifiedCredential>, BrokerOnlyAcquisitionError<P::Error>> {
+        if binding.is_anonymous() {
+            return Ok(None);
+        }
+        self.acquire(invocation).await.map(Some)
+    }
+
     pub async fn acquire(
         &self,
         invocation: &AdmittedInvocation,
     ) -> Result<VerifiedCredential, BrokerOnlyAcquisitionError<P::Error>> {
+        if invocation
+            .workload_use()
+            .is_some_and(|workload| workload.provider_account.is_none())
+        {
+            return Err(AdmissionError::AnonymousBinding.into());
+        }
         let request = invocation.to_request();
         match self
             .port

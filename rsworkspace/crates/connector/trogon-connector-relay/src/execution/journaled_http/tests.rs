@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+mod anonymous_tests;
+
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::SystemTime;
@@ -318,7 +320,7 @@ struct SeenEffect {
     owner_fence: u64,
     send_intent_position: u64,
     path: String,
-    credential: Vec<u8>,
+    credential: Option<Vec<u8>>,
 }
 
 struct FakeEffect {
@@ -355,6 +357,13 @@ impl FakeEffect {
 impl HttpEffectPort<TestRequest> for FakeEffect {
     type Error = FakeError;
 
+    fn request_facts(&self, request: &TestRequest) -> Option<HttpRequestFacts> {
+        Some(HttpRequestFacts::new(
+            if request.body.is_empty() { "GET" } else { "POST" },
+            format!("https://relay.example.invalid/v1/connection-proxy{}", request.path),
+        ))
+    }
+
     async fn send(
         &self,
         request: PinnedHttpRequest<TestRequest>,
@@ -370,7 +379,9 @@ impl HttpEffectPort<TestRequest> for FakeEffect {
             owner_fence: request.owner_fence(),
             send_intent_position: authorization.stream_position().as_u64(),
             path: request.request().path.clone(),
-            credential: request.credential().material().as_bearer().unwrap_or_default().to_vec(),
+            credential: request
+                .credential()
+                .map(|credential| credential.material().as_bearer().unwrap().to_vec()),
         });
         if self.fail {
             return Err(FakeError);
@@ -527,7 +538,7 @@ async fn completes_one_effect_and_replays_safe_status() {
         assert_eq!(seen[0].owner_fence, 7);
         assert_eq!(seen[0].send_intent_position, 3);
         assert_eq!(seen[0].path, "/issues");
-        assert_eq!(seen[0].credential, b"test-token");
+        assert_eq!(seen[0].credential.as_deref(), Some(b"test-token".as_slice()));
     }
 
     let replay = exec.execute(&admitted_invocation(), request(), 7).await.unwrap();
