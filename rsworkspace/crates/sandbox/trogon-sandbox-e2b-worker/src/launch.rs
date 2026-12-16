@@ -33,7 +33,7 @@ pub async fn launch(
     let timeout = Duration::from_secs(args.http_timeout_secs);
     let api = E2bApi::new(config, timeout)?;
     let envd = Envd::new(timeout)?;
-    let nats = nats_connect::connect(&args.nats_url).await?;
+    let nats = nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref()).await?;
     let js = jetstream::new(nats.clone());
     let exec = Arc::new(E2bExec::new(envd.clone()).with_evidence(js.clone()));
     let e2b = Arc::new(E2bWorkerProvider::new(api, args.template.clone(), exec));

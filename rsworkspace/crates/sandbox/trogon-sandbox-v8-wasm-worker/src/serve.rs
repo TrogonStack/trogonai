@@ -10,12 +10,13 @@ use crate::{ServeError, V8WasmProvider, WorkerArgs, build_heartbeat, run_worker}
 
 /// Connects to NATS and serves leases as a new worker until `cancel` fires.
 pub async fn serve(args: &WorkerArgs, cancel: CancellationToken) -> Result<(), ServeError> {
-    let nats = async_nats::connect(&args.nats_url)
-        .await
-        .map_err(|source| ServeError::Connect {
-            url: args.nats_url.clone(),
-            source,
-        })?;
+    let nats =
+        trogon_sandbox_protocol::nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref())
+            .await
+            .map_err(|source| ServeError::Connect {
+                url: trogon_sandbox_protocol::nats_connect::redact_server_userinfo(&args.nats_url),
+                source,
+            })?;
     let v8 = Arc::new(V8WasmProvider::new(jetstream::new(nats.clone())));
     let provider: Arc<dyn Provider> = v8.clone();
     let worker = WorkerId::new(uuid::Uuid::new_v4().to_string())?;

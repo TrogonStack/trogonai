@@ -24,7 +24,7 @@ pub async fn launch(
     register_fence_file(args.dispatch_fence_file.as_deref());
     check_runtime(&args.runtime)?;
     let max_vcpus = args.max_vcpus.min(args.plan.max_vcpus());
-    let nats = nats_connect::connect(&args.nats_url).await?;
+    let nats = nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref()).await?;
     let js = jetstream::new(nats.clone());
     let config = VercelConfig::new(
         args.api_url.clone(),

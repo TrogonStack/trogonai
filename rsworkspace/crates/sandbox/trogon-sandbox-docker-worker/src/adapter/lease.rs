@@ -95,6 +95,7 @@ impl DockerWorkerProvider {
         if browser.is_none() {
             login_for_pull_secret(
                 &self.nats_url,
+                self.nats_creds_file.as_deref(),
                 &req.tenant,
                 req.spec.image(),
                 req.ttl_seconds,

@@ -20,6 +20,8 @@ pub struct DockerWorkerProvider {
     pub(super) browser_support: Option<crate::browser::BrowserSupport>,
     pub js: jetstream::Context,
     pub nats_url: String,
+    /// Credentials file the lease-time registry login authenticates to NATS with, if any.
+    pub nats_creds_file: Option<std::path::PathBuf>,
     pub worker_id: String,
     pub oci_client: OciClient,
     pub default_registry: String,
@@ -118,6 +120,7 @@ impl DockerWorkerProvider {
             checkpoint_keys: Default::default(),
             js,
             nats_url,
+            nats_creds_file: None,
             worker_id,
             oci_client,
             default_registry,
@@ -148,6 +151,11 @@ impl DockerWorkerProvider {
     }
 
     #[cfg(unix)]
+    pub fn with_nats_creds_file(mut self, nats_creds_file: Option<std::path::PathBuf>) -> Self {
+        self.nats_creds_file = nats_creds_file;
+        self
+    }
+
     pub fn with_workspace_slots(mut self, slots: crate::workspace_slots::WorkspaceSlots) -> Self {
         self.workspace_slots = Some(Arc::new(slots));
         self

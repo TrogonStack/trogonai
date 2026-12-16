@@ -24,7 +24,7 @@ pub async fn launch(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), DaytonaWorkerError> {
     register_fence_file(args.dispatch_fence_file.as_deref());
-    let nats = nats_connect::connect(&args.nats_url).await?;
+    let nats = nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref()).await?;
     let js = jetstream::new(nats.clone());
     let config = DaytonaConfig::new(args.api_url.clone(), args.api_key.clone(), args.organization_id.clone());
     let api = DaytonaApi::new(config, Duration::from_secs(args.http_timeout_secs))?;

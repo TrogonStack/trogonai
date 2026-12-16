@@ -234,3 +234,74 @@ async fn unreadable_material_fails_before_any_connection() -> TestResult {
     assert!(matches!(error, RouterTlsError::Open { .. }));
     Ok(())
 }
+
+/// Kubernetes rewrites the projected identity in place when it rotates it, and a worker that
+/// outlives one certificate must present the next one without a restart.
+#[tokio::test]
+async fn a_rotated_identity_is_presented_on_the_next_connection() -> TestResult {
+    use tokio_rustls::TlsAcceptor;
+    use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    use tokio_rustls::rustls::server::WebPkiClientVerifier;
+    use tokio_rustls::rustls::{RootCertStore, ServerConfig};
+
+    let server = Material::new()?;
+    let first = Material::new()?;
+    let second = Material::new()?;
+    let directory = tempfile::tempdir()?;
+    let ca = directory.path().join("ca.pem");
+    let identity = directory.path().join("identity.pem");
+    std::fs::write(&ca, &server.cert_pem)?;
+    std::fs::write(&identity, first.bundle())?;
+
+    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+    let mut trusted = RootCertStore::empty();
+    for material in [&first, &second] {
+        let der = rustls_pemfile::certs(&mut Cursor::new(material.cert_pem.as_bytes()))
+            .next()
+            .ok_or("cert")??;
+        trusted.add(der)?;
+    }
+    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(trusted), provider.clone()).build()?;
+    let server_certs: Vec<CertificateDer<'static>> =
+        rustls_pemfile::certs(&mut Cursor::new(server.cert_pem.as_bytes())).collect::<Result<_, _>>()?;
+    let server_key: PrivateKeyDer<'static> =
+        rustls_pemfile::private_key(&mut Cursor::new(server.key_pem.as_bytes()))?.ok_or("key")?;
+    let acceptor = TlsAcceptor::from(Arc::new(
+        ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()?
+            .with_client_cert_verifier(verifier)
+            .with_single_cert(server_certs, server_key)?,
+    ));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?.to_string();
+    let (seen, mut presented) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            if let Ok(stream) = acceptor.accept(socket).await {
+                let leaf = stream
+                    .get_ref()
+                    .1
+                    .peer_certificates()
+                    .and_then(|chain| chain.first())
+                    .map(|cert| cert.as_ref().to_vec());
+                let _ = seen.send(leaf);
+            }
+        }
+    });
+
+    let config = RouterTlsConfig::new(&ca, &identity, &identity, SERVER_NAME)?;
+    config.connect(&address).await?;
+    std::fs::write(&identity, second.bundle())?;
+    config.connect(&address).await?;
+
+    let der = |material: &Material| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        Ok(rustls_pemfile::certs(&mut Cursor::new(material.cert_pem.as_bytes()))
+            .next()
+            .ok_or("cert")??
+            .as_ref()
+            .to_vec())
+    };
+    assert_eq!(presented.recv().await.flatten(), Some(der(&first)?));
+    assert_eq!(presented.recv().await.flatten(), Some(der(&second)?));
+    Ok(())
+}

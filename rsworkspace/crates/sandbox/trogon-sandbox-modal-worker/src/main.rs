@@ -17,6 +17,10 @@ use trogon_std::env::SystemEnv;
 struct Args {
     #[arg(long, env = "TROGON_SANDBOX_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     nats_url: String,
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "TROGON_SANDBOX_NATS_CREDS_FILE")]
+    nats_creds_file: Option<std::path::PathBuf>,
     /// Where the lease fence is journaled; kept in memory when unset.
     #[arg(long, env = "TROGON_SANDBOX_DISPATCH_FENCE_FILE")]
     dispatch_fence_file: Option<PathBuf>,
@@ -82,7 +86,7 @@ async fn main() -> anyhow::Result<()> {
     register_fence_file(args.dispatch_fence_file.as_deref());
     let _guards = bootstrap("trogon-sandbox-modal-worker", MODAL_WORKER, &args.observability)?;
     let config = config(&args)?;
-    let client = nats_connect::connect(&args.nats_url)
+    let client = nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref())
         .await
         .context("connecting to NATS")?;
     let api = Arc::new(PythonBridgeModalClient::new(args.python.as_str())?);
