@@ -12,414 +12,509 @@ service BoardService {
     version: "0.1.0"
     description: "Board coordination API"
   };
+  // Reorder an issue's artifacts: place one before another artifact (beforeNumber) or at the end.
+  // Needs boardId, issueId and the artifact number.
   rpc MoveIssueArtifact(MoveIssueArtifactRequest) returns (MovedIssueArtifact) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}:move"
       body: "*"
     };
   }
+  // List the tenant-wide issue definitions (metadata kinds shared by every board of the tenant).
   rpc ListTenantIssueDefinitions(ListTenantIssueDefinitionsRequest) returns (TenantIssueDefinitions) {
     option (google.api.http) = {get: "/v1/issue-definitions"};
   }
+  // Create the tenant's default issue definitions if it has none yet.
   rpc InitializeTenantIssueDefinitions(InitializeTenantIssueDefinitionsRequest) returns (TenantIssueDefinitions) {
     option (google.api.http) = {
       post: "/v1/issue-definitions:initialize"
       body: "*"
     };
   }
+  // Create or replace one tenant-wide issue definition, addressed by its id.
   rpc SaveTenantIssueDefinition(SaveTenantIssueDefinitionRequest) returns (TenantIssueDefinition) {
     option (google.api.http) = {
       put: "/v1/issue-definitions/{id}"
       body: "*"
     };
   }
+  // Delete one tenant-wide issue definition by id.
   rpc DeleteTenantIssueDefinition(DeleteTenantIssueDefinitionRequest) returns (DeletedIssueMetadata) {
     option (google.api.http) = {delete: "/v1/issue-definitions/{id}"};
   }
+  // Bind a provider location (a Slack channel or GitHub repository) to a board so the gateway
+  // delivers its events there. Needs boardId, the integration and exactly one location.
   rpc BindGatewayLocation(BindGatewayLocationRequest) returns (GatewayLocationBinding) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/gateway-bindings:bind"
       body: "*"
     };
   }
+  // Remove the binding between a provider location and a board.
   rpc UnbindGatewayLocation(UnbindGatewayLocationRequest) returns (UnboundGatewayLocation) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/gateway-bindings:unbind"
       body: "*"
     };
   }
+  // List the provider locations bound to a board by the gateway.
   rpc ListGatewayBindings(ListGatewayBindingsRequest) returns (GatewayLocationBindings) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/gateway-bindings"};
   }
+  // List the gateway deliveries of an integration (source and integrationId) that could not be
+  // applied and were set aside as poison records.
   rpc ListGatewayPoisonRecords(ListGatewayPoisonRecordsRequest) returns (GatewayPoisonRecords) {
     option (google.api.http) = {get: "/v1/gateway-integrations/{source}/{integration_id}/poison-records"};
   }
+  // Dismiss one gateway poison record without replaying it.
   rpc DismissGatewayPoisonRecord(DismissGatewayPoisonRecordRequest) returns (DismissedGatewayPoisonRecord) {
     option (google.api.http) = {
       post: "/v1/gateway-integrations/{source}/{integration_id}/poison-records/{delivery_id}:dismiss"
       body: "*"
     };
   }
+  // Replay one gateway poison record so its delivery is applied to the board again.
   rpc ReplayGatewayPoisonRecord(ReplayGatewayPoisonRecordRequest) returns (ReplayedGatewayPoisonRecord) {
     option (google.api.http) = {
       post: "/v1/gateway-integrations/{source}/{integration_id}/poison-records/{delivery_id}:replay"
       body: "*"
     };
   }
+  // List the stored versions of one issue artifact. Needs boardId, issueId and the artifact number.
   rpc ListArtifactVersions(ListArtifactVersionsRequest) returns (ArtifactVersionPage) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions"};
   }
+  // Read one stored version of an issue artifact.
   rpc GetArtifactVersion(GetArtifactVersionRequest) returns (IssueArtifact) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions/{revision}"};
   }
+  // Read the uploaded media file referenced by an issue artifact version.
   rpc GetArtifactMedia(GetArtifactMediaRequest) returns (IssueFormUpload) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions/{revision}/media/{media_id}"};
   }
+  // Make an earlier version of an issue artifact the current one again.
   rpc RestoreArtifactVersion(RestoreArtifactVersionRequest) returns (IssueArtifact) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions/{revision}:restore"
       body: "*"
     };
   }
+  // Attach a new artifact (a named document, plan or file) to an issue.
   rpc CreateIssueArtifact(CreateIssueArtifactRequest) returns (IssueArtifact) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/artifacts"
       body: "*"
     };
   }
+  // Read one artifact of an issue by its number.
   rpc GetIssueArtifact(GetIssueArtifactRequest) returns (IssueArtifact) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}"};
   }
+  // List the artifacts attached to an issue.
   rpc ListIssueArtifacts(ListIssueArtifactsRequest) returns (IssueArtifactPage) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts"};
   }
+  // Change the content of an issue artifact, creating a new version of it.
   rpc UpdateIssueArtifact(UpdateIssueArtifactRequest) returns (IssueArtifact) {
     option (google.api.http) = {
       patch: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}"
       body: "*"
     };
   }
+  // Delete an issue artifact.
   rpc DeleteIssueArtifact(DeleteIssueArtifactRequest) returns (DeletedIssueArtifact) {
     option (google.api.http) = {delete: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}"};
   }
+  // List the metadata values (labels, priorities and similar kinds) defined on a board.
   rpc ListIssueMetadata(ListIssueMetadataRequest) returns (IssueMetadataList) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/metadata"};
   }
+  // Read one issue metadata value by id.
   rpc GetIssueMetadata(GetIssueMetadataRequest) returns (IssueMetadata) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/metadata/{id}"};
   }
+  // Link an issue to a task thread (taskId) as execution or review work.
   rpc LinkIssueWork(LinkIssueWorkRequest) returns (LinkedIssueWork) {
     option (google.api.http) = {
       put: "/v1/boards/{board_id}/issues/{issue_id}/work/{task_id}"
       body: "*"
     };
   }
+  // List the work linked to an issue.
   rpc ListIssueWork(ListIssueWorkRequest) returns (IssueWorkList) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/work"};
   }
+  // Read the board's GitHub automation rules and issue links.
   rpc GetGitHubAutomation(GetGitHubAutomationRequest) returns (GitHubAutomationSnapshot) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/github-automation"};
   }
+  // Create or replace a GitHub automation rule of the board.
   rpc SaveGitHubAutomationRule(SaveGitHubAutomationRuleRequest) returns (GitHubAutomationRule) {
     option (google.api.http) = {
       put: "/v1/boards/{board_id}/github-automation/rule"
       body: "*"
     };
   }
+  // Link a board issue to a GitHub issue or pull request.
   rpc SaveGitHubIssueLink(SaveGitHubIssueLinkRequest) returns (GitHubIssueLink) {
     option (google.api.http) = {
       put: "/v1/boards/{board_id}/issues/{issue_id}/github-links/{repository_id}/{pull_number}"
       body: "*"
     };
   }
+  // Revoke the link between a board issue and a GitHub item.
   rpc RevokeGitHubIssueLink(RevokeGitHubIssueLinkRequest) returns (GitHubAutomationRevoked) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/github-links/{repository_id}/{pull_number}:revoke"
       body: "*"
     };
   }
+  // Re-run the board's GitHub automation rules against the current links.
   rpc ReevaluateGitHubAutomation(ReevaluateGitHubAutomationRequest) returns (GitHubAutomationSnapshot) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/github-automation:reevaluate"
       body: "*"
     };
   }
+  // Propose a change to an issue as a suggestion that a person can approve or dismiss.
   rpc ProposeIssueSuggestion(ProposeIssueSuggestionRequest) returns (IssueSuggestion) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/suggestions"
       body: "*"
     };
   }
+  // List the suggestions proposed on a board's issues.
   rpc ListIssueSuggestions(ListIssueSuggestionsRequest) returns (IssueSuggestionPage) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/suggestions"};
   }
+  // Approve an issue suggestion and apply its change.
   rpc ApproveIssueSuggestion(ReviewIssueSuggestionRequest) returns (IssueSuggestion) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/suggestions/{id}:approve"
       body: "*"
     };
   }
+  // Dismiss an issue suggestion without applying it.
   rpc DismissIssueSuggestion(ReviewIssueSuggestionRequest) returns (IssueSuggestion) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/suggestions/{id}:dismiss"
       body: "*"
     };
   }
+  // List the issue forms (templates for filing issues) of a board.
   rpc ListIssueForms(ListIssueFormsRequest) returns (IssueForms) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issue-forms"};
   }
+  // Read a file attached to an issue.
   rpc GetIssueAttachment(GetIssueAttachmentRequest) returns (IssueFormUpload) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/attachments/{number}"};
   }
+  // Read one issue form definition by id.
   rpc GetIssueForm(GetIssueFormRequest) returns (IssueFormDefinition) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issue-forms/{id}"};
   }
+  // Create or replace an issue form definition.
   rpc SaveIssueForm(SaveIssueFormRequest) returns (IssueFormDefinition) {
     option (google.api.http) = {
       put: "/v1/boards/{board_id}/issue-forms/{id}"
       body: "*"
     };
   }
+  // Delete an issue form definition.
   rpc DeleteIssueForm(DeleteIssueFormRequest) returns (DeletedIssueForm) {
     option (google.api.http) = {delete: "/v1/boards/{board_id}/issue-forms/{id}"};
   }
+  // File a new issue by submitting an issue form.
   rpc SubmitIssueForm(SubmitIssueFormRequest) returns (Issue) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issue-forms/{id}:submit"
       body: "*"
     };
   }
+  // List the projects of a board.
   rpc ListBoardProjects(ListBoardProjectsRequest) returns (BoardProjects) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/projects"};
   }
+  // Read one board project by id.
   rpc GetBoardProject(GetBoardProjectRequest) returns (BoardProject) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/projects/{project_id}"};
   }
+  // Create a project on a board.
   rpc CreateBoardProject(CreateBoardProjectRequest) returns (BoardProject) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/projects"
       body: "*"
     };
   }
+  // Change a project: details, links, health update, lifecycle (active, completed or archived) or
+  // milestones. Needs the project's current revision as ifRevision.
   rpc ChangeBoardProject(ChangeBoardProjectRequest) returns (BoardProject) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/projects/{project_id}"
       body: "*"
     };
   }
+  // Read the triage entry of one issue.
   rpc GetIssueTriage(GetIssueTriageRequest) returns (IssueTriageEntry) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/triage"};
   }
+  // List the issues waiting in the board's triage queue.
   rpc ListIssueTriage(ListIssueTriageRequest) returns (IssueTriageEntries) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/triage"};
   }
+  // Take ownership of a triage entry so nobody else triages it.
   rpc TakeIssueTriage(TakeIssueTriageRequest) returns (IssueTriageEntry) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/triage/{entry_id}:take"
       body: "*"
     };
   }
+  // Hand a triage entry over to another actor.
   rpc ReassignIssueTriage(ReassignIssueTriageRequest) returns (IssueTriageEntry) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/triage/{entry_id}:reassign"
       body: "*"
     };
   }
+  // Accept a triaged issue onto the board's backlog.
   rpc AcceptIssueTriage(AcceptIssueTriageRequest) returns (IssueTriageDecisionResult) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/triage/{entry_id}:accept"
       body: "*"
     };
   }
+  // Decline a triaged issue with a reason.
   rpc DeclineIssueTriage(DeclineIssueTriageRequest) returns (IssueTriageDecisionResult) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/triage/{entry_id}:decline"
       body: "*"
     };
   }
+  // Close a triaged issue as a duplicate of another issue.
   rpc DuplicateIssueTriage(DuplicateIssueTriageRequest) returns (IssueTriageDecisionResult) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/triage/{entry_id}:duplicate"
       body: "*"
     };
   }
+  // Hide a triage entry until a later time.
   rpc SnoozeIssueTriage(SnoozeIssueTriageRequest) returns (IssueTriageEntry) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/triage/{entry_id}:snooze"
       body: "*"
     };
   }
+  // Create or replace one issue metadata value.
   rpc SaveIssueMetadata(SaveIssueMetadataRequest) returns (IssueMetadata) {
     option (google.api.http) = {
       put: "/v1/boards/{board_id}/metadata/{id}"
       body: "*"
     };
   }
+  // Delete one issue metadata value.
   rpc DeleteIssueMetadata(DeleteIssueMetadataRequest) returns (DeletedIssueMetadata) {
     option (google.api.http) = {delete: "/v1/boards/{board_id}/metadata/{id}"};
   }
+  // File a new issue on a board.
   rpc CreateIssue(CreateIssueRequest) returns (Issue) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues"
       body: "*"
     };
   }
+  // List the comments across a board, a page at a time (pass the last page's next cursor as `after`).
   rpc ListIssueComments(ListIssueCommentsRequest) returns (IssueCommentPage) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issue-comments"};
   }
+  // Read one issue comment by id.
   rpc GetIssueComment(GetIssueCommentRequest) returns (IssueComment) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issue-comments/{comment_id}"};
   }
+  // Edit an issue comment.
   rpc UpdateIssueComment(UpdateIssueCommentRequest) returns (WriteResponse) {
     option (google.api.http) = {
       patch: "/v1/boards/{board_id}/issue-comments/{comment_id}"
       body: "*"
     };
   }
+  // Delete an issue comment.
   rpc DeleteIssueComment(DeleteIssueCommentRequest) returns (WriteResponse) {
     option (google.api.http) = {delete: "/v1/boards/{board_id}/issue-comments/{comment_id}"};
   }
+  // Read the single feed event at a cursor.
   rpc GetBoardEvent(GetBoardEventRequest) returns (Event) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/events/{cursor}"};
   }
+  // List the milestone labels in use on a board.
   rpc ListMilestoneLabels(ListMilestoneLabelsRequest) returns (MilestoneLabels) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/milestones/{milestone}/labels"};
   }
+  // Read one issue with its current state.
   rpc GetIssue(GetIssueRequest) returns (Issue) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}"};
   }
+  // Delete an issue and keep a deletion record.
   rpc DeleteIssue(DeleteIssueRequest) returns (IssueDeletion) {
     option (google.api.http) = {delete: "/v1/boards/{board_id}/issues/{issue_id}"};
   }
+  // Read the deletion record of a deleted issue.
   rpc GetIssueDeletion(GetIssueDeletionRequest) returns (IssueDeletion) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/deletion"};
   }
+  // Change the title, body or fields of an issue.
   rpc UpdateIssue(UpdateIssueRequest) returns (Issue) {
     option (google.api.http) = {
       patch: "/v1/boards/{board_id}/issues/{issue_id}"
       body: "*"
     };
   }
+  // Prepare cloning an issue into another board (destinationBoardId), so the result can be reviewed
+  // before CloneIssue.
   rpc PrepareIssueClone(PrepareIssueCloneRequest) returns (CloneIssueRequest) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}:prepareClone"
       body: "*"
     };
   }
+  // Clone an issue into a new issue.
   rpc CloneIssue(CloneIssueRequest) returns (Issue) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}:clone"
       body: "*"
     };
   }
+  // Move an issue to another board.
   rpc TransferIssue(TransferIssueRequest) returns (IssueTransfer) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}:transfer"
       body: "*"
     };
   }
+  // Find which board currently holds an issue that may have been transferred.
   rpc ResolveIssueLocation(ResolveIssueLocationRequest) returns (IssueLocation) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}:location"};
   }
+  // Close an issue, optionally with a reason.
   rpc CloseIssue(CloseIssueRequest) returns (Issue) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}:close"
       body: "*"
     };
   }
+  // Reopen a closed issue.
   rpc ReopenIssue(ReopenIssueRequest) returns (Issue) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}:reopen"
       body: "*"
     };
   }
+  // List a board's issues, filtered and paged.
   rpc ListIssues(ListIssuesRequest) returns (IssuePage) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues"};
   }
+  // Read aggregate issue counts for a board over a UTC date range (startDate inclusive, endDate
+  // exclusive, YYYY-MM-DD).
   rpc GetBoardInsights(GetBoardInsightsRequest) returns (BoardInsights) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/insights"};
   }
+  // Find issues across the boards the caller can read.
   rpc DiscoverIssues(DiscoverIssuesRequest) returns (DiscoveredIssuePage) {
     option (google.api.http) = {
       post: "/v1/issues:search"
       body: "*"
     };
   }
+  // List the actors an issue can be assigned to.
   rpc ListIssueAssignees(ListIssueAssigneesRequest) returns (IssueAssigneePage) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/assignees"};
   }
+  // Read one assignable actor by id.
   rpc GetIssueAssignee(GetIssueAssigneeRequest) returns (IssueAssignee) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/assignees/{principal_id}"};
   }
+  // Assign an issue to an actor, or clear its assignee.
   rpc AssignIssue(AssignIssueRequest) returns (Issue) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}:assign"
       body: "*"
     };
   }
+  // Search a board's issues by text and filters.
   rpc SearchIssues(SearchIssuesRequest) returns (IssuePage) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues:search"
       body: "*"
     };
   }
+  // Read the board view of a repository's issues.
   rpc GetRepositoryBoard(GetRepositoryBoardRequest) returns (RepositoryBoard) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues:board"
       body: "*"
     };
   }
+  // Read the workflow steps issues move through on a board.
   rpc GetBoardWorkflow(GetBoardWorkflowRequest) returns (BoardWorkflow) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/workflow"};
   }
+  // Add a step to the board's issue workflow.
   rpc CreateBoardWorkflowStep(CreateBoardWorkflowStepRequest) returns (BoardWorkflow) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/workflow/steps"
       body: "*"
     };
   }
+  // Rename or reorder a workflow step.
   rpc UpdateBoardWorkflowStep(UpdateBoardWorkflowStepRequest) returns (BoardWorkflow) {
     option (google.api.http) = {
       patch: "/v1/boards/{board_id}/workflow/steps/{step_id}"
       body: "*"
     };
   }
+  // Retire a workflow step so no new issue enters it.
   rpc RetireBoardWorkflowStep(RetireBoardWorkflowStepRequest) returns (BoardWorkflow) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/workflow/steps/{step_id}:retire"
       body: "*"
     };
   }
+  // Point a workflow role (such as the default step) at a step.
   rpc SetBoardWorkflowReference(SetBoardWorkflowReferenceRequest) returns (BoardWorkflow) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/workflow/references"
       body: "*"
     };
   }
+  // Clear a workflow role reference.
   rpc ClearBoardWorkflowReference(ClearBoardWorkflowReferenceRequest) returns (BoardWorkflow) {
     option (google.api.http) = {delete: "/v1/boards/{board_id}/workflow/references/{reference_id}"};
   }
+  // Read an issue's parents, children and blockers.
   rpc GetIssueRelationships(GetIssueRelationshipsRequest) returns (IssueRelationships) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/relationships"};
   }
+  // Add or remove an issue's parent, child and blocking links.
   rpc ChangeIssueRelationships(ChangeIssueRelationshipsRequest) returns (IssueRelationships) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/relationships:change"
       body: "*"
     };
   }
+  // Queue an issue for work on the board.
   rpc EnqueueIssue(EnqueueIssueRequest) returns (WriteResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}:enqueue"
       body: "*"
     };
   }
+  // List the saved issue views of a board.
   rpc ListIssueViews(ListIssueViewsRequest) returns (IssueViews) {
     option (google.api.http) = {
       get: "/v1/boards/{board_id}/views"
       additional_bindings: {get: "/v1/dashboard/views"}
     };
   }
+  // Create or replace a saved issue view.
   rpc SaveIssueView(SaveIssueViewRequest) returns (IssueView) {
     option (google.api.http) = {
       put: "/v1/boards/{board_id}/views/{scope}/{view_id}"
@@ -430,69 +525,83 @@ service BoardService {
       }
     };
   }
+  // Copy a saved dashboard view under a new name.
   rpc DuplicateDashboardView(DuplicateDashboardViewRequest) returns (IssueView) {
     option (google.api.http) = {
       post: "/v1/dashboard/views/{source_view_id}:duplicate"
       body: "*"
     };
   }
+  // Pin or unpin a saved issue view.
   rpc SetIssueViewPin(SetIssueViewPinRequest) returns (IssueView) {
     option (google.api.http) = {
       put: "/v1/boards/{board_id}/views/{scope}/{view_id}/pin"
       body: "*"
     };
   }
+  // Delete a saved issue view.
   rpc DeleteIssueView(DeleteIssueViewRequest) returns (DeletedIssueView) {
     option (google.api.http) = {
       delete: "/v1/boards/{board_id}/views/{scope}/{view_id}"
       additional_bindings: {delete: "/v1/dashboard/views/{view_id}"}
     };
   }
+  // Read an issue's conversation lock, pinned messages and reactions.
   rpc GetIssueCollaboration(GetIssueRequest) returns (IssueCollaboration) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/collaboration"};
   }
+  // Lock or unlock an issue's conversation, pin or unpin a message, or add or remove a reaction on
+  // the issue.
   rpc ChangeIssueCollaboration(ChangeIssueCollaborationRequest) returns (IssueCollaboration) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/collaboration:change"
       body: "*"
     };
   }
+  // Subscribe the caller to an issue or unsubscribe them.
   rpc SetIssueSubscription(SetIssueSubscriptionRequest) returns (IssueCollaboration) {
     option (google.api.http) = {
       put: "/v1/boards/{board_id}/issues/{issue_id}/subscription"
       body: "*"
     };
   }
+  // Read the notification events of one issue after a cursor.
   rpc ReadIssueNotifications(ReadIssueNotificationsRequest) returns (ReadEventsResponse) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/notifications"};
   }
+  // Read the caller's inbox of items that need attention.
   rpc ReadInbox(ReadInboxRequest) returns (ReadInboxResponse) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/inbox"};
   }
+  // Mark inbox items as read.
   rpc MarkInboxRead(MarkInboxReadRequest) returns (ReadInboxResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/inbox:markRead"
       body: "*"
     };
   }
+  // Acknowledge inbox items.
   rpc AcknowledgeInbox(MarkInboxReadRequest) returns (ReadInboxResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/inbox:acknowledge"
       body: "*"
     };
   }
+  // Dismiss an inbox item.
   rpc DismissInboxItem(DismissInboxItemRequest) returns (ReadInboxResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/inbox:dismiss"
       body: "*"
     };
   }
+  // Hide an inbox item until a later time.
   rpc SnoozeInboxItem(SnoozeInboxItemRequest) returns (ReadInboxResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/inbox:snooze"
       body: "*"
     };
   }
+  // Set a reminder on an inbox item.
   rpc SetInboxReminder(SetInboxReminderRequest) returns (ReadInboxResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/inbox:remind"
@@ -505,51 +614,67 @@ service BoardService {
       body: "*"
     };
   }
+  // Change a board's structure: create it with a name, create a channel, add or revoke grants and
+  // watchers, or set connector sync and sources. One mutation per call.
   rpc MutateBoard(MutateBoardRequest) returns (MutateBoardResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}:mutate"
       body: "*"
     };
   }
+  // List the actor handles on a board (people and agents), optionally matching a handle prefix. Use
+  // it to find who can be assigned work or mentioned.
   rpc ListActors(ListActorsRequest) returns (ListActorsResponse) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/actors"};
   }
+  // List the watchers (NATS subject or HTTP webhook targets) registered on a board.
   rpc ListWatchers(ListWatchersRequest) returns (ListWatchersResponse) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/watchers"};
   }
+  // Register a JSON schema under a reference so messages can be validated against it.
   rpc RegisterSchema(RegisterSchemaRequest) returns (Schema) {
     option (google.api.http) = {
       put: "/v1/schemas/{reference}"
       body: "*"
     };
   }
+  // Read a registered schema by its reference.
   rpc GetSchema(GetSchemaRequest) returns (Schema) {
     option (google.api.http) = {get: "/v1/schemas/{reference}"};
   }
+  // Schedule a message to be posted to a channel or thread later, once or repeatedly.
   rpc CreateSchedule(CreateScheduleRequest) returns (Schedule) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/schedules/{schedule_id}"
       body: "*"
     };
   }
+  // Read one schedule by id.
   rpc GetSchedule(GetScheduleRequest) returns (Schedule) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/schedules/{schedule_id}"};
   }
+  // Cancel a schedule so it posts no more messages.
   rpc CancelSchedule(CancelScheduleRequest) returns (Schedule) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/schedules/{schedule_id}:cancel"
       body: "*"
     };
   }
+  // List the board's schedules.
   rpc ListSchedules(ListSchedulesRequest) returns (ListSchedulesResponse) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/schedules"};
   }
+  // Read a board: its name, its channel list (the channels board_claim_next and board_write_message
+  // take). includeActivity adds each channel's latest activity position and the caller's actor ID.
   rpc GetBoard(GetBoardRequest) returns (Board) {
     option (google.api.http) = {get: "/v1/boards/{board_id}"};
   }
+  // Explain whether the caller can use a channel and which grants decide it.
   rpc ExplainAccess(ExplainAccessRequest) returns (AccessDecision) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/access:explain"};
   }
+  // Post a Markdown message to a channel, or reply in a thread when threadId is set. Returns the
+  // thread and message IDs.
   rpc WriteMessage(WriteMessageRequest) returns (WriteResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/threads/{thread_id}/messages:write"
@@ -560,21 +685,32 @@ service BoardService {
       }
     };
   }
+  // Add or remove the caller's emoji reaction on a message.
   rpc ChangeMessageReaction(ChangeMessageReactionRequest) returns (Message) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/threads/{thread_id}/messages/{message_id}/reactions"
       body: "*"
     };
   }
+  // List a channel's threads, newest first. Channel is an exact channel, a subtree ending in /, or
+  // empty or * for every readable channel.
   rpc ListThreads(ListThreadsRequest) returns (ListThreadsResponse) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/threads"};
   }
+  // Read a thread with its messages and, for a task thread, its task state and lease. Needs boardId
+  // and threadId.
   rpc GetThread(GetThreadRequest) returns (Thread) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/threads/{thread_id}"};
   }
+  // List a board's tasks. Use channel * to see every channel the caller can read (the channel of
+  // each task shows where to claim); state defaults to open, use all for finished ones.
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/tasks"};
   }
+  // Create a task or move one through its lifecycle: claim, renew, complete, completeWithReply (post
+  // a reply and complete in one call), fail, release, block, unblock, reopen, cancel, assign, needs.
+  // Exactly one action per call. After a claim, send the lease epoch from the claim's response with
+  // renew, complete, fail and release.
   rpc ChangeTask(ChangeTaskRequest) returns (WriteResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/threads/{thread_id}/task:change"
@@ -585,36 +721,50 @@ service BoardService {
       }
     };
   }
+  // Complete a claimed task and attach its output artifacts in one step. Needs the task's thread ID
+  // and the lease epoch.
   rpc CompleteTaskWithArtifacts(CompleteTaskWithArtifactsRequest) returns (TaskArtifactReceipt) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/tasks/{task_id}:completeWithArtifacts"
       body: "*"
     };
   }
+  // Create several tasks at once, with dependencies between them, in one channel. Keyed by
+  // idempotencyKey so a retry makes no duplicates.
   rpc CreatePlan(CreatePlanRequest) returns (CreatePlanResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/tasks:createPlan"
       body: "*"
     };
   }
+  // Claim the next ready task in a channel and take its lease. Needs boardId and channel
+  // (board_get_board lists the channels, or board_list_tasks with channel * shows tasks in all of
+  // them); waits up to waitMs for work. Returns the thread ID and the lease epoch to send when
+  // completing, renewing or failing the task.
   rpc ClaimNext(ClaimNextRequest) returns (ClaimNextResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/tasks:claimNext"
       body: "*"
     };
   }
+  // Read events from the board's feed in order, from the cursor in after, up to limit. Use recent to
+  // read the newest events instead. Returns a cursor for the next read.
   rpc ReadEvents(ReadEventsRequest) returns (ReadEventsResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/events:read"
       body: "*"
     };
   }
+  // Wait until the next matching event after a cursor, up to timeoutMs, then return it with the new
+  // cursor. Use it to block for new work or replies.
   rpc Wait(WaitRequest) returns (WaitResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/events:wait"
       body: "*"
     };
   }
+  // Stream events of the feed after a cursor. Over MCP each call returns the next event on the feed;
+  // continue from its cursor.
   rpc Tail(TailRequest) returns (stream Event) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/events:tail"
@@ -856,18 +1006,23 @@ message CreateTask {
   optional string assignee = 3;
 }
 message Claim {
+  // How long the lease lasts, in milliseconds.
   uint64 lease_ms = 1;
 }
 message Renew {
+  // The lease epoch returned by the claim.
   uint64 epoch = 1;
+  // The new lease length, in milliseconds.
   uint64 lease_ms = 2;
 }
 message LeaseEpoch {
+  // The lease epoch returned by the claim.
   uint64 epoch = 1;
 }
 
 // Atomically post a Markdown reply and complete the task under its live lease.
 message CompleteWithReply {
+  // The lease epoch returned by the claim.
   uint64 epoch = 1;
   string markdown = 2;
 }
@@ -878,6 +1033,7 @@ message RecordSession {
   string session = 2;
 }
 message Fail {
+  // The lease epoch returned by the claim.
   uint64 epoch = 1;
   string reason = 2;
 }
@@ -948,10 +1104,16 @@ message IssueDeletion {
 }
 message ClaimNextRequest {
   string board_id = 1;
+  // Required. The channel to claim from: a `/`-separated path such as `agents`. GetBoard lists
+  // the board's channels; ListTasks with channel `*` shows tasks in all of them.
   string channel = 2;
+  // Claim only a task carrying every one of these labels.
   map<string, string> labels = 3;
+  // How long the lease lasts, in milliseconds, before the task returns to the queue unless renewed.
   uint64 lease_ms = 4;
+  // How long to wait for a ready task, in milliseconds, before returning without a claim.
   uint64 wait_ms = 5;
+  // A retry with the same key returns the original claim instead of claiming another task.
   optional string idempotency_key = 6;
 }
 message ClaimNextResponse {

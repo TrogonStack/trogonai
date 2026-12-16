@@ -39,3 +39,19 @@ pub(crate) const MAX_PROVIDER_FILE_MEDIA_TYPE: usize = 255;
 pub(crate) const MAX_PROVIDER_FILE_URL: usize = 2048;
 /// The longest markdown a connector message keeps, in UTF-16 code units.
 pub(crate) const MAX_MARKDOWN: usize = 10000;
+
+macro_rules! ulid_form {
+    () => {
+        "26 lowercase ULID characters (digits and letters except i, l, o, u; the first is 0-7)"
+    };
+}
+pub(crate) const INVALID_BOARD_ID: &str = concat!(
+    "invalid board id: expected `brd-` followed by ",
+    ulid_form!(),
+    ", such as brd-01hzx3k5m7n9p1q3r5s7t9v0w2. Board IDs are issued when a board is created, so ask whoever runs the board for yours; a guessed one never matches"
+);
+pub(crate) const INVALID_THREAD_ID: &str = concat!(
+    "invalid thread id: expected `thr-` followed by ",
+    ulid_form!(),
+    ", such as thr-01hzx3k5m7n9p1q3r5s7t9v0w2. ListTasks or ListThreads returns the thread IDs of a board"
+);
