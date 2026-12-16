@@ -191,7 +191,7 @@ async fn browser_fixture() -> BrowserFixture {
             client_cert: None,
         })
     };
-    let client = crate::model_request::connect_operator(&config(&operator))
+    let client = trogon_provider_gateway::operator::connect_operator(&config(&operator))
         .await
         .unwrap();
     let sessions = Sessions::default();

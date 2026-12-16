@@ -3,7 +3,8 @@ name = "trogon-provider-gateway"
 version = "0.0.1"
 edition = "2024"
 license = "Apache-2.0"
-description = "Console and operator adapters for Model Access"
+description = "LLM Gateway, Console relay and Model Access operator commands"
+default-run = "trogon-provider-gateway"
 publish = false
 
 [lib]
@@ -13,6 +14,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "trogon-provider-gateway"
 path = "src/main.rs"
+
+[[bin]]
+name = "trogonai-llm-gateway"
+path = "src/bin/trogonai-llm-gateway.rs"
 
 [lints]
 workspace = true

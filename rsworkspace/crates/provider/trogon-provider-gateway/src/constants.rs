@@ -8,7 +8,6 @@ pub(crate) const PROVIDER_TIMEOUT: Duration = Duration::from_secs(120);
 pub(crate) const MAX_REGISTRATION_BYTES: u64 = 512 * 1024;
 pub(crate) const VALIDATOR_TIMEOUT: Duration = Duration::from_secs(45);
 
-pub(crate) const MAX_ACCESS_BYTES: u64 = 64 * 1024;
 pub(crate) const CONNECTION_STREAM: &str = "PROVIDER_CONNECTIONS";
 pub(crate) const CONNECTION_PREFIX: &str = "model-access.events.provider-connections";
 pub(crate) const VALIDATION_COMMAND_STREAM: &str = "PROVIDER_VALIDATION_COMMANDS";

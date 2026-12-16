@@ -1,12 +1,13 @@
-# Model Access operator and Console reference
+# LLM Gateway and Model Access commands
 
-The existing `trogon-provider-gateway` executable hosts the Console relay,
+Use `trogonai-llm-gateway serve` to run the standalone LLM Gateway.
+The `trogon-provider-gateway` executable hosts the Console relay,
 operator commands and NATS adapters for [Model Access](../trogon-model-access/README.md).
 Its name is retained for deployment compatibility. The separate
 [webhook gateway](../../platform/trogon-gateway/README.md) handles inbound
 events only and has no role in provider enrollment, validation or inference.
 
-The default HTTP listener serves operational endpoints. For a managed
+The default `trogon-provider-gateway` listener serves operational endpoints. For a managed
 personal account, [run the standalone LLM Gateway](#run-the-standalone-llm-gateway). For Claude Code
 on your own computer, see [Route Claude CLI through Model Access](#route-claude-cli-through-model-access).
 The `model-request` command
@@ -65,7 +66,7 @@ inference and management paths return `404`.
 
 ## Run the standalone LLM Gateway
 
-Use `serve-llm` to serve one managed personal account on IPv4 loopback.
+Use `trogonai-llm-gateway serve` to serve one managed personal account on IPv4 loopback.
 The client sends native Messages requests to the gateway. The gateway signs
 each request for the Connector relay. The relay requests credentials from
 the broker and sends the request to the approved provider. No Harness, agent
@@ -160,8 +161,19 @@ For a private relay CA, set `account.relay_ca_pem` to its PEM certificate.
 This replaces public trust roots for the relay connection only.
 
 ```sh
-trogon-provider-gateway serve-llm --settings /etc/trogonai/llm.toml
+trogonai-llm-gateway serve --settings /etc/trogonai/llm.toml
 ```
+
+Both executables ship in the `trogon-provider-gateway` Cargo package.
+From `rsworkspace`, run the gateway with
+`cargo run -p trogon-provider-gateway --bin trogonai-llm-gateway -- serve --settings /etc/trogonai/llm.toml`.
+The provider image keeps its existing entrypoint. To run the standalone
+gateway, set the entrypoint to `/usr/local/bin/trogonai-llm-gateway` and
+pass `serve --settings /etc/trogonai/llm.toml`.
+
+Existing deployments can keep using `trogon-provider-gateway serve-llm`
+with the same settings. Both commands start the same listener and report
+the telemetry service name `trogonai-llm-gateway`. Start only one per port.
 
 Once the listener starts, point the client at `http://127.0.0.1:8319` and
 use the local bearer. Follow the [native request contract](../trogon-model-access/README.md#native-passthrough)

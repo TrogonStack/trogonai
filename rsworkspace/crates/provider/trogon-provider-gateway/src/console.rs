@@ -23,7 +23,8 @@ use trogon_std::env::SystemEnv;
 use url::Url;
 
 use self::{oidc::Oidc, relay::Relay, sessions::Sessions};
-use crate::{model_request::validate_nats_security, server};
+use crate::server;
+use trogon_provider_gateway::operator::validate_nats_security;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ConsoleError {

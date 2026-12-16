@@ -3,6 +3,8 @@ pub(crate) enum Error {
     #[error(transparent)]
     Claude(#[from] crate::claude::ClaudeError),
     #[error(transparent)]
+    Llm(#[from] trogon_provider_gateway::llm::ServeError),
+    #[error(transparent)]
     Console(#[from] crate::console::ConsoleError),
     #[error(transparent)]
     SettingsRpc(#[from] crate::settings_rpc::SettingsError),

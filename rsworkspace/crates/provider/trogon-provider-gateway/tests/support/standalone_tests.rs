@@ -143,10 +143,55 @@ async fn relay(listener: TcpListener, tls: TlsAcceptor) {
 
 #[tokio::test]
 async fn standalone_binary_replays_grant_signs_native_requests_and_exits_on_disconnect() {
-    timeout(Duration::from_secs(60), smoke()).await.unwrap();
+    timeout(
+        Duration::from_secs(60),
+        smoke(env!("CARGO_BIN_EXE_trogonai-llm-gateway"), "serve"),
+    )
+    .await
+    .unwrap();
 }
 
-async fn smoke() {
+#[tokio::test]
+async fn standalone_binary_compatibility_command_serves_the_same_gateway() {
+    timeout(
+        Duration::from_secs(60),
+        smoke(env!("CARGO_BIN_EXE_trogon-provider-gateway"), "serve-llm"),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn standalone_binary_requires_serve_and_settings_and_excludes_operator_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = env!("CARGO_BIN_EXE_trogonai-llm-gateway");
+    for args in [
+        &[][..],
+        &["serve"],
+        &["--settings", "missing.toml"],
+        &["serve-provider-console", "--help"],
+    ] {
+        let status = timeout(DEADLINE, gateway_command(binary, dir.path()).args(args).status())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(status.code(), Some(2));
+    }
+    let output = gateway_command(binary, dir.path())
+        .args(["serve", "--help"])
+        .stdout(Stdio::piped())
+        .output()
+        .await
+        .unwrap();
+    assert!(output.status.success());
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("trogonai-llm-gateway serve --settings")
+    );
+}
+
+async fn smoke(binary: &str, subcommand: &str) {
     trogon_std::tls::install_default_crypto_provider();
     let broker = TlsTestServer::start_jetstream_verifying_clients().await;
     let env = InMemoryEnv::new();
@@ -233,9 +278,9 @@ connection_prefix = "connections"
         ),
     )
     .unwrap();
-    let mut child = command(dir.path())
+    let mut child = gateway_command(binary, dir.path())
         .envs(vars)
-        .args(["serve-llm", "--settings"])
+        .args([subcommand, "--settings"])
         .arg(policy)
         .spawn()
         .unwrap();

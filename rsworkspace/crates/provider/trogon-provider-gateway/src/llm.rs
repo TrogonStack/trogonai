@@ -21,8 +21,8 @@ use trogon_secrets_client::TenantAccount;
 use trogon_std::env::SystemEnv;
 use zeroize::Zeroizing;
 
-use crate::model_request::connect_operator;
-use crate::settings_rpc::{Caller, SettingsError, load_policy};
+use crate::operator::{connect_operator, load_policy};
+use trogon_model_access::provider_connection::settings_rpc::{Caller, SettingsError};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -110,7 +110,30 @@ async fn confirmation_seed(path: &Path) -> Result<Zeroizing<[u8; 32]>, SettingsE
     Ok(seed)
 }
 
-pub(crate) async fn run(path: &Path) -> Result<(), SettingsError> {
+#[derive(Debug, thiserror::Error)]
+pub enum ServeError {
+    #[error(transparent)]
+    Settings(#[from] SettingsError),
+    #[error(transparent)]
+    Telemetry(#[from] trogon_telemetry::TelemetryShutdownError),
+}
+
+pub async fn serve(path: &Path) -> Result<(), ServeError> {
+    trogon_std::tls::install_default_crypto_provider();
+    trogon_telemetry::init_logger(
+        trogon_telemetry::ServiceName::TrogonAiLlmGateway,
+        [],
+        &SystemEnv,
+        &trogon_std::fs::SystemFs,
+    );
+    let result = run(path).await;
+    let shutdown = trogon_telemetry::shutdown_otel();
+    result?;
+    shutdown?;
+    Ok(())
+}
+
+async fn run(path: &Path) -> Result<(), SettingsError> {
     let settings: Settings = load_policy(path).await?;
     let caller = Caller {
         tenant: TenantAccount::parse(&settings.tenant_account).map_err(|_| SettingsError::Policy)?,

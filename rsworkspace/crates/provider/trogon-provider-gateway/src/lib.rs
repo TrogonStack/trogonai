@@ -2,6 +2,8 @@
 
 mod health;
 mod http;
+pub mod llm;
+pub mod operator;
 mod readiness;
 
 pub use health::Health;
