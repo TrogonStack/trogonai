@@ -28,6 +28,8 @@ mod issues;
 mod projects;
 mod task_lists;
 mod tenant_definitions;
+#[cfg(test)]
+mod tests;
 mod views;
 mod workflow;
 use std::{
@@ -94,6 +96,24 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 IssueError::RevisionConflict | IssueError::AdmissionCancelled => ErrorCode::Aborted,
                 IssueError::KeyConflict => ErrorCode::AlreadyExists,
                 IssueError::DuplicateCycle => ErrorCode::FailedPrecondition,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<t::TaskError>() {
+            let code = match e {
+                t::TaskError::InvalidDuration
+                | t::TaskError::InvalidActor
+                | t::TaskError::InvalidReason
+                | t::TaskError::InvalidSession
+                | t::TaskError::InvalidDependencies => ErrorCode::InvalidArgument,
+                t::TaskError::InvalidState
+                | t::TaskError::StaleLease
+                | t::TaskError::ClaimHeld
+                | t::TaskError::ClaimAssigned
+                | t::TaskError::ClaimWaiting
+                | t::TaskError::ClaimBlocked
+                | t::TaskError::ClaimFinished
+                | t::TaskError::TooManyAttempts => ErrorCode::FailedPrecondition,
             };
             return ConnectError::new(code, e.to_string());
         }
@@ -1523,6 +1543,12 @@ impl Gateway {
     ) -> ServiceResult<api::ClaimNextResponse> {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
+        p.channel.parse::<b::ChannelPath>().map_err(invalid)?;
+        if p.lease_ms == 0 {
+            return Err(invalid(
+                "leaseMs is required: how long the claim's lease lasts, in milliseconds",
+            ));
+        }
         let req = ClaimNext {
             actor: caller.actor(),
             channel: p.channel,
