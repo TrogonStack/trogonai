@@ -170,13 +170,13 @@ workspace_crate(
     def test_flags_beside_skip_pairs_name_no_test_to_rerun(self):
         completed, calls = self.run_task({
             'flag_only': 'unit_test_args = ["--include-ignored"]',
-            'mixed': 'unit_test_args = ["--include-ignored", "--skip", "slow_a", "--skip", "slow_b", "--nocapture"]',
+            'mixed': 'unit_test_args = ["--include-ignored", "--skip", "slow_a", "--skip", "slow_b", "--skip=slow_c", "--nocapture"]',
         })
 
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         self.assertEqual(
             [call[call.index('--') + 1] for call in calls],
-            ['slow_a', 'slow_b'],
+            ['slow_a', 'slow_b', 'slow_c'],
         )
         self.assertEqual({call[2] for call in calls}, {'mixed'})
 

@@ -91,6 +91,8 @@ def skipped_unit_tests(text):
                 if value is None:
                     sys.exit(f"unit_test_args ends with --skip and no test name: {block!r}")
                 names.append(value)
+            elif argument.startswith("--skip="):
+                names.append(argument.removeprefix("--skip="))
             elif not argument.startswith("--"):
                 sys.exit(f"unit_test_args holds a value this task cannot place: {argument!r} in {block!r}")
             # Any other `--flag` (`--include-ignored`) changes how Bazel runs
