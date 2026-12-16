@@ -1,4 +1,5 @@
 use bytes::Bytes;
+use tracing::warn;
 use trogon_sandbox_contract::{
     CommandReadinessRequest, CommandReadinessResponse, CommandReadinessRuntime, CommandReadinessTarget, LeaseRecord,
     LeaseStatus, SandboxId, SandboxUserName, WorkerHeartbeat,
@@ -6,6 +7,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::VerbScope;
 
 use super::BrokerCore;
+use super::helpers::worker_refusal;
 use crate::constants::{COMMAND_READINESS_MAX_RESPONSE_BYTES, COMMAND_READINESS_QUERY_TIMEOUT};
 
 /// Whether `heartbeat` is a targeted-dispatch worker heartbeat for `record`'s provider and the expected worker.
@@ -88,6 +90,11 @@ impl BrokerCore {
             .await
             .ok()?;
         if response.len() > COMMAND_READINESS_MAX_RESPONSE_BYTES {
+            return None;
+        }
+        if let Some(refusal) = worker_refusal("command_readiness", &response) {
+            // The probe has no error channel: the command is simply not known ready.
+            warn!(lease_id = %record.lease_id, error = %refusal, "command readiness unavailable: worker refused");
             return None;
         }
         let response: CommandReadinessResponse = serde_json::from_slice(&response).ok()?;

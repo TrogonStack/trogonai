@@ -285,17 +285,29 @@ pub(super) fn build_dispatch_payload(
     Ok(Bytes::from(serde_json::to_vec(&envelope)?))
 }
 
+/// The lease error for a worker's `dispatch_auth` refusal of `what`, `None` when `reply` is anything else. A refusal
+/// replaces the verb's own response, so a sender that decodes the reply as that response sees a missing field or an
+/// unmatched variant instead of the worker's reason.
+pub(super) fn worker_refusal(what: &str, reply: &[u8]) -> Option<LeaseError> {
+    trogon_sandbox_protocol::DispatchAuthRefusal::from_reply(reply).map(|refusal| LeaseError::Backend {
+        message: format!("worker refused {what} ({}): {}", refusal.code(), refusal.message()),
+    })
+}
+
+/// Decodes a worker's answer to `verb`, reporting a refusal with the worker's reason before trying the verb's own
+/// response. A refusal is not an answer to the verb, so the caller treats it as it does any undecodable reply.
+pub(super) fn decode_worker_reply<T: serde::de::DeserializeOwned>(verb: &str, reply: &[u8]) -> Result<T, LeaseError> {
+    if let Some(refusal) = worker_refusal(verb, reply) {
+        return Err(refusal);
+    }
+    serde_json::from_slice(reply).map_err(|e| backend(format!("{verb} reply decode failed: {e}")))
+}
+
 pub(super) fn decode_dispatch_reply(provider: ProviderKind, reply: &[u8]) -> Result<CoreProviderLease, LeaseError> {
     // Not a refusal of the attempt: the worker could not verify the request, so the attempt stays pending and is
     // sent again, signed afresh.
-    if let Some(refusal) = trogon_sandbox_protocol::DispatchAuthRefusal::from_reply(reply) {
-        return Err(LeaseError::Backend {
-            message: format!(
-                "worker refused the dispatch ({}): {}",
-                refusal.code(),
-                refusal.message()
-            ),
-        });
+    if let Some(refusal) = worker_refusal("the dispatch", reply) {
+        return Err(refusal);
     }
     match serde_json::from_slice::<ProviderDispatchReply>(reply) {
         Ok(ProviderDispatchReply::Granted(lease)) => Ok(lease),
