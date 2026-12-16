@@ -6,7 +6,7 @@ use base64::engine::general_purpose::STANDARD;
 use futures::StreamExt;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{Peer, RoleServer, tool, tool_router};
-use trogon_sandbox_contract::{LeaseReleased, LeaseRequest, ListLeasesRequest, ReapLeasesRequest, ReapMode};
+use trogon_sandbox_contract::{LeaseReleased, ListLeasesRequest, ReapLeasesRequest, ReapMode};
 use trogon_sandbox_protocol::subjects;
 
 use super::SandboxMcpServer;
@@ -14,23 +14,29 @@ use super::evidence::notify_evidence;
 use crate::ack::Ack;
 use crate::constants::{DARWIN_LEASE_REQUEST_TIMEOUT, LEASE_REQUEST_TIMEOUT};
 use crate::inputs::lease_inputs::{
-    EvidenceNotification, ExtendTimeoutInput, ExtendTimeoutOutput, LeaseIdInput, LimitsInput, ListCapabilitiesInput,
-    ListLeasesInput, ReapLeasesInput, SubscribeEvidenceOutput, WaitReleasedInput,
+    EvidenceNotification, ExtendTimeoutInput, ExtendTimeoutOutput, LeaseIdInput, LeaseInput, LimitsInput,
+    ListCapabilitiesInput, ListLeasesInput, ReapLeasesInput, SubscribeEvidenceOutput, WaitReleasedInput,
 };
-use crate::parse;
 use crate::reply::{JsonReply, json_reply};
 use crate::tool_error::ToolError;
+use crate::{lease_plan, parse};
 
 #[tool_router(router = lease_router, vis = "pub(super)")]
 impl SandboxMcpServer {
     #[tool(
-        description = "Request a sandbox lease from the NATS broker. Input mirrors trogon_sandbox_contract::LeaseRequest; tenant is taken from the server --tenant flag."
+        description = "Request a sandbox lease from the NATS broker. `{\"image\": \"python:3-slim\"}` is a complete request: the tenant comes from the server --tenant flag, the provider is any one with a live worker, the workspace is empty, and ttl_seconds, cpu_seconds, memory_mib and the idempotency key have defaults. Every field is in the input schema. If the call may be retried (a timeout, a dropped connection), set idempotency_key: the default is a fresh key per call, so an unkeyed retry creates a second lease. Returns the lease id; run commands with sandbox_run_command."
     )]
-    async fn sandbox_lease(&self, params: Parameters<serde_json::Map<String, serde_json::Value>>) -> JsonReply {
+    async fn sandbox_lease(&self, params: Parameters<LeaseInput>) -> JsonReply {
         self.state.require_auth()?;
-        let mut request: LeaseRequest =
-            serde_json::from_value(params.0.into()).map_err(|e| ToolError::invalid("lease request", e))?;
-        request.tenant = self.state.tenant().clone();
+        let input = params.0;
+        lease_plan::check_tenant(&input, self.state.tenant())?;
+        let named = lease_plan::named_providers(&input)?;
+        // Every input error is reported before the broker is asked anything.
+        let mut request = lease_plan::build(input, self.state.tenant())?;
+        request.provider_pref = match named {
+            Some(providers) => providers,
+            None => self.live_providers().await?,
+        };
         let timeout = if request
             .spec
             .platform()

@@ -19,7 +19,7 @@ use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, IntoC
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, tool_handler};
 use trogon_sandbox_client::SandboxClient;
-use trogon_sandbox_contract::{FileOp, FileOpResponse, LeaseId, SandboxUserName};
+use trogon_sandbox_contract::{FileOp, FileOpResponse, LeaseId, ProviderKind, SandboxUserName};
 
 use crate::parse;
 use crate::policy::{Probe, verify_no_symlinks};
@@ -75,6 +75,30 @@ impl SandboxMcpServer {
             .into_iter()
             .map(str::to_string)
             .collect()
+    }
+
+    /// The providers that have a live worker, in the order the broker lists them: what a lease request without
+    /// `provider_pref` may be served by. Without `enforce_worker_registry` the broker dispatches to the first
+    /// of them, so a caller that needs a particular provider names it.
+    async fn live_providers(&self) -> Result<Vec<ProviderKind>, ToolError> {
+        let mut providers = Vec::new();
+        for profile in self.client()?.list_capabilities(None).await? {
+            if !providers.contains(&profile.provider) {
+                providers.push(profile.provider);
+            }
+        }
+        // The broker lets Celesto (operator-metered capacity) serve only a request that names it alone, and drops it
+        // from any longer list, so it is a default only when nothing else is live.
+        if providers.len() > 1 {
+            providers.retain(|provider| *provider != ProviderKind::Celesto);
+        }
+        if providers.is_empty() {
+            return Err(ToolError::Rejected {
+                field: "provider_pref",
+                message: "no provider has a live worker; start one or name `provider_pref`".to_string(),
+            });
+        }
+        Ok(providers)
     }
 
     fn client(&self) -> Result<&SandboxClient, ToolError> {
