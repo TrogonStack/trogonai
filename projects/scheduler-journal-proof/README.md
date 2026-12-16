@@ -98,8 +98,8 @@ confirmation while using the supplied nonzero revision.
 | The first full read confirms the retained original batch | Recovery returns | Return its terminal position without a resend | `sourceRecoveryInitialConfirmationStops` |
 | The first inspection permits a resend, and append fails | Recovery continues | Read again and confirm only when the actual inspector finds the original batch | `sourceRecoveryResendErrorRechecks` |
 | Sound position lookup and a backend contract validating successful append acknowledgements | Recovery returns success | Establish exact retained batch evidence from a read or the acknowledged append | `sourceRecoverySuccessHasEvidence` |
-| The journal caller uses the source-projected recovery result | The caller returns success | Preserve command, schedule, original request and confirmation while carrying recovery evidence | `sourceComposedCallerSuccess` |
-| A journal entry already contains a receipt | The composed caller returns success | Use retained history, preserve the receipt and make no underlying append call | `sourceComposedConfirmedRecoveryReadOnly` |
+| The journal caller uses the source-projected recovery result, with sound position lookup (`FinderSound`) and valid successful append acknowledgements (`BackendReceiptValid`) | The caller returns success | Preserve command, schedule, original request and confirmation while carrying recovery evidence | `sourceComposedCallerSuccess` |
+| A journal entry already contains a receipt, and position lookup is sound (`FinderSound`) | The composed caller returns success | Use retained history, preserve the receipt and make no underlying append call | `sourceComposedConfirmedRecoveryReadOnly` |
 
 The inspector property also checks the observed stream head, stream
 identity, strict position order and total matching-ID count. Its lookup

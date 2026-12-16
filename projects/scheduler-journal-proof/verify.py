@@ -278,16 +278,20 @@ def compile_sources(directory):
             retain_proof_failure(directory, "source-" + module, "Generated " + module + " did not typecheck")
 
 
+def retain_lean_timeout(directory, error):
+    for name, output in [("timeout.stdout", error.stdout), ("timeout.stderr", error.stderr)]:
+        if output is not None:
+            (directory / name).write_bytes(output.encode() if isinstance(output, str) else output)
+    retain_proof_failure(directory, "timeout", "Lean proof process timed out: " + str(error))
+
+
 def prove(directory):
     try:
         return prove_inner(directory)
     except RetainedProofFailure:
         raise
     except subprocess.TimeoutExpired as error:
-        for name, output in [("timeout.stdout", error.stdout), ("timeout.stderr", error.stderr)]:
-            if output is not None:
-                (directory / name).write_bytes(output.encode() if isinstance(output, str) else output)
-        retain_proof_failure(directory, "timeout", "Lean proof process timed out")
+        retain_lean_timeout(directory, error)
     except ValueError as error:
         retain_proof_failure(directory, "proof", str(error))
 
@@ -349,6 +353,13 @@ def checker_controls(directory):
 
 def rejection(directory, control):
     try:
+        return rejection_inner(directory, control)
+    except subprocess.TimeoutExpired as error:
+        retain_lean_timeout(directory, error)
+
+
+def rejection_inner(directory, control):
+    try:
         generate(directory, directory / "record.llbc", directory / "inspect.llbc", directory / "scheduler.mir")
     except ValueError as error:
         # Only a projection rejection counts. Compiler extraction failures are handled earlier.
@@ -380,6 +391,7 @@ def rejection(directory, control):
     if all(output.returncode == 0 for _, output in outputs):
         raise ValueError("Source mutation was accepted: " + control)
     affected = set()
+    public_failures = set()
     errors = []
     for module, output in outputs:
         messages = [json.loads(line) for line in output.stdout.splitlines()]
@@ -390,10 +402,15 @@ def rejection(directory, control):
         lines = (directory / module).read_text().splitlines()
         for error in module_errors:
             before = lines[:error["pos"]["line"]]
-            owner = next((line.split()[1] for line in reversed(before) if line.startswith("theorem ")), None)
+            declaration = next((line for line in reversed(before)
+                                if line.strip() and not line[0].isspace() and not line.startswith("--")), "")
+            theorem = re.match(r"(?P<private>private )?theorem (?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:\s|$)", declaration)
+            owner = theorem["name"] if theorem is not None else None
             if owner is None:
                 raise ValueError("Unrelated source-control Lean failure")
             affected.add(owner)
+            if theorem["private"] is None:
+                public_failures.add(owner)
     from recovery_controls import REQUIRED_LAW_FAILURES
     expected = {
         **REQUIRED_LAW_FAILURES,
@@ -405,7 +422,7 @@ def rejection(directory, control):
         "writableConfirmedRoute": {"sourceRecoverCallerSuccessPreservesOriginal", "sourceConfirmedCallerUsesReadOnlyRecovery"},
         "bypassedPreparedReceipt": {"sourceRecoverCallerSuccessPreservesOriginal"},
     }.get(control, set())
-    if not errors or not affected.intersection(expected):
+    if not errors or not public_failures.intersection(expected):
         raise ValueError("Source control did not fail its intended law: " + control)
     return {"stage": "kernel", "failed_theorems": sorted(affected)}
 
