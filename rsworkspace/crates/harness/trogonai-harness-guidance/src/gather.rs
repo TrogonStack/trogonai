@@ -6,17 +6,19 @@
 //! far as the walk got, and the report says nothing about the rest rather than
 //! taking minutes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use trogonai_harness_host::fs::{FileSystem, FsError};
 use trogonai_harness_skills::roots::WORKSPACE_ROOTS;
-use trogonai_harness_skills::{DEFAULT_SKILL_RESOURCE, SkillDiagnosticCause, skill_file_refusal};
+use trogonai_harness_skills::{
+    DEFAULT_SKILL_RESOURCE, SkillDiagnosticCause, skill_file_refusal, skill_file_verdict, workspace_skill_file_source,
+};
 
 use crate::check::{Options, Report, lint, probes};
 use crate::constants::{ALWAYS_IGNORED, MISE_CONFIGS, MISE_TASK_DIRS};
 use crate::facts::{
-    Known, PackageManager, WorkspaceFacts, cargo_package_name, cargo_workspace_members, gitignore_roots,
+    DuplicateSkill, Known, PackageManager, WorkspaceFacts, cargo_package_name, cargo_workspace_members, gitignore_roots,
     mise_config_tasks, mise_file_task_name, package_scripts,
 };
 use crate::scan::{Document, DocumentKind, Reference, Runner};
@@ -95,6 +97,9 @@ pub async fn gather(
     }
     facts.ignored_names.extend(ALWAYS_IGNORED.map(str::to_owned));
 
+    // What the skill loader reads, in the order it lists it. The lint's skill
+    // set is this set, whether or not a directory was named.
+    let catalog = loader_skill_files(fs, root).await;
     let mut walker = Walker::new(fs, root, &facts.ignored_names, limits);
     let mut files: BTreeSet<PathBuf> = BTreeSet::new();
     // The default run walks the whole tree once; its file list also says
@@ -107,9 +112,7 @@ pub async fn gather(
             .map_err(GatherError::RootUnreadable)?;
         files.extend(all.iter().filter(|p| is_guidance(p, false)).cloned());
         tree = Some(all);
-        for spec in WORKSPACE_ROOTS {
-            skill_files(fs, root, Path::new(spec.path.as_str()), &mut files).await;
-        }
+        files.extend(catalog.iter().cloned());
     } else {
         for path in explicit {
             let relative = relative_to(root, path).ok_or_else(|| GatherError::OutsideWorkspace(path.clone()))?;
@@ -130,8 +133,11 @@ pub async fn gather(
     let mut documents = Vec::new();
     for relative in files {
         let kind = DocumentKind::from_file_name(&file_name(&relative));
+        // A `SKILL.md` the loader never opens has no loader verdict.
         let refused = match kind {
-            DocumentKind::Skill => skill_refusal(fs, root, &relative).await,
+            DocumentKind::Skill if workspace_skill_file_source(&relative).is_some() => {
+                skill_refusal(fs, root, &relative).await
+            }
             _ => None,
         };
         let bytes = match (fs.read(&root.join(&relative)).await, refused) {
@@ -151,6 +157,8 @@ pub async fn gather(
         }
         documents.push(Document::from_bytes(relative, kind, bytes));
     }
+
+    facts.duplicate_skills = duplicate_skills(fs, root, &catalog).await;
 
     for probe in probes(&documents) {
         let exists = fs.entry_exists(&root.join(&probe)).await.unwrap_or(false);
@@ -223,11 +231,12 @@ fn file_name(path: &Path) -> String {
 }
 
 /// Whether a walked file is one to lint. Skills are found from their roots,
-/// so a walk counts a `SKILL.md` only when a directory was named outright.
+/// so a walk counts a `SKILL.md` only when a directory was named outright, and
+/// then only one the loader would read.
 fn is_guidance(path: &Path, skills: bool) -> bool {
     match DocumentKind::from_file_name(&file_name(path)) {
         DocumentKind::Instructions | DocumentKind::ForeignInstructions => true,
-        DocumentKind::Skill => skills,
+        DocumentKind::Skill => skills && workspace_skill_file_source(path).is_some(),
         DocumentKind::Other => false,
     }
 }
@@ -299,21 +308,71 @@ impl<'a> Walker<'a> {
     }
 }
 
-/// `<skill>/SKILL.md` for every skill directly under a skill root.
-async fn skill_files(fs: &dyn FileSystem, root: &Path, skill_root: &Path, files: &mut BTreeSet<PathBuf>) {
-    let Ok(mut entries) = fs.read_dir(&root.join(skill_root)).await else {
-        return;
-    };
-    entries.sort();
-    for entry in entries {
-        let Some(name) = entry.file_name() else {
+/// `<skill root>/<skill>/SKILL.md` for every skill directly under a workspace
+/// skill root, in the order the loader lists them: root order, then skill
+/// directory name.
+async fn loader_skill_files(fs: &dyn FileSystem, root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for spec in WORKSPACE_ROOTS {
+        let skill_root = spec.path.as_path();
+        let Ok(mut entries) = fs.read_dir(&root.join(skill_root)).await else {
             continue;
         };
-        let relative = skill_root.join(name).join(DEFAULT_SKILL_RESOURCE);
-        if fs.entry_exists(&root.join(&relative)).await.unwrap_or(false) {
-            files.insert(relative);
+        entries.sort();
+        for entry in entries {
+            let Some(name) = entry.file_name() else {
+                continue;
+            };
+            let relative = skill_root.join(name).join(DEFAULT_SKILL_RESOURCE);
+            if fs.entry_exists(&root.join(&relative)).await.unwrap_or(false) {
+                found.push(relative);
+            }
         }
     }
+    found
+}
+
+/// The skills among `catalog` whose name another skill there also has.
+///
+/// The loader advertises every skill it accepts, and only collapses two
+/// candidates that are the same directory reached by two links, as
+/// `.claude/skills` is often a link to `.agents/skills`. This does the same,
+/// so a linked root is not a duplicate of itself.
+async fn duplicate_skills(fs: &dyn FileSystem, root: &Path, catalog: &[PathBuf]) -> BTreeMap<PathBuf, DuplicateSkill> {
+    let mut seen_directories: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut by_name: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    for relative in catalog {
+        let directory = relative.parent().unwrap_or(Path::new(""));
+        let fallback_name = file_name(directory);
+        let Some(Ok(name)) = skill_file_verdict(fs, &root.join(relative), &fallback_name).await else {
+            continue;
+        };
+        let same_directory = match fs.canonicalize(&root.join(directory)).await {
+            Ok(canonical) => !seen_directories.insert(canonical),
+            Err(_) => false,
+        };
+        if same_directory {
+            continue;
+        }
+        by_name.entry(name.as_str().to_owned()).or_default().push(relative.clone());
+    }
+    let mut out = BTreeMap::new();
+    for (name, paths) in by_name {
+        if paths.len() < 2 {
+            continue;
+        }
+        for path in &paths {
+            let others = paths.iter().filter(|p| *p != path).cloned().collect();
+            out.insert(
+                path.clone(),
+                DuplicateSkill {
+                    name: name.clone(),
+                    others,
+                },
+            );
+        }
+    }
+    out
 }
 
 /// Why the skill loader would skip the `SKILL.md` at `relative`, judged from

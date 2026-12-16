@@ -121,6 +121,26 @@ fn append_workspace_roots(
     }
 }
 
+/// Which workspace root `relative` is a skill file of, when the loader reads it.
+///
+/// `relative` is taken from the workspace root. The loader reads exactly
+/// `<root>/<skill>/SKILL.md` for each of [`WORKSPACE_ROOTS`], one directory
+/// level under the root, so anything deeper or elsewhere is never read, even
+/// when it is named `SKILL.md`. A checker that decides which files to look at
+/// asks this rather than restating the layout.
+#[must_use]
+pub fn workspace_skill_file_source(relative: &Path) -> Option<SkillSource> {
+    let skill_dir = relative.parent()?;
+    if relative.file_name()? != crate::DEFAULT_SKILL_RESOURCE {
+        return None;
+    }
+    let skill_root = skill_dir.parent()?;
+    WORKSPACE_ROOTS
+        .iter()
+        .find(|spec| spec.path.as_path() == skill_root)
+        .map(|spec| spec.source)
+}
+
 /// One root named relative to a base, authorized against that base.
 fn append_spec_root(roots: &mut Vec<SkillRoot>, base: &Path, spec: RootSpec<'_>) {
     append_root(

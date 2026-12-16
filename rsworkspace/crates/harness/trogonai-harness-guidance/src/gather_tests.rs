@@ -233,3 +233,114 @@ fn a_dangling_skill_file_link_is_an_error_and_the_other_skills_are_still_reporte
         crate::render::text(&report)
     );
 }
+
+fn explicit(fs: &MemoryFileSystem, path: &str) -> Report {
+    block_on(lint_workspace(
+        fs,
+        Path::new("/w"),
+        &[PathBuf::from(path)],
+        Options::default(),
+        GatherLimits::default(),
+    ))
+    .expect("readable")
+}
+
+#[test]
+fn a_named_directory_lints_only_the_skill_files_the_loader_reads() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/.agents/skills/x/SKILL.md", "---\nname: x\n---\n[gone](gone.md)\n")
+        // The loader opens `<root>/<skill>/SKILL.md` and nothing deeper.
+        .with_file("/w/.agents/skills/x/examples/SKILL.md", "---\nname: \"\"\n---\nbody\n")
+        .with_file("/w/docs/sample/SKILL.md", "---\nname: \"\"\n---\nbody\n");
+    let report = explicit(&fs, "/w");
+    assert_eq!(report.documents.len(), 0, "{:?}", report.documents);
+
+    let report = explicit(&fs, "/w/.agents/skills");
+    assert_eq!(
+        report.documents.iter().map(|d| d.path.display().to_string()).collect::<Vec<_>>(),
+        [".agents/skills/x/SKILL.md"]
+    );
+    assert_eq!(
+        codes(&report),
+        [(".agents/skills/x/SKILL.md".to_owned(), Code::BrokenLink)]
+    );
+}
+
+#[test]
+fn a_named_skill_file_the_loader_never_reads_is_unread_not_invalid() {
+    let fs = MemoryFileSystem::new().with_file("/w/docs/sample/SKILL.md", "---\nname: \"\"\n---\nbody\n");
+    let report = explicit(&fs, "/w/docs/sample/SKILL.md");
+    assert_eq!(codes(&report), [("docs/sample/SKILL.md".to_owned(), Code::UnreadSkill)]);
+    assert!(!report.has_errors());
+    assert!(
+        crate::render::text(&report).contains("warning[unread-skill]: the agent never reads this skill file"),
+        "{}",
+        crate::render::text(&report)
+    );
+}
+
+#[test]
+fn two_skills_with_one_name_are_both_reported_the_way_the_loader_treats_them() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/.agents/skills/release/SKILL.md", "---\nname: ship\n---\nbody\n")
+        .with_file("/w/.claude/skills/ship/SKILL.md", "---\nname: ship\n---\nbody\n")
+        .with_file("/w/.claude/skills/other/SKILL.md", "---\nname: other\n---\nbody\n");
+    let report = lint_memory(&fs);
+    assert_eq!(
+        codes(&report),
+        [
+            (".agents/skills/release/SKILL.md".to_owned(), Code::DuplicateSkill),
+            (".claude/skills/ship/SKILL.md".to_owned(), Code::DuplicateSkill),
+        ]
+    );
+    assert!(!report.has_errors());
+    let text = crate::render::text(&report);
+    assert!(
+        text.contains(
+            ".agents/skills/release/SKILL.md:1:1: warning[duplicate-skill]: skill `ship` is also defined by `.claude/skills/ship/SKILL.md`; the agent keeps and lists every one, but a request by name matches none of them"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("`.agents/skills/release/SKILL.md`; the agent"), "{text}");
+
+    // The loader agrees: both are in its catalog and the name is ambiguous.
+    let discovery = block_on(trogonai_harness_skills::load_visible_skills(
+        &fs,
+        Some(Path::new("/w")),
+        None,
+        Path::new("/managed"),
+        &trogonai_harness_skills::ROOT_POLICY,
+    ));
+    assert_eq!(
+        trogonai_harness_skills::resolve_skill(&discovery.skills, "ship", None),
+        trogonai_harness_skills::SkillResolution::AmbiguousName
+    );
+}
+
+#[test]
+fn a_skill_root_linked_to_another_is_not_a_duplicate_of_itself() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/.agents/skills/ship/SKILL.md", "---\nname: ship\n---\nbody\n")
+        .with_link("/w/.claude/skills", "/w/.agents/skills");
+    assert_eq!(codes(&lint_memory(&fs)), []);
+
+    let discovery = block_on(trogonai_harness_skills::load_visible_skills(
+        &fs,
+        Some(Path::new("/w")),
+        None,
+        Path::new("/managed"),
+        &trogonai_harness_skills::ROOT_POLICY,
+    ));
+    assert_eq!(discovery.skills.len(), 1, "{discovery:?}");
+}
+
+#[test]
+fn a_duplicate_is_reported_even_when_only_one_of_the_files_is_named() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/.agents/skills/ship/SKILL.md", "---\nname: ship\n---\nbody\n")
+        .with_file("/w/skills/ship/SKILL.md", "---\nname: ship\n---\nbody\n");
+    assert_eq!(
+        codes(&explicit(&fs, "/w/skills/ship/SKILL.md")),
+        [("skills/ship/SKILL.md".to_owned(), Code::DuplicateSkill)]
+    );
+}
