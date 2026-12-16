@@ -22,6 +22,10 @@ use trogon_sandbox_protocol::{AttemptLedger, announced_dispatch_protocol, nats_c
 struct Args {
     #[arg(long, env = "TROGON_SANDBOX_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     nats_url: String,
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "TROGON_SANDBOX_NATS_CREDS_FILE")]
+    nats_creds_file: Option<std::path::PathBuf>,
     #[arg(long, env = "TROGON_SANDBOX_DARWIN_MANIFEST")]
     manifest: PathBuf,
     #[arg(long, env = "TROGON_SANDBOX_DARWIN_STATE_DIR")]
@@ -93,7 +97,7 @@ async fn main() -> Result<()> {
     };
     let state = assignments::Assignments::new(runtime, ledger, args.max_leases, signer, slots);
     state.cleanup_all().await?;
-    let client = nats_connect::connect(&args.nats_url).await?;
+    let client = nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref()).await?;
     service::serve(client, state, shutdown_signal()).await
 }
 

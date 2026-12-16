@@ -89,7 +89,7 @@ pub async fn launch_until<H: Hypervisor>(
     )?;
     let provider = Arc::new(HyperlightWorkerProvider::new(runtime, args.max_concurrent_leases));
     let worker_id = WorkerId::new(Uuid::new_v4().to_string())?;
-    let client = nats_connect::connect(&args.nats_url).await?;
+    let client = nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref()).await?;
     let health = args.observability.health();
     health.started_with_nats(&client);
     health.shutdown_when(stop.clone().cancelled_owned());

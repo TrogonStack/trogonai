@@ -30,6 +30,10 @@ pub struct WorkerArgs {
     /// NATS server the worker serves leases from.
     #[arg(long, env = "SANDBOX_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     pub nats_url: String,
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "SANDBOX_NATS_CREDS_FILE")]
+    pub nats_creds_file: Option<std::path::PathBuf>,
 
     /// The session pool management endpoint the data plane calls go to.
     #[arg(long, env = "SANDBOX_ACA_POOL_MANAGEMENT_ENDPOINT")]
