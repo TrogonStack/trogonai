@@ -226,3 +226,44 @@ async fn refuses_scope_mismatch_or_withdrawal_during_observation() {
     let egress = ScopedEgressPolicy::new(ProtectedSessionEgress::new(race, permissions));
     assert_eq!(egress.effective_egress(query).await, Err(AdmissionError::Stale));
 }
+
+#[tokio::test]
+async fn gateway_uses_only_its_own_protected_egress_policy_without_a_session() {
+    let server = JetStreamTestServer::start_with_atomic_batches().await;
+    let permissions = permissions(&server).await;
+    let state = crate::broker::admission::tests::gateway_tests::gateway_fixture();
+    let subject = state.egress.policy_ref.subject.as_option().unwrap().clone();
+    let facts = FakeFacts::new(state);
+    let gateway_only = crate::secrets_service::GatewayOnly;
+    assert!(gateway_only.context(&session_query(&query()).unwrap()).await.is_err());
+    let admission = NativeAdmission::new(
+        facts.clone(),
+        facts.clone(),
+        facts.clone(),
+        facts.clone(),
+        ScopedEgressPolicy::new(ProtectedSessionEgress::new(gateway_only, permissions.clone())),
+        facts,
+    );
+    let context = context();
+    assert!(admission.admit(&context, &request()).await.is_err());
+    let revision = allow(&permissions, &subject, destination()).await;
+    let admitted = admission.admit(&context, &request()).await.unwrap();
+    assert_eq!(
+        admitted.acceptance.egress_policy_ref.subject.as_option(),
+        Some(&subject)
+    );
+    let clear = ChangeEgressHistory::clear(ClearEgressPermission {
+        subject: MessageField::some(subject),
+    })
+    .unwrap();
+    permissions
+        .update(&clear, command_id("fd4a173f-0cc5-4230-9f4e-133cd34ce238"), revision)
+        .await
+        .unwrap();
+    assert!(
+        admission
+            .reauthorize(&context, &admitted.lease, &admitted.acceptance)
+            .await
+            .is_err()
+    );
+}

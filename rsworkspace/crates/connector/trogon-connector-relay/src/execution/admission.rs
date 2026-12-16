@@ -18,7 +18,7 @@ pub struct WorkloadUse {
     pub grant_ref: ConnectionGrantRef,
     pub principal: WorkloadPrincipal,
     pub purpose: WorkloadPurpose,
-    pub file_import_id: FileImportId,
+    pub file_import_id: Option<FileImportId>,
     pub provider_account: Option<ProviderAccountRef>,
 }
 
@@ -29,7 +29,10 @@ impl WorkloadUse {
             grant_ref: MessageField::some(self.grant_ref.clone()),
             principal: MessageField::some(self.principal.clone()),
             purpose: self.purpose.into(),
-            file_import_id: MessageField::some(self.file_import_id.clone()),
+            file_import_id: self
+                .file_import_id
+                .clone()
+                .map_or_else(MessageField::none, MessageField::some),
             provider_account: match self.provider_account.clone() {
                 Some(provider_account) => MessageField::some(provider_account),
                 None => MessageField::none(),
@@ -179,13 +182,19 @@ impl AdmittedInvocation {
                 if workload.principal.spiffe_id.is_empty()
                     || workload.principal.tenant.is_empty()
                     || workload.principal.project.is_empty()
-                    || workload.principal.role.as_known() != Some(WorkloadRole::WORKLOAD_ROLE_FILES)
-                    || workload.purpose != WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT
+                    || workload.principal.application_id.is_some()
                 {
                     return Err(AdmissionError::MissingUse);
                 }
-                if workload.file_import_id.value.is_empty() {
-                    return Err(AdmissionError::MissingFileImport);
+                match (workload.principal.role.as_known(), workload.purpose) {
+                    (Some(WorkloadRole::Files), WorkloadPurpose::FileImport) => {
+                        if workload.file_import_id.as_ref().is_none_or(|id| id.value.is_empty()) {
+                            return Err(AdmissionError::MissingFileImport);
+                        }
+                    }
+                    (Some(WorkloadRole::LlmGateway), WorkloadPurpose::ModelInference)
+                        if workload.file_import_id.is_none() && workload.provider_account.is_none() => {}
+                    _ => return Err(AdmissionError::MissingUse),
                 }
             }
         }

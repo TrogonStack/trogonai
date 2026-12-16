@@ -482,12 +482,16 @@ pub struct WorkloadUse {
         super::super::super::policy::connection_permissions::v1alpha1::WorkloadPurpose,
     >,
     /// Field 4: `file_import_id`
-    #[serde(rename = "fileImportId", alias = "file_import_id")]
+    #[serde(
+        rename = "fileImportId",
+        alias = "file_import_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
     pub file_import_id: ::buffa::MessageField<
         super::super::super::files::types::v1alpha1::FileImportId,
         ::buffa::Inline<super::super::super::files::types::v1alpha1::FileImportId>,
     >,
-    /// Absent only for an anonymous connection.
+    /// Only credentialed Files imports carry a provider account reference.
     ///
     /// Field 5: `provider_account`
     #[serde(
@@ -925,7 +929,7 @@ pub struct ConnectionAuditFact {
         ::buffa::Inline<super::super::super::super::trogon::hierarchy::v1alpha1::NodeId>,
     >,
     /// The principal the use runs as: the Agent for a Session grant, the
-    /// attested Files workload for a workload grant, and the initiating
+    /// attested workload for a workload grant, and the initiating
     /// principal for the identity probe.
     ///
     /// Field 3: `principal`

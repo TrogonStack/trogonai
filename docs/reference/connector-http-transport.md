@@ -24,10 +24,14 @@ empty response. No request or response body is persisted for recovery.
 
 ## Model SSE profile
 
-The `MODEL_SSE_HTTPS_V1` profile requires a Session attempt and an OAuth
-authorization code connection with bearer injection. Workload grants, file
-imports and buffered response policies cannot select it. Each request is a
-signed JSON POST to an approved destination.
+The `MODEL_SSE_HTTPS_V1` profile requires an OAuth authorization code
+connection with bearer injection. A Session attempt can use the routes below.
+The [standalone LLM Gateway](../../rsworkspace/crates/provider/trogon-provider-gateway/README.md#run-the-standalone-llm-gateway)
+uses an `LLM_GATEWAY` workload grant for `MODEL_INFERENCE`. Its permit and
+release must each authorize every Messages path explicitly. Permission for
+generation does not include counting. File imports and buffered response
+policies cannot select this profile. Each request is a signed JSON POST to
+an approved destination.
 
 | Path | Body | Signed Accept |
 | --- | --- | --- |

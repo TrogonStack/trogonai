@@ -81,7 +81,11 @@ that records a real Bedrock completion and denies an unauthorized caller.
 
 ## Serve local Messages clients
 
-The trusted Session host can serve a native client on IPv4 loopback.
+For a managed personal account without an agent Session, use
+[the standalone LLM Gateway](../trogon-provider-gateway/README.md#run-the-standalone-llm-gateway).
+Both hosts use the same [native Messages contract](#native-passthrough).
+
+The trusted Session host can also serve a native client on IPv4 loopback.
 First [enable personal OAuth](../trogon-provider-gateway/README.md#enable-personal-oauth)
 with a Messages worker, the model SSE profile and permission for both
 Messages paths. The Console RPC still returns one sealed answer. The

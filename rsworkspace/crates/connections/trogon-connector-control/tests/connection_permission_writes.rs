@@ -1,6 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::convert::Infallible;
+use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 
 use async_nats::jetstream::{self, kv};
 use buffa::MessageField;
@@ -801,4 +802,78 @@ async fn denied_subject_binding_writes_no_history() {
     assert!(
         matches!(read, Err(ConnectionPermissionReadError::Read(_))) || read.is_ok_and(|read| read.stream_revision == 0)
     );
+}
+
+#[tokio::test]
+async fn inference_permit_requires_the_owner_and_explicit_messages_routes() {
+    let (_server, js, events, snapshots) = fixture().await;
+    let writer = writer(
+        js.clone(),
+        events.clone(),
+        snapshots.clone(),
+        AuthorityDecision::Authorized,
+        vec![owner_facts("personal", "project-1", person_owner("owner-1"))],
+        AuthorityDecision::Authorized,
+        AuthorityDecision::Authorized,
+    );
+    let subject = workload_subject(WorkloadRole::LlmGateway);
+    let mut permit = policy(exact_target("personal"));
+    permit.permitted[0].modes = vec![ConnectionUseMode::HttpProxy.into()];
+    permit.permitted[0].workload_purposes = vec![v1::WorkloadPurpose::ModelInference.into()];
+    permit.permitted[0].ceiling = MessageField::some(v1::ConnectionCeiling {
+        connector_id: MessageField::some(types::ConnectorId {
+            value: "messages".to_owned(),
+        }),
+        http_requests: MessageField::some(types::HttpRequestRestrictions {
+            rules: vec![types::HttpRequestRule {
+                host: MessageField::some(EgressHost {
+                    host: "model.example.test".to_owned(),
+                    port: 443,
+                }),
+                methods: vec![types::HttpMethod::Post.into()],
+                path_prefix: "/v1/messages".to_owned(),
+            }],
+        }),
+        ..Default::default()
+    });
+    let owner = actor(&subject_token("owner-1"));
+    let command_id = || CommandId::new(uuid::Uuid::new_v4());
+    let mut command = initialize(&subject, permit.clone());
+    assert!(writer.initialize(&owner, command_id(), command.clone()).await.is_err());
+    command.provisioning_id = None;
+    assert!(matches!(
+        writer
+            .initialize(&actor("administrator"), command_id(), command.clone())
+            .await,
+        Err(ConnectionPermissionWriteError::PersonalDelegationRequiresOwner)
+    ));
+    let revision = writer.initialize(&owner, command_id(), command).await.unwrap();
+    let mut wrong = permit.clone();
+    wrong.permitted[0].workload_purposes = vec![v1::WorkloadPurpose::FileImport.into()];
+    assert!(
+        writer
+            .set(&owner, command_id(), revision, set(&subject, wrong))
+            .await
+            .is_err()
+    );
+    let mut broad = permit.clone();
+    broad.permitted[0]
+        .ceiling
+        .as_option_mut()
+        .unwrap()
+        .http_requests
+        .as_option_mut()
+        .unwrap()
+        .rules[0]
+        .path_prefix = "/v1".to_owned();
+    assert!(
+        writer
+            .set(&owner, command_id(), revision, set(&subject, broad))
+            .await
+            .is_err()
+    );
+    let reader = reader(js, events, snapshots);
+    let read = reader.load(&subject).await.unwrap();
+    assert_eq!(read.stream_revision, revision);
+    assert_eq!(read.policy(), Some(&permit));
 }

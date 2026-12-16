@@ -15,6 +15,7 @@ use buffa_types::google::protobuf::Timestamp;
 use sha2::{Digest as _, Sha256};
 use trogon_aauth_verify::{SystemTimeSource, TimeSource};
 use trogon_connection_audit::{AuditEventKind, AuditFactKey, relay_audit_event_id};
+use trogon_connector_control::connection_grants::workload::{valid_model_grant_terms, valid_model_permit_ceiling};
 use trogon_connector_control::connection_grants::{
     ConnectionGrantRead, ConnectionGrantReadError, ConnectionGrantReader,
 };
@@ -36,8 +37,10 @@ use trogonai_proto::connections::grants::v1alpha1::{
 use trogonai_proto::connections::provider_apps::v1alpha1::ProviderAppLifecycle;
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantRef, ConnectionOwner, ConnectionRef, ConnectionUseMode, ConnectorId,
-    ConnectorReleaseRef, CredentialRoleName, Digest, PrincipalId, ProviderScope, ProxyBinding, ProxyBindingRef,
+    ConnectorReleaseRef, CredentialRoleName, Digest, HttpTransportProfile, PrincipalId, ProviderAccountRef,
+    ProviderScope, ProxyBinding, ProxyBindingRef,
 };
+use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
 use trogonai_proto::policy::connection_permissions::v1alpha1::{ConnectionPermit, WorkloadPurpose, connection_target};
@@ -54,7 +57,9 @@ use super::http_ingress::{
     AuthoritativeAdmission, AuthoritativeAttribution, IngressAdmissionContext, IngressAdmissionError,
     IngressAdmissionPort,
 };
-use super::http_transport::{RELAY_PATH_PREFIX, TransportError, enforce_restrictions, validate_file_import_rules};
+use super::http_transport::{
+    RELAY_PATH_PREFIX, TransportError, enforce_restrictions, model_request_allowed, validate_file_import_rules,
+};
 use super::journaled_http::{
     AdmittedHttpBinding, HttpInvocationRevalidator, RevalidatedAuthority, RevalidationRequest,
 };
@@ -453,10 +458,22 @@ where
                 PermitUse::Session
             }
             connection_grant_terms::Holder::Workload(holder) => {
-                require_file_import_rules(&terms, context.binding().binding())?;
-                workload_permit_use(holder, context, context.binding().binding())?
+                let purpose = validate_workload(
+                    &terms,
+                    holder,
+                    context.tenant(),
+                    context.file_import_id(),
+                    context.provider_account(),
+                )
+                .map_err(workload_admission_error)?;
+                PermitUse::Workload(purpose)
             }
         };
+        check_model_revision(
+            permit_use,
+            read.stream_revision,
+            context.binding().model_grant_revision(),
+        )?;
         let connection_ref = terms
             .connection_ref
             .as_option()
@@ -511,58 +528,76 @@ where
     }
 }
 
-fn require_file_import_rules(
-    terms: &ConnectionGrantTerms,
-    binding: &ProxyBinding,
-) -> Result<(), IngressAdmissionError> {
-    let restrictions = terms
-        .authority_ceiling
-        .as_option()
-        .and_then(|ceiling| ceiling.http_requests.as_option())
-        .ok_or(IngressAdmissionError::NotPermitted)?;
-    validate_file_import_rules(binding, restrictions).map_err(map_restriction_error)
+// A changed grant may name a new key or replica. It needs a new signed request.
+fn check_model_revision(usage: PermitUse, observed: u64, signed: Option<u64>) -> Result<(), IngressAdmissionError> {
+    let expected = matches!(usage, PermitUse::Workload(WorkloadPurpose::ModelInference)).then_some(observed);
+    if expected != signed {
+        return Err(IngressAdmissionError::GrantMismatch);
+    }
+    Ok(())
 }
 
-fn workload_permit_use(
+fn workload_admission_error(error: HttpGrantError) -> IngressAdmissionError {
+    match error {
+        HttpGrantError::UnsupportedHolder | HttpGrantError::FileImportRequired => IngressAdmissionError::GrantMismatch,
+        _ => IngressAdmissionError::NotPermitted,
+    }
+}
+
+fn validate_workload(
+    terms: &ConnectionGrantTerms,
     holder: &WorkloadHolder,
-    context: &IngressAdmissionContext<'_>,
-    binding: &ProxyBinding,
-) -> Result<PermitUse, IngressAdmissionError> {
-    let principal = holder
-        .principal
-        .as_option()
-        .ok_or(IngressAdmissionError::GrantMismatch)?;
+    tenant: &str,
+    file_import: Option<&FileImportId>,
+    account: Option<&ProviderAccountRef>,
+) -> Result<WorkloadPurpose, HttpGrantError> {
+    let principal = holder.principal.as_option().ok_or(HttpGrantError::UnsupportedHolder)?;
     if principal.spiffe_id.is_empty()
-        || principal.tenant.is_empty()
+        || tenant.is_empty()
+        || principal.tenant != tenant
         || principal.project.is_empty()
-        || principal.role.as_known() != Some(WorkloadRole::WORKLOAD_ROLE_FILES)
-        || principal.tenant != context.tenant()
+        || principal.application_id.is_some()
     {
-        return Err(IngressAdmissionError::GrantMismatch);
+        return Err(HttpGrantError::UnsupportedHolder);
     }
-    if holder.purpose.as_known() != Some(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT) {
-        return Err(IngressAdmissionError::NotPermitted);
+    let binding = terms.proxy_binding.as_option().ok_or(HttpGrantError::BindingMismatch)?;
+    match principal.role.as_known() {
+        Some(WorkloadRole::LlmGateway) => {
+            if holder.purpose.as_known() != Some(WorkloadPurpose::ModelInference) {
+                return Err(HttpGrantError::PurposeMismatch);
+            }
+            if file_import.is_some() || account.is_some() || !valid_model_grant_terms(terms) {
+                return Err(HttpGrantError::BindingMismatch);
+            }
+            Ok(WorkloadPurpose::ModelInference)
+        }
+        Some(WorkloadRole::Files) => {
+            if holder.purpose.as_known() != Some(WorkloadPurpose::FileImport) {
+                return Err(HttpGrantError::PurposeMismatch);
+            }
+            if binding.transport_profile.as_known() != Some(HttpTransportProfile::FiniteBufferedHttpsV1) {
+                return Err(HttpGrantError::BindingMismatch);
+            }
+            let rules = terms
+                .authority_ceiling
+                .as_option()
+                .and_then(|ceiling| ceiling.http_requests.as_option())
+                .ok_or(HttpGrantError::BindingMismatch)?;
+            validate_file_import_rules(binding, rules).map_err(|_| HttpGrantError::BindingMismatch)?;
+            if file_import.is_none_or(|id| id.value.is_empty()) {
+                return Err(HttpGrantError::FileImportRequired);
+            }
+            let credentialed = binding
+                .credential_role
+                .as_option()
+                .is_some_and(|role| !role.value.is_empty());
+            if credentialed != account.is_some() || holder.provider_account.as_option() != account {
+                return Err(HttpGrantError::ProviderAccountMismatch);
+            }
+            Ok(WorkloadPurpose::FileImport)
+        }
+        _ => Err(HttpGrantError::UnsupportedHolder),
     }
-    if context
-        .file_import_id()
-        .is_none_or(|file_import_id| file_import_id.value.is_empty())
-    {
-        return Err(IngressAdmissionError::GrantMismatch);
-    }
-    let credentialed = binding
-        .credential_role
-        .as_option()
-        .is_some_and(|role| !role.value.is_empty());
-    match (
-        credentialed,
-        holder.provider_account.as_option(),
-        context.provider_account(),
-    ) {
-        (true, Some(granted), Some(requested)) if granted == requested => {}
-        (false, None, None) => {}
-        _ => return Err(IngressAdmissionError::NotPermitted),
-    }
-    Ok(PermitUse::Workload(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT))
 }
 
 fn validate_connection_standing(
@@ -618,6 +653,12 @@ fn evaluate_permits(
         || observed.stream_revision < admitted_ref.stream_revision
     {
         return Err(IngressAdmissionError::ProjectionStale { retry_after: None });
+    }
+    if matches!(permit_use, PermitUse::Workload(WorkloadPurpose::ModelInference))
+        && (&observed != admitted_ref
+            || person_principal(&connection.owner)?.is_none_or(|owner| owner.value.is_empty()))
+    {
+        return Err(IngressAdmissionError::NotPermitted);
     }
     let policy = read.policy().ok_or(IngressAdmissionError::NotPermitted)?;
     if policy.permitted.is_empty() {
@@ -718,11 +759,10 @@ fn permit_admits(
         .and_then(|subject| subject.subject.as_ref());
     let subject_is_agent = matches!(subject, Some(policy_subject::Subject::AgentId(_)));
     let subject_is_node = matches!(subject, Some(policy_subject::Subject::Node(_)));
-    let subject_is_files = matches!(
-        subject,
-        Some(policy_subject::Subject::Workload(role))
-            if role.as_known() == Some(WorkloadRole::WORKLOAD_ROLE_FILES)
-    );
+    let workload_role = match subject {
+        Some(policy_subject::Subject::Workload(role)) => role.as_known(),
+        _ => None,
+    };
     match permit_use {
         PermitUse::Session => {
             if !permit.workload_purposes.is_empty() || (!subject_is_agent && !subject_is_node) {
@@ -734,7 +774,29 @@ fn permit_admits(
             }
         }
         PermitUse::Workload(purpose) => {
-            if !subject_is_files
+            let required_role = match purpose {
+                WorkloadPurpose::FileImport => WorkloadRole::Files,
+                WorkloadPurpose::ModelInference => {
+                    let Some((method, path)) = request else {
+                        return Ok(false);
+                    };
+                    let rules = permit
+                        .ceiling
+                        .as_option()
+                        .and_then(|ceiling| ceiling.http_requests.as_option());
+                    if !matches!(target, connection_target::Target::ConnectionId(_))
+                        || !valid_model_permit_ceiling(permit.ceiling.as_option())
+                        || !matches!(permit.workload_purposes.as_slice(), [purpose] if purpose.as_known() == Some(WorkloadPurpose::ModelInference))
+                        || !matches!(permit.modes.as_slice(), [mode] if mode.as_known() == Some(ConnectionUseMode::HttpProxy))
+                        || !rules.is_some_and(|rules| model_request_allowed(rules, method, upstream, path))
+                    {
+                        return Ok(false);
+                    }
+                    WorkloadRole::LlmGateway
+                }
+                _ => return Ok(false),
+            };
+            if workload_role != Some(required_role)
                 || !permit
                     .workload_purposes
                     .iter()
@@ -773,6 +835,12 @@ fn enforce_authority_restrictions(
     let Some(restrictions) = ceiling.http_requests.as_option() else {
         return Ok(());
     };
+    if matches!(&terms.holder, Some(connection_grant_terms::Holder::Workload(holder))
+        if holder.purpose.as_known() == Some(WorkloadPurpose::ModelInference))
+        && !model_request_allowed(restrictions, method, upstream, path)
+    {
+        return Err(IngressAdmissionError::NotPermitted);
+    }
     enforce_restrictions(std::slice::from_ref(restrictions), method, upstream, path).map_err(map_restriction_error)
 }
 
@@ -890,10 +958,7 @@ where
                     .as_option()
                     .cloned()
                     .ok_or(IngressAdmissionError::Internal)?;
-                let file_import_id = context
-                    .file_import_id()
-                    .cloned()
-                    .ok_or(IngressAdmissionError::Internal)?;
+                let file_import_id = context.file_import_id().cloned();
                 let workload_use = WorkloadUse {
                     grant_ref,
                     principal: principal.clone(),
@@ -1085,7 +1150,6 @@ where
         let permit_use = match (terms.holder.as_ref(), request.workload_use.as_ref()) {
             (Some(connection_grant_terms::Holder::SessionAttempt(_)), None) => PermitUse::Session,
             (Some(connection_grant_terms::Holder::Workload(holder)), Some(admitted)) => {
-                require_file_import_rules(terms, binding)?;
                 if method_and_path.is_none()
                     || &admitted.grant_ref != request.grant()
                     || holder.principal.as_option() != Some(&admitted.principal)
@@ -1094,32 +1158,19 @@ where
                 {
                     return Err(IngressAdmissionError::NotPermitted);
                 }
-                let principal = holder
-                    .principal
-                    .as_option()
-                    .ok_or(IngressAdmissionError::GrantMismatch)?;
-                if principal.spiffe_id.is_empty()
-                    || principal.tenant.is_empty()
-                    || principal.project.is_empty()
-                    || principal.role.as_known() != Some(WorkloadRole::WORKLOAD_ROLE_FILES)
-                    || principal.tenant != tenant
-                {
-                    return Err(IngressAdmissionError::GrantMismatch);
-                }
-                if holder.purpose.as_known() != Some(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT) {
-                    return Err(IngressAdmissionError::NotPermitted);
-                }
-                let credentialed = binding
-                    .credential_role
-                    .as_option()
-                    .is_some_and(|role| !role.value.is_empty());
-                if credentialed != holder.provider_account.is_set() {
-                    return Err(IngressAdmissionError::NotPermitted);
-                }
-                PermitUse::Workload(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT)
+                let purpose = validate_workload(
+                    terms,
+                    holder,
+                    &tenant,
+                    admitted.file_import_id.as_ref(),
+                    admitted.provider_account.as_ref(),
+                )
+                .map_err(workload_admission_error)?;
+                PermitUse::Workload(purpose)
             }
             _ => return Err(IngressAdmissionError::GrantMismatch),
         };
+        check_model_revision(permit_use, read.stream_revision, request.model_grant_revision)?;
         evaluate_permits(
             &permit_read,
             &connection,
@@ -1163,9 +1214,9 @@ impl<G> ConnectorHttpGrantResolver<G> {
         Ok(Self {
             grants,
             bindings: Arc::new(bindings),
+            workload_keys: keys.workload_source(),
             keys,
             tenant: String::new(),
-            workload_keys: None,
             clock: Arc::new(SystemTimeSource),
         })
     }
@@ -1238,7 +1289,7 @@ where
             .confirmation_key_thumbprint
             .as_option()
             .ok_or(HttpGrantError::BindingMismatch)?;
-        let mut workload = false;
+        let mut workload = None;
         let key = match terms.holder.as_ref() {
             Some(connection_grant_terms::Holder::SessionAttempt(holder)) => {
                 if context.file_import_id.is_set() || context.provider_account.is_set() {
@@ -1261,39 +1312,13 @@ where
             }
             Some(connection_grant_terms::Holder::Workload(holder)) => {
                 let principal = holder.principal.as_option().ok_or(HttpGrantError::UnsupportedHolder)?;
-                if principal.spiffe_id.is_empty()
-                    || principal.tenant.is_empty()
-                    || principal.project.is_empty()
-                    || principal.role.as_known() != Some(WorkloadRole::WORKLOAD_ROLE_FILES)
-                    || self.tenant.is_empty()
-                    || principal.tenant != self.tenant
-                {
-                    return Err(HttpGrantError::UnsupportedHolder);
-                }
-                if holder.purpose.as_known() != Some(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT) {
-                    return Err(HttpGrantError::PurposeMismatch);
-                }
-                require_file_import_rules(terms, binding).map_err(|_| HttpGrantError::BindingMismatch)?;
-                if context
-                    .file_import_id
-                    .as_option()
-                    .is_none_or(|file_import_id| file_import_id.value.is_empty())
-                {
-                    return Err(HttpGrantError::FileImportRequired);
-                }
-                let credentialed = binding
-                    .credential_role
-                    .as_option()
-                    .is_some_and(|role| !role.value.is_empty());
-                match (
-                    credentialed,
-                    holder.provider_account.as_option(),
+                workload = Some(validate_workload(
+                    terms,
+                    holder,
+                    &self.tenant,
+                    context.file_import_id.as_option(),
                     context.provider_account.as_option(),
-                ) {
-                    (true, Some(granted), Some(requested)) if granted == requested => {}
-                    (false, None, None) => {}
-                    _ => return Err(HttpGrantError::ProviderAccountMismatch),
-                }
+                )?);
                 let source = self
                     .workload_keys
                     .as_ref()
@@ -1307,7 +1332,6 @@ where
                     })?;
                 key.require_grant_thumbprint(thumbprint)
                     .map_err(|_| HttpGrantError::ConfirmationKeyUnavailable)?;
-                workload = true;
                 key
             }
             None => return Err(HttpGrantError::UnsupportedHolder),
@@ -1321,8 +1345,13 @@ where
         let admitted = AdmittedHttpBinding::new(binding.clone(), grant_ref.clone(), terms.authorization_generation)
             .map_err(|_| HttpGrantError::LookupFailed)?
             .with_grant_expiry(expires_at.seconds)
-            .with_restrictions(restrictions)
-            .with_workload(workload);
+            .with_restrictions(restrictions);
+        let admitted = match workload {
+            Some(WorkloadPurpose::ModelInference) => admitted.with_model_grant(read.stream_revision),
+            Some(WorkloadPurpose::FileImport) => admitted.with_workload(true),
+            Some(_) => return Err(HttpGrantError::PurposeMismatch),
+            None => admitted,
+        };
         Ok(ResolvedHttpGrant::new(admitted, key))
     }
 }

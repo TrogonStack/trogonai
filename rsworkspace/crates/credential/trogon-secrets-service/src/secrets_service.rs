@@ -10,7 +10,9 @@ use trogon_std::time::SystemClock;
 use trogon_std::uuid::UuidV7Generator;
 
 #[cfg(feature = "connector-authority")]
-use crate::broker::admission::{ReadySessionEgressContext, SessionEgressContextSource};
+use crate::broker::admission::{
+    AdmissionError, ReadySessionEgressContext, SessionEgressContext, SessionEgressContextSource, SessionEgressQuery,
+};
 #[cfg(feature = "connector-authority")]
 use crate::broker::{BrokerStartupError, NativeStoredOAuthStartupInputs};
 #[cfg(feature = "connector-authority")]
@@ -50,6 +52,17 @@ use super::{
 pub struct SecretsService {
     config: ServiceConfig,
     sources: ReleaseSources,
+}
+
+/// A gateway-only host has no Session plan reader and cannot serve a Session grant.
+#[cfg(feature = "connector-authority")]
+pub(crate) struct GatewayOnly;
+
+#[cfg(feature = "connector-authority")]
+impl SessionEgressContextSource for GatewayOnly {
+    async fn context(&self, _: &SessionEgressQuery) -> Result<SessionEgressContext, AdmissionError> {
+        Err(AdmissionError::Denied("gateway host does not serve sessions"))
+    }
 }
 
 impl SecretsService {
@@ -159,6 +172,44 @@ impl SecretsService {
             impl SessionFactCodec + 'static,
             impl SessionEgressContextSource + 'static,
         >,
+        inputs: NativeStoredOAuthStartupInputs<R, T, A, H>,
+        shutdown: CancellationToken,
+    ) -> Result<(), SecretsServiceError>
+    where
+        R: trogon_key_custody::openbao_binding_validation::OpenBaoAuthTransport + Clone + 'static,
+        T: trogon_key_custody::OpenBaoTokenSource + Clone + 'static,
+        A: crate::broker_material::ClientAuthenticationSource + 'static,
+        H: crate::provider_grants::ProviderHttp + Clone,
+    {
+        self.run_stored_oauth(broker, sessions, inputs, shutdown).await
+    }
+
+    /// Serves gateway model grants without requiring any Session runtime or plan.
+    /// The host supplies live personal project access and the same custody and
+    /// refresh inputs as a Session-capable broker.
+    #[cfg(feature = "connector-authority")]
+    pub async fn run_with_gateway_stored_oauth<R, T, A, H>(
+        self,
+        broker: NativeBroker,
+        people: Arc<dyn trogon_connector_control::operator_admission::ActionAuthority>,
+        inputs: NativeStoredOAuthStartupInputs<R, T, A, H>,
+        shutdown: CancellationToken,
+    ) -> Result<(), SecretsServiceError>
+    where
+        R: trogon_key_custody::openbao_binding_validation::OpenBaoAuthTransport + Clone + 'static,
+        T: trogon_key_custody::OpenBaoTokenSource + Clone + 'static,
+        A: crate::broker_material::ClientAuthenticationSource + 'static,
+        H: crate::provider_grants::ProviderHttp + Clone,
+    {
+        let broker = broker.with_personal_project_authority(people)?;
+        self.run_stored_oauth(broker, GatewayOnly, inputs, shutdown).await
+    }
+
+    #[cfg(feature = "connector-authority")]
+    async fn run_stored_oauth<R, T, A, H>(
+        self,
+        broker: NativeBroker,
+        sessions: impl SessionEgressContextSource + 'static,
         inputs: NativeStoredOAuthStartupInputs<R, T, A, H>,
         shutdown: CancellationToken,
     ) -> Result<(), SecretsServiceError>

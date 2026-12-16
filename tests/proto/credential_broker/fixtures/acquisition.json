@@ -127,6 +127,30 @@
     }
   },
   "cases": [
+    {
+      "name": "model inference records a workload holder and delegation",
+      "template": "accepted",
+      "patch": [
+        {"op": "remove", "path": "/accepted/acceptance/grantedUse"},
+        {"op": "add", "path": "/accepted/acceptance/workloadUse", "value": {"grantRef": {"resourceParent": {"projectId": {"value": "execution"}}, "grantId": {"value": "grant-1"}}, "principal": {"role": 5, "tenant": "tenant-example", "project": "execution", "spiffeId": "spiffe://example.test/llm/replica"}, "purpose": 2}},
+        {"op": "add", "path": "/accepted/acceptance/permitRef", "value": {"kind": 6, "subject": {"workload": 5}, "streamRevision": "2"}},
+        {"op": "add", "path": "/accepted/acceptance/delegatedUse", "value": {"owner": {"value": "person"}, "delegatingPermitRef": {"kind": 6, "subject": {"workload": 5}, "streamRevision": "2"}}},
+        {"op": "replace", "path": "/accepted/acceptance/connectionRef/resourceParent/projectId/value", "value": "execution"},
+        {"op": "replace", "path": "/accepted/acceptance/egressPolicyRef/subject", "value": {"workload": 5}}
+      ]
+    },
+    {
+      "name": "a workload cannot also claim a Session",
+      "template": "accepted",
+      "patch": [
+        {"op": "add", "path": "/accepted/acceptance/workloadUse", "value": {"grantRef": {"resourceParent": {"projectId": {"value": "execution"}}, "grantId": {"value": "grant-1"}}, "principal": {"role": 5, "tenant": "tenant-example", "project": "execution", "spiffeId": "spiffe://example.test/llm/replica"}, "purpose": 2}},
+        {"op": "add", "path": "/accepted/acceptance/permitRef", "value": {"kind": 6, "subject": {"workload": 5}, "streamRevision": "2"}},
+        {"op": "add", "path": "/accepted/acceptance/delegatedUse", "value": {"owner": {"value": "person"}, "delegatingPermitRef": {"kind": 6, "subject": {"workload": 5}, "streamRevision": "2"}}},
+        {"op": "replace", "path": "/accepted/acceptance/connectionRef/resourceParent/projectId/value", "value": "execution"},
+        {"op": "replace", "path": "/accepted/acceptance/egressPolicyRef/subject", "value": {"workload": 5}}
+      ],
+      "violations": ["exactly one admitted holder must identify the same grant"]
+    },
     { "name": "acceptance preserves separate execution and custody projects", "template": "accepted" },
     {
       "name": "static acquisition pins the connection role binding generation",
@@ -149,7 +173,7 @@
       "patch": [
         { "op": "replace", "path": "/accepted/acquisitionRef/resourceParent/projectId/value", "value": "custody" }
       ],
-      "violations": ["the acquisition parent must match the accepted Session project"]
+      "violations": ["the acquisition parent must match the accepted grant scope"]
     },
     {
       "name": "accepted scope cannot substitute another grant",
@@ -157,7 +181,7 @@
       "patch": [
         { "op": "replace", "path": "/accepted/acceptance/use/httpProxy/grantRef/grantId/value", "value": "other-grant" }
       ],
-      "violations": ["the use and accepted Session identify the same grant"]
+      "violations": ["exactly one admitted holder must identify the same grant"]
     },
     {
       "name": "MCP grant cannot select a different role in custody",

@@ -32,8 +32,15 @@ and internal errors remain under gateway control.
 
 The [managed Messages endpoint](../../rsworkspace/crates/provider/trogon-model-access/README.md#serve-local-messages-clients)
 implements this choice for JSON generation, streaming and token counting.
-The current host uses the approved Ready Session and its live leases for
-authorization under [ADR#0032](./0032-model-route-and-credential-binding.md).
+The Session host uses the approved Ready Session and its live leases under
+[ADR#0032](./0032-model-route-and-credential-binding.md). The
+[standalone gateway](../../rsworkspace/crates/provider/trogon-provider-gateway/README.md#run-the-standalone-llm-gateway)
+uses the workload grant pattern from [ADR#0109](./0109-workload-held-connection-grants.md).
+It binds an attested LLM Gateway replica and a model inference purpose to a
+person-owned connection. The owner delegates each Messages endpoint explicitly.
+The relay and broker check the workload policy and the broker checks the
+owner's continued project access. Neither the Files role nor a Session proof
+can exercise this grant.
 Native calls use the Connector invocation journal. They do not execute the
 Harness or append user and assistant messages to Session history.
 

@@ -611,11 +611,7 @@ fn validate_acceptance_shape(
     let use_ref = acceptance.r#use.as_option().ok_or_else(|| denied("use"))?;
     let (_, grant_ref) = use_target(use_ref)?;
     if grant_ref.resource_parent.as_option() != Some(project)
-        || acceptance
-            .granted_use
-            .as_option()
-            .and_then(|granted| granted.grant_ref.as_option())
-            != Some(grant_ref)
+        || super::admission::accepted_grant(acceptance, reference.tenant_id.as_option()) != Some(grant_ref)
     {
         return Err(denied("grant scope"));
     }

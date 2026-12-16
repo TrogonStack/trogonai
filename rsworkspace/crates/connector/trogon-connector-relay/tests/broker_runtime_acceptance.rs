@@ -166,6 +166,7 @@ fn acceptance(
             ..Default::default()
         }
         .into(),
+        workload_use: Default::default(),
         delegated_use: Default::default(),
         connection_ref: connection_ref.into(),
         authorization_generation: 1,

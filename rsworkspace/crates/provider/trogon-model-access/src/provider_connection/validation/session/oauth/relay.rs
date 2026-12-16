@@ -108,6 +108,24 @@ impl OAuthRelay {
         Self::build(origin, key, grant_ref, binding_id, expires_at, OneShotHttps::new()?)
     }
 
+    pub(super) fn with_root(
+        origin: String,
+        key: RelayConfirmationKey,
+        grant_ref: ConnectionGrantRef,
+        binding_id: ProxyBindingId,
+        expires_at: SystemTime,
+        pem: Option<&str>,
+    ) -> Result<Self, RelayError> {
+        Self::build(
+            origin,
+            key,
+            grant_ref,
+            binding_id,
+            expires_at,
+            OneShotHttps::with_root(pem)?,
+        )
+    }
+
     #[cfg(test)]
     pub(in crate::provider_connection::validation::session) fn with_transport(
         origin: String,
@@ -171,6 +189,14 @@ impl OAuthRelay {
 
     pub(super) fn key_id(&self) -> &str {
         &self.key_id
+    }
+
+    pub(super) fn renewed(&self, expires_at: SystemTime) -> Result<Self, RelayError> {
+        proof_window(SystemTime::now(), expires_at)?;
+        Ok(Self {
+            expires_at,
+            ..self.clone()
+        })
     }
 
     pub(super) fn expires_at(&self) -> SystemTime {

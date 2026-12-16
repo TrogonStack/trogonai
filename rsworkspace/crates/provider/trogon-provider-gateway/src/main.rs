@@ -14,6 +14,7 @@ mod console;
 mod constants;
 mod credential_directory;
 mod error;
+mod llm;
 mod model_request;
 mod provider_connection_cli;
 mod registration;
@@ -37,6 +38,7 @@ async fn main() -> Result<(), error::Error> {
             init_runtime();
         }
         let result: Result<(), error::Error> = match command {
+            cli::Command::ServeLlm { settings } => llm::run(&settings).await.map_err(Into::into),
             cli::Command::ServeClaude { port } => return claude::run(port).await.map_err(Into::into),
             cli::Command::ServeProviderConsole {
                 origin,

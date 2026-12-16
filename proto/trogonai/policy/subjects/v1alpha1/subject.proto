@@ -18,8 +18,8 @@ import "trogonai/platform/workload_identity/v1alpha1/workload_role.proto";
 message PolicySubject {
   option (buf.validate.message).cel = {
     id: "policy_subject.files_workload"
-    message: "only the Files workload may be a workload policy subject"
-    expression: "!has(this.workload) || this.workload == trogonai.platform.workload_identity.v1alpha1.WorkloadRole.WORKLOAD_ROLE_FILES"
+    message: "only Files or the LLM Gateway may be a workload policy subject"
+    expression: "!has(this.workload) || this.workload in [trogonai.platform.workload_identity.v1alpha1.WorkloadRole.WORKLOAD_ROLE_FILES, trogonai.platform.workload_identity.v1alpha1.WorkloadRole.WORKLOAD_ROLE_LLM_GATEWAY]"
   };
 
   oneof subject {

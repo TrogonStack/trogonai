@@ -64,8 +64,8 @@ message GrantedUse {
 message WorkloadUse {
   option (buf.validate.message).cel = {
     id: "workload_use.files_file_import"
-    message: "workload use is the Files workload importing one file"
-    expression: "this.purpose == trogonai.policy.connection_permissions.v1alpha1.WorkloadPurpose.WORKLOAD_PURPOSE_FILE_IMPORT && this.principal.role == trogonai.platform.workload_identity.v1alpha1.WorkloadRole.WORKLOAD_ROLE_FILES"
+    message: "the declared workload purpose requires the matching role and attribution"
+    expression: "(this.purpose == trogonai.policy.connection_permissions.v1alpha1.WorkloadPurpose.WORKLOAD_PURPOSE_FILE_IMPORT && this.principal.role == trogonai.platform.workload_identity.v1alpha1.WorkloadRole.WORKLOAD_ROLE_FILES && has(this.file_import_id)) || (this.purpose == trogonai.policy.connection_permissions.v1alpha1.WorkloadPurpose.WORKLOAD_PURPOSE_MODEL_INFERENCE && this.principal.role == trogonai.platform.workload_identity.v1alpha1.WorkloadRole.WORKLOAD_ROLE_LLM_GATEWAY && !has(this.file_import_id) && !has(this.provider_account))"
   };
 
   trogonai.connections.types.v1alpha1.ConnectionGrantRef grant_ref = 1 [features.field_presence = LEGACY_REQUIRED];
@@ -77,8 +77,8 @@ message WorkloadUse {
       not_in: [0]
     }
   ];
-  trogonai.files.types.v1alpha1.FileImportId file_import_id = 4 [features.field_presence = LEGACY_REQUIRED];
-  // Absent only for an anonymous connection.
+  trogonai.files.types.v1alpha1.FileImportId file_import_id = 4;
+  // Only credentialed Files imports carry a provider account reference.
   trogonai.connections.types.v1alpha1.ProviderAccountRef provider_account = 5;
 }
 
@@ -161,7 +161,7 @@ message ConnectionAuditFact {
   // The tenant node under which the connection's custody project lives.
   trogon.hierarchy.v1alpha1.NodeId tenant = 2 [features.field_presence = LEGACY_REQUIRED];
   // The principal the use runs as: the Agent for a Session grant, the
-  // attested Files workload for a workload grant, and the initiating
+  // attested workload for a workload grant, and the initiating
   // principal for the identity probe.
   trogonai.connections.types.v1alpha1.PrincipalId principal = 3 [features.field_presence = LEGACY_REQUIRED];
   // The ledger id of the use. Shared by the acceptance and completion facts

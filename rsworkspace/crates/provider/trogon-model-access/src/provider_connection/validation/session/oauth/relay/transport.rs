@@ -11,8 +11,12 @@ pub(super) struct OneShotHttps(reqwest::Client);
 
 impl OneShotHttps {
     pub(super) fn new() -> Result<Self, RelayError> {
+        Self::with_root(None)
+    }
+
+    pub(super) fn with_root(pem: Option<&str>) -> Result<Self, RelayError> {
         trogon_std::tls::install_default_crypto_provider();
-        let client = reqwest::Client::builder()
+        let builder = reqwest::Client::builder()
             .https_only(true)
             .http1_only()
             .no_proxy()
@@ -22,9 +26,14 @@ impl OneShotHttps {
             .no_zstd()
             .pool_max_idle_per_host(0)
             .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .build()
-            .map_err(|_| RelayError::Configuration)?;
+            .retry(reqwest::retry::never());
+        let builder = if let Some(pem) = pem {
+            let root = reqwest::Certificate::from_pem(pem.as_bytes()).map_err(|_| RelayError::Configuration)?;
+            builder.tls_built_in_root_certs(false).add_root_certificate(root)
+        } else {
+            builder
+        };
+        let client = builder.build().map_err(|_| RelayError::Configuration)?;
         Ok(Self(client))
     }
 }

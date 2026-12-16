@@ -45,6 +45,9 @@ use super::*;
 use crate::broker::ports::BrokerAdmission;
 use crate::fixtures::{RUNTIME_SERVICE, tenant};
 
+#[cfg(feature = "connector-authority")]
+pub(crate) mod gateway_tests;
+
 pub(crate) const PROJECT: &str = "execution";
 pub(crate) const CUSTODY: &str = "custody";
 pub(crate) const GRANT: &str = "grant-1";
@@ -348,14 +351,14 @@ pub(crate) fn fixture() -> FakeState {
             value: CORRELATION.to_owned(),
         },
         accepted_at: now,
-        granted_use: GrantedUse {
+        authorized_use: InvocationUse::Session(GrantedUse {
             session_id: MessageField::some(SessionId {
                 value: "session-1".to_owned(),
             }),
             execution_attempt_id: "attempt-1".to_owned(),
             plan_digest: MessageField::some(digest(5)),
             grant_ref: MessageField::some(grant_ref()),
-        },
+        }),
         connection_ref: connection.clone(),
         mode: ConnectionUseMode::HttpProxy,
         authorization_generation: 1,
@@ -508,9 +511,9 @@ pub(crate) fn fixture() -> FakeState {
         },
         scope: EgressScope {
             tenant_id: node("tenant-node"),
-            session_id: SessionId {
+            holder: EgressHolder::Session(SessionId {
                 value: "session-1".to_owned(),
-            },
+            }),
             connection_ref: connection.clone(),
         },
     };

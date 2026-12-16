@@ -798,3 +798,43 @@ async fn workload_facts_round_trip_with_attested_holder_and_file_attribution() {
         Err(AuditWriteError::Key(_))
     ));
 }
+
+#[test]
+fn model_gateway_use_requires_the_custody_project_and_person_delegation() {
+    let mut usage = workload_use();
+    let principal = usage.principal.as_option_mut().unwrap();
+    principal.role = WorkloadRole::LlmGateway.into();
+    principal.project = "custody".into();
+    principal.spiffe_id = "spiffe://example.test/gateway/one".into();
+    usage.purpose = WorkloadPurpose::ModelInference.into();
+    let key_for = |usage| {
+        AuditFactKey::workload(
+            node("tenant-a"),
+            connection_ref(),
+            invocation("gateway"),
+            usage,
+            correlation("correlation-1"),
+        )
+    };
+    assert!(key_for(usage.clone()).is_err());
+    usage.file_import_id = MessageField::none();
+    assert!(key_for(usage.clone()).is_err());
+    usage.provider_account = MessageField::none();
+    let key = key_for(usage.clone()).unwrap();
+    usage.principal.as_option_mut().unwrap().project = "another".into();
+    assert!(key_for(usage).is_err());
+
+    let mut fact = accepted_fact(&key);
+    assert!(key.validate_fact(&fact).is_err());
+    fact.permit_ref.as_option_mut().unwrap().subject = MessageField::some(PolicySubject {
+        subject: Some(policy_subject::Subject::Workload(WorkloadRole::LlmGateway.into())),
+    });
+    assert!(key.validate_fact(&fact).is_err());
+    fact.delegation = MessageField::some(trogonai_proto::connections::audit::v1alpha1::DelegatedUse {
+        owner: MessageField::some(PrincipalId { value: "owner".into() }),
+        delegating_permit_ref: fact.permit_ref.clone(),
+    });
+    assert_eq!(key_from_fact(&fact, key.correlation().clone()).unwrap(), key);
+    fact.permit_ref.as_option_mut().unwrap().stream_revision += 1;
+    assert!(key.validate_fact(&fact).is_err());
+}

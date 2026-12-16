@@ -812,21 +812,14 @@ fn acceptance_matches(
         && acceptance.correlation_id.as_option() == request.correlation_id.as_option()
         && acceptance.purpose.as_option() == request.purpose.as_option()
         && acceptance.request_digest.as_option() == context.request_digest()
-        && acceptance
-            .granted_use
+        && request
+            .r#use
             .as_option()
-            .and_then(|granted| granted.grant_ref.as_option())
-            == request
-                .r#use
-                .as_option()
-                .and_then(|use_ref| match use_ref.binding.as_ref()? {
-                    trogonai_proto::secrets::broker::v1alpha1::connector_credential_use::Binding::HttpProxy(
-                        binding,
-                    ) => binding.grant_ref.as_option(),
-                    trogonai_proto::secrets::broker::v1alpha1::connector_credential_use::Binding::McpSession(
-                        binding,
-                    ) => binding.grant_ref.as_option(),
-                })
+            .and_then(|requested| super::admission::use_target(requested).ok())
+            .is_some_and(|(_, grant)| {
+                super::admission::accepted_grant(acceptance, context.acquisition_ref().tenant_id.as_option())
+                    == Some(grant)
+            })
 }
 
 fn derive_acquisition_id(tenant: &str, project: &str, grant: &str, invocation: &str) -> [u8; 32] {

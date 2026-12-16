@@ -113,7 +113,7 @@ pub struct AcquisitionRef {
         super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
         ::buffa::Inline<super::super::super::super::trogon::hierarchy::v1alpha1::NodeId>,
     >,
-    /// The requesting Session project. Custody may be in another project.
+    /// A workload uses its custody project. Session custody may be in another project.
     ///
     /// Field 2: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
@@ -1182,7 +1182,11 @@ pub struct AcquisitionAcceptance {
         ::buffa::Inline<ConnectorCredentialUse>,
     >,
     /// Field 2: `granted_use`
-    #[serde(rename = "grantedUse", alias = "granted_use")]
+    #[serde(
+        rename = "grantedUse",
+        alias = "granted_use",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
     pub granted_use: ::buffa::MessageField<
         super::super::super::connections::audit::v1alpha1::GrantedUse,
         ::buffa::Inline<super::super::super::connections::audit::v1alpha1::GrantedUse>,
@@ -1286,6 +1290,16 @@ pub struct AcquisitionAcceptance {
         super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
         ::buffa::Inline<super::super::super::policy::subjects::v1alpha1::PolicyRuleRef>,
     >,
+    /// Field 17: `workload_use`
+    #[serde(
+        rename = "workloadUse",
+        alias = "workload_use",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub workload_use: ::buffa::MessageField<
+        super::super::super::connections::audit::v1alpha1::WorkloadUse,
+        ::buffa::Inline<super::super::super::connections::audit::v1alpha1::WorkloadUse>,
+    >,
 }
 impl ::core::fmt::Debug for AcquisitionAcceptance {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -1306,6 +1320,7 @@ impl ::core::fmt::Debug for AcquisitionAcceptance {
             .field("purpose", &self.purpose)
             .field("permit_ref", &self.permit_ref)
             .field("egress_policy_ref", &self.egress_policy_ref)
+            .field("workload_use", &self.workload_use)
             .finish()
     }
 }
@@ -1460,6 +1475,14 @@ impl ::buffa::Message for AcquisitionAcceptance {
                 += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.workload_use.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.workload_use.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -1589,6 +1612,14 @@ impl ::buffa::Message for AcquisitionAcceptance {
                 buf,
             );
             self.egress_policy_ref.write_to(__cache, buf);
+        }
+        if self.workload_use.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                17u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.workload_use.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -1774,6 +1805,17 @@ impl ::buffa::Message for AcquisitionAcceptance {
                     ctx,
                 )?;
             }
+            17u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.workload_use.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -1797,6 +1839,7 @@ impl ::buffa::Message for AcquisitionAcceptance {
         self.purpose = ::buffa::MessageField::none();
         self.permit_ref = ::buffa::MessageField::none();
         self.egress_policy_ref = ::buffa::MessageField::none();
+        self.workload_use = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for AcquisitionAcceptance {

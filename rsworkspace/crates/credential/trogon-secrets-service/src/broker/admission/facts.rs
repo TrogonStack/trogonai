@@ -7,7 +7,7 @@
 use std::time::SystemTime;
 
 use trogonai_proto::connections::account_claims::v1alpha1::ProviderAccountClaimLifecycle;
-use trogonai_proto::connections::audit::v1alpha1::{ConnectionAuditFact, DelegatedUse, GrantedUse};
+use trogonai_proto::connections::audit::v1alpha1::{ConnectionAuditFact, DelegatedUse, GrantedUse, WorkloadUse};
 use trogonai_proto::connections::catalog::v1alpha1::{ConnectorDefinition, ConnectorReleaseStanding};
 use trogonai_proto::connections::connections::v1alpha1::{
     AuthorizationRecord, ConnectionConfiguration, ConnectionLifecycle,
@@ -20,6 +20,7 @@ use trogonai_proto::connections::types::v1alpha1::{
     ProjectResourceParent, ProviderAccount, ProviderAccountClaimId, ProviderAccountFingerprint, ProviderAppRef,
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadPrincipal;
 use trogonai_proto::policy::connection_permissions::state::v1alpha1::InitializedConnectionPermission;
 use trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionPermissionPolicy;
 use trogonai_proto::policy::egress_permissions::v1alpha1::{EgressHost, EgressPermissionPolicy};
@@ -61,6 +62,22 @@ pub enum InvocationFactKind {
     Denied,
 }
 
+/// Only grant-backed audit facts authorize a broker invocation.
+#[derive(Clone, Debug, PartialEq)]
+pub enum InvocationUse {
+    Session(GrantedUse),
+    Workload(WorkloadUse),
+}
+
+impl InvocationUse {
+    pub(super) fn grant_ref(&self) -> Option<&trogonai_proto::connections::types::v1alpha1::ConnectionGrantRef> {
+        match self {
+            Self::Session(session) => session.grant_ref.as_option(),
+            Self::Workload(workload) => workload.grant_ref.as_option(),
+        }
+    }
+}
+
 /// The protected invocation's acknowledged acceptance fact.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InvocationEvidence {
@@ -70,7 +87,7 @@ pub struct InvocationEvidence {
     pub invocation_id: trogonai_proto::connections::types::v1alpha1::InvocationId,
     pub correlation_id: trogonai_proto::connections::types::v1alpha1::AuditCorrelationId,
     pub accepted_at: SystemTime,
-    pub granted_use: GrantedUse,
+    pub authorized_use: InvocationUse,
     pub connection_ref: ConnectionRef,
     pub mode: trogonai_proto::connections::types::v1alpha1::ConnectionUseMode,
     pub authorization_generation: u64,
@@ -112,16 +129,23 @@ pub struct PermitObservation {
     pub policy: ConnectionPermissionPolicy,
 }
 
-/// The exact tenant, Session and Connection an effective egress policy was
+/// The holder whose egress policy was evaluated.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EgressHolder {
+    Session(SessionId),
+    Workload(WorkloadPrincipal),
+}
+
+/// The exact tenant, grant holder and Connection an effective egress policy was
 /// evaluated for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EgressScope {
     pub tenant_id: NodeId,
-    pub session_id: SessionId,
+    pub holder: EgressHolder,
     pub connection_ref: ConnectionRef,
 }
 
-/// The effective Session egress rule for the admitted destination.
+/// The effective egress rule for the admitted destination.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EgressObservation {
     pub policy_ref: PolicyRuleRef,

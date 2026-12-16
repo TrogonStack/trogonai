@@ -193,3 +193,6 @@ async fn peer_content_cannot_forge_probe_assertion_diagnostics() {
     .await
     .unwrap();
 }
+
+#[path = "support/standalone_tests.rs"]
+mod standalone_tests;

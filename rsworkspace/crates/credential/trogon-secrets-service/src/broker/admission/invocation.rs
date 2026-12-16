@@ -9,7 +9,7 @@ use trogonai_proto::connections::types::v1alpha1::ConnectionUseMode;
 use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleKind;
 
 use super::facts::{
-    AdmissionError, AuditedInvocation, InvocationAcknowledgement, InvocationEvidence, InvocationFactKind,
+    AdmissionError, AuditedInvocation, InvocationAcknowledgement, InvocationEvidence, InvocationFactKind, InvocationUse,
 };
 use super::ports::{InvocationAuditSource, InvocationEvidenceSource, InvocationQuery};
 
@@ -53,11 +53,26 @@ fn observe(query: InvocationQuery, audited: AuditedInvocation) -> Result<Invocat
     {
         return Err(AdmissionError::Denied("audit connection"));
     }
-    let granted_use = match fact.authorization.as_ref() {
-        Some(connection_audit_fact::Authorization::Granted(granted)) => granted.as_ref().clone(),
+    let authorized_use = match fact.authorization.as_ref() {
+        Some(connection_audit_fact::Authorization::Granted(granted)) => {
+            InvocationUse::Session(granted.as_ref().clone())
+        }
+        Some(connection_audit_fact::Authorization::Workload(workload)) => {
+            let principal = super::workload::principal(workload, &query.tenant_id)?;
+            if fact
+                .principal
+                .as_option()
+                .is_none_or(|id| id.value != principal.spiffe_id)
+                || fact.mode != Some(ConnectionUseMode::HttpProxy.into())
+                || fact.mcp_tool.is_set()
+            {
+                return Err(AdmissionError::Denied("audit workload"));
+            }
+            InvocationUse::Workload(workload.as_ref().clone())
+        }
         _ => return Err(AdmissionError::Denied("audit authorization")),
     };
-    if granted_use.grant_ref.as_option() != Some(&query.grant_ref) {
+    if authorized_use.grant_ref() != Some(&query.grant_ref) {
         return Err(AdmissionError::Denied("audit grant"));
     }
     if !matches!(fact.fact.as_ref(), Some(connection_audit_fact::Fact::Accepted(_))) {
@@ -126,7 +141,7 @@ fn observe(query: InvocationQuery, audited: AuditedInvocation) -> Result<Invocat
         invocation_id: query.invocation_id,
         correlation_id: query.correlation_id,
         accepted_at,
-        granted_use,
+        authorized_use,
         connection_ref,
         mode,
         authorization_generation,

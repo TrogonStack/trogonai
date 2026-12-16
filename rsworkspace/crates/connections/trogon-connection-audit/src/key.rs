@@ -6,7 +6,7 @@ use trogonai_proto::connections::types::v1alpha1::{
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
 use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
-use trogonai_proto::policy::subjects::v1alpha1::policy_subject;
+use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject};
 
 mod constants;
 
@@ -177,6 +177,12 @@ impl AuditFactKey {
             AuditAuthorization::Workload(workload) => {
                 validate_grant_ref(workload.grant_ref.as_option().ok_or(AuditFactKeyError::MissingGrant)?)?;
                 validate_workload_use(workload, &self.tenant)?;
+                if workload.purpose.as_known() == Some(WorkloadPurpose::ModelInference)
+                    && (workload.principal.project != connection_parent.value
+                        || workload.grant_ref.resource_parent != self.connection.resource_parent)
+                {
+                    return Err(AuditFactKeyError::FactAuthorizationMismatch);
+                }
             }
             AuditAuthorization::IdentityProbe(attempt) => {
                 if attempt.attempt_id.as_option().is_none_or(|id| id.value.is_empty()) {
@@ -316,10 +322,30 @@ impl AuditFactKey {
                     && !matches!(
                         permit_subject,
                         policy_subject::Subject::Workload(role)
-                            if role.as_known() == Some(WorkloadRole::WORKLOAD_ROLE_FILES)
+                            if *role == actual.principal.role
                     )
                 {
                     return Err(AuditFactKeyError::FactAuthorizationMismatch);
+                }
+                if actual.purpose.as_known() == Some(WorkloadPurpose::ModelInference)
+                    && !matches!(fact.fact, Some(connection_audit_fact::Fact::Denied(_)))
+                {
+                    let permit = fact
+                        .permit_ref
+                        .as_option()
+                        .ok_or(AuditFactKeyError::FactAuthorizationMismatch)?;
+                    let delegation = fact
+                        .delegation
+                        .as_option()
+                        .ok_or(AuditFactKeyError::FactAuthorizationMismatch)?;
+                    if permit.kind.as_known() != Some(PolicyRuleKind::ConnectionPermission)
+                        || permit.stream_revision == 0
+                        || permit.subject.subject.is_none()
+                        || delegation.owner.value.is_empty()
+                        || delegation.delegating_permit_ref.as_option() != Some(permit)
+                    {
+                        return Err(AuditFactKeyError::FactAuthorizationMismatch);
+                    }
                 }
                 if fact.mode != Some(ConnectionUseMode::HttpProxy.into())
                     || fact.proxy_binding_id.as_option().is_none_or(|id| {
@@ -368,18 +394,19 @@ fn validate_workload_use(workload: &WorkloadUse, tenant: &NodeId) -> Result<(), 
         || principal.tenant.is_empty()
         || principal.project.is_empty()
         || principal.tenant != tenant.value
-        || principal.role.as_known() != Some(WorkloadRole::WORKLOAD_ROLE_FILES)
         || principal.application_id.is_some()
     {
         return Err(AuditFactKeyError::FactAuthorizationMismatch);
     }
-    if workload.purpose.as_known() != Some(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT)
-        || workload
-            .file_import_id
-            .as_option()
-            .is_none_or(|file_import_id| file_import_id.value.is_empty())
-    {
-        return Err(AuditFactKeyError::FactAuthorizationMismatch);
+    match (principal.role.as_known(), workload.purpose.as_known()) {
+        (Some(WorkloadRole::Files), Some(WorkloadPurpose::FileImport))
+            if workload
+                .file_import_id
+                .as_option()
+                .is_some_and(|id| !id.value.is_empty()) => {}
+        (Some(WorkloadRole::LlmGateway), Some(WorkloadPurpose::ModelInference))
+            if !workload.file_import_id.is_set() && !workload.provider_account.is_set() => {}
+        _ => return Err(AuditFactKeyError::FactAuthorizationMismatch),
     }
     if let Some(account) = workload.provider_account.as_option() {
         let valid = match account.account.as_ref() {

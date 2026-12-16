@@ -218,3 +218,38 @@ async fn refuses_an_event_stream_for_a_token_count() {
     ));
     server.join().unwrap();
 }
+
+#[test]
+fn model_gateway_checks_exact_paths_before_credential_injection() {
+    let effect = streaming_effect(9, TransportLimits::platform());
+    let binding = streaming_binding(9).with_model_grant(1);
+    let allowed = |path: &str| {
+        binding.clone().with_restrictions(vec![HttpRequestRestrictions {
+            rules: vec![HttpRequestRule {
+                host: binding.binding().upstream.clone(),
+                methods: vec![HttpMethod::Post.into()],
+                path_prefix: path.to_owned(),
+            }],
+        }])
+    };
+    let headers = signed_headers(COUNT, HEADERS);
+    let count = request("POST", PATH, &headers, COUNT);
+    assert!(effect.prepare_request(&binding, &count).is_err());
+    assert!(effect.prepare_request(&allowed("/v1/messages"), &count).is_err());
+    let prepared = effect.prepare_request(&allowed(PATH), &count).unwrap();
+    let material = Zeroizing::new(uuid::Uuid::new_v4().simple().to_string().into_bytes());
+    let static_key = credential(CredentialMaterial::ApiKey(material.clone()));
+    let access = credential(CredentialMaterial::AccessCredential(material));
+    assert!(matches!(
+        effect.inject_credential(&allowed(PATH), &prepared, &static_key),
+        Err(HttpEffectError::CredentialPlacement)
+    ));
+    assert!(effect.inject_credential(&allowed(PATH), &prepared, &access).is_ok());
+    let (sender, _receiver) = channel(1);
+    let headers = signed_headers(BODY, ACCEPT);
+    let messages = request("POST", "/v1/messages?beta=true", &headers, BODY).with_stream_sender(&sender);
+    assert!(effect.prepare_request(&allowed("/v1/messages"), &messages).is_ok());
+    assert!(effect.prepare_request(&allowed(PATH), &messages).is_err());
+    let responses = request("POST", "/v1/responses", &headers, BODY).with_stream_sender(&sender);
+    assert!(effect.prepare_request(&allowed("/v1/responses"), &responses).is_err());
+}

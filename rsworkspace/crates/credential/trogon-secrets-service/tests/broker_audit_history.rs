@@ -1,6 +1,9 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::sync::Arc;
+use trogonai_proto::connections::grants::v1alpha1::WorkloadHolder;
+use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
+use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 
 use buffa::MessageField;
 use trogon_connection_audit::{
@@ -14,7 +17,9 @@ use trogonai_proto::connections::audit::v1alpha1::{
     ConnectionAuditFact, ConnectionUseAccepted, GrantedUse, connection_audit_fact,
 };
 use trogonai_proto::connections::grants::state::v1alpha1::ConnectionGrant;
-use trogonai_proto::connections::grants::v1alpha1::{ConnectionGrantLifecycle, ConnectionGrantTerms};
+use trogonai_proto::connections::grants::v1alpha1::{
+    ConnectionGrantLifecycle, ConnectionGrantTerms, connection_grant_terms,
+};
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionGrantId, ConnectionGrantRef,
     ConnectionId, ConnectionRef, ConnectionUseMode, ConnectorId, ConnectorReleaseId, ConnectorReleaseRef, Digest,
@@ -96,6 +101,7 @@ fn grant_record() -> ConnectionGrantRecord {
         grant: ConnectionGrant {
             grant_id: reference.grant_id.clone(),
             terms: MessageField::some(ConnectionGrantTerms {
+                holder: Some(connection_grant_terms::Holder::SessionAttempt(Box::default())),
                 connection_ref: MessageField::some(connection_ref()),
                 resource_parent: reference.resource_parent.clone(),
                 ..Default::default()
@@ -254,6 +260,55 @@ async fn an_exact_audit_fact_becomes_invocation_evidence() {
         evidence.acknowledgement.correlation_id,
         invocation_query().correlation_id
     );
+}
+
+#[tokio::test]
+async fn gateway_audit_lookup_rejects_a_session_acknowledgement_for_the_same_grant() {
+    let mut query = invocation_query();
+    query.grant_ref.resource_parent = connection_ref().resource_parent;
+    let mut record = grant_record();
+    record.grant_ref = query.grant_ref.clone();
+    record.grant.resource_parent = query.grant_ref.resource_parent.clone();
+    let terms = record.grant.terms.get_or_insert_default();
+    terms.resource_parent = record.grant_ref.resource_parent.clone();
+    terms.holder = Some(connection_grant_terms::Holder::Workload(Box::new(WorkloadHolder {
+        principal: MessageField::some(WorkloadPrincipal {
+            spiffe_id: "spiffe://trogon.example/tenant-a/llm-gateway".into(),
+            role: WorkloadRole::LlmGateway.into(),
+            tenant: "tenant-a".into(),
+            project: "custody".into(),
+            application_id: None,
+        }),
+        purpose: WorkloadPurpose::ModelInference.into(),
+        provider_account: MessageField::none(),
+    })));
+    let wrong_key = AuditFactKey::granted(
+        query.tenant_id.clone(),
+        connection_ref(),
+        query.invocation_id.clone(),
+        query.grant_ref.clone(),
+        query.correlation_id.clone(),
+    )
+    .unwrap();
+    let history = ConnectionAuditHistory::local(
+        Audit(Arc::new(move || {
+            Ok(AuditedFact {
+                acknowledgement: AuditAck::from_parts(
+                    "event-1".into(),
+                    "CONNECTION_AUDIT".into(),
+                    9,
+                    false,
+                    wrong_key.clone(),
+                ),
+                ..audited()
+            })
+        })),
+        Grants(record),
+    );
+    assert!(matches!(
+        history.accepted(query).await,
+        Err(AdmissionError::Denied("audit acknowledgement"))
+    ));
 }
 
 #[tokio::test]

@@ -23,7 +23,7 @@ pub struct ApprovalLease {
 }
 
 impl ApprovalLease {
-    fn acquire(signal: &watch::Receiver<bool>, deadline: Instant) -> Self {
+    pub(crate) fn acquire(signal: &watch::Receiver<bool>, deadline: Instant) -> Self {
         let mut live = signal.clone();
         live.mark_unchanged();
         Self { live, deadline }

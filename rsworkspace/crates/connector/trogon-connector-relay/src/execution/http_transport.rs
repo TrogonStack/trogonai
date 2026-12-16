@@ -26,6 +26,7 @@ use trogonai_proto::connections::catalog::v1alpha1::{
 use trogonai_proto::connections::types::v1alpha1::{
     HttpMethod, HttpRequestRestrictions, HttpTransportProfile, ProxyBinding,
 };
+use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 
 use super::http_admission::HttpAdmissionRequest;
@@ -532,8 +533,7 @@ impl HttpTransport {
         let stream_sender = match proxy.transport_profile.as_known() {
             Some(HttpTransportProfile::FiniteBufferedHttpsV1) => None,
             Some(HttpTransportProfile::ModelSseHttpsV1) => {
-                if binding.is_workload()
-                    || destination.file_import_rules.is_set()
+                if destination.file_import_rules.is_set()
                     || profile.response_policy.is_set()
                     || self.response_policies.contains_key(&binding.binding_id().value)
                     || super::linear_response_policy::requires_linear_policy(proxy)
@@ -544,13 +544,28 @@ impl HttpTransport {
             }
             _ => return Err(TransportError::InvalidBinding),
         };
-        if binding.is_workload() {
-            let rules = destination
-                .file_import_rules
-                .as_option()
-                .ok_or(TransportError::RestrictionDenied)?;
-            validate_file_import_rules(proxy, rules)?;
-            enforce_restrictions(std::slice::from_ref(rules), method, upstream, target.path)?;
+        match binding.workload_purpose() {
+            Some(WorkloadPurpose::ModelInference) => {
+                if proxy.transport_profile.as_known() != Some(HttpTransportProfile::ModelSseHttpsV1)
+                    || binding.restrictions().is_empty()
+                    || !binding
+                        .restrictions()
+                        .iter()
+                        .all(|rules| model_request_allowed(rules, method, upstream, target.path))
+                {
+                    return Err(TransportError::RestrictionDenied);
+                }
+            }
+            Some(WorkloadPurpose::FileImport) => {
+                let rules = destination
+                    .file_import_rules
+                    .as_option()
+                    .ok_or(TransportError::RestrictionDenied)?;
+                validate_file_import_rules(proxy, rules)?;
+                enforce_restrictions(std::slice::from_ref(rules), method, upstream, target.path)?;
+            }
+            Some(_) => return Err(TransportError::InvalidBinding),
+            None => {}
         }
         if let Some(profile_restrictions) = profile.restrictions.as_option() {
             enforce_restrictions(
@@ -1119,6 +1134,22 @@ fn verify_content_digest(raw: &str, body: &[u8]) -> Result<(), TransportError> {
         return Err(TransportError::ContentDigest);
     }
     Ok(())
+}
+
+// A Messages grant does not implicitly authorize the nested count_tokens endpoint.
+pub(crate) fn model_request_allowed(
+    restrictions: &HttpRequestRestrictions,
+    method: &str,
+    upstream: &EgressHost,
+    path: &str,
+) -> bool {
+    method == "POST"
+        && matches!(path, "/v1/messages" | "/v1/messages/count_tokens")
+        && restrictions.rules.iter().any(|rule| {
+            rule.host.as_option() == Some(upstream)
+                && rule.path_prefix == path
+                && matches!(rule.methods.as_slice(), [method] if method.as_known() == Some(HttpMethod::Post))
+        })
 }
 
 pub(crate) fn validate_file_import_rules(

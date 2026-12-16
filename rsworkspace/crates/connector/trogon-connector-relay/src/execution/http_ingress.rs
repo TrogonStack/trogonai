@@ -720,7 +720,7 @@ impl AuthoritativeAdmission {
             return Err(IngressFailure::GrantMismatch);
         }
         if let AuthorizedUse::Workload(workload) = &self.authorized_use
-            && (context.file_import_id() != Some(&workload.file_import_id)
+            && (context.file_import_id() != workload.file_import_id.as_ref()
                 || context.provider_account() != workload.provider_account.as_ref())
         {
             return Err(IngressFailure::GrantMismatch);

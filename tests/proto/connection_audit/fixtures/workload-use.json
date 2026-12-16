@@ -185,15 +185,17 @@
     {
       "name": "workload use requires file import attribution",
       "template": "workload_use",
-      "failure_phase": "parse",
       "patch": [
         {
           "op": "remove",
           "path": "/fileImportId"
         }
       ],
-      "violations": [
-        "required field trogonai.connections.audit.v1alpha1.WorkloadUse.file_import_id not set"
+      "expectedViolations": [
+        {
+          "ruleId": "workload_use.files_file_import",
+          "fieldPath": []
+        }
       ]
     },
     {
@@ -441,6 +443,47 @@
       "expectedViolations": [
         {
           "ruleId": "connection_audit_fact.mcp_tool_mode",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "LLM Gateway model inference is valid",
+      "template": "workload_use",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/principal/role",
+          "value": 5
+        },
+        {
+          "op": "replace",
+          "path": "/purpose",
+          "value": 2
+        },
+        {
+          "op": "remove",
+          "path": "/fileImportId"
+        },
+        {
+          "op": "remove",
+          "path": "/providerAccount"
+        }
+      ]
+    },
+    {
+      "name": "LLM Gateway rejects a mixed workload purpose",
+      "template": "workload_use",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/principal/role",
+          "value": 5
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "workload_use.files_file_import",
           "fieldPath": []
         }
       ]

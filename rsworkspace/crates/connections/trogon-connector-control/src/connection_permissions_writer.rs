@@ -216,7 +216,7 @@ pub enum ConnectionPermissionWriteError {
     ScopeAdministrationDenied,
     #[error("custody-scope administration is unavailable: {0}")]
     ScopeAdministrationUnavailable(#[source] BoxError),
-    #[error("personal delegation requires an exact Agent or Files workload subject")]
+    #[error("personal delegation requires a specific Agent, Files or LLM Gateway subject")]
     PersonalDelegationRequiresAgent,
     #[error("personal delegation cannot be installed by Initialize")]
     PersonalDelegationNotInstallable,
@@ -783,6 +783,14 @@ where
         operation: OwnerAdministrationOperation,
         initialization: bool,
     ) -> Result<(), ConnectionPermissionWriteError> {
+        let gateway = matches!(
+            subject.subject,
+            Some(policy_subject::Subject::Workload(role))
+                if role.as_known().and_then(crate::connection_permissions::workload_purpose) == Some(v1::WorkloadPurpose::ModelInference)
+        );
+        if gateway && !matches!(authority.owner.owner, Some(types::connection_owner::Owner::Person(_))) {
+            return Err(ConnectionPermissionWriteError::ConnectionOwnerMismatch);
+        }
         match authority.owner.owner.as_ref() {
             Some(types::connection_owner::Owner::Project(project)) => {
                 if project.project_id.as_option().is_none_or(|id| id.value.is_empty())
@@ -800,17 +808,18 @@ where
                 if person.principal_id.as_option().is_none_or(|id| id.value.is_empty()) {
                     return Err(ConnectionPermissionWriteError::ConnectionOwnerMismatch);
                 }
-                if initialization {
+                // A direct owner action may create the first inference permit.
+                // The Decider rejects provisioning IDs for every workload subject.
+                if initialization && !gateway {
                     return Err(ConnectionPermissionWriteError::PersonalDelegationNotInstallable);
                 }
                 if operation == OwnerAdministrationOperation::Grant {
-                    let files_workload = matches!(
+                    let permitted_workload = matches!(
                         subject.subject,
                         Some(policy_subject::Subject::Workload(role))
-                            if role.as_known()
-                                == Some(trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole::WORKLOAD_ROLE_FILES)
+                            if role.as_known().and_then(crate::connection_permissions::workload_purpose).is_some()
                     );
-                    if !matches!(subject.subject, Some(policy_subject::Subject::AgentId(_))) && !files_workload {
+                    if !matches!(subject.subject, Some(policy_subject::Subject::AgentId(_))) && !permitted_workload {
                         return Err(ConnectionPermissionWriteError::PersonalDelegationRequiresAgent);
                     }
                     if permit

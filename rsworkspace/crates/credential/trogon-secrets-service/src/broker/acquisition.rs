@@ -196,10 +196,6 @@ fn accept(accepted: &AcquisitionAccepted) -> Result<AcquisitionState, Acquisitio
     {
         return Err(AcquisitionEvolveError::MissingField);
     }
-    let granted_use = acceptance
-        .granted_use
-        .as_option()
-        .ok_or(AcquisitionEvolveError::MissingField)?;
     let use_grant = match acceptance
         .r#use
         .as_option()
@@ -213,9 +209,7 @@ fn accept(accepted: &AcquisitionAccepted) -> Result<AcquisitionState, Acquisitio
             binding.grant_ref.as_option()
         }
     };
-    let granted_grant = granted_use
-        .grant_ref
-        .as_option()
+    let granted_grant = super::admission::accepted_grant(acceptance, acquisition_ref.tenant_id.as_option())
         .ok_or(AcquisitionEvolveError::MissingField)?;
     if use_grant != Some(granted_grant) {
         return Err(AcquisitionEvolveError::AcceptanceScopeMismatch);

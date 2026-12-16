@@ -6,3 +6,5 @@ pub(super) const READ_LIMIT: usize = 24 * 1024;
 pub(super) const READ_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 pub(super) const MAX_READERS: usize = 16;
+pub(super) const RECHECK: Duration = Duration::from_secs(1);
+pub(super) const HISTORY_TIMEOUT: Duration = Duration::from_secs(5);

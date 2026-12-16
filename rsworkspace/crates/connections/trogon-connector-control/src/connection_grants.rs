@@ -241,6 +241,7 @@ fn validate_terms(terms: &v1::ConnectionGrantTerms) -> Result<(), ConnectionGran
                 return Err(ConnectionGrantEvolveError::MissingField("holder"));
             }
         }
+        Some(v1::connection_grant_terms::Holder::Workload(_)) if workload::valid_model_grant_terms(terms) => {}
         Some(v1::connection_grant_terms::Holder::Workload(holder)) => {
             let principal = holder
                 .principal
@@ -259,6 +260,8 @@ fn validate_terms(terms: &v1::ConnectionGrantTerms) -> Result<(), ConnectionGran
                 || terms.mode.as_known() != Some(ConnectionUseMode::HttpProxy)
                 || terms.audience.as_known() != Some(v1::ConnectionGrantAudience::HttpProxy)
                 || terms.proxy_binding.as_option().is_none()
+                || terms.proxy_binding.transport_profile.as_known()
+                    == Some(types::HttpTransportProfile::ModelSseHttpsV1)
                 || holder.provider_account.as_option().is_some() != credentialed
                 || holder
                     .provider_account

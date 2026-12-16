@@ -17,12 +17,15 @@ use trogon_secrets_service::broker::admission::{
     AdmissionError, ConnectionAuditHistory, ConnectionGrantRecord, ConnectionGrantStateSource, InvocationAuditSource,
     InvocationQuery,
 };
+use trogonai_proto::agents::agents::v1alpha1::{AgentConfigurationRef, AgentRevisionRef};
 use trogonai_proto::connections::audit::v1alpha1::{
     ConnectionAuditFact, ConnectionUseAccepted, GrantedUse, ProviderRequestAbsence, WorkloadUse, connection_audit_fact,
     connection_use_completed,
 };
 use trogonai_proto::connections::grants::state::v1alpha1::ConnectionGrant;
-use trogonai_proto::connections::grants::v1alpha1::{ConnectionGrantLifecycle, ConnectionGrantTerms};
+use trogonai_proto::connections::grants::v1alpha1::{
+    ConnectionGrantLifecycle, ConnectionGrantTerms, SessionAttemptHolder, connection_grant_terms,
+};
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantId, ConnectionGrantRef, ConnectionId, ConnectionRef, ConnectionUseMode,
     ConnectionUseResult, ConnectorId, ConnectorReleaseId, ConnectorReleaseRef, Digest, InvocationId, McpBindingId,
@@ -138,7 +141,23 @@ fn audit_key() -> AuditFactKey {
     AuditFactKey::granted(node(TENANT), connection_ref(), invocation(), grant_ref(), correlation()).unwrap()
 }
 
+fn session_attempt() -> SessionAttemptHolder {
+    SessionAttemptHolder {
+        session_id: MessageField::some(SessionId {
+            value: "session-1".to_owned(),
+        }),
+        execution_attempt_id: "execution-attempt-1".to_owned(),
+        agent_revision_ref: MessageField::some(AgentRevisionRef {
+            agent_id: "agent-1".to_owned(),
+            revision_number: 1,
+            configuration: MessageField::some(AgentConfigurationRef::default()),
+        }),
+        plan_digest: MessageField::some(digest(3)),
+    }
+}
+
 fn accepted_fact() -> ConnectionAuditFact {
+    let holder = session_attempt();
     ConnectionAuditFact {
         connection_ref: MessageField::some(connection_ref()),
         tenant: MessageField::some(node(TENANT)),
@@ -152,11 +171,9 @@ fn accepted_fact() -> ConnectionAuditFact {
             ..Default::default()
         }),
         authorization: Some(connection_audit_fact::Authorization::Granted(Box::new(GrantedUse {
-            session_id: MessageField::some(SessionId {
-                value: "session-1".to_owned(),
-            }),
-            execution_attempt_id: "execution-attempt-1".to_owned(),
-            plan_digest: MessageField::some(digest(3)),
+            session_id: holder.session_id,
+            execution_attempt_id: holder.execution_attempt_id,
+            plan_digest: holder.plan_digest,
             grant_ref: MessageField::some(grant_ref()),
         }))),
         fact: Some(connection_audit_fact::Fact::Accepted(Box::new(ConnectionUseAccepted {
@@ -179,6 +196,9 @@ fn grant_record() -> ConnectionGrantRecord {
         grant: ConnectionGrant {
             grant_id: reference.grant_id.clone(),
             terms: MessageField::some(ConnectionGrantTerms {
+                holder: Some(connection_grant_terms::Holder::SessionAttempt(Box::new(
+                    session_attempt(),
+                ))),
                 connection_ref: MessageField::some(connection_ref()),
                 resource_parent: reference.resource_parent.clone(),
                 ..Default::default()

@@ -233,6 +233,7 @@ impl BrokerAdmission for FixtureAdmission {
                 ..Default::default()
             }
             .into(),
+            workload_use: Default::default(),
             delegated_use: Default::default(),
             connection_ref: Default::default(),
             authorization_generation: 1,

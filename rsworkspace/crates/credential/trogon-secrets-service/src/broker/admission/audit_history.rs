@@ -18,6 +18,7 @@ use std::future::Future;
 use std::time::SystemTime;
 
 use trogon_connection_audit::{AuditAuthorization, AuditReadError, AuditReadQuery, AuditedFact, ConnectionAuditReader};
+use trogonai_proto::connections::grants::v1alpha1::connection_grant_terms::Holder;
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptRef, ConnectionRef, InvocationId, PrincipalId,
 };
@@ -277,19 +278,29 @@ where
             .as_option()
             .cloned()
             .ok_or(AdmissionError::Denied("audit grant"))?;
+        let authorization = match terms.holder.as_ref() {
+            Some(Holder::Workload(holder)) => AuditAuthorization::Workload(super::workload::audited_use(
+                holder,
+                &query.grant_ref,
+                &query.tenant_id,
+            )?),
+            Some(Holder::SessionAttempt(_)) => AuditAuthorization::Granted(query.grant_ref.clone()),
+            None => return Err(AdmissionError::Denied("audit grant holder")),
+        };
         let read = AuditReadQuery::new(
             query.tenant_id.clone(),
             query.invocation_id.clone(),
-            AuditAuthorization::Granted(query.grant_ref.clone()),
+            authorization.clone(),
             correlation,
-            Some(connection),
+            Some(connection.clone()),
         )
         .map_err(|_| AdmissionError::Denied("audit query"))?;
         let audited = self.audit.accepted(read).await.map_err(map_read)?;
         let ack = audited.acknowledgement;
         if ack.key().tenant() != &query.tenant_id
             || ack.key().invocation() != &query.invocation_id
-            || ack.key().authorization().grant_ref() != Some(&query.grant_ref)
+            || ack.key().authorization() != &authorization
+            || ack.key().connection() != &connection
             || ack.key().correlation() != &query.correlation_id
             || receipt.is_some_and(|receipt| {
                 receipt.event_id != ack.event_id()

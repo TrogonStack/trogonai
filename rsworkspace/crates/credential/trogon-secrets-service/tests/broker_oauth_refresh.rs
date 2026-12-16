@@ -516,6 +516,7 @@ impl BrokerAdmission for FixtureAdmission {
                 ..Default::default()
             }),
             delegated_use: Default::default(),
+            workload_use: Default::default(),
             connection_ref: MessageField::some(ConnectionRef {
                 connection_id: MessageField::some(ConnectionId {
                     value: "connection-1".to_owned(),
