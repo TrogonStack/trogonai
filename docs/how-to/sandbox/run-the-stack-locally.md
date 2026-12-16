@@ -59,7 +59,9 @@ The Docker worker starts an egress proxy container next to every sandbox and ref
 docker build -f devops/docker/images/trogon-sandbox-egress-proxy/Dockerfile -t trogon-sandbox-egress-proxy:dev .
 ```
 
-Then start the stack with `cargo run -p trogon-sandbox-dev -- --worker docker`. Pass `--egress-proxy-image <image>` to use another image, for example one a deployment already pulls.
+On a host with rootless Podman and no Docker CLI, build with `podman build` and the same arguments, and point the worker at Podman's API socket before you start the stack, for example `export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock` after `systemctl --user enable --now podman.socket`.
+
+Then, from `rsworkspace/`, start the stack with `cargo run -p trogon-sandbox-dev -- --worker docker`. Pass `--egress-proxy-image <image>` to use another image, for example one a deployment already pulls.
 
 ## Flags
 
