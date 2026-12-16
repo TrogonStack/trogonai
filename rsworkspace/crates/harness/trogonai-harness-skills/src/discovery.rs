@@ -377,41 +377,30 @@ enum Inspection {
     Oversized,
 }
 
-/// What discovery makes of the skill file at `path`: the name it would
-/// advertise, or why it would skip the file. `None` when nothing is there, so
-/// the directory is not a skill at all.
+/// Why discovery would skip the skill file at `path`, or `None` when it would
+/// load it.
 ///
 /// This is the verdict discovery itself reaches for one `SKILL.md` once its
-/// candidate directory is open, so a checker that reports skipped skills or
-/// repeated names agrees with the loader about that file. It does not judge
-/// the directory (a linked candidate outside its read authority).
-/// `fallback_name` is the candidate directory's own name.
-pub async fn skill_file_verdict(
-    files: &dyn FileSystem,
-    path: &Path,
-    fallback_name: &str,
-) -> Option<Result<SkillName, SkillDiagnosticCause>> {
-    match skill_file_entry(files, path).await {
-        SkillFileEntry::Regular => {}
-        SkillFileEntry::Absent => return None,
-        SkillFileEntry::NotRegular => return Some(Err(SkillDiagnosticCause::Unreadable)),
-    }
-    Some(match inspect_skill_file(files, path, fallback_name).await {
-        Inspection::Valid { name, .. } => Ok(name),
-        Inspection::Invalid(cause) => Err(SkillDiagnosticCause::InvalidMetadata(cause)),
-        Inspection::Unreadable => Err(SkillDiagnosticCause::Unreadable),
-        Inspection::Oversized => Err(SkillDiagnosticCause::Oversized),
-    })
-}
-
-/// Why discovery would skip the skill file at `path`, or `None` when it would
-/// load it or there is nothing there. See [`skill_file_verdict`].
+/// candidate directory is open, so a checker that reports skipped skills
+/// agrees with the loader about that file. It does not judge the directory
+/// (a linked candidate outside its read authority). `fallback_name` is the
+/// candidate directory's own name.
 pub async fn skill_file_refusal(
     files: &dyn FileSystem,
     path: &Path,
     fallback_name: &str,
 ) -> Option<SkillDiagnosticCause> {
-    skill_file_verdict(files, path, fallback_name).await?.err()
+    match skill_file_entry(files, path).await {
+        SkillFileEntry::Regular => {}
+        SkillFileEntry::Absent => return None,
+        SkillFileEntry::NotRegular => return Some(SkillDiagnosticCause::Unreadable),
+    }
+    match inspect_skill_file(files, path, fallback_name).await {
+        Inspection::Valid { .. } => None,
+        Inspection::Invalid(cause) => Some(SkillDiagnosticCause::InvalidMetadata(cause)),
+        Inspection::Unreadable => Some(SkillDiagnosticCause::Unreadable),
+        Inspection::Oversized => Some(SkillDiagnosticCause::Oversized),
+    }
 }
 
 /// What the name `SKILL.md` itself is, before anything is read through it.

@@ -257,7 +257,11 @@ fn a_named_directory_lints_only_the_skill_files_the_loader_reads() {
 
     let report = explicit(&fs, "/w/.agents/skills");
     assert_eq!(
-        report.documents.iter().map(|d| d.path.display().to_string()).collect::<Vec<_>>(),
+        report
+            .documents
+            .iter()
+            .map(|d| d.path.display().to_string())
+            .collect::<Vec<_>>(),
         [".agents/skills/x/SKILL.md"]
     );
     assert_eq!(
@@ -342,5 +346,55 @@ fn a_duplicate_is_reported_even_when_only_one_of_the_files_is_named() {
     assert_eq!(
         codes(&explicit(&fs, "/w/skills/ship/SKILL.md")),
         [("skills/ship/SKILL.md".to_owned(), Code::DuplicateSkill)]
+    );
+}
+
+#[test]
+fn a_skill_named_through_dot_dot_is_judged_where_it_really_is() {
+    let fs = MemoryFileSystem::new().with_file("/w/.agents/skills/x/SKILL.md", "---\nname: x\n");
+    assert_eq!(
+        codes(&explicit(&fs, "/w/docs/../.agents/skills/x/SKILL.md")),
+        [(".agents/skills/x/SKILL.md".to_owned(), Code::InvalidSkill)]
+    );
+    assert_eq!(
+        codes(&explicit(&fs, ".agents/skills/./x/../x/SKILL.md")),
+        [(".agents/skills/x/SKILL.md".to_owned(), Code::InvalidSkill)]
+    );
+}
+
+#[test]
+fn a_path_that_climbs_out_of_the_workspace_is_refused() {
+    let fs = MemoryFileSystem::new().with_file("/w/.agents/skills/x/SKILL.md", "---\nname: x\n---\nbody\n");
+    let result = block_on(lint_workspace(
+        &fs,
+        Path::new("/w"),
+        &[PathBuf::from("../w/.agents/skills/x/SKILL.md")],
+        Options::default(),
+        GatherLimits::default(),
+    ));
+    assert!(matches!(result, Err(GatherError::OutsideWorkspace(_))), "{result:?}");
+}
+
+#[test]
+fn a_skill_link_the_loader_refuses_is_not_a_duplicate() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/.agents/skills/ship/SKILL.md", "---\nname: ship\n---\nbody\n")
+        .with_file("/elsewhere/ship/SKILL.md", "---\nname: ship\n---\nbody\n")
+        .with_directory("/w/.claude/skills")
+        .with_link("/w/.claude/skills/ship", "/elsewhere/ship");
+    let discovery = block_on(trogonai_harness_skills::load_visible_skills(
+        &fs,
+        Some(Path::new("/w")),
+        None,
+        Path::new("/managed"),
+        &trogonai_harness_skills::ROOT_POLICY,
+    ));
+    assert_eq!(discovery.skills.len(), 1, "{discovery:?}");
+    assert!(
+        !codes(&lint_memory(&fs))
+            .iter()
+            .any(|(_, code)| *code == Code::DuplicateSkill),
+        "{:?}",
+        codes(&lint_memory(&fs))
     );
 }

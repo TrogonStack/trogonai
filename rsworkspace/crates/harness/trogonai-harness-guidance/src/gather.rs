@@ -12,14 +12,15 @@ use std::path::{Path, PathBuf};
 use trogonai_harness_host::fs::{FileSystem, FsError};
 use trogonai_harness_skills::roots::WORKSPACE_ROOTS;
 use trogonai_harness_skills::{
-    DEFAULT_SKILL_RESOURCE, SkillDiagnosticCause, skill_file_refusal, skill_file_verdict, workspace_skill_file_source,
+    DEFAULT_SKILL_RESOURCE, RootPolicy, SkillDiagnosticCause, load_visible_skills, skill_file_refusal,
+    workspace_skill_file_source,
 };
 
-use crate::check::{Options, Report, lint, probes};
+use crate::check::{Options, Report, fold, lint, probes};
 use crate::constants::{ALWAYS_IGNORED, MISE_CONFIGS, MISE_TASK_DIRS};
 use crate::facts::{
-    DuplicateSkill, Known, PackageManager, WorkspaceFacts, cargo_package_name, cargo_workspace_members, gitignore_roots,
-    mise_config_tasks, mise_file_task_name, package_scripts,
+    DuplicateSkill, Known, PackageManager, WorkspaceFacts, cargo_package_name, cargo_workspace_members,
+    gitignore_roots, mise_config_tasks, mise_file_task_name, package_scripts,
 };
 use crate::scan::{Document, DocumentKind, Reference, Runner};
 
@@ -158,7 +159,7 @@ pub async fn gather(
         documents.push(Document::from_bytes(relative, kind, bytes));
     }
 
-    facts.duplicate_skills = duplicate_skills(fs, root, &catalog).await;
+    facts.duplicate_skills = duplicate_skills(fs, root).await;
 
     for probe in probes(&documents) {
         let exists = fs.entry_exists(&root.join(&probe)).await.unwrap_or(false);
@@ -218,9 +219,9 @@ pub async fn gather(
 /// `path` relative to `root`, accepting either form.
 fn relative_to(root: &Path, path: &Path) -> Option<PathBuf> {
     if path.is_absolute() {
-        path.strip_prefix(root).ok().map(Path::to_path_buf)
+        path.strip_prefix(root).ok().and_then(fold)
     } else {
-        Some(path.to_path_buf())
+        fold(path)
     }
 }
 
@@ -332,29 +333,27 @@ async fn loader_skill_files(fs: &dyn FileSystem, root: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// The skills among `catalog` whose name another skill there also has.
+/// The skills the loader keeps whose name another kept skill also has.
 ///
-/// The loader advertises every skill it accepts, and only collapses two
-/// candidates that are the same directory reached by two links, as
-/// `.claude/skills` is often a link to `.agents/skills`. This does the same,
-/// so a linked root is not a duplicate of itself.
-async fn duplicate_skills(fs: &dyn FileSystem, root: &Path, catalog: &[PathBuf]) -> BTreeMap<PathBuf, DuplicateSkill> {
-    let mut seen_directories: BTreeSet<PathBuf> = BTreeSet::new();
+/// This asks the loader itself: it checks each linked root and skill against
+/// its read authority and collapses a directory reached by two links, as
+/// `.claude/skills` is often a link to `.agents/skills`. Only the workspace's
+/// own skill roots count, so the walk stops at `root`.
+async fn duplicate_skills(fs: &dyn FileSystem, root: &Path) -> BTreeMap<PathBuf, DuplicateSkill> {
+    let policy = RootPolicy {
+        workspace_roots: &WORKSPACE_ROOTS,
+        managed_root_source: None,
+        global_roots: &[],
+    };
+    let discovery = load_visible_skills(fs, Some(root), root.parent(), root, &policy).await;
     let mut by_name: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
-    for relative in catalog {
-        let directory = relative.parent().unwrap_or(Path::new(""));
-        let fallback_name = file_name(directory);
-        let Some(Ok(name)) = skill_file_verdict(fs, &root.join(relative), &fallback_name).await else {
-            continue;
-        };
-        let same_directory = match fs.canonicalize(&root.join(directory)).await {
-            Ok(canonical) => !seen_directories.insert(canonical),
-            Err(_) => false,
-        };
-        if same_directory {
-            continue;
+    for skill in &discovery.skills {
+        if let Ok(directory) = skill.path().strip_prefix(root) {
+            by_name
+                .entry(skill.name().as_str().to_owned())
+                .or_default()
+                .push(directory.join(DEFAULT_SKILL_RESOURCE));
         }
-        by_name.entry(name.as_str().to_owned()).or_default().push(relative.clone());
     }
     let mut out = BTreeMap::new();
     for (name, paths) in by_name {

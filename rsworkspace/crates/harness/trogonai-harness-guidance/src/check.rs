@@ -413,8 +413,14 @@ fn resolve(base: &Path, relative: &str) -> Option<PathBuf> {
     } else {
         base.join(relative)
     };
+    fold(&joined)
+}
+
+/// `path` with `.` and `..` folded. `None` when it would leave its start or is
+/// rooted.
+pub(crate) fn fold(path: &Path) -> Option<PathBuf> {
     let mut out = PathBuf::new();
-    for component in joined.components() {
+    for component in path.components() {
         match component {
             Component::Normal(part) => out.push(part),
             Component::CurDir => {}

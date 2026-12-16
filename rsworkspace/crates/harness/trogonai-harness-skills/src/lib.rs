@@ -57,7 +57,7 @@ pub use diagnostic::{
 };
 pub use discovery::{
     SkillCandidateOpening, SkillDiscovery, load_visible_skills, load_visible_skills_with_authorities,
-    open_validated_skill_candidate, open_validated_skill_candidate_with_authorities, skill_file_refusal, skill_file_verdict,
+    open_validated_skill_candidate, open_validated_skill_candidate_with_authorities, skill_file_refusal,
 };
 pub use display::{CONTENT_NAME_PREFIX, display_name_from_output};
 pub use install::{
