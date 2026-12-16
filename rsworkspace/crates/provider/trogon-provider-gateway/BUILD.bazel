@@ -1,3 +1,10 @@
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate()
+
+copy_to_bin(
+    name = "readme",
+    srcs = ["README.md"],
+    visibility = ["//docs:__pkg__"],
+)
