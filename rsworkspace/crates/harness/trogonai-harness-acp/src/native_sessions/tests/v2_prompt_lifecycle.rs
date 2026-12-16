@@ -369,6 +369,32 @@ fn a_prompt_of_only_spaces_is_refused_before_the_model_and_the_session_still_ans
 }
 
 #[test]
+fn a_prompt_with_no_block_is_refused_before_the_model_and_the_session_still_answers_the_next_one() {
+    for version in [ProtocolVersion::V1, ProtocolVersion::V2] {
+        let provider = Arc::new(CountsRequests::default());
+        let (mut state, sink, backend) = connection(version, provider.clone());
+
+        let frames = prompt(&mut state, &sink, &backend, json!([]));
+
+        let answers = answers_to_prompt(&frames);
+        assert_eq!(answers.len(), 1, "{version:?}: {frames:#?}");
+        assert_eq!(answers[0]["error"]["code"], error_code::INVALID_PARAMS, "{version:?}");
+        assert_eq!(
+            provider.requests.load(Ordering::SeqCst),
+            0,
+            "{version:?}: no model call"
+        );
+
+        let frames = prompt(&mut state, &sink, &backend, json!([{"type": "text", "text": "hello"}]));
+
+        let answers = answers_to_prompt(&frames);
+        assert_eq!(answers.len(), 1, "{version:?}: {frames:#?}");
+        assert!(answers[0]["error"].is_null(), "{version:?}: {frames:#?}");
+        assert_eq!(provider.requests.load(Ordering::SeqCst), 1, "{version:?}");
+    }
+}
+
+#[test]
 fn blank_text_beside_a_resource_link_still_runs_a_turn() {
     let provider = Arc::new(CountsRequests::default());
     let (mut state, sink, backend) = connection(ProtocolVersion::V1, provider.clone());

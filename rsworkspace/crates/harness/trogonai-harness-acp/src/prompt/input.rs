@@ -382,8 +382,9 @@ pub async fn parse_prompt_input(
 /// # Errors
 ///
 /// [`PromptInputFailure`] when an image block is malformed or too large, when
-/// the blocks say nothing but whitespace, and for a version 2 prompt with no
-/// block or with a block of a type this agent did not advertise.
+/// the blocks say nothing but whitespace or there are none (unless the prompt
+/// carries on an open turn), and for a version 2 prompt with a block of a type
+/// this agent did not advertise.
 pub async fn parse_prompt_input_with_first_image_id(
     version: ProtocolVersion,
     files: &dyn FileSystem,
@@ -396,9 +397,6 @@ pub async fn parse_prompt_input_with_first_image_id(
     if version == ProtocolVersion::V2 {
         check_v2_content(params)?;
     }
-    let Some(object) = params.and_then(serde_json::Value::as_object) else {
-        return Ok(ParsedPromptInput::default());
-    };
     let extension_flag = |member| {
         crate::wire::trogonai::meta_field(params, member)
             .and_then(serde_json::Value::as_bool)
@@ -406,9 +404,23 @@ pub async fn parse_prompt_input_with_first_image_id(
     };
     let continue_recovery = extension_flag("continueRecovery");
     let fresh_output = extension_flag("freshOutput");
+    // A recovery asks to carry on a turn that is already open, so it has
+    // nothing new to say; every other prompt needs something to read.
+    let carries_on_open_turn = continue_recovery || extension_flag("journalResume");
 
-    let Some(blocks) = object.get("prompt").and_then(serde_json::Value::as_array) else {
-        return Ok(ParsedPromptInput::empty(continue_recovery, fresh_output));
+    let blocks = params
+        .and_then(serde_json::Value::as_object)
+        .and_then(|object| object.get("prompt"))
+        .and_then(serde_json::Value::as_array);
+    let Some(blocks) = blocks.filter(|blocks| !blocks.is_empty()) else {
+        // An empty list, a missing one and one that is not a list all read as
+        // an empty message, which would start a turn on nothing and leave the
+        // model to pick a task of its own.
+        return if carries_on_open_turn {
+            Ok(ParsedPromptInput::empty(continue_recovery, fresh_output))
+        } else {
+            Err(PromptInputFailure::BlankPrompt)
+        };
     };
 
     let mut text = String::new();
@@ -528,9 +540,7 @@ pub async fn parse_prompt_input_with_first_image_id(
         pending_images,
         ..ParsedPromptInput::default()
     };
-    // Version 1 still reads a prompt with no block as an empty message, so
-    // only blocks that turned out to say nothing are refused here.
-    if !blocks.is_empty() && !continue_recovery && parsed.says_nothing() {
+    if !carries_on_open_turn && parsed.says_nothing() {
         return Err(PromptInputFailure::BlankPrompt);
     }
     Ok(parsed)

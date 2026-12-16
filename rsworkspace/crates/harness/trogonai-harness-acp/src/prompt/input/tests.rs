@@ -37,8 +37,29 @@ fn a_version_two_prompt_needs_a_content_block() {
             "{params}"
         );
     }
-    // Version 1 reads the same as an empty message.
-    assert_eq!(parse(&empty_fs(), json!({"sessionId": "s1", "prompt": []})).text, "");
+}
+
+#[test]
+fn a_version_one_prompt_with_no_block_is_refused_unless_it_carries_on_an_open_turn() {
+    for params in [
+        json!({"sessionId": "s1"}),
+        json!({"sessionId": "s1", "prompt": []}),
+        json!({"sessionId": "s1", "prompt": "hello"}),
+    ] {
+        assert_eq!(
+            block_on(parse_prompt_input(&empty_fs(), Some(&params))).map(|parsed| parsed.text),
+            Err(PromptInputFailure::BlankPrompt),
+            "{params}"
+        );
+    }
+    assert_eq!(
+        block_on(parse_prompt_input(&empty_fs(), None)).map(|parsed| parsed.text),
+        Err(PromptInputFailure::BlankPrompt)
+    );
+    for meta in [json!({"continueRecovery": true}), json!({"journalResume": true})] {
+        let params = json!({"sessionId": "s1", "prompt": [], "_meta": {"trogonai": meta}});
+        assert_eq!(parse(&empty_fs(), params).text, "");
+    }
 }
 
 #[test]
@@ -92,18 +113,6 @@ fn several_text_blocks_are_joined_by_newlines() {
         ]}),
     );
     assert_eq!("Hello\nWorld", parsed.text);
-}
-
-#[test]
-fn a_frame_with_no_prompt_and_one_with_an_empty_prompt_both_say_nothing() {
-    assert_eq!("", parse(&empty_fs(), json!({"sessionId": "s1"})).text);
-    assert_eq!("", parse(&empty_fs(), json!({"sessionId": "s1", "prompt": []})).text);
-    assert_eq!(
-        "",
-        block_on(parse_prompt_input(&empty_fs(), None))
-            .expect("valid prompt")
-            .text
-    );
 }
 
 #[test]
