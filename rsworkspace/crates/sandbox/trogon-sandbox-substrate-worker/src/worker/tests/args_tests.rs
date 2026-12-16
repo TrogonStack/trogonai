@@ -204,3 +204,20 @@ fn the_minimum_protocol_override_is_parsed_once_into_the_configuration() -> Test
     );
     Ok(())
 }
+
+#[test]
+fn the_nats_creds_file_is_optional() -> TestResult {
+    let args = parse(&["--allow-insecure-router"])?;
+    assert_eq!(args.nats_creds_file, None);
+
+    let args = parse(&[
+        "--allow-insecure-router",
+        "--nats-creds-file",
+        "/var/run/nats/user.creds",
+    ])?;
+    assert_eq!(
+        args.nats_creds_file.as_deref(),
+        Some(std::path::Path::new("/var/run/nats/user.creds"))
+    );
+    Ok(())
+}

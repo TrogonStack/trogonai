@@ -37,6 +37,11 @@ pub struct WorkerArgs {
     #[arg(long, env = "SANDBOX_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     pub nats_url: String,
 
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "SANDBOX_NATS_CREDS_FILE")]
+    pub nats_creds_file: Option<PathBuf>,
+
     /// `ate-api-server` gRPC address. TLS trust and the caller's identity are configured
     /// separately: see `--tls-ca-file` and `--bearer-token-file`.
     #[arg(long, env = "SANDBOX_SUBSTRATE_API_ENDPOINT")]

@@ -20,7 +20,7 @@ pub enum ServeError {
     Connect {
         url: String,
         #[source]
-        source: async_nats::ConnectError,
+        source: trogon_sandbox_protocol::NatsConnectError,
     },
     /// The size class table is not valid.
     #[error("invalid --size-class {value:?}: {source}")]
