@@ -18,6 +18,11 @@ build the harness components with
 `MISE_DISABLE_TOOLS="helm,aqua:helm/helm,npm:skills" mise run harness:components`.
 CLI and TUI tests that register file tools need those components.
 
+The `trogonai-harness-agent` tests need only the ten file tool components: build them
+with `mise run harness:file-tool-components`. Without them a cargo run reports those
+tests as ignored; the pull request job sets `TROGONAI_REQUIRE_TOOL_COMPONENTS=1`,
+which fails the build instead.
+
 When an experiment or benchmark compares conditions, follow the
 [run controlled experiments](.agents/skills/run-controlled-experiments/SKILL.md)
 skill and the Measurements section of `experiments/README.md`.
