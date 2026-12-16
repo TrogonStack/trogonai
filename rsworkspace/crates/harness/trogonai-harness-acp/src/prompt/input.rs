@@ -382,8 +382,9 @@ pub async fn parse_prompt_input(
 /// # Errors
 ///
 /// [`PromptInputFailure`] when an image block is malformed or too large, when
-/// the blocks say nothing but whitespace, and for a version 2 prompt with no
-/// block or with a block of a type this agent did not advertise.
+/// the blocks say nothing but whitespace or there are none (unless the prompt
+/// continues a recovery), and for a version 2 prompt with a block of a type
+/// this agent did not advertise.
 pub async fn parse_prompt_input_with_first_image_id(
     version: ProtocolVersion,
     files: &dyn FileSystem,
@@ -396,9 +397,7 @@ pub async fn parse_prompt_input_with_first_image_id(
     if version == ProtocolVersion::V2 {
         check_v2_content(params)?;
     }
-    let Some(object) = params.and_then(serde_json::Value::as_object) else {
-        return Ok(ParsedPromptInput::default());
-    };
+    require_prompt_blocks(version, params)?;
     let extension_flag = |member| {
         crate::wire::trogonai::meta_field(params, member)
             .and_then(serde_json::Value::as_bool)
@@ -407,7 +406,9 @@ pub async fn parse_prompt_input_with_first_image_id(
     let continue_recovery = extension_flag("continueRecovery");
     let fresh_output = extension_flag("freshOutput");
 
-    let Some(blocks) = object.get("prompt").and_then(serde_json::Value::as_array) else {
+    let Some(blocks) = prompt_blocks(params).filter(|blocks| !blocks.is_empty()) else {
+        // Only a recovery gets here: it carries on a turn that is already
+        // open, so it has nothing new to say.
         return Ok(ParsedPromptInput::empty(continue_recovery, fresh_output));
     };
 
@@ -528,12 +529,43 @@ pub async fn parse_prompt_input_with_first_image_id(
         pending_images,
         ..ParsedPromptInput::default()
     };
-    // Version 1 still reads a prompt with no block as an empty message, so
-    // only blocks that turned out to say nothing are refused here.
-    if !blocks.is_empty() && !continue_recovery && parsed.says_nothing() {
+    if !continue_recovery && parsed.says_nothing() {
         return Err(PromptInputFailure::BlankPrompt);
     }
     Ok(parsed)
+}
+
+fn prompt_blocks(params: Option<&serde_json::Value>) -> Option<&Vec<serde_json::Value>> {
+    params?.get("prompt")?.as_array()
+}
+
+/// Refuses a prompt that carries no block unless it asks to carry on an open
+/// recovery, which has nothing new to say.
+///
+/// An empty list, a missing one and one that is not a list would all read as
+/// an empty message, start a turn on nothing and leave the model to pick a
+/// task of its own. It needs no file access, so the server calls it before it
+/// admits the operation or journals the input, and the refused prompt leaves
+/// no trace.
+///
+/// # Errors
+///
+/// [`PromptInputFailure::EmptyPrompt`] for a version 2 prompt and
+/// [`PromptInputFailure::BlankPrompt`] for a version 1 prompt with no block.
+pub(crate) fn require_prompt_blocks(
+    version: ProtocolVersion,
+    params: Option<&serde_json::Value>,
+) -> Result<(), PromptInputFailure> {
+    let recovery = crate::wire::trogonai::meta_field(params, "continueRecovery")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    if recovery || prompt_blocks(params).is_some_and(|blocks| !blocks.is_empty()) {
+        return Ok(());
+    }
+    Err(match version {
+        ProtocolVersion::V1 => PromptInputFailure::BlankPrompt,
+        ProtocolVersion::V2 => PromptInputFailure::EmptyPrompt,
+    })
 }
 
 /// What version 2 refuses that version 1 skips: a prompt with no block, and

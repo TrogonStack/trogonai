@@ -3103,6 +3103,11 @@ pub(crate) async fn start_prompt<Transport: 'static>(
         (settings.mode.clone(), settings.permission_mode)
     };
     let version = state.connection.borrow().protocol_version;
+    // Before the operation is admitted and the input journaled, so a refused
+    // prompt leaves nothing behind that a retry or a resume could run.
+    if let Err(failure) = crate::prompt::input::require_prompt_blocks(version, msg.params.as_ref()) {
+        return write_error(state, msg, error_code::INVALID_PARAMS, failure.to_string());
+    }
     let operation = match prompt_operation(version, msg.params.as_ref(), &mode, permission_mode) {
         Ok(operation) => operation,
         Err(message) => return write_error(state, msg, error_code::INVALID_PARAMS, message),
