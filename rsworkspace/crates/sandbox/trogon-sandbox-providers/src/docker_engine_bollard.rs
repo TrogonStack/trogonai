@@ -96,8 +96,10 @@ impl BollardEngine {
         &self.client
     }
 
-    /// Asks the daemon for a container with a CPU limit from an image that does not exist. A daemon that cannot set
-    /// the limit refuses with a `NanoCPUs` error; any other refusal than "no such image" is a real failure. A daemon
+    /// Asks the daemon for a container with a CPU limit from an image that does not exist. Docker checks the limit
+    /// before the image and refuses with a `NanoCPUs` error when it cannot set one; any other refusal than "no such
+    /// image" is a real failure. Podman looks up the image first, so its 404 only says the daemon did not refuse the
+    /// limit up front; on cgroup v2 it passes the limit to the OCI runtime rather than dropping it (#2948). A daemon
     /// that creates the container anyway has accepted the limit, so the probe removes it and reports support.
     async fn probe_cpu_limit(&self) -> Result<bool, DockerError> {
         let body = ContainerCreateBody {
