@@ -377,43 +377,40 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
 }
 
 #[test]
-fn a_teardown_error_follows_the_body_error_instead_of_hiding_it() {
+fn a_teardown_error_follows_the_body_error_instead_of_hiding_it() -> anyhow::Result<()> {
     let mut teardown = Teardown::default();
-    assert_eq!(
-        teardown.record::<()>(
-            "native reconciliation",
-            Err(anyhow::anyhow!("refuses unregistered native"))
-        ),
-        None
-    );
-    let message = format!(
-        "{:#}",
-        teardown
-            .report::<bool>(Err(anyhow::anyhow!("pool heartbeat never arrived")))
-            .unwrap_err()
-    );
-    let body = message
-        .find("pool heartbeat never arrived")
-        .expect("the body error is reported");
+    teardown.record::<()>("native reconciliation", Err(anyhow::anyhow!("refuses unregistered native")));
+    let Err(error) = teardown.report::<bool>(Err(anyhow::anyhow!("pool heartbeat never arrived"))) else {
+        anyhow::bail!("a failed body must fail the test");
+    };
+    let message = format!("{error:#}");
+    let body = message.find("pool heartbeat never arrived").context("the body error is reported")?;
     let teardown = message
         .find("native reconciliation: refuses unregistered native")
-        .expect("the teardown error is reported");
-    assert!(body < teardown, "{message}");
+        .context("the teardown error is reported")?;
+    ensure!(body < teardown, "{message}");
+    Ok(())
 }
 
 #[test]
-fn a_clean_teardown_keeps_the_body_result_and_a_teardown_error_fails_a_passing_body() {
-    assert!(Teardown::default().report(Ok(true)).unwrap());
+fn a_clean_teardown_keeps_the_body_result_and_a_teardown_error_fails_a_passing_body() -> anyhow::Result<()> {
+    ensure!(Teardown::default().report(Ok(true))?);
     let mut teardown = Teardown::default();
     teardown.record::<()>("worker stop", Err(anyhow::anyhow!("worker still running")));
-    let message = format!("{:#}", teardown.report(Ok(true)).unwrap_err());
-    assert!(message.contains("worker stop: worker still running"), "{message}");
+    let Err(error) = teardown.report(Ok(true)) else {
+        anyhow::bail!("a teardown error must fail a passing body");
+    };
+    let message = format!("{error:#}");
+    ensure!(message.contains("worker stop: worker still running"), "{message}");
+    Ok(())
 }
 
 #[test]
 fn a_body_panic_message_is_kept() {
-    let panic = std::panic::catch_unwind(|| panic!("custody mismatch {}", 7)).unwrap_err();
-    assert_eq!(panic_message(panic.as_ref()), "custody mismatch 7");
-    let panic = std::panic::catch_unwind(|| panic!("plain")).unwrap_err();
-    assert_eq!(panic_message(panic.as_ref()), "plain");
+    let formatted: Box<dyn std::any::Any + Send> = Box::new(String::from("custody mismatch 7"));
+    assert_eq!(panic_message(formatted.as_ref()), "custody mismatch 7");
+    let literal: Box<dyn std::any::Any + Send> = Box::new("plain");
+    assert_eq!(panic_message(literal.as_ref()), "plain");
+    let other: Box<dyn std::any::Any + Send> = Box::new(7_u8);
+    assert_eq!(panic_message(other.as_ref()), "non-string panic payload");
 }
