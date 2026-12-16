@@ -1,4 +1,4 @@
-//! Signs a single finite Responses request for the trusted Session relay.
+//! Signs a single finite model request for the trusted Session relay.
 //! The HTTP_PROXY grant selects the destination and the credential in custody.
 
 mod constants;
@@ -16,8 +16,11 @@ use trogon_connector_relay::{RelayConfirmationKey, RelayFetch, RelayFetchClient,
 use trogonai_harness_types::ProviderCompletion;
 use trogonai_proto::connections::types::v1alpha1::{ConnectionGrantRef, InvocationId, ProxyBindingId};
 
-use super::super::{constants::MAX_LIFETIME, invocation::PrimaryInvocation};
-use crate::provider_connection::validation::issuer::is_dated_model;
+use super::super::{
+    constants::{ANTHROPIC_VERSION, MAX_LIFETIME},
+    invocation::PrimaryInvocation,
+};
+use super::PersonalProtocol;
 use transport::OneShotHttps;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -140,16 +143,18 @@ impl OAuthRelay {
         &self,
         invocation: &PrimaryInvocation<'_>,
         model: &str,
+        protocol: PersonalProtocol,
     ) -> Result<ProviderCompletion, RelayError> {
-        if !is_dated_model(model) || model.len() > 512 {
-            return Err(RelayError::Request);
-        }
         invocation.check_size().map_err(|_| RelayError::Request)?;
         invocation
-            .check_profile(model, false)
+            .check_oauth(model, protocol)
             .map_err(|_| RelayError::Request)?;
         let now = SystemTime::now();
         let (created_at, expires_at) = proof_window(now, self.expires_at)?;
+        let mut headers = vec![("accept".to_owned(), "application/json".to_owned())];
+        if protocol == PersonalProtocol::Messages {
+            headers.push(("anthropic-version".to_owned(), ANTHROPIC_VERSION.to_owned()));
+        }
         let request = RelayFetch {
             grant_ref: self.grant_ref.clone(),
             binding_id: self.binding_id.clone(),
@@ -157,9 +162,9 @@ impl OAuthRelay {
                 value: invocation.id.to_string(),
             },
             method: "POST".to_owned(),
-            path_and_query: "/v1/responses".to_owned(),
+            path_and_query: protocol.path().to_owned(),
             content_type: "application/json".to_owned(),
-            headers: vec![("accept".to_owned(), "application/json".to_owned())],
+            headers,
             body: invocation.body.to_vec(),
             created_at,
             expires_at,
@@ -173,7 +178,7 @@ impl OAuthRelay {
         if SystemTime::now() >= self.expires_at {
             return Err(RelayError::OutcomeUnknown);
         }
-        response::assistant_text(reply, model)
+        response::assistant_text(reply, model, protocol)
     }
 }
 

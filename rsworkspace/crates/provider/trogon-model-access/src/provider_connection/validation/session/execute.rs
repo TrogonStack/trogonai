@@ -1,6 +1,7 @@
 //! A caller may propose a turn against an already approved Session. The
 //! deployment owns the Session, route, writer, journal and host component.
 
+use crate::provider_connection::constants::MAX_TURN_PROMPT_BYTES;
 use std::sync::Arc;
 
 use buffa::Message as _;
@@ -137,7 +138,13 @@ where
         access: &ApprovedPrimaryAccess,
         host: &TurnHost,
         product: &[u8; 32],
-    ) -> Result<trogon_session_plan::CombinedLease<L::Lease, ApprovalLease>, TurnError>
+    ) -> Result<
+        (
+            (String, String),
+            trogon_session_plan::CombinedLease<L::Lease, ApprovalLease>,
+        ),
+        TurnError,
+    >
     where
         S: StreamRead<SessionKey>,
         A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
@@ -166,7 +173,12 @@ where
             .authorize(&access.reader, &route)
             .await?
             .ok_or(TurnError::Denied)?;
-        Ok(trogon_session_plan::CombinedLease::new(launch, approval))
+        let plan = route.identity();
+        let key = (
+            plan.project_id().value.clone(),
+            plan.primary().route.connection_id.value.clone(),
+        );
+        Ok((key, trogon_session_plan::CombinedLease::new(launch, approval)))
     }
 
     async fn check_turn_route(&self, route: &VerifiedReadyRoute, request: TurnRequest<'_>) -> Result<(), TurnError> {
@@ -219,7 +231,7 @@ where
         F: FnOnce(Arc<dyn HostProviderBackend>, String) -> Fut + Send,
         Fut: Future<Output = Result<(), TurnError>> + Send,
     {
-        if request.id.is_nil() || request.text.trim().is_empty() || request.text.len() > 3072 {
+        if request.id.is_nil() || request.text.trim().is_empty() || request.text.len() > MAX_TURN_PROMPT_BYTES {
             return Err(TurnError::Invalid);
         }
         if caller.person.kind() != trogon_identity_types::PrincipalKind::Person

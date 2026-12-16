@@ -194,7 +194,7 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
                     root: WorkspaceRoot::new("/workspace").unwrap(),
                 },
             };
-            let service = worker.install(&client).await.unwrap();
+            let service = SessionWorker::install(vec![worker], &client).await.unwrap();
             let query = RunSessionTurnRequest {
                 parent_node_id: request.project.into(),
                 connection_id: request.connection.into(),

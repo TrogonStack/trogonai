@@ -78,10 +78,9 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-it('shows the local Claude CLI endpoint separately from managed OAuth and project credentials', () => {
+it('keeps CLI setup out of personal OAuth and project credentials', () => {
   const { request } = setup('bedrock');
-  expect(screen.getByText('trogon-provider-gateway serve-claude --port 8318')).toBeVisible();
-  expect(screen.getByText('ANTHROPIC_BASE_URL=http://127.0.0.1:8318 claude')).toBeVisible();
+  expect(screen.queryByText(/serve-claude|claude auth|ANTHROPIC_BASE_URL/)).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Connect or manage accounts' })).toBeEnabled();
   expect(request).not.toHaveBeenCalled();
 });

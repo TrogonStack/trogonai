@@ -98,5 +98,7 @@ fn oauth_admission_requires_a_finite_non_stored_text_request() {
     assert!(check(false, true, "hello").is_err());
     assert!(check(false, false, " ").is_err());
     assert!(check(false, false, &"x".repeat(3073)).is_err());
-    assert!(PrimaryTarget::OAuthResponses.direct_endpoint().is_err());
+    for protocol in [PersonalProtocol::Responses, PersonalProtocol::Messages] {
+        assert!(PrimaryTarget::OAuth(protocol).direct_endpoint().is_err());
+    }
 }

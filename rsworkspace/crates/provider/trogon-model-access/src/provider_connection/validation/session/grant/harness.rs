@@ -190,13 +190,18 @@ fn encode(
     }
     let bytes = match target {
         PrimaryTarget::Converse(_) => bedrock::request_body(content, PRIMARY_MAX_OUTPUT_TOKENS as u32),
-        PrimaryTarget::Responses | PrimaryTarget::OAuthResponses => serde_json::to_vec(&TextRequest {
-            model,
-            input: content.as_str(),
-            stream: matches!(target, PrimaryTarget::Responses),
-            store: false,
-            max_output_tokens: PRIMARY_MAX_OUTPUT_TOKENS,
-        }),
+        PrimaryTarget::OAuth(super::PersonalProtocol::Messages) => {
+            crate::provider_connection::messages::request_body(model, content)
+        }
+        PrimaryTarget::Responses | PrimaryTarget::OAuth(super::PersonalProtocol::Responses) => {
+            serde_json::to_vec(&TextRequest {
+                model,
+                input: content.as_str(),
+                stream: matches!(target, PrimaryTarget::Responses),
+                store: false,
+                max_output_tokens: PRIMARY_MAX_OUTPUT_TOKENS,
+            })
+        }
     }
     .map_err(|_| unsupported())?;
     if bytes.len() > MAX_BODY_BYTES {
@@ -328,7 +333,7 @@ where
         self.submitted.set(()).map_err(|_| uncertain())?;
         admission.admit().map_err(|_| denied())?;
         let dispatch = async {
-            if matches!(grant.ticket.target, PrimaryTarget::OAuthResponses) {
+            if matches!(grant.ticket.target, PrimaryTarget::OAuth(_)) {
                 let done = grant.dispatch_oauth(&invocation, &proof).await?;
                 return Ok(finite_events(std::future::ready(Ok(done))));
             }
@@ -349,7 +354,7 @@ where
                     &grant.route.identity.primary().route.provider_model.value,
                 )),
                 PrimaryTarget::Converse(_) => Ok(converse_events(Box::pin(bytes))),
-                PrimaryTarget::OAuthResponses => Err(DispatchError::Admission(GrantError::Denied)),
+                PrimaryTarget::OAuth(_) => Err(DispatchError::Admission(GrantError::Denied)),
             }
         };
         let events = timeout_at(deadline, dispatch)

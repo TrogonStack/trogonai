@@ -60,7 +60,19 @@ fn reply_matches_only_the_submitted_scope_and_supported_models() {
     assert!(matches(&turn, &answer));
     answer.model = "openai/gpt-4.1-2025-04-14".into();
     assert!(matches(&turn, &answer));
+    for name in ["claude-sonnet-4-5-20250929", "claude-sonnet-4-6"] {
+        answer.model = format!("anthropic/{name}");
+        assert!(matches(&turn, &answer));
+    }
     for other in [
+        Response {
+            model: "anthropic/claude-latest".into(),
+            ..answer.clone()
+        },
+        Response {
+            model: "anthropic/gpt-4.1-2025-04-14".into(),
+            ..answer.clone()
+        },
         Response {
             parent_node_id: "other".into(),
             ..answer.clone()
@@ -98,4 +110,77 @@ fn reply_matches_only_the_submitted_scope_and_supported_models() {
     }
     answer.text.push('!');
     assert!(!matches(&turn, &answer));
+}
+
+struct AccountLease(tokio::sync::watch::Receiver<bool>);
+
+impl SessionAdmissionLease for AccountLease {
+    type Error = std::io::Error;
+
+    fn require_live(&self) -> Result<(), Self::Error> {
+        (*self.0.borrow())
+            .then_some(())
+            .ok_or_else(|| std::io::ErrorKind::PermissionDenied.into())
+    }
+
+    fn deadline(&self) -> std::time::Instant {
+        std::time::Instant::now() + Duration::from_secs(60)
+    }
+
+    async fn withdrawn(&self) {
+        let _ = self.0.clone().wait_for(|live| !live).await;
+    }
+}
+
+#[test]
+fn switching_accounts_keeps_each_worker_and_approval_independent() {
+    let mut turns = Turns {
+        slots: BTreeMap::new(),
+        stopped: CancellationToken::new(),
+    };
+    let (revoke, first) = tokio::sync::watch::channel(true);
+    let (_owner, second) = tokio::sync::watch::channel(true);
+    let second = Arc::new(AccountLease(second));
+    let key = ("project".into(), "primary".into());
+    turns
+        .register(key.clone(), "first", Arc::new(AccountLease(first)))
+        .unwrap();
+    turns
+        .register(("project".into(), "work".into()), "second", second.clone())
+        .unwrap();
+    assert!(matches!(
+        turns.register(key, "duplicate", second),
+        Err(SettingsError::Policy)
+    ));
+
+    let first = request();
+    let other = Request {
+        connection_id: "work".into(),
+        ..first.clone()
+    };
+    let active = turns.select(&first).unwrap().worker.try_lock().unwrap();
+    assert_eq!(*active, "first");
+    assert!(turns.select(&first).unwrap().worker.try_lock().is_err());
+    assert_eq!(*turns.select(&other).unwrap().worker.try_lock().unwrap(), "second");
+    drop(active);
+
+    revoke.send(false).unwrap();
+    assert!(turns.select(&first).is_err());
+    assert!(
+        turns
+            .select(&Request {
+                parent_node_id: "foreign".into(),
+                ..other.clone()
+            })
+            .is_err()
+    );
+    assert!(
+        turns
+            .select(&Request {
+                connection_id: "unknown".into(),
+                ..first
+            })
+            .is_err()
+    );
+    assert_eq!(*turns.select(&other).unwrap().worker.try_lock().unwrap(), "second");
 }

@@ -1,4 +1,7 @@
+use super::protocol::PersonalProtocol;
 use super::{GrantError, constants::MAX_BODY_BYTES};
+use crate::provider_connection::constants::MAX_TURN_PROMPT_BYTES;
+use crate::provider_connection::messages;
 use sha2::{Digest as _, Sha256};
 use trogonai_harness_gateway::PRIMARY_MAX_OUTPUT_TOKENS;
 use uuid::Uuid;
@@ -42,6 +45,26 @@ impl PrimaryInvocation<'_> {
         Ok(Sha256::digest(text.as_bytes()).into())
     }
 
+    pub(super) fn check_oauth(&self, model: &str, protocol: PersonalProtocol) -> Result<[u8; 32], GrantError> {
+        if !protocol.valid_model(model) {
+            return Err(GrantError::Request);
+        }
+        match protocol {
+            PersonalProtocol::Responses => self.check_profile(model, false),
+            PersonalProtocol::Messages => {
+                let request: serde_json::Value = serde_json::from_slice(self.body).map_err(|_| GrantError::Request)?;
+                let text = request["messages"][0]["content"].as_str().ok_or(GrantError::Request)?;
+                if text.trim().is_empty()
+                    || text.len() > MAX_TURN_PROMPT_BYTES
+                    || self.body != messages::request_body(model, text).map_err(|_| GrantError::Request)?
+                {
+                    return Err(GrantError::Request);
+                }
+                Ok(Sha256::digest(text.as_bytes()).into())
+            }
+        }
+    }
+
     pub(super) fn check_profile(&self, model: &str, streaming: bool) -> Result<[u8; 32], GrantError> {
         // Serde also accepts positional arrays for structs. Responses requires an object.
         if self.body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
@@ -50,7 +73,7 @@ impl PrimaryInvocation<'_> {
         let request: TextRequest<String> = serde_json::from_slice(self.body).map_err(|_| GrantError::Request)?;
         if request.model != model
             || request.stream != streaming
-            || (!streaming && (request.input.trim().is_empty() || request.input.len() > 3072))
+            || (!streaming && (request.input.trim().is_empty() || request.input.len() > MAX_TURN_PROMPT_BYTES))
             || request.store
             || request.input.is_empty()
             || request.max_output_tokens != PRIMARY_MAX_OUTPUT_TOKENS

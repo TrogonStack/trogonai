@@ -1,7 +1,6 @@
 import { BirdIcon, CheckIcon, CopyIcon, KeyRoundIcon, LockKeyholeIcon, LogOutIcon, SearchIcon } from 'lucide-react';
 import { useState } from 'react';
 
-import { ClaudeCliSetup } from '@/components/claude-cli-setup';
 import { PageHeader } from '@/components/page-header';
 import { ProviderAvatar } from '@/components/provider-avatar';
 import { ThemeProvider } from '@/components/theme-provider';
@@ -226,7 +225,7 @@ export default function ProviderSettings() {
             <span className="micro text-muted-foreground text-[9.5px]">Console</span>
           </div>
           {!signingOut ? (
-            <form action="/auth/login" method="post" onSubmit={() => clear()}>
+            <form action="/auth/login" method="post" onSubmit={directory.startSignIn}>
               <Button type="submit" variant="outline">
                 {directory.canSwitchAccount ? 'Switch account' : 'Sign in'}
               </Button>
@@ -247,6 +246,10 @@ export default function ProviderSettings() {
         />
         {state.kind === 'personal' ? (
           <PersonalConnection onBack={() => clear()} requireSignIn={requireSignIn} />
+        ) : state.kind === 'sign-in' && state.personal ? (
+          <p role="status" className="text-sm">
+            Sign in to view your personal accounts. If you land on project settings, select Connect or manage accounts.
+          </p>
         ) : (
           <ProjectConnections directory={directory} />
         )}
@@ -289,7 +292,6 @@ function ProjectConnections({ directory }: { directory: ReturnType<typeof useDir
           </CardContent>
         </Card>
       ) : null}
-      {!signedOut && !signingOut ? <ClaudeCliSetup /> : null}
       <Card>
         <CardHeader className="flex-wrap">
           <Segmented

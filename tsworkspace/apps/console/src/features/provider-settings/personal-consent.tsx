@@ -38,8 +38,8 @@ export function PersonalConsent({ account, submit }: { account: PersonalAccount;
         <summary className="cursor-pointer font-medium">Finish sign-in from another browser</summary>
         <div className="flex flex-col gap-3 pt-3">
           <p className="text-muted-foreground">
-            Start one sign-in at a time. Keep this tab open. If sign-in finishes in the new tab, select
-            <strong> Check again</strong> here.
+            Start one sign-in at a time. Keep this tab open. When you return, reopen your personal account if prompted.
+            If sign-in finished in the new tab, select <strong>Check again</strong>.
           </p>
           {pending ? null : <SignIn account={account} remote />}
           <form

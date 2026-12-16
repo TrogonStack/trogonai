@@ -3,8 +3,9 @@ use trogon_connector_relay::RelayFetchResponse;
 use trogonai_harness_gateway::{PRIMARY_MAX_OUTPUT_TOKENS, PRIMARY_MAX_TEXT_BYTES};
 use trogonai_harness_types::{FinishReason, ProviderCompletion, ProviderUsage, json::is_strict_document};
 
-use super::RelayError;
 use super::constants::MAX_RESPONSE_BYTES;
+use super::{PersonalProtocol, RelayError};
+use crate::provider_connection::messages;
 
 fn trusted_response(reply: &RelayFetchResponse) -> bool {
     let mut upstream = false;
@@ -45,6 +46,7 @@ fn trusted_response(reply: &RelayFetchResponse) -> bool {
 pub(super) fn assistant_text(
     reply: RelayFetchResponse,
     expected_model: &str,
+    protocol: PersonalProtocol,
 ) -> Result<ProviderCompletion, RelayError> {
     if reply.status() != 200 || reply.body().len() > MAX_RESPONSE_BYTES || !trusted_response(&reply) {
         return Err(RelayError::Response);
@@ -54,6 +56,13 @@ pub(super) fn assistant_text(
         return Err(RelayError::Response);
     }
     let response: Value = serde_json::from_str(body).map_err(|_| RelayError::Response)?;
+    match protocol {
+        PersonalProtocol::Messages => messages::decode_response(&response, expected_model).ok_or(RelayError::Response),
+        PersonalProtocol::Responses => responses_completion(&response, expected_model),
+    }
+}
+
+fn responses_completion(response: &Value, expected_model: &str) -> Result<ProviderCompletion, RelayError> {
     let item = only_item(&response["output"])?;
     let part = only_item(&item["content"])?;
     let text = part["text"].as_str().ok_or(RelayError::Response)?;

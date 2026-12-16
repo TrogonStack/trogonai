@@ -31,6 +31,7 @@ use uuid::Uuid;
 
 use super::constants::{MAX_BODY_BYTES, MAX_INVOCATIONS, MAX_LIFETIME};
 use super::invocation::{PrimaryInvocation, TextRequest};
+use super::protocol::PersonalProtocol;
 use super::{
     GrantError, PrimaryTarget, ReadyChallenge, ReadyEvidenceReader, ReadyLaunchAuthority, RouteCredential,
     SessionRouteError, SessionRoutes, VerifiedReadyRoute,
@@ -273,10 +274,12 @@ where
         let launch = &self.route.launch;
         proof::verify(&self.ticket, invocation, &launch.confirmation_key, &proof.0)?;
         let prompt = match self.ticket.target {
-            PrimaryTarget::Responses | PrimaryTarget::OAuthResponses => invocation.check_profile(
-                &self.route.identity.primary().route.provider_model.value,
-                matches!(self.ticket.target, PrimaryTarget::Responses),
-            )?,
+            PrimaryTarget::Responses => {
+                invocation.check_profile(&self.route.identity.primary().route.provider_model.value, true)?
+            }
+            PrimaryTarget::OAuth(protocol) => {
+                invocation.check_oauth(&self.route.identity.primary().route.provider_model.value, protocol)?
+            }
             PrimaryTarget::Converse(_) => invocation.check_converse()?,
         };
         self.revalidate_invocation(invocation.id).await?;

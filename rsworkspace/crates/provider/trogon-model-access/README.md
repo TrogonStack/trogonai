@@ -82,10 +82,11 @@ that records a real Bedrock completion and denies an unauthorized caller.
 ## Personal OAuth and credential refresh
 
 [Enable personal OAuth](../trogon-provider-gateway/README.md#enable-personal-oauth)
-for a reviewed provider that supports the Responses API. The person signs
-in to Console, then authorizes the provider separately. The provider must
-approve API access for this use. A consumer subscription alone grants no
-such access.
+for a reviewed provider that supports Responses or Messages. In Provider
+Settings, the person chooses an account and approves access in the
+browser. TrogonAI handles sign-in and refresh without a provider CLI.
+The provider determines whether the grant permits model calls and which
+plan pays for them.
 
 ```mermaid
 sequenceDiagram
@@ -112,7 +113,11 @@ sequenceDiagram
     Access->>Connections: Check active owner and Session grant
     Access->>Relay: Signed single-use request
     Relay->>Broker: Request scoped access credential
-    Relay->>Provider: POST /v1/responses
+    alt PersonalProtocol::Responses
+        Relay->>Provider: POST /v1/responses
+    else PersonalProtocol::Messages
+        Relay->>Provider: POST /v1/messages with signed API version
+    end
     Provider-->>Relay: Complete text response
     Relay-->>Access: Assistant text and usage
     Access->>Session: Record sealed completion
@@ -122,6 +127,13 @@ The [Connection reference](../../../../proto/trogonai/model_access/provider_mana
 identifies a configuration. An active connection by itself cannot start a
 Session or issue a grant. The Session host must already have an authorized
 Ready attempt. The connection's owner must match the signed-in reader.
+For several accounts, [install the workers together](../trogon-provider-gateway/README.md#serve-a-signed-in-session-from-the-host).
+The host matches the selected project and connection to an approved plan
+before recording a turn. Each account has its own lease and busy state.
+Switching accounts selects a different Session for subsequent prompts.
+
+The selected protocol fixes the signed path and request format. Both
+personal routes return finite text. The guest receives no OAuth tokens.
 The plan pins the account fingerprint, authorization generation, stable
 credential binding and approved destination through a digest. Refreshing
 tokens behind the same reference preserves that digest. Reconnecting

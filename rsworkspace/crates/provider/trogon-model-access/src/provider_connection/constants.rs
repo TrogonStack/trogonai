@@ -7,5 +7,6 @@ pub(super) const MAX_CUSTODY_RECORD_BYTES: usize = 4096;
 
 pub const BEDROCK_MODEL: &str = "amazon.nova-micro-v1:0";
 pub const BEDROCK_BASE_URL: &str = "https://bedrock-runtime.us-east-1.amazonaws.com";
+pub(super) const MAX_TURN_PROMPT_BYTES: usize = 3 * 1024;
 pub const MAX_CONTROL_RECORD_BYTES: u64 = 4096;
 pub const NATS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);

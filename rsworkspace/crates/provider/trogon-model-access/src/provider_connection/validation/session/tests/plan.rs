@@ -41,6 +41,8 @@ fn native(name: &str, bytes: Vec<u8>) -> agent::NativeConfiguration {
 pub(super) fn driver(model: &str) -> plan::ModelDriverRef {
     let name = if model == super::bedrock::MODEL {
         "converse"
+    } else if model.starts_with("claude-") {
+        "messages"
     } else {
         "responses"
     };

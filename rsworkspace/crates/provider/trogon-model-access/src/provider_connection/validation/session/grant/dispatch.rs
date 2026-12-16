@@ -36,7 +36,7 @@ impl PrimaryTarget {
         match self {
             Self::Responses => Ok((Uri::from_static(OPENAI_RESPONSES_URI), "text/event-stream")),
             Self::Converse(uri) => Ok((uri.clone(), "application/json")),
-            Self::OAuthResponses => Err(GrantError::Denied),
+            Self::OAuth(_) => Err(GrantError::Denied),
         }
     }
 }
@@ -78,9 +78,10 @@ where
         invocation: &PrimaryInvocation<'_>,
         proof: &PrimaryProof,
     ) -> Result<ProviderCompletion, DispatchError> {
-        if !matches!(self.ticket.target, PrimaryTarget::OAuthResponses)
-            || !matches!(self.route.credential, RouteCredential::OAuth(_))
-        {
+        let PrimaryTarget::OAuth(protocol) = self.ticket.target else {
+            return Err(GrantError::Denied.into());
+        };
+        if !matches!(self.route.credential, RouteCredential::OAuth(_)) {
             return Err(GrantError::Denied.into());
         }
         let relay = &self.routes.oauth.as_ref().ok_or(GrantError::Denied)?.relay;
@@ -89,7 +90,7 @@ where
         self.revalidate_invocation(invocation.id).await?;
         let result = self
             .lifetime
-            .while_live(relay.complete(invocation, model))
+            .while_live(relay.complete(invocation, model, protocol))
             .await
             .map_err(|_| DispatchError::OutcomeUnknown)?;
         self.revalidate_invocation(invocation.id)

@@ -4,6 +4,9 @@
 mod storage;
 pub use storage::SessionStorage;
 
+use crate::provider_connection::constants::MAX_TURN_PROMPT_BYTES;
+use std::collections::BTreeMap;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -51,7 +54,7 @@ fn parse(request: &Request) -> Option<TurnRequest<'_>> {
             .chars()
             .any(|c| c.is_whitespace() || c.is_control())
         || request.prompt.trim().is_empty()
-        || request.prompt.len() > 3072
+        || request.prompt.len() > MAX_TURN_PROMPT_BYTES
     {
         return None;
     }
@@ -74,6 +77,7 @@ pub fn matches(request: &Request, response: &Response) -> bool {
         .split_once('/')
         .is_some_and(|(provider, model)| match provider {
             "bedrock" => model == super::bedrock::MODEL,
+            "anthropic" => super::messages::valid_model(model),
             "openai" => super::validator::is_dated_model(model),
             _ => false,
         });
@@ -140,10 +144,39 @@ pub struct SessionWorker<S, A, C, E, L> {
     pub guest: BoundHost,
 }
 
-struct Turns<W, L> {
+struct Slot<W, L> {
     worker: Mutex<W>,
     live: Arc<L>,
+}
+
+// One subscription per person. Keys come from the approved Ready plans.
+struct Turns<W, L> {
+    slots: BTreeMap<(String, String), Slot<W, L>>,
     stopped: CancellationToken,
+}
+
+impl<W, L: SessionAdmissionLease> Turns<W, L> {
+    fn register(&mut self, key: (String, String), worker: W, live: Arc<L>) -> Result<(), SettingsError> {
+        let std::collections::btree_map::Entry::Vacant(entry) = self.slots.entry(key) else {
+            return Err(SettingsError::Policy);
+        };
+        entry.insert(Slot {
+            worker: Mutex::new(worker),
+            live,
+        });
+        Ok(())
+    }
+
+    fn select(&self, request: &Request) -> Result<&Slot<W, L>, ServiceFault> {
+        let key = (request.parent_node_id.clone(), request.connection_id.clone());
+        let slot = self.slots.get(&key).ok_or_else(denied)?;
+        slot.live.require_live().map_err(|_| denied())?;
+        Ok(slot)
+    }
+}
+
+fn denied() -> ServiceFault {
+    fault(Code::PERMISSION_DENIED, "Session access denied")
 }
 
 fn failure(error: TurnError) -> ServiceFault {
@@ -176,9 +209,8 @@ where
         let invalid = || ServiceFault::invalid_argument("invalid Session turn");
         let request: Request = encoding.decode(bytes).map_err(|_| invalid())?;
         let turn = parse(&request).ok_or_else(invalid)?;
-        let denied = || fault(Code::PERMISSION_DENIED, "Session access denied");
-        self.live.require_live().map_err(|_| denied())?;
-        let worker = self
+        let slot = self.select(&request)?;
+        let worker = slot
             .worker
             .try_lock()
             .map_err(|_| fault(Code::RESOURCE_EXHAUSTED, "Session busy"))?;
@@ -193,11 +225,11 @@ where
         let reply = tokio::select! {
             biased;
             () = self.stopped.cancelled() => return Err(denied()),
-            () = self.live.withdrawn() => return Err(denied()),
-            () = tokio::time::sleep_until(self.live.deadline().into()) => return Err(denied()),
+            () = slot.live.withdrawn() => return Err(denied()),
+            () = tokio::time::sleep_until(slot.live.deadline().into()) => return Err(denied()),
             result = Box::pin(execution) => result.map_err(failure)?,
         };
-        self.live.require_live().map_err(|_| denied())?;
+        slot.live.require_live().map_err(|_| denied())?;
         let response = Response {
             parent_node_id: request.parent_node_id.clone(),
             connection_id: request.connection_id.clone(),
@@ -213,22 +245,39 @@ where
     }
 }
 
+struct Lifetime<L> {
+    live: Arc<L>,
+    host: HostProviderLease,
+}
+
+impl<L> Drop for Lifetime<L> {
+    fn drop(&mut self) {
+        self.host.revoke();
+    }
+}
+
 pub(crate) struct Installed<L> {
     service: async_nats::service::Service,
-    live: Arc<L>,
+    lifetimes: Vec<Lifetime<L>>,
     stopped: tokio_util::sync::DropGuard,
-    host: HostProviderLease,
 }
 
 impl<L: SessionAdmissionLease> Installed<L> {
     pub(crate) async fn run_until(self, shutdown: impl Future<Output = ()>) -> Result<(), SettingsError> {
+        // Retire each guest as soon as its own approval ends. Keep the
+        // subscription for the remaining accounts until the last one exits.
+        let retired = futures_util::future::join_all(self.lifetimes.into_iter().map(|lifetime| async move {
+            tokio::select! {
+                () = lifetime.live.withdrawn() => {},
+                () = tokio::time::sleep_until(lifetime.live.deadline().into()) => {},
+            }
+            drop(lifetime);
+        }));
         tokio::select! {
             () = shutdown => {},
-            () = self.live.withdrawn() => {},
-            () = tokio::time::sleep_until(self.live.deadline().into()) => {},
+            _ = retired => {},
         }
         drop(self.stopped);
-        self.host.revoke();
         self.service.stop().await.map_err(|_| SettingsError::Serve)
     }
 }
@@ -248,6 +297,16 @@ where
     /// Run one authorized Session for one principal. The caller supplies
     /// the deployment's workload identity and an attempt shutdown signal.
     pub async fn run(self, nats: &NatsConfig, shutdown: impl Future<Output = ()>) -> Result<(), SettingsError> {
+        Self::run_many(vec![self], nats, shutdown).await
+    }
+
+    /// Install all approved accounts of one person on their single endpoint.
+    /// Each worker needs a distinct guest lease and a unique project/connection.
+    pub async fn run_many(
+        workers: Vec<Self>,
+        nats: &NatsConfig,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<(), SettingsError> {
         let Ok(NatsTls::Enabled { client_cert, .. }) = &nats.tls else {
             return Err(SettingsError::Connection);
         };
@@ -257,43 +316,54 @@ where
         let client = trogon_nats::connect_once(nats, nats.auth.clone(), settings_rpc::NATS_TIMEOUT)
             .await
             .map_err(|_| SettingsError::Connection)?;
-        self.install(&client).await?.run_until(shutdown).await
+        Self::install(workers, &client).await?.run_until(shutdown).await
     }
 
     pub(crate) async fn install(
-        self,
+        workers: Vec<Self>,
         client: &async_nats::Client,
     ) -> Result<Installed<CombinedLease<L::Lease, ApprovalLease>>, SettingsError> {
-        let access = &self.access;
-        if access.reader.kind() != PrincipalKind::Person {
+        let first = &workers.first().ok_or(SettingsError::Policy)?.access;
+        if first.reader.kind() != PrincipalKind::Person
+            || workers
+                .iter()
+                .any(|worker| worker.access.tenant != first.tenant || worker.access.reader != first.reader)
+        {
             return Err(SettingsError::Policy);
         }
-        let prefix = format!("{}.model_access.v1.{}", access.tenant, access.reader);
-        let live = Arc::new(
-            self.routes
-                .authorize_worker(
-                    &self.runtime,
-                    access,
-                    &self.host,
-                    self.guest.component.digest().as_bytes(),
-                )
-                .await
-                .map_err(|_| SettingsError::Policy)?,
-        );
-        live.require_live().map_err(|_| SettingsError::Policy)?;
-        let host = self.guest.lease.clone();
+        let prefix = format!("{}.model_access.v1.{}", first.tenant, first.reader);
         let stopped = CancellationToken::new();
-        let turns = Turns {
-            worker: Mutex::new(self),
-            live: live.clone(),
+        let mut turns = Turns {
+            slots: BTreeMap::new(),
             stopped: stopped.clone(),
         };
+        let mut lifetimes = Vec::with_capacity(workers.len());
+        for worker in workers {
+            let (key, lease) = worker
+                .routes
+                .authorize_worker(
+                    &worker.runtime,
+                    &worker.access,
+                    &worker.host,
+                    worker.guest.component.digest().as_bytes(),
+                )
+                .await
+                .map_err(|_| SettingsError::Policy)?;
+            let live = Arc::new(lease);
+            lifetimes.push(Lifetime {
+                live: live.clone(),
+                host: worker.guest.lease.clone(),
+            });
+            turns.register(key, worker, live)?;
+        }
+        for lifetime in &lifetimes {
+            lifetime.live.require_live().map_err(|_| SettingsError::Policy)?;
+        }
         let service = settings_rpc::serve_on(client, turns, &prefix).await?;
         Ok(Installed {
             service,
-            live,
+            lifetimes,
             stopped: stopped.drop_guard(),
-            host,
         })
     }
 }

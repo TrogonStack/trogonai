@@ -6,8 +6,8 @@ mod relay;
 
 pub use relay::{OAuthRelay, RelayError};
 
-use super::super::issuer::is_dated_model;
-use super::{ManagedReadyPlanIdentity, ProviderProtocol, ResolvedModelRoute, SessionRouteError, TenantAccount};
+pub use super::protocol::PersonalProtocol;
+use super::{ManagedReadyPlanIdentity, ResolvedModelRoute, SessionRouteError, TenantAccount};
 use async_trait::async_trait;
 use buffa::Message;
 use sha2::{Digest as _, Sha256};
@@ -31,6 +31,7 @@ pub struct PersonalRoute {
     pub app: types::ProviderAppRef,
     pub binding: types::ProxyBinding,
     pub model: String,
+    pub protocol: PersonalProtocol,
 }
 
 impl PersonalRoute {
@@ -43,7 +44,7 @@ impl PersonalRoute {
         route: &mut ResolvedModelRoute,
     ) -> Result<(), SessionRouteError> {
         let pin = self.pin(reader, current)?;
-        if route.protocol.and_then(|p| p.as_known()) != Some(ProviderProtocol::OpenaiResponses)
+        if route.protocol.and_then(|p| p.as_known()) != Some(self.protocol.protocol())
             || route.provider_subject.is_set()
             || route.provider_model.value != self.model
         {
@@ -117,7 +118,7 @@ impl PersonalRoute {
             || binding.api_destination_id.value.is_empty()
             || binding.transport_profile.as_known()
                 != Some(types::HttpTransportProfile::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1)
-            || !is_dated_model(&self.model)
+            || !self.protocol.valid_model(&self.model)
         {
             return Err(SessionRouteError::Route);
         }
@@ -141,7 +142,11 @@ impl PersonalRoute {
             return Err(SessionRouteError::Credential);
         }
         let mut hash = Sha256::new();
-        hash.update(b"trogonai.model-access.personal-oauth.v1\0");
+        // Retain the existing Responses pin for already admitted Sessions.
+        match self.protocol {
+            PersonalProtocol::Responses => hash.update(b"trogonai.model-access.personal-oauth.v1\0"),
+            PersonalProtocol::Messages => hash.update(b"trogonai.model-access.personal-oauth.messages.v1\0"),
+        }
         for field in [
             self.tenant.to_string().into_bytes(),
             reader.to_string().into_bytes(),

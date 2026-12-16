@@ -22,6 +22,7 @@ pub(super) const COMPLETION_KIND: &str = wire::CompleteAssistantMessage::FULL_NA
 
 pub(super) const MAX_LIFETIME: Duration = Duration::from_secs(60);
 pub(super) const MAX_INVOCATIONS: usize = 1024;
+pub(super) const ANTHROPIC_VERSION: &str = "2023-06-01";
 pub(super) const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 pub(super) const MAX_CONVERSE_JSON_BYTES: usize = 512 * 1024;
 pub(super) const COMPLETION_METADATA_BYTES: usize = 1024;

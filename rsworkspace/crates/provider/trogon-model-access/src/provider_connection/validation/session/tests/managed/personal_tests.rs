@@ -3,7 +3,8 @@ use super::*;
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use buffa::Message as _;
-use oauth::{OAuthRelay, PersonalOAuth, PersonalRoute};
+use oauth::{OAuthRelay, PersonalOAuth, PersonalProtocol, PersonalRoute};
+use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use trogon_connector_relay::{RelayFetchResponse, RelayTransport, SignedRelayRequest};
@@ -17,12 +18,14 @@ use trogonai_proto::connections::{
 };
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject};
 
-const MODEL: &str = "gpt-4.1-2025-04-14";
+const RESPONSES_MODEL: &str = "gpt-4.1-2025-04-14";
+const MESSAGES_MODEL: &str = "claude-sonnet-4-6";
 
 struct Fixture {
     connection: Connection,
     grant: std::sync::Mutex<ConnectionGrant>,
     requests: AtomicUsize,
+    protocol: PersonalProtocol,
 }
 
 #[async_trait]
@@ -41,18 +44,71 @@ impl RelayTransport for Transport {
     async fn send(&self, request: SignedRelayRequest) -> Result<RelayFetchResponse, Self::Error> {
         self.0.requests.fetch_add(1, Ordering::SeqCst);
         let body: serde_json::Value = serde_json::from_slice(request.body()).unwrap();
-        assert_eq!(body["model"], MODEL);
-        assert_eq!(body["input"], "hello");
-        assert_eq!(body["stream"], false);
-        assert_eq!(body["store"], false);
-        Ok(RelayFetchResponse::new(200,vec![("trogon-connection-response".into(),b"upstream".to_vec()),("content-type".into(),b"application/json".to_vec())],serde_json::json!({
-            "object":"response","status":"completed","model":MODEL,"usage":{"input_tokens":3,"output_tokens":1},
-            "output":[{"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"hi"}]}]
-        }).to_string().into_bytes()))
+        assert_eq!(request.method(), "POST");
+        let header = |name: &str| {
+            request
+                .headers()
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.as_str())
+        };
+        assert!(header("authorization").is_none());
+        assert!(header("signature").is_some());
+        let response = match self.0.protocol {
+            PersonalProtocol::Responses => {
+                assert_eq!(
+                    request.url(),
+                    "https://relay.example.invalid/v1/connection-proxy/v1/responses"
+                );
+                assert!(header("anthropic-version").is_none());
+                assert_eq!(
+                    body,
+                    json!({
+                        "model": RESPONSES_MODEL, "input": "hello", "stream": false, "store": false,
+                        "max_output_tokens": 4096
+                    })
+                );
+                json!({
+                    "object": "response", "status": "completed", "model": RESPONSES_MODEL,
+                    "usage": {"input_tokens": 3, "output_tokens": 1},
+                    "output": [{"type": "message", "status": "completed", "role": "assistant",
+                        "content": [{"type": "output_text", "text": "hi"}]}]
+                })
+            }
+            PersonalProtocol::Messages => {
+                assert_eq!(
+                    request.url(),
+                    "https://relay.example.invalid/v1/connection-proxy/v1/messages"
+                );
+                assert_eq!(header("anthropic-version"), Some("2023-06-01"));
+                assert!(header("signature-input").unwrap().contains("\"anthropic-version\""));
+                assert_eq!(
+                    body,
+                    json!({
+                        "model": MESSAGES_MODEL, "messages": [{"role": "user", "content": "hello"}],
+                        "stream": false, "max_tokens": 4096
+                    })
+                );
+                json!({
+                    "type": "message", "role": "assistant", "model": MESSAGES_MODEL,
+                    "usage": {"input_tokens": 3, "output_tokens": 1},
+                    "stop_reason": "end_turn", "stop_sequence": null,
+                    "content": [{"type": "text", "text": "hi"}]
+                })
+            }
+        };
+        Ok(RelayFetchResponse::new(
+            200,
+            vec![
+                ("trogon-connection-response".into(), b"upstream".to_vec()),
+                ("content-type".into(), b"application/json".to_vec()),
+            ],
+            serde_json::to_vec(&response).unwrap(),
+        ))
     }
 }
 
-fn account(tenant: &TenantAccount, project: &str) -> (Connection, PersonalRoute) {
+fn account(tenant: &TenantAccount, project: &str, protocol: PersonalProtocol) -> (Connection, PersonalRoute) {
     let mut current = Connection::default();
     current
         .resource_parent
@@ -75,7 +131,10 @@ fn account(tenant: &TenantAccount, project: &str) -> (Connection, PersonalRoute)
         .get_or_insert_default()
         .connector_id
         .get_or_insert_default()
-        .value = "responses".into();
+        .value = match protocol {
+        PersonalProtocol::Responses => "responses".into(),
+        PersonalProtocol::Messages => "messages".into(),
+    };
     release.release_id.get_or_insert_default().value = "v1".into();
     release.definition_digest = types::Digest {
         algorithm: "sha256".into(),
@@ -132,7 +191,11 @@ fn account(tenant: &TenantAccount, project: &str) -> (Connection, PersonalRoute)
     auth.bindings.push(credential);
     let route = PersonalRoute {
         tenant: tenant.clone(),
-        model: MODEL.into(),
+        model: match protocol {
+            PersonalProtocol::Responses => RESPONSES_MODEL.into(),
+            PersonalProtocol::Messages => MESSAGES_MODEL.into(),
+        },
+        protocol,
         binding,
         app: app.clone(),
         connection: types::ConnectionRef {
@@ -147,7 +210,8 @@ fn account(tenant: &TenantAccount, project: &str) -> (Connection, PersonalRoute)
 
 #[tokio::test]
 async fn personal_oauth_one_relay_call_and_one_sealed_outcome() {
-    run(None).await;
+    run(None, PersonalProtocol::Responses).await;
+    run(None, PersonalProtocol::Messages).await;
 }
 
 #[tokio::test]
@@ -157,10 +221,12 @@ async fn personal_oauth_rpc_through_measured_guest() {
     let bytes = std::fs::read(path).unwrap();
     let engine = trogonai_harness_wasmtime_host::engine().unwrap();
     let guest = ManagedComponent::compile(&engine, &bytes, ContentHash::of(&bytes)).unwrap();
-    run(Some(Arc::new(guest))).await;
+    let guest = Arc::new(guest);
+    run(Some(guest.clone()), PersonalProtocol::Responses).await;
+    run(Some(guest), PersonalProtocol::Messages).await;
 }
 
-async fn run(guest: Option<Arc<ManagedComponent>>) {
+async fn run(guest: Option<Arc<ManagedComponent>>, protocol: PersonalProtocol) {
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let js = server.jetstream().await;
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
@@ -185,23 +251,29 @@ async fn run(guest: Option<Arc<ManagedComponent>>) {
         .unwrap();
     }
     let project = "project";
-    let (current, personal) = account(&tenant, project);
+    let (current, personal) = account(&tenant, project, protocol);
+    let (expected, wrong) = match protocol {
+        PersonalProtocol::Responses => (ProviderProtocol::OpenaiResponses, ProviderProtocol::AnthropicMessages),
+        PersonalProtocol::Messages => (ProviderProtocol::AnthropicMessages, ProviderProtocol::OpenaiResponses),
+    };
+    let model = personal.model.clone();
     let mut route = ResolvedModelRoute::default();
-    route.provider_model.get_or_insert_default().value = MODEL.into();
-    route.protocol = Some(ProviderProtocol::OpenaiResponses.into());
-    let registration = validator_registration(MODEL, &"A".repeat(43));
-    route.catalog_pin = serde_json::from_value(
-        serde_json::to_value(
-            registration.configuration.allowed_models[0]
-                .catalog_pin
-                .as_option()
-                .unwrap(),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    route.provider_model.get_or_insert_default().value = model.clone();
+    let pin = route.catalog_pin.get_or_insert_default();
+    let version = pin.version_ref.get_or_insert_default();
+    version.model_id = model.clone();
+    version.version = "1".into();
+    let definition = pin.definition_digest.get_or_insert_default();
+    definition.algorithm = "sha256".into();
+    definition.value = Sha256::digest(model.as_bytes()).to_vec();
     let reader = SubjectPrincipal::from_tokens("person", "fixture").unwrap();
     let other = SubjectPrincipal::from_tokens("person", "other").unwrap();
+    route.protocol = Some(wrong.into());
+    assert!(matches!(
+        personal.bind(&reader, &current, &mut route),
+        Err(SessionRouteError::Route)
+    ));
+    route.protocol = Some(expected.into());
     assert!(personal.bind(&other, &current, &mut route).is_err());
     personal.bind(&reader, &current, &mut route).unwrap();
     let mut reconnect = current.clone();
@@ -274,6 +346,7 @@ async fn run(guest: Option<Arc<ManagedComponent>>) {
         connection: current,
         grant: std::sync::Mutex::new(grant),
         requests: AtomicUsize::new(0),
+        protocol,
     });
     let relay = OAuthRelay::with_transport(
         personal.binding.relay_origin.clone(),
@@ -284,11 +357,20 @@ async fn run(guest: Option<Arc<ManagedComponent>>) {
         Transport(fixture.clone()),
     )
     .unwrap();
-    let routes = Arc::new(routes.with_personal_oauth(PersonalOAuth {
+    let oauth = PersonalOAuth {
         relay,
         route: personal,
         stores: fixture.clone(),
-    }));
+    };
+    let mut mismatched = oauth.clone();
+    mismatched.route.protocol = match protocol {
+        PersonalProtocol::Responses => PersonalProtocol::Messages,
+        PersonalProtocol::Messages => PersonalProtocol::Responses,
+    };
+    let routes = routes.with_personal_oauth(mismatched);
+    assert!(matches!(session.verify(&routes).await, Err(SessionRouteError::Route)));
+    assert_eq!(fixture.requests.load(Ordering::SeqCst), 0);
+    let routes = Arc::new(routes.with_personal_oauth(oauth));
     let (_owner, live) = watch::channel(true);
     let policy = ApprovedPrimaryAccess {
         tenant: tenant.clone(),
@@ -297,11 +379,12 @@ async fn run(guest: Option<Arc<ManagedComponent>>) {
         reader,
         audience: NatsToken::new("model-access").unwrap(),
         plan_digest: session.digest.value.as_slice().try_into().unwrap(),
-        model: MODEL.into(),
-        driver: plan::driver(MODEL),
+        driver: plan::driver(&model),
+        model,
         live,
         deadline: Instant::now() + Duration::from_secs(60),
     };
+    // The direct key is a control. Neither OAuth protocol may release it.
     let custody = SessionCustody::for_host(server.client().await, &tenant, project, "api.openai.com").await;
     assert!(session.verify(&routes).await.unwrap().credential().is_none());
     grants::harness::turn::check(&session, &routes, &policy, &custody).await;

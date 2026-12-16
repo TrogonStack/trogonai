@@ -33,7 +33,7 @@ export function ClaudeCliSetup() {
       <CardHeader className="flex-wrap">
         <CardTitle className="flex items-center gap-2">
           <TerminalIcon className="size-4" aria-hidden="true" />
-          Claude subscription
+          Claude Code routing
         </CardTitle>
         <a
           href="https://code.claude.com/docs/en/llm-gateway#subscriptions-and-gateways"
@@ -41,13 +41,13 @@ export function ClaudeCliSetup() {
           rel="noreferrer"
           className="text-muted-foreground text-xs underline underline-offset-4"
         >
-          Claude subscription guide
+          Claude Code routing guide
         </a>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 text-sm">
         <p>
-          Claude Code handles sign-in and refresh. TrogonAI forwards requests to Anthropic. Managed Sessions cannot use
-          this local profile.
+          This optional relay forwards requests from an already signed-in Claude Code client. It uses the local profile
+          and does not connect a provider account to TrogonAI.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex cursor-pointer items-center gap-2">
@@ -77,11 +77,6 @@ export function ClaudeCliSetup() {
           </p>
         ) : (
           <>
-            <div className="flex flex-col gap-1">
-              <p>Sign in through your browser once per profile, then check the account.</p>
-              <Command label="Claude sign-in command" command={`${prefix}claude auth login --claudeai`} />
-              <Command label="Claude status command" command={`${prefix}claude auth status --text`} />
-            </div>
             <div className="flex flex-col gap-1">
               <p>Start the local relay and leave it running.</p>
               <Command label="relay command" command={startRelay} />

@@ -12,6 +12,8 @@ pub mod credential_release;
 pub mod custody_inventory;
 pub mod history;
 pub mod management;
+mod messages;
+mod model_date;
 pub mod session_rpc;
 pub mod settings_rpc;
 pub mod transport;

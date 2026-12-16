@@ -11,6 +11,7 @@ mod invocations;
 mod journal;
 pub mod oauth;
 mod object_store;
+mod protocol;
 mod turns;
 
 pub use attestation::{ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadyLaunchAuthority, ReadySignatures};
@@ -89,7 +90,7 @@ pub struct SessionRoutes<E, L> {
 
 #[derive(Clone, PartialEq, Eq)]
 enum PrimaryTarget {
-    OAuthResponses,
+    OAuth(oauth::PersonalProtocol),
     Responses,
     Converse(Uri),
 }
@@ -284,7 +285,7 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
                 }
                 let (pin, revision) = oauth.verify(&self.tenant, reader, identity, attempt).await?;
                 (
-                    PrimaryTarget::OAuthResponses,
+                    PrimaryTarget::OAuth(oauth.route.protocol),
                     RouteCredential::OAuth(pin),
                     Some(revision),
                 )

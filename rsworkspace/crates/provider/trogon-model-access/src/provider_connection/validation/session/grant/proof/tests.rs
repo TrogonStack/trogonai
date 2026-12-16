@@ -60,7 +60,7 @@ fn proof_binds_the_grant_ready_route_invocation_and_exact_request_bytes() {
         Err(GrantError::Proof)
     ));
 
-    for change in 0..10 {
+    for change in 0..11 {
         let (mut ticket, mut invocation) = fixture();
         match change {
             0 => ticket.id = Uuid::from_bytes([6; 16]),
@@ -77,7 +77,8 @@ fn proof_binds_the_grant_ready_route_invocation_and_exact_request_bytes() {
                         .unwrap(),
                 )
             }
-            8 => ticket.target = PrimaryTarget::OAuthResponses,
+            8 => ticket.target = PrimaryTarget::OAuth(super::super::PersonalProtocol::Responses),
+            9 => ticket.target = PrimaryTarget::OAuth(super::super::PersonalProtocol::Messages),
             _ => invocation.body = br#"{"stream": true}"#,
         }
         assert!(

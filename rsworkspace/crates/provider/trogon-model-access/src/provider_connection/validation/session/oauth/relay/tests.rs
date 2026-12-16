@@ -22,6 +22,13 @@ const ORIGIN: &str = "https://relay.example.invalid";
 const MODEL: &str = "gpt-4.1-2025-04-14";
 const BODY: &[u8] =
     br#"{"model":"gpt-4.1-2025-04-14","input":"say hello","stream":false,"store":false,"max_output_tokens":4096}"#;
+const CLAUDE: &str = "claude-sonnet-4-6";
+const MESSAGE_BODY: &[u8] =
+    br#"{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"say hello"}],"stream":false,"max_tokens":4096}"#;
+const MESSAGE_REPLY: &str = r#"{
+    "type":"message","role":"assistant","model":"claude-sonnet-4-6","stop_reason":"end_turn",
+    "usage":{"input_tokens":3,"output_tokens":1},"content":[{"type":"text","text":"hello"}]
+}"#;
 const RESPONSE: &str = r#"{
     "object":"response","status":"completed","model":"gpt-4.1-2025-04-14",
     "error":null,"incomplete_details":null,
@@ -96,6 +103,18 @@ fn headers() -> Vec<(String, Vec<u8>)> {
 
 #[tokio::test]
 async fn relay_admits_the_signed_session_invocation_and_finite_request() {
+    signed_request(PersonalProtocol::Responses, MODEL, BODY, RESPONSE, "/v1/responses").await;
+    signed_request(
+        PersonalProtocol::Messages,
+        CLAUDE,
+        MESSAGE_BODY,
+        MESSAGE_REPLY,
+        "/v1/messages",
+    )
+    .await;
+}
+
+async fn signed_request(protocol: PersonalProtocol, model: &str, body: &[u8], response: &str, path: &str) {
     let key = RelayConfirmationKey::from_seed([7; 32]).unwrap();
     let expiry = SystemTime::now() + Duration::from_secs(120);
     let (requests, mut received) = mpsc::unbounded_channel();
@@ -107,19 +126,13 @@ async fn relay_admits_the_signed_session_invocation_and_finite_request() {
         expiry,
         RecordingTransport {
             requests,
-            reply: Some(RelayFetchResponse::new(200, headers(), RESPONSE.as_bytes().to_vec())),
+            reply: Some(RelayFetchResponse::new(200, headers(), response.as_bytes().to_vec())),
         },
     )
     .unwrap();
     let invocation = Uuid::from_u128(1);
     let done = relay
-        .complete(
-            &PrimaryInvocation {
-                id: invocation,
-                body: BODY,
-            },
-            MODEL,
-        )
+        .complete(&PrimaryInvocation { id: invocation, body }, model, protocol)
         .await
         .unwrap();
     assert_eq!(done.content.as_deref(), Some("hello"));
@@ -128,17 +141,14 @@ async fn relay_admits_the_signed_session_invocation_and_finite_request() {
     let signed = received.try_recv().unwrap();
     assert!(received.is_empty());
     assert_eq!(signed.method(), "POST");
-    assert_eq!(
-        signed.url(),
-        "https://relay.example.invalid/v1/connection-proxy/v1/responses"
-    );
+    assert_eq!(signed.url(), format!("{ORIGIN}/v1/connection-proxy{path}"));
     assert!(
         !signed
             .headers()
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
     );
-    assert_eq!(signed.body(), BODY);
+    assert_eq!(signed.body(), body);
     let admission = HttpAdmission::new(
         DeciderJournal::new(InMemoryStore::new()),
         "fixture-tenant",
@@ -173,19 +183,43 @@ async fn rejects_invalid_input_locally_and_does_not_retry_uncertain_delivery() {
     let id = Uuid::from_u128(2);
     for (id, model, body) in [(Uuid::nil(), MODEL, BODY), (id, "gpt-4.1", BODY), (id, MODEL, b"{}")] {
         assert_eq!(
-            relay.complete(&PrimaryInvocation { id, body }, model).await,
+            relay
+                .complete(&PrimaryInvocation { id, body }, model, PersonalProtocol::Responses)
+                .await,
+            Err(RelayError::Request)
+        );
+    }
+    let canonical = std::str::from_utf8(MESSAGE_BODY).unwrap();
+    for body in [
+        std::str::from_utf8(BODY).unwrap().to_owned(),
+        canonical.replace(CLAUDE, "claude-opus-4-6"),
+        canonical.replace("false", "true"),
+        canonical.replace("4096", "4097"),
+        canonical.replace("say hello", "  "),
+        canonical.replace("say hello", &"a".repeat(3073)),
+        canonical.replace(r#""stream""#, r#""tools":[],"stream""#),
+    ] {
+        let attempt = PrimaryInvocation {
+            id,
+            body: body.as_bytes(),
+        };
+        assert_eq!(
+            relay.complete(&attempt, CLAUDE, PersonalProtocol::Messages).await,
             Err(RelayError::Request)
         );
     }
     let invocation = PrimaryInvocation { id, body: BODY };
     assert!(received.is_empty());
     assert_eq!(
-        relay.complete(&invocation, MODEL).await,
+        relay.complete(&invocation, MODEL, PersonalProtocol::Responses).await,
         Err(RelayError::OutcomeUnknown)
     );
     assert_eq!(received.len(), 1);
     relay.expires_at = UNIX_EPOCH;
-    assert_eq!(relay.complete(&invocation, MODEL).await, Err(RelayError::Expired));
+    assert_eq!(
+        relay.complete(&invocation, MODEL, PersonalProtocol::Responses).await,
+        Err(RelayError::Expired)
+    );
     assert_eq!(received.len(), 1);
 }
 
@@ -218,7 +252,10 @@ fn requires_unambiguous_upstream_json() {
         (200, compressed),
     ] {
         let reply = RelayFetchResponse::new(status, fields, RESPONSE.as_bytes().to_vec());
-        assert_eq!(response::assistant_text(reply, MODEL), Err(RelayError::Response));
+        assert_eq!(
+            response::assistant_text(reply, MODEL, PersonalProtocol::Responses),
+            Err(RelayError::Response)
+        );
     }
 }
 
@@ -243,7 +280,10 @@ fn rejects_incomplete_wrong_or_oversized_responses() {
         format!("{RESPONSE}{}", " ".repeat(constants::MAX_RESPONSE_BYTES)),
     ] {
         let reply = RelayFetchResponse::new(200, headers(), body.into_bytes());
-        assert_eq!(response::assistant_text(reply, MODEL), Err(RelayError::Response));
+        assert_eq!(
+            response::assistant_text(reply, MODEL, PersonalProtocol::Responses),
+            Err(RelayError::Response)
+        );
     }
 }
 

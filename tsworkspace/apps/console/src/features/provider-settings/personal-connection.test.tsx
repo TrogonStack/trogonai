@@ -13,7 +13,7 @@ const active = { ...scope, ...binding, state: 'active' };
 const prompt = 'Why is the sky blue?';
 const button = (name: string) => screen.getByRole('button', { name });
 
-function answer(init: RequestInit) {
+function answer(init: RequestInit, model = 'provider/model') {
   const { parentNodeId, connectionId, expectedRevision, turnId } = fromBinary(
     RunSessionTurnRequestSchema,
     init.body as Uint8Array,
@@ -25,7 +25,7 @@ function answer(init: RequestInit) {
       connectionId,
       expectedRevision,
       turnId,
-      model: 'provider/model',
+      model,
       text: 'Rayleigh scattering.',
     }),
   );
@@ -254,6 +254,82 @@ const groupedWork = { ...work, accounts: providers };
 const south = { ...scope, state: 'available', slot: 'south', accounts: providers };
 
 describe('provider selection', () => {
+  it('opens the personal settings link at a server-approved provider and posts only the selected slot', async () => {
+    window.history.replaceState(null, '', '/provider-settings?view=personal');
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(groupedHome))
+      .mockResolvedValueOnce(Response.json(south));
+    vi.stubGlobal('fetch', request);
+    render(<ProviderSettings />);
+    expect(await screen.findByRole('combobox', { name: 'Provider' })).toHaveValue('North');
+    expect(request.mock.calls[0]![0]).toBe('/auth/provider/status');
+    fireEvent.change(providerPicker(), { target: { value: 'South' } });
+    const form = (await screen.findByRole('button', { name: 'Connect with OAuth' })).closest('form')!;
+    expect(form).toHaveAttribute('method', 'post');
+    expect(form).toHaveAttribute('action', '/auth/provider/connect');
+    expect(Object.fromEntries(new FormData(form))).toEqual({ slot: 'south' });
+    expect(screen.queryByText(/claude auth|serve-claude|ANTHROPIC_BASE_URL/)).not.toBeInTheDocument();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('reopens only the personal view once after Console sign-in and reads the new identity’s default account', async () => {
+    window.history.replaceState(null, '', '/provider-settings?view=personal');
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(failure(401, 'unauthenticated'))
+      .mockResolvedValueOnce(Response.json(groupedHome));
+    vi.stubGlobal('fetch', request);
+    const signedOut = render(<ProviderSettings />);
+    expect(await screen.findByText(/Sign in to view your personal accounts/)).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: 'Project ID' })).not.toBeInTheDocument();
+    const form = button('Sign in').closest('form')!;
+    expect(form).toHaveAttribute('action', '/auth/login');
+    expect(Array.from(new FormData(form))).toEqual([]);
+    expect(screen.queryByRole('button', { name: /Connect with OAuth|Send prompt/ })).not.toBeInTheDocument();
+    expect(fireEvent.submit(form)).toBe(true);
+    signedOut.unmount();
+    window.history.replaceState(null, '', '/provider-settings');
+    const signedIn = render(<ProviderSettings />);
+    expect(await screen.findByRole('combobox', { name: 'Provider' })).toHaveValue('North');
+    expect(request.mock.calls[1]![1]!.body).toBeUndefined();
+    signedIn.unmount();
+    render(<ProviderSettings />);
+    expect(button('Connect or manage accounts')).toBeEnabled();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps Console sign-in available when tab storage is blocked', async () => {
+    vi.stubGlobal('sessionStorage', undefined);
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(failure(401, 'unauthenticated'));
+    vi.stubGlobal('fetch', request);
+    render(<ProviderSettings />);
+    fireEvent.click(button('Connect or manage accounts'));
+    expect(await screen.findByText(/Sign in to view your personal accounts/)).toBeVisible();
+    expect(fireEvent.submit(button('Sign in').closest('form')!)).toBe(true);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects injected account and provider choices on the onboarding link', () => {
+    window.history.replaceState(null, '', '/provider-settings?view=personal&slot=work&provider=South');
+    const request = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', request);
+    render(<ProviderSettings />);
+    expect(button('Connect or manage accounts')).toBeEnabled();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each(['anthropic/claude-sonnet-4-5-20250929', 'anthropic/claude-sonnet-4-6', 'openai/gpt-4.1-2025-04-14'])(
+    'renders the model from the authorized personal Session response for %s',
+    async (model) => {
+      const context = await openAccount(Response.json(groupedHome));
+      context.request.mockImplementationOnce(async (_, init) => answer(init!, model));
+      await send(context);
+      expect(await screen.findByRole('heading', { name: 'Response from ' + model })).toBeVisible();
+      expect(screen.getByText('Rayleigh scattering.')).toBeVisible();
+    },
+  );
+
   it('checks the first account on a provider switch and uses the selected account for consent, Session and disconnect', async () => {
     const context = await openAccount(Response.json(groupedHome));
     const { user, request } = context;

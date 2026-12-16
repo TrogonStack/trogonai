@@ -46,7 +46,8 @@ type Operation =
   | 'sending';
 
 type State =
-  | { kind: 'personal' | 'idle' | 'enrolled' | 'signing-out' | 'signed-out' | 'sign-in' | Operation }
+  | { kind: 'personal' | 'idle' | 'enrolled' | 'signing-out' | 'signed-out' | Operation }
+  | { kind: 'sign-in'; personal?: true }
   | UnconfirmedStep
   | { kind: 'validated'; receipt: ValidationReceipt }
   | { kind: 'activated'; revision: bigint }
@@ -217,14 +218,34 @@ function failed(error: unknown): State {
   }
 }
 
+// Console sign-in always returns to /provider-settings. Carry only the view across that round trip.
+const returnView = 'trogonai.provider-settings.return-view';
+
+function initialView(): State {
+  if (window.location.search === '?view=personal' || returnedAccountSlot()) return { kind: 'personal' };
+  try {
+    if (!window.location.search && sessionStorage.getItem(returnView) === 'personal') return { kind: 'personal' };
+  } catch {
+    // Storage may be unavailable in a restricted browser.
+  }
+  return { kind: 'idle' };
+}
+
+function rememberView(personal: boolean) {
+  try {
+    if (personal) sessionStorage.setItem(returnView, 'personal');
+    else sessionStorage.removeItem(returnView);
+  } catch {
+    // Sign-in also works when the user has to reopen personal accounts manually.
+  }
+}
+
 export function useDirectory() {
   const [provider, setProvider] = useState<ProviderScope>(bedrock);
   const [project, setProject] = useState('');
   const [reference, setReference] = useState('');
   const [connectionId, setConnectionId] = useState('');
-  const [state, setState] = useState<State>(() => ({
-    kind: returnedAccountSlot() ? 'personal' : 'idle',
-  }));
+  const [state, setState] = useState<State>(initialView);
   const current = useRef<AbortController | null>(null);
   const channel = useRef<BroadcastChannel | null>(null);
   const parentNodeId = project.trim();
@@ -286,6 +307,7 @@ export function useDirectory() {
   }, []);
 
   useEffect(() => {
+    rememberView(false);
     // Remove references before the browser freezes a page for back/forward navigation.
     const hide = () => flushSync(() => clear());
     const restore = (event: PageTransitionEvent) => {
@@ -345,8 +367,13 @@ export function useDirectory() {
 
   const requireSignIn = useCallback(() => {
     clear();
-    setState({ kind: 'sign-in' });
+    setState({ kind: 'sign-in', personal: true });
   }, [clear]);
+
+  const startSignIn = () => {
+    rememberView(state.kind === 'personal' || (state.kind === 'sign-in' && !!state.personal));
+    clear();
+  };
 
   const switchProvider = (next: ProviderScope) => {
     clear(project);
@@ -613,6 +640,7 @@ export function useDirectory() {
     signedOut,
     openPersonal,
     requireSignIn,
+    startSignIn,
     busy,
     canSwitchAccount:
       state.kind === 'personal' ||

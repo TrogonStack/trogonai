@@ -6,8 +6,6 @@ import { ClaudeCliSetup } from './claude-cli-setup';
 import { OnboardingDialog } from './onboarding-dialog';
 
 const relay = 'trogon-provider-gateway serve-claude --port 8318';
-const login = 'claude auth login --claudeai';
-const status = 'claude auth status --text';
 const client = 'ANTHROPIC_BASE_URL=http://127.0.0.1:8318 claude';
 
 afterEach(() => {
@@ -16,14 +14,14 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-it('keeps sign-in, status and relay use on the selected profile without launching a client', async () => {
+it('routes the selected local client profile without offering account sign-in', async () => {
   const user = userEvent.setup();
   const request = vi.fn();
   vi.stubGlobal('fetch', request);
   window.history.replaceState(null, '', '/provider-settings?host=other.example&port=1234&slot=sample');
   render(<ClaudeCliSetup />);
-  expect(screen.getByRole('heading', { name: 'Claude subscription' })).toBeVisible();
-  expect(screen.getByRole('link', { name: 'Claude subscription guide' })).toHaveAttribute(
+  expect(screen.getByRole('heading', { name: 'Claude Code routing' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Claude Code routing guide' })).toHaveAttribute(
     'href',
     'https://code.claude.com/docs/en/llm-gateway#subscriptions-and-gateways',
   );
@@ -37,11 +35,8 @@ it('keeps sign-in, status and relay use on the selected profile without launchin
     await user.click(screen.getByRole('button', { name: `Copy ${label}` }));
     expect(await navigator.clipboard.readText()).toBe(command);
   };
-  const copyProfile = async (prefix = '') => {
-    await copy('Claude sign-in command', prefix + login);
-    await copy('Claude status command', prefix + status);
-    await copy('Claude Code command', prefix + client);
-  };
+  expect(screen.queryByText(/claude auth/)).not.toBeInTheDocument();
+  const copyProfile = (prefix = '') => copy('Claude Code command', prefix + client);
   await copy('relay command', relay);
   await copyProfile();
   const named = screen.getByRole('checkbox', { name: 'Use a named Claude profile' });
@@ -72,7 +67,7 @@ it('hides stale commands while editing an invalid profile and never falls back t
   }
   await user.clear(name);
   await user.type(name, 'home');
-  expect(screen.getByText('CLAUDE_CONFIG_DIR="$HOME/.claude-home" ' + login)).toBeVisible();
+  expect(screen.getByText('CLAUDE_CONFIG_DIR="$HOME/.claude-home" ' + client)).toBeVisible();
 });
 
 it('keeps CLI routing independent of provider enrollment and optional MCP tools', async () => {
@@ -80,9 +75,17 @@ it('keeps CLI routing independent of provider enrollment and optional MCP tools'
   const user = userEvent.setup();
   render(<OnboardingDialog />);
   await user.click(screen.getByRole('button', { name: 'Continue' }));
-  expect(screen.getByText(client)).toBeVisible();
-  expect(screen.queryByRole('button', { name: /Anthropic.*Subscription/i })).not.toBeInTheDocument();
-  expect(screen.getByRole('textbox', { name: 'Anthropic API key' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Connect a personal account' })).toHaveAttribute(
+    'href',
+    '/provider-settings?view=personal',
+  );
+  expect(screen.getByRole('link', { name: 'Manage project credentials' })).toHaveAttribute(
+    'href',
+    '/provider-settings',
+  );
+  expect(screen.queryByText(/^Ready$/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/subscription|ANTHROPIC_BASE_URL|claude auth|serve-claude/i)).not.toBeInTheDocument();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
 
   await user.click(screen.getByRole('button', { name: 'Continue' }));
   await user.click(screen.getByRole('button', { name: 'Claude Code' }));

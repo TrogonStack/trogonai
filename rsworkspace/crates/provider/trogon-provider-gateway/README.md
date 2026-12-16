@@ -64,22 +64,17 @@ inference and management paths return `404`.
 
 ## Route Claude CLI through Model Access
 
-Use this on your own trusted computer. Claude Code handles the account
+For TrogonAI to manage sign-in and refresh, use
+[personal OAuth](#enable-personal-oauth). This optional relay runs on
+your own trusted computer. Claude Code handles the account
 login, usage limits and refresh. The local TrogonAI process receives the
 CLI's authenticated inference requests and forwards them over HTTPS to
 `api.anthropic.com`. It keeps no account database, writes no request logs
 and has no upstream override. The webhook gateway, the provider account
 picker and managed Session grants are outside this path.
 
-1. In **Provider Settings**, find **Claude subscription**. Copy the
-   commands for your local profile. Run them on the computer that runs
-   Claude Code. The first command opens browser sign-in. The second
-   shows which account signed in.
-
-   ```sh
-   claude auth login --claudeai
-   claude auth status --text
-   ```
+1. Use an already signed-in Claude Code profile. The optional **Claude Code
+   routing** card in onboarding shows the local commands.
 
    Review
    [Subscriptions and gateways](https://code.claude.com/docs/en/llm-gateway#subscriptions-and-gateways).
@@ -108,10 +103,9 @@ picker and managed Session grants are outside this path.
 1. To switch accounts, use Claude Code's
    [separate configuration directories](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts).
    Select **Use a named Claude profile** and enter a short name, such as
-   `work`. Use the same profile for sign-in, status and requests.
+   `work`. Use the same profile for status and requests.
 
    ```sh
-   CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude auth login --claudeai
    CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude auth status --text
    CLAUDE_CONFIG_DIR="$HOME/.claude-work" ANTHROPIC_BASE_URL=http://127.0.0.1:8318 claude
    ```
@@ -796,8 +790,12 @@ its own sign-in session.
 ### Enable personal OAuth
 
 Use this path for an approved authorization-code connector with PKCE,
-a user identity probe and a finite HTTPS Responses API. The provider
-must allow this client to make model requests. The webhook ingress
+a user identity probe and a finite HTTPS Responses or Messages API.
+Open `/provider-settings?view=personal` to connect in the browser.
+TrogonAI starts sign-in and the credential broker manages refresh.
+No provider CLI is required. The provider must authorize the application
+for the selected model and account. A successful OAuth callback alone
+does not establish subscription billing. The webhook ingress
 gateway has no role in this flow. Omit `--provider-oauth` to keep the
 Console limited to administrator-managed connections.
 
@@ -891,8 +889,7 @@ Console limited to administrator-managed connections.
    for that attempt. This applies to automatic and pasted callbacks.
    Existing single-provider policies can omit `provider` and keep their
    current issuer requirements. Only configure a provider here when its
-   app supports delegated OAuth. Local Claude profiles use the separate
-   [Claude subscription setup](#route-claude-cli-through-model-access).
+   app supports delegated OAuth.
 1. In **Provider Settings**, select **Connect or manage accounts**, choose the
    provider and account if shown, then select **Connect with OAuth**.
    Approve access at the provider. Returning
@@ -900,13 +897,25 @@ Console limited to administrator-managed connections.
    the account. Use **Reconnect with OAuth** when the grant needs
    renewal. Disconnecting withdraws the account from future use.
 1. For the [Session host](#serve-a-signed-in-session-from-the-host),
-   select the approved dated model, provider app and HTTP proxy binding.
+   select the approved model, provider app and HTTP proxy binding.
+   Set `PersonalRoute.protocol` to match the admitted plan.
+
+   | Host selection | Model pin | Allowed finite request |
+   | --- | --- | --- |
+   | `PersonalProtocol::Responses` | Dated OpenAI model | `POST /v1/responses` |
+   | `PersonalProtocol::Messages` | Pinned Claude release such as `claude-sonnet-4-6` | `POST /v1/messages` with signed `anthropic-version: 2023-06-01` |
+
+   Allow only the selected path and headers in the proxy policy. Each
+   request carries one user prompt of up to 3 KiB and requests at most
+   4,096 output tokens. Messages requires one complete assistant text
+   block with the exact model ID. Streaming, tool calls and token counting
+   are outside this personal Session contract.
+
    Call `PersonalRoute::bind` with the authoritative connection before
    plan admission. Generate the attempt keys with
    `AttemptConfirmationKey::generate_with_relay_key`. Have Connections
    grant the exact Session attempt, agent revision, plan digest, key
    thumbprint, account authorization generation, role and destination.
-   The HTTP proxy must allow a finite `POST /v1/responses`.
 1. Install the live Connections policy reader with
    `NativeBroker::with_personal_project_authority` before starting
    stored OAuth. Configure protected project history. The reader must
@@ -1269,8 +1278,12 @@ not install a worker.
    snapshots, Ready evidence, connection history, validation receipts,
    custody inventory and invocation ledger. Pass the resulting routes
    and runtime to the worker alongside `ApprovedPrimaryAccess`.
-   Allow one current Session per tenant and
-   person. Grant the worker subscription to exactly
+   For multiple accounts, call `SessionWorker::run_many` once with the
+   approved workers for one tenant and person. Supply a separate Ready
+   Session and guest lease for each project and connection. Duplicate
+   routes and mixed owners fail installation. Running competing workers
+   separately on the same subject cannot select an account reliably.
+   Grant the host subscription to exactly
    `{tenant}.model_access.v1.person.{id}.ProviderSessionService.RunSessionTurn`,
    NATS micro discovery and bounded replies. Only the authenticated relay
    may publish requests for that person.
@@ -1281,8 +1294,10 @@ not install a worker.
    lease for this attempt, clock and workspace root.
 1. The worker checks the Ready proof, guest digest, model policy and
    journal before subscribing. Both launch and policy leases must remain
-   live. Withdrawal, expiry or shutdown stops the worker. Install a new
-   worker for a new attempt.
+   live. Withdrawal or expiry retires that Session. Other approved
+   accounts remain available until their own leases end or the host
+   shuts down. A missing, busy or revoked account never falls back to a
+   different one. Replace the approved set when installing a new attempt.
 1. Each call checks the person, project, connection and revision before
    recording the prompt and starting a generation. A repeated turn ID
    can recover the same sealed completion. A recorded start without a
