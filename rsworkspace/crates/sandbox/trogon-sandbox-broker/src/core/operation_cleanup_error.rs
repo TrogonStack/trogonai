@@ -29,6 +29,8 @@ pub(super) enum OperationCleanupError {
     IntentRecordingLost,
     #[error("worker did not confirm the exact owned allocation was absent")]
     WorkerUnconfirmed,
+    #[error("worker refused the owned allocation cleanup ({code}): {message}")]
+    WorkerRefused { code: String, message: String },
     #[error("owned allocation changed before cleanup bookkeeping")]
     BookkeepingChanged,
     #[error("owned allocation changed while sealing its release")]

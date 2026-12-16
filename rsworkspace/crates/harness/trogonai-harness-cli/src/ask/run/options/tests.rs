@@ -27,7 +27,7 @@ fn joins_positional_words_with_spaces() {
 #[test]
 fn rejects_repeated_permission_override() {
     let err = parse_options_with_stdin(&args(&["--auto", "--yolo", "hi"]), StdinSource::Tty).unwrap_err();
-    assert_eq!(err, AskOptionsError::InvalidAskArgs);
+    assert!(matches!(err, AskOptionsError::InvalidAskArgs(_)), "{err:?}");
 }
 
 fn rule(permission: &str, pattern: &str, action: &str) -> trogonai_harness_permissions::PermissionRule {
@@ -65,9 +65,11 @@ fn timeout_and_max_duration_take_whole_positive_seconds() {
         &["--max-duration", "1.5", "hi"],
         &["--max-duration"],
     ] {
-        assert_eq!(
-            parse_options_with_stdin(&args(argv), StdinSource::Tty).unwrap_err(),
-            AskOptionsError::InvalidAskArgs,
+        assert!(
+            matches!(
+                parse_options_with_stdin(&args(argv), StdinSource::Tty).unwrap_err(),
+                AskOptionsError::InvalidAskArgs(_)
+            ),
             "{argv:?}"
         );
     }
@@ -105,9 +107,11 @@ fn a_rule_with_no_permission_or_an_empty_pattern_is_refused() {
         &["--allow"],
         &["--permissions-file=", "hi"],
     ] {
-        assert_eq!(
-            parse_options_with_stdin(&args(argv), StdinSource::Tty).unwrap_err(),
-            AskOptionsError::InvalidAskArgs,
+        assert!(
+            matches!(
+                parse_options_with_stdin(&args(argv), StdinSource::Tty).unwrap_err(),
+                AskOptionsError::InvalidAskArgs(_)
+            ),
             "{argv:?}"
         );
     }
@@ -123,14 +127,14 @@ fn a_contract_flag_names_the_file_the_run_is_held_to() {
 
 #[test]
 fn a_run_cannot_be_held_to_two_contracts() {
-    assert_eq!(
+    assert!(matches!(
         parse_options_with_stdin(
             &args(&["--contract", "a.json", "--contract", "b.json", "hi"]),
             StdinSource::Tty
         )
         .unwrap_err(),
-        AskOptionsError::InvalidAskArgs
-    );
+        AskOptionsError::InvalidAskArgs(_)
+    ));
 }
 
 #[test]
@@ -230,9 +234,11 @@ fn conflicting_or_unknown_output_formats_are_refused() {
         &["--output-format", "yaml", "hi"],
         &["--output-format"],
     ] {
-        assert_eq!(
-            parse_options_with_stdin(&args(argv), StdinSource::Tty).unwrap_err(),
-            AskOptionsError::InvalidAskArgs,
+        assert!(
+            matches!(
+                parse_options_with_stdin(&args(argv), StdinSource::Tty).unwrap_err(),
+                AskOptionsError::InvalidAskArgs(_)
+            ),
             "{argv:?}"
         );
     }
@@ -274,7 +280,7 @@ fn no_save_and_resume_conflict() {
 #[test]
 fn continue_recovery_needs_a_resume_target_and_nothing_else() {
     let err = parse_options_with_stdin(&args(&["--continue-recovery"]), StdinSource::Tty).unwrap_err();
-    assert_eq!(err, AskOptionsError::InvalidAskArgs);
+    assert!(matches!(err, AskOptionsError::InvalidAskArgs(_)), "{err:?}");
 
     let ok = parse_options_with_stdin(&args(&["--continue-recovery", "--resume", "abc"]), StdinSource::Tty).unwrap();
     assert_eq!(ok.prompt, "");
@@ -284,6 +290,42 @@ fn continue_recovery_needs_a_resume_target_and_nothing_else() {
 fn missing_prompt_falls_back_to_stdin_and_a_tty_source_is_rejected() {
     let err = parse_options_with_stdin(&args(&[]), StdinSource::Tty).unwrap_err();
     assert_eq!(err, AskOptionsError::MissingPrompt);
+}
+
+#[test]
+fn an_empty_prompt_argument_is_rejected_as_missing() {
+    let err = parse_options_with_stdin(&args(&[""]), StdinSource::Tty).unwrap_err();
+    assert_eq!(err, AskOptionsError::MissingPrompt);
+}
+
+#[test]
+fn a_prompt_of_only_spaces_is_rejected_as_missing() {
+    let err = parse_options_with_stdin(&args(&["   "]), StdinSource::Tty).unwrap_err();
+    assert_eq!(err, AskOptionsError::MissingPrompt);
+}
+
+#[test]
+fn prompt_arguments_of_only_tabs_and_newlines_are_rejected_as_missing() {
+    let err = parse_options_with_stdin(&args(&["\t", "\n", " \r\n "]), StdinSource::Tty).unwrap_err();
+    assert_eq!(err, AskOptionsError::MissingPrompt);
+}
+
+#[test]
+fn a_blank_prompt_argument_is_not_rescued_by_stdin() {
+    let err = parse_options_with_stdin(&args(&["  "]), StdinSource::Bytes(b"hello".to_vec())).unwrap_err();
+    assert_eq!(err, AskOptionsError::MissingPrompt);
+}
+
+#[test]
+fn a_blank_prompt_with_an_image_is_rejected_as_missing() {
+    let err = parse_options_with_stdin(&args(&["--image", "shot.png", " "]), StdinSource::Tty).unwrap_err();
+    assert_eq!(err, AskOptionsError::MissingPrompt);
+}
+
+#[test]
+fn a_prompt_argument_keeps_its_surrounding_spaces() {
+    let opts = parse_options_with_stdin(&args(&["  fix the bug "]), StdinSource::Tty).unwrap();
+    assert_eq!(opts.prompt, "  fix the bug ");
 }
 
 #[test]
@@ -366,9 +408,11 @@ fn parse_options_accepts_provider_routing_flags_and_rejects_malformed_values() {
         &["--provider-order", " , ", "hello"][..],
         &["--provider-strict", "--no-provider-strict", "hello"][..],
     ] {
-        assert_eq!(
-            parse_options_with_stdin(&args(refused), StdinSource::Tty).unwrap_err(),
-            AskOptionsError::InvalidAskArgs,
+        assert!(
+            matches!(
+                parse_options_with_stdin(&args(refused), StdinSource::Tty).unwrap_err(),
+                AskOptionsError::InvalidAskArgs(_)
+            ),
             "{refused:?}"
         );
     }
@@ -411,30 +455,30 @@ fn parse_options_preserves_model_effort_and_fast_overrides() {
 
 #[test]
 fn parse_options_rejects_invalid_model_effort_and_fast_flag_forms() {
-    assert_eq!(
+    assert!(matches!(
         parse_options_with_stdin(&args(&["--model"]), StdinSource::Tty).unwrap_err(),
-        AskOptionsError::InvalidAskArgs
-    );
-    assert_eq!(
+        AskOptionsError::InvalidAskArgs(_)
+    ));
+    assert!(matches!(
         parse_options_with_stdin(&args(&["--model", "  ", "hello"]), StdinSource::Tty).unwrap_err(),
-        AskOptionsError::InvalidAskArgs
-    );
-    assert_eq!(
+        AskOptionsError::InvalidAskArgs(_)
+    ));
+    assert!(matches!(
         parse_options_with_stdin(&args(&["--effort"]), StdinSource::Tty).unwrap_err(),
-        AskOptionsError::InvalidAskArgs
-    );
-    assert_eq!(
+        AskOptionsError::InvalidAskArgs(_)
+    ));
+    assert!(matches!(
         parse_options_with_stdin(&args(&["--effort", "not an effort", "hello"]), StdinSource::Tty).unwrap_err(),
-        AskOptionsError::InvalidAskArgs
-    );
-    assert_eq!(
+        AskOptionsError::InvalidAskArgs(_)
+    ));
+    assert!(matches!(
         parse_options_with_stdin(&args(&["--fast", "--no-fast", "hello"]), StdinSource::Tty).unwrap_err(),
-        AskOptionsError::InvalidAskArgs
-    );
-    assert_eq!(
+        AskOptionsError::InvalidAskArgs(_)
+    ));
+    assert!(matches!(
         parse_options_with_stdin(&args(&["--no-fast", "--fast", "hello"]), StdinSource::Tty).unwrap_err(),
-        AskOptionsError::InvalidAskArgs
-    );
+        AskOptionsError::InvalidAskArgs(_)
+    ));
 
     let literal = parse_options_with_stdin(&args(&["--", "--model", "--fast"]), StdinSource::Tty).unwrap();
     assert!(literal.model_override.is_none());
@@ -456,5 +500,136 @@ fn premium_latency_ask_flags_are_optional_and_can_explicitly_disable_it() {
             .unwrap()
             .service_tier_override,
         None
+    );
+}
+
+/// Every `--flag` the parser source names, so a flag added to the parser is
+/// seen here without anyone listing it by hand.
+fn flags_named_in_the_parser() -> std::collections::BTreeSet<String> {
+    let source = include_str!("../options.rs");
+    source
+        .match_indices("\"--")
+        .map(|(start, _)| {
+            source[start + 1..]
+                .chars()
+                .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
+                .collect::<String>()
+        })
+        .filter(|flag| flag.len() > 2)
+        .collect()
+}
+
+fn flags_in_the_ask_help() -> std::collections::BTreeSet<String> {
+    trogonai_harness_commands::TOP_LEVEL_REGISTRY
+        .spec(trogonai_harness_commands::TopLevelKind::Ask)
+        .expect("ask has a spec")
+        .options
+        .iter()
+        .filter_map(|option| option.flag.split_whitespace().next())
+        .filter(|flag| *flag != "--")
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Flags `ask` accepts and leaves out of its help on purpose. `--verbose` is
+/// accepted so a script that passes it is not refused, but it changes nothing.
+const FLAGS_KEPT_OUT_OF_THE_ASK_HELP: [&str; 1] = ["--verbose"];
+
+#[test]
+fn every_flag_ask_parses_is_in_its_help() {
+    let help = flags_in_the_ask_help();
+    let missing: Vec<String> = flags_named_in_the_parser()
+        .into_iter()
+        .filter(|flag| !help.contains(flag) && !FLAGS_KEPT_OUT_OF_THE_ASK_HELP.contains(&flag.as_str()))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "ask parses these flags but its help leaves them out: {missing:?}"
+    );
+}
+
+#[test]
+fn every_flag_in_the_ask_help_is_one_ask_parses() {
+    let parsed = flags_named_in_the_parser();
+    let unknown: Vec<String> = flags_in_the_ask_help()
+        .into_iter()
+        .filter(|flag| !parsed.contains(flag))
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "ask help lists flags the parser does not take: {unknown:?}"
+    );
+}
+
+fn usage_error(words: &[&str]) -> AskOptionsError {
+    parse_options_with_stdin(&args(words), StdinSource::Tty).unwrap_err()
+}
+
+#[test]
+fn a_bad_max_duration_names_the_flag_and_the_value() {
+    assert_eq!(
+        usage_error(&["--max-duration", "abc", "hi"]),
+        AskOptionsError::InvalidAskArgs(
+            "--max-duration: expected a whole number of seconds above 0, got \"abc\"".to_owned()
+        )
+    );
+}
+
+#[test]
+fn an_unknown_flag_is_named() {
+    assert_eq!(
+        usage_error(&["--bogus", "hi"]),
+        AskOptionsError::InvalidAskArgs("unknown flag --bogus".to_owned())
+    );
+}
+
+#[test]
+fn an_unknown_flag_is_named_without_its_value() {
+    let err = usage_error(&["--api-key=s3cret", "hi"]);
+    assert_eq!(
+        err,
+        AskOptionsError::InvalidAskArgs("unknown flag --api-key".to_owned())
+    );
+}
+
+#[test]
+fn a_refused_config_value_is_not_echoed() {
+    let err = usage_error(&["--config", "not_a_setting=s3cret", "hi"]);
+    let AskOptionsError::InvalidAskArgs(message) = err else {
+        panic!("expected a usage error, got {err:?}");
+    };
+    assert!(message.starts_with("--config"), "{message}");
+    assert!(!message.contains("s3cret"), "{message}");
+}
+
+#[test]
+fn two_permission_flags_name_both() {
+    assert_eq!(
+        usage_error(&["--auto", "--yolo", "hi"]),
+        AskOptionsError::InvalidAskArgs("--auto and --yolo cannot be used together".to_owned())
+    );
+    assert_eq!(
+        usage_error(&["--permission-mode=ask", "--full-access", "hi"]),
+        AskOptionsError::InvalidAskArgs("--permission-mode and --full-access cannot be used together".to_owned())
+    );
+    assert_eq!(
+        usage_error(&["--auto", "--auto", "hi"]),
+        AskOptionsError::InvalidAskArgs("--auto can be given only once".to_owned())
+    );
+}
+
+#[test]
+fn an_image_flag_with_no_path_says_it_needs_a_path() {
+    assert_eq!(
+        usage_error(&["--image"]),
+        AskOptionsError::MissingFlagValue("--image needs a path".to_owned())
+    );
+}
+
+#[test]
+fn a_flag_with_no_value_says_which_flag() {
+    assert_eq!(
+        usage_error(&["--model"]),
+        AskOptionsError::InvalidAskArgs("--model needs a value".to_owned())
     );
 }

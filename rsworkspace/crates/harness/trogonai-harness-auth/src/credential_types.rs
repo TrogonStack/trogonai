@@ -27,21 +27,23 @@ macro_rules! backend_label {
 mod constants;
 pub use constants::{
     API_KEY_VARIABLE, HOST_MANAGED_AUTH_MESSAGE, MISSING_CHATGPT_CREDENTIAL_MESSAGE,
-    MISSING_CHATGPT_INTERACTIVE_CREDENTIAL_MESSAGE, MISSING_CREDENTIAL_MESSAGE, MISSING_GROK_CREDENTIAL_MESSAGE,
-    MISSING_GROK_INTERACTIVE_CREDENTIAL_MESSAGE, MISSING_INTERACTIVE_CREDENTIAL_MESSAGE, OIDC_TOKEN_VARIABLE,
-    STORED_KEY_BACKEND_LABEL, UNREADABLE_STORE_MESSAGE,
+    MISSING_CHATGPT_INTERACTIVE_CREDENTIAL_MESSAGE, MISSING_CONFIGURED_CREDENTIAL_MESSAGE, MISSING_CREDENTIAL_MESSAGE,
+    MISSING_GROK_CREDENTIAL_MESSAGE, MISSING_GROK_INTERACTIVE_CREDENTIAL_MESSAGE,
+    MISSING_INTERACTIVE_CREDENTIAL_MESSAGE, OIDC_TOKEN_VARIABLE, STORED_KEY_BACKEND_LABEL, UNREADABLE_STORE_MESSAGE,
 };
 
 /// What the runtime says at the command line when `provider`'s route has no credential.
 ///
-/// A subscription route names the login it wants, because `trogonai-agent login` alone
-/// signs in to the gateway and would leave the route no better off.
+/// A subscription route names the login it wants, and a configured provider points at its
+/// settings, because `trogonai-agent login` alone signs in to the gateway and would leave
+/// the route no better off.
 #[must_use]
 pub const fn missing_credential_message(provider: ProviderId) -> &'static str {
     match provider {
         ProviderId::Codex => MISSING_CHATGPT_CREDENTIAL_MESSAGE,
         ProviderId::Grok => MISSING_GROK_CREDENTIAL_MESSAGE,
-        ProviderId::Gateway | ProviderId::Configured(_) => MISSING_CREDENTIAL_MESSAGE,
+        ProviderId::Gateway => MISSING_CREDENTIAL_MESSAGE,
+        ProviderId::Configured(_) => MISSING_CONFIGURED_CREDENTIAL_MESSAGE,
     }
 }
 

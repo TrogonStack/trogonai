@@ -568,7 +568,7 @@ impl BrokerCore {
         // A foreground command can outlive the idle window; count its end as activity.
         self.touch_activity(record, true).await;
 
-        match serde_json::from_slice::<RunCommandResponse>(&reply) {
+        match decode_worker_reply::<RunCommandResponse>("run_command", &reply) {
             Ok(resp) => {
                 match &resp {
                     RunCommandResponse::Completed(out) => {
@@ -596,9 +596,7 @@ impl BrokerCore {
                 }
                 Dispatched::Reply(resp)
             }
-            Err(e) => Dispatched::Unknown(RunCommandResponse::Denied(LeaseError::Backend {
-                message: format!("run_command reply decode failed: {e}"),
-            })),
+            Err(e) => Dispatched::Unknown(RunCommandResponse::Denied(e)),
         }
     }
 

@@ -24,3 +24,12 @@ fn unsupported_image_blocks_are_a_parameter_fault() {
     assert_eq!(error_code::INVALID_PARAMS, error.code);
     assert_eq!("Image prompt blocks are not supported in this runtime", error.message);
 }
+
+#[test]
+fn a_blank_prompt_is_a_parameter_fault_that_says_the_prompt_is_empty() {
+    let TerminalOutcome::RpcError(error) = prompt_input_failure(PromptInputFailure::BlankPrompt) else {
+        panic!("expected an rpc error, not a stop reason");
+    };
+    assert_eq!(error_code::INVALID_PARAMS, error.code);
+    assert_eq!("The prompt is empty", error.message);
+}

@@ -14444,6 +14444,8 @@ dependencies = [
  "bytes",
  "ed25519-dalek 2.2.0",
  "futures",
+ "nats-jwt-rs",
+ "nkeys",
  "regress",
  "rusqlite",
  "secrecy",

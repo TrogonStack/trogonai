@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use constants::DEFAULT_SESSION_DIAGNOSTICS_LIMIT;
 use trogonai_harness_agent::startup_state::{configured_provider_selection, model_env_override};
-use trogonai_harness_auth::configured_credentials::{ConfiguredCredentialSlot, ConfiguredProviderCredentials};
+use trogonai_harness_auth::configured_credentials::credential_remedy;
 use trogonai_harness_auth::{AuthStatus, CredentialResolver, MissingHelpSurface};
 use trogonai_harness_config::detailed::DetailedSettings;
 use trogonai_harness_config::diagnostics::{ConfigDiagnostic, ConfigDiagnosticCause, ConfigLayer};
@@ -232,21 +232,9 @@ fn append_mcp_config_check(checks: &mut Vec<Check>, diagnostic: &ProfileConfigDi
 /// How to give the selected configured provider its credential, when it
 /// reads one: the variable its definition names, or a key saved for it.
 fn configured_credential_variable(settings: &trogonai_harness_config::settings::Settings) -> Option<String> {
-    let provider = settings.active_provider();
-    if !matches!(provider, trogonai_harness_types::ProviderId::Configured(_)) {
-        return None;
-    }
     let empty = trogonai_harness_config::Registry::default();
     let registry = settings.providers.as_ref().unwrap_or(&empty);
-    match registry.credential_slot(provider.label())? {
-        ConfiguredCredentialSlot::None => None,
-        ConfiguredCredentialSlot::Bearer { env_var } | ConfiguredCredentialSlot::ApiKeyHeader { env_var } => {
-            Some(format!(
-                "Set {env_var}, or save a key with trogonai-agent setup {}.",
-                provider.label()
-            ))
-        }
-    }
+    credential_remedy(settings.active_provider(), registry)
 }
 
 fn append_auth_check(checks: &mut Vec<Check>, auth: &AuthStatus, remedy: Option<&str>) {

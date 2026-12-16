@@ -103,15 +103,16 @@ test('every trusted runner expression falls back to hosted when the variable is 
   assert.ok(pinned > 0);
 });
 
-test('Dylint runs on every pull request and its result gates the fast path too', () => {
+test('Dylint runs on every pull request and both required results gate the fast path', () => {
   const gate = bazel.jobs.result;
   const check = gate.steps.find((step) => step.name === 'Check Dylint');
   const full = gate.steps.find((step) => step.run?.endsWith('ci-bazel:result'));
   assert.notEqual(full, check);
   assert.ok(gate.needs.includes('dylint'));
+  assert.ok(gate.needs.includes('journal-source-proof'));
   assert.equal(check.run, full.run);
   assert.equal(check.env.SELECTED, 'true');
-  assert.equal(check.env.JOB_RESULTS, '${{ needs.dylint.result }}');
+  assert.equal(check.env.JOB_RESULTS, "${{ format('{0} {1}', needs.dylint.result, needs['journal-source-proof'].result) }}");
   for (const [event, labels, fullRun] of [
     ['pull_request', [], false], ['pull_request', ['ci:full'], true], ['push', [], true], ['merge_group', [], true],
   ]) {
@@ -122,13 +123,45 @@ test('Dylint runs on every pull request and its result gates the fast path too',
   }
   const called = yaml.load(fs.readFileSync(path.join(root, bazel.jobs.dylint.uses), 'utf8'));
   assert.ok('workflow_call' in called.on && !('pull_request' in called.on));
-  // The gate treats a skipped or cancelled Dylint as a failure, never a pass.
-  for (const [result, ok] of [['success', true], ['skipped', false], ['cancelled', false], ['failure', false]]) {
-    const run = spawnSync('bash', ['-c', 'source .config/mise/lib/ci-result.sh && ci_result "Bazel jobs"'], {
-      cwd: root, encoding: 'utf8', env: { ...process.env, SELECTION_RESULT: 'success', SELECTED: 'true', JOB_RESULTS: result },
-    });
-    assert.equal(run.status === 0, ok, `${result}: ${run.stderr}`);
+  for (const dylint of ['success', 'skipped', 'cancelled', 'failure']) {
+    for (const proof of ['success', 'skipped', 'cancelled', 'failure']) {
+      const results = `${dylint} ${proof}`;
+      const run = spawnSync('bash', ['-c', 'source .config/mise/lib/ci-result.sh && ci_result "Bazel jobs"'], {
+        cwd: root, encoding: 'utf8', env: { ...process.env, SELECTION_RESULT: 'success', SELECTED: 'true', JOB_RESULTS: results },
+      });
+      assert.equal(run.status === 0, dylint === 'success' && proof === 'success', `${results}: ${run.stderr}`);
+    }
   }
+});
+
+test('journal proof bootstraps owned routing before conditional verification tools', () => {
+  const steps = workflows.find((workflow) => workflow.name === 'CI journal source proof').jobs.proof.steps;
+  const bootstrap = steps.findIndex((step) => step.uses?.startsWith('jdx/mise-action@') && step.with?.install === false);
+  const controls = steps.findIndex((step) => step.run === 'mise run --skip-tools github:workflows:ci-journal-source-proof:test-scope');
+  const routing = steps.findIndex((step) => step.id === 'scope');
+  assert.ok(bootstrap >= 0 && bootstrap < controls && controls < routing);
+  assert.equal(steps[routing].run, 'mise run --skip-tools github:workflows:ci-journal-source-proof:scope');
+  const install = steps.find((step) => step.with?.install_args?.includes('github:leanprover/lean4@4.35.0-rc4'));
+  const verify = steps.find((step) => step.run === 'mise run --skip-tools github:workflows:ci-journal-source-proof:check');
+  assert.ok(steps.indexOf(install) > routing);
+  for (const run of ['false', 'true']) {
+    const context = { steps: { scope: { outputs: { run } } } };
+    assert.equal(evaluate(install.if, context), run);
+    assert.equal(evaluate(verify.if, context), run);
+  }
+});
+
+test('journal proof uploads hidden evidence using only the explicit receipt and Lean whitelist', () => {
+  const steps = workflows.find((workflow) => workflow.name === 'CI journal source proof').jobs.proof.steps;
+  const uploads = steps.filter((step) => step.uses?.startsWith('actions/upload-artifact@'));
+  assert.equal(uploads.length, 1);
+  const [upload] = uploads;
+  assert.equal(upload.with['include-hidden-files'], true);
+  assert.equal(upload.with['if-no-files-found'], 'error');
+  assert.deepEqual(upload.with.path.trim().split(/\r?\n/), [
+    'projects/scheduler-journal-proof/.evidence/result.json',
+    'projects/scheduler-journal-proof/.evidence/*.lean',
+  ]);
 });
 
 test('a fork above 95% still reaches a baseline comparison and trusted publication', () => {

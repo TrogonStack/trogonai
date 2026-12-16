@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Run source-derived journal verification and reject stale evidence"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+mise exec github:leanprover/lean4@4.35.0-rc4 -- python3 projects/scheduler-proof/setup.py
+mise run verification:journal-source-proof
+mise run verification:journal-source-proof --check

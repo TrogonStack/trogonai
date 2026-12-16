@@ -13,6 +13,10 @@ pub enum ExportError {
     ScanRejected(String),
     #[error("snapshot published but tag not moved: {0}")]
     TagNotMoved(String),
+    /// The broker has not confirmed accounting for a published snapshot whose release asked for no tag, so there is
+    /// no tag to name.
+    #[error("snapshot published but accounting remains unconfirmed: {0}")]
+    AccountingUnconfirmed(String),
     #[error("an earlier attempt at this release stopped before binding its snapshot; the capture was abandoned")]
     Interrupted,
     /// A step failed in a way the next delivery can finish: the release stays in the stream, and its next delivery
@@ -36,6 +40,7 @@ impl ExportError {
             Self::OutcomeUnknown(_) => "outcome_unknown",
             Self::ScanRejected(_) => "scan_rejected",
             Self::TagNotMoved(_) => "tag_not_moved",
+            Self::AccountingUnconfirmed(_) => "accounting_unconfirmed",
             Self::Interrupted => "interrupted",
             Self::Deferred(_) => "deferred",
             Self::AbandonDeferred(_) => "abandon_deferred",

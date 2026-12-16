@@ -111,9 +111,6 @@ async fn clean_owned(
 
 #[tokio::test]
 async fn authority_grant_uses_the_same_worker_identity_as_its_published_heartbeat() -> anyhow::Result<()> {
-    if !crate::support_tests::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let server = JetStreamTestServer::start().await;
     let client = server.client().await;
     let owner = format!("docker-authority-{}", fresh_id());

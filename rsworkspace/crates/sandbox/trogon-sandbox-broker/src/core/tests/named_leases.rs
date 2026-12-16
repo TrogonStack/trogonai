@@ -379,3 +379,205 @@ async fn a_retry_whose_own_lease_is_paused_or_dormant_does_not_provision_over_it
     }
     Ok(())
 }
+
+/// A name store whose reads have not caught up with its claims, so preflight
+/// never sees a holder and every named request reaches `claim_lease_name`: what
+/// a request sees when the holder starts running between the two.
+pub(super) struct NameReadsLag(pub(super) crate::named_lease::InMemoryNamedLeaseStore);
+
+#[async_trait::async_trait]
+impl NamedLeaseStore for NameReadsLag {
+    async fn set(
+        &self,
+        tenant: &TenantId,
+        name: &str,
+        lease: &LeaseId,
+    ) -> Result<(), crate::named_lease::NamedLeaseStoreError> {
+        self.0.set(tenant, name, lease).await
+    }
+    async fn get(&self, _: &TenantId, _: &str) -> Result<Option<LeaseId>, crate::named_lease::NamedLeaseStoreError> {
+        Ok(None)
+    }
+    async fn claim(
+        &self,
+        tenant: &TenantId,
+        name: &str,
+        lease: &LeaseId,
+        pending_ttl: Duration,
+    ) -> Result<NameClaim, crate::named_lease::NamedLeaseStoreError> {
+        self.0.claim(tenant, name, lease, pending_ttl).await
+    }
+    async fn replace_if_matches(
+        &self,
+        tenant: &TenantId,
+        name: &str,
+        old: &LeaseId,
+        new: &LeaseId,
+        pending_ttl: Duration,
+    ) -> Result<bool, crate::named_lease::NamedLeaseStoreError> {
+        self.0.replace_if_matches(tenant, name, old, new, pending_ttl).await
+    }
+    async fn confirm(
+        &self,
+        tenant: &TenantId,
+        name: &str,
+        lease: &LeaseId,
+    ) -> Result<bool, crate::named_lease::NamedLeaseStoreError> {
+        self.0.confirm(tenant, name, lease).await
+    }
+    async fn clear(&self, tenant: &TenantId, name: &str) -> Result<(), crate::named_lease::NamedLeaseStoreError> {
+        self.0.clear(tenant, name).await
+    }
+    async fn clear_if_matches(
+        &self,
+        tenant: &TenantId,
+        name: &str,
+        lease: &LeaseId,
+    ) -> Result<bool, crate::named_lease::NamedLeaseStoreError> {
+        self.0.clear_if_matches(tenant, name, lease).await
+    }
+}
+
+pub(super) fn named_request(key: &str) -> anyhow::Result<LeaseRequest> {
+    let mut request = make_request(vec![ProviderKind::Mock])?;
+    request.name = Some(LeaseName::new("workspace")?);
+    request.persistent = LeasePersistence::from(false);
+    request.idempotency_key = LeaseRequestKey::new(key)?;
+    Ok(request)
+}
+
+#[tokio::test]
+async fn a_holder_found_by_the_name_claim_gets_the_reconnect_checks() -> TestResult {
+    let mut core = make_core(mock_provider_response()?)?;
+    core.named_leases = Arc::new(NameReadsLag(Default::default()));
+    let LeaseResponse::Granted(holder) = core.handle_lease_request(named_request("holder-key")?).await else {
+        return Err("fixture denied".into());
+    };
+    // The holder runs under software emulation; the request wants a native guest.
+    let mut record = core
+        .active_leases
+        .get(&holder.lease_id)
+        .await?
+        .ok_or("the granted lease is missing")?;
+    record.spec = with_spec_parts(record.spec, |parts| {
+        parts.platform.guest = Some(trogon_sandbox_contract::GuestTarget {
+            os: trogon_sandbox_contract::GuestOs::Darwin,
+            architecture: trogon_sandbox_contract::GuestArchitecture::Arm64,
+            execution_mode: Some(trogon_sandbox_contract::GuestExecutionMode::Emulated),
+            accelerator: None,
+        });
+    })?;
+    core.active_leases.put(&record).await?;
+    let tenant = record.tenant.clone();
+    let before = quota_usage(&core, &tenant).await?;
+
+    let response = core.handle_lease_request(named_request("other-key")?).await;
+    assert!(
+        matches!(&response, LeaseResponse::Denied(LeaseError::InvalidSpec { reason }) if reason.contains("guest platform")),
+        "{response:?}"
+    );
+    assert_eq!(quota_usage(&core, &tenant).await?, before);
+    assert_eq!(core.active_leases.all().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_durable_create_that_finds_a_running_holder_by_claim_settles_and_returns_its_quota() -> TestResult {
+    let bus = LaunchBus::new(false);
+    let mut core = durable_core(bus.clone(), op_store(), "broker-a/1")?;
+    core.named_leases = Arc::new(NameReadsLag(Default::default()));
+    let mut request = named_request("holder-key")?;
+    request.operation_id = Some(op_id("holder-create")?);
+    let LeaseResponse::Granted(holder) = core.handle_lease_request(request).await else {
+        return Err("fixture denied".into());
+    };
+    let tenant = make_request(vec![ProviderKind::Mock])?.tenant;
+    let before = quota_usage(&core, &tenant).await?;
+
+    let mut request = named_request("other-key")?;
+    request.operation_id = Some(op_id("other-create")?);
+    let response = tokio::time::timeout(Duration::from_secs(10), core.handle_lease_request(request)).await?;
+    let LeaseResponse::Granted(existing) = response else {
+        return Err(format!("the name resolves to the running holder: {response:?}").into());
+    };
+    assert_eq!(existing.lease_id, holder.lease_id);
+    assert!(!existing.created.is_created());
+    assert_eq!(quota_usage(&core, &tenant).await?, before, "the reservation went back");
+    assert_eq!(bus.launches()?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cached_grant_replayed_while_paused_keeps_the_verified_provider_features() -> TestResult {
+    let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+    let mut profile = default_capability_profile();
+    profile.provider = ProviderKind::LocalDocker;
+    profile.isolation.supports_command_cancellation = CapabilitySupport::Supported;
+    registry
+        .inject(worker_heartbeat(
+            "docker-w1",
+            ProviderKind::LocalDocker,
+            profile.clone(),
+        )?)
+        .await;
+    let core = make_core_with_registry(mock_provider_response()?, registry, true)?;
+    let mut request = make_request(vec![ProviderKind::LocalDocker])?;
+    request.idempotency_key = LeaseRequestKey::new("same-key")?;
+    let LeaseResponse::Granted(first) = core.handle_lease_request(request.clone()).await else {
+        return Err("first create must be granted".into());
+    };
+    let mut record = core
+        .active_leases
+        .get(&first.lease_id)
+        .await?
+        .ok_or("the granted lease is missing")?;
+    record.status = LeaseStatus::Paused;
+    core.active_leases.put(&record).await?;
+
+    let response = core.handle_lease_request(request).await;
+    let LeaseResponse::Granted(replayed) = response else {
+        return Err(format!("the cached grant must be replayed: {response:?}").into());
+    };
+    assert_eq!(replayed.lease_id, first.lease_id);
+    // Command cancellation needs a running lease to verify, so a paused one
+    // does not advertise it.
+    let expected: Vec<String> = profile
+        .sdk_features()
+        .into_iter()
+        .map(|feature| feature.as_str().to_owned())
+        .filter(|feature| feature != "command_cancellation" && feature != "command_launch_cancellation")
+        .collect();
+    assert!(expected.iter().any(|feature| feature == "pause_resume"), "{expected:?}");
+    assert_eq!(replayed.capabilities, expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_same_key_retry_whose_own_named_lease_is_pending_does_not_launch_again() -> TestResult {
+    let bus = LaunchBus::new(true);
+    let mut core = make_core_with_bus(bus.clone())?;
+    use_targeted_worker(&mut core, ProviderKind::Fly).await?;
+    core.idempotency = Arc::new(InMemoryIdempotencyStore::with_max_age(Duration::ZERO));
+    let mut request = named_request("same-key")?;
+    request.provider_pref = vec![ProviderKind::Fly];
+    // The worker launched it, but the reply never came back.
+    let first = tokio::time::timeout(Duration::from_millis(300), core.handle_lease_request(request.clone())).await;
+    assert!(first.is_err(), "the first attempt never answered");
+    let derived = derived_named_lease_id(&request.tenant, "workspace", "same-key");
+    let record = core
+        .active_leases
+        .get(&derived)
+        .await?
+        .ok_or("the pending lease is missing")?;
+    assert_eq!(record.status, LeaseStatus::Pending);
+
+    // No cached grant answers the retry; its own attempt does.
+    let response = core.handle_lease_request(request).await;
+    assert!(
+        matches!(&response, LeaseResponse::Denied(LeaseError::LeaseLaunching { lease_id, .. }) if *lease_id == derived),
+        "{response:?}"
+    );
+    assert_eq!(bus.launches()?, 1);
+    assert_eq!(core.active_leases.all().await?.len(), 1);
+    Ok(())
+}

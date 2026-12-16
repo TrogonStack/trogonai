@@ -62,6 +62,48 @@ async fn an_unreachable_nats_server_is_reported_with_its_url() -> TestResult {
 }
 
 #[tokio::test]
+async fn credentials_in_the_nats_url_are_redacted_from_the_connect_error() -> TestResult {
+    let address = closed_address().await?;
+    let args = args(&format!("nats://alice:s3cret@{address}"), "http://unused:8080", &[])?;
+
+    let error = serve(&args, &InMemoryEnv::new(), CancellationToken::new())
+        .await
+        .err()
+        .ok_or("served without NATS")?;
+
+    assert!(matches!(error, ServeError::Connect { ref url, .. } if url == &format!("nats://<redacted>@{address}")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_missing_nats_creds_file_stops_the_worker_before_it_dials() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let creds = dir.path().join("absent.creds");
+    let nats = format!("nats://{}", closed_address().await?);
+    let args = args(
+        &nats,
+        "http://unused:8080",
+        &["--nats-creds-file", creds.to_str().ok_or("path")?],
+    )?;
+
+    let error = serve(&args, &InMemoryEnv::new(), CancellationToken::new())
+        .await
+        .err()
+        .ok_or("served without credentials")?;
+
+    assert!(matches!(
+        error,
+        ServeError::Connect {
+            source: trogon_sandbox_protocol::NatsConnectError::Connect(trogon_nats::ConnectError::InvalidCredentials(
+                _
+            )),
+            ..
+        }
+    ));
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_unreachable_control_plane_is_reported_with_its_endpoint() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let nats = format!("nats://{}", server.address());

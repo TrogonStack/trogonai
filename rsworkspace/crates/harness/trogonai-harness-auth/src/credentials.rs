@@ -650,13 +650,19 @@ impl<'a> CredentialResolver<'a> {
         let mut gateway_connected = resolved_source.is_some()
             && !matches!(
                 resolved_source,
-                Some(CredentialSource::ChatgptSubscription | CredentialSource::GrokSubscription)
+                Some(
+                    CredentialSource::ChatgptSubscription
+                        | CredentialSource::GrokSubscription
+                        | CredentialSource::Configured
+                )
             );
-        let gateway_probe_required = matches!(provider, Some(ProviderId::Codex | ProviderId::Grok))
-            || matches!(
-                resolved_source,
-                Some(CredentialSource::ChatgptSubscription | CredentialSource::GrokSubscription)
-            );
+        let gateway_probe_required = matches!(
+            provider,
+            Some(ProviderId::Codex | ProviderId::Grok | ProviderId::Configured(_))
+        ) || matches!(
+            resolved_source,
+            Some(CredentialSource::ChatgptSubscription | CredentialSource::GrokSubscription)
+        );
         if gateway_probe_required {
             for source in [
                 CredentialSource::VercelOidcToken,

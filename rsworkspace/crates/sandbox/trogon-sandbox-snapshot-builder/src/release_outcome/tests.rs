@@ -6,7 +6,7 @@ use crate::ExportError;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
-fn tag_failure_keeps_capture_status_created() -> TestResult {
+fn post_publish_failure_keeps_capture_status_created() -> TestResult {
     let digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".parse()?;
     let outcome = ReleaseOutcome {
         receipt: SnapshotReceipt {
@@ -14,7 +14,7 @@ fn tag_failure_keeps_capture_status_created() -> TestResult {
             bytes: 1,
             artifact_type: ArtifactType::SandboxRootfsV1,
         },
-        tag_failure: Some(ExportError::TagNotMoved("cas".into())),
+        post_publish_failure: Some(ExportError::TagNotMoved("cas".into())),
     };
     assert!(matches!(
         capture_status(&Ok(outcome)),

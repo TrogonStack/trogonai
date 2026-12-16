@@ -106,6 +106,13 @@ The Lean and TLA+ results concern their specifications. Rust tests exercise
 the adapter and scheduler operation. General refinement of the Rust
 implementation to these specifications remains unproved.
 
+The separate [journal implementation gate](../scheduler-journal-proof/README.md)
+checks properties against projections of the original Rust compiler output.
+It covers record preservation and receipt evidence under explicit library
+contracts. It uses actual ordered positions, including gaps. Its compiler
+and Python translation remain trusted; it does not establish general Rust
+refinement or prove the broker.
+
 ## Assumptions and open decisions
 
 The journal and event stream must retain their records and identities.
