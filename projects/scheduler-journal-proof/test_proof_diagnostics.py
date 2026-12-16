@@ -23,8 +23,10 @@ class ProofDiagnosticTests(unittest.TestCase):
             with tempfile.TemporaryDirectory(dir=root) as disposable:
                 directory = Path(disposable)
                 (directory / "Properties.lean").write_text("theorem law : True := by trivial\n")
-                results = [subprocess.CompletedProcess([], 0, "", ""), subprocess.CompletedProcess([], 0, witness, "")]
-                with patch("verify.PROOF_DIAGNOSTICS", retained), patch("verify.REQUIRED_THEOREMS", {"law"}), patch("verify.compile_sources"), patch("verify.lean", side_effect=results):
+                (directory / "RecoveryProperties.lean").write_text("theorem recoveryLaw : True := by trivial\n")
+                results = [subprocess.CompletedProcess([], 0, "", ""), subprocess.CompletedProcess([], 0, "", ""),
+                           subprocess.CompletedProcess([], 0, witness, "")]
+                with patch("verify.PROOF_DIAGNOSTICS", retained), patch("verify.REQUIRED_THEOREMS", {"law"}), patch("verify.REQUIRED_RECOVERY_THEOREMS", {"recoveryLaw"}), patch("verify.compile_sources"), patch("verify.lean", side_effect=results):
                     with self.assertRaisesRegex(ValueError, r"SchedulerJournal\.law.*SchedulerJournal\.injected.*retained"):
                         prove(directory)
             artifacts = list(retained.rglob("*.internal.trogonai.md"))
@@ -106,7 +108,7 @@ class ProofDiagnosticTests(unittest.TestCase):
             workspace.mkdir()
             source = workspace / "record.rs"
             source.write_text("before")
-            for name in ["record.llbc", "inspect.llbc", "scheduler.mir", "Properties.lean"]:
+            for name in ["record.llbc", "inspect.llbc", "scheduler.mir", "runtime.mir", "Properties.lean", "RecoveryProperties.lean"]:
                 (root / name).write_text("baseline marker")
             entries = {"callback": (Path("record.rs"), "record", "before", "after")}
             def fail(_tools, _workspace, _lane, output):
