@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 description = "Bounded hardware compute executor for sandbox device hosts"
+license = "Apache-2.0"
 
 [lints]
 workspace = true

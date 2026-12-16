@@ -1,0 +1,47 @@
+[
+  [
+    {
+      "type": "pull_request_observed",
+      "data": {
+        "repository_id": 42,
+        "number": 7,
+        "state": "open",
+        "draft": false,
+        "merged": false,
+        "base_branch": "main",
+        "head_sha": "head-1",
+        "merge_commit_sha": null,
+        "updated_at": "2026-12-02T09:00:00Z",
+        "last_trigger": "ready_for_review",
+        "last_fingerprint": "f1a8641267427c8155c279c85747688436563532820850ab8353a086f5288ebb",
+        "order": {
+          "updated_at_ms": 1796202000000,
+          "rank": 70,
+          "delivery_id": "delivery-1"
+        }
+      }
+    },
+    {
+      "type": "audit_recorded",
+      "data": {
+        "sequence": 4,
+        "issue_id": "issue-1",
+        "repository_id": 42,
+        "pull_number": 7,
+        "rule_version": 1,
+        "trigger": "ready_for_review",
+        "outcome": "skipped",
+        "reason": "already_in_target",
+        "previous_status": "in_review",
+        "resulting_status": "in_review",
+        "step_id": "review",
+        "previous_step_id": "review",
+        "actor": "workload:connector",
+        "delivery_id": "delivery-1",
+        "observed_at_ms": 1796202000000,
+        "recorded_at_ms": 10,
+        "dedupe_key": "ready-current:1:42:7:issue-1"
+      }
+    }
+  ]
+]

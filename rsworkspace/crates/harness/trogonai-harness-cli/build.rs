@@ -47,8 +47,8 @@
 //! The tests that run a file tool load the components
 //! `trogonai_harness_tool_roles::test_components` reads: the directory
 //! `TROGONAI_HARNESS_COMPONENTS_DIR` names, or else the workspace's
-//! `target/components`. When any is missing (always under Bazel, which does not
-//! build them) this sets `trogonai_missing_tool_components`, and each of those
+//! `target/components`. When any is missing this sets
+//! `trogonai_missing_tool_components`, and each of those
 //! tests is `#[cfg_attr(trogonai_missing_tool_components, ignore = "..")]`, so
 //! it lands in the ignored column rather than failing or passing unrun.
 

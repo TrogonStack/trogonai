@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 description = "AArch64 machine interpreter for the browser and managed sandbox hosts"
+license = "Apache-2.0"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
