@@ -1829,6 +1829,10 @@ fn a_run_threads_its_timeout_into_the_turn_it_starts() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_run_advertises_the_tools_the_product_ships() {
     let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
         crate::ask::test_fixtures::test_process_queued_prompt_checks_real_tools(),
@@ -1858,6 +1862,10 @@ fn a_run_advertises_the_tools_the_product_ships() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn tools_all_offers_what_an_unattended_run_holds_back() {
     let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
         crate::ask::test_fixtures::test_process_queued_prompt_checks_every_tool_is_offered(),
@@ -1942,6 +1950,10 @@ fn shipped_registry() -> trogonai_harness_tooling::Registry {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_unattended_runs_first_request_offers_the_shipped_tools_it_does_not_hold_back() {
     let (names, raw) = first_request_tools(&[], shipped_registry());
 
@@ -1963,6 +1975,10 @@ fn an_unattended_runs_first_request_offers_the_shipped_tools_it_does_not_hold_ba
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_tools_all_runs_first_request_offers_what_an_unattended_run_holds_back() {
     let (names, _) = first_request_tools(&["--tools", "all"], shipped_registry());
 
@@ -1975,6 +1991,10 @@ fn a_tools_all_runs_first_request_offers_what_an_unattended_run_holds_back() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_runs_first_request_offers_the_registry_it_was_given() {
     let registry = file_component_registry(
         &["read_file"],
@@ -2062,6 +2082,10 @@ fn an_empty_prompt_argument_is_reported_as_missing_prompt_in_json() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_run_advertises_and_dispatches_through_the_registry_it_was_given() {
     let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
         crate::ask::test_fixtures::test_process_queued_prompt_checks_injected_tool_set(),
@@ -6002,6 +6026,10 @@ fn a_web_search_call_cancelled_mid_flight_never_reaches_the_shipped_tools_comple
 /// after it, so it stands in for the resolver-wiring bug directly,
 /// rather than only for `read_file` in particular.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_read_file_call_with_no_rule_or_grant_is_admitted_through_the_real_ask_gate() {
     let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> =
         Rc::new(|ctx, _sink, _lifecycle, _runtime_config, _prompt| {
@@ -9479,6 +9507,10 @@ fn a_subagent_call_a_permission_rule_denies_never_reaches_the_shipped_tool() {
 /// real dispatcher through a scripted model turn, not a hand-built call
 /// through `ToolExecutor::execute` directly.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_write_file_call_with_no_rule_or_grant_does_not_reach_disk() {
     let model_turn = concat!(
         "data: {\"type\":\"tool-input-start\",\"id\":\"c1\",\"toolName\":\"write_file\"}\n\n",

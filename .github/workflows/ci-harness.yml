@@ -178,12 +178,12 @@ jobs:
     with:
       os: linux
 
-  # Bazel skips the agent tests that load the file tool components, and the
-  # Cargo-only job that runs them waits for ci:full, so a change to a crate the
-  # agent depends on could merge with them unrun. This builds only the ten file
+  # Bazel skips the agent and CLI tests that load the file tool components, and
+  # the Cargo-only job waits for ci:full, so a change to a crate they depend on
+  # could merge with them unrun. This builds only the ten file
   # tool components and fails, rather than skips, when one is missing.
   agent-tests:
-    name: Harness agent tests on the file tool components
+    name: Harness agent and CLI tests on the file tool components
     if: github.event_name != 'schedule'
     needs: relay-agent-tests
     runs-on: ${{ needs.relay-agent-tests.outputs.runner }}
@@ -206,7 +206,7 @@ jobs:
           # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
           save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
-      - name: Run the agent tests against the file tool components
+      - name: Run the agent and CLI tests against the file tool components
         run: mise run --skip-tools github:workflows:ci-harness:agent-tests
 
   relay-fuzz-check:

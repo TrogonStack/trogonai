@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-#MISE description="Run the harness agent's tests against the file tool components, and fail when they are not built"
+#MISE description="Run the harness agent's tests and the CLI's unit tests against the file tool components, and fail when they are not built"
 #MISE depends=["harness:file-tool-components"]
 set -euo pipefail
 
-# Bazel skips the agent tests that load the file tool components, and a scoped
-# cargo run without them reports those tests as ignored. This is the pull
+# Bazel skips the agent and CLI tests that load the file tool components, and
+# a scoped cargo run without them reports those tests as ignored. This is the pull
 # request path that runs them whenever a harness crate changes, so a missing
 # component fails the build instead of skipping the tests.
 umask 0022
@@ -14,7 +14,8 @@ export TROGONAI_REQUIRE_TOOL_COMPONENTS=1
 # The stack Bazel gives the harness tests in their BUILD.bazel env; these drive
 # the whole agent on one thread.
 export RUST_MIN_STACK=67108864
-exec cargo test --locked --no-fail-fast -p trogonai-harness-agent --all-features \
-  --config 'profile.test.debug-assertions=true' \
-  --config 'profile.test.overflow-checks=true' \
-  -- "$@"
+checks=(--config 'profile.test.debug-assertions=true' --config 'profile.test.overflow-checks=true')
+cargo test --locked --no-fail-fast -p trogonai-harness-agent --all-features "${checks[@]}" -- "$@"
+# The CLI's other targets need every component, which this job does not build;
+# its unit tests need only the file tools.
+exec cargo test --locked --no-fail-fast -p trogonai-harness-cli --all-features --lib "${checks[@]}" -- "$@"
