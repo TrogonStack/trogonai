@@ -5,6 +5,7 @@ use std::time::Duration;
 use trogon_std::env::SystemEnv;
 
 use crate::api_key_provisioning::{generate_api_key, register_api_key, write_api_key_file};
+use crate::constants::WORKER_READY_TIMEOUT;
 use crate::readiness::{WorkerHeartbeats, wait_for_broker, wait_for_tcp};
 use crate::running_process::{RunningProcess, first_exit, spawn};
 use crate::{DevArgs, DevError, DevReady, docker_available, find_binary};
@@ -27,10 +28,6 @@ pub async fn run(
     })
     .await
 }
-
-/// How long the worker has to open intake and heartbeat. A docker worker sweeps containers and probes the daemon
-/// first, which takes tens of seconds on a slow rootless engine.
-const WORKER_READY_TIMEOUT: Duration = Duration::from_secs(120);
 
 type Shutdown<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 

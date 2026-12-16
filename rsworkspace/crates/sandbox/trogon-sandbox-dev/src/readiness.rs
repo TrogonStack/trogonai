@@ -7,6 +7,7 @@ use trogon_sandbox_contract::{GetAccountLimitsRequest, GetAccountLimitsResponse,
 use trogon_sandbox_protocol::subjects::TENANT_LIMITS_REQUEST;
 
 use crate::DevError;
+use crate::constants::WORKER_HEARTBEAT_SUBJECTS;
 
 /// Waits until a TCP connection to `addr` succeeds. `hint` is appended to the error.
 pub async fn wait_for_tcp(
@@ -89,11 +90,6 @@ async fn wait_for_broker_with_headers(
         }
     }
 }
-
-/// Every worker's heartbeat subject. The broker routes a lease only to a worker it has heard a heartbeat from, and a
-/// worker starts heartbeating after it has opened intake (the point it logs "worker ready"), so the first message
-/// here is the signal that a lease made now has somewhere to go.
-const WORKER_HEARTBEAT_SUBJECTS: &str = "sandbox.worker.heartbeat.>";
 
 /// A subscription to worker heartbeats. Subscribe before the worker starts: a heartbeat published earlier is lost.
 pub struct WorkerHeartbeats {

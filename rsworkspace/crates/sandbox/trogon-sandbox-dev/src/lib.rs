@@ -9,6 +9,7 @@
 
 mod api_key_provisioning;
 mod binary_search;
+mod constants;
 #[cfg(target_os = "linux")]
 mod death_signal;
 mod dev_args;
