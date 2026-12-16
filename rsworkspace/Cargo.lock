@@ -15246,6 +15246,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-team"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-decider",
+ "trogon-decider-runtime",
+ "trogonai-proto",
+]
+
+[[package]]
 name = "trogon-telemetry"
 version = "0.1.0"
 dependencies = [

@@ -16,6 +16,7 @@
     feature = "schedules",
     feature = "decider",
     feature = "peers",
+    feature = "teams",
     feature = "files",
     feature = "grpc-nats-micro",
     feature = "policy",
@@ -33,6 +34,7 @@ mod r#gen;
     feature = "tenants",
     feature = "schedules",
     feature = "peers",
+    feature = "teams",
     feature = "files"
 ))]
 mod codec;
@@ -74,6 +76,9 @@ pub mod decider;
 
 #[cfg(feature = "peers")]
 pub mod peers;
+
+#[cfg(feature = "teams")]
+pub mod teams;
 
 #[cfg(feature = "files")]
 pub mod files;
