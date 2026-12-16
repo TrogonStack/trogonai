@@ -1,6 +1,7 @@
 use futures_util::{StreamExt, stream};
 use trogon_connector_relay::{RelayFetchResponse, RelayTransport, SignedRelayRequest};
 use trogonai_harness_contracts::provider::ProviderError;
+use trogonai_harness_host::http::HttpError;
 
 use super::RelayError;
 use super::constants::MAX_RESPONSE_BYTES;
@@ -105,6 +106,33 @@ fn stream_body(reply: reqwest::Response) -> Result<super::ResponseBody, RelayErr
                 })
         },
     )))
+}
+
+pub(super) fn native_stream(
+    body: super::ResponseBody,
+    deadline: tokio::time::Instant,
+    expires: std::time::SystemTime,
+) -> super::ResponseBody {
+    let limit = trogon_connector_relay::TransportLimits::platform().max_response_content;
+    Box::pin(stream::try_unfold(
+        (body, limit),
+        move |(mut body, remaining)| async move {
+            let next = tokio::time::timeout_at(deadline, body.next())
+                .await
+                .map_err(|_| HttpError::Timeout)?;
+            if tokio::time::Instant::now() >= deadline || std::time::SystemTime::now() >= expires {
+                return Err(HttpError::Timeout);
+            }
+            let Some(bytes) = next.transpose()? else {
+                return Ok(None);
+            };
+            let remaining = remaining.checked_sub(bytes.len()).ok_or_else(|| HttpError::Transport {
+                message: "managed relay stream exceeds the response limit".into(),
+                possibly_delivered: true,
+            })?;
+            Ok(Some((bytes, (body, remaining))))
+        },
+    ))
 }
 
 pub(super) fn until_expiry(

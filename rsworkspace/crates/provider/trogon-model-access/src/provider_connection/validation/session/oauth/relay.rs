@@ -21,6 +21,7 @@ use trogonai_harness_types::ProviderCompletion;
 use trogonai_proto::connections::types::v1alpha1::{ConnectionGrantRef, InvocationId, ProxyBindingId};
 
 use super::super::{
+    NativeReply, NativeRequest,
     constants::{ANTHROPIC_VERSION, MAX_LIFETIME},
     invocation::PrimaryInvocation,
 };
@@ -240,6 +241,51 @@ impl OAuthRelay {
             crate::provider_connection::messages::encode_count(model, prompt).map_err(|_| RelayError::Request)?;
         let (request, deadline) = self.request(id, body, Operation::CountTokens)?;
         response::input_tokens(self.finite(request, deadline).await?)
+    }
+
+    pub(in crate::provider_connection::validation::session) async fn native(
+        &self,
+        id: uuid::Uuid,
+        request: NativeRequest,
+    ) -> Result<NativeReply, RelayError> {
+        if id.is_nil()
+            || !PersonalProtocol::Messages.valid_model(&request.model)
+            || request.body.is_empty()
+            || request.body.len() > trogon_connector_relay::TransportLimits::platform().max_request_content
+            || (request.count && request.stream)
+        {
+            return Err(RelayError::Request);
+        }
+        let operation = if request.count {
+            Operation::CountTokens
+        } else {
+            Operation::Generate {
+                protocol: PersonalProtocol::Messages,
+                streaming: request.stream,
+            }
+        };
+        let (mut fetch, deadline) = self.request(id, request.body, operation)?;
+        if request.beta_query {
+            fetch.path_and_query.push_str("?beta=true");
+        }
+        if let Some(beta) = request.beta {
+            fetch.headers.push(("anthropic-beta".into(), beta));
+        }
+        if !request.stream {
+            let reply = self.finite(fetch, deadline).await?;
+            return response::native_json(reply).map(NativeReply::Json);
+        }
+        let body = tokio::time::timeout_at(deadline, self.client.stream_once(fetch))
+            .await
+            .map_err(|_| RelayError::OutcomeUnknown)??;
+        if Instant::now() >= deadline || SystemTime::now() >= self.expires_at {
+            return Err(RelayError::OutcomeUnknown);
+        }
+        Ok(NativeReply::Stream(transport::native_stream(
+            body,
+            deadline,
+            self.expires_at,
+        )))
     }
 
     fn request(

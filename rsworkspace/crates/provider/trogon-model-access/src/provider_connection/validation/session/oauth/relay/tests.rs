@@ -1,4 +1,5 @@
 mod count_tokens_tests;
+mod native_tests;
 
 use std::time::Duration;
 
@@ -48,7 +49,11 @@ struct RecordingTransport {
 impl StreamTransport for RecordingTransport {
     async fn open_stream(&self, request: SignedRelayRequest) -> Result<ResponseBody, RelayError> {
         self.requests.send(request).unwrap();
-        Ok(Box::pin(futures_util::stream::empty()))
+        let body = self
+            .reply
+            .as_ref()
+            .map(|reply| axum::body::Bytes::copy_from_slice(reply.body()));
+        Ok(Box::pin(futures_util::stream::iter(body.map(Ok))))
     }
 }
 
@@ -59,6 +64,27 @@ impl RelayTransport for RecordingTransport {
         self.requests.send(request).unwrap();
         self.reply.clone().ok_or(RelayError::OutcomeUnknown)
     }
+}
+
+fn setup(
+    reply: Option<RelayFetchResponse>,
+) -> (
+    OAuthRelay,
+    RelayConfirmationKey,
+    mpsc::UnboundedReceiver<SignedRelayRequest>,
+) {
+    let (requests, received) = mpsc::unbounded_channel();
+    let key = RelayConfirmationKey::from_seed([7; 32]).unwrap();
+    let relay = OAuthRelay::with_transport(
+        ORIGIN.to_owned(),
+        key.clone(),
+        grant(),
+        binding_id(),
+        SystemTime::now() + MAX_LIFETIME,
+        RecordingTransport { requests, reply },
+    )
+    .unwrap();
+    (relay, key, received)
 }
 
 fn grant() -> ConnectionGrantRef {

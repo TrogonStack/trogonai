@@ -99,13 +99,63 @@ separate `serve-claude` command uses client-supplied provider credentials.
    All workers must belong to that person. The RPC and HTTP listener
    share each account's lease and allow one operation per account at a time.
 
-Send a POST to the listener's numeric address and port without a query.
-Use `Authorization` with the Bearer scheme and the local credential,
-`Content-Type: application/json` and `anthropic-version: 2023-06-01`.
-Set `x-trogon-project`, `x-trogon-connection` and `x-trogon-revision` to
-the selected project, personal connection and current positive decimal
-revision. Omit cookies, browser origins and provider authentication headers.
-The broker supplies upstream credentials through the relay.
+### Native passthrough
+
+`MessagesEndpoint::new` defaults to [native passthrough](../../../../docs/adr/0114-native-model-protocol-passthrough.md).
+Send a POST to the listener's numeric address and port. Use the local
+credential with the Bearer scheme, `Content-Type: application/json` and
+`anthropic-version: 2023-06-01`. The relay can forward an approved
+`anthropic-beta` list and the exact query `?beta=true`. Omit cookies,
+browser origins and provider authentication headers. The broker supplies
+upstream credentials. A local `HEAD /api/hello` returns 204.
+
+With a single installed account, no selection headers are needed. With
+multiple workers, send `x-trogon-project`, `x-trogon-connection` and
+`x-trogon-revision` together. These identify the approved project, account
+and current positive decimal revision. The endpoint never falls back to a
+different account. Use the pinned model and a nonempty `messages` array.
+
+- `POST /v1/messages` forwards the request body unchanged. Set `stream` to
+  `true` for server-sent events. Omit it or use `false` for JSON.
+- `POST /v1/messages/count_tokens` forwards the native count request to
+  the same account. Omit `stream`.
+
+For example, a native client can send a tool result along with its history.
+
+```json
+{
+  "model": "claude-sonnet-4-6",
+  "system": "Summarize the result.",
+  "messages": [
+    {"role": "user", "content": "Check the temperature."},
+    {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "weather", "input": {}}]},
+    {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "18 C"}]}
+  ],
+  "tools": [{"name": "weather", "description": "Read the temperature", "input_schema": {"type": "object"}}],
+  "max_tokens": 512,
+  "stream": true
+}
+```
+
+The provider determines which features it supports. Successful JSON and SSE
+payloads retain their original bytes, including tool events and usage.
+The endpoint limits input to 256 KiB, finite replies to 512 KiB and streams
+to 2 MiB. The relay deadline is at most 30 seconds. Shorter leases and
+stricter route limits still apply. Provider error bodies stay private.
+
+The Connector journal tracks delivery. A canonical nonzero UUID in
+`Idempotency-Key` supplies a stable invocation identity within the grant
+and operation. Without one, each request has a fresh identity. Native calls
+do not create Session turns or store an answer for RPC replay. Read through
+clean EOF even after `message_stop`. On interruption, avoid automatic retries
+because the provider may already have processed the request.
+
+### Opt into journaled Session turns
+
+For applications that need the Harness to record the prompt and seal the
+answer, call `endpoint.with_session_turns()` before installing the listener.
+This preserves the previous text-only HTTP contract. Always supply the
+project, connection and revision headers. Omit query and beta options.
 
 For `/v1/messages/count_tokens`, send the pinned model and one user message.
 

@@ -26,6 +26,7 @@ struct Fixture {
     grant: std::sync::Mutex<ConnectionGrant>,
     requests: AtomicUsize,
     counts: AtomicUsize,
+    native: AtomicUsize,
     protocol: PersonalProtocol,
 }
 
@@ -115,6 +116,23 @@ impl oauth::StreamTransport for Transport {
         &self,
         request: SignedRelayRequest,
     ) -> Result<trogonai_harness_host::http::ResponseBody, oauth::RelayError> {
+        if request.url().ends_with("/v1/messages?beta=true") {
+            assert_eq!(request.body(), native::FIRST.as_bytes());
+            assert!(
+                request
+                    .headers()
+                    .iter()
+                    .any(|(k, v)| k == "anthropic-beta" && v == "feature-one")
+            );
+            assert!(request.headers().iter().all(|(k, _)| k != "authorization"));
+            self.0.native.fetch_add(1, Ordering::SeqCst);
+            return Ok(Box::pin(futures_util::stream::iter(
+                native::TOOL
+                    .as_bytes()
+                    .chunks(17)
+                    .map(|chunk| Ok(axum::body::Bytes::from_static(chunk))),
+            )));
+        }
         let completed = self.check(request, true);
         let frames = match self.0.protocol {
             PersonalProtocol::Responses => vec![
@@ -143,6 +161,25 @@ impl oauth::StreamTransport for Transport {
 impl RelayTransport for Transport {
     type Error = oauth::RelayError;
     async fn send(&self, request: SignedRelayRequest) -> Result<RelayFetchResponse, Self::Error> {
+        if request.url().ends_with("?beta=true") {
+            let response = if request.url().ends_with("/v1/messages/count_tokens?beta=true") {
+                assert_eq!(request.body(), native::COUNT.as_bytes());
+                native::TOKENS
+            } else {
+                assert!(request.url().ends_with("/v1/messages?beta=true"));
+                assert_eq!(request.body(), native::FOLLOW_UP.as_bytes());
+                native::ANSWER
+            };
+            self.0.native.fetch_add(1, Ordering::SeqCst);
+            return Ok(RelayFetchResponse::new(
+                200,
+                vec![
+                    ("trogon-connection-response".into(), b"upstream".to_vec()),
+                    ("content-type".into(), b"application/json".to_vec()),
+                ],
+                response.as_bytes().to_vec(),
+            ));
+        }
         let response = if request.url().ends_with("/v1/messages/count_tokens") {
             assert_eq!(self.0.protocol, PersonalProtocol::Messages);
             assert!(
@@ -432,6 +469,7 @@ async fn run(guest: Option<Arc<ManagedComponent>>, protocol: PersonalProtocol, s
         grant: std::sync::Mutex::new(grant),
         requests: AtomicUsize::new(0),
         counts: AtomicUsize::new(0),
+        native: AtomicUsize::new(0),
         protocol,
     });
     let relay = OAuthRelay::with_transport(
@@ -479,6 +517,14 @@ async fn run(guest: Option<Arc<ManagedComponent>>, protocol: PersonalProtocol, s
     assert!(session.verify(&routes).await.unwrap().credential().is_none());
     grants::harness::turn::check(&session, &routes, &policy, &custody).await;
     assert_eq!(fixture.requests.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        fixture.native.load(Ordering::SeqCst),
+        if session.guest.is_some() && streaming && protocol == PersonalProtocol::Messages {
+            3
+        } else {
+            0
+        }
+    );
     assert_eq!(
         fixture.counts.load(Ordering::SeqCst),
         usize::from(session.guest.is_some() && streaming && protocol == PersonalProtocol::Messages)

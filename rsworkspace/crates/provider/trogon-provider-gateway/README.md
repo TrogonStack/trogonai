@@ -905,8 +905,13 @@ Console limited to administrator-managed connections.
    | `PersonalProtocol::Responses` | Dated OpenAI model | `POST /v1/responses` |
    | `PersonalProtocol::Messages` | Pinned Claude release such as `claude-sonnet-4-6` | `POST /v1/messages` with signed `anthropic-version: 2023-06-01` |
 
-   Allow only the selected path and headers in the proxy policy. Each
-   request carries one user prompt of up to 3 KiB and requests at most
+   Allow only the selected path and headers in the proxy policy. For
+   [native Messages clients](../trogon-model-access/README.md#native-passthrough),
+   permit the signed JSON and SSE variants the client needs, including
+   approved beta options and the count path. The native client supplies
+   its own conversation and output limit.
+
+   For the Harness and the opt-in Session adapter, each request carries one user prompt of up to 3 KiB and requests at most
    4,096 output tokens. Messages requires one complete assistant text
    block with the exact model ID. Tool calls are outside this contract.
    To enable [local clients](../trogon-model-access/README.md#serve-local-messages-clients)

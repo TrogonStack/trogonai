@@ -12,6 +12,8 @@ use trogon_identity_types::SubjectPrincipal;
 use trogon_secrets_client::TenantAccount;
 use zeroize::Zeroizing;
 
+mod native_tests;
+
 const MODEL: &str = "claude-sonnet-4-6";
 
 struct Lease(CancellationToken);
@@ -45,6 +47,34 @@ struct Fake {
 impl Account for Fake {
     fn accepts(&self, model: &str) -> bool {
         model == MODEL
+    }
+    async fn native(&self, _: &Caller, target: NativeTarget, request: NativeRequest) -> Result<NativeReply, TurnError> {
+        assert_eq!(target.connection, self.account);
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if target.revision.is_some_and(|rev| rev != 42) {
+            return Err(TurnError::Denied);
+        }
+        if request.stream {
+            let finish = self.finish.clone();
+            let events = futures_util::stream::unfold(0, move |i| {
+                let finish = finish.clone();
+                async move {
+                    match i {
+                        0 => Some((Ok(axum::body::Bytes::from_static(b": ping\n\n")), 1)),
+                        1 => {
+                            finish.notified().await;
+                            Some((
+                                Ok(axum::body::Bytes::from_static(b"event: message_stop\ndata: {}\n\n")),
+                                2,
+                            ))
+                        }
+                        _ => None,
+                    }
+                }
+            });
+            return Ok(NativeReply::Stream(Box::pin(events)));
+        }
+        Ok(NativeReply::Json(request.body))
     }
     async fn count(&self, _: &Caller, turn: TurnRequest<'_>) -> Result<u64, TurnError> {
         assert_eq!(turn.connection, self.account);
@@ -82,6 +112,10 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
+        Self::with_mode(Mode::SessionTurn).await
+    }
+
+    async fn with_mode(mode: Mode) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let authority = listener.local_addr().unwrap().to_string();
         let caller = Caller {
@@ -120,6 +154,10 @@ impl Fixture {
                 )
                 .unwrap();
         }
+        let endpoint = match mode {
+            Mode::SessionTurn => endpoint.with_session_turns(),
+            Mode::Native => endpoint,
+        };
         let (listener, router) = endpoint.attach(Arc::new(turns));
         Self {
             listener,

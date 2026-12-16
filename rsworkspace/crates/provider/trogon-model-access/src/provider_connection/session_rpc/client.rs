@@ -2,9 +2,12 @@
 mod constants;
 mod events;
 mod input;
+mod native;
+mod native_input;
 mod observe;
 
 use super::*;
+use crate::provider_connection::validation::session::{NativeReply, NativeRequest, NativeTarget};
 use axum::{
     Json, Router,
     body::to_bytes,
@@ -43,7 +46,14 @@ pub struct MessagesEndpoint {
     identity: Identity,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Native,
+    SessionTurn,
+}
+
 struct Identity {
+    mode: Mode,
     caller: Caller,
     digest: [u8; 32],
     expires: Instant,
@@ -69,6 +79,7 @@ impl MessagesEndpoint {
         Ok(Self {
             listener,
             identity: Identity {
+                mode: Mode::Native,
                 caller,
                 digest: bearer_sha256,
                 expires,
@@ -76,6 +87,14 @@ impl MessagesEndpoint {
                 readers: Semaphore::new(MAX_READERS),
             },
         })
+    }
+
+    /// Translate one text prompt into a journaled Harness turn instead of
+    /// forwarding native Messages requests. Only the host can select this.
+    #[must_use]
+    pub fn with_session_turns(mut self) -> Self {
+        self.identity.mode = Mode::SessionTurn;
+        self
     }
 
     pub(super) fn belongs_to(&self, access: &ApprovedPrimaryAccess) -> bool {
@@ -93,6 +112,7 @@ impl MessagesEndpoint {
             identity: self.identity,
         });
         let router = Router::new()
+            .route("/api/hello", axum::routing::head(|| async { StatusCode::NO_CONTENT }))
             .route(MESSAGES, post(handle::<W, L>))
             .route(COUNT, post(handle::<W, L>))
             .with_state(state);
@@ -107,6 +127,12 @@ struct Client<W, L> {
 
 pub(super) trait Account: Send + 'static {
     fn accepts(&self, model: &str) -> bool;
+    fn native(
+        &self,
+        caller: &Caller,
+        target: NativeTarget,
+        request: NativeRequest,
+    ) -> impl Future<Output = Result<NativeReply, TurnError>> + Send;
     fn count(&self, caller: &Caller, turn: TurnRequest<'_>) -> impl Future<Output = Result<u64, TurnError>> + Send;
     fn stream(
         &self,
@@ -130,6 +156,17 @@ where
 {
     fn accepts(&self, model: &str) -> bool {
         self.access.model == model && self.routes.supports_messages(model)
+    }
+
+    async fn native(
+        &self,
+        caller: &Caller,
+        target: NativeTarget,
+        request: NativeRequest,
+    ) -> Result<NativeReply, TurnError> {
+        self.routes
+            .native_messages(&self.runtime, &self.access, caller, target, request, &self.host)
+            .await
     }
 
     async fn count(&self, caller: &Caller, turn: TurnRequest<'_>) -> Result<u64, TurnError> {
@@ -187,6 +224,9 @@ impl<W: Account, L: SessionAdmissionLease + 'static> Client<W, L> {
         let auth = &self.identity;
         if auth.expires <= Instant::now() || !input::authenticated(&parts.headers, &auth.digest) {
             return Err(StatusCode::UNAUTHORIZED);
+        }
+        if auth.mode == Mode::Native {
+            return self.forward(parts, body).await;
         }
         let mut selection = Selection::parse(&parts, &auth.authority)?;
         drop(parts);

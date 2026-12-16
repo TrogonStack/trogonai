@@ -24,22 +24,27 @@ empty response. No request or response body is persisted for recovery.
 
 ## Model SSE profile
 
-`MODEL_SSE_HTTPS_V1` carries a signed, bounded JSON POST to
-`/v1/messages` or `/v1/responses` without a query. The request must set
-`stream` to `true` and sign `Accept: text/event-stream`. The profile
-requires a Session attempt and an OAuth authorization code connection
-with bearer injection. Workload grants, file imports and buffered
-response policies cannot select it.
+The `MODEL_SSE_HTTPS_V1` profile requires a Session attempt and an OAuth
+authorization code connection with bearer injection. Workload grants, file
+imports and buffered response policies cannot select it. Each request is a
+signed JSON POST to an approved destination.
 
-A Messages binding can also allow a finite signed POST to
-`/v1/messages/count_tokens` without a query. It requires
-`Accept: application/json`, `Content-Type: application/json` and
-`anthropic-version: 2023-06-01`. The body contains only the model and
-one user message with up to 3 KiB of nonblank text. The relay buffers
-the JSON reply under the finite response limits. Model Access accepts
-only a confirmed upstream HTTP 200 with one integer `input_tokens` field.
+| Path | Body | Signed Accept |
+| --- | --- | --- |
+| `/v1/responses` | `stream: true` | `text/event-stream` |
+| `/v1/messages` | `stream: true` | `text/event-stream` |
+| `/v1/messages` | `stream` absent or false | `application/json` |
+| `/v1/messages/count_tokens` | `stream` absent | `application/json` |
 
-For generation, the relay accepts HTTP 200 with `text/event-stream` and optional UTF-8
+Messages paths require a model, a nonempty messages array and signed
+`anthropic-version: 2023-06-01`. They permit the exact query `?beta=true`
+and a signed `anthropic-beta` list when allowed by policy. Responses accepts
+no query. Finite replies use the bounded JSON path. The
+[native endpoint](../../rsworkspace/crates/provider/trogon-model-access/README.md#native-passthrough)
+preserves the JSON body and successful reply bytes. The Session adapter
+additionally enforces its text and usage contract.
+
+For streaming, the relay accepts HTTP 200 with `text/event-stream` and optional UTF-8
 charset. It checks complete lines for literal credential echoes before
 forwarding them. A bounded queue applies backpressure. The same total
 deadline, byte limits, concurrency and content coding rules apply as
@@ -49,8 +54,8 @@ data. Provider error bodies stay inside the relay.
 Text is provisional. After the upstream transfer, the relay writes the
 zero-length HTTP chunk only if its journal confirms the terminal result
 and the byte counts match. A failure after the first chunk interrupts the
-response. Model Access requires a valid provider terminal event and clean
-HTTP completion before sealing an answer. See the
+response. Native clients must read through clean EOF. The Session adapter
+also requires a valid provider terminal event before sealing an answer. See the
 [personal OAuth setup](../../rsworkspace/crates/provider/trogon-provider-gateway/README.md#enable-personal-oauth).
 
 ## Bounds and accounting

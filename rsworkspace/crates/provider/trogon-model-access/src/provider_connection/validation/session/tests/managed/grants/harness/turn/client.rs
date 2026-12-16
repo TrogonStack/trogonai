@@ -1,5 +1,6 @@
 use super::{Caller, TurnRequest};
 use crate::provider_connection::session_rpc::MessagesEndpoint;
+use crate::provider_connection::validation::session::tests::managed::native;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand_core::{OsRng, RngCore as _};
 use serde_json::{Value, json};
@@ -48,6 +49,36 @@ impl Http {
             .header("x-trogon-connection", request.connection)
             .header("x-trogon-revision", revision)
             .header("idempotency-key", request.id.to_string())
+    }
+
+    pub(super) async fn native(&self, request: TurnRequest<'_>) {
+        let denied = self
+            .post(request, "?beta=true", u64::MAX)
+            .header("content-type", "application/json")
+            .body(native::FIRST)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), 403);
+        for (suffix, input, expected) in [
+            ("/count_tokens", native::COUNT, native::TOKENS),
+            ("", native::FIRST, native::TOOL),
+            ("", native::FOLLOW_UP, native::ANSWER),
+        ] {
+            let response = self
+                .client
+                .post(format!("{}/v1/messages{suffix}?beta=true", self.origin))
+                .bearer_auth(self.auth.as_str())
+                .header("content-type", "application/json")
+                .header("anthropic-version", "2023-06-01")
+                .header("anthropic-beta", "feature-one")
+                .body(input)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200);
+            assert_eq!(response.bytes().await.unwrap(), expected.as_bytes());
+        }
     }
 
     pub(super) async fn count(&self, request: TurnRequest<'_>, model: &str) {

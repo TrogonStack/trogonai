@@ -73,7 +73,11 @@ fn accepts_only_finite_messages_count_requests_with_the_signed_version() {
     for (method, path, extra) in [
         ("PUT", PATH, HEADERS),
         ("POST", "/v1/messages/count_tokens?x=y", HEADERS),
-        ("POST", "/v1/messages", HEADERS),
+        ("POST", "/v1/messages?beta=false", HEADERS),
+        ("POST", "/v1/messages?beta=true&extra=true", HEADERS),
+        ("POST", "/v1/messages/count_tokens?beta=true?beta=true", HEADERS),
+        ("POST", "/v1/responses?beta=true", HEADERS),
+        ("POST", "/v1/responses", HEADERS),
         ("POST", "/v1/responses/count_tokens", HEADERS),
         ("POST", PATH, &HEADERS[..1]),
         ("POST", PATH, &HEADERS[1..]),
@@ -103,42 +107,95 @@ fn accepts_only_finite_messages_count_requests_with_the_signed_version() {
 }
 
 #[test]
-fn counts_only_one_bounded_nonblank_user_text_and_no_extra_fields() {
+fn validates_transport_fields_without_projecting_the_native_message_format() {
     let binding = streaming_binding(9);
     let effect = streaming_effect(9, TransportLimits::platform());
-    let accepts = |body: &[u8]| {
-        let signed = signed_headers(body, HEADERS);
+    let accepts = |path: &str, body: &[u8], headers: &[(&str, &str)]| {
+        let signed = signed_headers(body, headers);
         effect
-            .prepare_request(&binding, &request("POST", PATH, &signed, body))
+            .prepare_request(&binding, &request("POST", path, &signed, body))
             .is_ok()
     };
-    for body in [
-        r#"["m",[{"role":"user","content":"x"}]]"#,
-        r#"{"model":"m","messages":[["user","x"]]}"#,
-        r#"{"model":"m","messages":[]}"#,
-        r#"{"model":"m","messages":[{"role":"user","content":"a"},{"role":"user","content":"b"}]}"#,
-        r#"{"model":"m","messages":[{"role":"assistant","content":"x"}]}"#,
-        r#"{"model":"m","messages":[{"role":"user","content":[]}]}"#,
-        r#"{"model":"m","messages":[{"role":"user","content":""}]}"#,
-        r#"{"model":"m","messages":[{"role":"user","content":"  \n"}]}"#,
-        r#"{"model":"  ","messages":[{"role":"user","content":"x"}]}"#,
-        r#"{"model":"m","messages":[{"role":"user","content":"x","extra":true}]}"#,
-        r#"{"model":"m","messages":[{"role":"user","content":"x","content":"y"}]}"#,
-        r#"{"model":"m","model":"x","messages":[{"role":"user","content":"x"}]}"#,
-        r#"{"model":"m","messages":[{"role":"user","content":"x"}],"stream":false}"#,
-    ] {
-        assert!(!accepts(body.as_bytes()));
+    for path in [PATH, "/v1/messages"] {
+        for body in [
+            r#"["m",[{"role":"user","content":"x"}]]"#,
+            r#"{"model":"m","messages":[]}"#,
+            r#"{"model":"m","messages":{}}"#,
+            r#"{"model":"m"}"#,
+            r#"{"messages":[{}]}"#,
+            r#"{"model":" ","messages":[{}]}"#,
+            r#"{"model":"m","model":"x","messages":[{}]}"#,
+            r#"{"model":"m","messages":[{}],"messages":[{}]}"#,
+            r#"{"model":"m","messages":[{}],"stream":true}"#,
+            r#"{"model":"m","messages":[{}],"stream":null}"#,
+            r#"{"model":"m","messages":[{}],"stream":1}"#,
+            r#"{"model":"m","messages":[{}],"stream":false,"stream":false}"#,
+            r#"{"model":"m","messages":[{}]}{}"#,
+        ] {
+            assert!(!accepts(path, body.as_bytes(), HEADERS));
+        }
+        for beta in ["", "alpha,,beta", "a b", "feature/unknown", &"a".repeat(4097)] {
+            let mut headers = HEADERS.to_vec();
+            headers.push(("anthropic-beta", beta));
+            assert!(!accepts(path, COUNT, &headers));
+        }
+        assert!(accepts(path, COUNT, HEADERS));
     }
-    let with_text = |text: &str| {
-        serde_json::to_vec(&serde_json::json!({
-            "model": "m", "messages": [{"role":"user", "content":text}]
-        }))
-        .unwrap()
-    };
-    assert!(accepts(&with_text("x")));
-    let max = "é".repeat(1536);
-    assert!(accepts(&with_text(&max)));
-    assert!(!accepts(&with_text(&format!("{max}x"))));
+
+    let finite = br#"{"model":"m","messages":[{"role":"user","content":"x"}],"stream":false}"#;
+    assert!(!accepts(PATH, finite, HEADERS));
+    assert!(accepts("/v1/messages", finite, HEADERS));
+}
+
+#[tokio::test]
+async fn preserves_extended_messages_and_usage_for_finite_generation_and_counting() {
+    let native = br#"{
+        "model": "claude-sonnet-4-6",
+        "system": [{"type":"text","text":"answer briefly"}],
+        "tools": [{"name":"lookup","input_schema":{"type":"object"}}],
+        "messages": [
+          {"role":"user","content":"check"},
+          {"role":"assistant","content":[{"type":"tool_use","id":"tool_1","name":"lookup","input":{}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_1","content":"ok"}]}
+        ],
+        "future_field":{"preserve":1.00}
+    }"#;
+    for (path, reply) in [
+        (
+            "/v1/messages/count_tokens?beta=true",
+            r#"{"input_tokens":72,"unrecognized":true}"#,
+        ),
+        (
+            "/v1/messages?beta=true",
+            r#"{"content":[{"type":"thinking","thinking":"ok"}],"usage":{"input_tokens":72}}"#,
+        ),
+    ] {
+        let raw = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}",
+            reply.len()
+        );
+        let (port, captured, server) = serve_capture(raw.into_bytes());
+        let effect = streaming_effect(port, TransportLimits::platform());
+        let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(
+            uuid::Uuid::new_v4().simple().to_string().into_bytes(),
+        )));
+        let mut extra = HEADERS.to_vec();
+        extra.push(("anthropic-beta", "tools-2024-05-16, custom_v2.0"));
+        let headers = signed_headers(native, &extra);
+        let req = request("POST", path, &headers, native);
+        let result = effect
+            .dispatch(&streaming_binding(port), req, &credential)
+            .await
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(result.status(), 200);
+        assert_eq!(result.body(), reply.as_bytes());
+        assert_eq!(result.streamed_bytes, None);
+        let sent = captured.recv().unwrap();
+        assert!(sent.starts_with(format!("POST {path} HTTP/1.1\r\n").as_bytes()));
+        assert!(find_subslice(&sent, b"anthropic-beta: tools-2024-05-16, custom_v2.0\r\n").is_some());
+        assert!(sent.ends_with(native));
+    }
 }
 
 #[tokio::test]

@@ -183,7 +183,7 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
     let run = async {
         if let Some(component) = &session.guest {
             let client = session.js.client();
-            let worker = SessionWorker {
+            let worker = || SessionWorker {
                 routes: routes.clone(),
                 runtime: runtime.clone(),
                 access: Arc::new(access.clone()),
@@ -197,11 +197,24 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
             };
             let (endpoint, http) = if routes.supports_messages(&access.model) {
                 let (endpoint, http) = client::test_endpoint(&actor).await;
-                (Some(endpoint), Some(http))
+                let native = SessionWorker::install(vec![worker()], &client, Some(endpoint))
+                    .await
+                    .unwrap();
+                let (stop, shutdown) = tokio::sync::oneshot::channel();
+                let server = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(native.run_until(async move {
+                    let _ = shutdown.await;
+                })));
+                http.native(request).await;
+                stop.send(()).unwrap();
+                server.await.unwrap().unwrap();
+                assert_eq!(count().await, before);
+                assert_eq!(custody.audit.releases().len(), releases);
+                let (endpoint, http) = client::test_endpoint(&actor).await;
+                (Some(endpoint.with_session_turns()), Some(http))
             } else {
                 (None, None)
             };
-            let service = SessionWorker::install(vec![worker], &client, endpoint).await.unwrap();
+            let service = SessionWorker::install(vec![worker()], &client, endpoint).await.unwrap();
             let (stop, shutdown) = tokio::sync::oneshot::channel();
             let host_task = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(service.run_until(async move {
                 let _ = shutdown.await;

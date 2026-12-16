@@ -9,29 +9,43 @@ struct StreamRequest {
 }
 
 #[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CountRequest {
+struct MessagesRequest {
     model: String,
-    messages: [CountMessage; 1],
+    messages: Vec<serde::de::IgnoredAny>,
+    #[serde(default, deserialize_with = "stream_flag")]
+    stream: Option<bool>,
 }
 
-// Unlike an ordinary Serde struct, an untagged struct variant rejects a
-// positional array in place of a message object.
-#[derive(serde::Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-enum CountMessage {
-    Text { role: String, content: String },
+// Missing means a finite response. An explicit null is ambiguous.
+fn stream_flag<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<bool>, D::Error> {
+    <bool as serde::Deserialize>::deserialize(input).map(Some)
 }
 
-fn valid_count(body: &[u8]) -> bool {
-    let Ok(CountRequest {
-        model,
-        messages: [CountMessage::Text { role, content }],
-    }) = serde_json::from_slice(body)
-    else {
-        return false;
-    };
-    !model.trim().is_empty() && role == "user" && content.len() <= 3 * 1024 && !content.trim().is_empty()
+fn valid_beta(value: &str) -> bool {
+    value.len() <= super::constants::MAX_ANTHROPIC_BETA_BYTES
+        && value.split(',').all(|part| {
+            let name = part.trim_matches(' ');
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        })
+}
+
+fn messages_streaming(path_query: &str, body: &[u8]) -> Result<bool, TransportError> {
+    let path = path_query.strip_suffix("?beta=true").unwrap_or(path_query);
+    if !matches!(path, "/v1/messages" | "/v1/messages/count_tokens") {
+        return Err(TransportError::RestrictionDenied);
+    }
+    let json = std::str::from_utf8(body).map_err(|_| TransportError::RestrictionDenied)?;
+    let request: MessagesRequest = serde_json::from_str(json).map_err(|_| TransportError::RestrictionDenied)?;
+    if request.model.trim().is_empty()
+        || request.messages.is_empty()
+        || (path == "/v1/messages/count_tokens" && request.stream.is_some())
+    {
+        return Err(TransportError::RestrictionDenied);
+    }
+    Ok(request.stream.unwrap_or(false))
 }
 
 pub(super) fn validate_request(
@@ -50,22 +64,26 @@ pub(super) fn validate_request(
     {
         return Err(TransportError::RestrictionDenied);
     }
-    // Counting uses the same signed grant and bearer placement, but only the
-    // finite response path. A count request never opens a stream.
-    if path_query == "/v1/messages/count_tokens" {
-        if request.stream_sender().is_some()
-            || !has("accept", "application/json")
-            || !has("anthropic-version", "2023-06-01")
-            || !valid_count(request.body())
+    if path_query == "/v1/responses" {
+        if !serde_json::from_slice::<StreamRequest>(request.body()).is_ok_and(|body| body.stream) {
+            return Err(TransportError::RestrictionDenied);
+        }
+    } else {
+        if !has("anthropic-version", "2023-06-01")
+            || headers
+                .iter()
+                .any(|(key, field)| key.eq_ignore_ascii_case("anthropic-beta") && !valid_beta(field))
         {
             return Err(TransportError::RestrictionDenied);
         }
-        return Ok(None);
+        if !messages_streaming(path_query, request.body())? {
+            if request.stream_sender().is_some() || !has("accept", "application/json") {
+                return Err(TransportError::RestrictionDenied);
+            }
+            return Ok(None);
+        }
     }
-    if !matches!(path_query, "/v1/messages" | "/v1/responses")
-        || !has("accept", "text/event-stream")
-        || !serde_json::from_slice::<StreamRequest>(request.body()).is_ok_and(|body| body.stream)
-    {
+    if !has("accept", "text/event-stream") {
         return Err(TransportError::RestrictionDenied);
     }
     request

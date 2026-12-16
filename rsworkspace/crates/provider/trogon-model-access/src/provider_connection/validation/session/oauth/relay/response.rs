@@ -43,7 +43,7 @@ fn trusted_response(reply: &RelayFetchResponse) -> bool {
     upstream && json
 }
 
-fn upstream_json(reply: RelayFetchResponse) -> Result<Value, RelayError> {
+pub(super) fn native_json(reply: RelayFetchResponse) -> Result<Vec<u8>, RelayError> {
     if reply.status() != 200 || reply.body().len() > MAX_RESPONSE_BYTES || !trusted_response(&reply) {
         return Err(RelayError::Response);
     }
@@ -51,7 +51,11 @@ fn upstream_json(reply: RelayFetchResponse) -> Result<Value, RelayError> {
     if !is_strict_document(body) {
         return Err(RelayError::Response);
     }
-    serde_json::from_str(body).map_err(|_| RelayError::Response)
+    Ok(reply.into_body())
+}
+
+fn upstream_json(reply: RelayFetchResponse) -> Result<Value, RelayError> {
+    serde_json::from_slice(&native_json(reply)?).map_err(|_| RelayError::Response)
 }
 
 pub(super) fn input_tokens(reply: RelayFetchResponse) -> Result<u64, RelayError> {

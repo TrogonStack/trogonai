@@ -2,8 +2,8 @@ use super::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc::{Receiver, channel};
 
-const BODY: &[u8] = br#"{"stream":true}"#;
-const ACCEPT: &[(&str, &str)] = &[("accept", "text/event-stream")];
+const BODY: &[u8] = br#"{"model":"m","messages":[{"role":"user","content":"hello"}],"stream":true}"#;
+const ACCEPT: &[(&str, &str)] = &[("accept", "text/event-stream"), ("anthropic-version", "2023-06-01")];
 
 fn streaming_binding(port: u16) -> AdmittedHttpBinding {
     let mut proxy = binding(port).binding().clone();
@@ -46,6 +46,14 @@ fn requires_a_listener_and_matching_catalog_grant_and_model_request() {
         ("POST", "/v1/other", BODY, ACCEPT),
         ("POST", "/v1/messages?a=b", BODY, ACCEPT),
         ("POST", "/v1/messages", BODY, &[]),
+        ("POST", "/v1/messages", BODY, &ACCEPT[..1]),
+        ("POST", "/v1/messages", BODY, &ACCEPT[1..]),
+        (
+            "POST",
+            "/v1/messages",
+            BODY,
+            &[("accept", "application/json"), ("anthropic-version", "2023-06-01")],
+        ),
         ("POST", "/v1/messages", br#"{"stream":false}"#, ACCEPT),
         ("POST", "/v1/messages", br#"{"stream":false,"stream":true}"#, ACCEPT),
         ("POST", "/v1/messages", br#"[true]"#, ACCEPT),
@@ -83,21 +91,30 @@ async fn split_response(echo: bool) {
     let port = listener.local_addr().unwrap().port();
     let effect = streaming_effect(port, TransportLimits::platform());
     let binding = streaming_binding(port);
-    let headers = signed_headers(BODY, ACCEPT);
+    let headers = signed_headers(
+        BODY,
+        &[
+            ("accept", "text/event-stream"),
+            ("anthropic-version", "2023-06-01"),
+            ("anthropic-beta", "tools-2024-05-16"),
+        ],
+    );
     let (sender, mut receiver) = channel(1);
-    let req = request("POST", "/v1/messages", &headers, BODY).with_stream_sender(&sender);
+    let req = request("POST", "/v1/messages?beta=true", &headers, BODY).with_stream_sender(&sender);
     let token = uuid::Uuid::new_v4().simple().to_string();
     let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(
         token.as_bytes().to_vec(),
     )));
-    let first = b"data: one\n\n";
-    let last = b"data: two\n\n";
+    let first = b"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"content_block\":{\"type\":\"tool_use\"}}\n\n";
+    let last = b"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
     let serve = async {
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut data = Vec::new();
         while !data.ends_with(BODY) {
             assert!(socket.read_buf(&mut data).await.unwrap() > 0);
         }
+        assert!(data.starts_with(b"POST /v1/messages?beta=true HTTP/1.1\r\n"));
+        assert!(find_subslice(&data, b"anthropic-beta: tools-2024-05-16\r\n").is_some());
         assert!(find_subslice(&data, token.as_bytes()).is_some());
         socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nTransfer-Encoding: chunked\r\n\r\n").await.unwrap();
         let mut initial = first.to_vec();
@@ -178,7 +195,7 @@ async fn rejects_wrong_status_media_coding_empty_or_oversized_streams() {
             },
         );
         let (sender, receiver) = channel(1);
-        let headers = signed_headers(BODY, ACCEPT);
+        let headers = signed_headers(BODY, &ACCEPT[..1]);
         let req = request("POST", "/v1/responses", &headers, BODY).with_stream_sender(&sender);
         let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(
             uuid::Uuid::new_v4().simple().to_string().into_bytes(),
@@ -204,7 +221,7 @@ async fn listener_backpressure_cannot_outlive_the_transport_deadline() {
     );
     let (sender, receiver) = channel(1);
     let _occupied = sender.reserve().await.unwrap();
-    let headers = signed_headers(BODY, ACCEPT);
+    let headers = signed_headers(BODY, &ACCEPT[..1]);
     let req = request("POST", "/v1/responses", &headers, BODY).with_stream_sender(&sender);
     let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(
         uuid::Uuid::new_v4().simple().to_string().into_bytes(),

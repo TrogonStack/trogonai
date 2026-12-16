@@ -11,7 +11,7 @@ use trogonai_harness_types::json::is_strict_document;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-fn one<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+pub(super) fn one<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     let mut all = headers.get_all(name).iter();
     let value = all.next()?.to_str().ok()?;
     (all.next().is_none()).then_some(value)

@@ -1,26 +1,5 @@
 use super::*;
 
-fn setup(
-    reply: Option<RelayFetchResponse>,
-) -> (
-    OAuthRelay,
-    RelayConfirmationKey,
-    mpsc::UnboundedReceiver<SignedRelayRequest>,
-) {
-    let (requests, received) = mpsc::unbounded_channel();
-    let key = RelayConfirmationKey::from_seed([7; 32]).unwrap();
-    let relay = OAuthRelay::with_transport(
-        ORIGIN.to_owned(),
-        key.clone(),
-        grant(),
-        binding_id(),
-        SystemTime::now() + MAX_LIFETIME,
-        RecordingTransport { requests, reply },
-    )
-    .unwrap();
-    (relay, key, received)
-}
-
 #[tokio::test]
 async fn signs_a_finite_count_for_one_exact_user_prompt() {
     let reply = RelayFetchResponse::new(200, headers(), br#"{"input_tokens":42}"#.to_vec());

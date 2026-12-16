@@ -9,6 +9,8 @@ mod grant;
 mod invocation;
 mod invocations;
 mod journal;
+mod native;
+pub(crate) use native::NativeTarget;
 pub mod oauth;
 mod object_store;
 mod protocol;
@@ -49,6 +51,20 @@ use super::{
     CredentialBindingId, ProviderConnectionId, ProviderConnectionState, ProviderValidationReceipts, Sha256Digest,
     TenantAccount, ValidatedCredentialPin, issuer::ApprovedModel, responses_route, state_v1, v1alpha1,
 };
+
+pub(crate) struct NativeRequest {
+    pub model: String,
+    pub body: Vec<u8>,
+    pub stream: bool,
+    pub count: bool,
+    pub beta_query: bool,
+    pub beta: Option<String>,
+}
+
+pub(crate) enum NativeReply {
+    Json(Vec<u8>),
+    Stream(trogonai_harness_host::http::ResponseBody),
+}
 
 /// Deployment-owned access to the original Ready attestation. Resolve the
 /// opaque locator only inside the authorized tenant, Session and attempt.
