@@ -585,6 +585,41 @@ fn mcp_admission_requires_the_audited_binding_identity() {
 }
 
 #[tokio::test]
+async fn streaming_grant_requires_a_matching_release_profile() {
+    let mut state = fixture();
+    state
+        .grant
+        .terms
+        .proxy_binding
+        .get_or_insert_default()
+        .transport_profile = HttpTransportProfile::ModelSseHttpsV1.into();
+    let facts = FakeFacts::new(state);
+    let admission = test_admission(&facts);
+    assert!(admission.admit(&context(), &request()).await.is_err());
+    facts
+        .state
+        .lock()
+        .unwrap()
+        .standing
+        .release
+        .definition
+        .proxy
+        .get_or_insert_default()
+        .transport_profile = HttpTransportProfile::ModelSseHttpsV1.into();
+    assert!(admission.admit(&context(), &request()).await.is_ok());
+    facts
+        .state
+        .lock()
+        .unwrap()
+        .grant
+        .terms
+        .proxy_binding
+        .get_or_insert_default()
+        .transport_profile = HttpTransportProfile::FiniteBufferedHttpsV1.into();
+    assert!(admission.admit(&context(), &request()).await.is_err());
+}
+
+#[tokio::test]
 async fn admits_exact_invocation_tenant_and_registered_recipient() {
     let facts = FakeFacts::new(fixture());
     let admission = test_admission(&facts);

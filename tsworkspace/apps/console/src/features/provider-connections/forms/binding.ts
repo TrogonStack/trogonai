@@ -1,6 +1,8 @@
 import { AuthorizationScheme, ProviderAccessScope, ProviderProtocol } from '@trogonai/proto';
 import { z } from 'zod';
 
+import { isOpaqueRef } from '@/features/secrets/domain/secret-ref';
+
 import type { AuthenticationDraft, BindingDraft } from '../domain/draft';
 
 export const authenticationKinds = ['stored-api-key', 'deployment-no-credential', 'gateway'] as const;
@@ -88,9 +90,10 @@ export function checkBindingValues(
   if (
     (requiresSecret || optionalSecret) &&
     values.secretRef.trim() &&
+    !isOpaqueRef(values.secretRef.trim()) &&
     !SECRET_REF_PATTERN.test(values.secretRef.trim())
   ) {
-    add(at('secretRef'), 'Use an opaque reference such as secret://providers/name/key. Never paste a credential.');
+    add(at('secretRef'), 'Use the opaque reference issued by custody. Never paste a credential.');
   }
 
   if (values.authenticationKind === 'stored-api-key' && values.authorization === AuthorizationScheme.UNSPECIFIED) {

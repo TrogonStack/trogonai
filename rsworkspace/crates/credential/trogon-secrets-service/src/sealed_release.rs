@@ -8,6 +8,7 @@ use super::constants::UNBUNDLED_GENERATION;
 pub struct SealedRelease {
     sealed_value: SealedValue,
     valid_until: SystemTime,
+    static_version_attested: bool,
 }
 
 impl SealedRelease {
@@ -15,7 +16,17 @@ impl SealedRelease {
         Self {
             sealed_value,
             valid_until,
+            static_version_attested: false,
         }
+    }
+
+    pub(crate) fn attesting_static_version(mut self) -> Self {
+        self.static_version_attested = true;
+        self
+    }
+
+    pub(crate) fn static_version_attested(&self) -> bool {
+        self.static_version_attested
     }
 
     pub fn sealed_value(&self) -> &SealedValue {

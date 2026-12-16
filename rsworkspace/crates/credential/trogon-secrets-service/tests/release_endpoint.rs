@@ -327,6 +327,7 @@ fn wire(credential: &CredentialIdentity, requester: &XKey) -> ResolveForReleaseR
         requester_xkey: MessageField::some(RequesterXkey {
             public_key: requester.public_key(),
         }),
+        static_version: MessageField::none(),
     }
 }
 

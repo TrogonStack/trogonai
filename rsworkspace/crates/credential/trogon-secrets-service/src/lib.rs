@@ -148,11 +148,15 @@ mod nats_section_wire;
 pub mod oauth_state;
 mod openbao_address;
 mod openbao_address_error;
+#[cfg(test)]
+#[path = "../tests/support/openbao.rs"]
+mod openbao_fixture;
 mod openbao_section_wire;
 mod owner_holding;
 mod owner_tenants;
 pub mod provider_app_client_authentication;
 pub mod provider_grants;
+pub mod provider_key;
 #[cfg(any(test, feature = "test-support"))]
 mod recording_release_audit;
 mod refusal;
@@ -224,7 +228,7 @@ pub use constants::{
 pub use credential_event_delivery::{CredentialEventDelivery, StoredCredentialEvent};
 pub use credential_release::CredentialRelease;
 pub use credential_release_error::CredentialReleaseError;
-pub use credential_state_read::CredentialStateRead;
+pub use credential_state_read::{CredentialStateRead, StaticCredentialVersions};
 pub use credential_state_read_error::CredentialStateReadError;
 pub use delivery_info_error::DeliveryInfoError;
 pub use denial_reason::DenialReason;

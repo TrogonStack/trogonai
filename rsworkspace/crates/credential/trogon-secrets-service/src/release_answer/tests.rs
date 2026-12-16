@@ -33,7 +33,7 @@ async fn ask(subject: &str, payload: &[u8], release: &ScriptedRelease) -> Result
 fn category(outcome: Outcome) -> Option<ResolveFailureCategory> {
     match outcome {
         Outcome::Failure(failure) => failure.category.as_known(),
-        Outcome::Access(_) => None,
+        Outcome::Access(_) | Outcome::VersionedStaticAccess(_) => None,
     }
 }
 

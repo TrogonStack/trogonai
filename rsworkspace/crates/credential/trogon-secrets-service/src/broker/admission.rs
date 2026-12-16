@@ -670,6 +670,17 @@ fn derive_use(
                 .proxy
                 .as_option()
                 .ok_or(AdmissionError::Denied("release proxy"))?;
+            if (binding.transport_profile == HttpTransportProfile::ModelSseHttpsV1
+                || proxy.transport_profile == HttpTransportProfile::ModelSseHttpsV1)
+                && (proxy.transport_profile != binding.transport_profile
+                    || !matches!(authentication, authentication::Method::OauthAuthorizationGrant(_))
+                    || !matches!(
+                        grant.terms.holder,
+                        Some(connection_grant_terms::Holder::SessionAttempt(_))
+                    ))
+            {
+                return Err(AdmissionError::Denied("model stream"));
+            }
             let api = proxy
                 .api_destinations
                 .iter()
@@ -759,7 +770,10 @@ fn validate_proxy_binding(binding: &ProxyBinding, requested: Option<&ProxyBindin
     if binding.binding_id.as_option() != requested
         || binding.relay_origin.is_empty()
         || binding.api_destination_id.as_option().is_none()
-        || binding.transport_profile.as_known() != Some(HttpTransportProfile::FiniteBufferedHttpsV1)
+        || !matches!(
+            binding.transport_profile.as_known(),
+            Some(HttpTransportProfile::FiniteBufferedHttpsV1 | HttpTransportProfile::ModelSseHttpsV1)
+        )
     {
         return Err(AdmissionError::Denied("proxy binding"));
     }

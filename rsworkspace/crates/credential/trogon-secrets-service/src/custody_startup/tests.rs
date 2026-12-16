@@ -470,6 +470,25 @@ async fn native_custody_serves_both_protected_routes_until_shutdown() {
 }
 
 #[tokio::test]
+async fn readiness_requires_a_server_reply_after_binding() {
+    let server = JetStreamTestServer::start().await;
+    create_identity_bucket(&server).await;
+    let context = server.jetstream().await;
+    JetStreamAccountIdentityStore::open(&context).await.unwrap();
+
+    // Exercise the exact interval between binding and signalling. The public
+    // serve future exposes no hook to remove the registry in this interval.
+    context
+        .delete_key_value(ACCOUNT_IDENTITY_REGISTRY_BUCKET)
+        .await
+        .unwrap();
+    let mut announced = false;
+    let result = confirm_ready(&context, || announced = true).await;
+    assert!(!announced, "announced readiness without a post-bind server reply");
+    assert!(matches!(result, Err(NativeCustodyError::IdentityRegistry(_))));
+}
+
+#[tokio::test]
 async fn a_missing_identity_registry_prevents_any_protected_route_from_starting() {
     let server = JetStreamTestServer::start().await;
     let tenant = tenant();

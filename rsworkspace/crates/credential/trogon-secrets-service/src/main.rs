@@ -35,6 +35,14 @@ async fn main() -> ExitCode {
         Some(ServiceCommand::Config {
             command: ConfigCommand::Dump { resolved: _ },
         }) => dump(&args),
+        Some(ServiceCommand::ProviderKey { ref command }) => {
+            async {
+                let output = command.run(&args).await?;
+                writeln!(std::io::stdout().lock(), "{output}")?;
+                Ok(())
+            }
+            .await
+        }
         Some(ServiceCommand::ExecutorRegistration { command }) => {
             async {
                 let position = command.run().await?;

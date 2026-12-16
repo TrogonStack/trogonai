@@ -116,3 +116,36 @@ model = "pinned-model"
     assert_eq!(route.model, "pinned-model");
     assert_eq!(config.service_xkey().public_key(), service_xkey);
 }
+
+#[test]
+fn registration_preview_requires_the_target_connection_and_responses_protocol() {
+    let command = RegisterProviderConnection::try_from(v1alpha1::RegisterProviderConnection {
+        registration: crate::test_registration::registration().into(),
+    })
+    .unwrap();
+    let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
+    let route = |id: &str| {
+        let connection_id = ProviderConnectionId::parse(id).unwrap();
+        Route {
+            tenant: tenant.clone(),
+            binding: ModelCredentialBinding::new(
+                tenant.clone(),
+                connection_id.clone(),
+                CredentialBindingId::parse("binding-1").unwrap(),
+            ),
+            connection_id,
+            model: "gpt-4.1".into(),
+        }
+    };
+    assert!(matches!(
+        route("other").preview_registration(&command),
+        Err(PendingRouteError::ConnectionMismatch)
+    ));
+    let target = route("connection-1");
+    let pending = target.preview_registration(&command).unwrap();
+    // A valid Chat Completions registration cannot back a Responses route.
+    assert!(matches!(
+        configured_responses_uri(&pending, &target.model),
+        Err(ModelRequestError::RouteDenied)
+    ));
+}

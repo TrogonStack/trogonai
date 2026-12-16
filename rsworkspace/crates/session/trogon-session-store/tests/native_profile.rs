@@ -99,6 +99,7 @@ async fn read_only_attachment_checks_existing_stream_and_never_provisions_storag
     .await
     .unwrap();
     let reader = profile.open_read_only(js.clone(), snapshots).await.unwrap();
+    let writer = profile.open_writer(js.clone(), snapshots).await.unwrap();
     let key = SessionKey::new(namespace, "parent").unwrap();
     let read = reader
         .read_stream(ReadStreamRequest {
@@ -108,6 +109,15 @@ async fn read_only_attachment_checks_existing_stream_and_never_provisions_storag
         .await
         .unwrap();
     assert!(read.events.is_empty());
+    let written = writer.append_stream(append(&key)).await.unwrap();
+    let observed = reader
+        .read_stream(ReadStreamRequest {
+            stream_id: &key,
+            from: ReadFrom::Beginning,
+        })
+        .await
+        .unwrap();
+    assert_eq!(observed.current_position, Some(written.stream_position));
 
     js.update_stream(jetstream::stream::Config {
         max_age: Duration::from_secs(60),
@@ -115,6 +125,8 @@ async fn read_only_attachment_checks_existing_stream_and_never_provisions_storag
     })
     .await
     .unwrap();
+    let next = SessionKey::new(key.namespace().clone(), "next").unwrap();
+    assert!(writer.append_stream(append(&next)).await.is_err());
     assert!(
         reader
             .read_stream(ReadStreamRequest {

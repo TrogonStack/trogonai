@@ -74,8 +74,9 @@ use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
 use trogonai_proto::connections::types::v1alpha1::{
     AccessExpiry, AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionId, ConnectionRef,
     CredentialBinding, CredentialOperationId, CredentialResourceParent, CredentialRoleName, GrantedAuthority,
-    InvocationId, PrincipalId, ProjectResourceParent, ProviderScope, ScopeEvidence, StagePromotionBinding,
-    StagePromotionProtection, access_expiry::Evidence, credential_resource_parent,
+    InvocationId, PrincipalId, ProjectResourceParent, ProviderAppId, ProviderAppParent, ProviderAppRef, ProviderScope,
+    ScopeEvidence, StagePromotionBinding, StagePromotionProtection, access_expiry::Evidence,
+    credential_resource_parent, provider_app_parent,
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
@@ -516,6 +517,9 @@ impl BrokerAdmission for FixtureAdmission {
             }),
             delegated_use: Default::default(),
             connection_ref: MessageField::some(ConnectionRef {
+                connection_id: MessageField::some(ConnectionId {
+                    value: "connection-1".to_owned(),
+                }),
                 resource_parent: MessageField::some(project()),
                 ..Default::default()
             }),
@@ -529,7 +533,14 @@ impl BrokerAdmission for FixtureAdmission {
             }),
             method: MessageField::some(AcquisitionMethod {
                 method: Some(acquisition_method::Method::StoredOauth(Box::new(StoredOAuthGrant {
-                    provider_app_ref: MessageField::some(Default::default()),
+                    provider_app_ref: MessageField::some(ProviderAppRef {
+                        provider_app_id: MessageField::some(ProviderAppId {
+                            value: "app-1".to_owned(),
+                        }),
+                        resource_parent: MessageField::some(ProviderAppParent {
+                            scope: Some(provider_app_parent::Scope::Project(Box::new(project()))),
+                        }),
+                    }),
                 }))),
             }),
             recipient: MessageField::some(self.recipient.clone()),

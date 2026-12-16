@@ -273,6 +273,62 @@
   },
   "cases": [
     {
+      "name": "model SSE accepts a Session holder",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/proxyBinding/transportProfile",
+          "value": 2
+        },
+        {
+          "op": "remove",
+          "path": "/workload"
+        },
+        {
+          "op": "add",
+          "path": "/sessionAttempt",
+          "value": {
+            "sessionId": {
+              "value": "session"
+            },
+            "executionAttemptId": "attempt",
+            "agentRevisionRef": {
+              "agentId": "agent",
+              "revisionNumber": "1",
+              "configuration": {
+                "configurationDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              }
+            },
+            "planDigest": {
+              "algorithm": "sha256",
+              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "model SSE rejects a file import holder",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/proxyBinding/transportProfile",
+          "value": 2
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connection_grant_terms.model_sse_session",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
       "name": "workload grant is valid",
       "template": "grant"
     },

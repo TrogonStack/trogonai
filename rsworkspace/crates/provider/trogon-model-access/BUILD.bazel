@@ -1,0 +1,15 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    compile_data = [
+        "src/provider_connection/commands/configuration-descriptor.json",
+        "//rsworkspace/crates/harness/trogonai-harness-wasmtime-host:tests/support/artifacts.rs",
+    ],
+    rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
+    # Bazel supplies the measured component that Cargo builds separately.
+    unit_test_args = ["--include-ignored"],
+    unit_test_data = [
+        "//rsworkspace:wit",
+        "//rsworkspace/crates/harness:model_access_guest",
+    ],
+)

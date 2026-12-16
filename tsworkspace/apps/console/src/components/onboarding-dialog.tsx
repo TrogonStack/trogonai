@@ -2,7 +2,6 @@ import { Link } from '@tanstack/react-router';
 import {
   ArrowRightIcon,
   ArrowUpRightIcon,
-  BirdIcon,
   BotIcon,
   CalendarClockIcon,
   CheckIcon,
@@ -28,7 +27,8 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
-import { Button } from '@/components/ui/button';
+import { ClaudeCliSetup } from '@/components/claude-cli-setup';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Segmented } from '@/components/ui/segmented';
 import { cn } from '@/lib/utils';
@@ -137,10 +137,7 @@ function ProviderMark({ icon: Icon, logo }: ProviderMarkProps) {
       aria-hidden="true"
       className={cn(
         'size-5 object-contain',
-        (logo === '/providers/anthropic.svg' ||
-          logo === '/providers/googlegemini.svg' ||
-          logo === '/providers/vercel.svg' ||
-          logo === '/providers/claudecode.svg' ||
+        (logo === '/providers/claudecode.svg' ||
           logo === '/providers/opencode.svg' ||
           logo === '/providers/githubcopilot.svg' ||
           logo === '/providers/grok.svg' ||
@@ -156,132 +153,54 @@ function ProviderMark({ icon: Icon, logo }: ProviderMarkProps) {
 }
 
 function ConnectStep() {
-  const [selectedProvider, setSelectedProvider] = useState(0);
-  const [providerKeys, setProviderKeys] = useState<Record<string, string>>({});
-  const [configuredProvider, setConfiguredProvider] = useState<string | null>(null);
-  const includedProviders = [
-    {
-      icon: BirdIcon,
-      name: 'TrogonAI',
-      label: 'Included access',
-      description: 'Start with the included TrogonAI connection.',
-    },
-    {
-      icon: ShieldCheckIcon,
-      logo: '/providers/anthropic.svg',
-      name: 'Anthropic',
-      label: 'Subscription',
-      description: 'Use your existing Claude subscription.',
-    },
-    {
-      icon: CloudCogIcon,
-      logo: '/providers/openai.svg',
-      name: 'OpenAI',
-      label: 'Subscription',
-      description: 'Use your existing ChatGPT subscription.',
-    },
-  ];
-  const optionalProviders = [
-    { icon: ShieldCheckIcon, logo: '/providers/anthropic.svg', name: 'Anthropic', placeholder: 'sk-ant-...' },
-    { icon: CloudCogIcon, logo: '/providers/openai.svg', name: 'OpenAI', placeholder: 'sk-proj-...' },
-    { icon: SparklesIcon, logo: '/providers/googlegemini.svg', name: 'Google AI Studio', placeholder: 'AIza...' },
-    { icon: PlugZapIcon, logo: '/providers/openrouter.svg', name: 'OpenRouter', placeholder: 'sk-or-v1-...' },
-    { icon: NetworkIcon, logo: '/providers/vercel.svg', name: 'Vercel AI Gateway', placeholder: 'vck_...' },
-  ];
-
   return (
     <div className="flex flex-col gap-7">
       <div className="flex flex-col gap-2">
         <p className="micro text-primary-ink">Step 2 · model access</p>
         <h2 className="text-foreground text-2xl font-semibold tracking-[-0.03em] sm:text-[28px]">
-          Pick your model provider
+          Connect a model provider
         </h2>
         <p className="text-muted-foreground max-w-2xl text-[15px] leading-6">
-          Start with an included connection, or add a key to bring your own model access.
+          Open Provider Settings in a new tab. Sign in to TrogonAI if prompted, then choose an account.
         </p>
       </div>
-      <div className="border-border/80 bg-background/25 overflow-hidden rounded-xl border">
-        <div className="divide-border/70 divide-y">
-          {includedProviders.map(({ icon: Icon, logo, name, label, description }, index) => (
-            <button
-              key={name}
-              type="button"
-              aria-pressed={selectedProvider === index}
-              onClick={() => setSelectedProvider(index)}
-              className={cn(
-                'group flex w-full cursor-pointer items-center gap-4 px-4 py-3.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 focus-visible:outline-none sm:px-5',
-                selectedProvider === index ? 'bg-primary/7' : 'hover:bg-background/55',
-              )}
-            >
-              <span className="border-border bg-muted/70 text-primary-ink flex size-10 shrink-0 items-center justify-center rounded-lg border">
-                <ProviderMark icon={Icon} logo={logo} />
-              </span>
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="text-foreground text-sm font-semibold">{name}</span>
-                <span className="text-muted-foreground text-[12px] leading-5">{label}</span>
-              </span>
-              <span className="text-muted-foreground hidden min-w-0 flex-1 text-[13px] lg:block">{description}</span>
-              <span className="text-success-ink flex shrink-0 items-center gap-1.5 text-[12px] font-medium">
-                <CheckIcon className="size-3.5" aria-hidden="true" /> Ready
-              </span>
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="flex flex-col gap-3">
-        <div className="text-muted-foreground flex items-center gap-3 text-[12px]">
-          <span className="bg-border/70 h-px flex-1" />
-          <span>Optional</span>
-          <span className="bg-border/70 h-px flex-1" />
-        </div>
-        <div className="border-border/80 bg-background/25 overflow-hidden rounded-xl border">
-          <div className="divide-border/70 divide-y">
-            {optionalProviders.map(({ icon: Icon, logo, name, placeholder }) => {
-              const value = providerKeys[name] ?? '';
-              const isConfigured = configuredProvider === name;
-              return (
-                <div key={name} className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:px-5">
-                  <div className="flex min-w-44 items-center gap-3">
-                    <span className="border-border bg-muted/70 text-muted-foreground flex size-10 shrink-0 items-center justify-center rounded-lg border">
-                      <ProviderMark icon={Icon} logo={logo} />
-                    </span>
-                    <span className="flex min-w-0 flex-col gap-0.5">
-                      <span className="text-foreground text-sm font-semibold">{name}</span>
-                      <a
-                        href="#provider-key"
-                        className="text-muted-foreground hover:text-foreground inline-flex cursor-pointer items-center gap-1 text-[12px]"
-                      >
-                        Get a key <ExternalLinkIcon className="size-3" aria-hidden="true" />
-                      </a>
-                    </span>
-                  </div>
-                  <input
-                    id={`${name.toLowerCase().replaceAll(' ', '-')}-key`}
-                    value={value}
-                    onChange={(event) => setProviderKeys((current) => ({ ...current, [name]: event.target.value }))}
-                    placeholder={placeholder}
-                    aria-label={`${name} API key`}
-                    className="border-input bg-muted/30 text-foreground placeholder:text-muted-foreground/70 focus-visible:ring-ring/70 h-10 min-w-0 flex-1 rounded-md border px-3 text-sm outline-none focus-visible:ring-2"
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="default"
-                    disabled={!value.trim() || isConfigured}
-                    onClick={() => setConfiguredProvider(name)}
-                    className="w-full sm:w-auto"
-                  >
-                    {isConfigured ? 'Added' : 'Set up'}
-                  </Button>
-                </div>
-              );
-            })}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <section className="border-primary/30 bg-primary/5 flex flex-col items-start gap-4 rounded-xl border p-5">
+          <PlugZapIcon className="text-primary-ink size-6" aria-hidden="true" />
+          <div className="flex flex-1 flex-col gap-2">
+            <h3 className="text-foreground font-semibold">Personal OAuth</h3>
+            <p className="text-muted-foreground text-sm leading-6">
+              Pick an available provider and account. Select <strong>Connect with OAuth</strong> to approve access in
+              your browser. Only you can use this connection.
+            </p>
           </div>
-        </div>
-      </div>
-      <div className="border-border/70 bg-muted/35 text-muted-foreground flex items-center gap-3 rounded-lg border px-3.5 py-3 text-[12px]">
-        <KeyRoundIcon className="text-primary-ink size-4 shrink-0" aria-hidden="true" />
-        <span>Keys are stored through the existing secret-management flow.</span>
+          <a
+            className={buttonVariants()}
+            href="/provider-settings?view=personal"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Connect a personal account <ArrowUpRightIcon aria-hidden="true" />
+          </a>
+        </section>
+        <section className="border-border bg-background/35 flex flex-col items-start gap-4 rounded-xl border p-5">
+          <KeyRoundIcon className="text-muted-foreground size-6" aria-hidden="true" />
+          <div className="flex flex-1 flex-col gap-2">
+            <h3 className="text-foreground font-semibold">Project access</h3>
+            <p className="text-muted-foreground text-sm leading-6">
+              Use a connection your administrator configured or register a provider with a credential already held for
+              the project.
+            </p>
+          </div>
+          <a
+            className={buttonVariants({ variant: 'outline' })}
+            href="/provider-settings"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Manage project credentials <ArrowUpRightIcon aria-hidden="true" />
+          </a>
+        </section>
       </div>
     </div>
   );
@@ -301,28 +220,15 @@ interface AgentSetup {
   readonly docs?: readonly { label: string; href: string }[];
   readonly gatewayConfig?: boolean;
   readonly mcpConfig?: boolean;
-  readonly mcpCommand?: string;
   readonly runCommand: string;
   readonly testPrompt: string;
 }
 
 const agentSetups: Readonly<Record<string, AgentSetup>> = {
-  'Claude Code': {
-    configFile: 'settings.json',
-    configPath: '~/.claude/settings.json',
-    connectInstruction: 'Run this command to add TrogonAI as an HTTP MCP server for every Claude Code project.',
-    docs: [
-      { label: 'Claude Code settings docs', href: 'https://code.claude.com/docs/en/settings' },
-      { label: 'Claude Code MCP quickstart', href: 'https://code.claude.com/docs/en/mcp-quickstart' },
-    ],
-    mcpCommand: 'claude mcp add --scope user --transport http trogonai https://your-console-host/mcp',
-    runCommand: 'claude',
-    testPrompt: 'Hi TrogonAI',
-  },
   Codex: {
     configFile: 'config.toml',
     configPath: '~/.codex/config.toml',
-    connectInstruction: 'Use the TrogonAI provider block above for Codex subscription or API-key access.',
+    connectInstruction: 'Use the TrogonAI provider block above to route Codex requests.',
     docs: [
       { label: 'Codex config docs', href: 'https://learn.chatgpt.com/docs/config-file/config-reference' },
       { label: 'Codex authentication docs', href: 'https://learn.chatgpt.com/docs/auth' },
@@ -455,17 +361,9 @@ function WorkspaceStep() {
     { icon: XIcon, logo: '/providers/grok.svg', name: 'Grok' },
     { icon: BotIcon, name: 'Other' },
   ];
-  const setup = agentSetups[selectedAgent]!;
   const isCopilot = selectedAgent === 'GitHub Copilot';
   const baseUrl = 'https://your-console-host';
-  const config =
-    selectedAgent === 'Claude Code'
-      ? `{
-  "env": {
-    "ANTHROPIC_BASE_URL": "${baseUrl}"
-  }
-}`
-      : `{
+  const config = `{
   "env": {
     "TROGONAI_BASE_URL": "${baseUrl}"
   }
@@ -607,13 +505,11 @@ ${baseUrl}/v1  # for OpenAI API-compatible agents`;
   const isConfigDoc = (label: string) =>
     showsConfigDocs || label.includes('settings') || (isCopilot && label.includes('provider'));
 
-  return (
-    <div className="flex flex-col gap-7">
+  const picker = (
+    <>
       <div className="flex flex-col gap-2">
         <p className="micro text-primary-ink">Step 3 · agent setup</p>
-        <h2 className="text-foreground text-2xl font-semibold tracking-[-0.03em] sm:text-[28px]">
-          Point your agent at TrogonAI
-        </h2>
+        <h2 className="text-foreground text-2xl font-semibold tracking-[-0.03em] sm:text-[28px]">Set up your agent</h2>
         <p className="text-muted-foreground max-w-2xl text-[15px] leading-6">
           Choose your agent and follow the setup steps.
         </p>
@@ -645,6 +541,45 @@ ${baseUrl}/v1  # for OpenAI API-compatible agents`;
           })}
         </div>
       </div>
+    </>
+  );
+
+  if (selectedAgent === 'Claude Code') {
+    return (
+      <div className="flex flex-col gap-7">
+        {picker}
+        <ClaudeCliSetup />
+        <details className="text-sm">
+          <summary className="text-primary-ink cursor-pointer font-medium">
+            Optional TrogonAI tools for Claude Code
+          </summary>
+          <div className="flex flex-col gap-2 pt-3">
+            <p>
+              If your administrator provides an HTTP MCP server, replace the example URL with its approved endpoint.
+              Adding MCP tools to Claude Code leaves the model endpoint unchanged.
+            </p>
+            <CopyCode
+              label="terminal"
+              code="claude mcp add --scope user --transport http trogonai https://your-console-host/mcp"
+            />
+            <a
+              href="https://code.claude.com/docs/en/mcp"
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-4"
+            >
+              Claude Code MCP guide
+            </a>
+          </div>
+        </details>
+      </div>
+    );
+  }
+
+  const setup = agentSetups[selectedAgent]!;
+  return (
+    <div className="flex flex-col gap-7">
+      {picker}
       <div className="divide-border/70 border-border/70 flex flex-col divide-y border-t">
         <div className="grid gap-3 py-5 sm:grid-cols-[2.5rem_1fr]">
           <span className="text-muted-foreground font-mono text-[12px]">01</span>
@@ -732,7 +667,6 @@ ${baseUrl}/v1  # for OpenAI API-compatible agents`;
                 : `Connect ${selectedAgent} to TrogonAI`}
             </h3>
             <p className="text-muted-foreground text-[13px] leading-5">{setup.connectInstruction}</p>
-            {setup.mcpCommand ? <CopyCode label="terminal" code={setup.mcpCommand} /> : null}
             {setup.mcpConfig ? <CopyCode label=".mcp.json" code={piMcpConfig} /> : null}
             {setup.copilotMcpConfig ? <CopyCode label="~/.copilot/mcp-config.json" code={copilotMcpConfig} /> : null}
             {setup.gatewayConfig ? <CopyCode label="MCP endpoint" code={gatewayMcpEndpoint} /> : null}
@@ -894,7 +828,7 @@ export function OnboardingDialog() {
   const CurrentIcon = current.icon;
   const footerCopy = [
     'Start with the defaults, then tune each piece from the console.',
-    'Keys are stored securely and agents never see them.',
+    'Return to this tab to continue setup. You can also connect a provider later.',
     'Use TrogonAI from your preferred agent, or skip this step and start exploring with the built-in chat.',
     'Find these controls in the console sidebar whenever you need them.',
   ][step];

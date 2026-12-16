@@ -52,6 +52,9 @@ AUD=$(mktok audit_read)
 LWC=$(mktok lifecycle_worker_cleanup)
 BGA=$(mktok break_glass_admin)
 TSR=$(mktok token_set_runtime)
+SSW=$(mktok static_secret_write)
+SSR=$(mktok secrets_service_release_read)
+SSL=$(mktok secrets_service_login)
 
 # A credential id is a canonical UUID, which encode_path_segment leaves as is.
 CRED='6f9619ff-8b86-4011-b42d-00c04fc964ff'
@@ -100,6 +103,32 @@ chk "lwc POST delete" 204 -X POST -H "X-Vault-Token: $LWC" -d '{"versions":[1]}'
 chk "lwc POST undelete" 403 -X POST -H "X-Vault-Token: $LWC" -d '{"versions":[1]}' "$BASE/undelete/$P"
 chk "bga POST undelete" 204 -X POST -H "X-Vault-Token: $BGA" -d '{"versions":[1]}' "$BASE/undelete/$P"
 chk "lwc POST destroy" 204 -X POST -H "X-Vault-Token: $LWC" -d '{"versions":[1]}' "$BASE/destroy/$P"
+
+echo "--- static secret custody ---"
+STATIC="trogonai/tenant-2/static-secrets/${CRED}"
+CREATE_STATIC='{"data":{"value":"fixture"},"options":{"cas":0}}'
+chk "ssw create static" 200 -X POST -H "X-Vault-Token: $SSW" -d "$CREATE_STATIC" "$BASE/data/$STATIC"
+chk "ssw confirm static version" 200 -H "X-Vault-Token: $SSW" "$BASE/metadata/$STATIC"
+chk "ssw replace static" 403 -X POST -H "X-Vault-Token: $SSW" -d '{"data":{"value":"fixture"}}' "$BASE/data/$STATIC"
+chk "ssw change metadata" 403 -X POST -H "X-Vault-Token: $SSW" -d '{"max_versions":1}' "$BASE/metadata/$STATIC"
+chk "ssw read static" 403 -H "X-Vault-Token: $SSW" "$BASE/data/$STATIC"
+chk "ssw delete static" 403 -X DELETE -H "X-Vault-Token: $SSW" "$BASE/data/$STATIC"
+chk "ssw destroy static" 403 -X POST -H "X-Vault-Token: $SSW" -d '{"versions":[1]}' "$BASE/destroy/$STATIC"
+chk "ssw create credential" 403 -X POST -H "X-Vault-Token: $SSW" -d "$CREATE_STATIC" "$BASE/data/$P-new"
+chk "ssw read credential metadata" 403 -H "X-Vault-Token: $SSW" "$BASE/metadata/$P"
+chk "ssw create token set" 403 -X POST -H "X-Vault-Token: $SSW" -d "$CREATE_STATIC" "$BASE/data/trogonai/tenant-2/token-sets/$CRED"
+chk "ssr read static metadata" 200 -H "X-Vault-Token: $SSR" "$BASE/metadata/$STATIC"
+chk "ssr read static data" 200 -H "X-Vault-Token: $SSR" "$BASE/data/$STATIC"
+chk "ssr create static" 403 -X POST -H "X-Vault-Token: $SSR" -d "$CREATE_STATIC" "$BASE/data/$STATIC-new"
+chk "ssr replace static" 403 -X POST -H "X-Vault-Token: $SSR" -d '{"data":{"value":"fixture"}}' "$BASE/data/$STATIC"
+chk "ssr write metadata" 403 -X POST -H "X-Vault-Token: $SSR" -d '{"max_versions":1}' "$BASE/metadata/$STATIC"
+chk "ssl read static metadata" 403 -H "X-Vault-Token: $SSL" "$BASE/metadata/$STATIC"
+chk "ssl read static data" 403 -H "X-Vault-Token: $SSL" "$BASE/data/$STATIC"
+chk "gwr read static data" 403 -H "X-Vault-Token: $GWR" "$BASE/data/$STATIC"
+chk "gwr read static metadata" 403 -H "X-Vault-Token: $GWR" "$BASE/metadata/$STATIC"
+chk "cpw create static" 403 -X POST -H "X-Vault-Token: $CPW" -d "$CREATE_STATIC" "$BASE/data/$STATIC-new"
+chk "cpw read static metadata" 403 -H "X-Vault-Token: $CPW" "$BASE/metadata/$STATIC"
+chk "tsr read static data" 403 -H "X-Vault-Token: $TSR" "$BASE/data/$STATIC"
 
 echo "--- token-set CAS metadata and conflict ---"
 TS_ID='0c4f7a2e-6b1d-4c3a-8f5e-2d9a7b1c4e60'

@@ -1,3 +1,10 @@
+mod managed;
+
+pub use managed::{
+    ManagedAssistantWriter, ManagedOutcomeWriter, ManagedPlanAdmission, ManagedPlanSourceLease,
+    ManagedReadyPlanIdentity, ManagedUserMessageWriter,
+};
+
 use crate::{
     decoder::{DecodedPlan, RegisteredPlanDecoder},
     error::PlanError,
@@ -26,9 +33,62 @@ pub struct ReadyPlanIdentity {
     pub agent_revision: AgentRevisionRef,
 }
 
+impl ReadyPlanIdentity {
+    fn from_plan(plan: &crate::wire::plan::SessionExecutionPlan) -> Result<Self, PlanError> {
+        Ok(Self {
+            project_id: plan.project_id.as_option().cloned().ok_or(PlanError::InvalidPlan)?,
+            agent_revision: plan.agent_revision.as_option().cloned().ok_or(PlanError::InvalidPlan)?,
+        })
+    }
+}
+
 impl<O> PlanAdmission<O> {
     pub fn new(decoder: RegisteredPlanDecoder, owners: Arc<O>) -> Self {
         Self { decoder, owners }
+    }
+
+    fn decode_ready(&self, material: &ReadyPlanAdmission<'_>) -> Result<DecodedPlan, PlanError> {
+        let session = material.session;
+        self.decoder.require_original(material.original_session, session)?;
+        if session.session_id != material.key.session_id() {
+            return Err(PlanError::OriginalSourceMismatch);
+        }
+        let plan = self
+            .decoder
+            .decode(session.execution_plan.as_option().ok_or(PlanError::InvalidPlan)?)?;
+        crate::source::projection(
+            &plan,
+            material.key,
+            session.checkout_ref.as_option().ok_or(PlanError::InvalidPlan)?,
+            session.candidate_ref.as_option(),
+        )?;
+        Ok(plan)
+    }
+
+    fn decode_create(&self, material: &CreateAdmission<'_>) -> Result<DecodedPlan, PlanError> {
+        self.decoder
+            .require_original(material.original_command, material.command)?;
+        let plan = self.decoder.decode(
+            material
+                .command
+                .execution_plan
+                .as_option()
+                .ok_or(PlanError::InvalidPlan)?,
+        )?;
+        if material.command.session_id != material.key.session_id() {
+            return Err(PlanError::OriginalSourceMismatch);
+        }
+        crate::source::projection(
+            &plan,
+            material.key,
+            material
+                .command
+                .checkout_ref
+                .as_option()
+                .ok_or(PlanError::InvalidPlan)?,
+            material.command.candidate_ref.as_option(),
+        )?;
+        Ok(plan)
     }
 }
 
@@ -52,26 +112,9 @@ impl<O: PlanOwners> ReadyPlanAuthority for PlanAdmission<O> {
         &self,
         material: ReadyPlanAdmission<'_>,
     ) -> Result<(Self::PlanIdentity, Self::Lease), Self::Error> {
-        let session = material.session;
-        self.decoder.require_original(material.original_session, session)?;
-        if session.session_id != material.key.session_id() {
-            return Err(PlanError::OriginalSourceMismatch);
-        }
-        let plan = self
-            .decoder
-            .decode(session.execution_plan.as_option().ok_or(PlanError::InvalidPlan)?)?;
-        crate::source::projection(
-            &plan,
-            material.key,
-            session.checkout_ref.as_option().ok_or(PlanError::InvalidPlan)?,
-            session.candidate_ref.as_option(),
-        )?;
+        let plan = self.decode_ready(&material)?;
         let source = self.admit(material.caller, material.key, &plan).await?;
-        let plan = plan.value();
-        let identity = ReadyPlanIdentity {
-            project_id: plan.project_id.as_option().cloned().ok_or(PlanError::InvalidPlan)?,
-            agent_revision: plan.agent_revision.as_option().cloned().ok_or(PlanError::InvalidPlan)?,
-        };
+        let identity = ReadyPlanIdentity::from_plan(plan.value())?;
         Ok((identity, PlanAdmissionLease::plan(source)))
     }
 }
@@ -87,28 +130,7 @@ impl<O: PlanOwners> SessionAdmission for PlanAdmission<O> {
     }
 
     async fn authorize_create(&self, material: CreateAdmission<'_>) -> Result<Self::Lease, Self::Error> {
-        self.decoder
-            .require_original(material.original_command, material.command)?;
-        let plan = self.decoder.decode(
-            material
-                .command
-                .execution_plan
-                .as_option()
-                .ok_or(PlanError::InvalidPlan)?,
-        )?;
-        if material.command.session_id != material.key.session_id() {
-            return Err(PlanError::OriginalSourceMismatch);
-        }
-        crate::source::projection(
-            &plan,
-            material.key,
-            material
-                .command
-                .checkout_ref
-                .as_option()
-                .ok_or(PlanError::InvalidPlan)?,
-            material.command.candidate_ref.as_option(),
-        )?;
+        let plan = self.decode_create(&material)?;
         let source = self.admit(material.caller, material.key, &plan).await?;
         Ok(PlanAdmissionLease::plan(source))
     }

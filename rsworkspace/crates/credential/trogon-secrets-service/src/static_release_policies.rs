@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use trogon_credential_domain::{ConfiguredReleasePolicy, CredentialKey};
@@ -10,6 +10,7 @@ use super::{ReleasePoliciesFileError, ReleasePolicySource, TomlSyntax};
 /// Release policies loaded once at startup, keyed by credential.
 #[derive(Clone, Debug, Default)]
 pub struct StaticReleasePolicies {
+    static_slots: BTreeSet<CredentialKey>,
     policies: BTreeMap<CredentialKey, ConfiguredReleasePolicy>,
 }
 
@@ -21,8 +22,24 @@ impl StaticReleasePolicies {
     /// Sets the policy for `credential`, replacing any earlier one.
     #[must_use]
     pub fn with_policy(mut self, credential: CredentialKey, policy: ConfiguredReleasePolicy) -> Self {
+        self.static_slots.remove(&credential);
         self.policies.insert(credential, policy);
         self
+    }
+
+    #[must_use]
+    pub fn with_static_policy(mut self, credential: CredentialKey, policy: ConfiguredReleasePolicy) -> Self {
+        self.static_slots.insert(credential.clone());
+        self.policies.insert(credential, policy);
+        self
+    }
+
+    pub(crate) fn has_static(&self) -> bool {
+        !self.static_slots.is_empty()
+    }
+
+    pub(crate) fn needs_credential_stream(&self) -> bool {
+        self.static_slots.len() != self.policies.len() || self.policies.is_empty()
     }
 
     /// Reads the release policies file at `path`, once, at startup.
@@ -72,6 +89,7 @@ impl StaticReleasePolicies {
         let mut entries = BTreeMap::<CredentialKey, usize>::new();
         let mut loaded = Self::new();
         for (entry, written) in (1..).zip(wire.policies) {
+            let is_static = written.static_secret;
             let (credential, policy) =
                 written
                     .into_policy()
@@ -88,13 +106,21 @@ impl StaticReleasePolicies {
                     second: entry,
                 });
             }
-            loaded = loaded.with_policy(credential, policy);
+            loaded = if is_static {
+                loaded.with_static_policy(credential, policy)
+            } else {
+                loaded.with_policy(credential, policy)
+            };
         }
         Ok(loaded)
     }
 }
 
 impl ReleasePolicySource for StaticReleasePolicies {
+    fn is_static(&self, credential: &CredentialKey) -> bool {
+        self.static_slots.contains(credential)
+    }
+
     fn policy(&self, credential: &CredentialKey) -> Option<ConfiguredReleasePolicy> {
         self.policies.get(credential).cloned()
     }

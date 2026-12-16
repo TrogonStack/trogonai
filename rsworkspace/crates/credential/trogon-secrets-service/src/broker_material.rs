@@ -35,6 +35,8 @@ mod token_set;
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "connector-authority")]
+pub(crate) use dispatch::OAuthRefreshManager;
 pub use dispatch::{
     AdmittedOAuthMaterial, AdmittedOAuthMaterialError, ClientCredentialsDispatch, ClientCredentialsMaterial,
     CustodyRefreshDispatch, CustodyRefreshLink, LinkedCustodyRefreshDispatch, RefreshRunner,

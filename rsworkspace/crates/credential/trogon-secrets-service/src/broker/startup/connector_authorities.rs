@@ -11,6 +11,7 @@ use trogon_connector_control::authorization_attempts::{AuthorizationAttemptStore
 use trogon_connector_control::connection_grants::{ConnectionGrantReadError, ConnectionGrantReader};
 use trogon_connector_control::connection_permissions::{ConnectionPermissionReadError, ConnectionPermissionReader};
 use trogon_connector_control::egress_permissions::{EgressPermissionHistoryError, JetStreamEgressPermissions};
+use trogon_connector_control::operator_admission::ActionAuthority;
 use trogon_decider_nats::{JetStreamStore, ProtectedHistoryError, SubjectScopeError, require_protected_history};
 use trogon_decider_runtime::{StreamAppend, StreamRead};
 use trogon_key_custody::{KeyCustodyRead, KeyCustodyStoreConfig, KeyCustodyStoreError};
@@ -298,6 +299,7 @@ pub(super) struct ConnectorAuthorityConfig {
     key_custody_data_plane: Option<KeyCustodyDataPlaneConfig>,
     ready_sessions: Option<ReadySessionHistory>,
     locations: AuthorityLocations,
+    personal_project_authority: Option<Arc<dyn ActionAuthority>>,
     token_set_material: Option<TokenSetMaterialScopes>,
     callbacks: Option<NativeConnectorCallbacks>,
     account_identity_keys: BTreeMap<RegistryScope, IdentityKeyRingFiles>,
@@ -454,6 +456,7 @@ impl ConnectorAuthorityConfig {
                 .map(|session| session.resolve(env))
                 .transpose()?,
             locations: wire.locations,
+            personal_project_authority: None,
             token_set_material,
             callbacks,
             account_identity_keys,
@@ -727,7 +730,14 @@ impl ConnectorAuthorityConfig {
             None => NativeAccountClaims::default(),
         };
         let projects = match locations.projects {
-            Some(location) => Box::pin(NativeProjectStanding::open(&history, location)).await?,
+            Some(location) => {
+                Box::pin(NativeProjectStanding::open(
+                    &history,
+                    location,
+                    self.personal_project_authority,
+                ))
+                .await?
+            }
             None => NativeProjectStanding::default(),
         };
         Ok(ConnectorAuthorities {
@@ -1038,6 +1048,8 @@ pub enum ConnectorAuthoritiesError {
     AccountClaimScope(#[source] SubjectScopeError),
     #[error("the account claim stream does not cover its configured subject scope")]
     AccountClaimSubjects,
+    #[error("personal connection authority requires protected project history")]
+    MissingPersonalProjectHistory,
     #[error("the project history does not preserve its events")]
     ProjectHistory(#[source] ProtectedHistoryError),
     #[error("the project history subject scope is invalid")]
