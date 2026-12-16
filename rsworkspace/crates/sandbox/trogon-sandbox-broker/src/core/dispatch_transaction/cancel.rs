@@ -136,6 +136,17 @@ impl BrokerCore {
             });
         }
         let receipt: ProviderCleanupResponse = serde_json::from_slice(&reply)?;
+        // A failure the worker reports for this attempt carries its reason; any other mismatch stays unconfirmed.
+        if let ProviderCleanupResponse::Failed {
+            identity: ref failed,
+            ref message,
+        } = receipt
+            && failed == &identity
+        {
+            return Err(DispatchTransactionError::CleanupFailed {
+                message: message.clone(),
+            });
+        }
         let confirmed = matches!(
             receipt,
             ProviderCleanupResponse::Cleaned { identity: ref confirmed, intent: confirmed_intent }

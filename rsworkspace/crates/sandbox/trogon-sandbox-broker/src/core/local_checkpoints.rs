@@ -81,6 +81,6 @@ impl BrokerCore {
     ) -> Result<Resp, LeaseError> {
         let body = serde_json::to_vec(&request).map_err(backend)?;
         let reply = self.bus.request(subject, body.into()).await.map_err(backend)?;
-        serde_json::from_slice(&reply).map_err(backend)
+        decode_worker_reply("checkpoint", &reply)
     }
 }

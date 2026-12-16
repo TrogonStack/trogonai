@@ -843,6 +843,11 @@ mod terminal_and_profile_gates;
     dylint_lib = "trogon_dylint_lints",
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
 )]
+mod worker_refusals;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(test_module_naming, reason = "the test module is named for the behavior it covers")
+)]
 mod worker_replies_and_delete;
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
