@@ -196,7 +196,18 @@ fn main() -> io::Result<()> {
         writeln!(directives, "cargo:rerun-if-changed={}", path.display())?;
         test_components_built &= path.is_file();
     }
+    // A run that must not skip those tests sets this, and then a missing
+    // component fails the build instead.
+    writeln!(
+        directives,
+        "cargo:rerun-if-env-changed=TROGONAI_REQUIRE_TOOL_COMPONENTS"
+    )?;
     if !test_components_built {
+        assert!(
+            std::env::var_os("TROGONAI_REQUIRE_TOOL_COMPONENTS").is_none(),
+            "TROGONAI_REQUIRE_TOOL_COMPONENTS is set but {} lacks a file-tool component; run mise run harness:file-tool-components",
+            test_components.display()
+        );
         writeln!(directives, "cargo:rustc-cfg=trogonai_missing_tool_components")?;
     }
 
