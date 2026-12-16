@@ -23,6 +23,15 @@ FABRICATED_CONFIRMATION = """        Err(source) => {
 """
 
 CONTROLS = {
+    "recoveryReadClosureAppends": (RECOVERY_FILE, "runtime_mir",
+        "    let read = || {\n        store.read_stream(ReadStreamRequest {",
+        "    let read = || {\n"
+        "        let _unpolled = store.append_stream(AppendStreamRequest {\n"
+        "            stream_id: original.stream_id,\n"
+        "            stream_write_precondition: StreamWritePrecondition::Any,\n"
+        "            events: Vec::new(),\n"
+        "        });\n"
+        "        store.read_stream(ReadStreamRequest {"),
     "recoveryDuplicateIds": (RECOVERY_FILE, "runtime_mir",
         "if ids.is_empty() || ids.len() != original.events.len()", "if ids.is_empty()"),
     "recoveryBypassesInitialConfirmation": (RECOVERY_FILE, "runtime_mir", INITIAL_CONFIRMATION,
@@ -35,7 +44,9 @@ CONTROLS = {
     "recoveryFabricatesConfirmation": (RECOVERY_FILE, "runtime_mir", SECOND_READ, FABRICATED_CONFIRMATION),
 }
 
-PROJECTION_REJECTIONS = {}
+PROJECTION_REJECTIONS = {
+    "recoveryReadClosureAppends": {"recovery read closure contains an unsupported external effect"},
+}
 REQUIRED_LAW_FAILURES = {
     "recoveryDuplicateIds": {"sourceRecoveryRejectsAmbiguousRequest"},
     "recoveryBypassesInitialConfirmation": {"sourceRecoveryInitialConfirmationStops", "sourceRecoveryAcceptsInitial"},

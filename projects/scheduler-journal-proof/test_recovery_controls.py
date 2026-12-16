@@ -9,20 +9,21 @@ from unittest.mock import patch
 
 import extract
 import verify
-from recovery_controls import CONTROLS, RECOVERY_FILE, REQUIRED_LAW_FAILURES
+from recovery_controls import CONTROLS, PROJECTION_REJECTIONS, RECOVERY_FILE, REQUIRED_LAW_FAILURES
 
 
 class RecoveryControlTests(unittest.TestCase):
     def test_each_mutation_targets_one_current_rust_site(self):
         source = (extract.WORKSPACE / RECOVERY_FILE).read_text()
-        self.assertEqual(set(CONTROLS), set(REQUIRED_LAW_FAILURES))
+        self.assertEqual(set(CONTROLS), set(REQUIRED_LAW_FAILURES) | set(PROJECTION_REJECTIONS))
+        self.assertFalse(set(REQUIRED_LAW_FAILURES) & set(PROJECTION_REJECTIONS))
         for name, (path, lane, before, after) in CONTROLS.items():
             with self.subTest(control=name):
                 self.assertEqual(path, RECOVERY_FILE)
                 self.assertEqual(lane, "runtime_mir")
                 self.assertEqual(source.count(before), 1)
                 self.assertNotEqual(before, after)
-                self.assertTrue(REQUIRED_LAW_FAILURES[name])
+                self.assertTrue(REQUIRED_LAW_FAILURES.get(name) or PROJECTION_REJECTIONS.get(name))
 
     def run_runtime_control(self, compiler_failure=False):
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as patches:
