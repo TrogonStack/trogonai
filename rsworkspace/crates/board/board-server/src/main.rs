@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use board_runtime::{Store, tasks::TaskQueue};
 use board_server::{
     Gateway, VercelBindings, VercelHttpWakeDelivery, VercelSlackSources, VercelWakeCredential, auth::TenantAuthority,
+    nats_connection::BoardNatsConnection,
 };
 use serde::Deserialize;
 use trogon_std::env::{ReadEnv, SystemEnv};
@@ -95,8 +96,8 @@ async fn main() -> Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
     let metrics = board_server::telemetry::init_metrics_with_env(&env)?;
-    let options = async_nats::ConnectOptions::with_credentials_file(required(&env, "BOARD_NATS_CREDS")?).await?;
-    let nc = options.connect(required(&env, "BOARD_NATS_URL")?).await?;
+    let nats = BoardNatsConnection::from_env(&env)?;
+    let nc = trogon_nats::connect_or_fail(&nats.nats_config(), trogon_nats::constants::DEFAULT_TIMEOUT).await?;
     let store = Store::open(async_nats::jetstream::new(nc.clone())).await?;
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let local_worker = tokio::spawn(transfer_worker::run(store.clone(), stopped));
