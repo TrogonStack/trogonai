@@ -57,7 +57,7 @@ fn observe(query: InvocationQuery, audited: AuditedInvocation) -> Result<Invocat
         Some(connection_audit_fact::Authorization::Granted(granted)) => {
             InvocationUse::Session(granted.as_ref().clone())
         }
-        Some(connection_audit_fact::Authorization::Workload(workload)) => {
+        Some(connection_audit_fact::Authorization::ModelInference(workload)) => {
             let principal = super::workload::principal(workload, &query.tenant_id)?;
             if fact
                 .principal

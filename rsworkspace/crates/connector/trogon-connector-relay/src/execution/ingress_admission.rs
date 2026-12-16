@@ -998,8 +998,23 @@ where
                     key,
                 )
             }
+            AuthorizedUse::Workload(workload) if workload.purpose == WorkloadPurpose::ModelInference => {
+                let model = workload.model_audit().ok_or(IngressAdmissionError::Internal)?;
+                let key = AuditFactKey::model_inference(
+                    tenant.clone(),
+                    attribution.connection_ref().clone(),
+                    context.invocation_id().clone(),
+                    model.clone(),
+                    admission.correlation_id().clone(),
+                )
+                .map_err(|_| IngressAdmissionError::Internal)?;
+                (
+                    connection_audit_fact::Authorization::ModelInference(Box::new(model)),
+                    key,
+                )
+            }
             AuthorizedUse::Workload(workload) => {
-                let audit_workload = workload.to_audit();
+                let audit_workload = workload.files_audit();
                 let key = AuditFactKey::workload(
                     tenant.clone(),
                     attribution.connection_ref().clone(),

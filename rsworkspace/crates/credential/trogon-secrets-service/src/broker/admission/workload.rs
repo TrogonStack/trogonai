@@ -4,7 +4,7 @@
 //! the activated grant must agree on the replica and its scope.
 
 use buffa::MessageField;
-use trogonai_proto::connections::audit::v1alpha1::WorkloadUse;
+use trogonai_proto::connections::audit::v1alpha1::ModelInferenceUse;
 use trogonai_proto::connections::catalog::v1alpha1::{ApiDestination, ProxyProfile, credential_injection};
 use trogonai_proto::connections::grants::v1alpha1::WorkloadHolder;
 use trogonai_proto::connections::types::v1alpha1::{
@@ -16,7 +16,7 @@ use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, W
 use trogonai_proto::policy::connection_permissions::v1alpha1::{ConnectionPermit, WorkloadPurpose};
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleRef, policy_subject};
-use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionAcceptance, acquisition_method, connector_credential_use};
+use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionEvidence, acquisition_method, connector_credential_use};
 
 use super::{AdmissionError, ConnectionObservation, ConnectionStanding, GrantObservation, PermitObservation};
 
@@ -38,11 +38,11 @@ fn check_principal<'a>(
         .ok_or(AdmissionError::Denied("gateway principal"))
 }
 
-pub(super) fn principal<'a>(usage: &'a WorkloadUse, tenant: &NodeId) -> Result<&'a WorkloadPrincipal, AdmissionError> {
-    if usage.purpose.as_known() != Some(WorkloadPurpose::ModelInference)
-        || usage.file_import_id.is_set()
-        || usage.provider_account.is_set()
-    {
+pub(super) fn principal<'a>(
+    usage: &'a ModelInferenceUse,
+    tenant: &NodeId,
+) -> Result<&'a WorkloadPrincipal, AdmissionError> {
+    if usage.purpose.as_known() != Some(WorkloadPurpose::ModelInference) {
         return Err(AdmissionError::Denied("gateway use"));
     }
     check_principal(usage.principal.as_option(), tenant, &usage.grant_ref.resource_parent)
@@ -63,14 +63,12 @@ pub(super) fn audited_use(
     holder: &WorkloadHolder,
     grant: &ConnectionGrantRef,
     tenant: &NodeId,
-) -> Result<WorkloadUse, AdmissionError> {
+) -> Result<ModelInferenceUse, AdmissionError> {
     holder_principal(holder, tenant, &grant.resource_parent)?;
-    Ok(WorkloadUse {
+    Ok(ModelInferenceUse {
         grant_ref: MessageField::some(grant.clone()),
         principal: holder.principal.clone(),
         purpose: holder.purpose,
-        file_import_id: MessageField::none(),
-        provider_account: MessageField::none(),
     })
 }
 
@@ -81,7 +79,7 @@ fn gateway_subject(rule: &PolicyRuleRef) -> bool {
 /// Used for replay, runtime correlation and custody dispatch. Reject both
 /// missing and ambiguous authority even when decoding historical snapshots.
 pub(in crate::broker) fn accepted_grant<'a>(
-    acceptance: &'a AcquisitionAcceptance,
+    acceptance: &'a AcquisitionEvidence,
     tenant: Option<&NodeId>,
 ) -> Option<&'a ConnectionGrantRef> {
     match (acceptance.granted_use.as_option(), acceptance.workload_use.as_option()) {

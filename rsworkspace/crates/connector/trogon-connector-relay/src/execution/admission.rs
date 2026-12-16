@@ -1,6 +1,6 @@
 use buffa::MessageField;
 use trogon_connection_audit::relay_journal::RelayAuditAcknowledgement;
-use trogonai_proto::connections::audit::v1alpha1::{GrantedUse, WorkloadUse as AuditWorkloadUse};
+use trogonai_proto::connections::audit::v1alpha1::{GrantedUse, ModelInferenceUse, WorkloadUse as AuditWorkloadUse};
 use trogonai_proto::connections::types::v1alpha1::ProviderAccountRef;
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantRef, InvocationId, ProxyBinding,
@@ -24,7 +24,19 @@ pub struct WorkloadUse {
 
 impl WorkloadUse {
     #[must_use]
-    pub fn to_audit(&self) -> AuditWorkloadUse {
+    pub(super) fn model_audit(&self) -> Option<ModelInferenceUse> {
+        (self.purpose == WorkloadPurpose::ModelInference
+            && self.file_import_id.is_none()
+            && self.provider_account.is_none())
+        .then(|| ModelInferenceUse {
+            grant_ref: MessageField::some(self.grant_ref.clone()),
+            principal: MessageField::some(self.principal.clone()),
+            purpose: self.purpose.into(),
+        })
+    }
+
+    #[must_use]
+    pub(super) fn files_audit(&self) -> AuditWorkloadUse {
         AuditWorkloadUse {
             grant_ref: MessageField::some(self.grant_ref.clone()),
             principal: MessageField::some(self.principal.clone()),

@@ -267,8 +267,8 @@ fn grant_ref() -> ConnectionGrantRef {
     }
 }
 
-fn acceptance() -> AcquisitionAcceptance {
-    AcquisitionAcceptance {
+fn acceptance() -> AcquisitionEvidence {
+    AcquisitionEvidence {
         r#use: MessageField::some(ConnectorCredentialUse {
             binding: Some(connector_credential_use::Binding::HttpProxy(Box::new(
                 ProxyBindingRef {

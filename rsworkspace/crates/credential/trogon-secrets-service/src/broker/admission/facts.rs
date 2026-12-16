@@ -7,7 +7,7 @@
 use std::time::SystemTime;
 
 use trogonai_proto::connections::account_claims::v1alpha1::ProviderAccountClaimLifecycle;
-use trogonai_proto::connections::audit::v1alpha1::{ConnectionAuditFact, DelegatedUse, GrantedUse, WorkloadUse};
+use trogonai_proto::connections::audit::v1alpha1::{ConnectionAuditFact, DelegatedUse, GrantedUse, ModelInferenceUse};
 use trogonai_proto::connections::catalog::v1alpha1::{ConnectorDefinition, ConnectorReleaseStanding};
 use trogonai_proto::connections::connections::v1alpha1::{
     AuthorizationRecord, ConnectionConfiguration, ConnectionLifecycle,
@@ -66,7 +66,7 @@ pub enum InvocationFactKind {
 #[derive(Clone, Debug, PartialEq)]
 pub enum InvocationUse {
     Session(GrantedUse),
-    Workload(WorkloadUse),
+    Workload(ModelInferenceUse),
 }
 
 impl InvocationUse {

@@ -118,10 +118,10 @@ use trogonai_proto::policy::connection_permissions::v1alpha1::{
 use trogonai_proto::policy::egress_permissions::v1alpha1::{EgressHost, egress_destination};
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject};
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquireCredentialRequest, AcquisitionAcceptance, AcquisitionMethod, AcquisitionRecipient,
-    AppInstallationAcquisition, ClientCredentialsAcquisition, LinkedSubjectGrant, StaticCredentialAcquisition,
-    StaticCredentialKind, StoredOAuthGrant, UserExchangeProtocol, UserTokenExchange, acquisition_method,
-    acquisition_purpose, user_token_exchange,
+    AcquireCredentialRequest, AcquisitionEvidence, AcquisitionMethod, AcquisitionRecipient, AppInstallationAcquisition,
+    ClientCredentialsAcquisition, LinkedSubjectGrant, StaticCredentialAcquisition, StaticCredentialKind,
+    StoredOAuthGrant, UserExchangeProtocol, UserTokenExchange, acquisition_method, acquisition_purpose,
+    user_token_exchange,
 };
 
 use super::ports::{AdmissionContext, AdmissionLease, AdmittedAcquisition, BrokerAdmission};
@@ -234,7 +234,7 @@ where
         &self,
         context: &AdmissionContext,
         lease: &Self::Lease,
-        acceptance: &AcquisitionAcceptance,
+        acceptance: &AcquisitionEvidence,
     ) -> Result<(), Self::Error> {
         lease.require_live()?;
         if !context.can_call(acceptance) || !context.verify_recipient(acceptance.recipient.as_option()) {
@@ -263,7 +263,7 @@ where
         &self,
         context: &AdmissionContext,
         request: &AcquireCredentialRequest,
-    ) -> Result<(AcquisitionAcceptance, AdmissionLeaseState), AdmissionError> {
+    ) -> Result<(AcquisitionEvidence, AdmissionLeaseState), AdmissionError> {
         let started = self.clock.system_time();
         let use_ref = request.r#use.as_option().ok_or(AdmissionError::Denied("use"))?;
         let invocation = request
@@ -374,7 +374,7 @@ where
         let now = self.clock.system_time();
         let deadline_at = bounded_deadline(&grant, &invocation_evidence, &executor, now, self.invocation_window)?;
         let deadline = timestamp(deadline_at)?;
-        let acceptance = AcquisitionAcceptance {
+        let acceptance = AcquisitionEvidence {
             r#use: request.r#use.clone(),
             granted_use: match &invocation_evidence.authorized_use {
                 InvocationUse::Session(session) => MessageField::some(session.clone()),
@@ -1207,7 +1207,7 @@ fn bounded_deadline(
 }
 
 pub(super) fn request_from_acceptance(
-    acceptance: &AcquisitionAcceptance,
+    acceptance: &AcquisitionEvidence,
 ) -> Result<AcquireCredentialRequest, AdmissionError> {
     if acceptance.r#use.as_option().is_none()
         || acceptance.invocation_id.as_option().is_none()

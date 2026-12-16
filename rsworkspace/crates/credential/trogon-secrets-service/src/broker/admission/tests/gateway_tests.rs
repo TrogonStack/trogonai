@@ -1,4 +1,5 @@
-use trogon_decider::Evolve;
+use buffa::MessageName as _;
+use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, evaluate_decision};
 use trogonai_proto::connections::audit::v1alpha1::DelegatedUse;
 use trogonai_proto::connections::catalog::v1alpha1::{CredentialInjection, credential_injection};
 use trogonai_proto::connections::grants::v1alpha1::WorkloadHolder;
@@ -8,10 +9,10 @@ use trogonai_proto::connections::types::v1alpha1::{
 };
 use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
 use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
-use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionAccepted, acquisition_event};
+use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionAccepted, ModelAcquisitionAccepted, acquisition_event};
 
 use super::*;
-use crate::broker::{AcquisitionState, codec::AcquisitionEvent};
+use crate::broker::{AcquisitionState, acquisition::AcceptAcquisition, codec::AcquisitionEvent};
 
 pub(crate) fn gateway_fixture() -> FakeState {
     let mut state = fixture();
@@ -103,6 +104,45 @@ pub(crate) fn gateway_fixture() -> FakeState {
 }
 
 #[tokio::test]
+async fn session_and_model_genesis_preserve_distinct_wire_types_and_replay_evidence() {
+    for (state, expected) in [
+        (fixture(), AcquisitionAccepted::FULL_NAME),
+        (gateway_fixture(), ModelAcquisitionAccepted::FULL_NAME),
+    ] {
+        let facts = FakeFacts::new(state);
+        let admission = test_admission(&facts);
+        let context = context();
+        let admitted = admission.admit(&context, &request()).await.unwrap();
+        let mut command = AcceptAcquisition {
+            stream_id: "acquisition".into(),
+            acquisition_ref: context.acquisition_ref().clone(),
+            acceptance: admitted.acceptance,
+        };
+        let (decided, events) = evaluate_decision(AcquisitionState::default(), &command).unwrap();
+        let event = events.first();
+        assert_eq!(event.event_type().unwrap(), expected);
+        let bytes = event.encode().unwrap();
+        let EventDecodeOutcome::Decoded(decoded) = AcquisitionEvent::decode(EventData::new(expected, &bytes)).unwrap()
+        else {
+            panic!("missing broker genesis");
+        };
+        let replayed = AcquisitionState::default().evolve(&decoded).unwrap();
+        assert_eq!(decided, replayed);
+        assert_eq!(
+            replayed.present().unwrap().acceptance.as_option(),
+            Some(&command.acceptance)
+        );
+
+        command.acceptance.granted_use = MessageField::some(GrantedUse::default());
+        command.acceptance.workload_use = MessageField::some(Default::default());
+        assert!(evaluate_decision(AcquisitionState::default(), &command).is_err());
+        command.acceptance.granted_use = MessageField::none();
+        command.acceptance.workload_use = MessageField::none();
+        assert!(evaluate_decision(AcquisitionState::default(), &command).is_err());
+    }
+}
+
+#[tokio::test]
 async fn personal_gateway_admission_replays_without_session_and_rechecks_the_live_permit() {
     let facts = FakeFacts::new(gateway_fixture());
     let admission = test_admission(&facts);
@@ -110,11 +150,10 @@ async fn personal_gateway_admission_replays_without_session_and_rechecks_the_liv
     let admitted = admission.admit(&context, &request()).await.unwrap();
     assert!(admitted.acceptance.granted_use.is_unset());
     assert!(admitted.acceptance.workload_use.is_set());
-    assert!(admitted.acceptance.workload_use.provider_account.is_unset());
     assert!(admitted.acceptance.delegated_use.is_set());
     let replay = |acceptance| {
-        AcquisitionState::default().evolve(&AcquisitionEvent::from_event(acquisition_event::Event::Accepted(
-            Box::new(AcquisitionAccepted {
+        AcquisitionState::default().evolve(&AcquisitionEvent::from_event(acquisition_event::Event::ModelAccepted(
+            Box::new(ModelAcquisitionAccepted {
                 acquisition_ref: MessageField::some(context.acquisition_ref().clone()),
                 acceptance: MessageField::some(acceptance),
             }),

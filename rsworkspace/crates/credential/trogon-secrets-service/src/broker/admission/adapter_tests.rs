@@ -47,7 +47,9 @@ fn audited_invocation_from(state: &super::tests::FakeState) -> AuditedInvocation
         occurred_at: MessageField::some(timestamp(evidence.accepted_at)),
         authorization: Some(match evidence.authorized_use {
             InvocationUse::Session(session) => connection_audit_fact::Authorization::Granted(Box::new(session)),
-            InvocationUse::Workload(workload) => connection_audit_fact::Authorization::Workload(Box::new(workload)),
+            InvocationUse::Workload(workload) => {
+                connection_audit_fact::Authorization::ModelInference(Box::new(workload))
+            }
         }),
         permit_ref: MessageField::some(evidence.permit_ref.clone()),
         delegation: match evidence.delegation.clone() {

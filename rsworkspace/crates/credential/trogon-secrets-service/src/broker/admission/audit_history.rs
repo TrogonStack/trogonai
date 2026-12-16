@@ -279,7 +279,7 @@ where
             .cloned()
             .ok_or(AdmissionError::Denied("audit grant"))?;
         let authorization = match terms.holder.as_ref() {
-            Some(Holder::Workload(holder)) => AuditAuthorization::Workload(super::workload::audited_use(
+            Some(Holder::Workload(holder)) => AuditAuthorization::ModelInference(super::workload::audited_use(
                 holder,
                 &query.grant_ref,
                 &query.tenant_id,

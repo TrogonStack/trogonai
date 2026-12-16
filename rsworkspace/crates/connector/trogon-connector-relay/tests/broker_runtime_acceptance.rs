@@ -38,7 +38,7 @@ use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject};
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquireCredentialRequest, AcquiredAccessMetadata, AcquisitionAcceptance, AcquisitionMethod, AcquisitionPurpose,
+    AcquireCredentialRequest, AcquiredAccessMetadata, AcquisitionEvidence, AcquisitionMethod, AcquisitionPurpose,
     AcquisitionRecipient, ConnectorCredentialUse, CredentialReply, SealedCredentialReply, StaticCredentialAcquisition,
     StaticCredentialKind, acquisition_method, acquisition_purpose, connector_credential_use, credential_reply,
 };
@@ -118,7 +118,7 @@ fn acceptance(
     context: &trogon_secrets_service::broker::ports::AdmissionContext,
     request: &AcquireCredentialRequest,
     executor_public: &str,
-) -> AcquisitionAcceptance {
+) -> AcquisitionEvidence {
     let grant_ref = grant_ref();
     let connection_ref = ConnectionRef {
         connection_id: ConnectionId {
@@ -159,7 +159,7 @@ fn acceptance(
         .into(),
         stream_revision: 1,
     };
-    AcquisitionAcceptance {
+    AcquisitionEvidence {
         r#use: request.r#use.clone(),
         granted_use: GrantedUse {
             grant_ref: grant_ref.clone().into(),
@@ -243,7 +243,7 @@ impl BrokerAdmission for FixtureAdmission {
         &self,
         _context: &trogon_secrets_service::broker::ports::AdmissionContext,
         _lease: &Self::Lease,
-        _acceptance: &AcquisitionAcceptance,
+        _acceptance: &AcquisitionEvidence,
     ) -> Result<(), Self::Error> {
         Ok(())
     }
@@ -279,7 +279,7 @@ impl CustodyAdmission for FixtureCustodyAdmission {
     async fn authorize(&self, context: &CustodyCallContext) -> Result<CustodyAdmissionGrant, Self::Error> {
         assert_eq!(context.correlation_id.value, CORRELATION);
         Ok(CustodyAdmissionGrant {
-            acceptance: AcquisitionAcceptance {
+            acceptance: AcquisitionEvidence {
                 request_digest: self.request_digest.clone().into(),
                 ..Default::default()
             },

@@ -843,7 +843,15 @@ where
         let input_rejected = self.effect.validate_request(binding, &request).is_err();
         let acceptance = RecordAcceptance::new(key.clone(), owner_fence, invocation.acceptance().clone());
         let acceptance = match invocation.workload_use() {
-            Some(workload) => acceptance.with_workload_use(workload.to_audit()),
+            Some(workload) if workload.purpose == WorkloadPurpose::ModelInference => {
+                let Some(model) = workload.model_audit() else {
+                    return Ok(JournaledHttpOutcome::Denied(HttpInvocationDenial::Admission(
+                        AdmissionError::WrongUseMode,
+                    )));
+                };
+                acceptance.with_model_use(model)
+            }
+            Some(workload) => acceptance.with_workload_use(workload.files_audit()),
             None => acceptance,
         };
         let acceptance = if input_rejected {

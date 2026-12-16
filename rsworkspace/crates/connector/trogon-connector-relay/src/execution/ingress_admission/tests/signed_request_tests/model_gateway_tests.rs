@@ -208,7 +208,7 @@ async fn signed_messages_and_count_require_live_person_delegation_and_each_exact
         let (key, _, fact) = facts.first().unwrap();
         key.validate_fact(fact).unwrap();
         assert_eq!(fact.delegation.owner.value, "owner");
-        assert!(matches!(key.authorization(), AuditAuthorization::Workload(usage)
-            if usage.principal.as_option() == Some(&principal()) && !usage.file_import_id.is_set() && !usage.provider_account.is_set()));
+        assert!(matches!(key.authorization(), AuditAuthorization::ModelInference(usage)
+            if usage.principal.as_option() == Some(&principal()) && usage.purpose.as_known() == Some(WorkloadPurpose::ModelInference)));
     }
 }

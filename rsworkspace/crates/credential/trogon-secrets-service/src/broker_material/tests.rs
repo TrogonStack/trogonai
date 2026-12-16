@@ -19,7 +19,7 @@ use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::broker::custody::v1alpha1::{CredentialRefreshRef, CustodyOperationRef};
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquisitionAcceptance, AcquisitionPurpose, AcquisitionRecipient, AcquisitionRef, CredentialReply,
+    AcquisitionEvidence, AcquisitionPurpose, AcquisitionRecipient, AcquisitionRef, CredentialReply,
     SealedCredentialReply, acquisition_purpose, credential_reply,
 };
 use trogonai_proto::secrets::credentials::v1alpha1::{CredentialPurpose, RefreshTrigger, TokenBundle};
@@ -77,8 +77,8 @@ fn recipient(public_key: &str) -> AcquisitionRecipient {
     }
 }
 
-fn acceptance(recipient: AcquisitionRecipient) -> AcquisitionAcceptance {
-    AcquisitionAcceptance {
+fn acceptance(recipient: AcquisitionRecipient) -> AcquisitionEvidence {
+    AcquisitionEvidence {
         connection_ref: MessageField::some(ConnectionRef::default()),
         credential_role: MessageField::some(CredentialRoleName {
             value: "oauth".to_owned(),

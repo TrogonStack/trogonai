@@ -83,7 +83,7 @@ use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::broker::custody::v1alpha1::{CustodyOperationEvent, custody_operation_event};
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquireCredentialRequest, AcquireCredentialResponse, AcquisitionAcceptance, AcquisitionMethod, AcquisitionPurpose,
+    AcquireCredentialRequest, AcquireCredentialResponse, AcquisitionEvidence, AcquisitionMethod, AcquisitionPurpose,
     AcquisitionRecipient, AcquisitionReplyReserved, ConnectorCredentialUse, CredentialReply,
     GetCredentialAcquisitionRequest, GetCredentialAcquisitionResponse, SealedCredentialReply, StoredOAuthGrant,
     acquire_credential_response, acquisition_method, acquisition_purpose, acquisition_status, connector_credential_use,
@@ -497,7 +497,7 @@ impl AdmissionLease for FixtureLease {
 #[derive(Clone)]
 struct FixtureAdmission {
     recipient: AcquisitionRecipient,
-    accepted: Arc<Mutex<Option<AcquisitionAcceptance>>>,
+    accepted: Arc<Mutex<Option<AcquisitionEvidence>>>,
 }
 
 impl BrokerAdmission for FixtureAdmission {
@@ -509,7 +509,7 @@ impl BrokerAdmission for FixtureAdmission {
         context: &AdmissionContext,
         request: &AcquireCredentialRequest,
     ) -> Result<AdmittedAcquisition<Self::Lease>, Self::Error> {
-        let acceptance = AcquisitionAcceptance {
+        let acceptance = AcquisitionEvidence {
             r#use: request.r#use.clone(),
             granted_use: MessageField::some(GrantedUse {
                 grant_ref: MessageField::some(grant_ref()),
@@ -572,7 +572,7 @@ impl BrokerAdmission for FixtureAdmission {
         &self,
         _context: &AdmissionContext,
         _lease: &Self::Lease,
-        _acceptance: &AcquisitionAcceptance,
+        _acceptance: &AcquisitionEvidence,
     ) -> Result<(), Self::Error> {
         Ok(())
     }
@@ -582,7 +582,7 @@ impl BrokerAdmission for FixtureAdmission {
 struct FixtureCustodyAdmission<R> {
     history: History,
     secret_ref: SecretRef,
-    accepted: Arc<Mutex<Option<AcquisitionAcceptance>>>,
+    accepted: Arc<Mutex<Option<AcquisitionEvidence>>>,
     recipients: R,
 }
 

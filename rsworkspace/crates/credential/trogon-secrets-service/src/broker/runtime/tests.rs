@@ -18,7 +18,7 @@ use trogonai_proto::secrets::broker::custody::v1alpha1::{
     CustodyOperationReceipt, CustodyOperationRef, CustodyRequestFailure, LiveCustodyResult, custody_operation_receipt,
 };
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquireCredentialRequest, AcquiredAccessMetadata, AcquisitionAcceptance, AcquisitionFailureReason,
+    AcquireCredentialRequest, AcquiredAccessMetadata, AcquisitionEvidence, AcquisitionFailureReason,
     AcquisitionPurpose, AcquisitionRecipient, AcquisitionStatus, ConnectorCredentialUse,
     GetCredentialAcquisitionRequest, ReplyWithholdingReason, SealedCredentialReply, acquisition_purpose,
     acquisition_reply_status, acquisition_status, connector_credential_use,
@@ -73,8 +73,8 @@ fn request() -> AcquireCredentialRequest {
     }
 }
 
-fn acceptance(request: &AcquireCredentialRequest) -> AcquisitionAcceptance {
-    AcquisitionAcceptance {
+fn acceptance(request: &AcquireCredentialRequest) -> AcquisitionEvidence {
+    AcquisitionEvidence {
         r#use: request.r#use.clone(),
         granted_use: MessageField::some(trogonai_proto::connections::audit::v1alpha1::GrantedUse {
             grant_ref: MessageField::some(grant_ref()),
@@ -114,7 +114,7 @@ fn metadata() -> AcquiredAccessMetadata {
 
 #[derive(Clone)]
 struct FakeAdmission {
-    acceptance: AcquisitionAcceptance,
+    acceptance: AcquisitionEvidence,
     deny_reauthorization: bool,
 }
 
@@ -143,7 +143,7 @@ impl BrokerAdmission for FakeAdmission {
         &self,
         _context: &AdmissionContext,
         _lease: &Self::Lease,
-        _acceptance: &AcquisitionAcceptance,
+        _acceptance: &AcquisitionEvidence,
     ) -> Result<(), Self::Error> {
         if self.deny_reauthorization {
             return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));

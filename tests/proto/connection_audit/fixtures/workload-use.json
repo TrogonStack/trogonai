@@ -110,6 +110,28 @@
         "mode": 3,
         "authorizationGeneration": "1"
       }
+    },
+    "model_use": {
+      "type": "trogonai.connections.audit.v1alpha1.ModelInferenceUse",
+      "payload": {
+        "grantRef": {
+          "grantId": {
+            "value": "model"
+          },
+          "resourceParent": {
+            "projectId": {
+              "value": "project_1"
+            }
+          }
+        },
+        "principal": {
+          "spiffeId": "spiffe://example.test/gateway/one",
+          "tenant": "tenant_1",
+          "project": "project_1",
+          "role": 5
+        },
+        "purpose": 2
+      }
     }
   },
   "cases": [
@@ -185,17 +207,15 @@
     {
       "name": "workload use requires file import attribution",
       "template": "workload_use",
+      "failure_phase": "parse",
       "patch": [
         {
           "op": "remove",
           "path": "/fileImportId"
         }
       ],
-      "expectedViolations": [
-        {
-          "ruleId": "workload_use.files_file_import",
-          "fieldPath": []
-        }
+      "violations": [
+        "required field trogonai.connections.audit.v1alpha1.WorkloadUse.file_import_id not set"
       ]
     },
     {
@@ -449,41 +469,38 @@
     },
     {
       "name": "LLM Gateway model inference is valid",
-      "template": "workload_use",
-      "patch": [
-        {
-          "op": "replace",
-          "path": "/principal/role",
-          "value": 5
-        },
-        {
-          "op": "replace",
-          "path": "/purpose",
-          "value": 2
-        },
-        {
-          "op": "remove",
-          "path": "/fileImportId"
-        },
-        {
-          "op": "remove",
-          "path": "/providerAccount"
-        }
-      ]
+      "template": "model_use"
     },
     {
       "name": "LLM Gateway rejects a mixed workload purpose",
-      "template": "workload_use",
+      "template": "model_use",
       "patch": [
         {
           "op": "replace",
-          "path": "/principal/role",
-          "value": 5
+          "path": "/purpose",
+          "value": 1
         }
       ],
       "expectedViolations": [
         {
-          "ruleId": "workload_use.files_file_import",
+          "ruleId": "model_inference_use.gateway",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "LLM Gateway rejects a mixed workload role",
+      "template": "model_use",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/principal/role",
+          "value": 4
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "model_inference_use.gateway",
           "fieldPath": []
         }
       ]

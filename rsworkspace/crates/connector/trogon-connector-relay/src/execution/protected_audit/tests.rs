@@ -19,8 +19,8 @@ use trogon_secrets_service::broker::admission::{
 };
 use trogonai_proto::agents::agents::v1alpha1::{AgentConfigurationRef, AgentRevisionRef};
 use trogonai_proto::connections::audit::v1alpha1::{
-    ConnectionAuditFact, ConnectionUseAccepted, GrantedUse, ProviderRequestAbsence, WorkloadUse, connection_audit_fact,
-    connection_use_completed,
+    ConnectionAuditFact, ConnectionUseAccepted, GrantedUse, ModelInferenceUse, ProviderRequestAbsence, WorkloadUse,
+    connection_audit_fact, connection_use_completed,
 };
 use trogonai_proto::connections::grants::state::v1alpha1::ConnectionGrant;
 use trogonai_proto::connections::grants::v1alpha1::{
@@ -486,6 +486,42 @@ async fn workload_acceptance_state_retains_the_exact_audit_authorization() {
     let state = journal.load(&key).await.unwrap();
     assert!(state.is_workload());
     assert_eq!(state.workload_use(), Some(&workload));
+}
+
+#[tokio::test]
+async fn gateway_journal_replays_model_evidence_and_rejects_mixed_files_evidence() {
+    let journal = DeciderJournal::new(InMemoryStore::new());
+    let key = journal_key();
+    journal
+        .claim(ClaimInvocation::new(key.clone(), "binding-1", 7).with_workload(true))
+        .await
+        .unwrap();
+    let model = ModelInferenceUse {
+        grant_ref: MessageField::some(grant_ref()),
+        principal: MessageField::some(WorkloadPrincipal {
+            spiffe_id: "spiffe://example.test/gateway/one".to_owned(),
+            tenant: TENANT.to_owned(),
+            project: GRANT_PROJECT.to_owned(),
+            role: WorkloadRole::LlmGateway.into(),
+            application_id: None,
+        }),
+        purpose: WorkloadPurpose::ModelInference.into(),
+    };
+    let acknowledgement =
+        AcceptanceAcknowledgement::from_durable_ack("event-1", "CONNECTION_AUDIT", 1, invocation(), correlation())
+            .unwrap();
+    let command = RecordAcceptance::new(key.clone(), 7, acknowledgement).with_model_use(model.clone());
+    assert!(
+        journal
+            .record_acceptance(command.clone().with_workload_use(workload_use()))
+            .await
+            .is_err()
+    );
+    journal.record_acceptance(command).await.unwrap();
+    let state = journal.load(&key).await.unwrap();
+    assert!(state.is_workload());
+    assert!(state.workload_use().is_none());
+    assert_eq!(state.acceptance().unwrap().model_use.as_ref(), Some(&model));
 }
 
 #[derive(Clone)]

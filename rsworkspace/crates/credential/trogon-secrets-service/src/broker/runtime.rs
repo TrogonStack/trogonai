@@ -20,7 +20,7 @@ use trogonai_proto::secrets::broker::custody::v1alpha1::{
 use trogonai_proto::secrets::broker::state::v1alpha1::acquisition::Phase;
 use trogonai_proto::secrets::broker::state::v1alpha1::successful_acquisition::Reply;
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AbortedAcquisitionDispatch, AcquireCredentialRequest, AcquiredAccessMetadata, AcquisitionAcceptance,
+    AbortedAcquisitionDispatch, AcquireCredentialRequest, AcquiredAccessMetadata, AcquisitionEvidence,
     AcquisitionFailure, AcquisitionFailureReason, AcquisitionFailureRecord, AcquisitionId, AcquisitionRef,
     AcquisitionStatus, CustodyAcquisitionFailure, GetCredentialAcquisitionRequest, ReplyWithholdingReason,
     SealedCredentialReply, acquisition_failure_record,
@@ -596,7 +596,7 @@ where
     async fn publish_success<P>(
         &self,
         context: &AdmissionContext,
-        acceptance: &AcquisitionAcceptance,
+        acceptance: &AcquisitionEvidence,
         lease: &A::Lease,
         stream_id: &str,
         operation: &CustodyOperationRef,
@@ -694,7 +694,7 @@ where
     async fn publication_allowed(
         &self,
         context: &AdmissionContext,
-        acceptance: &AcquisitionAcceptance,
+        acceptance: &AcquisitionEvidence,
         lease: &A::Lease,
         operation: &CustodyOperationRef,
         metadata: &AcquiredAccessMetadata,
@@ -745,7 +745,7 @@ where
 
     fn check_publication_deadlines(
         &self,
-        acceptance: &AcquisitionAcceptance,
+        acceptance: &AcquisitionEvidence,
         lease: &A::Lease,
         metadata: &AcquiredAccessMetadata,
     ) -> Result<(), ReplyWithholdingReason> {
@@ -805,7 +805,7 @@ where
 fn acceptance_matches(
     context: &AdmissionContext,
     request: &AcquireCredentialRequest,
-    acceptance: &AcquisitionAcceptance,
+    acceptance: &AcquisitionEvidence,
 ) -> bool {
     acceptance.r#use.as_option() == request.r#use.as_option()
         && acceptance.invocation_id.as_option() == request.invocation_id.as_option()

@@ -8,7 +8,7 @@ use trogonai_proto::connections::types::v1alpha1::{
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::secrets::broker::custody::v1alpha1::CustodyOperationRef;
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquiredAccessMetadata, AcquisitionAcceptance, AcquisitionFailureReason, AcquisitionMethod, AcquisitionPurpose,
+    AcquiredAccessMetadata, AcquisitionEvidence, AcquisitionFailureReason, AcquisitionMethod, AcquisitionPurpose,
     AcquisitionRecipient, AcquisitionRef, SealedCredentialReply, StaticCredentialAcquisition, StaticCredentialKind,
     StoredOAuthGrant, acquisition_method, acquisition_purpose,
 };
@@ -43,7 +43,7 @@ fn request(method: AcquisitionMethod) -> CustodyMaterialRequest {
                 value: "custody-op".to_owned(),
             }),
         },
-        acceptance: AcquisitionAcceptance {
+        acceptance: AcquisitionEvidence {
             connection_ref: MessageField::some(ConnectionRef {
                 connection_id: MessageField::some(ConnectionId {
                     value: "connection-1".to_owned(),

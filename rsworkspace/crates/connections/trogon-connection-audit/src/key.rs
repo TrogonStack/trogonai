@@ -1,4 +1,6 @@
-use trogonai_proto::connections::audit::v1alpha1::{ConnectionAuditFact, WorkloadUse, connection_audit_fact};
+use trogonai_proto::connections::audit::v1alpha1::{
+    ConnectionAuditFact, ModelInferenceUse, WorkloadUse, connection_audit_fact,
+};
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptRef, ConnectionGrantRef, ConnectionRef, ConnectionUseMode, InvocationId,
     provider_account_ref,
@@ -33,6 +35,7 @@ impl AuditEventKind {
 pub enum AuditAuthorization {
     Granted(ConnectionGrantRef),
     Workload(WorkloadUse),
+    ModelInference(ModelInferenceUse),
     IdentityProbe(AuthorizationAttemptRef),
 }
 
@@ -41,6 +44,7 @@ impl AuditAuthorization {
         match self {
             Self::Granted(grant) => Some(grant),
             Self::Workload(workload) => workload.grant_ref.as_option(),
+            Self::ModelInference(model) => model.grant_ref.as_option(),
             Self::IdentityProbe(_) => None,
         }
     }
@@ -48,7 +52,7 @@ impl AuditAuthorization {
     pub fn attempt_ref(&self) -> Option<&AuthorizationAttemptRef> {
         match self {
             Self::IdentityProbe(attempt) => Some(attempt),
-            Self::Granted(_) | Self::Workload(_) => None,
+            Self::Granted(_) | Self::Workload(_) | Self::ModelInference(_) => None,
         }
     }
 }
@@ -123,6 +127,24 @@ impl AuditFactKey {
         Ok(key)
     }
 
+    pub fn model_inference(
+        tenant: NodeId,
+        connection: ConnectionRef,
+        invocation: InvocationId,
+        model_inference: ModelInferenceUse,
+        correlation: AuditCorrelationId,
+    ) -> Result<Self, AuditFactKeyError> {
+        let key = Self {
+            tenant,
+            connection,
+            invocation,
+            authorization: AuditAuthorization::ModelInference(model_inference),
+            correlation,
+        };
+        key.validate()?;
+        Ok(key)
+    }
+
     pub fn validate(&self) -> Result<(), AuditFactKeyError> {
         if self.tenant.value.is_empty() {
             return Err(AuditFactKeyError::MissingTenant);
@@ -177,9 +199,20 @@ impl AuditFactKey {
             AuditAuthorization::Workload(workload) => {
                 validate_grant_ref(workload.grant_ref.as_option().ok_or(AuditFactKeyError::MissingGrant)?)?;
                 validate_workload_use(workload, &self.tenant)?;
-                if workload.purpose.as_known() == Some(WorkloadPurpose::ModelInference)
-                    && (workload.principal.project != connection_parent.value
-                        || workload.grant_ref.resource_parent != self.connection.resource_parent)
+            }
+            AuditAuthorization::ModelInference(model) => {
+                validate_grant_ref(model.grant_ref.as_option().ok_or(AuditFactKeyError::MissingGrant)?)?;
+                let principal = model
+                    .principal
+                    .as_option()
+                    .ok_or(AuditFactKeyError::FactAuthorizationMismatch)?;
+                if model.purpose.as_known() != Some(WorkloadPurpose::ModelInference)
+                    || principal.role.as_known() != Some(WorkloadRole::LlmGateway)
+                    || principal.spiffe_id.is_empty()
+                    || principal.tenant != self.tenant.value
+                    || principal.application_id.is_some()
+                    || principal.project != connection_parent.value
+                    || model.grant_ref.resource_parent != self.connection.resource_parent
                 {
                     return Err(AuditFactKeyError::FactAuthorizationMismatch);
                 }
@@ -302,65 +335,16 @@ impl AuditFactKey {
                     return Err(AuditFactKeyError::FactAuthorizationMismatch);
                 }
             }
-            (AuditAuthorization::Workload(expected), Some(connection_audit_fact::Authorization::Workload(actual))) => {
-                if actual.as_ref() != expected {
-                    return Err(AuditFactKeyError::FactAuthorizationMismatch);
-                }
-                validate_workload_use(actual, &self.tenant)?;
-                let principal = fact
-                    .principal
-                    .as_option()
-                    .ok_or(AuditFactKeyError::FactAuthorizationMismatch)?;
-                if principal.value.as_str() != actual.principal.spiffe_id.as_str() {
-                    return Err(AuditFactKeyError::FactAuthorizationMismatch);
-                }
-                if let Some(permit_subject) = fact
-                    .permit_ref
-                    .as_option()
-                    .and_then(|permit| permit.subject.as_option())
-                    .and_then(|subject| subject.subject.as_ref())
-                    && !matches!(
-                        permit_subject,
-                        policy_subject::Subject::Workload(role)
-                            if *role == actual.principal.role
-                    )
-                {
-                    return Err(AuditFactKeyError::FactAuthorizationMismatch);
-                }
-                if actual.purpose.as_known() == Some(WorkloadPurpose::ModelInference)
-                    && !matches!(fact.fact, Some(connection_audit_fact::Fact::Denied(_)))
-                {
-                    let permit = fact
-                        .permit_ref
-                        .as_option()
-                        .ok_or(AuditFactKeyError::FactAuthorizationMismatch)?;
-                    let delegation = fact
-                        .delegation
-                        .as_option()
-                        .ok_or(AuditFactKeyError::FactAuthorizationMismatch)?;
-                    if permit.kind.as_known() != Some(PolicyRuleKind::ConnectionPermission)
-                        || permit.stream_revision == 0
-                        || permit.subject.subject.is_none()
-                        || delegation.owner.value.is_empty()
-                        || delegation.delegating_permit_ref.as_option() != Some(permit)
-                    {
-                        return Err(AuditFactKeyError::FactAuthorizationMismatch);
-                    }
-                }
-                if fact.mode != Some(ConnectionUseMode::HttpProxy.into())
-                    || fact.proxy_binding_id.as_option().is_none_or(|id| {
-                        !(1..=128).contains(&id.value.len())
-                            || !id
-                                .value
-                                .bytes()
-                                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-                    })
-                    || fact.mcp_binding_id.is_set()
-                    || fact.mcp_tool.is_set()
-                    || fact.authorization_generation.unwrap_or(0) == 0
-                {
-                    return Err(AuditFactKeyError::FactAuthorizationMismatch);
-                }
+            (AuditAuthorization::Workload(expected), Some(connection_audit_fact::Authorization::Workload(actual)))
+                if actual.as_ref() == expected =>
+            {
+                validate_workload_fact(fact, &actual.principal)?;
+            }
+            (
+                AuditAuthorization::ModelInference(expected),
+                Some(connection_audit_fact::Authorization::ModelInference(actual)),
+            ) if actual.as_ref() == expected => {
+                validate_workload_fact(fact, &actual.principal)?;
             }
             (
                 AuditAuthorization::IdentityProbe(expected),
@@ -385,6 +369,67 @@ impl AuditFactKey {
     }
 }
 
+fn validate_workload_fact(
+    fact: &ConnectionAuditFact,
+    workload: &trogonai_proto::platform::workload_identity::v1alpha1::WorkloadPrincipal,
+) -> Result<(), AuditFactKeyError> {
+    let principal = fact
+        .principal
+        .as_option()
+        .ok_or(AuditFactKeyError::FactAuthorizationMismatch)?;
+    if principal.value.as_str() != workload.spiffe_id.as_str() {
+        return Err(AuditFactKeyError::FactAuthorizationMismatch);
+    }
+    if let Some(permit_subject) = fact
+        .permit_ref
+        .as_option()
+        .and_then(|permit| permit.subject.as_option())
+        .and_then(|subject| subject.subject.as_ref())
+        && !matches!(
+            permit_subject,
+            policy_subject::Subject::Workload(role)
+                if *role == workload.role
+        )
+    {
+        return Err(AuditFactKeyError::FactAuthorizationMismatch);
+    }
+    if workload.role.as_known() == Some(WorkloadRole::LlmGateway)
+        && !matches!(fact.fact, Some(connection_audit_fact::Fact::Denied(_)))
+    {
+        let permit = fact
+            .permit_ref
+            .as_option()
+            .ok_or(AuditFactKeyError::FactAuthorizationMismatch)?;
+        let delegation = fact
+            .delegation
+            .as_option()
+            .ok_or(AuditFactKeyError::FactAuthorizationMismatch)?;
+        if permit.kind.as_known() != Some(PolicyRuleKind::ConnectionPermission)
+            || permit.stream_revision == 0
+            || permit.subject.subject.is_none()
+            || delegation.owner.value.is_empty()
+            || delegation.delegating_permit_ref.as_option() != Some(permit)
+        {
+            return Err(AuditFactKeyError::FactAuthorizationMismatch);
+        }
+    }
+    if fact.mode != Some(ConnectionUseMode::HttpProxy.into())
+        || fact.proxy_binding_id.as_option().is_none_or(|id| {
+            !(1..=128).contains(&id.value.len())
+                || !id
+                    .value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        })
+        || fact.mcp_binding_id.is_set()
+        || fact.mcp_tool.is_set()
+        || fact.authorization_generation.unwrap_or(0) == 0
+    {
+        return Err(AuditFactKeyError::FactAuthorizationMismatch);
+    }
+    Ok(())
+}
+
 fn validate_workload_use(workload: &WorkloadUse, tenant: &NodeId) -> Result<(), AuditFactKeyError> {
     let principal = workload
         .principal
@@ -404,8 +449,6 @@ fn validate_workload_use(workload: &WorkloadUse, tenant: &NodeId) -> Result<(), 
                 .file_import_id
                 .as_option()
                 .is_some_and(|id| !id.value.is_empty()) => {}
-        (Some(WorkloadRole::LlmGateway), Some(WorkloadPurpose::ModelInference))
-            if !workload.file_import_id.is_set() && !workload.provider_account.is_set() => {}
         _ => return Err(AuditFactKeyError::FactAuthorizationMismatch),
     }
     if let Some(account) = workload.provider_account.as_option() {
@@ -493,6 +536,9 @@ pub fn key_from_fact(
             .cloned()
             .map(AuditAuthorization::Granted)
             .ok_or(AuditFactKeyError::MissingGrant)?,
+        Some(connection_audit_fact::Authorization::ModelInference(model)) => {
+            AuditAuthorization::ModelInference(model.as_ref().clone())
+        }
         Some(connection_audit_fact::Authorization::Workload(workload)) => {
             AuditAuthorization::Workload(workload.as_ref().clone())
         }

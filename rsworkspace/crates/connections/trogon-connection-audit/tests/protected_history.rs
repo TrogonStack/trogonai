@@ -13,7 +13,7 @@ use trogon_connection_audit::{
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_proto::connections::audit::v1alpha1::{
     ConnectionAuditFact, ConnectionUseAccepted, ConnectionUseCompleted, ConnectionUseDenied, GrantedUse,
-    ProviderRequestAbsence, WorkloadUse, connection_audit_fact, connection_use_completed,
+    ModelInferenceUse, ProviderRequestAbsence, WorkloadUse, connection_audit_fact, connection_use_completed,
 };
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionGrantId, ConnectionGrantRef,
@@ -231,6 +231,18 @@ fn accepted_fact(key: &AuditFactKey) -> ConnectionAuditFact {
                 }),
             )
         }
+        AuditAuthorization::ModelInference(model) => (
+            connection_audit_fact::Authorization::ModelInference(Box::new(model.clone())),
+            MessageField::some(workload_permit_ref()),
+            PrincipalId {
+                value: model.principal.spiffe_id.clone(),
+            },
+            Some(ConnectionUseMode::HttpProxy.into()),
+            Some(3),
+            MessageField::some(ProxyBindingId {
+                value: "binding-1".to_owned(),
+            }),
+        ),
         AuditAuthorization::IdentityProbe(attempt) => (
             connection_audit_fact::Authorization::IdentityProbe(Box::new(attempt.clone())),
             MessageField::none(),
@@ -807,8 +819,23 @@ fn model_gateway_use_requires_the_custody_project_and_person_delegation() {
     principal.project = "custody".into();
     principal.spiffe_id = "spiffe://example.test/gateway/one".into();
     usage.purpose = WorkloadPurpose::ModelInference.into();
-    let key_for = |usage| {
+    assert!(
         AuditFactKey::workload(
+            node("tenant-a"),
+            connection_ref(),
+            invocation("gateway"),
+            usage.clone(),
+            correlation("correlation-1")
+        )
+        .is_err()
+    );
+    let mut usage = ModelInferenceUse {
+        grant_ref: usage.grant_ref,
+        principal: usage.principal,
+        purpose: usage.purpose,
+    };
+    let key_for = |usage| {
+        AuditFactKey::model_inference(
             node("tenant-a"),
             connection_ref(),
             invocation("gateway"),
@@ -816,10 +843,6 @@ fn model_gateway_use_requires_the_custody_project_and_person_delegation() {
             correlation("correlation-1"),
         )
     };
-    assert!(key_for(usage.clone()).is_err());
-    usage.file_import_id = MessageField::none();
-    assert!(key_for(usage.clone()).is_err());
-    usage.provider_account = MessageField::none();
     let key = key_for(usage.clone()).unwrap();
     usage.principal.as_option_mut().unwrap().project = "another".into();
     assert!(key_for(usage).is_err());

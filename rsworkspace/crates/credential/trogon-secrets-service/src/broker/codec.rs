@@ -11,7 +11,7 @@ use trogonai_proto::secrets::broker::custody::v1alpha1::CustodyOperationEvent;
 use trogonai_proto::secrets::broker::v1alpha1::{
     AcquisitionAccepted, AcquisitionDispatched, AcquisitionEvent as ProtoAcquisitionEvent, AcquisitionFailed,
     AcquisitionOutcomeUnknown, AcquisitionReplyOutcomeUnknown, AcquisitionReplyPublished, AcquisitionReplyReserved,
-    AcquisitionReplyWithheld, AcquisitionSucceeded, acquisition_event,
+    AcquisitionReplyWithheld, AcquisitionSucceeded, ModelAcquisitionAccepted, acquisition_event,
 };
 
 /// Broker-owned acquisition event envelope.
@@ -83,6 +83,7 @@ impl EventEncode for AcquisitionEvent {
     fn encode(&self) -> Result<Vec<u8>, Self::Error> {
         match self.0.event.as_ref().ok_or(BrokerEventPayloadError::MissingEvent)? {
             acquisition_event::Event::Accepted(event) => Ok(event.encode_to_vec()),
+            acquisition_event::Event::ModelAccepted(event) => Ok(event.encode_to_vec()),
             acquisition_event::Event::Dispatched(event) => Ok(event.encode_to_vec()),
             acquisition_event::Event::OutcomeUnknown(event) => Ok(event.encode_to_vec()),
             acquisition_event::Event::Succeeded(event) => Ok(event.encode_to_vec()),
@@ -101,6 +102,7 @@ impl EventType for AcquisitionEvent {
     fn event_type(&self) -> Result<&'static str, Self::Error> {
         match self.0.event.as_ref().ok_or(BrokerEventPayloadError::MissingEvent)? {
             acquisition_event::Event::Accepted(_) => Ok(AcquisitionAccepted::FULL_NAME),
+            acquisition_event::Event::ModelAccepted(_) => Ok(ModelAcquisitionAccepted::FULL_NAME),
             acquisition_event::Event::Dispatched(_) => Ok(AcquisitionDispatched::FULL_NAME),
             acquisition_event::Event::OutcomeUnknown(_) => Ok(AcquisitionOutcomeUnknown::FULL_NAME),
             acquisition_event::Event::Succeeded(_) => Ok(AcquisitionSucceeded::FULL_NAME),
@@ -119,6 +121,8 @@ impl EventDecode for AcquisitionEvent {
     fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
         let decoded = if event.event_type == AcquisitionAccepted::FULL_NAME {
             decode_as::<AcquisitionAccepted>(event.payload).map(acquisition_event::Event::from)
+        } else if event.event_type == ModelAcquisitionAccepted::FULL_NAME {
+            decode_as::<ModelAcquisitionAccepted>(event.payload).map(acquisition_event::Event::from)
         } else if event.event_type == AcquisitionDispatched::FULL_NAME {
             decode_as::<AcquisitionDispatched>(event.payload).map(acquisition_event::Event::from)
         } else if event.event_type == AcquisitionOutcomeUnknown::FULL_NAME {
