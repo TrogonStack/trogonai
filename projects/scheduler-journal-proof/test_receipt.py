@@ -38,6 +38,9 @@ class FreshnessTests(unittest.TestCase):
         self.requirements = patch("verify.REQUIRED_THEOREMS", {"law"})
         self.requirements.start()
         self.addCleanup(self.requirements.stop)
+        self.recovery_requirements = patch("verify.REQUIRED_RECOVERY_THEOREMS", {"recoveryLaw"})
+        self.recovery_requirements.start()
+        self.addCleanup(self.recovery_requirements.stop)
         self.identity = {"files_sha256": {"source.rs": "source", "project.py": "projector"}}
         for filename in GENERATED:
             path = self.root / filename
@@ -45,7 +48,9 @@ class FreshnessTests(unittest.TestCase):
             path.write_text("fixture\n")
         (self.root / "Properties.lean").write_text("theorem law : True := by trivial\n")
         self.identity["files_sha256"]["projects/scheduler-journal-proof/Properties.lean"] = digest(self.root / "Properties.lean")
-        (self.root / "axioms.jsonl").write_text(diagnostic("'SchedulerJournal.law' does not depend on any axioms"))
+        (self.root / "RecoveryProperties.lean").write_text("theorem recoveryLaw : True := by trivial\n")
+        self.identity["files_sha256"]["projects/scheduler-journal-proof/RecoveryProperties.lean"] = digest(self.root / "RecoveryProperties.lean")
+        (self.root / "axioms.jsonl").write_text(diagnostic("'SchedulerJournal.law' does not depend on any axioms") + diagnostic("'SchedulerJournal.recoveryLaw' does not depend on any axioms"))
         controls = {}
         for control in CONTROLS:
             outcome = {"stage": "projection", "reason": "source change rejected by supported projection",
@@ -58,7 +63,7 @@ class FreshnessTests(unittest.TestCase):
                        if checker == "domainAxiom" else json.dumps({"severity": "error", "data": "sorry" if checker == "sorry" else "False"}) + "\n")
             (self.root / (checker + ".jsonl")).write_text(message)
         self.contracts = {"inspect": ["finite sequences"], "caller": ["external effects"]}
-        report = result(self.identity, "0123456789abcdef", {"law": []}, controls, self.contracts, self.root)
+        report = result(self.identity, "0123456789abcdef", {"law": [], "recoveryLaw": []}, controls, self.contracts, self.root)
         self.save(report)
         self.patcher = patch("verify.contract_inventory", return_value=self.contracts)
         self.patcher.start()
@@ -89,6 +94,28 @@ class FreshnessTests(unittest.TestCase):
         self.save(report)
         with self.assertRaisesRegex(ValueError, "Copied.*properties"):
             validate(self.identity, self.root)
+
+    def test_recovery_properties_are_bound_to_the_recorded_source(self):
+        copied = self.root / "RecoveryProperties.lean"
+        copied.write_text("theorem recoveryLaw : True := by exact True.intro\n")
+        report = self.report()
+        report["generated_sha256"]["RecoveryProperties.lean"] = digest(copied)
+        self.save(report)
+        with self.assertRaisesRegex(ValueError, "Copied.*properties"):
+            validate(self.identity, self.root)
+
+    def test_recovery_theorem_cannot_disappear_from_its_module(self):
+        from verify import property_theorems
+        (self.root / "RecoveryProperties.lean").write_text("theorem unrelated : True := by trivial\n")
+        with self.assertRaisesRegex(ValueError, "required.*obligations"):
+            property_theorems(self.root)
+
+    def test_duplicate_theorems_across_modules_are_rejected(self):
+        from verify import property_theorems
+        with (self.root / "RecoveryProperties.lean").open("a") as stream:
+            stream.write("theorem law : True := by trivial\n")
+        with self.assertRaisesRegex(ValueError, "Duplicate theorem across"):
+            property_theorems(self.root)
 
     def test_changed_generated_artifact_is_rejected(self):
         (self.root / "Source.lean").write_text("changed")

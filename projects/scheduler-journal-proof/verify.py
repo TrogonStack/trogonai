@@ -14,7 +14,7 @@ import tempfile
 import time
 import tomllib
 
-from extract import (CONTROLS, HERE, REPO, RUST, SHARED, WORKSPACE, digest, extract, extract_mir,
+from extract import (CONTROLS, HERE, REPO, RUST, SHARED, WORKSPACE, digest, extract, extract_mir, extract_recovery_mir,
                      compiler_env, files, mutate, prepare, setup)
 from history import inspection_contracts, render_inspection
 from event_clone import event_clone_contracts, validate_event_clone
@@ -85,6 +85,13 @@ REQUIRED_THEOREMS = {
     "sourceRecoverCallerSuccessPreservesOriginal", "sourceConfirmedCallerUsesReadOnlyRecovery",
     "sourceReadOnlyWrapperNeverAppends", "sourceRecoverCallerAcceptsValid",
 }
+REQUIRED_RECOVERY_THEOREMS = {
+    "sourceRecoveryTracePreservesRequest", "sourceRecoveryInitialConfirmationStops",
+    "sourceRecoveryResendErrorRechecks", "sourceRecoverySuccessHasEvidence",
+    "sourceComposedCallerSuccess", "sourceComposedConfirmedRecoveryReadOnly",
+    "sourceRecoveryAcceptsInitial", "sourceRecoveryAcceptsAck", "sourceRecoveryAcceptsRecheck",
+    "sourceRecoveryRejectsAmbiguousRequest",
+}
 CHECKER_SOURCES = {
     "falseTheorem": "import Std\nnamespace SchedulerJournal\ntheorem checkerFalse : False := by decide\nend SchedulerJournal\n",
     "sorry": "import Std\nnamespace SchedulerJournal\ntheorem checkerSorry : False := by sorry\nend SchedulerJournal\n",
@@ -97,13 +104,13 @@ ASSUMPTIONS = [
     "Pinned rustc and Charon preserve the supported source semantics; the reviewed partial projectors are trusted translation code.",
     "Rust unsigned scalars and position wrappers use their mathematical nonnegative value interpretation; exposed operations preserve Eq and Ord.",
     "Command and event identifiers preserve equality, and deterministic event derivation obeys its supplied function; no injectivity is assumed.",
-    "Schedule Display rendering and UUID Serde use their supplied representation contracts.",
+    "Schedule and generic stream-ID Display rendering, identifier Hash/Eq and UUID Serde obey stable value contracts; arbitrary custom side effects and interior-mutating IDs are outside the projection.",
     "Headers expose the canonical sorted map entries; valid existing entries have distinct names and Headers::from_entries restores that representation.",
     "Vec, iterators, Result, Option, HashSet and BTreeMap operations obey the explicit finite-container contracts used by the projectors.",
     "Serde JSON is a fallible typed DTO serializer/parser respecting the compiler-checked schema and attributes; its library implementation is not proved here.",
     "External futures have arbitrary successful or error outcomes; pending is stuttering only after validating the saved values, future provenance and normal continuation. No termination or timeout bound is proved.",
     "Caller properties describe successful finite traces. Error-mapping callback effects, destructors and unwinding are outside that trace model; the read-only append body separately rejects any call.",
-    "The generic recover_append coroutine and journal CAS implementation are not source-refined here. Their external call outcomes are arbitrary; inspector and caller theorems do not constitute full scheduler composition.",
+    "The recovery coroutine projection is trusted, not a full Rust refinement. Read/append outcomes obey the explicit store contracts; successful append acknowledgements require a backend receipt-validity premise. Journal CAS selection and complete scheduler composition remain unproved.",
     "Cargo.lock registry checksums identify external library and procedural-macro dependencies; the pinned compiler and dependency supply chain are trusted.",
     "Store retention, atomic conditional append and external transport behavior remain the separate storage contract assumptions; JetStream itself is not proved.",
 ]
@@ -209,12 +216,22 @@ def inputs(tools, workspace=WORKSPACE):
             "lean": subprocess.check_output(["lean", "--version"], text=True).strip()}
 
 
-def theorem_names(properties):
+def theorem_names(properties, required=None):
+    required = REQUIRED_THEOREMS if required is None else required
     names = re.findall(r"^theorem ([A-Za-z_][A-Za-z0-9_]*)", properties, re.MULTILINE)
     if not names or len(set(names)) != len(names):
         raise ValueError("Missing or duplicate journal theorem inventory")
-    if not REQUIRED_THEOREMS <= set(names):
-        raise ValueError("Missing required journal theorem obligations: " + ", ".join(sorted(REQUIRED_THEOREMS - set(names))))
+    if not required <= set(names):
+        raise ValueError("Missing required journal theorem obligations: " + ", ".join(sorted(required - set(names))))
+    return names
+
+
+def property_theorems(directory):
+    original = theorem_names((directory / "Properties.lean").read_text())
+    recovery = theorem_names((directory / "RecoveryProperties.lean").read_text(), REQUIRED_RECOVERY_THEOREMS)
+    names = original + recovery
+    if len(set(names)) != len(names):
+        raise ValueError("Duplicate theorem across journal proof modules")
     return names
 
 
@@ -244,19 +261,28 @@ def lean(directory, *arguments):
 
 def generate(directory, record, inspect, mir):
     from caller import render_caller
+    from recovery import render_recovery
     validate_event_clone(load(inspect))
     (directory / "Source.lean").write_text(render_partial(load(record)))
     (directory / "Inspect.lean").write_text("import Source\nnamespace JournalSource\n" + render_inspection(load(inspect)) + "\nend JournalSource\n")
     (directory / "Caller.lean").write_text("import Source\nnamespace JournalSource\n" + render_caller(mir.read_text(), load(record), load(inspect)) + "\nend JournalSource\n")
+    (directory / "Recovery.lean").write_text(render_recovery((directory / "runtime.mir").read_text(), load(inspect)))
 
 
 def compile_sources(directory):
-    for module in ["Source", "Inspect", "Caller"]:
+    for module in ["Source", "Inspect", "Caller", "Recovery"]:
         checked = lean(directory, "-o", module + ".olean", module + ".lean")
         (directory / (module + ".stdout")).write_text(checked.stdout)
         (directory / (module + ".stderr")).write_text(checked.stderr)
         if checked.returncode:
             retain_proof_failure(directory, "source-" + module, "Generated " + module + " did not typecheck")
+
+
+def retain_lean_timeout(directory, error):
+    for name, output in [("timeout.stdout", error.stdout), ("timeout.stderr", error.stderr)]:
+        if output is not None:
+            (directory / name).write_bytes(output.encode() if isinstance(output, str) else output)
+    retain_proof_failure(directory, "timeout", "Lean proof process timed out: " + str(error))
 
 
 def prove(directory):
@@ -265,10 +291,7 @@ def prove(directory):
     except RetainedProofFailure:
         raise
     except subprocess.TimeoutExpired as error:
-        for name, output in [("timeout.stdout", error.stdout), ("timeout.stderr", error.stderr)]:
-            if output is not None:
-                (directory / name).write_bytes(output.encode() if isinstance(output, str) else output)
-        retain_proof_failure(directory, "timeout", "Lean proof process timed out")
+        retain_lean_timeout(directory, error)
     except ValueError as error:
         retain_proof_failure(directory, "proof", str(error))
 
@@ -280,8 +303,13 @@ def prove_inner(directory):
     (directory / "properties.stderr").write_text(properties.stderr)
     if properties.returncode:
         raise ValueError("Journal properties failed")
-    names = theorem_names((directory / "Properties.lean").read_text())
-    (directory / "Witness.lean").write_text("import Properties\n" + "\n".join("#print axioms SchedulerJournal." + name for name in names) + "\n")
+    recovery = lean(directory, "--json", "-o", "RecoveryProperties.olean", "RecoveryProperties.lean")
+    (directory / "recovery-properties.jsonl").write_text(recovery.stdout)
+    (directory / "recovery-properties.stderr").write_text(recovery.stderr)
+    if recovery.returncode:
+        raise ValueError("Recovery composition properties failed")
+    names = property_theorems(directory)
+    (directory / "Witness.lean").write_text("import Properties\nimport RecoveryProperties\n" + "\n".join("#print axioms SchedulerJournal." + name for name in names) + "\n")
     witness = lean(directory, "--json", "Witness.lean")
     (directory / "axioms.jsonl").write_text(witness.stdout)
     (directory / "axioms.stderr").write_text(witness.stderr)
@@ -325,11 +353,20 @@ def checker_controls(directory):
 
 def rejection(directory, control):
     try:
+        return rejection_inner(directory, control)
+    except subprocess.TimeoutExpired as error:
+        retain_lean_timeout(directory, error)
+
+
+def rejection_inner(directory, control):
+    try:
         generate(directory, directory / "record.llbc", directory / "inspect.llbc", directory / "scheduler.mir")
     except ValueError as error:
         # Only a projection rejection counts. Compiler extraction failures are handled earlier.
         text = str(error)
+        from recovery_controls import PROJECTION_REJECTIONS
         allowed = {
+            **PROJECTION_REJECTIONS,
             "skippedPayload": {"Review unsupported compiler source attribute"},
             "eventCloneDropsPayload": {"Review source Event::clone field flow"},
             "idOnlyEnvelope": {"Unsupported iterator equality"},
@@ -342,22 +379,41 @@ def rejection(directory, control):
             raise
         return {"stage": "projection", "reason": "source change rejected by supported projection"}
     compile_sources(directory)
-    checked = lean(directory, "--json", "Properties.lean")
+    checked = lean(directory, "--json", "-o", "Properties.olean", "Properties.lean")
     (directory / "properties.jsonl").write_text(checked.stdout)
     (directory / "properties.stderr").write_text(checked.stderr)
+    outputs = [("Properties.lean", checked)]
     if checked.returncode == 0:
+        recovery = lean(directory, "--json", "RecoveryProperties.lean")
+        (directory / "recovery-properties.jsonl").write_text(recovery.stdout)
+        (directory / "recovery-properties.stderr").write_text(recovery.stderr)
+        outputs.append(("RecoveryProperties.lean", recovery))
+    if all(output.returncode == 0 for _, output in outputs):
         raise ValueError("Source mutation was accepted: " + control)
-    messages = [json.loads(line) for line in checked.stdout.splitlines()]
-    errors = [message for message in messages if message.get("severity") == "error"]
-    lines = (directory / "Properties.lean").read_text().splitlines()
     affected = set()
-    for error in errors:
-        before = lines[:error["pos"]["line"]]
-        owner = next((line.split()[1] for line in reversed(before) if line.startswith("theorem ")), None)
-        if owner is None:
-            raise ValueError("Unrelated source-control Lean failure")
-        affected.add(owner)
+    public_failures = set()
+    errors = []
+    for module, output in outputs:
+        messages = [json.loads(line) for line in output.stdout.splitlines()]
+        module_errors = [message for message in messages if message.get("severity") == "error"
+                         and not message.get("data", "").startswith("This simp argument is unused:")
+                         and not re.search(r"This linter can be disabled.*linter[.]", message.get("data", ""), re.DOTALL)]
+        errors.extend(module_errors)
+        lines = (directory / module).read_text().splitlines()
+        for error in module_errors:
+            before = lines[:error["pos"]["line"]]
+            declaration = next((line for line in reversed(before)
+                                if line.strip() and not line[0].isspace() and not line.startswith("--")), "")
+            theorem = re.match(r"(?P<private>private )?theorem (?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:\s|$)", declaration)
+            owner = theorem["name"] if theorem is not None else None
+            if owner is None:
+                raise ValueError("Unrelated source-control Lean failure")
+            affected.add(owner)
+            if theorem["private"] is None:
+                public_failures.add(owner)
+    from recovery_controls import REQUIRED_LAW_FAILURES
     expected = {
+        **REQUIRED_LAW_FAILURES,
         "droppedPayload": {"encodedEventPreservesFields", "sourceEventCodecRoundTrip", "sourceStoredRecordPreservesFields"},
         "alwaysReject": {"entryConstructorAcceptsValid", "sourceStoredCodecRoundTrip"},
         "zeroRevision": {"entryConstructorRejectsZeroRevision", "entryConstructorRequiresNonzeroRevision", "entryConstructorAcceptsValid"},
@@ -366,7 +422,7 @@ def rejection(directory, control):
         "writableConfirmedRoute": {"sourceRecoverCallerSuccessPreservesOriginal", "sourceConfirmedCallerUsesReadOnlyRecovery"},
         "bypassedPreparedReceipt": {"sourceRecoverCallerSuccessPreservesOriginal"},
     }.get(control, set())
-    if not errors or not affected.intersection(expected):
+    if not errors or not public_failures.intersection(expected):
         raise ValueError("Source control did not fail its intended law: " + control)
     return {"stage": "kernel", "failed_theorems": sorted(affected)}
 
@@ -376,15 +432,17 @@ def controls(tools, workspace, root):
     for control, (file, lane, _, _) in CONTROLS.items():
         directory = root / control
         directory.mkdir()
-        for artifact in ["record.llbc", "inspect.llbc", "scheduler.mir", "Properties.lean"]:
+        for artifact in ["record.llbc", "inspect.llbc", "scheduler.mir", "runtime.mir", "Properties.lean", "RecoveryProperties.lean"]:
             shutil.copyfile(root / artifact, directory / artifact)
         path = workspace / file
         original = path.read_bytes()
         try:
             mutate(path, control)
-            mutant = directory / ("scheduler.mir" if lane == "mir" else lane + ".llbc")
+            mutant = directory / ({"mir": "scheduler.mir", "runtime_mir": "runtime.mir"}.get(lane, lane + ".llbc"))
             if lane == "mir":
                 extract_mir(workspace, mutant)
+            elif lane == "runtime_mir":
+                extract_recovery_mir(workspace, mutant)
             else:
                 extract(tools, workspace, lane, mutant)
                 load(mutant)
@@ -402,13 +460,14 @@ def controls(tools, workspace, root):
     return outcomes
 
 
-GENERATED = ["Source.lean", "Inspect.lean", "Caller.lean", "Properties.lean", "Witness.lean", "record.llbc", "inspect.llbc", "scheduler.mir", "properties.jsonl", "axioms.jsonl"] + [control + "/" + name for control in CONTROLS for name in ["mutant.llbc", "control.json"]] + [name + suffix for name in CHECKER_SOURCES for suffix in [".lean", ".jsonl"]]
+GENERATED = ["Source.lean", "Inspect.lean", "Caller.lean", "Recovery.lean", "Properties.lean", "RecoveryProperties.lean", "Witness.lean", "record.llbc", "inspect.llbc", "scheduler.mir", "runtime.mir", "properties.jsonl", "recovery-properties.jsonl", "axioms.jsonl"] + [control + "/" + name for control in CONTROLS for name in ["mutant.llbc", "control.json"]] + [name + suffix for name in CHECKER_SOURCES for suffix in [".lean", ".jsonl"]]
 
 
 def check_properties(directory, identity):
-    original = identity["files_sha256"].get("projects/scheduler-journal-proof/Properties.lean")
-    if original is None or digest(directory / "Properties.lean") != original:
-        raise ValueError("Copied journal properties differ from recorded source inputs")
+    for module in ["Properties.lean", "RecoveryProperties.lean"]:
+        original = identity["files_sha256"].get("projects/scheduler-journal-proof/" + module)
+        if original is None or digest(directory / module) != original:
+            raise ValueError("Copied journal properties differ from recorded source inputs: " + module)
 
 
 def result(identity, revision, axioms, rejected, contracts, directory):
@@ -422,16 +481,18 @@ def result(identity, revision, axioms, rejected, contracts, directory):
 
 def contract_inventory(directory):
     from caller import caller_contracts
+    from recovery import recovery_contracts
     return {"event_clone": event_clone_contracts(load(directory / "inspect.llbc")),
             "inspect": inspection_contracts(load(directory / "inspect.llbc")),
-            "caller": caller_contracts((directory / "scheduler.mir").read_text(), load(directory / "record.llbc"), load(directory / "inspect.llbc"))}
+            "caller": caller_contracts((directory / "scheduler.mir").read_text(), load(directory / "record.llbc"), load(directory / "inspect.llbc")),
+            "recovery": recovery_contracts((directory / "runtime.mir").read_text(), load(directory / "inspect.llbc"))}
 
 
 def validate(identity, directory=OUTPUT):
     report = json.loads((directory / "result.json").read_text())
     if report.get("inputs") != identity:
         raise ValueError("Stale journal proof inputs")
-    names = theorem_names((directory / "Properties.lean").read_text())
+    names = property_theorems(directory)
     axioms = audit((directory / "axioms.jsonl").read_text(), names)
     if set(report.get("rejected_rust_source_mutations", {})) != set(CONTROLS):
         raise ValueError("Missing journal source mutation controls")
@@ -461,14 +522,16 @@ def main():
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
         with verification_directory() as root:
             prepare(root / "rsworkspace")
-            shutil.copyfile(HERE / "Properties.lean", root / "Properties.lean")
+            for module in ["Properties.lean", "RecoveryProperties.lean"]:
+                shutil.copyfile(HERE / module, root / module)
             if inputs(tools, root / "rsworkspace") != identity:
                 raise ValueError("Journal proof snapshot differs from checkout inputs")
             extract(tools, root / "rsworkspace", "record", root / "record.llbc")
             extract(tools, root / "rsworkspace", "inspect", root / "inspect.llbc")
             extract_mir(root / "rsworkspace", root / "scheduler.mir")
+            extract_recovery_mir(root / "rsworkspace", root / "runtime.mir")
             environment = dict(os.environ, JOURNAL_RECORD_LLBC=str(root / "record.llbc"),
-                               JOURNAL_INSPECT_LLBC=str(root / "inspect.llbc"), JOURNAL_CALLER_MIR=str(root / "scheduler.mir"))
+                               JOURNAL_INSPECT_LLBC=str(root / "inspect.llbc"), JOURNAL_CALLER_MIR=str(root / "scheduler.mir"), JOURNAL_RECOVERY_MIR=str(root / "runtime.mir"))
             subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(HERE), "-p", "test_*.py"],
                            env=environment, check=True, timeout=300)
             generate(root, root / "record.llbc", root / "inspect.llbc", root / "scheduler.mir")

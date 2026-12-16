@@ -1,4 +1,5 @@
 """Failed Lean results remain inspectable after snapshot cleanup."""
+from contextlib import ExitStack
 import json
 from pathlib import Path
 import subprocess
@@ -6,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import verify
 from verify import audit, controls, prove, rejection, verification_directory
 
 
@@ -23,8 +25,10 @@ class ProofDiagnosticTests(unittest.TestCase):
             with tempfile.TemporaryDirectory(dir=root) as disposable:
                 directory = Path(disposable)
                 (directory / "Properties.lean").write_text("theorem law : True := by trivial\n")
-                results = [subprocess.CompletedProcess([], 0, "", ""), subprocess.CompletedProcess([], 0, witness, "")]
-                with patch("verify.PROOF_DIAGNOSTICS", retained), patch("verify.REQUIRED_THEOREMS", {"law"}), patch("verify.compile_sources"), patch("verify.lean", side_effect=results):
+                (directory / "RecoveryProperties.lean").write_text("theorem recoveryLaw : True := by trivial\n")
+                results = [subprocess.CompletedProcess([], 0, "", ""), subprocess.CompletedProcess([], 0, "", ""),
+                           subprocess.CompletedProcess([], 0, witness, "")]
+                with patch("verify.PROOF_DIAGNOSTICS", retained), patch("verify.REQUIRED_THEOREMS", {"law"}), patch("verify.REQUIRED_RECOVERY_THEOREMS", {"recoveryLaw"}), patch("verify.compile_sources"), patch("verify.lean", side_effect=results):
                     with self.assertRaisesRegex(ValueError, r"SchedulerJournal\.law.*SchedulerJournal\.injected.*retained"):
                         prove(directory)
             artifacts = list(retained.rglob("*.internal.trogonai.md"))
@@ -99,6 +103,83 @@ class ProofDiagnosticTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "intended law: writableConfirmedRoute"):
                         rejection(directory, "writableConfirmedRoute")
 
+    def run_control_timeout(self, phase, as_bytes):
+        with tempfile.TemporaryDirectory() as scratch, ExitStack() as patches:
+            root = Path(scratch)
+            output = root / "evidence"
+            output.mkdir()
+            receipt = output / "result.json"
+            receipt.write_text("previous completed receipt")
+            retained = root / "retained"
+            original = b"if ids.is_empty() || ids.len() != original.events.len() {}\r\n"
+            state = {}
+            entry = {"recoveryDuplicateIds": (Path("recovery.rs"), "runtime_mir",
+                     "if ids.is_empty() || ids.len() != original.events.len()", "if ids.is_empty()")}
+            stdout = "x" * 300_000 + "\ntimeout stdout marker " + phase + "\n"
+            stderr = "timeout stderr marker π\n"
+            timeout = subprocess.TimeoutExpired(["lean", phase], 7,
+                output=stdout.encode() if as_bytes else stdout,
+                stderr=stderr.encode() if as_bytes else stderr)
+
+            def prepare(workspace):
+                workspace.mkdir()
+                source = workspace / "recovery.rs"
+                source.write_bytes(original)
+                state["source"] = source
+
+            def compile_mutant(workspace, artifact):
+                if artifact.parent.name == "recoveryDuplicateIds":
+                    self.assertIn("if ids.is_empty() {}", state["source"].read_text())
+                artifact.write_text("compiler fixture")
+
+            def checked(_directory, *arguments):
+                if arguments[-1] == phase:
+                    raise timeout
+                return subprocess.CompletedProcess([], 0, "", "")
+
+            def check_control(*arguments):
+                try:
+                    return controls(*arguments)
+                finally:
+                    self.assertEqual(state["source"].read_bytes(), original)
+
+            replacements = {
+                "OUTPUT": output, "RECEIPT": receipt, "PROOF_DIAGNOSTICS": retained,
+                "CONTROLS": entry, "inputs": lambda *_: {}, "prepare": prepare,
+                "extract": lambda _tools, _workspace, _kind, artifact: artifact.write_text("compiler fixture"),
+                "extract_mir": compile_mutant, "extract_recovery_mir": compile_mutant,
+                "generate": lambda *_: None, "check_properties": lambda *_: None,
+                "prove": lambda *_: {}, "checker_controls": lambda *_: None,
+                "controls": check_control, "lean": checked,
+            }
+            for name, replacement in replacements.items():
+                patches.enter_context(patch.object(verify, name, replacement))
+            patches.enter_context(patch("extract.CONTROLS", entry))
+            patches.enter_context(patch("verify.setup.check", return_value=root / "tools"))
+            patches.enter_context(patch("verify.subprocess.check_output", return_value="revision"))
+            patches.enter_context(patch("verify.subprocess.run"))
+            patches.enter_context(patch("verify.sys.argv", ["verify.py"]))
+            with self.assertRaisesRegex(verify.RetainedProofFailure, "retained"):
+                verify.main()
+            self.assertFalse(receipt.exists(), "a timed-out gate retained a completed receipt")
+            self.assertEqual(list(output.iterdir()), [], "disposable compiler snapshot survived")
+            artifacts = list(retained.rglob("*.internal.trogonai.md"))
+            contents = b"\n".join(artifact.read_bytes() for artifact in artifacts)
+            self.assertIn(("timeout stdout marker " + phase).encode(), contents)
+            self.assertIn(stderr.encode(), contents)
+            self.assertIn(str(timeout).encode(), contents)
+            self.assertTrue(all(artifact.stat().st_size < 270_000 for artifact in artifacts))
+
+    def test_recovery_compilation_timeout_retains_partial_streams_and_fails_gate(self):
+        for as_bytes in (False, True):
+            with self.subTest(as_bytes=as_bytes):
+                self.run_control_timeout("Recovery.lean", as_bytes)
+
+    def test_recovery_property_timeout_retains_partial_streams_and_fails_gate(self):
+        for as_bytes in (False, True):
+            with self.subTest(as_bytes=as_bytes):
+                self.run_control_timeout("RecoveryProperties.lean", as_bytes)
+
     def test_source_control_failure_retains_diagnostics_and_restores_mutation(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
@@ -106,7 +187,7 @@ class ProofDiagnosticTests(unittest.TestCase):
             workspace.mkdir()
             source = workspace / "record.rs"
             source.write_text("before")
-            for name in ["record.llbc", "inspect.llbc", "scheduler.mir", "Properties.lean"]:
+            for name in ["record.llbc", "inspect.llbc", "scheduler.mir", "runtime.mir", "Properties.lean", "RecoveryProperties.lean"]:
                 (root / name).write_text("baseline marker")
             entries = {"callback": (Path("record.rs"), "record", "before", "after")}
             def fail(_tools, _workspace, _lane, output):

@@ -220,6 +220,7 @@ class PublicationTests(unittest.TestCase):
             source = root / "source"
             source.mkdir()
             (source / "Properties.lean").write_text("theorem fixture : True := by trivial\n")
+            (source / "RecoveryProperties.lean").write_text("theorem recoveryFixture : True := by trivial\n")
             receipt = output / "result.json"
             initial = {"source": "original"}
             current = dict(initial)
@@ -261,6 +262,7 @@ class PublicationTests(unittest.TestCase):
                             "result": lambda identity, *_: {"inputs": identity}, "validate": validate}
             for name, value in replacements.items():
                 stack.enter_context(patch.object(verify, name, value))
+            stack.enter_context(patch("verify.extract_recovery_mir"))
             stack.enter_context(patch("verify.setup.check", return_value=root / "tools"))
             stack.enter_context(patch("verify.subprocess.check_output", return_value="revision"))
             stack.enter_context(patch("verify.subprocess.run"))

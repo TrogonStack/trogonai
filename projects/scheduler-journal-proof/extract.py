@@ -99,6 +99,9 @@ def extract(tools, workspace, kind, output):
         package, opaque, start = "trogon-decider-runtime", "trogon_decider_runtime", RUNTIME + "stream::recover_append::inspect"
         includes = [RUNTIME + "event", start,
                     RUNTIME + "stream::append_stream::AppendStreamRequest",
+                    RUNTIME + "stream::append_stream::StreamWritePrecondition",
+                    RUNTIME + "stream::read_stream::ReadFrom",
+                    RUNTIME + "stream::read_stream::ReadStreamRequest",
                     RUNTIME + "stream::append_stream::AppendStreamResponse",
                     RUNTIME + "stream::read_stream::ReadStreamResponse",
                     RUNTIME + "stream::recover_append::AppendRecoveryError"]
@@ -109,7 +112,9 @@ def extract(tools, workspace, kind, output):
     for declaration in includes:
         command += ["--include", declaration]
     if kind == "inspect":
-        command += ["--start-from", RUNTIME + "event"]
+        command += ["--start-from", RUNTIME + "event",
+                    "--start-from", RUNTIME + "stream::read_stream::ReadStreamRequest",
+                    "--start-from", RUNTIME + "stream::read_stream::ReadFrom"]
     command += ["--", "--locked", "--lib", "-p", package]
     logfile = output.with_suffix(".log")
     try:
@@ -121,8 +126,16 @@ def extract(tools, workspace, kind, output):
 
 
 def extract_mir(workspace, output):
+    _extract_mir(workspace, output, "trogon-scheduler")
+
+
+def extract_recovery_mir(workspace, output):
+    _extract_mir(workspace, output, "trogon-decider-runtime")
+
+
+def _extract_mir(workspace, output, package):
     launcher = ["mbx", "+" + RUST] if shutil.which("mbx") else ["rustup", "run", RUST, "cargo"]
-    command = [*launcher, "rustc", "--locked", "-p", "trogon-scheduler", "--lib", "--", "-Zunpretty=mir"]
+    command = [*launcher, "rustc", "--locked", "-p", package, "--lib", "--", "-Zunpretty=mir"]
     logfile = output.with_suffix(".log")
     try:
         with output.open("w") as data, logfile.open("w") as log:
@@ -223,6 +236,13 @@ CONTROLS = {
     "idOnlyEnvelope": (INSPECT_FILE, "inspect", ".map(|event| &event.event)\n            .eq(&original.events)",
                        ".map(|event| event.event.id)\n            .eq(original.events.iter().map(|event| event.id))"),
 }
+
+
+from recovery_controls import CONTROLS as RECOVERY_CONTROLS
+
+if set(CONTROLS).intersection(RECOVERY_CONTROLS):
+    raise ValueError("Duplicate source mutation control")
+CONTROLS.update(RECOVERY_CONTROLS)
 
 
 def mutate(path, control):
