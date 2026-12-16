@@ -1,18 +1,16 @@
 use super::super::Config as StreamConfig;
 use super::*;
+use crate::test_gateway::account;
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use buffa::Message as _;
-use oauth::{OAuthRelay, PersonalOAuth, PersonalProtocol, PersonalRoute};
+use oauth::{OAuthRelay, PersonalOAuth, PersonalProtocol};
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use trogon_connector_relay::{RelayFetchResponse, RelayTransport, SignedRelayRequest};
 use trogonai_proto::connections::{
-    connections::{
-        state::v1alpha1::Connection,
-        v1alpha1::{ConnectionLifecycle, authentication},
-    },
+    connections::{state::v1alpha1::Connection, v1alpha1::ConnectionLifecycle},
     grants::{state::v1alpha1::ConnectionGrant, v1alpha1 as grants_v1},
     types::v1alpha1 as types,
 };
@@ -208,106 +206,6 @@ impl RelayTransport for Transport {
             serde_json::to_vec(&response).unwrap(),
         ))
     }
-}
-
-fn account(tenant: &TenantAccount, project: &str, protocol: PersonalProtocol) -> (Connection, PersonalRoute) {
-    let mut current = Connection::default();
-    current
-        .resource_parent
-        .get_or_insert_default()
-        .project_id
-        .get_or_insert_default()
-        .value = project.into();
-    current.id.get_or_insert_default().value = "personal".into();
-    current.owner.get_or_insert_default().owner =
-        Some(types::connection_owner::Owner::Person(Box::new(types::PersonOwner {
-            principal_id: types::PrincipalId {
-                value: "fixture".into(),
-            }
-            .into(),
-        })));
-    current.lifecycle = ConnectionLifecycle::Active.into();
-    let release = current.connector_release_ref.get_or_insert_default();
-    release
-        .resource_parent
-        .get_or_insert_default()
-        .connector_id
-        .get_or_insert_default()
-        .value = match protocol {
-        PersonalProtocol::Responses => "responses".into(),
-        PersonalProtocol::Messages => "messages".into(),
-    };
-    release.release_id.get_or_insert_default().value = "v1".into();
-    release.definition_digest = types::Digest {
-        algorithm: "sha256".into(),
-        value: vec![1; 32],
-    }
-    .into();
-    let app = current.provider_app_ref.get_or_insert_default();
-    app.provider_app_id.get_or_insert_default().value = "app".into();
-    app.resource_parent.get_or_insert_default().scope = Some(types::provider_app_parent::Scope::Project(Box::new(
-        current.resource_parent.as_option().unwrap().clone(),
-    )));
-    let config = current.configuration.get_or_insert_default();
-    let decoded = config.configuration.get_or_insert_default();
-    decoded.contract_version = "1".into();
-    decoded.provider_app_ref = app.clone().into();
-    decoded.connector_release_ref = current.connector_release_ref.clone();
-    decoded.actor_subject_kind = types::ProviderSubjectKind::User.into();
-    decoded.authentication.get_or_insert_default().method =
-        Some(authentication::Method::OauthAuthorizationGrant(Box::default()));
-    config.configuration_bytes = decoded.encode_to_vec();
-    config.configuration_digest = types::Digest {
-        algorithm: "sha256".into(),
-        value: Sha256::digest(&config.configuration_bytes).to_vec(),
-    }
-    .into();
-    let auth = current.authorization.get_or_insert_default();
-    auth.authorization_generation = 2;
-    auth.account_claim_id.get_or_insert_default().value = "claim".into();
-    auth.attempt_id.get_or_insert_default().value = "consent".into();
-    let account = auth.provider_account.get_or_insert_default();
-    account.subject_kind = types::ProviderSubjectKind::User.into();
-    account.fingerprint = types::ProviderAccountFingerprint {
-        generation: 1,
-        value: vec![3; 32],
-    }
-    .into();
-    let mut credential = types::CredentialBinding {
-        binding_generation: 1,
-        ..Default::default()
-    };
-    credential.secret_ref.get_or_insert_default().id = "B".repeat(43);
-    credential.role.get_or_insert_default().value = "access".into();
-    let mut binding = types::ProxyBinding {
-        credential_role: credential.role.clone(),
-        relay_origin: "https://relay.example.invalid".into(),
-        transport_profile: types::HttpTransportProfile::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1.into(),
-        ..Default::default()
-    };
-    binding.binding_id.get_or_insert_default().value = "binding".into();
-    binding.api_destination_id.get_or_insert_default().value = "api".into();
-    let upstream = binding.upstream.get_or_insert_default();
-    upstream.host = "api.example.invalid".into();
-    upstream.port = 443;
-    auth.bindings.push(credential);
-    let route = PersonalRoute {
-        tenant: tenant.clone(),
-        model: match protocol {
-            PersonalProtocol::Responses => RESPONSES_MODEL.into(),
-            PersonalProtocol::Messages => MESSAGES_MODEL.into(),
-        },
-        protocol,
-        binding,
-        app: app.clone(),
-        connection: types::ConnectionRef {
-            connection_id: current.id.clone(),
-            configuration_digest: config.configuration_digest.clone(),
-            connector_release_ref: current.connector_release_ref.clone(),
-            resource_parent: current.resource_parent.clone(),
-        },
-    };
-    (current, route)
 }
 
 #[tokio::test]
@@ -535,3 +433,5 @@ async fn run(guest: Option<Arc<ManagedComponent>>, protocol: PersonalProtocol, s
         Err(SessionRouteError::Credential)
     ));
 }
+
+mod standalone_tests;

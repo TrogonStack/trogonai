@@ -21,7 +21,8 @@ use trogon_model_access::provider_connection::transport::{
     ProviderResponse, ProviderTransport, ProviderTransportError,
 };
 use trogon_model_access::provider_connection::validation::ProviderValidationReceipts;
-use trogon_nats::{NatsAuth, NatsConfig, NatsTls};
+use trogon_nats::NatsConfig;
+use trogon_provider_gateway::operator::{OperatorError, connect_operator, validate_nats_security};
 use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService, ServiceXkey, TenantAccount};
 use trogon_std::env::SystemEnv;
 use trogon_std::time::SystemClock;
@@ -141,10 +142,8 @@ pub(crate) enum ModelRequestError {
     RequestTooLarge,
     #[error("request must contain the configured model and enable streaming")]
     InvalidRequest,
-    #[error("provider operations require authenticated NATS over TLS")]
-    NatsSecurity,
-    #[error("could not connect to the configured NATS server")]
-    NatsConnect,
+    #[error(transparent)]
+    Operator(#[from] OperatorError),
     #[error("could not read protected provider connection history")]
     History,
     #[error("provider connection does not admit this model and Responses route")]
@@ -196,23 +195,6 @@ pub(crate) async fn run(path: &Path) -> Result<(), ModelRequestError> {
             .await
             .map_err(ModelRequestError::WriteResponse)?;
         output.flush().await.map_err(ModelRequestError::WriteResponse)?;
-    }
-    Ok(())
-}
-
-pub(crate) async fn connect_operator(nats: &NatsConfig) -> Result<async_nats::Client, ModelRequestError> {
-    validate_nats_security(nats)?;
-    trogon_nats::connect_once(nats, nats.auth.clone(), NATS_TIMEOUT)
-        .await
-        .map_err(|_| ModelRequestError::NatsConnect)
-}
-
-pub(crate) fn validate_nats_security(settings: &NatsConfig) -> Result<(), ModelRequestError> {
-    let Ok(NatsTls::Enabled { client_cert, .. }) = &settings.tls else {
-        return Err(ModelRequestError::NatsSecurity);
-    };
-    if matches!(settings.auth, NatsAuth::None) && client_cert.is_none() {
-        return Err(ModelRequestError::NatsSecurity);
     }
     Ok(())
 }

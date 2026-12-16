@@ -5,6 +5,7 @@ mod input;
 mod native;
 mod native_input;
 mod observe;
+mod standalone;
 
 use super::*;
 use crate::provider_connection::validation::session::{NativeReply, NativeRequest, NativeTarget};

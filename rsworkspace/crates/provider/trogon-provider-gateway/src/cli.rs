@@ -27,6 +27,12 @@ pub(crate) struct Cli {
 
 #[derive(clap::Subcommand, Debug)]
 pub(crate) enum Command {
+    /// Compatibility command for `trogonai-llm-gateway serve`.
+    ServeLlm {
+        /// Operator policy, grant selection and confirmation key file location.
+        #[arg(long)]
+        settings: PathBuf,
+    },
     /// Forward local Claude CLI requests to Anthropic using the CLI's own login.
     ServeClaude {
         /// Bind only to 127.0.0.1 on this port.

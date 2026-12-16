@@ -14,6 +14,7 @@ use trogon_decider_runtime::StreamPosition;
 use trogonai_proto::connections::types::v1alpha1::{
     ConnectionGrantRef, HttpRequestRestrictions, HttpTransportProfile, InvocationId, ProxyBinding, ProxyBindingId,
 };
+use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 
 use super::{AcquisitionPort, AdmissionError, AdmittedInvocation, BrokerOnlyAcquisition, WorkloadUse};
 use crate::acquisition::VerifiedCredential;
@@ -21,6 +22,13 @@ use crate::journal::{
     ClaimInvocation, RecordAcceptance, RecordSendIntent, RecordTerminal, RelayInvocationKey, RelayInvocationKeyError,
     RelayInvocationState, RelayJournal, RelayPhase, TerminalOutcome,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum HttpHolder {
+    Session,
+    Files,
+    LlmGateway { grant_revision: u64 },
+}
 
 /// The immutable HTTP binding selected by grant admission.
 ///
@@ -37,7 +45,7 @@ pub struct AdmittedHttpBinding {
     authorization_generation: u64,
     grant_expires_at: Option<i64>,
     restrictions: Vec<HttpRequestRestrictions>,
-    workload: bool,
+    holder: HttpHolder,
 }
 
 impl AdmittedHttpBinding {
@@ -100,7 +108,7 @@ impl AdmittedHttpBinding {
             authorization_generation,
             grant_expires_at: None,
             restrictions: Vec::new(),
-            workload: false,
+            holder: HttpHolder::Session,
         })
     }
 
@@ -121,8 +129,24 @@ impl AdmittedHttpBinding {
 
     #[must_use]
     pub const fn with_workload(mut self, workload: bool) -> Self {
-        self.workload = workload;
+        self.holder = if workload {
+            HttpHolder::Files
+        } else {
+            HttpHolder::Session
+        };
         self
+    }
+
+    pub(super) const fn with_model_grant(mut self, grant_revision: u64) -> Self {
+        self.holder = HttpHolder::LlmGateway { grant_revision };
+        self
+    }
+
+    pub(super) const fn model_grant_revision(&self) -> Option<u64> {
+        match self.holder {
+            HttpHolder::LlmGateway { grant_revision } => Some(grant_revision),
+            HttpHolder::Files | HttpHolder::Session => None,
+        }
     }
 
     pub const fn binding(&self) -> &ProxyBinding {
@@ -155,10 +179,21 @@ impl AdmittedHttpBinding {
 
     #[must_use]
     pub const fn is_workload(&self) -> bool {
-        self.workload
+        self.workload_purpose().is_some()
+    }
+
+    pub const fn workload_purpose(&self) -> Option<WorkloadPurpose> {
+        match self.holder {
+            HttpHolder::Session => None,
+            HttpHolder::Files => Some(WorkloadPurpose::FileImport),
+            HttpHolder::LlmGateway { .. } => Some(WorkloadPurpose::ModelInference),
+        }
     }
 
     pub fn authorize(&self, invocation: &AdmittedInvocation) -> Result<(), AdmissionError> {
+        if self.workload_purpose() != invocation.workload_use().map(|usage| usage.purpose) {
+            return Err(AdmissionError::GrantMismatch);
+        }
         invocation.require_http_binding(&self.binding, &self.grant)
     }
 
@@ -468,6 +503,7 @@ pub struct RevalidationRequest {
     authorization_generation: u64,
     request_facts: Option<HttpRequestFacts>,
     pub(super) workload_use: Option<WorkloadUse>,
+    pub(super) model_grant_revision: Option<u64>,
 }
 
 impl RevalidationRequest {
@@ -486,6 +522,7 @@ impl RevalidationRequest {
             authorization_generation,
             request_facts: None,
             workload_use: None,
+            model_grant_revision: None,
         }
     }
 
@@ -806,7 +843,15 @@ where
         let input_rejected = self.effect.validate_request(binding, &request).is_err();
         let acceptance = RecordAcceptance::new(key.clone(), owner_fence, invocation.acceptance().clone());
         let acceptance = match invocation.workload_use() {
-            Some(workload) => acceptance.with_workload_use(workload.to_audit()),
+            Some(workload) if workload.purpose == WorkloadPurpose::ModelInference => {
+                let Some(model) = workload.model_audit() else {
+                    return Ok(JournaledHttpOutcome::Denied(HttpInvocationDenial::Admission(
+                        AdmissionError::WrongUseMode,
+                    )));
+                };
+                acceptance.with_model_use(model)
+            }
+            Some(workload) => acceptance.with_workload_use(workload.files_audit()),
             None => acceptance,
         };
         let acceptance = if input_rejected {
@@ -833,7 +878,7 @@ where
             }
         };
 
-        let revalidation = RevalidationRequest::new(
+        let mut revalidation = RevalidationRequest::new(
             self.tenant.clone(),
             binding.grant.clone(),
             invocation.invocation_id().clone(),
@@ -842,6 +887,7 @@ where
         )
         .with_workload_use(invocation.workload_use())
         .with_request_facts(request_facts);
+        revalidation.model_grant_revision = binding.model_grant_revision();
         let authority = match self.revalidator.revalidate(revalidation).await {
             Ok(authority) => authority,
             Err(_) => {

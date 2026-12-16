@@ -145,7 +145,7 @@ impl ConnectionPermissionStreamId {
             Some(policy_subject::Subject::Workload(role)) => {
                 let role = role
                     .as_known()
-                    .filter(|role| *role == WorkloadRole::WORKLOAD_ROLE_FILES)
+                    .filter(|role| workload_purpose(*role).is_some())
                     .ok_or(ConnectionPermissionSubjectError::EmptySubject)?;
                 Ok(Self {
                     kind: "workload",
@@ -210,6 +210,14 @@ fn require_parent_subject(
     Ok(())
 }
 
+pub(crate) fn workload_purpose(role: WorkloadRole) -> Option<v1::WorkloadPurpose> {
+    match role {
+        WorkloadRole::Files => Some(v1::WorkloadPurpose::FileImport),
+        WorkloadRole::LlmGateway => Some(v1::WorkloadPurpose::ModelInference),
+        _ => None,
+    }
+}
+
 fn require_policy<'a>(
     subject: &PolicySubject,
     policy: &'a MessageField<v1::ConnectionPermissionPolicy, buffa::Inline<v1::ConnectionPermissionPolicy>>,
@@ -220,20 +228,20 @@ fn require_policy<'a>(
     if policy.permitted.is_empty() {
         return Err(ConnectionPermissionEvolveError::EmptyPolicy);
     }
-    let workload_subject = matches!(subject.subject.as_ref(), Some(policy_subject::Subject::Workload(_)));
-    let files_workload_subject = matches!(
-        subject.subject.as_ref(),
-        Some(policy_subject::Subject::Workload(role))
-            if role.as_known() == Some(WorkloadRole::WORKLOAD_ROLE_FILES)
-    );
+    let purpose = match subject.subject.as_ref() {
+        Some(policy_subject::Subject::Workload(role)) => Some(
+            role.as_known()
+                .and_then(workload_purpose)
+                .ok_or(ConnectionPermissionEvolveError::InvalidPermit)?,
+        ),
+        _ => None,
+    };
     for permit in &policy.permitted {
-        if (workload_subject && !files_workload_subject)
-            || (files_workload_subject != !permit.workload_purposes.is_empty())
-            || permit.workload_purposes.iter().any(|purpose| {
-                purpose
-                    .as_known()
-                    .is_none_or(|purpose| purpose == v1::WorkloadPurpose::WORKLOAD_PURPOSE_UNSPECIFIED)
-            })
+        if permit.workload_purposes.len() != usize::from(purpose.is_some())
+            || permit
+                .workload_purposes
+                .iter()
+                .any(|candidate| candidate.as_known() != purpose)
         {
             return Err(ConnectionPermissionEvolveError::InvalidPermit);
         }
@@ -242,6 +250,14 @@ fn require_policy<'a>(
             .as_option()
             .and_then(|target| target.target.as_ref())
             .ok_or(ConnectionPermissionEvolveError::InvalidPermit)?;
+        if purpose == Some(v1::WorkloadPurpose::ModelInference)
+            && (!matches!(target, v1::connection_target::Target::ConnectionId(_))
+                || permit.modes.len() != 1
+                || permit.modes[0].as_known() != Some(ConnectionUseMode::HttpProxy)
+                || !crate::connection_grants::workload::valid_model_permit_ceiling(permit.ceiling.as_option()))
+        {
+            return Err(ConnectionPermissionEvolveError::InvalidPermit);
+        }
         match target {
             v1::connection_target::Target::ConnectionId(id) if id.value.is_empty() => {
                 return Err(ConnectionPermissionEvolveError::InvalidPermit);

@@ -1258,7 +1258,7 @@ async fn native_recovery_resolves_the_pinned_custody_link_before_using_openbao()
         &AcceptAcquisition {
             stream_id: acquisition_stream.clone(),
             acquisition_ref: acquisition.clone(),
-            acceptance: AcquisitionAcceptance {
+            acceptance: AcquisitionEvidence {
                 r#use: MessageField::some(ConnectorCredentialUse {
                     binding: Some(connector_credential_use::Binding::HttpProxy(Box::new(
                         ProxyBindingRef {

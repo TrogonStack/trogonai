@@ -28,12 +28,15 @@ use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as stat
 
 use crate::cli::ProviderConnectionOperation;
 use crate::constants::{MAX_CONTROL_RECORD_BYTES, MAX_REGISTRATION_BYTES, NATS_TIMEOUT, VALIDATOR_TIMEOUT};
-use crate::model_request::{CredentialSource, ModelRequestError, Route, Settings, connect_operator, digest};
+use crate::model_request::{CredentialSource, ModelRequestError, Route, Settings, digest};
+use trogon_provider_gateway::operator::{OperatorError, connect_operator};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ProviderConnectionCliError {
     #[error(transparent)]
     Settings(#[from] ModelRequestError),
+    #[error(transparent)]
+    Operator(#[from] OperatorError),
     #[error("the command ID must be a non-nil UUID")]
     InvalidCommandId,
     #[error("could not read the provider connection registration")]

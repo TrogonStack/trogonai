@@ -32,11 +32,16 @@ use trogon_std::fs::SystemFs;
 async fn main() -> Result<(), error::Error> {
     let cli = cli::Cli::parse();
     if let Some(command) = cli.command {
-        // Keep the local CLI transport independent of application telemetry.
-        if !matches!(command, cli::Command::ServeClaude { .. }) {
+        if !matches!(
+            command,
+            cli::Command::ServeClaude { .. } | cli::Command::ServeLlm { .. }
+        ) {
             init_runtime();
         }
         let result: Result<(), error::Error> = match command {
+            cli::Command::ServeLlm { settings } => {
+                return trogon_provider_gateway::llm::serve(&settings).await.map_err(Into::into);
+            }
             cli::Command::ServeClaude { port } => return claude::run(port).await.map_err(Into::into),
             cli::Command::ServeProviderConsole {
                 origin,

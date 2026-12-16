@@ -17,7 +17,7 @@ fn request(grant: &ConnectionGrantRef) -> RevalidationRequest {
         grant_ref: grant.clone(),
         principal: workload_principal(),
         purpose: WorkloadPurpose::FileImport,
-        file_import_id: file_import_id(),
+        file_import_id: Some(file_import_id()),
         provider_account: Some(provider_account("T123")),
     };
     RevalidationRequest::for_test(

@@ -15,7 +15,7 @@ use trogonai_proto::connections::types::v1alpha1::{
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::secrets::broker::custody::v1alpha1::{CredentialRefreshRef, CustodyOperationRef};
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquisitionAcceptance, AcquisitionFailureReason, AcquisitionMethod, AcquisitionPurpose, AcquisitionRecipient,
+    AcquisitionEvidence, AcquisitionFailureReason, AcquisitionMethod, AcquisitionPurpose, AcquisitionRecipient,
     AcquisitionRef, CredentialReply, SealedCredentialReply, StoredOAuthGrant, acquisition_method, acquisition_purpose,
     credential_reply,
 };
@@ -61,7 +61,7 @@ fn request() -> CustodyMaterialRequest {
                 value: "custody-op".to_owned(),
             }),
         },
-        acceptance: AcquisitionAcceptance {
+        acceptance: AcquisitionEvidence {
             connection_ref: MessageField::some(ConnectionRef {
                 connection_id: MessageField::some(ConnectionId {
                     value: "connection-1".to_owned(),
@@ -511,7 +511,7 @@ impl ReplySealer for FakeReplySealer {
 
 fn recipient_request(public_key: &str) -> CustodyMaterialRequest {
     let mut request = request();
-    request.acceptance = AcquisitionAcceptance {
+    request.acceptance = AcquisitionEvidence {
         connection_ref: MessageField::some(ConnectionRef::default()),
         credential_role: MessageField::some(CredentialRoleName::default()),
         recipient: MessageField::some(AcquisitionRecipient {
@@ -528,7 +528,7 @@ fn recipient_request(public_key: &str) -> CustodyMaterialRequest {
         purpose: MessageField::some(AcquisitionPurpose {
             purpose: Some(acquisition_purpose::Purpose::Initial(Box::default())),
         }),
-        ..AcquisitionAcceptance::default()
+        ..AcquisitionEvidence::default()
     };
     request
 }

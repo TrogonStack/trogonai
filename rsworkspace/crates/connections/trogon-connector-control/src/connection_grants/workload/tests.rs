@@ -121,6 +121,7 @@ fn release() -> WorkloadReleaseFacts {
             value: "slack-api".to_owned(),
         },
         transport_profile: types::HttpTransportProfile::FiniteBufferedHttpsV1,
+        model: None,
         file_import_rules: vec![release_rule("/api/files.info")],
     }
 }

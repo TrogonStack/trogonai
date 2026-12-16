@@ -9,6 +9,9 @@ pub mod connection_audit_fact {
     pub enum Authorization {
         Granted(::buffa::alloc::boxed::Box<super::super::super::GrantedUse>),
         Workload(::buffa::alloc::boxed::Box<super::super::super::WorkloadUse>),
+        ModelInference(
+            ::buffa::alloc::boxed::Box<super::super::super::ModelInferenceUse>,
+        ),
         IdentityProbe(
             ::buffa::alloc::boxed::Box<
                 super::super::super::super::super::types::v1alpha1::AuthorizationAttemptRef,
@@ -35,6 +38,17 @@ pub mod connection_audit_fact {
     impl From<super::super::super::WorkloadUse>
     for ::core::option::Option<Authorization> {
         fn from(v: super::super::super::WorkloadUse) -> Self {
+            Self::Some(Authorization::from(v))
+        }
+    }
+    impl From<super::super::super::ModelInferenceUse> for Authorization {
+        fn from(v: super::super::super::ModelInferenceUse) -> Self {
+            Self::ModelInference(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::ModelInferenceUse>
+    for ::core::option::Option<Authorization> {
+        fn from(v: super::super::super::ModelInferenceUse) -> Self {
             Self::Some(Authorization::from(v))
         }
     }
@@ -69,6 +83,9 @@ pub mod connection_audit_fact {
                 }
                 Self::Workload(v) => {
                     map.serialize_entry("workload", &**v)?;
+                }
+                Self::ModelInference(v) => {
+                    map.serialize_entry("modelInference", &**v)?;
                 }
                 Self::IdentityProbe(v) => {
                     map.serialize_entry("identityProbe", &**v)?;

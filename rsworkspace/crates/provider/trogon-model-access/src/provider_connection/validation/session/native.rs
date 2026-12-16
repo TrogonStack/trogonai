@@ -16,6 +16,18 @@ pub(crate) struct NativeTarget {
     pub id: Uuid,
 }
 
+impl NativeTarget {
+    fn invocation(&self, count: bool) -> Uuid {
+        let domain = if count {
+            b"trogonai.native.messages.count.v1".as_slice()
+        } else {
+            b"trogonai.native.messages.generate.v1".as_slice()
+        };
+        // The relay journal scopes invocation IDs to the grant and binding.
+        CommandId::derive(&self.id, domain).as_uuid()
+    }
+}
+
 fn interrupted() -> HttpError {
     HttpError::Transport {
         message: "managed stream interrupted".into(),
@@ -72,13 +84,7 @@ where
                 {
                     return Err(TurnError::Denied);
                 }
-                let domain = if request.count {
-                    b"trogonai.native.messages.count.v1".as_slice()
-                } else {
-                    b"trogonai.native.messages.generate.v1".as_slice()
-                };
-                // The relay journal scopes invocation IDs to the grant and binding.
-                let id = CommandId::derive(&target.id, domain).as_uuid();
+                let id = target.invocation(request.count);
                 let reply = oauth
                     .relay
                     .native(id, request)
@@ -96,6 +102,38 @@ where
                 Some(chunk) => Ok(Some((chunk?, (grant, body)))),
                 None => {
                     grant.revalidate().await.map_err(|_| interrupted())?;
+                    Ok(None)
+                }
+            }
+        });
+        Ok(NativeReply::Stream(Box::pin(guarded)))
+    }
+}
+
+impl oauth::GatewayAccount {
+    pub(crate) async fn dispatch(
+        &self,
+        caller: &Caller,
+        target: NativeTarget,
+        request: NativeRequest,
+    ) -> Result<NativeReply, TurnError> {
+        let relay = self
+            .authorize(caller, &target.project, &target.connection, target.revision, &request)
+            .await
+            .map_err(|_| TurnError::Denied)?;
+        let reply = relay
+            .native(target.invocation(request.count), request)
+            .await
+            .map_err(|_| TurnError::OutcomeUnknown)?;
+        self.check().await.map_err(|_| TurnError::OutcomeUnknown)?;
+        let NativeReply::Stream(body) = reply else {
+            return Ok(reply);
+        };
+        let guarded = stream::try_unfold((self.clone(), body), |(account, mut body)| async move {
+            match body.next().await {
+                Some(chunk) => Ok(Some((chunk?, (account, body)))),
+                None => {
+                    account.check().await.map_err(|_| interrupted())?;
                     Ok(None)
                 }
             }

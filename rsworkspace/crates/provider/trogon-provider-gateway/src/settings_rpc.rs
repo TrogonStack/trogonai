@@ -1,33 +1,14 @@
 //! Deployment policy and process lifecycle for the settings workers.
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use serde::de::DeserializeOwned;
-use tokio::io::AsyncReadExt;
 use trogon_nats::NatsConfig;
 use trogon_std::env::SystemEnv;
 
-use crate::constants::MAX_ACCESS_BYTES;
-use crate::model_request::connect_operator;
 pub(crate) use trogon_model_access::provider_connection::settings_rpc::{
     Caller, Operation, SettingsError, command_id, fault, serve, unavailable,
 };
-
-pub(crate) async fn load_policy<T: DeserializeOwned>(path: &Path) -> Result<T, SettingsError> {
-    let mut file = tokio::fs::File::open(path)
-        .await
-        .map_err(|_| SettingsError::Policy)?
-        .take(MAX_ACCESS_BYTES + 1);
-    let mut text = String::new();
-    if file
-        .read_to_string(&mut text)
-        .await
-        .map_err(|_| SettingsError::Policy)?
-        > MAX_ACCESS_BYTES as usize
-    {
-        return Err(SettingsError::Policy);
-    }
-    toml::from_str(&text).map_err(|_| SettingsError::Policy)
-}
+use trogon_provider_gateway::operator::connect_operator;
+pub(crate) use trogon_provider_gateway::operator::load_policy;
 
 pub(crate) async fn run(
     access: PathBuf,

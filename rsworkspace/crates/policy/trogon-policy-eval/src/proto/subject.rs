@@ -31,6 +31,7 @@ impl TryFrom<&proto::PolicySubject> for Subject {
                     ProtoWorkloadRole::WORKLOAD_ROLE_AGENT => WorkloadRole::Agent,
                     ProtoWorkloadRole::WORKLOAD_ROLE_SUPERVISOR => WorkloadRole::Supervisor,
                     ProtoWorkloadRole::WORKLOAD_ROLE_FILES => WorkloadRole::Files,
+                    ProtoWorkloadRole::WORKLOAD_ROLE_LLM_GATEWAY => WorkloadRole::LlmGateway,
                 };
                 Ok(Self::Workload(role))
             }

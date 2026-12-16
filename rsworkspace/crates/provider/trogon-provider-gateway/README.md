@@ -1,12 +1,14 @@
-# Model Access operator and Console reference
+# LLM Gateway and Model Access commands
 
-The existing `trogon-provider-gateway` executable hosts the Console relay,
+Use `trogonai-llm-gateway serve` to run the standalone LLM Gateway.
+The `trogon-provider-gateway` executable hosts the Console relay,
 operator commands and NATS adapters for [Model Access](../trogon-model-access/README.md).
 Its name is retained for deployment compatibility. The separate
 [webhook gateway](../../platform/trogon-gateway/README.md) handles inbound
 events only and has no role in provider enrollment, validation or inference.
 
-The default HTTP listener serves operational endpoints. For Claude Code
+The default `trogon-provider-gateway` listener serves operational endpoints. For a managed
+personal account, [run the standalone LLM Gateway](#run-the-standalone-llm-gateway). For Claude Code
 on your own computer, see [Route Claude CLI through Model Access](#route-claude-cli-through-model-access).
 The `model-request` command
 runs one operator-scoped OpenAI Responses stream through an active Provider
@@ -61,6 +63,130 @@ Readiness changes before graceful shutdown starts draining in-flight requests.
 Operational paths are unauthenticated and create no server spans. The server
 stops accepting connections when draining starts. `/`, `/healthz`, `/metrics`,
 inference and management paths return `404`.
+
+## Run the standalone LLM Gateway
+
+Use `trogonai-llm-gateway serve` to serve one managed personal account on IPv4 loopback.
+The client sends native Messages requests to the gateway. The gateway signs
+each request for the Connector relay. The relay requests credentials from
+the broker and sends the request to the approved provider. No Harness, agent
+Session, or Claude CLI process is needed to run the gateway.
+
+### Test locally without a provider account
+
+From the repository root, run the process test to start the gateway with
+temporary TLS NATS history and a simulated HTTPS relay. The test checks
+client authentication, native streaming, token counts and shutdown after
+account disconnect. It shuts down its local services when it finishes.
+It makes no provider calls and does not exercise the deployed OAuth broker.
+
+```sh
+mise exec -- bazel test --test_output=errors --test_arg=standalone_binary \
+  //rsworkspace/crates/provider/trogon-provider-gateway:trogon-provider-gateway_process_test
+```
+
+### Prepare the deployment
+
+- Connect the person's OAuth account through [Provider Settings](#enable-personal-oauth).
+  Record its Connector project, connection ID, stream revision and ProviderApp.
+  Use an active user account with a verified fingerprint, account claim and
+  a single OAuth credential binding.
+- Register the gateway replica and its Ed25519 confirmation key. Configure
+  the relay's `llm_gateway_keys` with the approved `principal` and `public_jwk`.
+  Keep Session keys in `confirmation_jwks`. The relay reads these registrations
+  at startup. Update the snapshot and restart it when keys change. Set the
+  relay's `tenant` to the hierarchy node and `broker.tenant_account` to the
+  corresponding NATS account when those identifiers differ.
+- Have the owner authorize the exact connection for `LLM_GATEWAY` and
+  `MODEL_INFERENCE`. Use HTTP proxy mode and
+  [the model SSE profile](../../../../docs/reference/connector-http-transport.md#model-sse-profile).
+  Allow POST for each required path in the release and permit. Configure the
+  workload's egress permission for the same provider host and port.
+- Issue an activated grant through Connector control. The deployment must
+  implement `ModelInferenceAccess` for current registration and owner access,
+  use `ModelInferenceGrantAuthority`, and renew the grant before its deadline
+  (at most 300 seconds). Grant writing belongs to the control service.
+- Start the broker with `SecretsService::run_with_gateway_stored_oauth`,
+  live personal project access, and configured custody and refresh inputs.
+  The default Secrets binary lacks those deployment adapters. The gateway
+  cannot enroll an account or refresh OAuth on its own.
+- Configure authenticated TLS access to the tenant's NATS deployment with
+  `NATS_URL`, `NATS_CA` and the workload's authentication settings. Allow
+  protected history reads, filtered consumer creation, fetch and cleanup,
+  and metadata access to the named streams and KV buckets. Keep grant and
+  connection writes out of the gateway identity.
+
+### Start the listener
+
+Give the client a separate random 32-byte bearer encoded as unpadded
+base64url. Put only the hex SHA-256 digest of the encoded ASCII string in
+the operator-owned TOML. Supply the replica's raw 32-byte Ed25519 seed in
+an absolute, owner-only file. Keep both credentials out of logs and command
+arguments. Replace the example identifiers, revision and expiry with the
+approved deployment values.
+
+```toml
+port = 8319
+tenant_account = "<tenant NATS account public key>"
+person = "<owner principal ID>"
+bearer_sha256 = "<64 hex digits>"
+expires_unix_seconds = 1893456000
+confirmation_seed_file = "/run/credentials/gateway/confirmation"
+
+[account]
+tenant_node = "tenant"
+spiffe_id = "spiffe://example.test/gateway/one"
+project = "project"
+connection = "personal"
+revision = 2
+provider_app = "app"
+grant = "grant"
+relay_origin = "https://relay.example.invalid"
+upstream_host = "api.example.invalid"
+model = "claude-sonnet-4-6"
+
+[history]
+grants_stream = "GRANTS"
+grants_snapshots = "GRANT_SNAPSHOTS"
+grants_prefix = "grants"
+connections_stream = "ACCOUNTS"
+connections_snapshots = "ACCOUNTS_SNAPSHOTS"
+projections = "PROJECTIONS"
+catalog_prefix = "catalog"
+app_prefix = "apps"
+connection_prefix = "connections"
+```
+
+For a private relay CA, set `account.relay_ca_pem` to its PEM certificate.
+This replaces public trust roots for the relay connection only.
+
+```sh
+trogonai-llm-gateway serve --settings /etc/trogonai/llm.toml
+```
+
+Both executables ship in the `trogon-provider-gateway` Cargo package.
+From `rsworkspace`, run the gateway with
+`cargo run -p trogon-provider-gateway --bin trogonai-llm-gateway -- serve --settings /etc/trogonai/llm.toml`.
+The provider image keeps its existing entrypoint. To run the standalone
+gateway, set the entrypoint to `/usr/local/bin/trogonai-llm-gateway` and
+pass `serve --settings /etc/trogonai/llm.toml`.
+
+Existing deployments can keep using `trogon-provider-gateway serve-llm`
+with the same settings. Both commands start the same listener and report
+the telemetry service name `trogonai-llm-gateway`. Start only one per port.
+
+Once the listener starts, point the client at `http://127.0.0.1:8319` and
+use the local bearer. Follow the [native request contract](../trogon-model-access/README.md#native-passthrough)
+for streaming, JSON and token counts. No account headers are required.
+`HEAD /api/hello` checks the local listener only. The first authenticated
+request exercises the relay, broker and provider.
+
+The listener rechecks the grant and account before dispatch, after receiving
+the response, at stream completion and periodically while serving. It exits
+when the local bearer expires or authority is withdrawn or unavailable.
+A changed connection revision or grant requires a fresh approved selection.
+Renewing only the grant expiry lets the next request use the new deadline.
+The gateway never automatically retries an interrupted request.
 
 ## Route Claude CLI through Model Access
 

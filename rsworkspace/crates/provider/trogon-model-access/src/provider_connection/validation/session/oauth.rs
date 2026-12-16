@@ -3,6 +3,8 @@
 //! of the signed Session plan. The broker alone manages token versions.
 mod grant;
 mod relay;
+mod workload;
+pub use workload::{GatewayAccount, GatewaySelection};
 
 pub(super) use relay::OAuthReply;
 #[cfg(test)]

@@ -8,4 +8,7 @@ mod guest_artifacts;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_registration;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_gateway;
+
 pub mod provider_connection;

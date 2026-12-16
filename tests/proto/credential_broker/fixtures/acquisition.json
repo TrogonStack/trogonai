@@ -86,6 +86,164 @@
         }
       }
     },
+    "model_accepted": {
+      "type": "trogonai.secrets.broker.v1alpha1.AcquisitionEvent",
+      "payload": {
+        "modelAccepted": {
+          "acquisitionRef": {
+            "tenantId": {
+              "value": "tenant-example"
+            },
+            "resourceParent": {
+              "projectId": {
+                "value": "execution"
+              }
+            },
+            "acquisitionId": {
+              "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            }
+          },
+          "acceptance": {
+            "use": {
+              "httpProxy": {
+                "grantRef": {
+                  "resourceParent": {
+                    "projectId": {
+                      "value": "execution"
+                    }
+                  },
+                  "grantId": {
+                    "value": "grant-1"
+                  }
+                },
+                "bindingId": {
+                  "value": "header-auth"
+                }
+              }
+            },
+            "connectionRef": {
+              "resourceParent": {
+                "projectId": {
+                  "value": "execution"
+                }
+              },
+              "connectionId": {
+                "value": "connection-1"
+              },
+              "configurationDigest": {
+                "algorithm": "sha256",
+                "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+              },
+              "connectorReleaseRef": {
+                "resourceParent": {
+                  "connectorId": {
+                    "value": "example"
+                  }
+                },
+                "releaseId": {
+                  "value": "release-1"
+                },
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              }
+            },
+            "authorizationGeneration": "1",
+            "credentialRole": {
+              "value": "api-access"
+            },
+            "destination": {
+              "host": "api.example.invalid",
+              "port": 443
+            },
+            "method": {
+              "storedOauth": {
+                "providerAppRef": {
+                  "providerAppId": {
+                    "value": "app-1"
+                  },
+                  "resourceParent": {
+                    "project": {
+                      "projectId": {
+                        "value": "custody"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "recipient": {
+              "principalId": {
+                "value": "relay-service"
+              },
+              "registrationRevision": "1",
+              "recoveryFence": "1",
+              "replyKeySha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            },
+            "correlationId": {
+              "value": "audit-1"
+            },
+            "invocationId": {
+              "value": "invocation-1"
+            },
+            "requestDigest": {
+              "algorithm": "sha256",
+              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            },
+            "deadline": "2030-01-01T00:00:00Z",
+            "purpose": {
+              "initial": {}
+            },
+            "permitRef": {
+              "kind": 6,
+              "subject": {
+                "workload": 5
+              },
+              "streamRevision": "2"
+            },
+            "egressPolicyRef": {
+              "kind": "POLICY_RULE_KIND_EGRESS_PERMISSION",
+              "subject": {
+                "workload": 5
+              },
+              "streamRevision": "3"
+            },
+            "workloadUse": {
+              "grantRef": {
+                "resourceParent": {
+                  "projectId": {
+                    "value": "execution"
+                  }
+                },
+                "grantId": {
+                  "value": "grant-1"
+                }
+              },
+              "principal": {
+                "role": 5,
+                "tenant": "tenant-example",
+                "project": "execution",
+                "spiffeId": "spiffe://example.test/llm/replica"
+              },
+              "purpose": 2
+            },
+            "delegatedUse": {
+              "owner": {
+                "value": "person"
+              },
+              "delegatingPermitRef": {
+                "kind": 6,
+                "subject": {
+                  "workload": 5
+                },
+                "streamRevision": "2"
+              }
+            }
+          }
+        }
+      }
+    },
     "access": {
       "type": "trogonai.secrets.broker.v1alpha1.AcquiredAccessMetadata",
       "payload": {
@@ -127,6 +285,71 @@
     }
   },
   "cases": [
+    {
+      "name": "model inference records a workload holder and delegation",
+      "template": "model_accepted"
+    },
+    {
+      "name": "a workload cannot also claim a Session",
+      "template": "model_accepted",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/modelAccepted/acceptance/grantedUse",
+          "value": {
+            "sessionId": {
+              "value": "session-1"
+            },
+            "executionAttemptId": "attempt-1",
+            "planDigest": {
+              "algorithm": "sha256",
+              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            },
+            "grantRef": {
+              "resourceParent": {
+                "projectId": {
+                  "value": "execution"
+                }
+              },
+              "grantId": {
+                "value": "grant-1"
+              }
+            }
+          }
+        }
+      ],
+      "violations": [
+        "exactly one admitted holder must identify the same grant"
+      ]
+    },
+    {
+      "name": "a model acquisition rejects a different tenant",
+      "template": "model_accepted",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/modelAccepted/acquisitionRef/tenantId/value",
+          "value": "other"
+        }
+      ],
+      "violations": [
+        "model acquisition must match the workload tenant and project"
+      ]
+    },
+    {
+      "name": "legacy Session acceptance requires its grant",
+      "template": "accepted",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/accepted/acceptance/grantedUse"
+        }
+      ],
+      "failure_phase": "parse",
+      "violations": [
+        "required field trogonai.secrets.broker.v1alpha1.AcquisitionAcceptance.granted_use not set"
+      ]
+    },
     { "name": "acceptance preserves separate execution and custody projects", "template": "accepted" },
     {
       "name": "static acquisition pins the connection role binding generation",

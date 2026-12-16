@@ -927,6 +927,55 @@
           "fieldPath": []
         }
       ]
+    },
+    {
+      "name": "LLM Gateway model inference is valid",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/workload/principal/role",
+          "value": 5
+        },
+        {
+          "op": "replace",
+          "path": "/workload/purpose",
+          "value": 2
+        },
+        {
+          "op": "remove",
+          "path": "/workload/providerAccount"
+        },
+        {
+          "op": "replace",
+          "path": "/proxyBinding/transportProfile",
+          "value": 2
+        },
+        {
+          "op": "replace",
+          "path": "/admittingPermitRef/subject",
+          "value": {
+            "workload": 5
+          }
+        }
+      ]
+    },
+    {
+      "name": "LLM Gateway rejects a mixed workload purpose",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/workload/principal/role",
+          "value": 5
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "workload_holder.files_purpose",
+          "fieldPath": [{"fieldName": "workload"}]
+        }
+      ]
     }
   ]
 }

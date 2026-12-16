@@ -18,6 +18,7 @@ use trogonai_proto::connections::catalog::v1alpha1::{ProxyProfile, credential_in
 use trogonai_proto::connections::types::v1alpha1::{
     CredentialRoleName, HttpRequestRestrictions, HttpTransportProfile, ProxyBinding,
 };
+use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use zeroize::Zeroizing;
 
 use super::http_admission::HttpAdmissionRequest;
@@ -30,7 +31,7 @@ use super::journaled_http::{
     PinnedHttpRequest, ProviderResponseObservation, SendAuthorization,
 };
 use super::linear_response_policy::{LinearResponsePolicy, LinearResponsePolicyError, requires_linear_policy};
-use crate::acquisition::VerifiedCredential;
+use crate::acquisition::{CredentialMaterial, VerifiedCredential};
 
 #[derive(Debug, thiserror::Error)]
 pub enum HttpEffectError {
@@ -379,6 +380,11 @@ impl HttpEffect {
         request: &PreparedProviderRequest,
         credential: &VerifiedCredential,
     ) -> Result<(PreparedProviderRequest, InjectedSecret), HttpEffectError> {
+        if binding.workload_purpose() == Some(WorkloadPurpose::ModelInference)
+            && !matches!(credential.material(), CredentialMaterial::AccessCredential(_))
+        {
+            return Err(HttpEffectError::CredentialPlacement);
+        }
         if credential.valid_until() <= SystemTime::now() {
             return Err(HttpEffectError::CredentialExpired);
         }

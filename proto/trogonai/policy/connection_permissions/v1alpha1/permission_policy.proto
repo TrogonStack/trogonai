@@ -10,10 +10,11 @@ import "trogonai/connections/types/v1alpha1/proxy.proto";
 import "trogonai/projects/projects/v1alpha1/identity.proto";
 
 // The declared purpose for which a workload may use a connection under a
-// permit (ADR#0109). FILE_IMPORT is the only purpose in version 1.
+// permit (ADR#0109). Each workload role has a distinct purpose.
 enum WorkloadPurpose {
   WORKLOAD_PURPOSE_UNSPECIFIED = 0;
   WORKLOAD_PURPOSE_FILE_IMPORT = 1;
+  WORKLOAD_PURPOSE_MODEL_INFERENCE = 2;
 }
 
 // Every connection whose custody project is this project. It matches
