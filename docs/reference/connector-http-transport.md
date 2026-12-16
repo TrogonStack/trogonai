@@ -31,7 +31,15 @@ requires a Session attempt and an OAuth authorization code connection
 with bearer injection. Workload grants, file imports and buffered
 response policies cannot select it.
 
-The relay accepts HTTP 200 with `text/event-stream` and optional UTF-8
+A Messages binding can also allow a finite signed POST to
+`/v1/messages/count_tokens` without a query. It requires
+`Accept: application/json`, `Content-Type: application/json` and
+`anthropic-version: 2023-06-01`. The body contains only the model and
+one user message with up to 3 KiB of nonblank text. The relay buffers
+the JSON reply under the finite response limits. Model Access accepts
+only a confirmed upstream HTTP 200 with one integer `input_tokens` field.
+
+For generation, the relay accepts HTTP 200 with `text/event-stream` and optional UTF-8
 charset. It checks complete lines for literal credential echoes before
 forwarding them. A bounded queue applies backpressure. The same total
 deadline, byte limits, concurrency and content coding rules apply as

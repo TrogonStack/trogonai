@@ -1,6 +1,8 @@
 //! Signed-in text turns for a host-owned Ready Session. The deployment
 //! selects the Session, driver and Wasm release. No request can name them.
 
+mod client;
+pub use client::MessagesEndpoint;
 mod storage;
 pub use storage::SessionStorage;
 
@@ -145,7 +147,7 @@ pub struct SessionWorker<S, A, C, E, L> {
 }
 
 struct Slot<W, L> {
-    worker: Mutex<W>,
+    worker: Arc<Mutex<W>>,
     live: Arc<L>,
 }
 
@@ -161,7 +163,7 @@ impl<W, L: SessionAdmissionLease> Turns<W, L> {
             return Err(SettingsError::Policy);
         };
         entry.insert(Slot {
-            worker: Mutex::new(worker),
+            worker: Arc::new(Mutex::new(worker)),
             live,
         });
         Ok(())
@@ -188,7 +190,7 @@ fn failure(error: TurnError) -> ServiceFault {
     }
 }
 
-impl<S, A, C, E, L> Operation for Turns<SessionWorker<S, A, C, E, L>, CombinedLease<L::Lease, ApprovalLease>>
+impl<S, A, C, E, L> Operation for Arc<Turns<SessionWorker<S, A, C, E, L>, CombinedLease<L::Lease, ApprovalLease>>>
 where
     E: ReadyEvidenceReader + 'static,
     L: ReadyLaunchAuthority + 'static,
@@ -258,6 +260,7 @@ impl<L> Drop for Lifetime<L> {
 
 pub(crate) struct Installed<L> {
     service: async_nats::service::Service,
+    messages: Option<(tokio::net::TcpListener, axum::Router)>,
     lifetimes: Vec<Lifetime<L>>,
     stopped: tokio_util::sync::DropGuard,
 }
@@ -273,12 +276,20 @@ impl<L: SessionAdmissionLease> Installed<L> {
             }
             drop(lifetime);
         }));
-        tokio::select! {
-            () = shutdown => {},
-            _ = retired => {},
-        }
+        let http = async {
+            match self.messages {
+                Some((listener, router)) => axum::serve(listener, router).await.map_err(|_| SettingsError::Serve),
+                None => std::future::pending().await,
+            }
+        };
+        let result = tokio::select! {
+            () = shutdown => Ok(()),
+            _ = retired => Ok(()),
+            result = http => result,
+        };
         drop(self.stopped);
-        self.service.stop().await.map_err(|_| SettingsError::Serve)
+        self.service.stop().await.map_err(|_| SettingsError::Serve)?;
+        result
     }
 }
 
@@ -307,6 +318,26 @@ where
         nats: &NatsConfig,
         shutdown: impl Future<Output = ()>,
     ) -> Result<(), SettingsError> {
+        Self::run_endpoints(workers, nats, None, shutdown).await
+    }
+
+    /// Serve the authenticated local Messages API and the existing Session RPC.
+    /// Both surfaces share one admission lease and busy lock per account.
+    pub async fn run_many_with_messages(
+        workers: Vec<Self>,
+        nats: &NatsConfig,
+        endpoint: MessagesEndpoint,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<(), SettingsError> {
+        Self::run_endpoints(workers, nats, Some(endpoint), shutdown).await
+    }
+
+    async fn run_endpoints(
+        workers: Vec<Self>,
+        nats: &NatsConfig,
+        endpoint: Option<MessagesEndpoint>,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<(), SettingsError> {
         let Ok(NatsTls::Enabled { client_cert, .. }) = &nats.tls else {
             return Err(SettingsError::Connection);
         };
@@ -316,15 +347,25 @@ where
         let client = trogon_nats::connect_once(nats, nats.auth.clone(), settings_rpc::NATS_TIMEOUT)
             .await
             .map_err(|_| SettingsError::Connection)?;
-        Self::install(workers, &client).await?.run_until(shutdown).await
+        Self::install(workers, &client, endpoint)
+            .await?
+            .run_until(shutdown)
+            .await
     }
 
     pub(crate) async fn install(
         workers: Vec<Self>,
         client: &async_nats::Client,
+        endpoint: Option<MessagesEndpoint>,
     ) -> Result<Installed<CombinedLease<L::Lease, ApprovalLease>>, SettingsError> {
         let first = &workers.first().ok_or(SettingsError::Policy)?.access;
         if first.reader.kind() != PrincipalKind::Person
+            || endpoint.as_ref().is_some_and(|local| {
+                !local.belongs_to(first)
+                    || !workers
+                        .iter()
+                        .any(|worker| worker.routes.supports_messages(&worker.access.model))
+            })
             || workers
                 .iter()
                 .any(|worker| worker.access.tenant != first.tenant || worker.access.reader != first.reader)
@@ -359,8 +400,11 @@ where
         for lifetime in &lifetimes {
             lifetime.live.require_live().map_err(|_| SettingsError::Policy)?;
         }
+        let turns = Arc::new(turns);
+        let messages = endpoint.map(|local| local.attach(turns.clone()));
         let service = settings_rpc::serve_on(client, turns, &prefix).await?;
         Ok(Installed {
+            messages,
             service,
             lifetimes,
             stopped: stopped.drop_guard(),

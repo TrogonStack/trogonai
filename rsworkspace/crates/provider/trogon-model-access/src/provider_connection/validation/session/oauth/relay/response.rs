@@ -43,11 +43,7 @@ fn trusted_response(reply: &RelayFetchResponse) -> bool {
     upstream && json
 }
 
-pub(super) fn assistant_text(
-    reply: RelayFetchResponse,
-    expected_model: &str,
-    protocol: PersonalProtocol,
-) -> Result<ProviderCompletion, RelayError> {
+fn upstream_json(reply: RelayFetchResponse) -> Result<Value, RelayError> {
     if reply.status() != 200 || reply.body().len() > MAX_RESPONSE_BYTES || !trusted_response(&reply) {
         return Err(RelayError::Response);
     }
@@ -55,7 +51,24 @@ pub(super) fn assistant_text(
     if !is_strict_document(body) {
         return Err(RelayError::Response);
     }
-    let response: Value = serde_json::from_str(body).map_err(|_| RelayError::Response)?;
+    serde_json::from_str(body).map_err(|_| RelayError::Response)
+}
+
+pub(super) fn input_tokens(reply: RelayFetchResponse) -> Result<u64, RelayError> {
+    upstream_json(reply)?
+        .as_object()
+        .filter(|fields| fields.len() == 1)
+        .and_then(|fields| fields.get("input_tokens"))
+        .and_then(Value::as_u64)
+        .ok_or(RelayError::Response)
+}
+
+pub(super) fn assistant_text(
+    reply: RelayFetchResponse,
+    expected_model: &str,
+    protocol: PersonalProtocol,
+) -> Result<ProviderCompletion, RelayError> {
+    let response = upstream_json(reply)?;
     match protocol {
         PersonalProtocol::Messages => messages::decode_response(&response, expected_model).ok_or(RelayError::Response),
         PersonalProtocol::Responses => responses_completion(&response, expected_model),

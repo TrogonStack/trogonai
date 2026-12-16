@@ -43,6 +43,8 @@ pub struct TurnRequest<'a> {
 pub struct TurnReply {
     pub model: String,
     pub text: String,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -210,6 +212,64 @@ where
         Ok(())
     }
 
+    pub(crate) fn supports_messages(&self, model: &str) -> bool {
+        self.oauth.as_ref().is_some_and(|oauth| {
+            oauth.route.protocol == oauth::PersonalProtocol::Messages
+                && oauth.route.streaming()
+                && oauth.route.model == model
+        })
+    }
+
+    /// Count the same canonical input without starting a turn or recording prompt history.
+    pub(crate) async fn count_tokens<S, A, C>(
+        self: &Arc<Self>,
+        runtime: &Arc<SessionRuntime<S, A, C>>,
+        access: &ApprovedPrimaryAccess,
+        caller: &Caller,
+        request: TurnRequest<'_>,
+        host: &TurnHost,
+    ) -> Result<u64, TurnError>
+    where
+        S: StreamRead<SessionKey>,
+        A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
+        C: SessionFactCodec,
+    {
+        if caller.person.kind() != trogon_identity_types::PrincipalKind::Person
+            || caller.tenant != self.tenant
+            || caller.tenant != access.tenant
+            || caller.person != access.reader
+            || !self.supports_messages(&access.model)
+            || host.installed_driver != access.driver
+            || host.audience != access.audience
+        {
+            return Err(TurnError::Denied);
+        }
+        let oauth = self.oauth.as_ref().ok_or(TurnError::Denied)?;
+        let digest = wire::Digest {
+            algorithm: "sha256".into(),
+            value: access.plan_digest.to_vec(),
+        };
+        let grant = self
+            .issue_primary(runtime, &caller.person, &access.key, &access.attempt, &digest, access)
+            .await?;
+        grant
+            .during_turn(async {
+                let current = grant.revalidate().await?;
+                self.check_turn_route(&current, request).await?;
+                if !host.supervisor.confirms(&current).await {
+                    return Err(TurnError::Denied);
+                }
+                let count = oauth
+                    .relay
+                    .count_tokens(request.id, &access.model, request.text)
+                    .await
+                    .map_err(|_| TurnError::Unavailable)?;
+                self.check_turn_route(&grant.revalidate().await?, request).await?;
+                Ok(count)
+            })
+            .await?
+    }
+
     /// The delivery callback can drive the approved backend, but its return
     /// value cannot supply assistant text or attest to a durable completion.
     pub async fn execute_turn<S, A, C, F, Fut>(
@@ -368,6 +428,8 @@ where
                 Ok(TurnReply {
                     model,
                     text: text.clone(),
+                    input_tokens: completion.message.usage.input_tokens,
+                    output_tokens: completion.message.usage.output_tokens,
                 })
             })
             .await?

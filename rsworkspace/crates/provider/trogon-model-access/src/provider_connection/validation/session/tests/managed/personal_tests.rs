@@ -25,6 +25,7 @@ struct Fixture {
     connection: Connection,
     grant: std::sync::Mutex<ConnectionGrant>,
     requests: AtomicUsize,
+    counts: AtomicUsize,
     protocol: PersonalProtocol,
 }
 
@@ -142,7 +143,25 @@ impl oauth::StreamTransport for Transport {
 impl RelayTransport for Transport {
     type Error = oauth::RelayError;
     async fn send(&self, request: SignedRelayRequest) -> Result<RelayFetchResponse, Self::Error> {
-        let response = self.check(request, false);
+        let response = if request.url().ends_with("/v1/messages/count_tokens") {
+            assert_eq!(self.0.protocol, PersonalProtocol::Messages);
+            assert!(
+                request
+                    .headers()
+                    .iter()
+                    .all(|(name, _)| !name.eq_ignore_ascii_case("authorization"))
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(request.body()).unwrap(),
+                json!({
+                    "model":MESSAGES_MODEL,"messages":[{"role":"user","content":"hello"}]
+                })
+            );
+            self.0.counts.fetch_add(1, Ordering::SeqCst);
+            json!({"input_tokens":3})
+        } else {
+            self.check(request, false)
+        };
         Ok(RelayFetchResponse::new(
             200,
             vec![
@@ -412,6 +431,7 @@ async fn run(guest: Option<Arc<ManagedComponent>>, protocol: PersonalProtocol, s
         connection: current,
         grant: std::sync::Mutex::new(grant),
         requests: AtomicUsize::new(0),
+        counts: AtomicUsize::new(0),
         protocol,
     });
     let relay = OAuthRelay::with_transport(
@@ -459,6 +479,10 @@ async fn run(guest: Option<Arc<ManagedComponent>>, protocol: PersonalProtocol, s
     assert!(session.verify(&routes).await.unwrap().credential().is_none());
     grants::harness::turn::check(&session, &routes, &policy, &custody).await;
     assert_eq!(fixture.requests.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        fixture.counts.load(Ordering::SeqCst),
+        usize::from(session.guest.is_some() && streaming && protocol == PersonalProtocol::Messages)
+    );
     fixture.grant.lock().unwrap().lifecycle = grants_v1::ConnectionGrantLifecycle::Revoked.into();
     assert!(matches!(
         session.verify(&routes).await,

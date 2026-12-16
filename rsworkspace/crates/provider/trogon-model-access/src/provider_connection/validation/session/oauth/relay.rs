@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
+use tokio::time::Instant;
 use trogon_connector_relay::SignedRelayRequest;
 use trogon_connector_relay::{RelayConfirmationKey, RelayFetch, RelayFetchClient, RelayFetchResponse, RelayTransport};
 use trogonai_harness_contracts::provider::EventStream;
@@ -24,6 +25,7 @@ use super::super::{
     invocation::PrimaryInvocation,
 };
 use super::PersonalProtocol;
+use crate::provider_connection::constants::MAX_TURN_PROMPT_BYTES;
 use transport::OneShotHttps;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -43,6 +45,14 @@ pub enum RelayError {
 pub(in crate::provider_connection::validation::session) enum OAuthReply {
     Complete(Box<ProviderCompletion>),
     Streaming(EventStream),
+}
+
+enum Operation {
+    Generate {
+        protocol: PersonalProtocol,
+        streaming: bool,
+    },
+    CountTokens,
 }
 
 pub(in crate::provider_connection::validation::session) trait StreamTransport:
@@ -190,36 +200,12 @@ impl OAuthRelay {
         invocation
             .check_oauth(model, protocol, streaming)
             .map_err(|_| RelayError::Request)?;
-        let now = SystemTime::now();
-        let (created_at, expires_at) = proof_window(now, self.expires_at)?;
-        let media = if streaming {
-            "text/event-stream"
-        } else {
-            "application/json"
-        };
-        let mut headers = vec![("accept".to_owned(), media.to_owned())];
-        if protocol == PersonalProtocol::Messages {
-            headers.push(("anthropic-version".to_owned(), ANTHROPIC_VERSION.to_owned()));
-        }
-        let request = RelayFetch {
-            grant_ref: self.grant_ref.clone(),
-            binding_id: self.binding_id.clone(),
-            invocation_id: InvocationId {
-                value: invocation.id.to_string(),
-            },
-            method: "POST".to_owned(),
-            path_and_query: protocol.path().to_owned(),
-            content_type: "application/json".to_owned(),
-            headers,
-            body: invocation.body.to_vec(),
-            created_at,
-            expires_at,
-            file_import_id: None,
-            provider_account: None,
-        };
-        let remaining = self.expires_at.duration_since(now).map_err(|_| RelayError::Expired)?;
+        let (request, deadline) = self.request(
+            invocation.id,
+            invocation.body.to_vec(),
+            Operation::Generate { protocol, streaming },
+        )?;
         if streaming {
-            let deadline = tokio::time::Instant::now() + remaining.min(MAX_LIFETIME);
             let body = tokio::time::timeout_at(deadline, self.client.stream_once(request))
                 .await
                 .map_err(|_| RelayError::OutcomeUnknown)??;
@@ -233,13 +219,77 @@ impl OAuthRelay {
                 self.expires_at,
             )));
         }
-        let reply = tokio::time::timeout(remaining.min(MAX_LIFETIME), self.client.fetch_once(request))
+        let reply = self.finite(request, deadline).await?;
+        response::assistant_text(reply, model, protocol).map(|done| OAuthReply::Complete(Box::new(done)))
+    }
+
+    pub(in crate::provider_connection::validation::session) async fn count_tokens(
+        &self,
+        id: uuid::Uuid,
+        model: &str,
+        prompt: &str,
+    ) -> Result<u64, RelayError> {
+        if id.is_nil()
+            || !PersonalProtocol::Messages.valid_model(model)
+            || prompt.len() > MAX_TURN_PROMPT_BYTES
+            || prompt.trim().is_empty()
+        {
+            return Err(RelayError::Request);
+        }
+        let body =
+            crate::provider_connection::messages::encode_count(model, prompt).map_err(|_| RelayError::Request)?;
+        let (request, deadline) = self.request(id, body, Operation::CountTokens)?;
+        response::input_tokens(self.finite(request, deadline).await?)
+    }
+
+    fn request(
+        &self,
+        id: uuid::Uuid,
+        body: Vec<u8>,
+        operation: Operation,
+    ) -> Result<(RelayFetch, Instant), RelayError> {
+        let (protocol, path, streaming) = match operation {
+            Operation::Generate { protocol, streaming } => (protocol, protocol.path(), streaming),
+            Operation::CountTokens => (PersonalProtocol::Messages, "/v1/messages/count_tokens", false),
+        };
+        let now = SystemTime::now();
+        let (created_at, expires_at) = proof_window(now, self.expires_at)?;
+        let remaining = self.expires_at.duration_since(now).map_err(|_| RelayError::Expired)?;
+        let deadline = Instant::now() + remaining.min(MAX_LIFETIME);
+        let media = if streaming {
+            "text/event-stream"
+        } else {
+            "application/json"
+        };
+        let mut headers = vec![("accept".to_owned(), media.to_owned())];
+        if protocol == PersonalProtocol::Messages {
+            headers.push(("anthropic-version".to_owned(), ANTHROPIC_VERSION.to_owned()));
+        }
+        let request = RelayFetch {
+            grant_ref: self.grant_ref.clone(),
+            binding_id: self.binding_id.clone(),
+            invocation_id: InvocationId { value: id.to_string() },
+            method: "POST".to_owned(),
+            path_and_query: path.to_owned(),
+            content_type: "application/json".to_owned(),
+            headers,
+            body,
+            created_at,
+            expires_at,
+            file_import_id: None,
+            provider_account: None,
+        };
+        Ok((request, deadline))
+    }
+
+    async fn finite(&self, request: RelayFetch, deadline: Instant) -> Result<RelayFetchResponse, RelayError> {
+        let reply = tokio::time::timeout_at(deadline, self.client.fetch_once(request))
             .await
             .map_err(|_| RelayError::OutcomeUnknown)??;
-        if SystemTime::now() >= self.expires_at {
+        if Instant::now() >= deadline || SystemTime::now() >= self.expires_at {
             return Err(RelayError::OutcomeUnknown);
         }
-        response::assistant_text(reply, model, protocol).map(|done| OAuthReply::Complete(Box::new(done)))
+        Ok(reply)
     }
 }
 

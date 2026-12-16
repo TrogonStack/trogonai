@@ -79,6 +79,61 @@ The local integration suite uses a loopback provider. Hosted acceptance needs
 the deployed Console, a signed-in person, approved custody and a Ready host
 that records a real Bedrock completion and denies an unauthorized caller.
 
+## Serve local Messages clients
+
+The trusted Session host can serve a native client on IPv4 loopback.
+First [enable personal OAuth](../trogon-provider-gateway/README.md#enable-personal-oauth)
+with a Messages worker, the model SSE profile and permission for both
+Messages paths. The Console RPC still returns one sealed answer. The
+separate `serve-claude` command uses client-supplied provider credentials.
+
+1. Bind a Tokio TCP listener to `127.0.0.1` and record its assigned port.
+1. Generate 32 random bytes and encode them as unpadded base64url.
+   Deliver the encoded bearer to the local client over a private channel.
+   Keep it out of command lines and logs. The host needs only the SHA-256
+   digest of the encoded ASCII string.
+1. Construct `session_rpc::MessagesEndpoint::new(listener, caller, digest, expires)`
+   with the approved person's tenant and identity and a future
+   `std::time::Instant`. Start
+   `SessionWorker::run_many_with_messages(workers, nats, endpoint, shutdown)`.
+   All workers must belong to that person. The RPC and HTTP listener
+   share each account's lease and allow one operation per account at a time.
+
+Send a POST to the listener's numeric address and port without a query.
+Use `Authorization` with the Bearer scheme and the local credential,
+`Content-Type: application/json` and `anthropic-version: 2023-06-01`.
+Set `x-trogon-project`, `x-trogon-connection` and `x-trogon-revision` to
+the selected project, personal connection and current positive decimal
+revision. Omit cookies, browser origins and provider authentication headers.
+The broker supplies upstream credentials through the relay.
+
+For `/v1/messages/count_tokens`, send the pinned model and one user message.
+
+```json
+{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"Hello"}]}
+```
+
+The response contains the provider's `input_tokens` count. Counting sends
+the prompt to the provider without recording a Session turn. Both routes
+accept up to 3 KiB of nonblank UTF-8 text as a string or a single text
+block. Tools, system prompts, conversation history and media are unsupported.
+
+For `/v1/messages`, set `Idempotency-Key` to a new canonical, lowercase,
+nonzero UUID for each logical turn. Include the fixed Session output limit.
+
+```json
+{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"Hello"}],"stream":true,"max_tokens":4096}
+```
+
+Treat `content_block_delta` text as provisional. The opening usage counters
+are placeholders. Read final usage from `message_delta` and accept the
+answer only after `message_stop` confirms that the text matches the sealed
+Session result. An error event or interrupted stream leaves the outcome
+uncertain. Avoid automatic retries. Use the same turn ID and prompt with
+`RunSessionTurn` to recover a sealed answer. Repeating a completed stream
+returns HTTP 409. Invalid credentials return 401, a stale account revision
+returns 403 and a busy account returns 429.
+
 ## Personal OAuth and credential refresh
 
 [Enable personal OAuth](../trogon-provider-gateway/README.md#enable-personal-oauth)

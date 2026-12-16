@@ -1,4 +1,4 @@
-//! A finite Messages turn uses the exact model selected in the Session plan.
+//! Messages generation and token counting use the exact model selected in the Session plan.
 
 pub(crate) mod stream;
 
@@ -54,6 +54,22 @@ struct Request<'a> {
 struct Message<'a> {
     role: &'static str,
     content: &'a str,
+}
+
+#[derive(Serialize)]
+struct CountRequest<'a> {
+    model: &'a str,
+    messages: [Message<'a>; 1],
+}
+
+pub(crate) fn encode_count(model: &str, text: &str) -> serde_json::Result<Vec<u8>> {
+    serde_json::to_vec(&CountRequest {
+        model,
+        messages: [Message {
+            role: "user",
+            content: text,
+        }],
+    })
 }
 
 pub(crate) fn request_body(model: &str, text: &str) -> serde_json::Result<Vec<u8>> {

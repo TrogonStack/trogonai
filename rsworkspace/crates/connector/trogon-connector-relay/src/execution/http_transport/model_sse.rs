@@ -8,21 +8,62 @@ struct StreamRequest {
     stream: bool,
 }
 
-pub(super) fn sender(
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CountRequest {
+    model: String,
+    messages: [CountMessage; 1],
+}
+
+// Unlike an ordinary Serde struct, an untagged struct variant rejects a
+// positional array in place of a message object.
+#[derive(serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum CountMessage {
+    Text { role: String, content: String },
+}
+
+fn valid_count(body: &[u8]) -> bool {
+    let Ok(CountRequest {
+        model,
+        messages: [CountMessage::Text { role, content }],
+    }) = serde_json::from_slice(body)
+    else {
+        return false;
+    };
+    !model.trim().is_empty() && role == "user" && content.len() <= 3 * 1024 && !content.trim().is_empty()
+}
+
+pub(super) fn validate_request(
     request: &HttpAdmissionRequest<'_>,
     path_query: &str,
     headers: &[(String, String)],
-) -> Result<Sender<Vec<u8>>, TransportError> {
+) -> Result<Option<Sender<Vec<u8>>>, TransportError> {
     let has = |name: &str, value: &str| {
         headers
             .iter()
             .any(|(key, field)| key.eq_ignore_ascii_case(name) && field.trim_ascii().eq_ignore_ascii_case(value))
     };
     if request.method() != "POST"
-        || !matches!(path_query, "/v1/messages" | "/v1/responses")
-        || !has("accept", "text/event-stream")
         || !has("content-type", "application/json")
         || request.body().trim_ascii_start().first() != Some(&b'{')
+    {
+        return Err(TransportError::RestrictionDenied);
+    }
+    // Counting uses the same signed grant and bearer placement, but only the
+    // finite response path. A count request never opens a stream.
+    if path_query == "/v1/messages/count_tokens" {
+        if request.stream_sender().is_some()
+            || !has("accept", "application/json")
+            || !has("anthropic-version", "2023-06-01")
+            || !valid_count(request.body())
+        {
+            return Err(TransportError::RestrictionDenied);
+        }
+        return Ok(None);
+    }
+    if !matches!(path_query, "/v1/messages" | "/v1/responses")
+        || !has("accept", "text/event-stream")
         || !serde_json::from_slice::<StreamRequest>(request.body()).is_ok_and(|body| body.stream)
     {
         return Err(TransportError::RestrictionDenied);
@@ -31,6 +72,7 @@ pub(super) fn sender(
         .stream_sender()
         .filter(|sender| !sender.is_closed())
         .cloned()
+        .map(Some)
         .ok_or(TransportError::InvalidBinding)
 }
 

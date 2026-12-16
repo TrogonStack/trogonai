@@ -1,3 +1,5 @@
+mod count_tokens_tests;
+
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -173,24 +175,34 @@ async fn signed_request(protocol: PersonalProtocol, model: &str, body: &[u8], re
                 .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
         );
         assert_eq!(signed.body(), body);
-        let admission = HttpAdmission::new(
-            DeciderJournal::new(InMemoryStore::new()),
-            "fixture-tenant",
-            AdmittedHttpBinding::new(binding, grant(), 1).unwrap(),
-            AttestedConfirmationKey::from_public_jwk(key.public_jwk()).unwrap(),
-            &Digest {
-                algorithm: "sha256".to_owned(),
-                value: URL_SAFE_NO_PAD.decode(key.key_id()).unwrap(),
-            },
-            i64::try_from(expiry.duration_since(UNIX_EPOCH).unwrap().as_secs()).unwrap(),
-        )
-        .unwrap();
-        let request = HttpAdmissionRequest::new(signed.method(), signed.url(), signed.headers(), signed.body());
-        let claimed = admission.admit(&request, 7).await.unwrap();
-        assert_eq!(claimed.invocation_id().value, invocation.to_string());
-        assert_eq!(claimed.binding_ref().grant_ref.as_option(), Some(&grant()));
-        assert_eq!(claimed.binding_ref().binding_id.as_option(), Some(&binding_id()));
+        assert_admitted(&signed, binding, &key, expiry, invocation).await;
     }
+}
+
+async fn assert_admitted(
+    signed: &SignedRelayRequest,
+    binding: ProxyBinding,
+    key: &RelayConfirmationKey,
+    expiry: SystemTime,
+    invocation: Uuid,
+) {
+    let admission = HttpAdmission::new(
+        DeciderJournal::new(InMemoryStore::new()),
+        "fixture-tenant",
+        AdmittedHttpBinding::new(binding, grant(), 1).unwrap(),
+        AttestedConfirmationKey::from_public_jwk(key.public_jwk()).unwrap(),
+        &Digest {
+            algorithm: "sha256".to_owned(),
+            value: URL_SAFE_NO_PAD.decode(key.key_id()).unwrap(),
+        },
+        i64::try_from(expiry.duration_since(UNIX_EPOCH).unwrap().as_secs()).unwrap(),
+    )
+    .unwrap();
+    let request = HttpAdmissionRequest::new(signed.method(), signed.url(), signed.headers(), signed.body());
+    let claimed = admission.admit(&request, 7).await.unwrap();
+    assert_eq!(claimed.invocation_id().value, invocation.to_string());
+    assert_eq!(claimed.binding_ref().grant_ref.as_option(), Some(&grant()));
+    assert_eq!(claimed.binding_ref().binding_id.as_option(), Some(&binding_id()));
 }
 
 #[tokio::test]
@@ -269,6 +281,7 @@ fn requires_unambiguous_upstream_json() {
     let mut compressed = headers();
     compressed.push(("content-encoding".to_owned(), b"gzip".to_vec()));
     for (status, fields) in [
+        (201, headers()),
         (502, headers()),
         (200, vec![]),
         (200, headers().into_iter().skip(1).collect()),
@@ -276,6 +289,8 @@ fn requires_unambiguous_upstream_json() {
         (200, failure),
         (200, compressed),
     ] {
+        let count = RelayFetchResponse::new(status, fields.clone(), br#"{"input_tokens":3}"#.to_vec());
+        assert_eq!(response::input_tokens(count), Err(RelayError::Response));
         let reply = RelayFetchResponse::new(status, fields, RESPONSE.as_bytes().to_vec());
         assert_eq!(
             response::assistant_text(reply, MODEL, PersonalProtocol::Responses),

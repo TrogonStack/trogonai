@@ -540,7 +540,7 @@ impl HttpTransport {
                 {
                     return Err(TransportError::InvalidBinding);
                 }
-                Some(model_sse::sender(request, target.path_query, &headers)?)
+                model_sse::validate_request(request, target.path_query, &headers)?
             }
             _ => return Err(TransportError::InvalidBinding),
         };

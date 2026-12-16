@@ -1,3 +1,4 @@
+mod client;
 use grpc_nats_micro::{ContentType, status_codec::decode_reply};
 use trogonai_harness_host::memory::FixedClock;
 use trogonai_harness_session::layout::WorkspaceRoot;
@@ -194,7 +195,22 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
                     root: WorkspaceRoot::new("/workspace").unwrap(),
                 },
             };
-            let service = SessionWorker::install(vec![worker], &client).await.unwrap();
+            let (endpoint, http) = if routes.supports_messages(&access.model) {
+                let (endpoint, http) = client::test_endpoint(&actor).await;
+                (Some(endpoint), Some(http))
+            } else {
+                (None, None)
+            };
+            let service = SessionWorker::install(vec![worker], &client, endpoint).await.unwrap();
+            let (stop, shutdown) = tokio::sync::oneshot::channel();
+            let host_task = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(service.run_until(async move {
+                let _ = shutdown.await;
+            })));
+            if let Some(http) = http {
+                http.count(request, &access.model).await;
+                assert_eq!(count().await, before);
+                http.stream(request, &access.model).await;
+            }
             let query = RunSessionTurnRequest {
                 parent_node_id: request.project.into(),
                 connection_id: request.connection.into(),
@@ -225,7 +241,8 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
                 assert_eq!(response.text, "hi");
                 assert_eq!(response.model, route.identity().primary_model_name());
             }
-            service.run_until(std::future::ready(())).await.unwrap();
+            stop.send(()).unwrap();
+            host_task.await.unwrap().unwrap();
         } else {
             let scenario = if routes.oauth.as_ref().is_some_and(|oauth| oauth.route.streaming()) {
                 "oauth-stream"

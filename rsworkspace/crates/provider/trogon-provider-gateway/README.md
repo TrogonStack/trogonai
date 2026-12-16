@@ -908,8 +908,11 @@ Console limited to administrator-managed connections.
    Allow only the selected path and headers in the proxy policy. Each
    request carries one user prompt of up to 3 KiB and requests at most
    4,096 output tokens. Messages requires one complete assistant text
-   block with the exact model ID. Tool calls and token counting are
-   outside this personal Session contract.
+   block with the exact model ID. Tool calls are outside this contract.
+   To enable [local clients](../trogon-model-access/README.md#serve-local-messages-clients)
+   on a streaming Messages account, allow the additional signed
+   `POST /v1/messages/count_tokens` with `Accept: application/json` and the
+   same signed API version. The count returns a single JSON response.
 
    To stream text to the Harness, set `transport_profile` to
    `HTTP_TRANSPORT_PROFILE_MODEL_SSE_HTTPS_V1` on both the release's
