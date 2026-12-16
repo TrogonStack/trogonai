@@ -16,7 +16,7 @@ use bytes::Bytes;
 use futures::StreamExt;
 use trogon_std::env::{ReadEnv, SystemEnv};
 
-use crate::docker::constants::{DEFAULT_DOCKER_SOCKET, REQUEST_TIMEOUT_SECS};
+use crate::docker::constants::{CPU_LIMIT_PROBE_IMAGE, DEFAULT_DOCKER_SOCKET, REQUEST_TIMEOUT_SECS};
 use crate::{
     CheckpointCreateSpec, CheckpointRestoreSpec, ContainerRunSpec, ContainerStartResult, DockerEngine, DockerError,
     InspectStatus, is_missing_container,
@@ -52,10 +52,6 @@ pub struct BollardEngine {
     /// Whether the daemon accepts `NanoCPUs`, probed once on first need.
     cpu_limit: tokio::sync::OnceCell<bool>,
 }
-
-/// The image the CPU limit probe names. It must not exist: the daemon validates the limit before it looks up the
-/// image, so the probe pulls nothing and creates nothing, and "no such image" means the limit was accepted.
-const CPU_LIMIT_PROBE_IMAGE: &str = "cpu-limit-probe.invalid/absent:none";
 
 impl BollardEngine {
     /// Connects the way the Docker CLI does (`DOCKER_HOST`, then the default socket).

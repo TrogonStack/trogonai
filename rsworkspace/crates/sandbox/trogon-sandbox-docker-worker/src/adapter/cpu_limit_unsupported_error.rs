@@ -5,4 +5,4 @@
     "this worker cannot honor vcpu_millis: its container engine cannot set a CPU limit \
      (no CPU CFS scheduler or cgroup cpu controller)"
 )]
-pub struct CpuLimitUnsupported;
+pub struct CpuLimitUnsupportedError;

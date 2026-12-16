@@ -82,7 +82,7 @@ impl DockerWorkerProvider {
         trogon_sandbox_protocol::reject_unsupported_privileged(&req.spec, &crate::profile::PROFILE)?;
         // Running a sized lease without its limit would break the size it asked for, so refuse it outright.
         if req.spec.vcpu_millis().is_some() && !self.inner.engine().enforces_cpu_limit().await? {
-            return Err(super::CpuLimitUnsupported.into());
+            return Err(super::CpuLimitUnsupportedError.into());
         }
         #[cfg(unix)]
         if let Some(slots) = &self.workspace_slots {

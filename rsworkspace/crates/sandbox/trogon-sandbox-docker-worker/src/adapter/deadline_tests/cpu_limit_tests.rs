@@ -67,7 +67,10 @@ async fn a_sized_lease_is_refused_when_the_engine_cannot_set_a_cpu_limit() -> Te
         .err()
         .ok_or("a sized lease must be refused")?;
 
-    assert!(refused.downcast_ref::<CpuLimitUnsupported>().is_some(), "{refused:#}");
+    assert!(
+        refused.downcast_ref::<CpuLimitUnsupportedError>().is_some(),
+        "{refused:#}"
+    );
     assert!(refused.to_string().contains("vcpu_millis"));
     assert_eq!(
         engine.creates.load(Ordering::SeqCst),
