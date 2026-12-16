@@ -188,6 +188,27 @@ A changed connection revision or grant requires a fresh approved selection.
 Renewing only the grant expiry lets the next request use the new deadline.
 The gateway never automatically retries an interrupted request.
 
+### Check the listener in the local Console
+
+From the repository root, start the Console development server on the
+gateway machine.
+
+```sh
+cd tsworkspace/apps/console
+mise exec -- pnpm exec vite dev --host 127.0.0.1 --port 3017 --strictPort
+```
+
+Open [the local dashboard](http://127.0.0.1:3017/). The Console checks
+`HEAD /api/hello` on `127.0.0.1:8319` every 10 seconds while the page is
+visible. If the gateway uses another port, set `TROGONAI_LLM_GATEWAY_PORT`
+to that port before starting the Console. A reachable listener returned
+HTTP 204. This check sends no credentials and makes no model calls.
+
+**Provider settings** opens a read-only view locally. Use
+[signed-in Provider Settings](#connect-signed-in-provider-settings)
+to manage accounts. The separate [Console demo](http://127.0.0.1:3017/providers)
+uses sample data.
+
 ## Route Claude CLI through Model Access
 
 For TrogonAI to manage sign-in and refresh, use

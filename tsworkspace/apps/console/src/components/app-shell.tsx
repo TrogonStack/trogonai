@@ -35,6 +35,7 @@ import { useProjectQuery, useProjectsQuery } from '@/features/projects/queries';
 import { useConnectionQuery, useConnectionsQuery } from '@/features/provider-connections/queries';
 import { useSchedulesQuery } from '@/features/schedules/queries';
 import { useCredentialQuery, useCredentialsQuery, useVaultQuery } from '@/features/secrets/queries';
+import { localConsole } from '@/lib/local-console';
 import { cn } from '@/lib/utils';
 
 const sidebarKey = 'trogonai-console-sidebar';
@@ -591,6 +592,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Button>
           <RouteBreadcrumbs />
           <div className="ml-auto flex items-center gap-2">
+            {localConsole && (
+              <a href="/" className="text-xs underline underline-offset-4">
+                Gateway dashboard
+              </a>
+            )}
             <span className="micro border-border text-muted-foreground inline-flex h-6 items-center gap-2 rounded-sm border px-2 text-[10px]">
               <span className="led led-blink size-1.5 rounded-full [--led:var(--warning)]" aria-hidden="true" />
               In-memory fake

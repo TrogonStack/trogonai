@@ -1,10 +1,19 @@
-import { BirdIcon, CheckIcon, CopyIcon, KeyRoundIcon, LockKeyholeIcon, LogOutIcon, SearchIcon } from 'lucide-react';
+import {
+  ArrowLeftIcon,
+  BirdIcon,
+  CheckIcon,
+  CopyIcon,
+  KeyRoundIcon,
+  LockKeyholeIcon,
+  LogOutIcon,
+  SearchIcon,
+} from 'lucide-react';
 import { useState } from 'react';
 
 import { PageHeader } from '@/components/page-header';
 import { ProviderAvatar } from '@/components/provider-avatar';
 import { ThemeProvider } from '@/components/theme-provider';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -209,14 +218,14 @@ function ConnectionStatusCard({ directory }: { directory: ReturnType<typeof useD
   );
 }
 
-export default function ProviderSettings() {
+export default function ProviderSettings({ local = false }: { local?: boolean }) {
   const directory = useDirectory();
   const { state, signedOut, clear, logout, requireSignIn } = directory;
   const signingOut = state.kind === 'signing-out';
   return (
     <ThemeProvider>
       <div className="border-sidebar-border bg-sidebar/95 border-b">
-        <div className="mx-auto flex min-h-14 max-w-4xl items-center gap-2.5 px-4 sm:px-6">
+        <div className="mx-auto flex min-h-14 max-w-4xl flex-wrap items-center gap-2.5 px-4 py-2 sm:px-6">
           <span className="keycap-primary flex size-8 items-center justify-center rounded-md">
             <BirdIcon className="size-4" aria-hidden="true" />
           </span>
@@ -224,14 +233,19 @@ export default function ProviderSettings() {
             <span className="text-sm font-semibold tracking-tight">TrogonAi</span>
             <span className="micro text-muted-foreground text-[9.5px]">Console</span>
           </div>
-          {!signingOut ? (
+          {local && (
+            <a href="/" className={buttonVariants({ variant: 'outline' })}>
+              <ArrowLeftIcon aria-hidden="true" /> Dashboard
+            </a>
+          )}
+          {!local && !signingOut ? (
             <form action="/auth/login" method="post" onSubmit={directory.startSignIn}>
               <Button type="submit" variant="outline">
                 {directory.canSwitchAccount ? 'Switch account' : 'Sign in'}
               </Button>
             </form>
           ) : null}
-          {!signedOut ? (
+          {!local && !signedOut ? (
             <Button type="button" variant="ghost" disabled={signingOut} onClick={logout}>
               <LogOutIcon /> {signingOut ? 'Signing out…' : 'Sign out'}
             </Button>
@@ -244,7 +258,17 @@ export default function ProviderSettings() {
           title="Provider settings"
           description="Connect your own account or use a provider configured for your project."
         />
-        {state.kind === 'personal' ? (
+        {local ? (
+          <>
+            <p className="bg-info-soft text-info-ink rounded-lg border p-3 text-sm">
+              Provider settings are read-only in the local Console. Open your hosted Console to sign in and manage
+              provider accounts.
+            </p>
+            <fieldset disabled className="flex min-w-0 flex-col gap-6">
+              <ProjectConnections directory={directory} />
+            </fieldset>
+          </>
+        ) : state.kind === 'personal' ? (
           <PersonalConnection onBack={() => clear()} requireSignIn={requireSignIn} />
         ) : state.kind === 'sign-in' && state.personal ? (
           <p role="status" className="text-sm">
