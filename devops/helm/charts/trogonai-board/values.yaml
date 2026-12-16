@@ -23,12 +23,27 @@ board:
     tokenSecret:
       name: ""
       key: token
+    caSecret:
+      name: ""
+      key: ca.crt
   watcherNatsPrefixes:
     - board.watchers.targets
   watcherPrivateHttpOrigins: []
   auditProject: ""
   telemetry:
     otlpMetricsEndpoint: ""
+
+natsTLS:
+  existingSecret: ""
+  mountPath: /var/run/board/nats-tls
+
+podAnnotations: {}
+podLabels: {}
+extraEnv: []
+extraEnvFrom: []
+extraVolumes: []
+extraVolumeMounts: []
+extraContainers: []
 
 service:
   port: 8080

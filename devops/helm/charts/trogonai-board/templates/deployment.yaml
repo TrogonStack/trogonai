@@ -14,8 +14,14 @@ spec:
   template:
     metadata:
       labels:
+        {{- with omit .Values.podLabels "app.kubernetes.io/name" "app.kubernetes.io/instance" }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
         {{- include "trogonai-board.selectorLabels" . | nindent 8 }}
       annotations:
+        {{- with omit .Values.podAnnotations "checksum/config" }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
       serviceAccountName: {{ include "trogonai-board.serviceAccountName" . }}
@@ -70,31 +76,75 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "trogonai-board.fullname" . }}
+            {{- with .Values.extraEnvFrom }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           env:
             - name: BOARD_SPICEDB_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ required "board.spicedb.tokenSecret.name is required" .Values.board.spicedb.tokenSecret.name | quote }}
                   key: {{ required "board.spicedb.tokenSecret.key is required" .Values.board.spicedb.tokenSecret.key | quote }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           volumeMounts:
+            {{- if eq (include "trogonai-board.natsIdentity" .) "credentials" }}
             - name: nats-credentials
               mountPath: /var/run/board/nats
               readOnly: true
+            {{- else }}
+            - name: nats-tls
+              mountPath: {{ .Values.natsTLS.mountPath | quote }}
+              readOnly: true
+            {{- end }}
+            {{- if (.Values.board.spicedb.caSecret | default dict).name }}
+            - name: spicedb-ca
+              mountPath: /var/run/board/spicedb
+              readOnly: true
+            {{- end }}
             - name: temporary
               mountPath: /tmp
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+        {{- with .Values.extraContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       volumes:
+        {{- if eq (include "trogonai-board.natsIdentity" .) "credentials" }}
         - name: nats-credentials
           secret:
-            secretName: {{ required "board.nats.credentialsSecret.name is required" .Values.board.nats.credentialsSecret.name | quote }}
+            secretName: {{ .Values.board.nats.credentialsSecret.name | quote }}
             defaultMode: 288
             items:
               - key: {{ required "board.nats.credentialsSecret.key is required" .Values.board.nats.credentialsSecret.key | quote }}
                 path: credentials.creds
+        {{- else }}
+        - name: nats-tls
+          secret:
+            secretName: {{ .Values.natsTLS.existingSecret | quote }}
+            defaultMode: 288
+        {{- end }}
+        {{- with (.Values.board.spicedb.caSecret | default dict) }}
+        {{- if .name }}
+        - name: spicedb-ca
+          secret:
+            secretName: {{ .name | quote }}
+            defaultMode: 288
+            items:
+              - key: {{ required "board.spicedb.caSecret.key is required" .key | quote }}
+                path: ca.crt
+        {{- end }}
+        {{- end }}
         - name: temporary
           emptyDir:
             sizeLimit: 64Mi
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
