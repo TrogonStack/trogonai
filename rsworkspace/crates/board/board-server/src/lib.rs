@@ -13,6 +13,7 @@ use std::{borrow::Cow, sync::Arc};
 pub mod auth;
 pub mod gateway_ingress;
 mod inspector_sync;
+pub mod nats_connection;
 mod preview;
 pub mod reactors;
 pub mod rpc;

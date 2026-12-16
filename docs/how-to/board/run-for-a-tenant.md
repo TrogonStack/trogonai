@@ -34,10 +34,15 @@ Set these variables using the service environment or credential manager.
 | Variable | Purpose |
 | --- | --- |
 | `BOARD_TENANT` | Tenant NATS account identifier used for canonical caller IDs and SpiceDB relationships |
-| `BOARD_NATS_URL`, `BOARD_NATS_CREDS` | NATS endpoint and path to the tenant service credentials file |
+| `BOARD_NATS_URL` | Comma-separated NATS server URLs; the gateway always requires TLS |
+| `BOARD_NATS_CREDS` | Path to the tenant service credentials file; set this or a client certificate, never both |
+| `BOARD_NATS_CERT`, `BOARD_NATS_KEY` | Paths to a PEM client certificate and its private key for mutual TLS; set both, or neither |
+| `BOARD_NATS_CA` | Optional path to a PEM bundle that verifies the NATS server in addition to the system CA bundle |
 | `BOARD_STORE_PEERS` | Optional JSON array mapping board IDs to independent stores in the same tenant |
 | `BOARD_OIDC_ISSUER`, `BOARD_OIDC_AUDIENCE` | Trusted OIDC issuer and audience |
-| `BOARD_SPICEDB_ENDPOINT`, `BOARD_SPICEDB_TOKEN` | SpiceDB HTTP endpoint and service credential |
+| `BOARD_SPICEDB_ENDPOINT`, `BOARD_SPICEDB_TOKEN` | SpiceDB HTTP endpoint and service credential; the endpoint uses HTTPS unless it is a loopback address |
+| `BOARD_SPICEDB_CA_FILE` | Optional path to a PEM bundle that verifies SpiceDB in addition to the public roots built into the gateway |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` | Standard proxy settings for OIDC discovery, JWKS and SpiceDB requests; list in-cluster hosts in `NO_PROXY` to reach them directly. Watcher and wake deliveries ignore them |
 | `BOARD_LISTEN` | HTTP listen address, default `127.0.0.1:8080` |
 | `BOARD_WATCHER_NATS_PREFIXES` | Approved watcher delivery prefixes, default `board.watchers.targets` |
 | `BOARD_WATCHER_PRIVATE_HTTP_ORIGINS` | Exact internal HTTP origins approved for watcher delivery |
