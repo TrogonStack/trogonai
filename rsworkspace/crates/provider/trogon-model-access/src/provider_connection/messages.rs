@@ -1,5 +1,7 @@
 //! A finite Messages turn uses the exact model selected in the Session plan.
 
+pub(crate) mod stream;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use trogonai_harness_gateway::{PRIMARY_MAX_OUTPUT_TOKENS, PRIMARY_MAX_TEXT_BYTES};
@@ -55,13 +57,17 @@ struct Message<'a> {
 }
 
 pub(crate) fn request_body(model: &str, text: &str) -> serde_json::Result<Vec<u8>> {
+    encode(model, text, false)
+}
+
+pub(crate) fn encode(model: &str, text: &str, stream: bool) -> serde_json::Result<Vec<u8>> {
     serde_json::to_vec(&Request {
         model,
         messages: [Message {
             role: "user",
             content: text,
         }],
-        stream: false,
+        stream,
         max_tokens: PRIMARY_MAX_OUTPUT_TOKENS,
     })
 }

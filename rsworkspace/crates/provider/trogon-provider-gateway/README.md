@@ -790,7 +790,7 @@ its own sign-in session.
 ### Enable personal OAuth
 
 Use this path for an approved authorization-code connector with PKCE,
-a user identity probe and a finite HTTPS Responses or Messages API.
+a user identity probe and a Responses or Messages API over HTTPS.
 Open `/provider-settings?view=personal` to connect in the browser.
 TrogonAI starts sign-in and the credential broker manages refresh.
 No provider CLI is required. The provider must authorize the application
@@ -900,7 +900,7 @@ Console limited to administrator-managed connections.
    select the approved model, provider app and HTTP proxy binding.
    Set `PersonalRoute.protocol` to match the admitted plan.
 
-   | Host selection | Model pin | Allowed finite request |
+   | Host selection | Model pin | Allowed request |
    | --- | --- | --- |
    | `PersonalProtocol::Responses` | Dated OpenAI model | `POST /v1/responses` |
    | `PersonalProtocol::Messages` | Pinned Claude release such as `claude-sonnet-4-6` | `POST /v1/messages` with signed `anthropic-version: 2023-06-01` |
@@ -908,8 +908,23 @@ Console limited to administrator-managed connections.
    Allow only the selected path and headers in the proxy policy. Each
    request carries one user prompt of up to 3 KiB and requests at most
    4,096 output tokens. Messages requires one complete assistant text
-   block with the exact model ID. Streaming, tool calls and token counting
-   are outside this personal Session contract.
+   block with the exact model ID. Tool calls and token counting are
+   outside this personal Session contract.
+
+   To stream text to the Harness, set `transport_profile` to
+   `HTTP_TRANSPORT_PROFILE_MODEL_SSE_HTTPS_V1` on both the release's
+   proxy profile and the Session grant's `ProxyBinding`. Select the OAuth
+   authorization code flow with bearer injection. Use a dedicated model
+   destination without file import rules or a buffered response policy.
+   Allow the signed `Accept: text/event-stream` header. The host sets
+   `stream` to `true` in the JSON body. Changing the profile requires
+   a new plan and grant. Existing finite bindings keep JSON responses.
+
+   Connect directly to the relay over HTTPS with HTTP/1.1. Buffering or
+   rewriting the chunked response can hide interruption or delay text.
+   [Model Access](../trogon-model-access/README.md#personal-oauth-and-credential-refresh)
+   treats text as provisional until the relay confirms completion.
+   The Console's `RunSessionTurn` RPC returns the sealed answer once.
 
    Call `PersonalRoute::bind` with the authoritative connection before
    plan admission. Generate the attempt keys with

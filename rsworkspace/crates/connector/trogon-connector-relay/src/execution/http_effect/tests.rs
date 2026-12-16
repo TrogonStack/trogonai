@@ -649,3 +649,5 @@ async fn grant_expiry_bounds_dispatch_before_any_network_call() {
     drop(server);
 }
 use buffa::MessageField;
+
+mod model_sse_tests;

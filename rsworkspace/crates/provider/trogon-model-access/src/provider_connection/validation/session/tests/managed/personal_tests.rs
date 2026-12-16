@@ -38,10 +38,10 @@ impl oauth::Authority for Fixture {
     }
 }
 
+#[derive(Clone)]
 struct Transport(Arc<Fixture>);
-impl RelayTransport for Transport {
-    type Error = oauth::RelayError;
-    async fn send(&self, request: SignedRelayRequest) -> Result<RelayFetchResponse, Self::Error> {
+impl Transport {
+    fn check(&self, request: SignedRelayRequest, streaming: bool) -> serde_json::Value {
         self.0.requests.fetch_add(1, Ordering::SeqCst);
         let body: serde_json::Value = serde_json::from_slice(request.body()).unwrap();
         assert_eq!(request.method(), "POST");
@@ -54,7 +54,16 @@ impl RelayTransport for Transport {
         };
         assert!(header("authorization").is_none());
         assert!(header("signature").is_some());
-        let response = match self.0.protocol {
+        assert_eq!(
+            header("accept"),
+            Some(if streaming {
+                "text/event-stream"
+            } else {
+                "application/json"
+            })
+        );
+        assert!(header("signature-input").unwrap().contains("\"accept\""));
+        match self.0.protocol {
             PersonalProtocol::Responses => {
                 assert_eq!(
                     request.url(),
@@ -64,7 +73,7 @@ impl RelayTransport for Transport {
                 assert_eq!(
                     body,
                     json!({
-                        "model": RESPONSES_MODEL, "input": "hello", "stream": false, "store": false,
+                        "model": RESPONSES_MODEL, "input": "hello", "stream": streaming, "store": false,
                         "max_output_tokens": 4096
                     })
                 );
@@ -86,7 +95,7 @@ impl RelayTransport for Transport {
                     body,
                     json!({
                         "model": MESSAGES_MODEL, "messages": [{"role": "user", "content": "hello"}],
-                        "stream": false, "max_tokens": 4096
+                        "stream": streaming, "max_tokens": 4096
                     })
                 );
                 json!({
@@ -96,7 +105,44 @@ impl RelayTransport for Transport {
                     "content": [{"type": "text", "text": "hi"}]
                 })
             }
+        }
+    }
+}
+
+impl oauth::StreamTransport for Transport {
+    async fn open_stream(
+        &self,
+        request: SignedRelayRequest,
+    ) -> Result<trogonai_harness_host::http::ResponseBody, oauth::RelayError> {
+        let completed = self.check(request, true);
+        let frames = match self.0.protocol {
+            PersonalProtocol::Responses => vec![
+                json!({"type":"response.created","response":{"status":"in_progress","model":RESPONSES_MODEL,"output":[]}}),
+                json!({"type":"response.output_text.delta","delta":"h"}),
+                json!({"type":"response.output_text.delta","delta":"i"}),
+                json!({"type":"response.completed","response":completed}),
+            ],
+            PersonalProtocol::Messages => vec![
+                json!({"type":"message_start","message":{"type":"message","role":"assistant","model":MESSAGES_MODEL,"content":[],"usage":{"input_tokens":3}}}),
+                json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"h"}}),
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"i"}}),
+                json!({"type":"content_block_stop","index":0}),
+                json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}),
+                json!({"type":"message_stop"}),
+            ],
         };
+        Ok(Box::pin(futures_util::stream::iter(frames.into_iter().map(|frame| {
+            let event = frame["type"].as_str().unwrap();
+            Ok(axum::body::Bytes::from(format!("event: {event}\ndata: {frame}\n\n")))
+        }))))
+    }
+}
+
+impl RelayTransport for Transport {
+    type Error = oauth::RelayError;
+    async fn send(&self, request: SignedRelayRequest) -> Result<RelayFetchResponse, Self::Error> {
+        let response = self.check(request, false);
         Ok(RelayFetchResponse::new(
             200,
             vec![
@@ -210,8 +256,10 @@ fn account(tenant: &TenantAccount, project: &str, protocol: PersonalProtocol) ->
 
 #[tokio::test]
 async fn personal_oauth_one_relay_call_and_one_sealed_outcome() {
-    run(None, PersonalProtocol::Responses).await;
-    run(None, PersonalProtocol::Messages).await;
+    for streaming in [false, true] {
+        run(None, PersonalProtocol::Responses, streaming).await;
+        run(None, PersonalProtocol::Messages, streaming).await;
+    }
 }
 
 #[tokio::test]
@@ -222,11 +270,13 @@ async fn personal_oauth_rpc_through_measured_guest() {
     let engine = trogonai_harness_wasmtime_host::engine().unwrap();
     let guest = ManagedComponent::compile(&engine, &bytes, ContentHash::of(&bytes)).unwrap();
     let guest = Arc::new(guest);
-    run(Some(guest.clone()), PersonalProtocol::Responses).await;
-    run(Some(guest), PersonalProtocol::Messages).await;
+    for streaming in [false, true] {
+        run(Some(guest.clone()), PersonalProtocol::Responses, streaming).await;
+        run(Some(guest.clone()), PersonalProtocol::Messages, streaming).await;
+    }
 }
 
-async fn run(guest: Option<Arc<ManagedComponent>>, protocol: PersonalProtocol) {
+async fn run(guest: Option<Arc<ManagedComponent>>, protocol: PersonalProtocol, streaming: bool) {
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let js = server.jetstream().await;
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
@@ -251,7 +301,10 @@ async fn run(guest: Option<Arc<ManagedComponent>>, protocol: PersonalProtocol) {
         .unwrap();
     }
     let project = "project";
-    let (current, personal) = account(&tenant, project, protocol);
+    let (current, mut personal) = account(&tenant, project, protocol);
+    if streaming {
+        personal.binding.transport_profile = types::HttpTransportProfile::ModelSseHttpsV1.into();
+    }
     let (expected, wrong) = match protocol {
         PersonalProtocol::Responses => (ProviderProtocol::OpenaiResponses, ProviderProtocol::AnthropicMessages),
         PersonalProtocol::Messages => (ProviderProtocol::AnthropicMessages, ProviderProtocol::OpenaiResponses),
@@ -276,6 +329,19 @@ async fn run(guest: Option<Arc<ManagedComponent>>, protocol: PersonalProtocol) {
     route.protocol = Some(expected.into());
     assert!(personal.bind(&other, &current, &mut route).is_err());
     personal.bind(&reader, &current, &mut route).unwrap();
+    let mut changed = personal.clone();
+    changed.binding.transport_profile = if streaming {
+        types::HttpTransportProfile::FiniteBufferedHttpsV1
+    } else {
+        types::HttpTransportProfile::ModelSseHttpsV1
+    }
+    .into();
+    let mut alternate = route.clone();
+    changed.bind(&reader, &current, &mut alternate).unwrap();
+    assert_ne!(
+        alternate.credential_configuration_digest,
+        route.credential_configuration_digest
+    );
     let mut reconnect = current.clone();
     reconnect.authorization.get_or_insert_default().authorization_generation += 1;
     let mut replacement = route.clone();
@@ -362,6 +428,10 @@ async fn run(guest: Option<Arc<ManagedComponent>>, protocol: PersonalProtocol) {
         route: personal,
         stores: fixture.clone(),
     };
+    let mut mismatched = oauth.clone();
+    mismatched.route = changed;
+    let routes = routes.with_personal_oauth(mismatched);
+    assert!(session.verify(&routes).await.is_err());
     let mut mismatched = oauth.clone();
     mismatched.route.protocol = match protocol {
         PersonalProtocol::Responses => PersonalProtocol::Messages,

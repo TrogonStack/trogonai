@@ -137,7 +137,13 @@ pub(super) async fn deliver(
             return;
         }
         let mut events = opened.unwrap();
-        assert!(matches!(events.next().await, Some(Ok(StreamEvent::Content(text))) if text == "hi"));
+        let first = events.next().await;
+        if scenario == "oauth-stream" {
+            assert!(matches!(first, Some(Ok(StreamEvent::Content(text))) if text == "h"));
+            assert!(matches!(events.next().await, Some(Ok(StreamEvent::Content(text))) if text == "i"));
+        } else {
+            assert!(matches!(first, Some(Ok(StreamEvent::Content(text))) if text == "hi"));
+        }
         assert!(matches!(events.next().await, Some(Ok(StreamEvent::Finished(_)))));
         assert!(events.next().await.is_none());
     }

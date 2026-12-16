@@ -2111,6 +2111,16 @@ fn validate_common_terms(terms: &v1::ConnectionGrantTerms) -> Result<(), Connect
     require_timestamp(expires_at, "grant expiry")
         .map_err(|_| ConnectionGrantCommandError::Invalid("grant expiry is invalid"))?;
     validate_proxy_binding_for_mode(terms.proxy_binding.as_option(), mode)?;
+    if terms.proxy_binding.transport_profile.as_known() == Some(types::HttpTransportProfile::ModelSseHttpsV1)
+        && !matches!(
+            terms.holder,
+            Some(v1::connection_grant_terms::Holder::SessionAttempt(_))
+        )
+    {
+        return Err(ConnectionGrantCommandError::Invalid(
+            "model streaming requires a Session attempt",
+        ));
+    }
     validate_mcp_binding_mode(terms)
 }
 
@@ -2265,7 +2275,13 @@ fn validate_proxy_binding_for_mode(
                     .api_destination_id
                     .as_option()
                     .is_none_or(|id| id.value.is_empty())
-                || binding.transport_profile.as_known() != Some(types::HttpTransportProfile::FiniteBufferedHttpsV1)
+                || !matches!(
+                    binding.transport_profile.as_known(),
+                    Some(
+                        types::HttpTransportProfile::FiniteBufferedHttpsV1
+                            | types::HttpTransportProfile::ModelSseHttpsV1
+                    )
+                )
             {
                 return Err(ConnectionGrantCommandError::Invalid("proxy binding is invalid"));
             }

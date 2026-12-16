@@ -28,6 +28,10 @@ enum HttpTransportProfile {
   HTTP_TRANSPORT_PROFILE_UNSPECIFIED = 0;
   // Fully buffered finite HTTPS with no content coding, streaming or upgrades.
   HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1 = 1;
+  // A signed model POST with a bounded JSON request and an incremental
+  // text/event-stream response. Both the release and the Session grant must
+  // select this profile. A request header alone cannot enable streaming.
+  HTTP_TRANSPORT_PROFILE_MODEL_SSE_HTTPS_V1 = 2;
 }
 
 // Immutable routing terms of an authenticated HTTPS relay. The grant pins the
@@ -37,6 +41,11 @@ enum HttpTransportProfile {
 // hostname verification. The upstream address is validated and pinned before
 // connect under ADR#0094's public-address and DNS-rebinding rules.
 message ProxyBinding {
+  option (buf.validate.message).cel = {
+    id: "proxy_binding.model_sse_credential"
+    message: "model SSE requires a credential role"
+    expression: "this.transport_profile != 2 || has(this.credential_role)"
+  };
   ProxyBindingId binding_id = 1 [features.field_presence = LEGACY_REQUIRED];
   // The configured HTTPS relay origin only, without path, userinfo, query or
   // fragment. The connection proxy control headers never reach upstream.
@@ -53,7 +62,10 @@ message ProxyBinding {
     features.field_presence = LEGACY_REQUIRED,
     (buf.validate.field).enum = {
       defined_only: true
-      in: [1]
+      in: [
+        1,
+        2
+      ]
     }
   ];
 }

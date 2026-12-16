@@ -51,7 +51,10 @@ pub(super) fn verify(
         || terms.proxy_binding.as_option() != Some(binding)
         || binding.binding_id.as_option() != Some(relay.binding_id())
         || binding.relay_origin != relay.origin()
-        || binding.transport_profile.as_known() != Some(HttpTransportProfile::FiniteBufferedHttpsV1)
+        || !matches!(
+            binding.transport_profile.as_known(),
+            Some(HttpTransportProfile::FiniteBufferedHttpsV1 | HttpTransportProfile::ModelSseHttpsV1)
+        )
         || terms.mcp_binding.is_set()
         || !terms.authority_ceiling.is_set()
     {

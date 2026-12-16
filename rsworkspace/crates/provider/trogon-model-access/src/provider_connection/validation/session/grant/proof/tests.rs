@@ -1,3 +1,4 @@
+use super::super::PersonalProtocol;
 use ed25519_dalek::{Signer, SigningKey};
 use rand_core::OsRng;
 use sha2::{Digest as _, Sha256};
@@ -85,5 +86,24 @@ fn proof_binds_the_grant_ready_route_invocation_and_exact_request_bytes() {
             matches!(verify(&ticket, &invocation, &key, &signature), Err(GrantError::Proof)),
             "change {change}"
         );
+    }
+}
+
+#[test]
+fn oauth_signature_pins_streaming_even_with_unchanged_body() {
+    let (mut ticket, invocation) = fixture();
+    let signer = SigningKey::generate(&mut OsRng);
+    let key = signer.verifying_key();
+    for protocol in [PersonalProtocol::Messages, PersonalProtocol::Responses] {
+        ticket.target = PrimaryTarget::OAuthStream(protocol);
+        let signature = signer.sign(&message(&ticket, &invocation));
+        verify(&ticket, &invocation, &key, &signature).unwrap();
+        for other in [PrimaryTarget::OAuth(protocol), PrimaryTarget::Responses] {
+            ticket.target = other;
+            assert!(matches!(
+                verify(&ticket, &invocation, &key, &signature),
+                Err(GrantError::Proof)
+            ));
+        }
     }
 }

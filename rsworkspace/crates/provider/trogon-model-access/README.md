@@ -118,8 +118,14 @@ sequenceDiagram
     else PersonalProtocol::Messages
         Relay->>Provider: POST /v1/messages with signed API version
     end
-    Provider-->>Relay: Complete text response
-    Relay-->>Access: Assistant text and usage
+    alt Model SSE binding
+        Provider-->>Relay: Text events and terminal event
+        Relay-->>Access: Provisional events as they arrive
+        Relay-->>Access: End HTTP stream after durable receipt
+    else Finite binding
+        Provider-->>Relay: Complete text response
+        Relay-->>Access: Assistant text and usage
+    end
     Access->>Session: Record sealed completion
 ```
 
@@ -132,8 +138,21 @@ The host matches the selected project and connection to an approved plan
 before recording a turn. Each account has its own lease and busy state.
 Switching accounts selects a different Session for subsequent prompts.
 
-The selected protocol fixes the signed path and request format. Both
-personal routes return finite text. The guest receives no OAuth tokens.
+The protocol fixes the signed path and request format. The binding
+selects a finite JSON reply or a stream of server-sent events (SSE).
+The guest receives text through the Harness and never sees OAuth tokens.
+With SSE, it can consume text while the provider is still generating.
+Model Access requires a valid terminal event for the pinned model, usage,
+and a clean end to the relay's chunked response. The relay writes the
+final HTTP chunk only after its journal confirms the upstream result.
+Model Access rechecks the Session grant before sealing the completion.
+A broken stream leaves an uncertain outcome. Never retry it automatically.
+
+The relay defaults to a total deadline of 30 seconds and a 2 MiB response
+limit. A shorter grant lifetime or stricter release limit can end a stream
+earlier. The decoder also limits each event to 512 KiB and the entire
+stream to 2 MiB. The Console returns only the sealed result.
+
 The plan pins the account fingerprint, authorization generation, stable
 credential binding and approved destination through a digest. Refreshing
 tokens behind the same reference preserves that digest. Reconnecting

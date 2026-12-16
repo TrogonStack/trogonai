@@ -1,4 +1,4 @@
-//! Signs a single finite model request for the trusted Session relay.
+//! Signs one finite or streaming model request for the trusted Session relay.
 //! The HTTP_PROXY grant selects the destination and the credential in custody.
 
 mod constants;
@@ -12,7 +12,10 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
+use trogon_connector_relay::SignedRelayRequest;
 use trogon_connector_relay::{RelayConfirmationKey, RelayFetch, RelayFetchClient, RelayFetchResponse, RelayTransport};
+use trogonai_harness_contracts::provider::EventStream;
+use trogonai_harness_host::http::ResponseBody;
 use trogonai_harness_types::ProviderCompletion;
 use trogonai_proto::connections::types::v1alpha1::{ConnectionGrantRef, InvocationId, ProxyBindingId};
 
@@ -37,15 +40,38 @@ pub enum RelayError {
     Response,
 }
 
-#[async_trait]
-trait Fetch: Send + Sync {
-    async fn fetch_once(&self, request: RelayFetch) -> Result<RelayFetchResponse, RelayError>;
+pub(in crate::provider_connection::validation::session) enum OAuthReply {
+    Complete(Box<ProviderCompletion>),
+    Streaming(EventStream),
+}
+
+pub(in crate::provider_connection::validation::session) trait StreamTransport:
+    RelayTransport + Clone
+{
+    fn open_stream(&self, request: SignedRelayRequest)
+    -> impl Future<Output = Result<ResponseBody, RelayError>> + Send;
+}
+
+struct Client<T> {
+    signer: RelayFetchClient<T>,
+    transport: T,
 }
 
 #[async_trait]
-impl<T: RelayTransport> Fetch for RelayFetchClient<T> {
+trait Fetch: Send + Sync {
+    async fn fetch_once(&self, request: RelayFetch) -> Result<RelayFetchResponse, RelayError>;
+    async fn stream_once(&self, request: RelayFetch) -> Result<ResponseBody, RelayError>;
+}
+
+#[async_trait]
+impl<T: StreamTransport> Fetch for Client<T> {
     async fn fetch_once(&self, request: RelayFetch) -> Result<RelayFetchResponse, RelayError> {
-        self.fetch(request).await.map_err(|_| RelayError::OutcomeUnknown)
+        self.signer.fetch(request).await.map_err(|_| RelayError::OutcomeUnknown)
+    }
+
+    async fn stream_once(&self, request: RelayFetch) -> Result<ResponseBody, RelayError> {
+        let signed = self.signer.sign(&request).map_err(|_| RelayError::Request)?;
+        self.transport.open_stream(signed).await
     }
 }
 
@@ -78,7 +104,7 @@ impl OAuthRelay {
         grant_ref: ConnectionGrantRef,
         binding_id: ProxyBindingId,
         expires_at: SystemTime,
-        transport: impl RelayTransport + 'static,
+        transport: impl StreamTransport + 'static,
     ) -> Result<Self, RelayError> {
         Self::build(origin, key, grant_ref, binding_id, expires_at, transport)
     }
@@ -89,7 +115,7 @@ impl OAuthRelay {
         grant_ref: ConnectionGrantRef,
         binding_id: ProxyBindingId,
         expires_at: SystemTime,
-        transport: impl RelayTransport + 'static,
+        transport: impl StreamTransport + 'static,
     ) -> Result<Self, RelayError> {
         if grant_ref.grant_id.as_option().is_none_or(|id| id.value.is_empty())
             || grant_ref
@@ -108,9 +134,10 @@ impl OAuthRelay {
         }
         proof_window(SystemTime::now(), expires_at)?;
         let key_id = key.key_id().to_owned();
-        let client = RelayFetchClient::new(origin.clone(), key, transport).map_err(|_| RelayError::Configuration)?;
+        let signer =
+            RelayFetchClient::new(origin.clone(), key, transport.clone()).map_err(|_| RelayError::Configuration)?;
         Ok(Self {
-            client: Arc::new(client),
+            client: Arc::new(Client { signer, transport }),
             origin,
             grant_ref,
             binding_id,
@@ -139,19 +166,38 @@ impl OAuthRelay {
         self.expires_at
     }
 
-    pub(in crate::provider_connection::validation::session) async fn complete(
+    #[cfg(test)]
+    async fn complete(
         &self,
         invocation: &PrimaryInvocation<'_>,
         model: &str,
         protocol: PersonalProtocol,
     ) -> Result<ProviderCompletion, RelayError> {
+        match self.dispatch(invocation, model, protocol, false).await? {
+            OAuthReply::Complete(done) => Ok(*done),
+            OAuthReply::Streaming(_) => Err(RelayError::Response),
+        }
+    }
+
+    pub(in crate::provider_connection::validation::session) async fn dispatch(
+        &self,
+        invocation: &PrimaryInvocation<'_>,
+        model: &str,
+        protocol: PersonalProtocol,
+        streaming: bool,
+    ) -> Result<OAuthReply, RelayError> {
         invocation.check_size().map_err(|_| RelayError::Request)?;
         invocation
-            .check_oauth(model, protocol)
+            .check_oauth(model, protocol, streaming)
             .map_err(|_| RelayError::Request)?;
         let now = SystemTime::now();
         let (created_at, expires_at) = proof_window(now, self.expires_at)?;
-        let mut headers = vec![("accept".to_owned(), "application/json".to_owned())];
+        let media = if streaming {
+            "text/event-stream"
+        } else {
+            "application/json"
+        };
+        let mut headers = vec![("accept".to_owned(), media.to_owned())];
         if protocol == PersonalProtocol::Messages {
             headers.push(("anthropic-version".to_owned(), ANTHROPIC_VERSION.to_owned()));
         }
@@ -172,13 +218,28 @@ impl OAuthRelay {
             provider_account: None,
         };
         let remaining = self.expires_at.duration_since(now).map_err(|_| RelayError::Expired)?;
+        if streaming {
+            let deadline = tokio::time::Instant::now() + remaining.min(MAX_LIFETIME);
+            let body = tokio::time::timeout_at(deadline, self.client.stream_once(request))
+                .await
+                .map_err(|_| RelayError::OutcomeUnknown)??;
+            let events = match protocol {
+                PersonalProtocol::Responses => trogonai_harness_gateway::primary_relay_text_stream(body, model),
+                PersonalProtocol::Messages => crate::provider_connection::messages::stream::events(body, model),
+            };
+            return Ok(OAuthReply::Streaming(transport::until_expiry(
+                events,
+                deadline,
+                self.expires_at,
+            )));
+        }
         let reply = tokio::time::timeout(remaining.min(MAX_LIFETIME), self.client.fetch_once(request))
             .await
             .map_err(|_| RelayError::OutcomeUnknown)??;
         if SystemTime::now() >= self.expires_at {
             return Err(RelayError::OutcomeUnknown);
         }
-        response::assistant_text(reply, model, protocol)
+        response::assistant_text(reply, model, protocol).map(|done| OAuthReply::Complete(Box::new(done)))
     }
 }
 

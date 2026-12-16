@@ -277,9 +277,11 @@ where
             PrimaryTarget::Responses => {
                 invocation.check_profile(&self.route.identity.primary().route.provider_model.value, true)?
             }
-            PrimaryTarget::OAuth(protocol) => {
-                invocation.check_oauth(&self.route.identity.primary().route.provider_model.value, protocol)?
-            }
+            PrimaryTarget::OAuth(protocol) | PrimaryTarget::OAuthStream(protocol) => invocation.check_oauth(
+                &self.route.identity.primary().route.provider_model.value,
+                protocol,
+                matches!(self.ticket.target, PrimaryTarget::OAuthStream(_)),
+            )?,
             PrimaryTarget::Converse(_) => invocation.check_converse()?,
         };
         self.revalidate_invocation(invocation.id).await?;

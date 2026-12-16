@@ -1,8 +1,11 @@
+use futures_util::{StreamExt, stream};
 use trogon_connector_relay::{RelayFetchResponse, RelayTransport, SignedRelayRequest};
+use trogonai_harness_contracts::provider::ProviderError;
 
 use super::RelayError;
 use super::constants::MAX_RESPONSE_BYTES;
 
+#[derive(Clone)]
 pub(super) struct OneShotHttps(reqwest::Client);
 
 impl OneShotHttps {
@@ -25,19 +28,25 @@ impl OneShotHttps {
     }
 }
 
-impl RelayTransport for OneShotHttps {
-    type Error = RelayError;
-
-    async fn send(&self, request: SignedRelayRequest) -> Result<RelayFetchResponse, Self::Error> {
+impl OneShotHttps {
+    async fn post(&self, request: SignedRelayRequest) -> Result<reqwest::Response, RelayError> {
         let mut builder = self.0.post(request.url());
         for (name, value) in request.headers() {
             builder = builder.header(name, value);
         }
-        let mut reply = builder
+        builder
             .body(request.body().to_vec())
             .send()
             .await
-            .map_err(|_| RelayError::OutcomeUnknown)?;
+            .map_err(|_| RelayError::OutcomeUnknown)
+    }
+}
+
+impl RelayTransport for OneShotHttps {
+    type Error = RelayError;
+
+    async fn send(&self, request: SignedRelayRequest) -> Result<RelayFetchResponse, Self::Error> {
+        let mut reply = self.post(request).await?;
         if !reply.status().is_success() || reply.content_length().is_some_and(|n| n > MAX_RESPONSE_BYTES as u64) {
             return Err(RelayError::Response);
         }
@@ -56,3 +65,67 @@ impl RelayTransport for OneShotHttps {
         Ok(RelayFetchResponse::new(reply.status().as_u16(), headers, body))
     }
 }
+
+fn valid_stream_headers(headers: &reqwest::header::HeaderMap) -> bool {
+    let exact = |name: &'static str, expected: &[u8]| {
+        let mut values = headers.get_all(name).iter();
+        values
+            .next()
+            .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(expected))
+            && values.next().is_none()
+    };
+    exact("trogon-connection-response", b"upstream")
+        && exact("content-type", b"text/event-stream")
+        // Only the relay's final zero chunk confirms its journal write.
+        && exact("transfer-encoding", b"chunked")
+        && !["content-length", "content-encoding", "trailer", "trogon-connection-failure"]
+            .iter().any(|name| headers.contains_key(*name))
+}
+
+impl super::StreamTransport for OneShotHttps {
+    async fn open_stream(&self, request: SignedRelayRequest) -> Result<super::ResponseBody, RelayError> {
+        stream_body(self.post(request).await?)
+    }
+}
+
+fn stream_body(reply: reqwest::Response) -> Result<super::ResponseBody, RelayError> {
+    if reply.status() != reqwest::StatusCode::OK || !valid_stream_headers(reply.headers()) {
+        return Err(RelayError::Response);
+    }
+    Ok(Box::pin(futures_util::stream::try_unfold(
+        reply,
+        |mut reply| async move {
+            reply
+                .chunk()
+                .await
+                .map(|chunk| chunk.map(|data| (data, reply)))
+                .map_err(|_| trogonai_harness_host::http::HttpError::Transport {
+                    message: "managed relay stream interrupted".into(),
+                    possibly_delivered: true,
+                })
+        },
+    )))
+}
+
+pub(super) fn until_expiry(
+    events: super::EventStream,
+    deadline: tokio::time::Instant,
+    expires: std::time::SystemTime,
+) -> super::EventStream {
+    Box::pin(stream::unfold(Some(events), move |events| async move {
+        let mut events = events?;
+        let next = tokio::time::timeout_at(deadline, events.next()).await;
+        match next {
+            Ok(next) if tokio::time::Instant::now() < deadline && std::time::SystemTime::now() < expires => {
+                next.map(|event| (event, Some(events)))
+            }
+            _ => Some((
+                Err(ProviderError::OutcomeUnknown("managed stream expired".into())),
+                None,
+            )),
+        }
+    }))
+}
+
+#[cfg(test)]
+mod tests;

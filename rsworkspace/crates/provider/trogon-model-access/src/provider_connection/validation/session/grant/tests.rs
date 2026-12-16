@@ -74,10 +74,11 @@ fn primary_text_request_rejects_ambiguous_or_unpinned_provider_options() {
 }
 
 #[test]
-fn oauth_admission_requires_a_finite_non_stored_text_request() {
-    let check = |stream, store, input: &str| {
+fn oauth_admission_requires_a_non_stored_text_request_in_the_bound_mode() {
+    let model = "gpt-4.1-2025-04-14";
+    let check = |stream, store, input: &str, streaming| {
         let body = serde_json::to_vec(&TextRequest {
-            model: "pinned",
+            model,
             input,
             stream,
             store,
@@ -88,17 +89,20 @@ fn oauth_admission_requires_a_finite_non_stored_text_request() {
             id: Uuid::from_u128(1),
             body: &body,
         }
-        .check_profile("pinned", false)
+        .check_oauth(model, PersonalProtocol::Responses, streaming)
     };
-    assert_eq!(
-        check(false, false, "hello").unwrap(),
-        <[u8; 32]>::from(Sha256::digest(b"hello"))
-    );
-    assert!(check(true, false, "hello").is_err());
-    assert!(check(false, true, "hello").is_err());
-    assert!(check(false, false, " ").is_err());
-    assert!(check(false, false, &"x".repeat(3073)).is_err());
+    for mode in [false, true] {
+        assert_eq!(
+            check(mode, false, "hello", mode).unwrap(),
+            <[u8; 32]>::from(Sha256::digest(b"hello"))
+        );
+        assert!(check(!mode, false, "hello", mode).is_err());
+        assert!(check(mode, true, "hello", mode).is_err());
+        assert!(check(mode, false, " ", mode).is_err());
+        assert!(check(mode, false, &"x".repeat(3073), mode).is_err());
+    }
     for protocol in [PersonalProtocol::Responses, PersonalProtocol::Messages] {
         assert!(PrimaryTarget::OAuth(protocol).direct_endpoint().is_err());
+        assert!(PrimaryTarget::OAuthStream(protocol).direct_endpoint().is_err());
     }
 }

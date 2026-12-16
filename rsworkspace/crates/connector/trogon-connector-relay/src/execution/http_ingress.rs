@@ -1,4 +1,4 @@
-//! Native HTTPS ingress adapter for the finite Connector relay.
+//! Native HTTPS ingress adapter for the Connector relay.
 //!
 //! The adapter joins three existing boundaries without widening them:
 //!
@@ -13,11 +13,10 @@
 //!
 //! One [`IngressBudget`] permit and one [`IngressDeadline`] cover the whole
 //! operation from ingress through the provider effect. Only a durable
-//! `Completed` outcome releases the buffered upstream response; every other
-//! outcome becomes an empty, typed relay failure. If the shared deadline
-//! cancels `execute_claimed` after send intent, the caller receives a
-//! sanitized 504 and the journal's recovery protocol owns the uncertain
-//! effect; the adapter never retries it.
+//! `Completed` outcome releases a buffered response or allows the listener
+//! to finish a provisional model stream. Before streaming begins, failures
+//! can still use a typed relay error. Afterwards the listener interrupts
+//! the stream. The journal owns recovery of uncertain effects.
 //!
 //! # Socket integration still required
 //!
@@ -1060,9 +1059,10 @@ impl From<UnknownOutcomeReason> for IngressFailure {
     }
 }
 
-/// A fully buffered response ready for the socket writer.
+/// A finite response or the durable result of a streamed invocation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct IngressResponse {
+    pub(super) streamed_bytes: Option<u64>,
     status: u16,
     headers: Vec<(String, Vec<u8>)>,
     body: Vec<u8>,
@@ -1073,8 +1073,14 @@ impl IngressResponse {
     pub fn from_upstream(response: HttpEffectResponse) -> Self {
         let status = response.status();
         let headers = response.headers().to_vec();
+        let streamed_bytes = response.streamed_bytes;
         let body = response.into_body();
-        Self { status, headers, body }
+        Self {
+            status,
+            headers,
+            body,
+            streamed_bytes,
+        }
     }
 
     #[must_use]
@@ -1089,6 +1095,7 @@ impl IngressResponse {
         };
         let encoded = URL_SAFE_NO_PAD.encode(message.encode_to_vec());
         Self {
+            streamed_bytes: None,
             status: failure.status(),
             headers: vec![
                 ("cache-control".to_owned(), b"no-store".to_vec()),

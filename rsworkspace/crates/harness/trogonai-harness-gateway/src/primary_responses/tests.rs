@@ -255,3 +255,105 @@ fn empty_transport_reads_are_bounded() {
         std::iter::repeat_n(Bytes::new(), 1025).chain([Bytes::from(format!("{DELTA}{COMPLETED}"))]),
     ));
 }
+
+const RELAY_START: &str = concat!(
+    r#"data: {"type":"response.created","response":{"status":"in_progress","model":"pinned","output":[]}}"#,
+    "\n\n",
+);
+const RELAY_END: &str = concat!(
+    r#"data: {"type":"response.completed","response":{"status":"completed","model":"pinned","#,
+    r#""usage":{"input_tokens":3,"output_tokens":1},"output":[{"type":"message","role":"assistant","#,
+    r#""status":"completed","content":[{"type":"output_text","text":"hello"}]}]}}"#,
+    "\n\n",
+);
+
+fn relay(input: String) -> Vec<Result<StreamEvent, ProviderError>> {
+    let body = stream::iter([Ok(Bytes::from(input))]);
+    block_on(primary_relay_text_stream(Box::pin(body), "pinned").collect())
+}
+
+#[test]
+fn relay_requires_model_evidence_before_text_and_at_confirmation() {
+    for start in [
+        String::new(),
+        RELAY_START.replace("pinned", "different"),
+        RELAY_START.replace(r#""model":"pinned","#, ""),
+        RELAY_START.replace("response.created", "response.output_item.added"),
+    ] {
+        assert_unknown(&relay(format!("{start}{DELTA}{RELAY_END}")));
+    }
+    for end in [
+        RELAY_END.replace("pinned", "different"),
+        RELAY_END.replace(r#""model":"pinned","#, ""),
+        RELAY_END.replace("input_tokens", "unknown"),
+        RELAY_END.replace("output_tokens", "unknown"),
+        RELAY_END.replace("output\"", "other\""),
+        RELAY_END.replace("hello", "conflict"),
+    ] {
+        let events = relay(format!("{RELAY_START}{DELTA}{end}"));
+        assert!(matches!(events.first(), Some(Ok(StreamEvent::Content(_)))));
+        assert_unknown(&events[1..]);
+    }
+}
+
+#[test]
+fn relay_emits_deltas_immediately_and_waits_for_eof_to_confirm() {
+    let wire = format!("{RELAY_START}{DELTA}{RELAY_END}").replace('\n', "\r\n");
+    let chunks = stream::iter(wire.into_bytes().into_iter().map(|b| Ok(Bytes::copy_from_slice(&[b]))));
+    let mut events = primary_relay_text_stream(Box::pin(chunks.chain(stream::pending())), "pinned");
+    assert!(matches!(events.next().now_or_never(), Some(Some(Ok(StreamEvent::Content(text)))) if text == "hello"));
+    assert!(events.next().now_or_never().is_none());
+
+    let success = relay(format!("{RELAY_START}{DELTA}{RELAY_END}: keepalive\n\n"));
+    assert!(matches!(success.as_slice(),
+        [Ok(StreamEvent::Content(text)), Ok(StreamEvent::Finished(done))]
+            if text == "hello" && done.content.as_deref() == Some("hello")
+            && done.usage.input_tokens == Some(3) && done.usage.output_tokens == Some(1)
+    ));
+}
+
+#[test]
+fn relay_never_confirms_a_broken_or_ambiguous_tail() {
+    for tail in [
+        RELAY_END,
+        DELTA,
+        "data: {\"type\":\"error\"}\n\n",
+        "data: {",
+        "data: {}\n",
+        "event: error\n\n",
+        "not an event\n\n",
+    ] {
+        let events = relay(format!("{RELAY_START}{DELTA}{RELAY_END}{tail}"));
+        assert!(matches!(events.first(), Some(Ok(StreamEvent::Content(_)))));
+        assert_unknown(&events[1..]);
+    }
+    let body = stream::iter([
+        Ok(Bytes::from(format!("{RELAY_START}{DELTA}{RELAY_END}"))),
+        Err(HttpError::StreamStalled),
+    ]);
+    let events = block_on(primary_relay_text_stream(Box::pin(body), "pinned").collect::<Vec<_>>());
+    assert!(matches!(events.first(), Some(Ok(StreamEvent::Content(_)))));
+    assert_unknown(&events[1..]);
+}
+
+#[test]
+fn relay_framing_bounds_include_comments_and_delimiters() {
+    let profile = Frames::new(Box::pin(stream::empty()), Source::Relay);
+    for prefix in [
+        vec![0xff, b'\n'],
+        vec![b'\n'; profile.limits.aggregate_bytes + 1],
+        format!(":{}\n\n", "x".repeat(profile.event_bytes)).into_bytes(),
+    ] {
+        let wire = stream::iter([
+            Ok(Bytes::from(prefix)),
+            Ok(Bytes::from(format!("{RELAY_START}{DELTA}{RELAY_END}"))),
+        ]);
+        assert_unknown(&block_on(
+            primary_relay_text_stream(Box::pin(wire), "pinned").collect::<Vec<_>>(),
+        ));
+    }
+    let bounded = stream::iter([Ok(Bytes::from("data: {}\n\n".repeat(profile.limits.events + 1)))]);
+    let frames = block_on(primary_relay_sse(Box::pin(bounded)).collect::<Vec<_>>());
+    assert_eq!(frames.len(), profile.limits.events + 1);
+    assert!(matches!(frames.last(), Some(Err(ProviderError::OutcomeUnknown(_)))));
+}

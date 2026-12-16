@@ -1,3 +1,4 @@
+use super::super::oauth::OAuthReply;
 use axum::body::Bytes;
 use axum::http::{
     Request, StatusCode, Uri,
@@ -6,7 +7,6 @@ use axum::http::{
 use trogon_credential_domain::AuditCorrelationId;
 use trogon_secrets_client::ReleaseClient;
 use trogon_std::time::SystemClock;
-use trogonai_harness_types::ProviderCompletion;
 
 #[cfg(not(test))]
 use super::super::constants::PROVIDER_TIMEOUT;
@@ -36,7 +36,7 @@ impl PrimaryTarget {
         match self {
             Self::Responses => Ok((Uri::from_static(OPENAI_RESPONSES_URI), "text/event-stream")),
             Self::Converse(uri) => Ok((uri.clone(), "application/json")),
-            Self::OAuth(_) => Err(GrantError::Denied),
+            Self::OAuth(_) | Self::OAuthStream(_) => Err(GrantError::Denied),
         }
     }
 }
@@ -77,9 +77,11 @@ where
         &self,
         invocation: &PrimaryInvocation<'_>,
         proof: &PrimaryProof,
-    ) -> Result<ProviderCompletion, DispatchError> {
-        let PrimaryTarget::OAuth(protocol) = self.ticket.target else {
-            return Err(GrantError::Denied.into());
+    ) -> Result<OAuthReply, DispatchError> {
+        let (protocol, streaming) = match self.ticket.target {
+            PrimaryTarget::OAuth(protocol) => (protocol, false),
+            PrimaryTarget::OAuthStream(protocol) => (protocol, true),
+            _ => return Err(GrantError::Denied.into()),
         };
         if !matches!(self.route.credential, RouteCredential::OAuth(_)) {
             return Err(GrantError::Denied.into());
@@ -90,7 +92,7 @@ where
         self.revalidate_invocation(invocation.id).await?;
         let result = self
             .lifetime
-            .while_live(relay.complete(invocation, model, protocol))
+            .while_live(relay.dispatch(invocation, model, protocol, streaming))
             .await
             .map_err(|_| DispatchError::OutcomeUnknown)?;
         self.revalidate_invocation(invocation.id)

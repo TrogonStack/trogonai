@@ -117,6 +117,11 @@ message ConnectionGrantTerms {
     expression: "!has(this.workload) || (this.mode == 3 && this.audience == 2)"
   };
   option (buf.validate.message).cel = {
+    id: "connection_grant_terms.model_sse_session"
+    message: "model SSE requires a Session holder"
+    expression: "!has(this.proxy_binding) || this.proxy_binding.transport_profile != 2 || has(this.session_attempt)"
+  };
+  option (buf.validate.message).cel = {
     id: "connection_grant_terms.workload_provider_account"
     message: "a workload grant records a provider account exactly when its binding carries a credential role"
     expression: "!has(this.workload) || (has(this.workload.provider_account) == (has(this.proxy_binding) && has(this.proxy_binding.credential_role)))"

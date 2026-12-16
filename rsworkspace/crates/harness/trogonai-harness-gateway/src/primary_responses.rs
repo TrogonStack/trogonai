@@ -3,7 +3,7 @@
 use std::mem;
 
 use bytes::{Buf, Bytes};
-use futures_util::{StreamExt, stream};
+use futures_util::{Stream, StreamExt, stream};
 use serde_json::Value;
 use trogonai_harness_contracts::provider::{EventStream, ProviderError, StreamEvent};
 use trogonai_harness_host::http::ResponseBody;
@@ -17,12 +17,38 @@ use crate::responses_reducer::{StreamLimits, checked_accumulated_size};
 /// Dropping the stream releases the body, including while a read is pending.
 /// Once a response has started, any undecidable outcome must prevent a retry.
 pub fn primary_text_stream(body: ResponseBody, expected_model: &str) -> EventStream {
+    decode(body, expected_model, Source::Direct)
+}
+
+/// Decode a signed relay response. Only the relay's clean EOF confirms
+/// settlement of the upstream invocation after `response.completed`.
+pub fn primary_relay_text_stream(body: ResponseBody, expected_model: &str) -> EventStream {
+    decode(body, expected_model, Source::Relay)
+}
+
+/// Strict SSE framing for managed relay protocols. Consumers must also
+/// validate the provider lifecycle and require EOF after its terminal event.
+pub fn primary_relay_sse(body: ResponseBody) -> impl Stream<Item = Result<Value, ProviderError>> + Send {
+    stream::try_unfold(Frames::new(body, Source::Relay), |mut frames| async move {
+        let event = frames.read_event().await.map_err(|Invalid| unknown())?;
+        Ok(event.map(|event| (event, frames)))
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Direct,
+    Relay,
+}
+
+fn unknown() -> ProviderError {
+    ProviderError::OutcomeUnknown("the managed provider response did not complete".to_owned())
+}
+
+fn decode(body: ResponseBody, expected_model: &str, source: Source) -> EventStream {
     let decoder = Decoder {
-        body,
-        chunk: Bytes::new(),
-        skip_lf: false,
-        first_line: true,
-        limits: StreamLimits::default(),
+        frames: Frames::new(body, source),
+        source,
         message: Message {
             expected_model: expected_model.to_owned(),
             ..Message::default()
@@ -33,12 +59,7 @@ pub fn primary_text_stream(body: ResponseBody, expected_model: &str) -> EventStr
         match decoder.next().await {
             Ok(event @ StreamEvent::Content(_)) => Some((Ok(event), Some(decoder))),
             Ok(event) => Some((Ok(event), None)),
-            Err(Invalid) => Some((
-                Err(ProviderError::OutcomeUnknown(
-                    "the managed provider response did not complete".to_owned(),
-                )),
-                None,
-            )),
+            Err(Invalid) => Some((Err(unknown()), None)),
         }
     }))
 }
@@ -46,35 +67,77 @@ pub fn primary_text_stream(body: ResponseBody, expected_model: &str) -> EventStr
 struct Invalid;
 
 struct Decoder {
-    body: ResponseBody,
-    chunk: Bytes,
-    skip_lf: bool,
-    first_line: bool,
-    limits: StreamLimits,
+    frames: Frames,
+    source: Source,
     message: Message,
 }
 
 impl Decoder {
     async fn next(&mut self) -> Result<StreamEvent, Invalid> {
         loop {
-            let event = self.read_event().await?;
+            let event = self.frames.read_event().await?.ok_or(Invalid)?;
+            if self.source == Source::Relay {
+                self.message.check_relay(&event)?;
+            }
             if let Some(output) = self.message.apply(&event)? {
+                if self.source == Source::Relay
+                    && matches!(output, StreamEvent::Finished(_))
+                    && self.frames.read_event().await?.is_some()
+                {
+                    return Err(Invalid);
+                }
                 return Ok(output);
             }
+        }
+    }
+}
+
+struct Frames {
+    body: ResponseBody,
+    chunk: Bytes,
+    skip_lf: bool,
+    first_line: bool,
+    limits: StreamLimits,
+    event_bytes: usize,
+}
+
+impl Frames {
+    fn new(body: ResponseBody, source: Source) -> Self {
+        let mut limits = StreamLimits::default();
+        let mut event_bytes = MAX_EVENT_BYTES;
+        if source == Source::Relay {
+            limits.aggregate_bytes = 2 * 1024 * 1024;
+            limits.events = 16_384;
+            event_bytes = 512 * 1024;
+        }
+        Self {
+            body,
+            chunk: Bytes::new(),
+            skip_lf: false,
+            first_line: true,
+            limits,
+            event_bytes,
         }
     }
 
     // Keep partially received lines across reads. Each wire byte is consumed once,
     // even when the transport splits a UTF-8 character or a CRLF across buffers.
-    async fn read_event(&mut self) -> Result<Value, Invalid> {
+    async fn read_event(&mut self) -> Result<Option<Value>, Invalid> {
         let mut data = String::new();
         let mut name = None;
         let mut line = Vec::new();
-        let mut remaining = MAX_EVENT_BYTES;
+        let mut remaining = self.event_bytes;
         let mut empty_reads = 0;
         loop {
             while self.chunk.is_empty() {
-                self.chunk = self.body.next().await.ok_or(Invalid)?.map_err(|_| Invalid)?;
+                let Some(chunk) = self.body.next().await else {
+                    return if line.is_empty() && data.is_empty() && name.is_none() {
+                        Ok(None)
+                    } else {
+                        Err(Invalid)
+                    };
+                };
+                self.chunk = chunk.map_err(|_| Invalid)?;
                 // Do not spin indefinitely on a transport that never makes progress.
                 if self.chunk.is_empty() {
                     empty_reads += 1;
@@ -111,7 +174,8 @@ impl Decoder {
                     if name.is_some() {
                         return Err(Invalid);
                     }
-                    remaining = MAX_EVENT_BYTES;
+                    remaining = self.event_bytes;
+                    line.clear();
                     continue;
                 }
                 self.limits.events = self.limits.events.checked_sub(1).ok_or(Invalid)?;
@@ -122,7 +186,7 @@ impl Decoder {
                 if name.is_some() && name.as_deref() != event["type"].as_str() {
                     return Err(Invalid);
                 }
-                return Ok(event);
+                return Ok(Some(event));
             }
             let (key, value) = field.split_once(':').ok_or(Invalid)?;
             let value = value.strip_prefix(' ').unwrap_or(value);
@@ -166,6 +230,27 @@ struct Message {
 }
 
 impl Message {
+    fn check_relay(&self, event: &Value) -> Result<(), Invalid> {
+        let kind = event["type"].as_str().ok_or(Invalid)?;
+        let response = &event["response"];
+        let opening = matches!(kind, "response.created" | "response.in_progress");
+        if self.phase == Phase::Start && !opening {
+            return Err(Invalid);
+        }
+        if (opening || kind == "response.completed") && response["model"] != self.expected_model {
+            return Err(Invalid);
+        }
+        if kind == "response.completed"
+            && (self.text.trim().is_empty()
+                || !response["output"].is_array()
+                || !response["usage"]["input_tokens"].is_u64()
+                || !response["usage"]["output_tokens"].is_u64())
+        {
+            return Err(Invalid);
+        }
+        Ok(())
+    }
+
     fn apply(&mut self, event: &Value) -> Result<Option<StreamEvent>, Invalid> {
         if !event["error"].is_null()
             || event.get("output_index").is_some_and(|index| index.as_u64() != Some(0))

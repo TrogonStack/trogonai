@@ -30,13 +30,14 @@ impl PersonalProtocol {
         }
     }
 
-    pub(super) fn proof_profile(self) -> String {
+    pub(super) fn proof_profile(self, streaming: bool) -> String {
+        let mode = if streaming { "streaming" } else { "non-streaming" };
         let path = self.path();
         match self {
-            Self::Responses => format!("OPENAI_OAUTH_RESPONSES\0POST\0{path}\0non-streaming\0"),
+            Self::Responses => format!("OPENAI_OAUTH_RESPONSES\0POST\0{path}\0{mode}\0"),
             Self::Messages => {
                 let version = super::constants::ANTHROPIC_VERSION;
-                format!("ANTHROPIC_OAUTH_MESSAGES\0POST\0{path}\0{version}\0non-streaming\0")
+                format!("ANTHROPIC_OAUTH_MESSAGES\0POST\0{path}\0{version}\0{mode}\0")
             }
         }
     }

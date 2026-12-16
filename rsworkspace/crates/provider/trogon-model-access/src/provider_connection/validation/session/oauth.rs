@@ -4,6 +4,9 @@
 mod grant;
 mod relay;
 
+pub(super) use relay::OAuthReply;
+#[cfg(test)]
+pub(super) use relay::StreamTransport;
 pub use relay::{OAuthRelay, RelayError};
 
 pub use super::protocol::PersonalProtocol;
@@ -35,6 +38,10 @@ pub struct PersonalRoute {
 }
 
 impl PersonalRoute {
+    pub(super) fn streaming(&self) -> bool {
+        self.binding.transport_profile.as_known() == Some(types::HttpTransportProfile::ModelSseHttpsV1)
+    }
+
     /// Populate the connection and credential pins before admission. Rotation
     /// behind the same secret reference leaves these fields unchanged.
     pub fn bind(
@@ -116,8 +123,10 @@ impl PersonalRoute {
             || binding.upstream.host.is_empty()
             || binding.upstream.port != 443
             || binding.api_destination_id.value.is_empty()
-            || binding.transport_profile.as_known()
-                != Some(types::HttpTransportProfile::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1)
+            || !matches!(
+                binding.transport_profile.as_known(),
+                Some(types::HttpTransportProfile::FiniteBufferedHttpsV1 | types::HttpTransportProfile::ModelSseHttpsV1)
+            )
             || !self.protocol.valid_model(&self.model)
         {
             return Err(SessionRouteError::Route);

@@ -1,10 +1,12 @@
-//! Supervised HTTPS listener for the finite Connector relay.
+//! Supervised HTTPS listener for the Connector relay.
 //!
 //! The listener terminates TLS for the configured relay origin, reads exactly
 //! one bounded HTTP/1.1 request, and hands the typed parsed request to the
 //! native [`crate::execution::http_ingress`] adapter. It never serves
 //! plaintext, HTTP/2, upgrades, pipelining, or a second request on a
 //! connection.
+
+mod streaming;
 
 use std::future::Future;
 use std::io;
@@ -511,8 +513,29 @@ async fn serve_connection<F>(
     let (response, method) = match read_request(&mut tls, &endpoint, &config.limits, deadline).await {
         Ok(request) => {
             let method = request.method().to_owned();
-            let response = service.handle(admission, request, config.owner_fence).await;
-            (response, method)
+            if request.headers().iter().any(|(name, value)| {
+                name.eq_ignore_ascii_case("accept") && value.trim().eq_ignore_ascii_case("text/event-stream")
+            }) {
+                // The signed request and the pinned profile are checked in the effect.
+                // The header alone can only allocate a bounded return channel.
+                let (sender, receiver) = tokio::sync::mpsc::channel(1);
+                let handle = service.handle(admission, request.with_stream_sender(sender), config.owner_fence);
+                let result = streaming::forward(
+                    &mut tls,
+                    receiver,
+                    handle,
+                    deadline,
+                    config.limits.transport().max_response_header_section,
+                )
+                .await;
+                match result {
+                    Ok(Some(response)) => (response, method),
+                    _ => return,
+                }
+            } else {
+                let response = service.handle(admission, request, config.owner_fence).await;
+                (response, method)
+            }
         }
         Err(failure) => (IngressResponse::from_failure(failure), "POST".to_owned()),
     };

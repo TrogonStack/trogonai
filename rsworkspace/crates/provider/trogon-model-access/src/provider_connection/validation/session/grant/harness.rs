@@ -2,6 +2,7 @@
 
 mod completion;
 
+use super::super::oauth::OAuthReply;
 use std::sync::OnceLock;
 use trogon_decider_runtime::StreamAppend;
 use trogon_session_store::AssistantOutcomeAuthority;
@@ -9,6 +10,7 @@ use trogon_session_store::AssistantOutcomeAuthority;
 use async_trait::async_trait;
 use futures_util::{StreamExt, stream};
 use tokio::time::timeout_at;
+use tokio_util::task::AbortOnDropHandle;
 use trogon_secrets_client::ReleaseClient;
 use trogon_session_plan::wire::plan::ModelDriverRef;
 use trogon_std::time::SystemClock;
@@ -193,15 +195,18 @@ fn encode(
         PrimaryTarget::OAuth(super::PersonalProtocol::Messages) => {
             crate::provider_connection::messages::request_body(model, content)
         }
-        PrimaryTarget::Responses | PrimaryTarget::OAuth(super::PersonalProtocol::Responses) => {
-            serde_json::to_vec(&TextRequest {
-                model,
-                input: content.as_str(),
-                stream: matches!(target, PrimaryTarget::Responses),
-                store: false,
-                max_output_tokens: PRIMARY_MAX_OUTPUT_TOKENS,
-            })
+        PrimaryTarget::OAuthStream(super::PersonalProtocol::Messages) => {
+            crate::provider_connection::messages::encode(model, content, true)
         }
+        PrimaryTarget::Responses
+        | PrimaryTarget::OAuth(super::PersonalProtocol::Responses)
+        | PrimaryTarget::OAuthStream(super::PersonalProtocol::Responses) => serde_json::to_vec(&TextRequest {
+            model,
+            input: content.as_str(),
+            stream: matches!(target, PrimaryTarget::Responses | PrimaryTarget::OAuthStream(_)),
+            store: false,
+            max_output_tokens: PRIMARY_MAX_OUTPUT_TOKENS,
+        }),
     }
     .map_err(|_| unsupported())?;
     if bytes.len() > MAX_BODY_BYTES {
@@ -264,8 +269,8 @@ where
     S: StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static,
     A: AssistantOutcomeAuthority<PlanIdentity = ManagedReadyPlanIdentity> + 'static,
     C: SessionFactCodec + 'static,
-    E: ReadyEvidenceReader,
-    L: ReadyLaunchAuthority,
+    E: ReadyEvidenceReader + 'static,
+    L: ReadyLaunchAuthority + 'static,
     L::Lease: 'static,
     P: SessionAdmissionLease + 'static,
 {
@@ -333,9 +338,14 @@ where
         self.submitted.set(()).map_err(|_| uncertain())?;
         admission.admit().map_err(|_| denied())?;
         let dispatch = async {
-            if matches!(grant.ticket.target, PrimaryTarget::OAuth(_)) {
-                let done = grant.dispatch_oauth(&invocation, &proof).await?;
-                return Ok(finite_events(std::future::ready(Ok(done))));
+            if matches!(
+                grant.ticket.target,
+                PrimaryTarget::OAuth(_) | PrimaryTarget::OAuthStream(_)
+            ) {
+                return match grant.dispatch_oauth(&invocation, &proof).await? {
+                    OAuthReply::Complete(done) => Ok(finite_events(std::future::ready(Ok(*done)))),
+                    OAuthReply::Streaming(events) => Ok(events),
+                };
             }
             let response = grant.dispatch(&invocation, &proof, op.custody.clone()).await?;
             let bytes = stream::try_unfold(response, |mut response| async move {
@@ -354,10 +364,12 @@ where
                     &grant.route.identity.primary().route.provider_model.value,
                 )),
                 PrimaryTarget::Converse(_) => Ok(converse_events(Box::pin(bytes))),
-                PrimaryTarget::OAuth(_) => Err(DispatchError::Admission(GrantError::Denied)),
+                PrimaryTarget::OAuth(_) | PrimaryTarget::OAuthStream(_) => {
+                    Err(DispatchError::Admission(GrantError::Denied))
+                }
             }
         };
-        let events = timeout_at(deadline, dispatch)
+        let events = timeout_at(deadline, Box::pin(dispatch))
             .await
             .map_err(|_| uncertain())?
             .map_err(|error| match error {
@@ -366,20 +378,38 @@ where
                 | DispatchError::Response => uncertain(),
                 _ => denied(),
             })?;
+        let stream_grant =
+            matches!(grant.ticket.target, PrimaryTarget::OAuthStream(_)).then(|| (grant.clone(), self.invocation_id));
         // The decoder may still hold complete events from an earlier socket read.
         Ok(Box::pin(stream::unfold(
-            Some((events, lifetime, completion::Completion::for_backend(self))),
+            Some((
+                events,
+                lifetime,
+                completion::Completion::for_backend(self),
+                stream_grant,
+            )),
             move |state| async move {
-                let (mut events, lifetime, completion) = state?;
+                let (mut events, lifetime, completion, stream_grant) = state?;
                 let result = timeout_at(deadline, lifetime.while_live(events.next())).await;
                 if deadline <= tokio::time::Instant::now() {
                     return Some((Err(uncertain()), None));
                 }
                 match result {
                     Ok(Ok(Some(Ok(event @ StreamEvent::Content(_))))) => {
-                        Some((Ok(event), Some((events, lifetime, completion))))
+                        Some((Ok(event), Some((events, lifetime, completion, stream_grant))))
                     }
                     Ok(Ok(Some(Ok(StreamEvent::Finished(done))))) => {
+                        if let Some((grant, id)) = stream_grant {
+                            // Wasmtime polls the guest stream inline on its fiber. Replay
+                            // the authoritative Session history on the runtime stack and
+                            // cancel the read if the guest drops the stream.
+                            let check = AbortOnDropHandle::new(tokio::spawn(async move {
+                                grant.revalidate_invocation(id).await.is_ok()
+                            }));
+                            if !matches!(timeout_at(deadline, lifetime.while_live(check)).await, Ok(Ok(Ok(true)))) {
+                                return Some((Err(uncertain()), None));
+                            }
+                        }
                         let result = timeout_at(deadline, lifetime.while_live(completion.persist(&done))).await;
                         if matches!(result, Ok(Ok(Ok(())))) && tokio::time::Instant::now() < deadline {
                             Some((Ok(StreamEvent::Finished(done)), None))

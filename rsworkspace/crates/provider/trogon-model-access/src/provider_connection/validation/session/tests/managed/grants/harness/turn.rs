@@ -227,6 +227,11 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
             }
             service.run_until(std::future::ready(())).await.unwrap();
         } else {
+            let scenario = if routes.oauth.as_ref().is_some_and(|oauth| oauth.route.streaming()) {
+                "oauth-stream"
+            } else {
+                "host"
+            };
             // Simulate a lost host acknowledgement after durable completion.
             let lost = routes
                 .execute_turn(
@@ -237,7 +242,7 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
                     host.clone(),
                     |backend, text| async move {
                         assert_eq!(text, "hello");
-                        host::deliver(backend, None, host::lease(), "host", &tokio::sync::Notify::new()).await;
+                        host::deliver(backend, None, host::lease(), scenario, &tokio::sync::Notify::new()).await;
                         Err(TurnError::OutcomeUnknown)
                     },
                 )

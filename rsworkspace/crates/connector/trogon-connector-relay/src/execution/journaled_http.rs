@@ -69,7 +69,10 @@ impl AdmittedHttpBinding {
         {
             return Err(HttpAdmissionError::MissingDestination);
         }
-        if binding.transport_profile != HttpTransportProfile::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1 {
+        if !matches!(
+            binding.transport_profile.as_known(),
+            Some(HttpTransportProfile::FiniteBufferedHttpsV1 | HttpTransportProfile::ModelSseHttpsV1)
+        ) {
             return Err(HttpAdmissionError::UnsupportedTransport);
         }
         let grant_id = grant
@@ -328,10 +331,11 @@ impl SendAuthorization {
     }
 }
 
-/// A bounded provider response. It is released only after the terminal
-/// receipt is durable.
+/// A finite response or the byte count of a provisional SSE stream.
+/// The listener only finishes the HTTP response after the durable receipt.
 #[derive(Clone, Eq, PartialEq)]
 pub struct HttpEffectResponse {
+    pub(super) streamed_bytes: Option<u64>,
     status: u16,
     headers: Vec<(String, Vec<u8>)>,
     body: Vec<u8>,
@@ -343,7 +347,21 @@ impl HttpEffectResponse {
     }
 
     pub(super) const fn from_provider(status: u16, headers: Vec<(String, Vec<u8>)>, body: Vec<u8>) -> Self {
-        Self { status, headers, body }
+        Self {
+            status,
+            headers,
+            body,
+            streamed_bytes: None,
+        }
+    }
+
+    pub(super) const fn from_stream(total_bytes: u64) -> Self {
+        Self {
+            status: 200,
+            headers: Vec::new(),
+            body: Vec::new(),
+            streamed_bytes: Some(total_bytes),
+        }
     }
 
     pub const fn status(&self) -> u16 {
@@ -1036,7 +1054,9 @@ where
         let (result, response_bytes, provider_status, provider_bytes_read, outcome) = match response {
             Ok(response) => (
                 "upstream",
-                u64::try_from(response.body().len()).unwrap_or(u64::MAX),
+                response
+                    .streamed_bytes
+                    .unwrap_or_else(|| u64::try_from(response.body().len()).unwrap_or(u64::MAX)),
                 Some(response.status()),
                 None,
                 JournaledHttpOutcome::Completed(response),

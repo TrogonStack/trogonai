@@ -91,6 +91,7 @@ pub struct SessionRoutes<E, L> {
 #[derive(Clone, PartialEq, Eq)]
 enum PrimaryTarget {
     OAuth(oauth::PersonalProtocol),
+    OAuthStream(oauth::PersonalProtocol),
     Responses,
     Converse(Uri),
 }
@@ -285,7 +286,11 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
                 }
                 let (pin, revision) = oauth.verify(&self.tenant, reader, identity, attempt).await?;
                 (
-                    PrimaryTarget::OAuth(oauth.route.protocol),
+                    if oauth.route.streaming() {
+                        PrimaryTarget::OAuthStream(oauth.route.protocol)
+                    } else {
+                        PrimaryTarget::OAuth(oauth.route.protocol)
+                    },
                     RouteCredential::OAuth(pin),
                     Some(revision),
                 )

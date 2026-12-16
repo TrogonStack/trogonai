@@ -37,9 +37,17 @@ const RESPONSE: &str = r#"{
                "content":[{"type":"output_text","text":"hello"}]}]
 }"#;
 
+#[derive(Clone)]
 struct RecordingTransport {
     requests: UnboundedSender<SignedRelayRequest>,
     reply: Option<RelayFetchResponse>,
+}
+
+impl StreamTransport for RecordingTransport {
+    async fn open_stream(&self, request: SignedRelayRequest) -> Result<ResponseBody, RelayError> {
+        self.requests.send(request).unwrap();
+        Ok(Box::pin(futures_util::stream::empty()))
+    }
 }
 
 impl RelayTransport for RecordingTransport {
@@ -102,7 +110,7 @@ fn headers() -> Vec<(String, Vec<u8>)> {
 }
 
 #[tokio::test]
-async fn relay_admits_the_signed_session_invocation_and_finite_request() {
+async fn relay_admits_signed_finite_and_streaming_session_requests() {
     signed_request(PersonalProtocol::Responses, MODEL, BODY, RESPONSE, "/v1/responses").await;
     signed_request(
         PersonalProtocol::Messages,
@@ -115,57 +123,74 @@ async fn relay_admits_the_signed_session_invocation_and_finite_request() {
 }
 
 async fn signed_request(protocol: PersonalProtocol, model: &str, body: &[u8], response: &str, path: &str) {
-    let key = RelayConfirmationKey::from_seed([7; 32]).unwrap();
-    let expiry = SystemTime::now() + Duration::from_secs(120);
-    let (requests, mut received) = mpsc::unbounded_channel();
-    let relay = OAuthRelay::with_transport(
-        ORIGIN.to_owned(),
-        key.clone(),
-        grant(),
-        binding_id(),
-        expiry,
-        RecordingTransport {
-            requests,
-            reply: Some(RelayFetchResponse::new(200, headers(), response.as_bytes().to_vec())),
-        },
-    )
-    .unwrap();
-    let invocation = Uuid::from_u128(1);
-    let done = relay
-        .complete(&PrimaryInvocation { id: invocation, body }, model, protocol)
-        .await
+    for streaming in [false, true] {
+        let encoded = std::str::from_utf8(body)
+            .unwrap()
+            .replace("\"stream\":false", &format!("\"stream\":{streaming}"));
+        let body = encoded.as_bytes();
+        let key = RelayConfirmationKey::from_seed([7; 32]).unwrap();
+        let expiry = SystemTime::now() + Duration::from_secs(120);
+        let (requests, mut received) = mpsc::unbounded_channel();
+        let relay = OAuthRelay::with_transport(
+            ORIGIN.to_owned(),
+            key.clone(),
+            grant(),
+            binding_id(),
+            expiry,
+            RecordingTransport {
+                requests,
+                reply: Some(RelayFetchResponse::new(200, headers(), response.as_bytes().to_vec())),
+            },
+        )
         .unwrap();
-    assert_eq!(done.content.as_deref(), Some("hello"));
-    assert_eq!(done.usage.input_tokens, Some(3));
-    assert_eq!(done.usage.output_tokens, Some(1));
-    let signed = received.try_recv().unwrap();
-    assert!(received.is_empty());
-    assert_eq!(signed.method(), "POST");
-    assert_eq!(signed.url(), format!("{ORIGIN}/v1/connection-proxy{path}"));
-    assert!(
-        !signed
-            .headers()
-            .iter()
-            .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
-    );
-    assert_eq!(signed.body(), body);
-    let admission = HttpAdmission::new(
-        DeciderJournal::new(InMemoryStore::new()),
-        "fixture-tenant",
-        AdmittedHttpBinding::new(binding(), grant(), 1).unwrap(),
-        AttestedConfirmationKey::from_public_jwk(key.public_jwk()).unwrap(),
-        &Digest {
-            algorithm: "sha256".to_owned(),
-            value: URL_SAFE_NO_PAD.decode(key.key_id()).unwrap(),
-        },
-        i64::try_from(expiry.duration_since(UNIX_EPOCH).unwrap().as_secs()).unwrap(),
-    )
-    .unwrap();
-    let request = HttpAdmissionRequest::new(signed.method(), signed.url(), signed.headers(), signed.body());
-    let claimed = admission.admit(&request, 7).await.unwrap();
-    assert_eq!(claimed.invocation_id().value, invocation.to_string());
-    assert_eq!(claimed.binding_ref().grant_ref.as_option(), Some(&grant()));
-    assert_eq!(claimed.binding_ref().binding_id.as_option(), Some(&binding_id()));
+        let invocation = Uuid::from_u128(1);
+        let mut binding = binding();
+        if streaming {
+            binding.transport_profile = HttpTransportProfile::ModelSseHttpsV1.into();
+            assert!(matches!(
+                relay
+                    .dispatch(&PrimaryInvocation { id: invocation, body }, model, protocol, true)
+                    .await,
+                Ok(OAuthReply::Streaming(_))
+            ));
+        } else {
+            let done = relay
+                .complete(&PrimaryInvocation { id: invocation, body }, model, protocol)
+                .await
+                .unwrap();
+            assert_eq!(done.content.as_deref(), Some("hello"));
+            assert_eq!(done.usage.input_tokens, Some(3));
+            assert_eq!(done.usage.output_tokens, Some(1));
+        }
+        let signed = received.try_recv().unwrap();
+        assert!(received.is_empty());
+        assert_eq!(signed.method(), "POST");
+        assert_eq!(signed.url(), format!("{ORIGIN}/v1/connection-proxy{path}"));
+        assert!(
+            !signed
+                .headers()
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+        );
+        assert_eq!(signed.body(), body);
+        let admission = HttpAdmission::new(
+            DeciderJournal::new(InMemoryStore::new()),
+            "fixture-tenant",
+            AdmittedHttpBinding::new(binding, grant(), 1).unwrap(),
+            AttestedConfirmationKey::from_public_jwk(key.public_jwk()).unwrap(),
+            &Digest {
+                algorithm: "sha256".to_owned(),
+                value: URL_SAFE_NO_PAD.decode(key.key_id()).unwrap(),
+            },
+            i64::try_from(expiry.duration_since(UNIX_EPOCH).unwrap().as_secs()).unwrap(),
+        )
+        .unwrap();
+        let request = HttpAdmissionRequest::new(signed.method(), signed.url(), signed.headers(), signed.body());
+        let claimed = admission.admit(&request, 7).await.unwrap();
+        assert_eq!(claimed.invocation_id().value, invocation.to_string());
+        assert_eq!(claimed.binding_ref().grant_ref.as_option(), Some(&grant()));
+        assert_eq!(claimed.binding_ref().binding_id.as_option(), Some(&binding_id()));
+    }
 }
 
 #[tokio::test]
