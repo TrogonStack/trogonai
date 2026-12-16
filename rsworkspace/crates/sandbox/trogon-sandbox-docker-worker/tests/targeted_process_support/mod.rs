@@ -462,15 +462,23 @@ impl Native {
         for id in remaining {
             let inspected =
                 tokio::time::timeout(Duration::from_secs(5), self.docker.inspect_container(&id, None)).await??;
+            let labels = inspected.config.as_ref().and_then(|config| config.labels.as_ref());
             ensure!(
                 inspected.id.as_deref() == Some(id.as_str())
-                    && inspected
-                        .config
-                        .as_ref()
-                        .and_then(|config| config.labels.as_ref())
-                        .is_some_and(|labels| labels.get(OWNER_LABEL) == Some(&self.owner)
-                            && labels.get(LEASE_LABEL).is_some_and(|lease| self.leases.contains(lease))),
-                "fixture reconciliation refuses changed or unregistered native ownership"
+                    && labels.is_some_and(|labels| labels.get(OWNER_LABEL) == Some(&self.owner)
+                        && labels.get(LEASE_LABEL).is_some_and(|lease| self.leases.contains(lease))),
+                "fixture reconciliation refuses changed or unregistered native ownership: container={id} \
+                 inspected_id={:?} owner_label={:?} expected_owner={:?} lease_label={:?} lease_registered={} \
+                 state={:?} created={:?}",
+                inspected.id,
+                labels.and_then(|labels| labels.get(OWNER_LABEL)),
+                self.owner,
+                labels.and_then(|labels| labels.get(LEASE_LABEL)),
+                labels
+                    .and_then(|labels| labels.get(LEASE_LABEL))
+                    .is_some_and(|lease| self.leases.contains(lease)),
+                inspected.state.as_ref().and_then(|state| state.status),
+                inspected.created,
             );
             eprintln!("targeted intake reconciliation ownership: owned_container_id={id}");
             self.ids.push(id.clone());
