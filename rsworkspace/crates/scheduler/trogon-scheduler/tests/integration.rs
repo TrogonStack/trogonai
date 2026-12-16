@@ -11,12 +11,12 @@ use trogon_decider_runtime::{
     ReadSnapshotResponse, ReadStreamRequest, Snapshot, SnapshotRead, SnapshotWrite, StreamRead,
     TokioSnapshotTaskScheduler, WriteSnapshotRequest,
 };
+use trogon_scheduler::commands::domain::Schedule;
 use trogon_scheduler::{
     CreateSchedule, GetScheduleCommand, ListSchedulesCommand, PauseSchedule, RecordScheduleOccurrence, RemoveSchedule,
     ResumeSchedule, ScheduleEventCase, ScheduleEventSchedule, ScheduleEventStatus, ScheduleId, ScheduleNextOccurrence,
-    ScheduleOwner,
-    commands::domain::{self as command_domain, Schedule},
-    connect_store, get_schedule, get_schedule_for_owner, list_schedules, list_schedules_for_owner, state_v1, v1,
+    ScheduleOwner, commands::domain as command_domain, connect_store, get_schedule, get_schedule_for_owner,
+    list_schedules, list_schedules_for_owner, state_v1, v1,
 };
 use trogon_std::log_capture::{CapturedLogs, LogLevel};
 
