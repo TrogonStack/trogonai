@@ -138,9 +138,44 @@ fn provider_order(raw: &str) -> Result<ProviderOrder, AskOptionsError> {
         .ok_or_else(|| invalid("--provider-order: expected a comma-separated list of provider names"))
 }
 
+/// Why `trogonai-agent ask`'s arguments were refused, and the JSON format the
+/// error must be reported in (`None` for text).
+#[derive(Debug)]
+pub(crate) struct RefusedAskOptions {
+    pub(crate) error: AskOptionsError,
+    pub(crate) json_format: Option<OutputFormat>,
+}
+
 /// Parses `trogonai-agent ask`'s arguments, reading the prompt from `stdin` when none of them supply one.
-pub(crate) fn parse_options_with_stdin(args: &[String], stdin: StdinSource) -> Result<AskOptions, AskOptionsError> {
-    let (mut opts, prompt_parts) = parse_flags(args)?;
+///
+/// A refusal found once the flags are read is reported in the format those
+/// flags chose, so a `--` given as a flag's value cannot hide `--json`. Only
+/// when the flags themselves are refused does the format come from
+/// [`json_format_flag`], since the parse stopped before reaching every flag.
+pub(crate) fn parse_options_with_stdin(args: &[String], stdin: StdinSource) -> Result<AskOptions, RefusedAskOptions> {
+    let (opts, prompt_parts) = parse_flags(args).map_err(|error| RefusedAskOptions {
+        error,
+        json_format: json_format_flag(args),
+    })?;
+    let json_format = parsed_json_format(&opts);
+    complete_options(opts, &prompt_parts, stdin).map_err(|error| RefusedAskOptions { error, json_format })
+}
+
+/// The JSON format parsed flags chose, or `None` for text.
+fn parsed_json_format(opts: &AskOptions) -> Option<OutputFormat> {
+    match (opts.stream_events, opts.json_output) {
+        (true, _) => Some(OutputFormat::StreamJson),
+        (false, true) => Some(OutputFormat::Json),
+        (false, false) => None,
+    }
+}
+
+/// Fills in the prompt and permission rules once the flags are parsed.
+fn complete_options(
+    mut opts: AskOptions,
+    prompt_parts: &[&str],
+    stdin: StdinSource,
+) -> Result<AskOptions, AskOptionsError> {
     opts.prompt = if opts.continue_recovery {
         if opts.resume_target.is_none() || opts.no_save || !prompt_parts.is_empty() || !opts.image_paths.is_empty() {
             return Err(invalid(
@@ -149,7 +184,7 @@ pub(crate) fn parse_options_with_stdin(args: &[String], stdin: StdinSource) -> R
         }
         String::new()
     } else if !prompt_parts.is_empty() {
-        prompt_from_arguments(&prompt_parts)?
+        prompt_from_arguments(prompt_parts)?
     } else {
         read_prompt_from_stdin_source(stdin)?
     };
