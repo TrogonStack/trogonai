@@ -263,6 +263,13 @@ fn connector_cookie(headers: &HeaderMap) -> Option<String> {
     found
 }
 
+// Providers share a redirect URI. With multiple issuers, require RFC 9207
+// so Connections can match the response to the issuer pinned at consent.
+fn callback_issuer_present(query: &str) -> bool {
+    trogon_connector_control::authorization_attempts::callback_gateway::CallbackQuery::parse(query)
+        .is_ok_and(|fields| fields.response_issuer.is_some())
+}
+
 pub(super) async fn callback(
     State(app): State<Arc<Console>>,
     headers: HeaderMap,
@@ -274,9 +281,13 @@ pub(super) async fn callback(
     let session = VerifiedGatewaySession::from_verified_session(&oauth.tenant, person.principal_id().as_str())
         .map_err(|_| neutral)?;
     let cookie = connector_cookie(&headers).ok_or(neutral)?;
+    let query = query.ok_or(neutral)?;
+    if oauth.control.multiple_providers() && !callback_issuer_present(&query) {
+        return Err(neutral);
+    }
     let reply = oauth
         .edge
-        .deliver(session, Some(cookie), query.ok_or(neutral)?)
+        .deliver(session, Some(cookie), query)
         .await
         .map_err(|_| neutral)?;
     let CallbackIngressReply::Claimed(claim) = reply else {

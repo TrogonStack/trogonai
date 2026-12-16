@@ -14,6 +14,7 @@ use trogonai_proto::connections::authorization_attempts::v1alpha1::Authorization
 use trogonai_proto::connections::resources::v1alpha1::AuthorizationAttemptResourceName;
 
 use super::*;
+use crate::console::oauth::config::AdditionalProvider;
 
 const ENDPOINT: &str = "https://identity.example.org/authorize";
 const CALLBACK: &str = "https://console.example/auth/provider/callback";
@@ -201,6 +202,15 @@ async fn respond(
 
 #[tokio::test]
 async fn personal_consent_reads_its_own_link_and_refuses_stale_disconnect() {
+    exercise_consent(false).await;
+}
+
+#[tokio::test]
+async fn consent_routes_to_the_selected_provider_and_recovers_its_slot() {
+    exercise_consent(true).await;
+}
+
+async fn exercise_consent(multiple: bool) {
     let server = JetStreamTestServer::start().await;
     let js = server.jetstream().await;
     let bucket = js
@@ -224,12 +234,23 @@ async fn personal_consent_reads_its_own_link_and_refuses_stale_disconnect() {
     );
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
     let config = NatsConfig::new(vec![server.address().to_owned()], NatsAuth::None).with_tls(NatsTls::Disabled);
-    let control = Control::new(
+    let mut first = release();
+    let mut endpoint = ENDPOINT;
+    if multiple {
+        first
+            .resource_parent
+            .get_or_insert_default()
+            .connector_id
+            .get_or_insert_default()
+            .value = "another".into();
+        endpoint = "https://another.example/authorize";
+    }
+    let mut control = Control::new(
         tenant.clone(),
         config,
         "project".to_owned(),
-        release(),
-        Url::parse(ENDPOINT).unwrap(),
+        first,
+        Url::parse(endpoint).unwrap(),
         CALLBACK.to_owned(),
     )
     .unwrap();
@@ -242,7 +263,42 @@ async fn personal_consent_reads_its_own_link_and_refuses_stale_disconnect() {
     let responder = tokio::spawn(respond(client, requests, tenant.to_string(), trust, digest.clone()));
     let alice = SubjectPrincipal::from_tokens("person", "alice").unwrap();
     let bob = SubjectPrincipal::from_tokens("person", "bob").unwrap();
-    let profiles = crate::console::oauth::tests::test_profiles();
+    let profiles = if multiple {
+        let mut profiles = Profiles::new("Personal".into(), Vec::new()).unwrap();
+        control.name_primary(&mut profiles, "Primary".into()).unwrap();
+        let policy = format!(
+            r#"
+            provider = "Second"
+            accounts = [{{ slot = "work", label = "Personal" }}]
+            connector_id = "test"
+            release_id = "one"
+            definition_digest = "{}"
+            authorization_endpoint = "{ENDPOINT}"
+            "#,
+            "01".repeat(32)
+        );
+        for invalid in [
+            policy.replace("https://", "http://"),
+            policy.replace("test", "another"),
+            policy.replace("work", "default"),
+            policy.replace("Second", "Primary"),
+        ] {
+            assert!(
+                toml::from_str::<AdditionalProvider>(&invalid)
+                    .unwrap()
+                    .install(&mut control, &mut profiles)
+                    .is_err()
+            );
+        }
+        toml::from_str::<AdditionalProvider>(&policy)
+            .unwrap()
+            .install(&mut control, &mut profiles)
+            .unwrap();
+        profiles
+    } else {
+        crate::console::oauth::tests::test_profiles()
+    };
+    assert_eq!(control.multiple_providers(), multiple);
     let work = profiles.select(Some("work")).unwrap();
     let personal = profiles.select(None).unwrap();
     let started = control.begin(&alice, work, None, digest).await.unwrap();

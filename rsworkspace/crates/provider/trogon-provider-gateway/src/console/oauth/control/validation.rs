@@ -83,6 +83,7 @@ pub(super) fn check_receipt(
 
 pub(super) fn started(
     control: &Control,
+    provider: &super::Provider,
     consent: Option<&rpc::ConsentStart>,
     key: &ConsentMutationKey,
     connection: &types::ConnectionId,
@@ -117,7 +118,7 @@ pub(super) fn started(
     }
     Ok(Started {
         connection_id: connection.value.clone(),
-        authorization_url: authorize_url(&control.endpoint, &control.callback, &redirect.authorization_url)?,
+        authorization_url: authorize_url(&provider.endpoint, &control.callback, &redirect.authorization_url)?,
     })
 }
 

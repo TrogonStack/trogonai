@@ -71,8 +71,17 @@ CLI's authenticated inference requests and forwards them over HTTPS to
 and has no upstream override. The webhook gateway, the provider account
 picker and managed Session grants are outside this path.
 
-1. Run `claude`, sign in with the desired Claude subscription, verify the
-   account with `/status`, then exit. Review
+1. In **Provider Settings**, find **Claude subscription**. Copy the
+   commands for your local profile. Run them on the computer that runs
+   Claude Code. The first command opens browser sign-in. The second
+   shows which account signed in.
+
+   ```sh
+   claude auth login --claudeai
+   claude auth status --text
+   ```
+
+   Review
    [Subscriptions and gateways](https://code.claude.com/docs/en/llm-gateway#subscriptions-and-gateways).
    A separate gateway credential, API key, company login or managed policy
    can override the subscription. Do not paste a Claude login into Console.
@@ -98,10 +107,12 @@ picker and managed Session grants are outside this path.
    some background traffic can still go directly to Anthropic.
 1. To switch accounts, use Claude Code's
    [separate configuration directories](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts).
-   Sign in once with `CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude`, exit,
-   then use that profile with the same endpoint.
+   Select **Use a named Claude profile** and enter a short name, such as
+   `work`. Use the same profile for sign-in, status and requests.
 
    ```sh
+   CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude auth login --claudeai
+   CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude auth status --text
    CLAUDE_CONFIG_DIR="$HOME/.claude-work" ANTHROPIC_BASE_URL=http://127.0.0.1:8318 claude
    ```
 
@@ -846,8 +857,44 @@ Console limited to administrator-managed connections.
    Configure at most 16 accounts including the default. Use distinct labels
    and unique slot IDs matching `[a-z][a-z0-9_-]{0,47}`. Reserve `default`
    for the top-level account.
-1. In **Provider Settings**, select **Check personal account**, choose the
-   account if a picker appears, then select **Connect with OAuth**.
+1. To offer multiple OAuth providers in the same project, set the top-level
+   `provider` display name before the first TOML table. Append one
+   `[[additional_providers]]` table per additional connector. Replace the
+   example values with the approved release and endpoint. Keep the existing
+   top-level callback, project and primary connector settings.
+
+   ```toml
+   provider = "Primary provider"
+   # Keep the other top-level settings here.
+
+   [[additional_providers]]
+   provider = "Second provider"
+   connector_id = "second"
+   release_id = "approved-release"
+   definition_digest = "<64 hexadecimal characters>"
+   authorization_endpoint = "https://login.example.org/authorize"
+   accounts = [
+     { slot = "second-personal", label = "Personal" },
+     { slot = "second-work", label = "Work" },
+   ]
+   ```
+
+   Give each provider a distinct name and connector ID. Account labels
+   may repeat across providers. Slot IDs must be unique across the entire
+   policy, which supports up to 16 accounts including the default.
+   Keep the same slot bound to the same connector across deployments.
+   Deploy the updated Console UI before enabling the new fields.
+
+   With multiple providers, every authorization server must include the
+   [RFC 9207 issuer](https://www.rfc-editor.org/rfc/rfc9207) in responses
+   to the shared callback. Connections checks it against the issuer pinned
+   for that attempt. This applies to automatic and pasted callbacks.
+   Existing single-provider policies can omit `provider` and keep their
+   current issuer requirements. Only configure a provider here when its
+   app supports delegated OAuth. Local Claude profiles use the separate
+   [Claude subscription setup](#route-claude-cli-through-model-access).
+1. In **Provider Settings**, select **Connect or manage accounts**, choose the
+   provider and account if shown, then select **Connect with OAuth**.
    Approve access at the provider. Returning
    to Console triggers a status read. A redirect alone cannot activate
    the account. Use **Reconnect with OAuth** when the grant needs

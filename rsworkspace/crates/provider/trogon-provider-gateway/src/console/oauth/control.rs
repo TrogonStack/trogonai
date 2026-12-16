@@ -59,13 +59,18 @@ pub(super) struct Control {
     tenant: TenantAccount,
     nats: NatsConfig,
     parent: types::ProjectResourceParent,
-    release: types::ConnectorReleaseRef,
-    endpoint: Url,
+    providers: Vec<Provider>,
     callback: String,
 }
 
+struct Provider {
+    name: Option<String>,
+    release: types::ConnectorReleaseRef,
+    endpoint: Url,
+}
+
 struct Caller<'a> {
-    control: &'a Control,
+    provider: &'a Provider,
     client: async_nats::Client,
     context: ConsentContext,
     subject: String,
@@ -111,10 +116,58 @@ impl Control {
             parent: types::ProjectResourceParent {
                 project_id: ProjectId { value: project }.into(),
             },
-            release,
-            endpoint: authorization_endpoint,
+            providers: vec![Provider {
+                name: None,
+                release,
+                endpoint: authorization_endpoint,
+            }],
             callback,
         })
+    }
+
+    pub(super) fn name_primary(&mut self, profiles: &mut Profiles, name: String) -> Result<(), Error> {
+        let [primary] = self.providers.as_mut_slice() else {
+            return Err(Error::Invalid);
+        };
+        profiles.name_primary(&name).map_err(|_| Error::Invalid)?;
+        primary.name = Some(name);
+        Ok(())
+    }
+
+    pub(super) fn add_provider(
+        &mut self,
+        profiles: &mut Profiles,
+        name: String,
+        accounts: Vec<Profile>,
+        release: types::ConnectorReleaseRef,
+        endpoint: Url,
+    ) -> Result<(), Error> {
+        validation::settings(&self.parent.project_id.value, &release, &endpoint)?;
+        if self
+            .providers
+            .iter()
+            .any(|p| p.release.resource_parent == release.resource_parent)
+        {
+            return Err(Error::Invalid);
+        }
+        profiles.add_provider(&name, accounts).map_err(|_| Error::Invalid)?;
+        self.providers.push(Provider {
+            name: Some(name),
+            release,
+            endpoint,
+        });
+        Ok(())
+    }
+
+    pub(super) fn multiple_providers(&self) -> bool {
+        self.providers.len() > 1
+    }
+
+    fn provider(&self, profile: &Profile) -> Result<&Provider, Error> {
+        self.providers
+            .iter()
+            .find(|p| p.name.as_deref() == profile.provider())
+            .ok_or(Error::Invalid)
     }
 
     async fn connect(&self, person: &SubjectPrincipal) -> Result<(async_nats::Client, ConsentContext), Error> {
@@ -143,7 +196,14 @@ impl Control {
         let store = Links::store(&client).await?;
         let mut selected = None;
         for profile in profiles.iter() {
-            let link = Links::open(store.clone(), &context, &self.parent, &self.release, profile).await?;
+            let link = Links::open(
+                store.clone(),
+                &context,
+                &self.parent,
+                &self.provider(profile)?.release,
+                profile,
+            )
+            .await?;
             if link
                 .resource
                 .is_some_and(|name| name.connection_id.value == connection_id)
@@ -157,17 +217,18 @@ impl Control {
 
     async fn caller(&self, person: &SubjectPrincipal, profile: &Profile) -> Result<Caller<'_>, Error> {
         let (client, context) = self.connect(person).await?;
+        let provider = self.provider(profile)?;
         let links = Links::open(
             Links::store(&client).await?,
             &context,
             &self.parent,
-            &self.release,
+            &provider.release,
             profile,
         )
         .await?;
         let tenant = &self.tenant;
         Ok(Caller {
-            control: self,
+            provider,
             client,
             context,
             subject: format!("{tenant}.connections.v1.{person}.ConnectionControlService"),
@@ -213,6 +274,7 @@ impl Control {
             let reply: rpc::ReconnectResponse = caller.send("Reconnect", &request).await?;
             return validation::started(
                 self,
+                caller.provider,
                 reply.consent.as_option(),
                 &key,
                 &types::ConnectionId { value: id.to_owned() },
@@ -234,7 +296,7 @@ impl Control {
             }
             .into(),
             target: rpc::ConnectTarget {
-                connector_release: self.release.clone().into(),
+                connector_release: caller.provider.release.clone().into(),
                 method: Some(rpc::connect_target::Method::Oauth(Box::default())),
             }
             .into(),
@@ -245,6 +307,7 @@ impl Control {
         let reply: rpc::StartConnectResponse = caller.send("StartConnect", &request).await?;
         let started = validation::started(
             self,
+            caller.provider,
             reply.consent.as_option(),
             &key,
             &key.new_connection_id().ok_or(Error::Invalid)?,
@@ -279,7 +342,7 @@ impl Control {
         let receipt = reply.receipt.as_option().ok_or(Error::Invalid)?;
         check_receipt(receipt, ControlAction::Disconnect, &request_id.value, resource)?;
         let after = reply.status.as_option().ok_or(Error::Invalid)?;
-        validation::status(after, resource, &self.release)?;
+        validation::status(after, resource, &caller.provider.release)?;
         if receipt.authorization_attempt.is_set() || after.stream_revision <= revision || !terminal(after) {
             return Err(Error::Invalid);
         }
@@ -347,7 +410,7 @@ impl Caller<'_> {
         };
         let reply: rpc::GetConnectionStatusResponse = self.send("GetConnectionStatus", &request).await?;
         let status = reply.status.into_option().ok_or(Error::Invalid)?;
-        validation::status(&status, resource, &self.control.release)?;
+        validation::status(&status, resource, &self.provider.release)?;
         Ok(Some(status))
     }
 

@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
 
 import { runSessionTurn, validPrompt, type SessionAnswer } from './directory';
 import {
@@ -18,6 +17,7 @@ import {
   type PersonalAccount,
 } from './personal-account';
 import { PersonalConsent } from './personal-consent';
+import { PersonalPicker } from './personal-picker';
 import { SessionControls } from './session-controls';
 import { sessionFailed } from './use-directory';
 
@@ -144,6 +144,7 @@ export function PersonalConnection({ onBack, requireSignIn }: { onBack: () => vo
   };
 
   const account = state.kind === 'checked' || state.kind === 'confirming' ? state.account : undefined;
+  const provider = profiles.find((entry) => entry.slot === slot)?.provider;
   const busy =
     state.kind === 'submitting' ||
     state.kind === 'checking' ||
@@ -163,27 +164,12 @@ export function PersonalConnection({ onBack, requireSignIn }: { onBack: () => vo
         </Button>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 text-sm">
-        {profiles.length > 1 ? (
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="provider-account">Provider account</Label>
-            <select
-              className="border-input bg-card focus-visible:ring-ring h-9 w-full min-w-0 rounded-lg border px-2 focus-visible:ring-2"
-              id="provider-account"
-              value={slot}
-              disabled={state.kind === 'confirming' || state.kind === 'disconnecting' || state.kind === 'submitting'}
-              onChange={(event) => {
-                const selected = profiles.find((entry) => entry.slot === event.currentTarget.value);
-                if (selected) void check(selected.slot);
-              }}
-            >
-              {profiles.map((profile) => (
-                <option key={profile.slot} value={profile.slot}>
-                  {profile.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        ) : null}
+        <PersonalPicker
+          profiles={profiles}
+          slot={slot}
+          disabled={state.kind === 'confirming' || state.kind === 'disconnecting' || state.kind === 'submitting'}
+          select={check}
+        />
         {state.kind === 'submitting' ? <p role="status">Checking sign-in…</p> : null}
         {state.kind === 'checking' ? <p role="status">Checking your personal account…</p> : null}
         {state.kind === 'sending' ? <p role="status">Waiting for the Session response…</p> : null}
@@ -232,8 +218,9 @@ export function PersonalConnection({ onBack, requireSignIn }: { onBack: () => vo
             className="border-danger/40 flex flex-col gap-3 rounded-lg border p-3"
           >
             <p id="disconnect-warning">
-              Disconnect <bdi>{state.account.label}</bdi> from project <bdi>{state.account.project}</bdi>? Sessions
-              using this connection will lose access.
+              Disconnect {provider ? <bdi>{provider} · </bdi> : null}
+              <bdi>{state.account.label}</bdi> from project <bdi>{state.account.project}</bdi>? Sessions using this
+              connection will lose access.
             </p>
             <div className="flex flex-wrap gap-2">
               <Button

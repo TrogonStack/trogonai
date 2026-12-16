@@ -281,7 +281,7 @@ function ProjectConnections({ directory }: { directory: ReturnType<typeof useDir
           <CardHeader className="flex-wrap">
             <CardTitle>Personal account</CardTitle>
             <Button type="button" variant="outline" disabled={directory.busy} onClick={directory.openPersonal}>
-              Check personal account
+              Connect or manage accounts
             </Button>
           </CardHeader>
           <CardContent className="text-muted-foreground text-sm">

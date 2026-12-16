@@ -25,19 +25,34 @@ export function returnedAccountSlot(search = window.location.search) {
   if (search.startsWith(prefix)) return slot.safeParse(search.slice(prefix.length)).data;
 }
 
-const profile = z.strictObject({ slot, label: description });
+const profile = z.strictObject({ slot, label: description, provider: description.optional() });
 export type AccountProfile = z.infer<typeof profile>;
+
+function foldAscii(value: string) {
+  return value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
 const profiles = z
   .array(profile)
   .min(1)
   .max(16)
-  .refine(
-    (items) =>
-      items.some((entry) => entry.slot === defaultSlot) &&
-      new Set(items.map((entry) => entry.slot)).size === items.length &&
-      new Set(items.map((entry) => entry.label.replace(/[A-Z]/g, (letter) => letter.toLowerCase()))).size ===
-        items.length,
-  );
+  .refine((items) => {
+    if (!items.some((entry) => entry.slot === defaultSlot)) return false;
+    if (new Set(items.map((entry) => entry.slot)).size !== items.length) return false;
+    const named = items[0]?.provider !== undefined;
+    const groups = new Map<string, { name: string; labels: Set<string> }>();
+    for (const { provider, label } of items) {
+      if ((provider !== undefined) !== named) return false;
+      const name = provider ?? '';
+      const key = foldAscii(name);
+      const group = groups.get(key) ?? { name, labels: new Set<string>() };
+      const account = foldAscii(label);
+      if (group.name !== name || group.labels.has(account)) return false;
+      group.labels.add(account);
+      groups.set(key, group);
+    }
+    return true;
+  });
 const scope = {
   label: description,
   project: description,

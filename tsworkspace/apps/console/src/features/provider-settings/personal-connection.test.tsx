@@ -35,7 +35,7 @@ function answer(init: RequestInit) {
 async function openAccount(reply: Response = Response.json(active)) {
   const context = setup('bedrock');
   context.request.mockResolvedValueOnce(reply);
-  await context.user.click(button('Check personal account'));
+  await context.user.click(button('Connect or manage accounts'));
   return context;
 }
 
@@ -56,7 +56,7 @@ describe('personal provider OAuth', () => {
     fireEvent.change(project, { target: { value: 'different-project' } });
     expect(request).not.toHaveBeenCalled();
     request.mockResolvedValueOnce(Response.json({ ...scope, state: 'available' }));
-    await user.click(button('Check personal account'));
+    await user.click(button('Connect or manage accounts'));
     expect(request).toHaveBeenCalledWith(
       '/auth/provider/status',
       expect.objectContaining({
@@ -189,7 +189,7 @@ describe('personal provider OAuth', () => {
     }
     expect(await screen.findByText(/Sign in to view/)).toBeInTheDocument();
     expect(screen.queryByText(scope.label)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Check personal account|Send prompt/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Connect or manage accounts|Send prompt/ })).not.toBeInTheDocument();
   });
 
   it('handles independent Session permission failure without resending', async () => {
@@ -205,7 +205,7 @@ describe('personal provider OAuth', () => {
     const { request, user } = setup('bedrock');
     const delayed = pending();
     request.mockReturnValueOnce(delayed.response);
-    await user.click(button('Check personal account'));
+    await user.click(button('Connect or manage accounts'));
     await user.click(button('Back to project credentials'));
     expect(request.mock.calls[0]![1]!.signal?.aborted).toBe(true);
     await act(async () => delayed.resolve(Response.json(active)));
@@ -242,6 +242,76 @@ const accounts = [primary, secondary];
 const home = { ...active, ...primary, accounts };
 const work = { ...active, ...secondary, accounts, connectionId: 'work-connection', revision: '19' };
 const picker = () => screen.getByRole('combobox', { name: 'Provider account' });
+
+const providers = [
+  { ...primary, provider: 'North' },
+  { ...primary, slot: 'south', provider: 'South' },
+  { ...secondary, provider: 'South' },
+];
+const providerPicker = () => screen.getByRole('combobox', { name: 'Provider' });
+const groupedHome = { ...home, accounts: providers };
+const groupedWork = { ...work, accounts: providers };
+const south = { ...scope, state: 'available', slot: 'south', accounts: providers };
+
+describe('provider selection', () => {
+  it('checks the first account on a provider switch and uses the selected account for consent, Session and disconnect', async () => {
+    const context = await openAccount(Response.json(groupedHome));
+    const { user, request } = context;
+    expect(providerPicker()).toHaveValue('North');
+    expect(screen.queryByRole('option', { name: secondary.label })).not.toBeInTheDocument();
+    request.mockResolvedValueOnce(Response.json(south));
+    await user.selectOptions(providerPicker(), 'South');
+    expect(providerPicker()).toHaveValue('South');
+    expect(picker()).toHaveValue('south');
+    expect(Object.fromEntries(request.mock.calls[1]![1]!.body as URLSearchParams)).toEqual({ slot: 'south' });
+    expect(Object.fromEntries(new FormData(button('Connect with OAuth').closest('form')!))).toEqual({ slot: 'south' });
+    expect(screen.queryByRole('button', { name: 'Send prompt' })).not.toBeInTheDocument();
+
+    request.mockResolvedValueOnce(Response.json(groupedWork));
+    await user.selectOptions(picker(), secondary.slot);
+    request.mockImplementationOnce(async (_, init) => answer(init!));
+    await send(context);
+    expect(await screen.findByText('Rayleigh scattering.')).toBeInTheDocument();
+    expect(fromBinary(RunSessionTurnRequestSchema, request.mock.calls[3]![1]!.body as Uint8Array)).toMatchObject({
+      connectionId: work.connectionId,
+      expectedRevision: BigInt(work.revision),
+    });
+    await user.click(button('Disconnect account'));
+    expect(providerPicker()).toBeDisabled();
+    expect(picker()).toBeDisabled();
+    expect(screen.getByRole('group', { name: 'Confirm disconnection' })).toHaveTextContent('South');
+    request.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await user.click(button('Confirm disconnection'));
+    expect(Object.fromEntries(request.mock.calls[4]![1]!.body as URLSearchParams)).toEqual({
+      slot: secondary.slot,
+      connectionId: work.connectionId,
+      revision: work.revision,
+    });
+    expect(providerPicker()).toHaveValue('South');
+    expect(picker()).toHaveValue(secondary.slot);
+  });
+
+  it('restores the provider after automatic return and discards an older Session answer on switch', async () => {
+    window.history.replaceState(null, '', '/provider-settings?oauth=returned&slot=work');
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(groupedWork));
+    vi.stubGlobal('fetch', request);
+    render(<ProviderSettings />);
+    expect(await screen.findByRole('combobox', { name: 'Provider' })).toHaveValue('South');
+    expect(picker()).toHaveValue('work');
+    const delayed = pending();
+    request.mockReturnValueOnce(delayed.response);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Session prompt' }), { target: { value: prompt } });
+    fireEvent.click(button('Send prompt'));
+    const sent = request.mock.calls[1]![1]!;
+    request.mockResolvedValueOnce(Response.json(groupedHome));
+    fireEvent.change(providerPicker(), { target: { value: 'North' } });
+    expect(sent.signal?.aborted).toBe(true);
+    await act(async () => delayed.resolve(answer(sent)));
+    expect(providerPicker()).toHaveValue('North');
+    expect(screen.queryByText('Rayleigh scattering.')).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Session prompt' })).toHaveValue('');
+  });
+});
 
 describe('personal account selection', () => {
   it('uses the selected account for Session and disconnection', async () => {
@@ -313,6 +383,11 @@ describe('personal account selection', () => {
 
   it.each([
     { accounts: [] },
+    { accounts: [primary, providers[2]] },
+    { accounts: [providers[0], { ...secondary, provider: 'north' }] },
+    { accounts: [providers[0], { ...secondary, provider: ' North' }] },
+    { accounts: [providers[0], { ...secondary, provider: 'North', label: primary.label }] },
+    { accounts: [providers[0], { ...secondary, provider: 'South', slot: primary.slot }] },
     { accounts: [secondary] },
     { accounts: [primary, { ...secondary, slot: primary.slot }] },
     { accounts: [primary, { ...secondary, label: primary.label }] },
@@ -358,40 +433,44 @@ describe('remote sign-in', () => {
     expect(field).toHaveValue('');
   }
 
-  it('posts once to the Console and rechecks only the returned account before enabling Session', async () => {
-    const { request } = await openAccount(Response.json({ ...scope, state: 'available' }));
-    const delayed = pending();
-    request.mockReturnValueOnce(delayed.response).mockResolvedValueOnce(Response.json(work));
-    paste(callback);
-    expect(request.mock.calls[1]).toEqual([
-      '/auth/provider/callback',
-      expect.objectContaining({
-        body: callback,
-        headers: { 'Content-Type': 'text/plain' },
-        method: 'POST',
-        mode: 'same-origin',
-        credentials: 'same-origin',
-        cache: 'no-store',
-        redirect: 'error',
-      }),
-    ]);
-    expect(screen.queryByRole('button', { name: 'Send prompt' })).not.toBeInTheDocument();
-    await act(async () =>
-      delayed.resolve(
-        new Response(null, {
-          status: 204,
-          headers: { Location: '/provider-settings?oauth=returned&slot=work' },
+  it.each([work, groupedWork])(
+    'posts once and rechecks the returned account before enabling Session %#',
+    async (returned) => {
+      const { request } = await openAccount(Response.json({ ...scope, state: 'available' }));
+      const delayed = pending();
+      request.mockReturnValueOnce(delayed.response).mockResolvedValueOnce(Response.json(returned));
+      paste(callback);
+      expect(request.mock.calls[1]).toEqual([
+        '/auth/provider/callback',
+        expect.objectContaining({
+          body: callback,
+          headers: { 'Content-Type': 'text/plain' },
+          method: 'POST',
+          mode: 'same-origin',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          redirect: 'error',
         }),
-      ),
-    );
-    fireEvent.change(await screen.findByRole('textbox', { name: 'Session prompt' }), { target: { value: prompt } });
-    expect(button('Send prompt')).toBeEnabled();
-    expect(picker()).toHaveValue(secondary.slot);
-    expect(request).toHaveBeenCalledTimes(3);
-    expect(request.mock.calls[2]![0]).toBe('/auth/provider/status');
-    expect(Object.fromEntries(request.mock.calls[2]![1]!.body as URLSearchParams)).toEqual({ slot: secondary.slot });
-    expect(window.location.search).toBe('');
-  });
+      ]);
+      expect(screen.queryByRole('button', { name: 'Send prompt' })).not.toBeInTheDocument();
+      await act(async () =>
+        delayed.resolve(
+          new Response(null, {
+            status: 204,
+            headers: { Location: '/provider-settings?oauth=returned&slot=work' },
+          }),
+        ),
+      );
+      fireEvent.change(await screen.findByRole('textbox', { name: 'Session prompt' }), { target: { value: prompt } });
+      expect(button('Send prompt')).toBeEnabled();
+      expect(picker()).toHaveValue(secondary.slot);
+      if (returned === groupedWork) expect(providerPicker()).toHaveValue('South');
+      expect(request).toHaveBeenCalledTimes(3);
+      expect(request.mock.calls[2]![0]).toBe('/auth/provider/status');
+      expect(Object.fromEntries(request.mock.calls[2]![1]!.body as URLSearchParams)).toEqual({ slot: secondary.slot });
+      expect(window.location.search).toBe('');
+    },
+  );
 
   it('drops a late callback confirmation after the Console identity changes', async () => {
     const invalidate = mockSessionChange();

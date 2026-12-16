@@ -136,3 +136,38 @@ fn only_active_connections_can_run() {
 
 mod handoff;
 pub(in crate::console) use handoff::fixture;
+
+#[test]
+fn named_providers_have_distinct_slots_and_local_account_labels() {
+    let mut profiles = test_profiles();
+    let make_profile = |slot: &str| toml::from_str::<Profile>(&format!("slot = '{slot}'\nlabel = 'Personal'")).unwrap();
+    assert!(profiles.add_provider("Other", vec![make_profile("second")]).is_err());
+    profiles.name_primary("First").unwrap();
+    for name in ["", " Other", "first"] {
+        assert!(profiles.add_provider(name, vec![make_profile("second")]).is_err());
+    }
+    assert!(profiles.add_provider("Other", Vec::new()).is_err());
+    assert!(profiles.add_provider("Other", vec![make_profile("work")]).is_err());
+    profiles.add_provider("Other", vec![make_profile("second")]).unwrap();
+    let view = selection(&profiles, &Action::Connect, b"slot=second").unwrap();
+    assert_eq!(view.profile.provider(), Some("Other"));
+    assert_eq!(profiles.select(None).unwrap().provider(), Some("First"));
+    assert!(selection(&profiles, &Action::Connect, b"slot=second&provider=First").is_err());
+    let serialized = serde_json::to_value(account(&profiles, view.profile, "project", None).unwrap()).unwrap();
+    assert_eq!(serialized["accounts"][2]["provider"], "Other");
+    assert_eq!(serialized["accounts"][0]["provider"], "First");
+}
+
+#[test]
+fn shared_redirect_requires_an_unambiguous_response_issuer() {
+    assert!(callback_issuer_present(
+        "state=bound&code=fixture&iss=https%3A%2F%2Flogin.example"
+    ));
+    for raw in [
+        "state=bound&code=fixture",
+        "state=bound&code=fixture&iss=",
+        "state=bound&code=fixture&iss=one&iss=two",
+    ] {
+        assert!(!callback_issuer_present(raw));
+    }
+}

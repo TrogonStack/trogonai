@@ -23,7 +23,21 @@ use crate::{constants::NATS_TIMEOUT, settings_rpc::load_policy};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct AdditionalProvider {
+    provider: String,
+    accounts: Vec<Profile>,
+    connector_id: String,
+    release_id: String,
+    definition_digest: String,
+    authorization_endpoint: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Config {
+    provider: Option<String>,
+    #[serde(default)]
+    additional_providers: Vec<AdditionalProvider>,
     label: String,
     #[serde(default)]
     additional_accounts: Vec<Profile>,
@@ -37,6 +51,38 @@ struct Config {
     receiver_public_key: String,
     sender_seed_file: PathBuf,
     browser_binding_key_file: PathBuf,
+}
+
+fn release_pin(
+    connector_id: String,
+    release_id: String,
+    digest_hex: String,
+) -> Result<types::ConnectorReleaseRef, ConsoleError> {
+    let mut digest = [0; 32];
+    hex::decode_to_slice(digest_hex, &mut digest).map_err(|_| ConsoleError::Configuration)?;
+    let release = types::ConnectorReleaseRef {
+        release_id: types::ConnectorReleaseId { value: release_id }.into(),
+        definition_digest: types::Digest {
+            algorithm: "sha256".into(),
+            value: digest.to_vec(),
+        }
+        .into(),
+        resource_parent: types::ConnectorReleaseParent {
+            connector_id: types::ConnectorId { value: connector_id }.into(),
+        }
+        .into(),
+    };
+    Ok(release)
+}
+
+impl AdditionalProvider {
+    pub(super) fn install(self, control: &mut Control, profiles: &mut Profiles) -> Result<(), ConsoleError> {
+        let release = release_pin(self.connector_id, self.release_id, self.definition_digest)?;
+        let endpoint = Url::parse(&self.authorization_endpoint).map_err(|_| ConsoleError::Configuration)?;
+        control
+            .add_provider(profiles, self.provider, self.accounts, release, endpoint)
+            .map_err(|_| ConsoleError::Configuration)
+    }
 }
 
 async fn read_key(path: &Path) -> Result<Zeroizing<Vec<u8>>, ConsoleError> {
@@ -62,42 +108,17 @@ impl Personal {
         nats: &NatsConfig,
     ) -> Result<Self, ConsoleError> {
         let config: Config = load_policy(path).await.map_err(|_| ConsoleError::Configuration)?;
-        let profiles = Profiles::new(config.label, config.additional_accounts)?;
+        let mut profiles = Profiles::new(config.label, config.additional_accounts)?;
         let endpoint = Url::parse(&config.authorization_endpoint).map_err(|_| ConsoleError::Configuration)?;
-        if endpoint.scheme() != "https"
-            || !endpoint.username().is_empty()
-            || endpoint.password().is_some()
-            || endpoint.query().is_some()
-            || endpoint.fragment().is_some()
-            || endpoint.host().is_none()
-            || config.project.is_empty()
+        if config.project.is_empty()
             || config.project.len() > 256
             || config.project.trim() != config.project
             || config.project.chars().any(char::is_control)
         {
             return Err(ConsoleError::Configuration);
         }
-        let mut digest = [0; 32];
-        hex::decode_to_slice(config.definition_digest, &mut digest).map_err(|_| ConsoleError::Configuration)?;
-        let release = types::ConnectorReleaseRef {
-            release_id: types::ConnectorReleaseId {
-                value: config.release_id,
-            }
-            .into(),
-            definition_digest: types::Digest {
-                algorithm: "sha256".into(),
-                value: digest.to_vec(),
-            }
-            .into(),
-            resource_parent: types::ConnectorReleaseParent {
-                connector_id: types::ConnectorId {
-                    value: config.connector_id,
-                }
-                .into(),
-            }
-            .into(),
-        };
-        let control = Control::new(
+        let release = release_pin(config.connector_id, config.release_id, config.definition_digest)?;
+        let mut control = Control::new(
             tenant.clone(),
             nats.clone(),
             config.project.clone(),
@@ -106,6 +127,14 @@ impl Personal {
             format!("{origin}/auth/provider/callback"),
         )
         .map_err(|_| ConsoleError::Configuration)?;
+        if let Some(name) = config.provider {
+            control
+                .name_primary(&mut profiles, name)
+                .map_err(|_| ConsoleError::Configuration)?;
+        }
+        for provider in config.additional_providers {
+            provider.install(&mut control, &mut profiles)?;
+        }
         let route = CallbackHandoffRoute::new(tenant.to_string(), config.callback_service)
             .map_err(|_| ConsoleError::Configuration)?;
         let sender = {
