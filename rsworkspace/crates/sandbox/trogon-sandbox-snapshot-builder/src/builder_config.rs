@@ -10,6 +10,8 @@ use crate::security::{SbomRequirement, UnscoredFindings};
 #[derive(Clone)]
 pub struct BuilderConfig {
     pub nats_url: String,
+    /// NATS user credentials file; unset connects with whatever userinfo `nats_url` carries.
+    pub nats_creds_file: Option<std::path::PathBuf>,
     pub default_registry: String,
     pub max_concurrent: NonZeroUsize,
     pub cosign_kms_uri: Option<String>,

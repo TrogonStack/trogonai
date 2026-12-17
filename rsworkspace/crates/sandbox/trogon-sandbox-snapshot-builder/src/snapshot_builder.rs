@@ -10,6 +10,7 @@ use trogon_sandbox_broker::snapshot_capture_status::{NatsKvSnapshotCaptureStatus
 use trogon_sandbox_broker::snapshot_tag::{JetStreamSnapshotTagAuditor, NatsKvSnapshotTagStore, SnapshotTagStore};
 use trogon_sandbox_contract::LeaseReleased;
 use trogon_sandbox_oci::artifact_type_label;
+use trogon_sandbox_protocol::nats_connect;
 use trogon_sandbox_protocol::subjects::LEASE_RELEASE_STREAM;
 
 use crate::constants::{
@@ -33,10 +34,10 @@ pub struct SnapshotBuilder {
 
 impl SnapshotBuilder {
     pub async fn connect(config: BuilderConfig, metrics: SnapshotBuilderMetrics) -> Result<Self, SnapshotBuilderError> {
-        let nats = async_nats::connect(&config.nats_url)
+        let nats = nats_connect::connect_persistent(&config.nats_url, config.nats_creds_file.as_deref())
             .await
             .map_err(|source| SnapshotBuilderError::Connect {
-                url: config.nats_url.clone(),
+                url: nats_connect::redact_server_userinfo(&config.nats_url),
                 source,
             })?;
         let js = jetstream::new(nats.clone());

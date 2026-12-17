@@ -91,6 +91,7 @@ fn url_of(server: &JetStreamTestServer) -> String {
 fn fixture_config(server: &JetStreamTestServer) -> BuilderConfig {
     BuilderConfig {
         nats_url: url_of(server),
+        nats_creds_file: None,
         default_registry: "registry.invalid".to_string(),
         max_concurrent: NonZeroUsize::MIN,
         cosign_kms_uri: None,
