@@ -505,8 +505,8 @@ fn a_name_shared_by_many_skills_lists_a_bounded_number_of_peers() {
     let (_, facts) = block_on(gather(&fs, Path::new("/w"), &[], GatherLimits::default())).expect("readable");
     assert_eq!(facts.duplicate_skills.len(), 12);
     for duplicate in facts.duplicate_skills.values() {
-        assert_eq!(duplicate.others.len(), crate::facts::MAX_LISTED_DUPLICATES);
-        assert_eq!(duplicate.omitted, 12 - 1 - crate::facts::MAX_LISTED_DUPLICATES);
+        assert_eq!(duplicate.others.len(), crate::constants::MAX_LISTED_DUPLICATES);
+        assert_eq!(duplicate.omitted, 12 - 1 - crate::constants::MAX_LISTED_DUPLICATES);
     }
     let text = crate::render::text(&lint_memory(&fs));
     assert!(text.contains(" and 3 more;"), "{text}");

@@ -17,10 +17,10 @@ use trogonai_harness_skills::{
 };
 
 use crate::check::{Options, Report, fold, lint, probes};
-use crate::constants::{ALWAYS_IGNORED, MISE_CONFIGS, MISE_TASK_DIRS};
+use crate::constants::{ALWAYS_IGNORED, MAX_LISTED_DUPLICATES, MISE_CONFIGS, MISE_TASK_DIRS};
 use crate::facts::{
-    DuplicateSkill, Known, MAX_LISTED_DUPLICATES, PackageManager, WorkspaceFacts, cargo_package_name,
-    cargo_workspace_members, gitignore_roots, mise_config_tasks, mise_file_task_name, package_scripts,
+    DuplicateSkill, Known, PackageManager, WorkspaceFacts, cargo_package_name, cargo_workspace_members,
+    gitignore_roots, mise_config_tasks, mise_file_task_name, package_scripts,
 };
 use crate::scan::{Document, DocumentKind, Reference, Runner};
 

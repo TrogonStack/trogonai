@@ -123,16 +123,11 @@ pub struct DuplicateSkill {
     /// The shared name.
     pub name: String,
     /// The other `SKILL.md` files with that name, in the order the loader
-    /// lists them, at most [`MAX_LISTED_DUPLICATES`] of them.
+    /// lists them, at most `MAX_LISTED_DUPLICATES` of them.
     pub others: Vec<PathBuf>,
     /// How many more there are beyond `others`.
     pub omitted: usize,
 }
-
-/// How many other skills one duplicate lists by path. A name shared by `n`
-/// skills would otherwise cost `n * (n - 1)` paths in the facts and in the
-/// report.
-pub const MAX_LISTED_DUPLICATES: usize = 8;
 
 impl WorkspaceFacts {
     /// Whether a workspace-relative path is known to exist.
