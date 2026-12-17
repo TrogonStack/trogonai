@@ -16,9 +16,16 @@ pub struct SandboxClient {
 }
 
 impl SandboxClient {
-    /// Connects to the NATS server at `nats_url`.
-    pub async fn connect(nats_url: &str) -> Result<Self, NatsConnectError> {
-        let client = nats_connect::connect(nats_url).await?;
+    /// Connects to the NATS server at `nats_url` for as long as the client lives, as
+    /// [`nats_connect::connect_persistent`] does: `creds_file` authenticates against a server that uses JWT
+    /// accounts, and the connection reconnects in the background after the first one succeeds.
+    ///
+    /// A caller that already holds a connection should wrap it with [`Self::from_client`] instead.
+    pub async fn connect_persistent(
+        nats_url: &str,
+        creds_file: Option<&std::path::Path>,
+    ) -> Result<Self, NatsConnectError> {
+        let client = nats_connect::connect_persistent(nats_url, creds_file).await?;
         Ok(Self::from_client(client))
     }
 

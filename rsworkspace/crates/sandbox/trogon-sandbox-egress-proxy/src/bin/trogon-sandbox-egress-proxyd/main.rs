@@ -12,6 +12,7 @@ use std::io;
 use std::io::Read as _;
 #[cfg(unix)]
 use std::os::fd::FromRawFd as _;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -50,12 +51,13 @@ mod env_encoding;
 mod request_decider_config;
 use constants::{
     ALLOW_NON_LOOPBACK_LISTEN_ENV_VAR, CA_CERT_FILE_ENV_VAR, CA_KEY_FILE_ENV_VAR, CA_OUT_FILE_ENV_VAR,
-    CREDENTIAL_BROKER_LEASE_ID_ENV_VAR, CREDENTIAL_BROKER_NATS_URL_ENV_VAR, CREDENTIAL_BROKER_POLICY_REVISION_ENV_VAR,
-    CREDENTIAL_BROKER_TENANT_ID_ENV_VAR, DECIDER_MAX_IN_FLIGHT_ENV_VAR, DECIDER_TIMEOUT_MS_ENV_VAR,
-    DEFAULT_LISTEN_ADDR, EXEMPT_UID_ENV_VAR, LISTEN_ADDR_ENV_VAR, MUX_LISTEN_ADDR_ENV_VAR, MUX_TOKEN_ENV_VAR,
-    OIDC_LEASE_ID_ENV_VAR, OIDC_SIGNING_KEY_PEM_FILE_ENV_VAR, OIDC_SUBJECT_ENV_VAR, OIDC_TENANT_ID_ENV_VAR,
-    POLICY_FILE_ENV_VAR, POLICY_RELOAD_POLL_INTERVAL, SECRETS_FD_ENV_VAR, TRANSPARENT_LISTENER_OFF,
-    VIOLATION_LEASE_ID_ENV_VAR, VIOLATION_NATS_URL_ENV_VAR,
+    CREDENTIAL_BROKER_LEASE_ID_ENV_VAR, CREDENTIAL_BROKER_NATS_CREDS_FILE_ENV_VAR, CREDENTIAL_BROKER_NATS_URL_ENV_VAR,
+    CREDENTIAL_BROKER_POLICY_REVISION_ENV_VAR, CREDENTIAL_BROKER_TENANT_ID_ENV_VAR, DECIDER_MAX_IN_FLIGHT_ENV_VAR,
+    DECIDER_TIMEOUT_MS_ENV_VAR, DEFAULT_LISTEN_ADDR, EXEMPT_UID_ENV_VAR, LISTEN_ADDR_ENV_VAR, MUX_LISTEN_ADDR_ENV_VAR,
+    MUX_TOKEN_ENV_VAR, OIDC_LEASE_ID_ENV_VAR, OIDC_SIGNING_KEY_PEM_FILE_ENV_VAR, OIDC_SUBJECT_ENV_VAR,
+    OIDC_TENANT_ID_ENV_VAR, POLICY_FILE_ENV_VAR, POLICY_RELOAD_POLL_INTERVAL, SECRETS_FD_ENV_VAR,
+    TRANSPARENT_LISTENER_OFF, VIOLATION_LEASE_ID_ENV_VAR, VIOLATION_NATS_CREDS_FILE_ENV_VAR,
+    VIOLATION_NATS_URL_ENV_VAR,
 };
 use decider_limits_env::decider_limits;
 use request_decider_config::RequestDeciderConfig;
@@ -195,12 +197,14 @@ fn is_loopback_listen(addr: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ViolationEventsConfig {
     nats_url: String,
+    nats_creds_file: Option<PathBuf>,
     lease_id: LeaseId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CredentialBrokerConfig {
     nats_url: String,
+    nats_creds_file: Option<PathBuf>,
     tenant: TenantId,
     fence: Option<PolicyFence>,
 }
@@ -308,6 +312,7 @@ fn load_config(
     let credential_broker = match (nats_url, tenant_id) {
         (Some(nats_url), Some(tenant_id)) => Some(CredentialBrokerConfig {
             nats_url,
+            nats_creds_file: get_env(CREDENTIAL_BROKER_NATS_CREDS_FILE_ENV_VAR).map(PathBuf::from),
             tenant: TenantId::new(tenant_id).map_err(|err| format!("{CREDENTIAL_BROKER_TENANT_ID_ENV_VAR}: {err}"))?,
             fence,
         }),
@@ -345,6 +350,7 @@ fn load_config(
     let violation_events = match (get_env(VIOLATION_NATS_URL_ENV_VAR), get_env(VIOLATION_LEASE_ID_ENV_VAR)) {
         (Some(nats_url), Some(lease_id)) => Some(ViolationEventsConfig {
             nats_url,
+            nats_creds_file: get_env(VIOLATION_NATS_CREDS_FILE_ENV_VAR).map(PathBuf::from),
             lease_id: LeaseId::new(lease_id),
         }),
         (None, None) => None,
@@ -581,18 +587,31 @@ async fn run(config: Config) -> io::Result<()> {
             let providers = referenced_credential_providers(&config.policy);
             let connected = match &broker.fence {
                 Some(fence) => {
-                    BrokerCredentialSource::connect_fenced(
+                    BrokerCredentialSource::connect_fenced_persistent(
                         &broker.nats_url,
+                        broker.nats_creds_file.as_deref(),
                         broker.tenant.clone(),
                         &providers,
                         fence.clone(),
                     )
                     .await
                 }
-                None => BrokerCredentialSource::connect(&broker.nats_url, broker.tenant.clone(), &providers).await,
+                None => {
+                    BrokerCredentialSource::connect_persistent(
+                        &broker.nats_url,
+                        broker.nats_creds_file.as_deref(),
+                        broker.tenant.clone(),
+                        &providers,
+                    )
+                    .await
+                }
             };
-            let source =
-                connected.map_err(|err| io::Error::other(format!("failed to connect to credential broker: {err}")))?;
+            let source = connected.map_err(|err| {
+                io::Error::other(format!(
+                    "failed to connect to credential broker at {}: {err}",
+                    trogon_sandbox_protocol::nats_connect::redact_server_userinfo(&broker.nats_url)
+                ))
+            })?;
             Arc::new(source)
         }
         None => Arc::new(UnconfiguredCredentialSource),
@@ -652,9 +671,17 @@ async fn run(config: Config) -> io::Result<()> {
         config.decider.is_some() || config.request_decider.is_some(),
     ) {
         (Some(events), true) => Some(
-            trogon_sandbox_protocol::nats_connect::connect(&events.nats_url)
-                .await
-                .map_err(|err| io::Error::other(format!("failed to connect for the deciders: {err}")))?,
+            trogon_sandbox_protocol::nats_connect::connect_persistent(
+                &events.nats_url,
+                events.nats_creds_file.as_deref(),
+            )
+            .await
+            .map_err(|err| {
+                io::Error::other(format!(
+                    "failed to connect for the deciders at {}: {err}",
+                    trogon_sandbox_protocol::nats_connect::redact_server_userinfo(&events.nats_url)
+                ))
+            })?,
         ),
         _ => None,
     };
@@ -682,9 +709,17 @@ async fn run(config: Config) -> io::Result<()> {
 
     let (violations, records) = match &config.violation_events {
         Some(events) => {
-            let client = trogon_sandbox_protocol::nats_connect::connect(&events.nats_url)
-                .await
-                .map_err(|err| io::Error::other(format!("failed to connect for violation events: {err}")))?;
+            let client = trogon_sandbox_protocol::nats_connect::connect_persistent(
+                &events.nats_url,
+                events.nats_creds_file.as_deref(),
+            )
+            .await
+            .map_err(|err| {
+                io::Error::other(format!(
+                    "failed to connect for violation events at {}: {err}",
+                    trogon_sandbox_protocol::nats_connect::redact_server_userinfo(&events.nats_url)
+                ))
+            })?;
             let sink = Arc::new(NatsViolationSink::new(client));
             (
                 Some(Arc::new(ViolationReporter::new(
