@@ -90,7 +90,8 @@ def evaluate(changed, measured):
 
 def git_diff(base, head):
     return subprocess.run(
-        ['git', 'diff', '--no-color', '--no-ext-diff', '--unified=0', '--find-renames', base, head, '--', '*.rs'],
+        # header_path decodes only fully escaped names, so the setting is pinned.
+        ['git', '-c', 'core.quotePath=true', 'diff', '--no-color', '--no-ext-diff', '--unified=0', '--find-renames', base, head, '--', '*.rs'],
         check=True, capture_output=True, text=True,
     ).stdout
 

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from xml.sax.saxutils import quoteattr
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / '.config/mise/lib'))
@@ -17,7 +18,7 @@ TASK = ROOT / '.config/mise/tasks/github/workflows/ci-bazel/coverage-changed-lin
 
 def cobertura(files):
     classes = ''.join(
-        f'<class name="{name}" filename="{name}"><lines>'
+        f'<class name={quoteattr(name)} filename={quoteattr(name)}><lines>'
         + ''.join(f'<line number="{number}" hits="{hits}"/>' for number, hits in lines.items())
         + '</lines></class>'
         for name, lines in files.items()
@@ -141,6 +142,16 @@ class TaskTest(unittest.TestCase):
         result = self.run_task({'crates/a/src/lib.rs': {2: 1, 5: 1, 8: 0}})
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('`rsworkspace/crates/a/src/lib.rs:8`', result.stdout)
+
+    def test_finds_unusual_file_names_whatever_the_quote_setting(self):
+        git(self.repo, 'config', 'core.quotePath', 'false')
+        name = 'crates/a/src/caf\u00e9" b.rs'
+        (self.repo / 'rsworkspace' / name).write_text('fn d() {\n    four();\n}\n')
+        git(self.repo, 'add', '.')
+        git(self.repo, 'commit', '--quiet', '-m', 'add')
+        result = self.run_task({name: {2: 0}})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f'`rsworkspace/{name}:2`', result.stdout)
 
     def test_waiver_reports_without_failing(self):
         self.commit('fn a() {\n    one_renamed();\n}\nfn b() {\n    two();\n}\n')
