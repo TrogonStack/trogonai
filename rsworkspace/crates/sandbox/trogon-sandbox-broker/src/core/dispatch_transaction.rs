@@ -142,15 +142,10 @@ impl BrokerCore {
     /// missing record means the lease is gone.
     pub(super) async fn replay_cached_grant(&self, cached: LeaseGranted) -> LeaseResponse {
         match self.active_leases.get(&cached.lease_id).await {
-            Ok(Some(record))
-                if !lease_stopped(&record)
-                    && !(record.status == LeaseStatus::Running && record.deadline <= SystemTime::now()) =>
-            {
-                LeaseResponse::Granted(LeaseGranted {
-                    created: LeaseCreation::Existing,
-                    ..cached
-                })
-            }
+            Ok(Some(record)) if !lease_ended(&record, SystemTime::now()) => LeaseResponse::Granted(LeaseGranted {
+                created: LeaseCreation::Existing,
+                ..cached
+            }),
             Ok(_) => key_lease_ended(cached.lease_id),
             Err(error) => LeaseResponse::Denied(backend(format!(
                 "active lease lookup for a cached grant failed: {error}"
@@ -198,8 +193,16 @@ impl BrokerCore {
                 message: DispatchTransactionError::LeaseChanged.to_string(),
             });
         }
-        if current.deadline <= SystemTime::now() || lease_stopped(&current) {
+        let now = SystemTime::now();
+        if lease_ended(&current, now) {
             return key_lease_ended(current.lease_id);
+        }
+        // A paused or suspended lease past its reap time is not running, but
+        // its key's lease has not ended either.
+        if current.deadline <= now {
+            return LeaseResponse::Denied(LeaseError::LeaseNotRunning {
+                lease_id: current.lease_id,
+            });
         }
         let live = |record: &LeaseRecord| {
             record.status == LeaseStatus::Running

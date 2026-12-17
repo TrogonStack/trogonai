@@ -151,6 +151,31 @@ async fn stopped_or_withdrawn_projection_is_not_revived_by_a_strict_retry() -> T
     Ok(())
 }
 
+/// #2899: a strict retry of a cancelled lease learns its key is spent, not
+/// that no worker fits.
+#[tokio::test]
+async fn strict_retry_of_a_released_journal_reports_the_key_spent() -> TestResult {
+    let (core, mut request, record) = fixture(Some(true), GuestExecutionMode::Wasm, true).await?;
+    strict(&mut request);
+    let mut released = record.clone();
+    released.status = LeaseStatus::Released;
+    assert!(
+        core.idempotency
+            .replace_attempt(&record.tenant, &request.idempotency_key, &record, &released)
+            .await?
+    );
+    core.active_leases.delete(&record.lease_id).await?;
+
+    assert_eq!(
+        core.handle_lease_request(request).await,
+        LeaseResponse::Denied(LeaseError::IdempotencyKeyLeaseEnded {
+            lease_id: record.lease_id.clone()
+        })
+    );
+    assert!(core.active_leases.get(&record.lease_id).await?.is_none());
+    Ok(())
+}
+
 #[tokio::test]
 async fn native_legacy_lease_is_not_upgraded_to_a_cpu_time_claim() -> TestResult {
     let (core, mut request, _) = fixture(None, GuestExecutionMode::Native, true).await?;

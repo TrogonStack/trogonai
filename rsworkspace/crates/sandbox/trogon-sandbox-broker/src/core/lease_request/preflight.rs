@@ -124,7 +124,7 @@ impl BrokerCore {
             .await
             .map_err(|error| LeaseResponse::Denied(backend(error)))?
             .ok_or_else(denied)?;
-        if lease_stopped(&current) || current.deadline <= SystemTime::now() {
+        if lease_ended(&current, SystemTime::now()) {
             return Err(key_lease_ended(current.lease_id));
         }
         if !super::has_cpu_admission(&current)
@@ -156,8 +156,13 @@ impl BrokerCore {
         req: &LeaseRequest,
         record: LeaseRecord,
     ) -> LeaseResponse {
+        // A stopped attempt answers that its key is spent before any check on
+        // the request, so every retry of an ended lease gets the same answer.
         if lease_stopped(&record) {
             return key_lease_ended(record.lease_id);
+        }
+        if let Err(denied) = self.check_existing_guest(req, &record).await {
+            return denied;
         }
         let Some(requirements) = req
             .required_capabilities
@@ -210,7 +215,6 @@ impl BrokerCore {
         let request_key = req.idempotency_key.clone();
         match self.idempotency.get_attempt(&req.tenant, &request_key).await {
             Ok(Some(record)) => {
-                self.check_existing_guest(req, &record).await?;
                 return Err(self.reuse_attempt_response(req, record).await);
             }
             Ok(None) => (),

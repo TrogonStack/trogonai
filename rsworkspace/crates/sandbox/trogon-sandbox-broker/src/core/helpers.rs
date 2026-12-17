@@ -62,6 +62,13 @@ pub(super) fn lease_stopped(record: &LeaseRecord) -> bool {
         .is_some_and(|attempt| attempt.cleanup_reason.is_some() || attempt.cleanup_started_at.is_some())
 }
 
+/// Whether `record`'s lease has ended: it stopped, or it is running past its
+/// deadline. A paused or suspended lease keeps its reap time in `deadline`
+/// and can still resume, so its deadline does not end it here.
+pub(super) fn lease_ended(record: &LeaseRecord, now: SystemTime) -> bool {
+    lease_stopped(record) || (record.status == LeaseStatus::Running && record.deadline <= now)
+}
+
 /// The answer to a repeated request whose idempotency key already created
 /// `lease_id`, which has since ended. A key creates at most one lease, so the
 /// caller leases again with a new key.
