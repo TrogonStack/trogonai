@@ -283,6 +283,7 @@ async fn end_to_end_scenario() -> TestResult {
 
     let config = BuilderConfig {
         nats_url: format!("nats://{}", server.address()),
+        nats_creds_file: None,
         default_registry: registry.address.clone(),
         max_concurrent: NonZeroUsize::MIN.saturating_add(1),
         cosign_kms_uri: None,

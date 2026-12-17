@@ -1,5 +1,6 @@
 //! Where the worker and the lease proxy get real credential values from.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -34,12 +35,14 @@ pub trait CredentialSources: Send + Sync {
 
 pub struct NatsCredentialSources {
     nats_url: String,
+    nats_creds_file: Option<PathBuf>,
 }
 
 impl NatsCredentialSources {
-    pub fn new(nats_url: impl Into<String>) -> Self {
+    pub fn new(nats_url: impl Into<String>, nats_creds_file: Option<PathBuf>) -> Self {
         Self {
             nats_url: nats_url.into(),
+            nats_creds_file,
         }
     }
 }
@@ -51,9 +54,14 @@ impl CredentialSources for NatsCredentialSources {
         tenant: &TenantId,
         providers: &[CredentialProvider],
     ) -> anyhow::Result<Arc<dyn CredentialSource>> {
-        let source = BrokerCredentialSource::connect(&self.nats_url, tenant.clone(), providers)
-            .await
-            .context("connecting to the credential broker")?;
+        let source = BrokerCredentialSource::connect_persistent(
+            &self.nats_url,
+            self.nats_creds_file.as_deref(),
+            tenant.clone(),
+            providers,
+        )
+        .await
+        .context("connecting to the credential broker")?;
         Ok(Arc::new(source))
     }
 
@@ -63,9 +71,15 @@ impl CredentialSources for NatsCredentialSources {
         providers: &[CredentialProvider],
         fence: &PolicyFence,
     ) -> anyhow::Result<Arc<dyn CredentialSource>> {
-        let source = BrokerCredentialSource::connect_fenced(&self.nats_url, tenant.clone(), providers, fence.clone())
-            .await
-            .context("connecting to the credential broker")?;
+        let source = BrokerCredentialSource::connect_fenced_persistent(
+            &self.nats_url,
+            self.nats_creds_file.as_deref(),
+            tenant.clone(),
+            providers,
+            fence.clone(),
+        )
+        .await
+        .context("connecting to the credential broker")?;
         Ok(Arc::new(source))
     }
 

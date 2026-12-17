@@ -258,7 +258,10 @@ async fn serve() -> anyhow::Result<()> {
         .with_workspace_registry(workspaces.clone())
         .with_port_forwards(port_forwards.clone())
         .with_terminals(Arc::clone(&terminals))
-        .with_credentials(Arc::new(NatsCredentialSources::new(args.nats_url.clone())))
+        .with_credentials(Arc::new(NatsCredentialSources::new(
+            args.nats_url.clone(),
+            args.nats_creds_file.clone(),
+        )))
         .with_committed_fence(trogon_sandbox_credential_broker::CommittedFence::new(
             Arc::new(trogon_sandbox_credential_broker::NatsKvCommittedPolicies::new(
                 trogon_sandbox_credential_broker::NatsKvCommittedPolicies::open_bucket(&js).await?,

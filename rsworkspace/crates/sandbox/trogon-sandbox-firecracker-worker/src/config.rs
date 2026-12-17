@@ -41,6 +41,9 @@ pub struct FirecrackerConfig {
     /// proxy resolve `Transform` rules, injecting credentials into requests the guest sends
     /// through the proxy's interception CA. Unset, such policies are refused.
     pub credential_broker_nats_url: Option<String>,
+    /// NATS user credentials file for the credential broker connection, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo the broker URL carries.
+    pub credential_broker_nats_creds_file: Option<std::path::PathBuf>,
     /// PKCS#8 PEM EC key a lease's egress proxy signs `Forward` rules' OIDC tokens with. The
     /// key stays on the host; a receiver trusts its public half. Unset, `Forward` rules are
     /// refused.
@@ -118,6 +121,7 @@ impl FirecrackerConfig {
             network: None,
             legacy_network: None,
             credential_broker_nats_url: None,
+            credential_broker_nats_creds_file: None,
             oidc_signing_key_pem_file: None,
             snapshots: None,
             cpu_template: None,

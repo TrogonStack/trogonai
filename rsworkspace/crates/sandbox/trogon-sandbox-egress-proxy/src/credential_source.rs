@@ -167,6 +167,33 @@ impl BrokerCredentialSource {
         Ok(Self::over(connection, tenant, providers, Some(fence)))
     }
 
+    /// [`Self::connect`] for a worker that serves for as long as it runs: the
+    /// connection authenticates with `creds_file` when one is given and keeps
+    /// reconnecting after the first connection succeeds, as
+    /// [`nats_connect::connect_persistent`] does.
+    pub async fn connect_persistent(
+        nats_url: &str,
+        creds_file: Option<&std::path::Path>,
+        tenant: TenantId,
+        providers: &[CredentialProvider],
+    ) -> Result<Self, NatsConnectError> {
+        let connection = nats_connect::connect_persistent(nats_url, creds_file).await?;
+        Ok(Self::over(connection, tenant, providers, None))
+    }
+
+    /// [`Self::connect_persistent`] with every client stamping `fence`, as
+    /// [`Self::connect_fenced`] does.
+    pub async fn connect_fenced_persistent(
+        nats_url: &str,
+        creds_file: Option<&std::path::Path>,
+        tenant: TenantId,
+        providers: &[CredentialProvider],
+        fence: PolicyFence,
+    ) -> Result<Self, NatsConnectError> {
+        let connection = nats_connect::connect_persistent(nats_url, creds_file).await?;
+        Ok(Self::over(connection, tenant, providers, Some(fence)))
+    }
+
     fn over(
         connection: async_nats::Client,
         tenant: TenantId,
