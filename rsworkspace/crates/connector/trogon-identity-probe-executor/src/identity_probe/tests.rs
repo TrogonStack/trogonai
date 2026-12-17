@@ -88,6 +88,14 @@ fn issuer() -> types::Issuer {
     }
 }
 
+fn linear_profile() -> &'static profile::ReviewedProfile {
+    profile::profiles()
+        .unwrap()
+        .iter()
+        .find(|p| p.query == REVIEWED_LINEAR_IDENTITY_QUERY)
+        .unwrap()
+}
+
 fn linear_probe() -> catalog_v1::IdentityProbe {
     catalog_v1::IdentityProbe {
         subject_kind: types::ProviderSubjectKind::App.into(),
@@ -963,7 +971,7 @@ async fn an_absent_authoritative_receipt_is_reported_as_absence() {
 fn parser_rejects_duplicate_members_depth_and_partial_graphql() {
     let duplicate = br#"{"data":{"viewer":{"id":"a","id":"b","organization":{"id":"o"}}}}"#;
     assert!(matches!(
-        parse_identity(&response(duplicate), TOKEN),
+        parse_identity(&response(duplicate), TOKEN, linear_profile()),
         Err(IdentityError::ProbeFailed(_))
     ));
 
@@ -975,7 +983,7 @@ fn parser_rejects_duplicate_members_depth_and_partial_graphql() {
         ""
     );
     assert!(matches!(
-        parse_identity(&response(deep.as_bytes()), TOKEN),
+        parse_identity(&response(deep.as_bytes()), TOKEN, linear_profile()),
         Err(IdentityError::ProbeFailed(_))
     ));
 
@@ -987,7 +995,7 @@ fn parser_rejects_duplicate_members_depth_and_partial_graphql() {
         br#"[]"#.as_slice(),
     ] {
         assert!(matches!(
-            parse_identity(&response(body), TOKEN),
+            parse_identity(&response(body), TOKEN, linear_profile()),
             Err(IdentityError::ProbeFailed(_))
         ));
     }
@@ -998,7 +1006,7 @@ fn parser_discards_undeclared_fields_but_rejects_credential_echo() {
     let body = format!(
         r#"{{"data":{{"viewer":{{"id":"{ACCOUNT_ID}","organization":{{"id":"{ORGANIZATION_ID}"}},"email":"not-read@example.invalid"}}}},"extra":{{"nested":[1,2,3]}}}}"#
     );
-    let identity = parse_identity(&response(body.as_bytes()), TOKEN).expect("identity");
+    let identity = parse_identity(&response(body.as_bytes()), TOKEN, linear_profile()).expect("identity");
     assert_eq!(
         identity.account_id.as_option().map(|value| value.value.as_str()),
         Some(ACCOUNT_ID)
@@ -1013,7 +1021,7 @@ fn parser_discards_undeclared_fields_but_rejects_credential_echo() {
         String::from_utf8_lossy(TOKEN)
     );
     assert!(matches!(
-        parse_identity(&response(echoed.as_bytes()), TOKEN),
+        parse_identity(&response(echoed.as_bytes()), TOKEN, linear_profile()),
         Err(IdentityError::ProbeFailed(_))
     ));
 }
@@ -1200,6 +1208,67 @@ fn response(body: &[u8]) -> ProviderIdentityResponse {
         content_encoding: None,
         body: body.to_vec(),
     }
+}
+
+#[test]
+fn reviewed_graphql_profile_selects_the_destination_and_identity_fields_together() {
+    let profiles: Vec<profile::ReviewedProfile> = serde_json::from_str(r#"[{
+        "issuer":"https://accounts.example.org",
+        "authorization_url":"https://accounts.example.org/authorize",
+        "exchange_url":"https://accounts.example.org/token",
+        "scope_separator":"space",
+        "required_scopes":["profile"],
+        "authorization_parameters":[],
+        "query":{"host":"api.example.org","port":8443,"path":"/v2/graphql","document":"query Identity { me { key team } }"},
+        "account_pointer":"/data/me/key",
+        "organization_pointer":"/data/me/team"
+    }]"#).unwrap();
+    let issuer = types::Issuer {
+        value: "https://accounts.example.org".into(),
+    };
+    let mut probe = linear_probe();
+    probe.fields[0].response_field = "/data/me/key".into();
+    probe.fields[1].response_field = "/data/me/team".into();
+    probe.request = Some(catalog_v1::identity_probe::Request::GraphqlQuery(Box::new(
+        catalog_v1::IdentityGraphqlQuery {
+            host: EgressHost {
+                host: "api.example.org".into(),
+                port: 8443,
+            }
+            .into(),
+            path: "/v2/graphql".into(),
+            document: "query Identity { me { key team } }".into(),
+        },
+    )));
+    let mut oauth = oauth_profile();
+    oauth.endpoints = Some(catalog_v1::o_auth_profile::Endpoints::Declared(Box::new(
+        catalog_v1::OAuthEndpoints {
+            issuer: issuer.clone().into(),
+            authorization_url: Some("https://accounts.example.org/authorize".into()),
+            exchange_url: "https://accounts.example.org/token".into(),
+            revocation_url: None,
+        },
+    )));
+    oauth.request_parameters = None.into();
+    oauth.scope_separator = catalog_v1::ScopeSeparator::Space.into();
+    oauth.required_scopes[0].value = "profile".into();
+    let release = release_with_definition(catalog_v1::ConnectorDefinition {
+        oauth: oauth.into(),
+        identity_probe: probe.clone().into(),
+        ..Default::default()
+    });
+    let pin = release_ref(&release);
+    assert!(profile::validate_release(profile::profiles().unwrap(), &release, &pin, &probe, &issuer).is_err());
+    let selected = profile::validate_release(&profiles, &release, &pin, &probe, &issuer).unwrap();
+    assert_eq!(
+        selected.query.url().unwrap().as_str(),
+        "https://api.example.org:8443/v2/graphql"
+    );
+    let body = response(br#"{"data":{"me":{"key":"user","team":"org"}}}"#);
+    let identity = parse_identity(&body, TOKEN, selected).unwrap();
+    assert_eq!(identity.account_id.as_option().unwrap().value, "user");
+    assert_eq!(identity.organization_id.as_option().unwrap().value, "org");
+    assert!(parse_identity(&body, TOKEN, linear_profile()).is_err());
 }
 
 #[tokio::test]

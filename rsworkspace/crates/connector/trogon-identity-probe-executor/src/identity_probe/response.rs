@@ -18,61 +18,52 @@ use constants::{MAX_IDENTITY_COMPONENT_BYTES, MAX_IDENTITY_COMPONENT_CHARS, MAX_
 pub(super) fn parse_identity(
     response: &ProviderIdentityResponse,
     bearer: &[u8],
+    profile: &super::profile::ReviewedProfile,
 ) -> Result<ProviderAccountIdentityInput, IdentityError> {
     if response.status != 200 {
-        return Err(probe_failed("Linear identity probe returned a non-success status"));
+        return Err(probe_failed("GraphQL identity probe returned a non-success status"));
     }
     if response
         .content_encoding
         .as_deref()
         .is_some_and(|encoding| !encoding.eq_ignore_ascii_case("identity"))
     {
-        return Err(probe_failed("Linear identity response used a content encoding"));
+        return Err(probe_failed("GraphQL identity response used a content encoding"));
     }
     if !response.content_type.as_deref().is_some_and(is_json_media_type) {
-        return Err(probe_failed("Linear identity response was not JSON"));
+        return Err(probe_failed("GraphQL identity response was not JSON"));
     }
     if response.body.is_empty() || response.body.len() > MAX_IDENTITY_PROVIDER_RESPONSE_BYTES {
-        return Err(probe_failed("Linear identity response exceeded its bound"));
+        return Err(probe_failed("GraphQL identity response exceeded its bound"));
     }
     if contains_credential(&response.body, bearer) {
-        return Err(probe_failed("Linear identity response echoed the credential"));
+        return Err(probe_failed("GraphQL identity response echoed the credential"));
     }
     let document = StrictJson::new(MAX_JSON_DEPTH)
         .parse(&response.body)
         .map_err(|error| match error {
-            JsonError::DuplicateMember => probe_failed("Linear identity response had duplicate JSON members"),
-            JsonError::DepthExceeded => probe_failed("Linear identity response was too deep"),
-            JsonError::RootNotObject => probe_failed("Linear identity response was not an object"),
-            JsonError::Invalid => probe_failed("Linear identity response was not valid JSON"),
+            JsonError::DuplicateMember => probe_failed("GraphQL identity response had duplicate JSON members"),
+            JsonError::DepthExceeded => probe_failed("GraphQL identity response was too deep"),
+            JsonError::RootNotObject => probe_failed("GraphQL identity response was not an object"),
+            JsonError::Invalid => probe_failed("GraphQL identity response was not valid JSON"),
         })?;
     if json_contains_credential(&document, bearer) {
-        return Err(probe_failed("Linear identity response echoed the credential"));
+        return Err(probe_failed("GraphQL identity response echoed the credential"));
     }
     let root = document
         .as_object()
-        .ok_or_else(|| probe_failed("Linear identity response was not an object"))?;
+        .ok_or_else(|| probe_failed("GraphQL identity response was not an object"))?;
     if root.get("errors").is_some_and(|errors| !errors.is_null()) {
-        return Err(probe_failed("Linear identity probe returned GraphQL errors"));
+        return Err(probe_failed("GraphQL identity probe returned GraphQL errors"));
     }
-    let data = root
-        .get("data")
-        .and_then(Value::as_object)
-        .ok_or_else(|| probe_failed("Linear identity response had no successful data"))?;
-    let viewer = data
-        .get("viewer")
-        .and_then(Value::as_object)
-        .ok_or_else(|| probe_failed("Linear identity response had no viewer"))?;
-    let account_id = viewer
-        .get("id")
+    let account_id = document
+        .pointer(profile.account_pointer)
         .and_then(Value::as_str)
-        .ok_or_else(|| probe_failed("Linear identity response had no account id"))?;
-    let organization_id = viewer
-        .get("organization")
-        .and_then(Value::as_object)
-        .and_then(|organization| organization.get("id"))
+        .ok_or_else(|| probe_failed("GraphQL identity response had no account id"))?;
+    let organization_id = document
+        .pointer(profile.organization_pointer)
         .and_then(Value::as_str)
-        .ok_or_else(|| probe_failed("Linear identity response had no organization id"))?;
+        .ok_or_else(|| probe_failed("GraphQL identity response had no organization id"))?;
     Ok(ProviderAccountIdentityInput {
         account_id: identity_component(account_id)?.into(),
         organization_id: identity_component(organization_id)?.into(),
@@ -94,7 +85,7 @@ fn identity_component(value: &str) -> Result<ProviderIdentityComponent, Identity
             .chars()
             .any(|character| matches!(character, '\u{0}'..='\u{1f}' | '\u{7f}'))
     {
-        return Err(probe_failed("Linear identity component is invalid"));
+        return Err(probe_failed("GraphQL identity component is invalid"));
     }
     Ok(ProviderIdentityComponent {
         value: value.to_owned(),

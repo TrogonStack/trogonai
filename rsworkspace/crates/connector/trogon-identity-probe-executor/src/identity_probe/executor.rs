@@ -13,7 +13,7 @@ use super::ports::{
     AuditAcceptanceState, AuthorizedIdentityProbe, IdentityCustody, IdentityProbeAudit, IdentityProbeAuditRequest,
     IdentityProbeAuthority, IdentityProviderTransport, IdentityReceiptReader, StagedAccessResolver,
 };
-use super::profile::{self, REVIEWED_LINEAR_IDENTITY_QUERY};
+use super::profile::{self, ReviewedProfile};
 use super::response::parse_identity;
 use super::worker::{IdentityProbeWorker, OpenedStagedAccess};
 use trogon_connector_control::authorization_attempts::{
@@ -86,7 +86,7 @@ where
         request: &IdentityProbeRequest,
         authorized: &AuthorizedIdentityProbe,
         now: SystemTime,
-    ) -> Result<ConnectorReleaseRef, IdentityError> {
+    ) -> Result<(ConnectorReleaseRef, &'static ReviewedProfile), IdentityError> {
         if authorized.worker_id != self.worker.worker_id || authorized.worker_xkey != self.worker.key.public_key() {
             return Err(invalid("identity-probe worker registration does not match"));
         }
@@ -120,14 +120,14 @@ where
         {
             return Err(invalid("identity probe observation is outside its admitted window"));
         }
-        profile::validate_release(
+        let profile = profile::validate_release(
             profile::profiles()?,
             &authorized.connector_release,
             &request.connector_release,
             &request.identity_probe,
             &authorized.issuer,
         )?;
-        Ok(release_ref)
+        Ok((release_ref, profile))
     }
 
     fn audit_request(
@@ -290,7 +290,7 @@ where
     async fn probe(&self, request: IdentityProbeRequest) -> Result<ProbedIdentity, IdentityError> {
         let now = self.now();
         let authorized = self.authority.authorize(&request).await?;
-        let connector_release = self.validate_authorization(&request, &authorized, now)?;
+        let (connector_release, profile) = self.validate_authorization(&request, &authorized, now)?;
 
         let audit_request = self.audit_request(&authorized, connector_release);
         let acceptance = self.audit.accept(&audit_request).await?;
@@ -302,7 +302,7 @@ where
             .worker
             .key
             .open_access(&sealed, &self.worker.resolve_service_xkey, self.now())?;
-        let identity = self.run_provider_probe(&opened).await?;
+        let identity = self.run_provider_probe(&opened, profile).await?;
         drop(opened);
 
         let fingerprint = self.fingerprint_request(&authorized, request.observed_at.clone(), &identity)?;
@@ -344,12 +344,9 @@ where
     async fn run_provider_probe(
         &self,
         opened: &OpenedStagedAccess,
+        profile: &'static ReviewedProfile,
     ) -> Result<ProviderAccountIdentityInput, IdentityError> {
-        let response = match self
-            .provider
-            .post_graphql(&REVIEWED_LINEAR_IDENTITY_QUERY, opened.bearer())
-            .await
-        {
+        let response = match self.provider.post_graphql(&profile.query, opened.bearer()).await {
             Ok(response) => response,
             Err(IdentityError::Unavailable(_)) => {
                 return Err(IdentityError::ProbeFailed(
@@ -358,7 +355,7 @@ where
             }
             Err(error) => return Err(error),
         };
-        parse_identity(&response, opened.bearer())
+        parse_identity(&response, opened.bearer(), profile)
     }
 }
 
