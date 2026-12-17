@@ -315,8 +315,9 @@ async fn intake_is_open_for_dispatch_when_the_worker_signals_it_is_ready() -> Te
         .await
         .map_err(|_| "the worker never signalled that intake is open")?
         .map_err(|_| "the worker stopped before it signalled that intake is open")?;
-    // A dispatch sent the moment the signal fires must find a subscriber, not "no responders".
-    let reply = client
+    // A dispatch another connection sends the moment the signal fires must find a subscriber, not "no responders".
+    let sender = server.client().await;
+    let reply = sender
         .request(provider_dispatch(ProviderKind::Subprocess), "not a dispatch".into())
         .await;
     cancel.cancel();
