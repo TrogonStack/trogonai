@@ -5,6 +5,10 @@ pub(crate) const CLIENT_ID: &str = "BOARD_OIDC_CLIENT_ID";
 pub(crate) const CLIENT_SECRET_FILE: &str = "BOARD_OIDC_CLIENT_SECRET_FILE";
 pub(crate) const SESSION_LIFETIME_SECS: &str = "BOARD_SESSION_LIFETIME_SECS";
 pub(crate) const TOKEN_AUTH_METHOD: &str = "BOARD_OIDC_TOKEN_AUTH_METHOD";
+/// Lets a local development gateway without browser sign-in offer a field for pasting a bearer token (ADR 0018).
+pub(crate) const BROWSER_TOKEN_ENTRY: &str = "BOARD_BROWSER_TOKEN_ENTRY";
+/// The one value that turns token entry on.
+pub(crate) const LOCAL_DEVELOPMENT: &str = "local-development";
 
 /// The `token_endpoint_auth_methods_supported` names Board can authenticate with.
 pub(crate) const CLIENT_SECRET_BASIC: &str = "client_secret_basic";

@@ -15,13 +15,14 @@ mod store;
 mod tests;
 
 pub use config::{
-    ClientAuthentication, ClientId, ClientSecret, PublicUrl, SessionLifetime, SignInConfig, SignInConfigError,
+    BrowserAccess, ClientAuthentication, ClientId, ClientSecret, PublicUrl, SessionLifetime, SignInConfig,
+    SignInConfigError, TokenEntry,
 };
 pub(crate) use cookies::has_session;
 pub use cookies::{session_id, session_tag_matches};
 pub use provider::{ExchangeError, ProviderError, ProviderMetadata};
 pub use return_to::ReturnTo;
-pub use routes::{BrowserSignIn, SignInReadiness, SignInSetup};
+pub use routes::{BrowserRoutes, BrowserSignIn, SignInReadiness, SignInSetup};
 pub use secrets::SessionId;
 pub use startup::{Backoff, PreparedSignIn, SetupError, until_ready};
 pub use store::{BrowserSessions, SessionIdentity, StoreError};

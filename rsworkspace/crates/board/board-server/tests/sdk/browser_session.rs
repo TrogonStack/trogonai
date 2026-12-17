@@ -70,8 +70,9 @@ async fn a_page_acting_for_a_replaced_session_is_refused() -> anyhow::Result<()>
     Ok(())
 }
 
-/// `web/session.js` reads a 404 from `/auth/session` as "this deployment has no browser sign-in" and falls back to
-/// the token field. Any other status there is treated as sign-in being unavailable, so the answer must be exact.
+/// `web/session.js` reads a 404 from `/auth/session` as "this deployment has no browser sign-in" and offers
+/// the local development token field only when the gateway says so. Any other status there is treated as sign-in
+/// being unavailable, so the answer must be exact.
 #[tokio::test]
 async fn a_deployment_without_sign_in_answers_not_found_on_the_session_route() -> anyhow::Result<()> {
     let fixture = Fixture::start().await?;

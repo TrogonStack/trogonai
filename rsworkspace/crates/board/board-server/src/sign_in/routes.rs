@@ -20,7 +20,7 @@ use http::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::config::{ClientId, ClientSecret, PublicUrl, SessionLifetime};
+use super::config::{ClientId, ClientSecret, PublicUrl, SessionLifetime, TokenEntry};
 use super::constants::{
     CALLBACK_PATH, LOGIN_PATH, LOGOUT_PATH, SESSION_COOKIE, SESSION_PATH, TRANSACTION_LIFETIME,
     UNAVAILABLE_RETRY_AFTER_SECS,
@@ -113,6 +113,38 @@ impl SignInReadiness {
             .merge(routes)
             .layer(middleware::from_fn_with_state(self, origin_guard))
     }
+}
+
+/// The browser routes a gateway mounts, settled at startup.
+pub enum BrowserRoutes {
+    SignIn(SignInReadiness),
+    WithoutSignIn(TokenEntry),
+}
+
+impl BrowserRoutes {
+    pub fn mount(self, router: Router) -> Router {
+        match self {
+            Self::SignIn(sign_in) => sign_in.mount(router),
+            Self::WithoutSignIn(token_entry) => {
+                router.route(SESSION_PATH, get(move || async move { without_sign_in(token_entry) }))
+            }
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WithoutSignIn {
+    token_entry: bool,
+}
+
+/// Without sign-in the session route still answers 404, so a page knows there is no sign-in. The body tells it
+/// whether it may offer the local development token field; any other answer leaves the field hidden.
+fn without_sign_in(token_entry: TokenEntry) -> Response {
+    let body = WithoutSignIn {
+        token_entry: token_entry == TokenEntry::LocalDevelopment,
+    };
+    no_store((StatusCode::NOT_FOUND, Json(body)).into_response())
 }
 
 fn unavailable() -> Response {

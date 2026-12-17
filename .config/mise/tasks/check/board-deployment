@@ -262,6 +262,8 @@ reject_values --set-string board.nats.credentialsSecret.name= --set-string natsT
 reject_values --set-string board.spicedb.caSecret.name=existing-board-spicedb-ca --set-string board.spicedb.caSecret.key=
 reject_values --set podLabels.count=1
 reject_values --set extraEnv=inline
+# The pasted-token browser path is local development only (ADR 0018), so the chart refuses to turn it on.
+reject_values --set 'extraEnv[0].name=BOARD_BROWSER_TOKEN_ENTRY' --set-string 'extraEnv[0].value=local-development'
 reject_values --set-string board.spicedb.tokenSecret.name=
 reject_values --set-string board.spicedb.token=inline-value
 reject_values --set-string board.telemetry.otlpMetricsEndpoint=grpc://otel-collector:4317/v1/metrics

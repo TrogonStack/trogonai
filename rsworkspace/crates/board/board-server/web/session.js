@@ -1,8 +1,12 @@
 // With browser sign-in the page never holds a credential: Board keeps the session behind an HttpOnly cookie.
-// Without it there is no cookie, so the person pastes a bearer token that lives only in this variable.
+// Without it there is no cookie. Only a local development gateway then offers a field for pasting a bearer token,
+// which lives only in this variable; any other gateway without sign-in offers no browser access (ADR 0018).
 const signInPath = "/auth/login";
+const signInRequired = "Browser access requires sign-in";
 // Unknown until /auth/session answers; a 404 there means this gateway has browser sign-in turned off.
 let signInEnabled = true;
+// Set only when that 404 says the gateway allows the local development token field.
+let tokenEntry = false;
 let token;
 // Names the session whose identity this page shows; the gateway refuses requests once the cookie names another.
 let sessionTag;
@@ -26,15 +30,21 @@ function controls() {
 
 function enableTokenMode() {
   signInEnabled = false;
+  tokenEntry = true;
   const {tokenField} = controls();
   if (!tokenField) return;
   tokenField.querySelector("input").required = true;
   tokenField.hidden = false;
 }
 
+function disableBrowserAccess() {
+  signInEnabled = false;
+  showUnavailable(signInRequired);
+}
+
 /** Moves a pasted token out of the form into memory. False when token mode needs one and none was given. */
 export function adoptToken() {
-  if (signInEnabled) return true;
+  if (!tokenEntry) return true;
   const input = controls().tokenField?.querySelector("input");
   if (!input) return true;
   if (!input.reportValidity()) return false;
@@ -77,8 +87,8 @@ async function sessionChanged() {
   }
 }
 
-function signedOutResponse() {
-  return new Response(JSON.stringify({message: "Sign in to continue."}), {
+function signedOutResponse(message = "Sign in to continue.") {
+  return new Response(JSON.stringify({message}), {
     status: 401,
     headers: {"Content-Type": "application/json"},
   });
@@ -89,7 +99,12 @@ async function lookup() {
   const response = await fetch("/auth/session", {credentials: "same-origin", cache: "no-store", redirect: "error"});
   if (response.ok) showIdentity(await response.json());
   else if (response.status === 401) showSignIn();
-  else if (response.status === 404) { enableTokenMode(); showSignIn(); }
+  else if (response.status === 404) {
+    // Anything but an explicit offer keeps the field hidden.
+    const offered = await response.json().then(body => body?.tokenEntry === true, () => false);
+    if (offered) { enableTokenMode(); showSignIn(); }
+    else disableBrowserAccess();
+  }
   else throw new Error("unexpected status " + response.status);
 }
 
@@ -124,7 +139,9 @@ export async function sessionFetch(path, init = {}) {
     throw new Error("Sign-in unavailable");
   }
   // Token mode with the token still sitting in the form because the lookup had not answered when it was submitted.
-  if (!signInEnabled && !token && controls().tokenField?.querySelector("input")?.value) adoptToken();
+  if (tokenEntry && !token && controls().tokenField?.querySelector("input")?.value) adoptToken();
+  // No sign-in and no token field: nothing could authenticate this request, so it never leaves the page.
+  if (!signInEnabled && !tokenEntry) { showUnavailable(signInRequired); return signedOutResponse(signInRequired + "."); }
   const headers = {...init.headers};
   if (token) headers.Authorization = "Bearer " + token;
   else if (sessionTag) headers["Board-Session"] = sessionTag;

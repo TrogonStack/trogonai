@@ -11,7 +11,7 @@ use board_server::{
     Gateway, VercelBindings, VercelHttpWakeDelivery, VercelSlackSources, VercelWakeCredential,
     auth::{SpiceDbRoots, TenantAuthority},
     nats_connection::BoardNatsConnection,
-    sign_in::{PreparedSignIn, SignInConfig},
+    sign_in::{BrowserAccess, BrowserRoutes, PreparedSignIn},
 };
 use serde::Deserialize;
 use trogon_std::env::{ReadEnv, SystemEnv, non_blank_var};
@@ -113,7 +113,7 @@ async fn main() -> Result<()> {
 }
 
 async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<()> {
-    let sign_in_config = SignInConfig::from_env(&env)?;
+    let browser_access = BrowserAccess::from_env(&env)?;
     let audience = required(&env, "BOARD_OIDC_AUDIENCE")?;
     let issuer = required(&env, "BOARD_OIDC_ISSUER")?;
     let store = store.with_tenant_id(required(&env, "BOARD_TENANT")?);
@@ -140,8 +140,8 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         Err(env::VarError::NotPresent) => authority,
         Err(error) => return Err(error.into()),
     };
-    let (authority, sign_in) = match sign_in_config {
-        Some(config) => {
+    let (authority, browser_routes) = match browser_access {
+        BrowserAccess::SignIn(config) => {
             // Bad settings or an unreadable secret stop startup here. Reaching the IdP and the session buckets does
             // not: that runs in the background, and the bearer API serves while sign-in is pending.
             let prepared = PreparedSignIn::prepare(config, &issuer, &required(&env, "BOARD_TENANT")?)
@@ -149,9 +149,12 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
                 .context("browser sign-in setup")?;
             let sign_in = prepared.readiness();
             tokio::spawn(prepared.run(async_nats::jetstream::new(nc.clone()), sign_in.clone()));
-            (authority.with_browser_sign_in(sign_in.clone()), Some(sign_in))
+            (
+                authority.with_browser_sign_in(sign_in.clone()),
+                BrowserRoutes::SignIn(sign_in),
+            )
         }
-        None => (authority, None),
+        BrowserAccess::WithoutSignIn(token_entry) => (authority, BrowserRoutes::WithoutSignIn(token_entry)),
     };
     store.provision_starter_definitions().await?;
     let store = Box::pin(store_routes::configure(store, &env))
@@ -251,10 +254,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
             anyhow::bail!("BOARD_VERCEL_COMPAT_BOARD and BOARD_VERCEL_COMPAT_URL must both be set")
         }
     };
-    let router = match sign_in {
-        Some(sign_in) => sign_in.mount(router),
-        None => router,
-    };
+    let router = browser_routes.mount(router);
     let addr = env.var("BOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let worker = async {

@@ -45,6 +45,7 @@ Set these variables using the service environment or credential manager.
 | `BOARD_OIDC_CLIENT_SECRET_FILE` | Path to a file holding that client's secret |
 | `BOARD_OIDC_TOKEN_AUTH_METHOD` | Optional `client_secret_basic` or `client_secret_post`, to match how the client is registered; the gateway refuses to start when the issuer does not advertise it. Unset uses `client_secret_basic` when the issuer advertises it, otherwise `client_secret_post` |
 | `BOARD_SESSION_LIFETIME_SECS` | Optional absolute browser session lifetime, default `28800` (8 hours), from `300` to `604800` |
+| `BOARD_BROWSER_TOKEN_ENTRY` | Local development only: `local-development` shows a pasted-token field in the pages when browser sign-in is off; unset by default, any other non-empty value stops startup |
 | `BOARD_SPICEDB_ENDPOINT`, `BOARD_SPICEDB_TOKEN` | SpiceDB HTTP endpoint and service credential; the endpoint uses HTTPS unless it is a loopback address |
 | `BOARD_SPICEDB_CA_FILE` | Optional path to a PEM bundle that verifies SpiceDB in addition to the public roots built into the gateway |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` | Standard proxy settings for OIDC discovery, JWKS, token and SpiceDB requests; list in-cluster hosts in `NO_PROXY` to reach them directly. Watcher and wake deliveries ignore them |
@@ -107,10 +108,19 @@ that change state with the session cookie must send an `Origin` equal to
 `BOARD_PUBLIC_URL`. Serve the gateway over HTTPS at that origin, because the
 session cookie is `Secure`.
 
-Without browser sign-in, the issue UI and inspector show a token field and
-send what you paste as a bearer token. The page keeps it in memory only, so a
-reload asks for it again. Configuring browser sign-in replaces that field with
-the sign-in flow; the browser then never sends an `Authorization` header.
+Without browser sign-in, the issue UI and inspector offer no browser access
+and say that browser access requires sign-in. Bearer clients such as
+`board_cli` are unaffected.
+
+For local development only, set `BOARD_BROWSER_TOKEN_ENTRY=local-development`
+on a gateway without browser sign-in. The pages then show an access token
+field labeled "Local development only" and send what you paste as a bearer
+token. The page keeps it in memory only, so a reload asks for it again. Any
+other non-empty value stops the gateway at startup. When browser sign-in is
+configured, sign-in wins: the field never appears, the gateway logs that the
+setting is ignored, and the browser never sends an `Authorization` header.
+[ADR#0018](../../adr/0018-connectrpc-gateway-for-browser-product-surfaces.md)
+bounds this exception; do not set it on a deployed gateway.
 
 Inbox routes for connector workloads accept only bearer tokens, never the
 session cookie, because claiming inbox work changes state on a `GET`.
@@ -121,7 +131,7 @@ The gateway serves these routes:
 | --- | --- |
 | `GET /auth/login` | Starts sign-in; `return_to` names a same-origin path to land on, default `/board` |
 | `GET /auth/callback` | Redirect URI the issuer returns to |
-| `GET /auth/session` | Signed-in identity, or `401` without a session |
+| `GET /auth/session` | Signed-in identity, or `401` without a session. Without browser sign-in, `404` with `{"tokenEntry": true}` or `false` |
 | `POST /auth/logout` | Ends the session |
 
 From the repository root, build and run with the managed Rust toolchain and

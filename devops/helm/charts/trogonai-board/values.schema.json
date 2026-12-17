@@ -304,7 +304,16 @@
     "extraEnv": {
       "type": "array",
       "items": {
-        "type": "object"
+        "type": "object",
+        "$comment": "The pasted-token browser path is for local development only (ADR 0018); a deployment cannot turn it on.",
+        "not": {
+          "required": ["name"],
+          "properties": {
+            "name": {
+              "const": "BOARD_BROWSER_TOKEN_ENTRY"
+            }
+          }
+        }
       }
     },
     "extraEnvFrom": {

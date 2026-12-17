@@ -29,16 +29,17 @@ use sha2::{Digest, Sha256};
 use trogon_std::env::InMemoryEnv;
 
 use super::config::{
-    ClientAuthentication, ClientId, ClientSecret, PublicUrl, SessionLifetime, SignInConfig, SignInConfigError,
+    BrowserAccess, ClientAuthentication, ClientId, ClientSecret, PublicUrl, SessionLifetime, SignInConfig,
+    SignInConfigError, TokenEntry,
 };
 use super::constants::{
-    CLIENT_ID, CLIENT_SECRET_FILE, PUBLIC_URL, REPLACED_KEY_PREFIX, SESSION_COOKIE, SESSION_LIFETIME_SECS,
-    SESSIONS_BUCKET, TOKEN_AUTH_METHOD, TRANSACTION_COOKIE,
+    BROWSER_TOKEN_ENTRY, CLIENT_ID, CLIENT_SECRET_FILE, LOCAL_DEVELOPMENT, PUBLIC_URL, REPLACED_KEY_PREFIX,
+    SESSION_COOKIE, SESSION_LIFETIME_SECS, SESSIONS_BUCKET, TOKEN_AUTH_METHOD, TRANSACTION_COOKIE,
 };
 use super::cookies;
 use super::provider::{ProviderError, ProviderMetadata, http_client};
 use super::return_to::ReturnTo;
-use super::routes::{BrowserSignIn, SignInReadiness, SignInSetup};
+use super::routes::{BrowserRoutes, BrowserSignIn, SignInReadiness, SignInSetup};
 use super::secrets::{BindingKey, BrowserBinding, CodeVerifier, Nonce, OAuthState, SessionId};
 use super::startup::{Backoff, PreparedSignIn, SetupError, until_ready};
 use super::store::{self, BrowserSessions, PendingSignIn, Replacement, Revocation, SessionIdentity, Transactions};
@@ -103,6 +104,61 @@ fn complete_configuration_parses_with_a_default_lifetime() {
             Err(SignInConfigError::SessionLifetime)
         );
     }
+}
+
+const SIGN_IN_VARS: [(&str, &str); 3] = [
+    (PUBLIC_URL, "https://board.example.com"),
+    (CLIENT_ID, CLIENT),
+    (CLIENT_SECRET_FILE, "/run/secret"),
+];
+
+#[test]
+fn token_entry_is_off_unless_named_local_development() {
+    assert_eq!(
+        BrowserAccess::from_env(&env(&[])),
+        Ok(BrowserAccess::WithoutSignIn(TokenEntry::Off))
+    );
+    assert_eq!(
+        BrowserAccess::from_env(&env(&[(BROWSER_TOKEN_ENTRY, "")])),
+        Ok(BrowserAccess::WithoutSignIn(TokenEntry::Off))
+    );
+    assert_eq!(
+        BrowserAccess::from_env(&env(&[(BROWSER_TOKEN_ENTRY, LOCAL_DEVELOPMENT)])),
+        Ok(BrowserAccess::WithoutSignIn(TokenEntry::LocalDevelopment))
+    );
+}
+
+#[test]
+fn any_other_token_entry_value_stops_startup() {
+    for invalid in [
+        "true",
+        "1",
+        "on",
+        "Local-Development",
+        " local-development",
+        "local-development ",
+    ] {
+        assert_eq!(
+            BrowserAccess::from_env(&env(&[(BROWSER_TOKEN_ENTRY, invalid)])),
+            Err(SignInConfigError::TokenEntry),
+            "{invalid:?}"
+        );
+        let mut vars = SIGN_IN_VARS.to_vec();
+        vars.push((BROWSER_TOKEN_ENTRY, invalid));
+        assert_eq!(
+            BrowserAccess::from_env(&env(&vars)),
+            Err(SignInConfigError::TokenEntry),
+            "{invalid:?} with sign-in"
+        );
+    }
+}
+
+#[test]
+fn sign_in_wins_over_token_entry() {
+    let mut vars = SIGN_IN_VARS.to_vec();
+    vars.push((BROWSER_TOKEN_ENTRY, LOCAL_DEVELOPMENT));
+    let access = BrowserAccess::from_env(&env(&vars)).unwrap();
+    assert!(matches!(access, BrowserAccess::SignIn(_)), "{access:?}");
 }
 
 #[test]
@@ -1632,4 +1688,42 @@ async fn an_unreachable_idp_neither_stops_startup_nor_makes_sign_in_ready() {
         panic!("sign-in became ready without an IdP");
     };
     assert!(matches!(failure, SetupError::Transient(_)), "{failure:?}");
+}
+
+// ---------------------------------------------------------------- without sign-in
+
+async fn serve_without_sign_in(token_entry: TokenEntry) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let app = BrowserRoutes::WithoutSignIn(token_entry).mount(Router::new());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    origin
+}
+
+#[tokio::test]
+async fn without_sign_in_the_session_route_offers_token_entry_only_when_it_is_on() {
+    for (token_entry, offered) in [(TokenEntry::Off, false), (TokenEntry::LocalDevelopment, true)] {
+        let origin = serve_without_sign_in(token_entry).await;
+        let http = reqwest::Client::new();
+        let session = http.get(format!("{origin}/auth/session")).send().await.unwrap();
+        assert_eq!(session.status(), StatusCode::NOT_FOUND, "{token_entry:?}");
+        assert_eq!(session.headers()[header::CACHE_CONTROL], "no-store");
+        let body: Value = session.json().await.unwrap();
+        assert_eq!(body, json!({"tokenEntry": offered}), "{token_entry:?}");
+        let login = http.get(format!("{origin}/auth/login")).send().await.unwrap();
+        assert_eq!(login.status(), StatusCode::NOT_FOUND, "{token_entry:?}");
+    }
+}
+
+#[tokio::test]
+async fn with_sign_in_the_session_route_never_offers_token_entry() {
+    let harness = Harness::start().await;
+    let session = harness
+        .http
+        .get(format!("{}/auth/session", harness.board))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(session.status(), StatusCode::UNAUTHORIZED);
+    assert!(!session.text().await.unwrap().contains("tokenEntry"));
 }

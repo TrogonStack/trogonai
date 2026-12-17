@@ -1,10 +1,11 @@
-use std::{fmt, path::PathBuf, time::Duration};
+use std::{env::VarError, fmt, path::PathBuf, time::Duration};
 
 use trogon_std::env::{ReadEnv, non_blank_var};
 
 use super::constants::{
-    CALLBACK_PATH, CLIENT_ID, CLIENT_SECRET_BASIC, CLIENT_SECRET_FILE, CLIENT_SECRET_POST, DEFAULT_SESSION_LIFETIME,
-    MAX_SESSION_LIFETIME, MIN_SESSION_LIFETIME, PUBLIC_URL, SESSION_LIFETIME_SECS, TOKEN_AUTH_METHOD,
+    BROWSER_TOKEN_ENTRY, CALLBACK_PATH, CLIENT_ID, CLIENT_SECRET_BASIC, CLIENT_SECRET_FILE, CLIENT_SECRET_POST,
+    DEFAULT_SESSION_LIFETIME, LOCAL_DEVELOPMENT, MAX_SESSION_LIFETIME, MIN_SESSION_LIFETIME, PUBLIC_URL,
+    SESSION_LIFETIME_SECS, TOKEN_AUTH_METHOD,
 };
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -25,6 +26,8 @@ pub enum SignInConfigError {
     SessionLifetime,
     #[error("{TOKEN_AUTH_METHOD} must be {CLIENT_SECRET_BASIC} or {CLIENT_SECRET_POST}")]
     TokenAuthMethod,
+    #[error("{BROWSER_TOKEN_ENTRY} must be {LOCAL_DEVELOPMENT} or unset")]
+    TokenEntry,
 }
 
 /// How Board presents its client credentials at the token endpoint.
@@ -209,5 +212,57 @@ impl SignInConfig {
             session_lifetime,
             token_auth_method,
         }))
+    }
+}
+
+/// Whether pages may offer a field for pasting a bearer token. ADR 0018 keeps credentials out of the browser, so this
+/// stays off unless a local development gateway asks for it by its exact name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TokenEntry {
+    #[default]
+    Off,
+    LocalDevelopment,
+}
+
+impl TokenEntry {
+    /// Unset or empty is off. Any value other than the exact one is refused, so a typo cannot quietly change what a
+    /// page offers.
+    pub fn from_env(env: &impl ReadEnv) -> Result<Self, SignInConfigError> {
+        match env.var(BROWSER_TOKEN_ENTRY) {
+            Err(VarError::NotPresent) => Ok(Self::Off),
+            Ok(value) if value.is_empty() => Ok(Self::Off),
+            Ok(value) if value == LOCAL_DEVELOPMENT => Ok(Self::LocalDevelopment),
+            Ok(_) | Err(VarError::NotUnicode(_)) => Err(SignInConfigError::TokenEntry),
+        }
+    }
+}
+
+/// How a browser gets a credential for Board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BrowserAccess {
+    /// OIDC sign-in; the browser holds only the HttpOnly session cookie.
+    SignIn(SignInConfig),
+    /// No sign-in. Pages offer the pasted-token field only when token entry is on.
+    WithoutSignIn(TokenEntry),
+}
+
+impl BrowserAccess {
+    /// Sign-in wins over token entry. A gateway with OIDC configured never offers the token field, so turning sign-in
+    /// on cannot leave a second browser credential path open behind it. The token entry value is still checked
+    /// either way, so a bad one stops startup.
+    pub fn from_env(env: &impl ReadEnv) -> Result<Self, SignInConfigError> {
+        let token_entry = TokenEntry::from_env(env)?;
+        Ok(match SignInConfig::from_env(env)? {
+            Some(config) => {
+                if token_entry == TokenEntry::LocalDevelopment {
+                    tracing::warn!(
+                        setting = BROWSER_TOKEN_ENTRY,
+                        "local development token entry is ignored because browser sign-in is configured"
+                    );
+                }
+                Self::SignIn(config)
+            }
+            None => Self::WithoutSignIn(token_entry),
+        })
     }
 }
