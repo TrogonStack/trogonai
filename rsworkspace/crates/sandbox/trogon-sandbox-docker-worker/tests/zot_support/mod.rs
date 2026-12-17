@@ -110,7 +110,7 @@ pub async fn push_test_snapshot(zot: &Zot, repository: &str) -> TestResult<OciAr
     let engine = Arc::new(BollardEngine::connect()?);
     let provider = LocalDockerProvider::new(
         Arc::clone(&engine) as Arc<dyn DockerEngine>,
-        "sandbox-egress-proxyd:dev".to_string(),
+        crate::docker_support::EGRESS_PROXY_IMAGE.to_string(),
     );
     // The Engine API never pulls on its own, and a fresh daemon starts without the image.
     engine.ensure_image(ALPINE_IMAGE).await?;
@@ -187,7 +187,7 @@ pub fn snapshot_lease_with_parent(
 pub async fn build_registry_provider(zot: &Zot, warm_pool_config: WarmPoolConfig) -> TestResult<Rig> {
     let server = JetStreamTestServer::start().await;
     let nats_url = server.address().to_string();
-    let inner = LocalDockerProvider::with_default_engine("sandbox-egress-proxyd:dev".to_string())?
+    let inner = LocalDockerProvider::with_default_engine(crate::docker_support::EGRESS_PROXY_IMAGE.to_string())?
         .with_owner(format!("zot-test-{}", fresh_id()));
     let mut provider = DockerWorkerProvider::new(
         inner,
