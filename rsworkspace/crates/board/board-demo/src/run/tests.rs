@@ -42,3 +42,58 @@ fn log_tail_keeps_a_short_log_whole() {
 fn log_tail_keeps_the_last_lines_and_counts_the_rest() {
     assert_eq!(log_tail("a\nb\nc\nd\n", 2), "[2 earlier lines left out]\nc\nd");
 }
+
+#[cfg(unix)]
+#[test]
+fn agent_settings_are_private_without_relying_on_the_callers_umask() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let home = tempfile::tempdir().expect("a temporary home");
+    super::write_agent_settings(home.path(), "http://127.0.0.1:12345/v1").expect("the demo settings are written");
+    let profile = home.path().join(".trogonai-agent");
+    let settings = profile.join("settings.json");
+    assert_eq!(
+        std::fs::metadata(profile)
+            .expect("the profile exists")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    assert_eq!(
+        std::fs::metadata(&settings)
+            .expect("the settings exist")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    let document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(settings).expect("the settings are readable"))
+            .expect("valid settings JSON");
+    assert_eq!(document["providers"]["demo"]["base_url"], "http://127.0.0.1:12345/v1");
+    assert_eq!(document["models"]["demo"], crate::constants::MODEL);
+}
+
+#[test]
+fn agent_settings_refuse_to_overwrite_an_existing_file() {
+    let home = tempfile::tempdir().expect("a temporary home");
+    let profile = home.path().join(".trogonai-agent");
+    std::fs::create_dir(&profile).expect("the profile directory is created");
+    let settings = profile.join("settings.json");
+    std::fs::write(&settings, b"keep these settings").expect("the prior settings are written");
+
+    let error = super::write_agent_settings(home.path(), "http://127.0.0.1:12345/v1")
+        .expect_err("the demo must not replace a file it did not create");
+    assert_eq!(
+        error
+            .downcast_ref::<std::io::Error>()
+            .expect("a filesystem refusal")
+            .kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(
+        std::fs::read(settings).expect("the prior settings are readable"),
+        b"keep these settings"
+    );
+}
