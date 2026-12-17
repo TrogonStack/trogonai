@@ -398,3 +398,126 @@ fn a_skill_link_the_loader_refuses_is_not_a_duplicate() {
         codes(&lint_memory(&fs))
     );
 }
+
+fn skill(name: &str) -> String {
+    format!("---\nname: {name}\n---\nbody\n")
+}
+
+fn duplicate_codes(report: &Report) -> Vec<String> {
+    report
+        .findings
+        .iter()
+        .filter(|f| f.code == Code::DuplicateSkill)
+        .map(|f| f.path.display().to_string())
+        .collect()
+}
+
+#[test]
+fn a_duplicate_is_reported_under_every_spelling_of_a_skill_the_loader_keeps_once() {
+    // `.claude/skills` is a link to `.agents/skills`: the loader keeps the
+    // `.claude` spelling only, but naming the other spelling finds the same skill.
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/.agents/skills/ship/SKILL.md", skill("ship"))
+        .with_file("/w/skills/ship/SKILL.md", skill("ship"))
+        .with_link("/w/.claude/skills", "/w/.agents/skills");
+    assert_eq!(
+        duplicate_codes(&explicit(&fs, "/w/.agents/skills/ship/SKILL.md")),
+        [".agents/skills/ship/SKILL.md"]
+    );
+    assert_eq!(
+        duplicate_codes(&explicit(&fs, "/w/.claude/skills/ship/SKILL.md")),
+        [".claude/skills/ship/SKILL.md"]
+    );
+    // The other skill is the only peer, whichever spelling is asked about.
+    let text = crate::render::text(&explicit(&fs, "/w/.agents/skills/ship/SKILL.md"));
+    assert!(text.contains("is also defined by `skills/ship/SKILL.md`;"), "{text}");
+}
+
+#[test]
+fn two_spellings_of_one_skill_are_not_duplicates_of_each_other_when_named() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/.agents/skills/ship/SKILL.md", skill("ship"))
+        .with_link("/w/.claude/skills", "/w/.agents/skills");
+    assert_eq!(
+        duplicate_codes(&explicit(&fs, "/w/.agents/skills/ship/SKILL.md")),
+        [] as [&str; 0]
+    );
+    assert_eq!(
+        duplicate_codes(&explicit(&fs, "/w/.claude/skills/ship/SKILL.md")),
+        [] as [&str; 0]
+    );
+}
+
+#[test]
+fn a_dot_dot_after_a_symlink_steps_up_from_where_the_link_points() {
+    // `shortcut/..` is `.agents/skills`, not the workspace root.
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/.agents/skills/x/SKILL.md", "---\nname: x\n")
+        .with_link("/w/shortcut", "/w/.agents/skills/x");
+    assert_eq!(
+        codes(&explicit(&fs, "shortcut/../x/SKILL.md")),
+        [(".agents/skills/x/SKILL.md".to_owned(), Code::InvalidSkill)]
+    );
+    assert_eq!(
+        codes(&explicit(&fs, "/w/shortcut/../x/SKILL.md")),
+        [(".agents/skills/x/SKILL.md".to_owned(), Code::InvalidSkill)]
+    );
+}
+
+#[test]
+fn a_dot_dot_after_a_link_that_leaves_the_workspace_is_refused() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/outside/deep/SKILL.md", skill("x"))
+        .with_file("/outside/SKILL.md", skill("x"))
+        .with_link("/w/out", "/outside/deep");
+    let result = block_on(lint_workspace(
+        &fs,
+        Path::new("/w"),
+        &[PathBuf::from("out/../SKILL.md")],
+        Options::default(),
+        GatherLimits::default(),
+    ));
+    assert!(matches!(result, Err(GatherError::OutsideWorkspace(_))), "{result:?}");
+}
+
+#[test]
+fn a_catalog_longer_than_the_walk_budget_reports_no_duplicates() {
+    let mut fs = MemoryFileSystem::new();
+    for index in 0..5 {
+        fs = fs.with_file(format!("/w/skills/s{index}/SKILL.md"), skill("same"));
+    }
+    let run =
+        |limits| block_on(lint_workspace(&fs, Path::new("/w"), &[], Options::default(), limits)).expect("readable");
+    assert_eq!(duplicate_codes(&run(GatherLimits::default())).len(), 5);
+    let tight = run(GatherLimits {
+        max_entries: 3,
+        ..GatherLimits::default()
+    });
+    assert_eq!(duplicate_codes(&tight), [] as [&str; 0]);
+}
+
+#[test]
+fn a_name_shared_by_many_skills_lists_a_bounded_number_of_peers() {
+    let mut fs = MemoryFileSystem::new();
+    for index in 0..12 {
+        fs = fs.with_file(format!("/w/skills/s{index:02}/SKILL.md"), skill("same"));
+    }
+    let (_, facts) = block_on(gather(&fs, Path::new("/w"), &[], GatherLimits::default())).expect("readable");
+    assert_eq!(facts.duplicate_skills.len(), 12);
+    for duplicate in facts.duplicate_skills.values() {
+        assert_eq!(duplicate.others.len(), crate::facts::MAX_LISTED_DUPLICATES);
+        assert_eq!(duplicate.omitted, 12 - 1 - crate::facts::MAX_LISTED_DUPLICATES);
+    }
+    let text = crate::render::text(&lint_memory(&fs));
+    assert!(text.contains(" and 3 more;"), "{text}");
+}
+
+#[test]
+fn a_peer_path_with_control_characters_is_escaped_in_the_report() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/skills/a/SKILL.md", skill("same"))
+        .with_file("/w/skills/b\nforged: error[x]/SKILL.md", skill("same"));
+    let text = crate::render::text(&explicit(&fs, "/w/skills/a/SKILL.md"));
+    assert!(text.contains("b\\u{a}forged: error[x]/SKILL.md"), "{text}");
+    assert!(!text.contains("b\nforged"), "{text}");
+}

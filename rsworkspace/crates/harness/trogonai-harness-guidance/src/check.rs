@@ -387,12 +387,17 @@ fn duplicate_skill_findings(document: &Document, facts: &WorkspaceFacts, finding
     let Some(duplicate) = facts.duplicate_skills.get(&document.path) else {
         return;
     };
-    let others = duplicate
+    // A file name can hold a newline or a terminal escape; shown raw it would
+    // forge report lines or drive the terminal.
+    let mut others = duplicate
         .others
         .iter()
-        .map(|p| format!("`{}`", p.display()))
+        .map(|p| format!("`{}`", escape_control(&p.display().to_string())))
         .collect::<Vec<_>>()
         .join(", ");
+    if duplicate.omitted > 0 {
+        others.push_str(&format!(" and {} more", duplicate.omitted));
+    }
     findings.push(Finding {
         path: document.path.clone(),
         at: Position { line: 1, column: 1 },
@@ -403,6 +408,19 @@ fn duplicate_skill_findings(document: &Document, facts: &WorkspaceFacts, finding
         ),
         hint: Some("give each skill its own name, or delete the copies".to_owned()),
     });
+}
+
+/// `text` with control characters written as `\u{..}` escapes.
+fn escape_control(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() {
+                c.escape_unicode().to_string()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
 }
 
 /// `base` joined with `relative`, with `.` and `..` folded. `None` when the

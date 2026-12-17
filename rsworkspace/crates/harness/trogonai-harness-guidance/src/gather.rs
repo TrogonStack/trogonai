@@ -7,7 +7,7 @@
 //! taking minutes.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use trogonai_harness_host::fs::{FileSystem, FsError};
 use trogonai_harness_skills::roots::WORKSPACE_ROOTS;
@@ -19,8 +19,8 @@ use trogonai_harness_skills::{
 use crate::check::{Options, Report, fold, lint, probes};
 use crate::constants::{ALWAYS_IGNORED, MISE_CONFIGS, MISE_TASK_DIRS};
 use crate::facts::{
-    DuplicateSkill, Known, PackageManager, WorkspaceFacts, cargo_package_name, cargo_workspace_members,
-    gitignore_roots, mise_config_tasks, mise_file_task_name, package_scripts,
+    DuplicateSkill, Known, MAX_LISTED_DUPLICATES, PackageManager, WorkspaceFacts, cargo_package_name,
+    cargo_workspace_members, gitignore_roots, mise_config_tasks, mise_file_task_name, package_scripts,
 };
 use crate::scan::{Document, DocumentKind, Reference, Runner};
 
@@ -98,9 +98,10 @@ pub async fn gather(
     }
     facts.ignored_names.extend(ALWAYS_IGNORED.map(str::to_owned));
 
-    // What the skill loader reads, in the order it lists it. The lint's skill
-    // set is this set, whether or not a directory was named.
-    let catalog = loader_skill_files(fs, root).await;
+    // What the skill loader reads, in the order it lists it. A default run
+    // lints exactly this set; a targeted run lists it only when a named file
+    // is one the loader reads, to look for duplicates.
+    let mut catalog: Option<SkillCatalog> = None;
     let mut walker = Walker::new(fs, root, &facts.ignored_names, limits);
     let mut files: BTreeSet<PathBuf> = BTreeSet::new();
     // The default run walks the whole tree once; its file list also says
@@ -113,10 +114,14 @@ pub async fn gather(
             .map_err(GatherError::RootUnreadable)?;
         files.extend(all.iter().filter(|p| is_guidance(p, false)).cloned());
         tree = Some(all);
-        files.extend(catalog.iter().cloned());
+        let listed = loader_skill_files(fs, root, limits.max_entries).await;
+        files.extend(listed.files.iter().cloned());
+        catalog = Some(listed);
     } else {
         for path in explicit {
-            let relative = relative_to(root, path).ok_or_else(|| GatherError::OutsideWorkspace(path.clone()))?;
+            let relative = relative_to(fs, root, path)
+                .await
+                .ok_or_else(|| GatherError::OutsideWorkspace(path.clone()))?;
             let unreadable = |source| GatherError::Unreadable {
                 path: path.clone(),
                 source,
@@ -128,6 +133,24 @@ pub async fn gather(
             } else {
                 files.insert(relative);
             }
+        }
+    }
+
+    let named_skills: Vec<PathBuf> = files
+        .iter()
+        .filter(|p| DocumentKind::from_file_name(&file_name(p)) == DocumentKind::Skill)
+        .filter(|p| workspace_skill_file_source(p).is_some())
+        .cloned()
+        .collect();
+    if !named_skills.is_empty() {
+        let catalog = match catalog {
+            Some(catalog) => catalog,
+            None => loader_skill_files(fs, root, limits.max_entries).await,
+        };
+        // A catalog cut short by the budget cannot say which names repeat, so
+        // the report says nothing about duplicates rather than half of them.
+        if !catalog.truncated {
+            facts.duplicate_skills = duplicate_skills(fs, root, &named_skills).await;
         }
     }
 
@@ -158,8 +181,6 @@ pub async fn gather(
         }
         documents.push(Document::from_bytes(relative, kind, bytes));
     }
-
-    facts.duplicate_skills = duplicate_skills(fs, root).await;
 
     for probe in probes(&documents) {
         let exists = fs.entry_exists(&root.join(&probe)).await.unwrap_or(false);
@@ -216,13 +237,41 @@ pub async fn gather(
     Ok((documents, facts))
 }
 
-/// `path` relative to `root`, accepting either form.
-fn relative_to(root: &Path, path: &Path) -> Option<PathBuf> {
-    if path.is_absolute() {
-        path.strip_prefix(root).ok().and_then(fold)
+/// `path` relative to `root`, accepting either form, with `.` and `..` folded.
+///
+/// A `..` is applied to where the path has got to on the filesystem, not to
+/// its spelling: `link/..` is the parent of what `link` points at, which is
+/// not the directory holding `link` when it is a symlink. `None` when the path
+/// ends up outside the workspace.
+async fn relative_to(fs: &dyn FileSystem, root: &Path, path: &Path) -> Option<PathBuf> {
+    let relative = if path.is_absolute() {
+        path.strip_prefix(root).ok()?
     } else {
-        fold(path)
+        path
+    };
+    if !relative.components().any(|c| matches!(c, Component::ParentDir)) {
+        return fold(relative);
     }
+    let canonical_root = fs.canonicalize(root).await.unwrap_or_else(|_| root.to_path_buf());
+    let mut out = PathBuf::new();
+    for component in relative.components() {
+        match component {
+            Component::Normal(part) => out.push(part),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                // Resolve what has been walked so far before stepping up; a
+                // path that cannot be resolved yet is stepped up lexically.
+                if let Ok(resolved) = fs.canonicalize(&root.join(&out)).await {
+                    out = resolved.strip_prefix(&canonical_root).ok()?.to_path_buf();
+                }
+                if !out.pop() {
+                    return None;
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    Some(out)
 }
 
 fn file_name(path: &Path) -> String {
@@ -309,11 +358,20 @@ impl<'a> Walker<'a> {
     }
 }
 
-/// `<skill root>/<skill>/SKILL.md` for every skill directly under a workspace
-/// skill root, in the order the loader lists them: root order, then skill
-/// directory name.
-async fn loader_skill_files(fs: &dyn FileSystem, root: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
+/// The `SKILL.md` files directly under the workspace's skill roots.
+struct SkillCatalog {
+    /// `<skill root>/<skill>/SKILL.md` for every skill directory, in the order
+    /// the loader lists them: root order, then skill directory name. A linked
+    /// root is listed under each of its spellings.
+    files: Vec<PathBuf>,
+    /// The roots held more entries than the walk budget allows, so `files`
+    /// stops short.
+    truncated: bool,
+}
+
+async fn loader_skill_files(fs: &dyn FileSystem, root: &Path, budget: usize) -> SkillCatalog {
+    let mut files = Vec::new();
+    let mut remaining = budget;
     for spec in WORKSPACE_ROOTS {
         let skill_root = spec.path.as_path();
         let Ok(mut entries) = fs.read_dir(&root.join(skill_root)).await else {
@@ -321,54 +379,106 @@ async fn loader_skill_files(fs: &dyn FileSystem, root: &Path) -> Vec<PathBuf> {
         };
         entries.sort();
         for entry in entries {
+            if remaining == 0 {
+                return SkillCatalog { files, truncated: true };
+            }
+            remaining -= 1;
             let Some(name) = entry.file_name() else {
                 continue;
             };
             let relative = skill_root.join(name).join(DEFAULT_SKILL_RESOURCE);
             if fs.entry_exists(&root.join(&relative)).await.unwrap_or(false) {
-                found.push(relative);
+                files.push(relative);
             }
         }
     }
-    found
+    SkillCatalog {
+        files,
+        truncated: false,
+    }
 }
 
 /// The skills the loader keeps whose name another kept skill also has.
 ///
 /// This asks the loader itself: it checks each linked root and skill against
 /// its read authority and collapses a directory reached by two links, as
-/// `.claude/skills` is often a link to `.agents/skills`. Only the workspace's
-/// own skill roots count, so the walk stops at `root`.
-async fn duplicate_skills(fs: &dyn FileSystem, root: &Path) -> BTreeMap<PathBuf, DuplicateSkill> {
+/// `.claude/skills` is often a link to `.agents/skills`. The loader keeps
+/// only the first spelling of such a directory, so every spelling in `named`
+/// of a kept skill gets the same duplicate fact: naming the other spelling
+/// finds the same skill. Only the workspace's own skill roots count, so the
+/// walk stops at `root`.
+async fn duplicate_skills(fs: &dyn FileSystem, root: &Path, named: &[PathBuf]) -> BTreeMap<PathBuf, DuplicateSkill> {
     let policy = RootPolicy {
         workspace_roots: &WORKSPACE_ROOTS,
         managed_root_source: None,
         global_roots: &[],
     };
     let discovery = load_visible_skills(fs, Some(root), root.parent(), root, &policy).await;
-    let mut by_name: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    // One entry per kept skill: its name, the directory it really is, and
+    // every spelling of its `SKILL.md` the lint may be asked about.
+    let mut kept: Vec<(String, PathBuf, Vec<PathBuf>)> = Vec::new();
     for skill in &discovery.skills {
-        if let Ok(directory) = skill.path().strip_prefix(root) {
-            by_name
-                .entry(skill.name().as_str().to_owned())
-                .or_default()
-                .push(directory.join(DEFAULT_SKILL_RESOURCE));
+        let Ok(directory) = skill.path().strip_prefix(root) else {
+            continue;
+        };
+        let canonical = fs
+            .canonicalize(skill.path())
+            .await
+            .unwrap_or_else(|_| skill.path().to_path_buf());
+        kept.push((
+            skill.name().as_str().to_owned(),
+            canonical,
+            vec![directory.join(DEFAULT_SKILL_RESOURCE)],
+        ));
+    }
+    // Looked up once per named file, so a workspace with many skills does not
+    // scan every kept skill for each of them.
+    let by_directory: BTreeMap<PathBuf, usize> = kept
+        .iter()
+        .enumerate()
+        .map(|(index, (_, canonical, _))| (canonical.clone(), index))
+        .collect();
+    for spelling in named {
+        let Some(directory) = spelling.parent() else {
+            continue;
+        };
+        let Ok(canonical) = fs.canonicalize(&root.join(directory)).await else {
+            continue;
+        };
+        if let Some(&index) = by_directory.get(&canonical) {
+            let spellings = &mut kept[index].2;
+            if !spellings.contains(spelling) {
+                spellings.push(spelling.clone());
+            }
         }
     }
+    let mut by_name: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (index, (name, _, _)) in kept.iter().enumerate() {
+        by_name.entry(name.as_str()).or_default().push(index);
+    }
     let mut out = BTreeMap::new();
-    for (name, paths) in by_name {
-        if paths.len() < 2 {
+    for (name, group) in by_name {
+        if group.len() < 2 {
             continue;
         }
-        for path in &paths {
-            let others = paths.iter().filter(|p| *p != path).cloned().collect();
-            out.insert(
-                path.clone(),
-                DuplicateSkill {
-                    name: name.clone(),
-                    others,
-                },
-            );
+        for &index in &group {
+            let others: Vec<PathBuf> = group
+                .iter()
+                .filter(|&&other| other != index)
+                .take(MAX_LISTED_DUPLICATES)
+                .map(|&other| kept[other].2[0].clone())
+                .collect();
+            let omitted = group.len() - 1 - others.len();
+            for spelling in &kept[index].2 {
+                out.insert(
+                    spelling.clone(),
+                    DuplicateSkill {
+                        name: name.to_owned(),
+                        others: others.clone(),
+                        omitted,
+                    },
+                );
+            }
         }
     }
     out
