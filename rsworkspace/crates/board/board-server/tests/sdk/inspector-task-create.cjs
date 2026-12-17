@@ -112,6 +112,7 @@ module.exports = async function createInspectorTasks(browser) {
 
     await page.getByRole("button", {name: "Disconnect", exact: true}).click();
     await signIn(page, process.env.BOARD_OBSERVER_TOKEN);
+    await page.reload();
     let composerVisibleDuringReconnect;
     await page.route(url => url.pathname === new URL(boardUrl + "/threads").pathname, async route => {
       composerVisibleDuringReconnect = await form.isVisible();
