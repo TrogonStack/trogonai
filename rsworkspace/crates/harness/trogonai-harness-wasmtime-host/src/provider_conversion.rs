@@ -861,10 +861,10 @@ pub fn error_to_wit(value: ProviderError) -> wit::ProviderError {
                 },
             },
         }),
-        // The component contract has no name for this. A malformed answer is the
-        // one failure it has that a guest neither retries nor counts as unbilled.
-        ProviderError::OutcomeUnknown(_) => wit::ProviderError::Malformed(value.to_string()),
-        ProviderError::Malformed(message) => wit::ProviderError::Malformed(message),
+        ProviderError::OutcomeUnknown(_) => wit::ProviderError::Malformed(ProviderError::WIT_OUTCOME_UNKNOWN.into()),
+        ProviderError::Malformed(message) => {
+            wit::ProviderError::Malformed(ProviderError::encode_wit_malformed(message))
+        }
         ProviderError::Cancelled => wit::ProviderError::Cancelled,
     }
 }
@@ -948,7 +948,7 @@ pub fn error_from_wit(value: wit::ProviderError) -> ProviderError {
                 },
             },
         },
-        wit::ProviderError::Malformed(message) => ProviderError::Malformed(message),
+        wit::ProviderError::Malformed(message) => ProviderError::from_wit_malformed(message),
         wit::ProviderError::Cancelled => ProviderError::Cancelled,
     }
 }

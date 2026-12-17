@@ -1,6 +1,8 @@
 #![allow(clippy::disallowed_methods, clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::{str::FromStr as _, sync::Mutex};
+use trogonai_proto::connections::catalog::v1alpha1 as catalog;
+use trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionCeiling;
 
 use async_nats::jetstream::{self, kv};
 use async_trait::async_trait;
@@ -77,7 +79,7 @@ impl WorkloadConnectionGrantAuthority for StaticWorkloadAuthority {
         &self,
         _scope: &ConnectionGrantScope,
         _caller: &WorkloadCaller,
-        request: &FileImportGrantRequest,
+        request: &WorkloadGrantRequest,
     ) -> Result<WorkloadGrantFacts, ConnectionGrantAuthorityError> {
         if request.connection_ref != self.0.connection.connection_ref
             || self.0.proxy_binding.binding_id.as_option() != Some(&request.proxy_binding_id)
@@ -117,7 +119,7 @@ impl WorkloadConnectionGrantAuthority for MismatchedWorkloadAuthority {
         &self,
         _scope: &ConnectionGrantScope,
         _caller: &WorkloadCaller,
-        _request: &FileImportGrantRequest,
+        _request: &WorkloadGrantRequest,
     ) -> Result<WorkloadGrantFacts, ConnectionGrantAuthorityError> {
         Ok(self.0.clone())
     }
@@ -261,6 +263,7 @@ fn workload_facts() -> WorkloadGrantFacts {
                 value: "api".to_owned(),
             },
             transport_profile: types::HttpTransportProfile::FiniteBufferedHttpsV1,
+            model: None,
             file_import_rules: vec![types::HttpRequestRule {
                 host: MessageField::some(EgressHost {
                     host: "api.linear.app".to_owned(),
@@ -317,8 +320,8 @@ fn workload_caller() -> WorkloadCaller {
     }
 }
 
-fn workload_request(grant_id: types::ConnectionGrantId, expires_at: Timestamp) -> FileImportGrantRequest {
-    FileImportGrantRequest {
+fn workload_request(grant_id: types::ConnectionGrantId, expires_at: Timestamp) -> WorkloadGrantRequest {
+    WorkloadGrantRequest {
         grant_id,
         connection_ref: workload_connection_ref(),
         proxy_binding_id: types::ProxyBindingId {
@@ -1350,7 +1353,7 @@ async fn workload_prepare_recovery_uses_the_original_prepared_event_after_renewa
         Err(ConnectionGrantWriteError::CommandIdConflict)
     ));
 
-    let altered_purpose = FileImportGrantRequest {
+    let altered_purpose = WorkloadGrantRequest {
         purpose: WorkloadPurpose::Unspecified,
         ..request.clone()
     };
@@ -1396,7 +1399,7 @@ async fn workload_prepare_recovery_still_checks_caller_and_purpose() {
         .await
         .unwrap();
 
-    let wrong_purpose = FileImportGrantRequest {
+    let wrong_purpose = WorkloadGrantRequest {
         purpose: WorkloadPurpose::Unspecified,
         ..request.clone()
     };
@@ -1784,4 +1787,227 @@ async fn workload_permit_and_connection_revocation_use_system_authority() {
         .unwrap();
         assert_eq!(write.outcome, ConnectionGrantWriteOutcome::Appended);
     }
+}
+
+fn model_workload() -> (WorkloadGrantFacts, WorkloadCaller, WorkloadGrantRequest) {
+    let mut facts = workload_facts();
+    facts.workload_project = custody_parent().project_id.value.clone();
+    facts.connection.provider_account = None;
+    let owner = types::PrincipalId {
+        value: "owner".to_owned(),
+    };
+    facts.owner.owner = Some(types::connection_owner::Owner::Person(Box::new(types::PersonOwner {
+        principal_id: MessageField::some(owner.clone()),
+    })));
+    let transport = types::HttpTransportProfile::ModelSseHttpsV1;
+    facts.proxy_binding.transport_profile = transport.into();
+    let binding = &facts.proxy_binding;
+    let role = binding.credential_role.as_option().unwrap().clone();
+    let restrictions = types::HttpRequestRestrictions {
+        rules: ["/v1/messages", "/v1/messages/count_tokens"]
+            .into_iter()
+            .map(|path| types::HttpRequestRule {
+                host: binding.upstream.clone(),
+                methods: vec![types::HttpMethod::Post.into()],
+                path_prefix: path.to_owned(),
+            })
+            .collect(),
+    };
+    facts.release.transport_profile = transport;
+    facts.release.file_import_rules.clear();
+    facts.release.model = Some(workload::WorkloadModelReleaseFacts {
+        role: catalog::CredentialRoleDefinition {
+            role: MessageField::some(role.clone()),
+            kind: catalog::CredentialRoleKind::OauthTokenSet.into(),
+            authentication_method: catalog::AuthenticationMethod::OauthAuthorizationCode.into(),
+        },
+        injection: catalog::CredentialInjection {
+            role: MessageField::some(role.clone()),
+            placement: Some(catalog::credential_injection::Placement::Bearer(Box::default())),
+        },
+        destination: catalog::ApiDestination {
+            id: binding.api_destination_id.clone(),
+            upstream: binding.upstream.clone(),
+            authentication: Some(catalog::api_destination::Authentication::CredentialRole(Box::new(role))),
+            ..Default::default()
+        },
+        restrictions: restrictions.clone(),
+    });
+    let permit = facts.permit.as_mut().unwrap();
+    permit.subject.subject = Some(policy_subject::Subject::Workload(WorkloadRole::LlmGateway.into()));
+    permit.rule_ref.subject = MessageField::some(permit.subject.clone());
+    permit.purposes = vec![WorkloadPurpose::ModelInference];
+    permit.grantor = Some(owner);
+    permit.ceiling = Some(ConnectionCeiling {
+        connector_id: MessageField::some(facts.release.connector_id.clone()),
+        http_requests: MessageField::some(restrictions),
+        ..Default::default()
+    });
+    let mut caller = workload_caller();
+    caller.principal.role = WorkloadRole::LlmGateway.into();
+    caller.principal.project = facts.workload_project.clone();
+    caller.principal.spiffe_id = "spiffe://example.test/ns/gateway/sa/replica".to_owned();
+    let mut request = workload_request(
+        types::ConnectionGrantId {
+            value: "gateway-model".to_owned(),
+        },
+        timestamp(NOW + 60),
+    );
+    request.purpose = WorkloadPurpose::ModelInference;
+    request.provider_account = None;
+    (facts, caller, request)
+}
+
+#[test]
+fn inference_requires_exact_live_owner_authority_oauth_bearer_and_release_paths() {
+    let (facts, caller, request) = model_workload();
+    let decide =
+        |facts: &WorkloadGrantFacts| workload::decide_workload_grant(facts, &caller, &request, &timestamp(NOW));
+    let terms = decide(&facts).unwrap();
+    assert!(workload::valid_model_grant_terms(&terms));
+    assert_eq!(terms.authority_ceiling.http_requests.rules.len(), 2);
+    assert_eq!(
+        workload::decide_file_import_grant(&facts, &caller, &request, &timestamp(NOW)),
+        Err(WorkloadGrantError::WrongPurpose)
+    );
+    let mut wrong = facts.clone();
+    wrong.permit.as_mut().unwrap().grantor = None;
+    assert_eq!(decide(&wrong), Err(WorkloadGrantError::PermitOwnerMismatch));
+    wrong = facts.clone();
+    wrong.owner = workload_facts().owner;
+    assert_eq!(decide(&wrong), Err(WorkloadGrantError::PermitOwnerMismatch));
+    wrong = facts.clone();
+    wrong.release.model.as_mut().unwrap().injection.placement =
+        Some(catalog::credential_injection::Placement::Basic(Box::default()));
+    assert_eq!(decide(&wrong), Err(WorkloadGrantError::BindingMismatch));
+    wrong = facts.clone();
+    wrong.release.model.as_mut().unwrap().role.authentication_method = catalog::AuthenticationMethod::ApiKey.into();
+    assert_eq!(decide(&wrong), Err(WorkloadGrantError::BindingMismatch));
+    wrong = facts.clone();
+    wrong.release.model.as_mut().unwrap().restrictions.rules.truncate(1);
+    assert_eq!(decide(&wrong), Err(WorkloadGrantError::ReleaseRuleInvalid));
+    wrong
+        .permit
+        .as_mut()
+        .unwrap()
+        .ceiling
+        .as_mut()
+        .unwrap()
+        .http_requests
+        .as_option_mut()
+        .unwrap()
+        .rules
+        .truncate(1);
+    assert_eq!(decide(&wrong).unwrap().authority_ceiling.http_requests.rules.len(), 1);
+    wrong = facts.clone();
+    wrong
+        .permit
+        .as_mut()
+        .unwrap()
+        .purposes
+        .push(WorkloadPurpose::FileImport);
+    assert_eq!(decide(&wrong), Err(WorkloadGrantError::PermitPurposeMissing));
+    let mut foreign = caller.clone();
+    foreign.principal.project = "other".to_owned();
+    wrong = facts.clone();
+    wrong.workload_project = foreign.principal.project.clone();
+    assert_eq!(
+        workload::decide_workload_grant(&wrong, &foreign, &request, &timestamp(NOW)),
+        Err(WorkloadGrantError::RegistrationProjectMismatch)
+    );
+    let mut malformed = terms.clone();
+    malformed
+        .authority_ceiling
+        .as_option_mut()
+        .unwrap()
+        .http_requests
+        .as_option_mut()
+        .unwrap()
+        .rules[0]
+        .path_prefix = "/v1/messages/extra".to_owned();
+    assert!(!workload::valid_model_grant_terms(&malformed));
+    assert!(validate_terms(&malformed, &custody_parent()).is_err());
+    malformed = terms;
+    malformed
+        .authority_ceiling
+        .as_option_mut()
+        .unwrap()
+        .http_requests
+        .as_option_mut()
+        .unwrap()
+        .rules[0]
+        .methods
+        .push(types::HttpMethod::Get.into());
+    assert!(!workload::valid_model_grant_terms(&malformed));
+}
+
+#[tokio::test]
+async fn inference_grants_replay_and_recheck_the_same_holder_and_authority_at_renewal() {
+    let (_server, writer, js, events, snapshots) = fixture(
+        Arc::new(StaticAuthority(authority())),
+        Arc::new(TestClock::new(timestamp(NOW))),
+        Duration::from_secs(60),
+    )
+    .await;
+    let (mut facts, caller, request) = model_workload();
+    let writer = writer.with_workload_authority(Arc::new(StaticWorkloadAuthority(facts.clone())));
+    let scope = workload_scope();
+    let grant_id = request.grant_id.clone();
+    let command = WorkloadGrantCommand {
+        grant_id: grant_id.clone(),
+    };
+    let prepared = writer
+        .prepare_workload(&scope, &caller, command_id(21), &request)
+        .await
+        .unwrap();
+    assert_eq!(
+        writer
+            .prepare_workload(&scope, &caller, command_id(21), &request)
+            .await
+            .unwrap(),
+        prepared
+    );
+    let active = writer
+        .activate_workload(&scope, &caller, command_id(22), &command, prepared.stream_revision)
+        .await
+        .unwrap();
+    let renewal = WorkloadGrantRenewal {
+        grant_id: grant_id.clone(),
+        expires_at: timestamp(NOW + 120),
+    };
+    let mut other = caller.clone();
+    other.confirmation_key_thumbprint = digest(8);
+    assert!(matches!(
+        writer
+            .renew_workload(&scope, &other, command_id(23), &renewal, active.stream_revision)
+            .await,
+        Err(ConnectionGrantWriteError::Workload(WorkloadGrantError::CallerMismatch))
+    ));
+    let renewed = writer
+        .renew_workload(&scope, &caller, command_id(24), &renewal, active.stream_revision)
+        .await
+        .unwrap();
+    facts.permit.as_mut().unwrap().rule_ref.stream_revision += 1;
+    let writer = writer.with_workload_authority(Arc::new(StaticWorkloadAuthority(facts)));
+    let next = WorkloadGrantRenewal {
+        grant_id: grant_id.clone(),
+        expires_at: timestamp(NOW + 180),
+    };
+    assert!(matches!(
+        writer
+            .renew_workload(&scope, &caller, command_id(25), &next, renewed.stream_revision)
+            .await,
+        Err(ConnectionGrantWriteError::Workload(
+            WorkloadGrantError::RenewalChangedTerms
+        ))
+    ));
+    let reader = ConnectionGrantReader::new(js, events, snapshots, PREFIX).unwrap();
+    let read = reader.load(&custody_parent(), &grant_id.value).await.unwrap();
+    let grant = read.present().unwrap();
+    assert_eq!(
+        grant.lifecycle.as_known(),
+        Some(v1::ConnectionGrantLifecycle::Activated)
+    );
+    assert!(workload::valid_model_grant_terms(&grant.terms));
+    assert_eq!(grant.terms.expires_at.as_option(), Some(&timestamp(NOW + 120)));
 }

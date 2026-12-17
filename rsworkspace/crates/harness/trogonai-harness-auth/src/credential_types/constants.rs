@@ -15,6 +15,10 @@ pub const MISSING_CREDENTIAL_MESSAGE: &str = "trogonai-agent needs access to Ver
 /// What the runtime says when it has no credential at all, inside a session.
 pub const MISSING_INTERACTIVE_CREDENTIAL_MESSAGE: &str = "trogonai-agent needs access to Vercel AI Gateway. Run /login to sign in, /provider to use an API key, or set AI_GATEWAY_API_KEY.";
 
+/// What the runtime says when the selected configured provider has no credential and its
+/// definition does not say where one would come from.
+pub const MISSING_CONFIGURED_CREDENTIAL_MESSAGE: &str = "A configured provider is selected but unavailable. Check the providers section of your settings; no other credential was selected.";
+
 /// What the runtime says when a Codex route has no subscription login, at the command line.
 pub const MISSING_CHATGPT_CREDENTIAL_MESSAGE: &str =
     "trogonai-agent needs a Codex subscription login for this model. Run trogonai-agent login codex.";

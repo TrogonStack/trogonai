@@ -10,15 +10,20 @@ Follow [Run Board for a tenant](/how-to/board/run-for-a-tenant#provision-access)
 to provision the tenant's NATS account, SpiceDB schema and caller relationships.
 Use persistent JetStream storage and a NATS server with atomic batch publishing
 support. Prepare an HTTPS OIDC issuer and audience, and an HTTPS SpiceDB HTTP
-endpoint. The gateway must reach those services and their trusted certificate
-chains. The image includes the system CA bundle.
+endpoint. The gateway must reach those services and trust their certificate
+chains. NATS connections always use TLS and verify the server against the
+image's system CA bundle. OIDC and SpiceDB requests verify against the public
+roots built into the gateway; supply a CA bundle for a SpiceDB certificate from
+a private CA, as described in [Trust a private SpiceDB CA](#trust-a-private-spicedb-ca).
 
 Create the namespace and provision these existing Kubernetes Secrets through
 your secret manager before installing the chart:
 
 | Secret | Key | Content |
 | --- | --- | --- |
-| `board-nats-credentials` | `credentials.creds` | Tenant service NATS credentials file |
+| `board-nats-credentials` | `credentials.creds` | Tenant service NATS credentials file, when NATS authenticates with credentials |
+| `board-nats-tls` | `ca.crt`, `tls.crt`, `tls.key` | NATS CA bundle, client certificate and key, when NATS authenticates with mutual TLS |
+| `board-spicedb-ca` | `ca.crt` | PEM bundle for a SpiceDB certificate from a private CA, when needed |
 | `board-spicedb-token` | `token` | SpiceDB service credential |
 | `board-tls` | `tls.crt`, `tls.key` | Ingress certificate and key, when ingress is enabled |
 
@@ -97,6 +102,66 @@ ingress:
   tlsSecretName: board-tls
 ```
 
+### Authenticate to NATS with a client certificate
+
+When the NATS server authenticates clients by certificate instead of a
+credentials file, clear the credentials Secret name and name a Secret holding
+`ca.crt`, `tls.crt` and `tls.key`. A Secret issued by cert-manager has this
+layout. The chart refuses to render unless exactly one NATS identity is set.
+
+```yaml
+board:
+  nats:
+    url: tls://nats.example.invalid:4222
+    credentialsSecret:
+      name: ""
+natsTLS:
+  existingSecret: board-nats-tls
+  mountPath: /var/run/board/nats-tls
+```
+
+The gateway presents `tls.crt` and verifies the server with `ca.crt` in
+addition to the system CA bundle. Map the certificate's identity to the tenant
+account on the NATS server, with the same permissions as a service credential.
+
+### Trust a private SpiceDB CA
+
+When SpiceDB presents a certificate from a private CA, name a Secret holding the
+PEM bundle. The gateway trusts it in addition to its built-in public roots.
+
+```yaml
+board:
+  spicedb:
+    caSecret:
+      name: board-spicedb-ca
+      key: ca.crt
+```
+
+### Route outbound requests through a proxy
+
+OIDC discovery, JWKS and SpiceDB requests honor `HTTPS_PROXY`, `HTTP_PROXY`,
+`ALL_PROXY` and `NO_PROXY`. Watcher deliveries and wakes ignore them. To reach
+the identity provider through a proxy sidecar while SpiceDB stays in-cluster,
+add the sidecar and the proxy settings:
+
+```yaml
+extraEnv:
+  - name: HTTPS_PROXY
+    value: http://127.0.0.1:3128
+  - name: NO_PROXY
+    value: .svc,.cluster.local
+extraContainers:
+  - name: egress-proxy
+    image: registry.example.invalid/egress-proxy:1.0.0
+```
+
+`extraEnvFrom`, `extraVolumes` and `extraVolumeMounts` add environment sources
+and files to the gateway container. `podAnnotations` and `podLabels` add
+metadata to the pod; they cannot replace the selector labels or the
+configuration checksum.
+
+### Install
+
 Preview the manifests, then install into the prepared namespace:
 
 ```sh
@@ -115,8 +180,8 @@ configuration. Configure that transport for your controller before using it;
 the generic ingress template does not select a controller-specific protocol.
 
 The pod runs as UID and GID 65532 with a read-only root filesystem, dropped
-capabilities and no Kubernetes API token. Its NATS credentials volume is
-group-readable using `fsGroup: 65532` and mode `0440`. A size-limited temporary
+capabilities and no Kubernetes API token. Its NATS and SpiceDB Secret volumes
+are group-readable using `fsGroup: 65532` and mode `0440`. A size-limited temporary
 volume supplies `/tmp`. Set resources and scheduling values for the chosen
 nodes. Network policies must allow DNS and the configured dependency traffic.
 
@@ -167,8 +232,8 @@ This chart uses one replica and the `Recreate` strategy. Upgrades stop the old
 pod before starting its replacement and cause an interruption. Replicated
 gateway operation has not been qualified by this chart.
 
-Configuration changes update a pod-template checksum. After rotating either
-credential Secret, restart the Deployment so the process reloads credentials:
+Configuration changes update a pod-template checksum. After rotating a
+credential, certificate or CA Secret, restart the Deployment so the process reloads credentials:
 
 ```sh
 kubectl --namespace board rollout restart deployment/board-trogonai-board

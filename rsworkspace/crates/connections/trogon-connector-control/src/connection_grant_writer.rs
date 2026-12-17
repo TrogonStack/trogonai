@@ -39,13 +39,15 @@ use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleKind;
 use trogonai_proto::session::sessions::v1alpha1::SessionId;
 
 use crate::connection_grants::workload::{
-    self, FileImportGrantRequest, WorkloadCaller, WorkloadGrantCommand, WorkloadGrantError, WorkloadGrantFacts,
-    WorkloadGrantRenewal,
+    self, WorkloadCaller, WorkloadGrantCommand, WorkloadGrantError, WorkloadGrantFacts, WorkloadGrantRenewal,
+    WorkloadGrantRequest,
 };
 use crate::connection_grants::{
     ConnectionGrantEvent, ConnectionGrantEvolveError, ConnectionGrantState, ConnectionGrantSubjectError,
     ConnectionGrantSubjects,
 };
+
+pub mod model;
 
 #[cfg(test)]
 mod tests;
@@ -367,7 +369,7 @@ pub trait WorkloadConnectionGrantAuthority: Send + Sync {
         &self,
         scope: &ConnectionGrantScope,
         caller: &WorkloadCaller,
-        request: &FileImportGrantRequest,
+        request: &WorkloadGrantRequest,
     ) -> Result<WorkloadGrantFacts, ConnectionGrantAuthorityError>;
 
     async fn authorize_workload_existing(
@@ -650,9 +652,12 @@ impl ConnectionGrantWriter {
         scope: &ConnectionGrantScope,
         caller: &WorkloadCaller,
         command_id: CommandId,
-        request: &FileImportGrantRequest,
+        request: &WorkloadGrantRequest,
     ) -> Result<ConnectionGrantWrite, ConnectionGrantWriteError> {
-        if request.purpose != WorkloadPurpose::FileImport {
+        if !matches!(
+            request.purpose,
+            WorkloadPurpose::FileImport | WorkloadPurpose::ModelInference
+        ) {
             return Err(WorkloadGrantError::WrongPurpose.into());
         }
         let grant_id = request.grant_id.value.as_str();
@@ -664,7 +669,7 @@ impl ConnectionGrantWriter {
             workload::require_same_caller(&terms, caller)?;
             let (connection_ref, proxy_binding_id) =
                 workload::request_target(&terms).map_err(|_| ConnectionGrantWriteError::StreamIdentityMismatch)?;
-            if holder.purpose.as_known() != Some(WorkloadPurpose::FileImport)
+            if holder.purpose.as_known() != Some(request.purpose)
                 || holder.provider_account.as_option() != request.provider_account.as_ref()
                 || terms.expires_at.as_option() != Some(&request.expires_at)
                 || request.connection_ref != connection_ref
@@ -692,7 +697,7 @@ impl ConnectionGrantWriter {
         let facts = authority.authorize_workload_prepare(scope, caller, request).await?;
         self.require_workload_facts_scope(scope, &facts)?;
         let now = self.clock.now();
-        let terms = workload::decide_file_import_grant(&facts, caller, request, &now)?;
+        let terms = workload::decide_workload_grant(&facts, caller, request, &now)?;
         let command = PrepareConnectionGrant(v1::PrepareConnectionGrant {
             grant_id: MessageField::some(request.grant_id.clone()),
             terms: MessageField::some(terms),
@@ -764,7 +769,7 @@ impl ConnectionGrantWriter {
             .await?;
         self.require_workload_facts_scope(scope, &facts)?;
         let now = self.clock.now();
-        workload::validate_file_import_grant(terms, &facts, caller, &now)?;
+        workload::validate_workload_grant(terms, &facts, caller, &now)?;
         self.execute(scope, command_id, &command, Some(expected_revision)).await
     }
 
@@ -822,7 +827,7 @@ impl ConnectionGrantWriter {
         self.require_workload_facts_scope(scope, &facts)?;
         let now = self.clock.now();
         let (connection_ref, proxy_binding_id) = workload::request_target(terms)?;
-        let request = FileImportGrantRequest {
+        let request = WorkloadGrantRequest {
             grant_id: request.grant_id.clone(),
             connection_ref,
             proxy_binding_id,
@@ -830,7 +835,7 @@ impl ConnectionGrantWriter {
             provider_account: holder.provider_account.as_option().cloned(),
             expires_at: request.expires_at.clone(),
         };
-        workload::renew_file_import_grant(terms, &facts, caller, &request, &now)?;
+        workload::renew_workload_grant(terms, &facts, caller, &request, &now)?;
         self.execute(scope, command_id, &command, Some(expected_revision)).await
     }
 
@@ -2034,6 +2039,9 @@ fn validate_workload_holder(
         .principal
         .as_option()
         .ok_or(ConnectionGrantCommandError::Invalid("workload principal is missing"))?;
+    if workload::valid_model_grant_terms(terms) {
+        return Ok(());
+    }
     if principal.spiffe_id.is_empty()
         || principal.tenant.is_empty()
         || principal.project.is_empty()
@@ -2111,6 +2119,17 @@ fn validate_common_terms(terms: &v1::ConnectionGrantTerms) -> Result<(), Connect
     require_timestamp(expires_at, "grant expiry")
         .map_err(|_| ConnectionGrantCommandError::Invalid("grant expiry is invalid"))?;
     validate_proxy_binding_for_mode(terms.proxy_binding.as_option(), mode)?;
+    if terms.proxy_binding.transport_profile.as_known() == Some(types::HttpTransportProfile::ModelSseHttpsV1)
+        && !matches!(
+            terms.holder,
+            Some(v1::connection_grant_terms::Holder::SessionAttempt(_))
+        )
+        && !workload::valid_model_grant_terms(terms)
+    {
+        return Err(ConnectionGrantCommandError::Invalid(
+            "model streaming requires a Session attempt or LLM Gateway grant",
+        ));
+    }
     validate_mcp_binding_mode(terms)
 }
 
@@ -2265,7 +2284,13 @@ fn validate_proxy_binding_for_mode(
                     .api_destination_id
                     .as_option()
                     .is_none_or(|id| id.value.is_empty())
-                || binding.transport_profile.as_known() != Some(types::HttpTransportProfile::FiniteBufferedHttpsV1)
+                || !matches!(
+                    binding.transport_profile.as_known(),
+                    Some(
+                        types::HttpTransportProfile::FiniteBufferedHttpsV1
+                            | types::HttpTransportProfile::ModelSseHttpsV1
+                    )
+                )
             {
                 return Err(ConnectionGrantCommandError::Invalid("proxy binding is invalid"));
             }

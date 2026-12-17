@@ -15,6 +15,7 @@ impl ScopedRegistrationBinding {
             Some(WireRole::Agent) => WorkloadRole::Agent,
             Some(WireRole::Supervisor) => WorkloadRole::Supervisor,
             Some(WireRole::Files) => WorkloadRole::Files,
+            Some(WireRole::WORKLOAD_ROLE_LLM_GATEWAY) => WorkloadRole::LlmGateway,
             _ => return Err(RegistrationError::Scope),
         };
         if role == WorkloadRole::Agent {

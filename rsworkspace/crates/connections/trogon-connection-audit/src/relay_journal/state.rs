@@ -201,7 +201,9 @@ impl Evolve<RelayInvocationEvent> for RelayInvocationState {
                 }
                 self.require_current_owner(acceptance.owner_fence, acceptance.restore_epoch)?;
                 let key = self.key.as_ref().ok_or(RelayEvolveError::MissingClaim)?;
-                if key.invocation() != acceptance.invocation_id {
+                if key.invocation() != acceptance.invocation_id
+                    || (acceptance.model_use.is_some() && (!self.is_workload() || acceptance.workload_use.is_some()))
+                {
                     return Err(RelayEvolveError::ScopeMismatch);
                 }
                 if acceptance.event_id != key.audit_event_id(RelayAuditEvent::Acceptance) {
@@ -209,7 +211,7 @@ impl Evolve<RelayInvocationEvent> for RelayInvocationState {
                 }
                 Ok(Self {
                     phase: RelayPhase::Audited,
-                    acceptance: Some(acceptance.clone()),
+                    acceptance: Some(acceptance.as_ref().clone()),
                     ..self
                 })
             }

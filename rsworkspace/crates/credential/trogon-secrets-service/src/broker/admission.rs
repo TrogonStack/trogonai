@@ -49,6 +49,8 @@ mod missing;
 mod owner;
 mod permit;
 mod ports;
+mod workload;
+pub(super) use workload::accepted_grant;
 
 #[cfg(test)]
 mod adapter_tests;
@@ -74,10 +76,10 @@ pub use egress::{
 };
 pub use facts::{
     AccountClaimObservation, AccountClaimQuery, AdmissionError, AppObservation, AuditedInvocation,
-    ConnectionGrantRecord, ConnectionObservation, ConnectionPermissionRecord, ConnectionStanding, EgressObservation,
-    EgressPolicyRecord, EgressScope, ExecutorRegistration, GrantObservation, InvocationAcknowledgement,
-    InvocationEvidence, InvocationFactKind, LinkedGrantStanding, OwnerStanding, PermitObservation, ProjectStanding,
-    ReleaseObservation,
+    ConnectionGrantRecord, ConnectionObservation, ConnectionPermissionRecord, ConnectionStanding, EgressHolder,
+    EgressObservation, EgressPolicyRecord, EgressScope, ExecutorRegistration, GrantObservation,
+    InvocationAcknowledgement, InvocationEvidence, InvocationFactKind, InvocationUse, LinkedGrantStanding,
+    OwnerStanding, PermitObservation, ProjectStanding, ReleaseObservation,
 };
 pub use grant::ConnectionGrantHistory;
 pub use invocation::ConnectionAuditEvidence;
@@ -116,10 +118,10 @@ use trogonai_proto::policy::connection_permissions::v1alpha1::{
 use trogonai_proto::policy::egress_permissions::v1alpha1::{EgressHost, egress_destination};
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject};
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquireCredentialRequest, AcquisitionAcceptance, AcquisitionMethod, AcquisitionRecipient,
-    AppInstallationAcquisition, ClientCredentialsAcquisition, LinkedSubjectGrant, StaticCredentialAcquisition,
-    StaticCredentialKind, StoredOAuthGrant, UserExchangeProtocol, UserTokenExchange, acquisition_method,
-    acquisition_purpose, user_token_exchange,
+    AcquireCredentialRequest, AcquisitionEvidence, AcquisitionMethod, AcquisitionRecipient, AppInstallationAcquisition,
+    ClientCredentialsAcquisition, LinkedSubjectGrant, StaticCredentialAcquisition, StaticCredentialKind,
+    StoredOAuthGrant, UserExchangeProtocol, UserTokenExchange, acquisition_method, acquisition_purpose,
+    user_token_exchange,
 };
 
 use super::ports::{AdmissionContext, AdmissionLease, AdmittedAcquisition, BrokerAdmission};
@@ -232,7 +234,7 @@ where
         &self,
         context: &AdmissionContext,
         lease: &Self::Lease,
-        acceptance: &AcquisitionAcceptance,
+        acceptance: &AcquisitionEvidence,
     ) -> Result<(), Self::Error> {
         lease.require_live()?;
         if !context.can_call(acceptance) || !context.verify_recipient(acceptance.recipient.as_option()) {
@@ -261,7 +263,7 @@ where
         &self,
         context: &AdmissionContext,
         request: &AcquireCredentialRequest,
-    ) -> Result<(AcquisitionAcceptance, AdmissionLeaseState), AdmissionError> {
+    ) -> Result<(AcquisitionEvidence, AdmissionLeaseState), AdmissionError> {
         let started = self.clock.system_time();
         let use_ref = request.r#use.as_option().ok_or(AdmissionError::Denied("use"))?;
         let invocation = request
@@ -372,9 +374,16 @@ where
         let now = self.clock.system_time();
         let deadline_at = bounded_deadline(&grant, &invocation_evidence, &executor, now, self.invocation_window)?;
         let deadline = timestamp(deadline_at)?;
-        let acceptance = AcquisitionAcceptance {
+        let acceptance = AcquisitionEvidence {
             r#use: request.r#use.clone(),
-            granted_use: MessageField::some(invocation_evidence.granted_use.clone()),
+            granted_use: match &invocation_evidence.authorized_use {
+                InvocationUse::Session(session) => MessageField::some(session.clone()),
+                InvocationUse::Workload(_) => MessageField::none(),
+            },
+            workload_use: match &invocation_evidence.authorized_use {
+                InvocationUse::Session(_) => MessageField::none(),
+                InvocationUse::Workload(workload) => MessageField::some(workload.clone()),
+            },
             delegated_use: match invocation_evidence.delegation.as_ref() {
                 Some(delegation) => MessageField::some(delegation.clone()),
                 None => MessageField::none(),
@@ -457,7 +466,7 @@ fn validate_invocation(
     if &evidence.tenant_id != tenant_id
         || &evidence.invocation_id != invocation
         || &evidence.correlation_id != correlation
-        || evidence.granted_use.grant_ref.as_option() != Some(grant_ref)
+        || evidence.authorized_use.grant_ref() != Some(grant_ref)
         || evidence.mode != mode
         || evidence.authorization_generation == 0
         || evidence.connection_ref.connection_id.as_option().is_none()
@@ -526,18 +535,23 @@ fn validate_grant(
         return Err(AdmissionError::Denied("grant lifecycle"));
     }
     let terms = &grant.terms;
-    let holder = match terms.holder.as_ref() {
-        Some(connection_grant_terms::Holder::SessionAttempt(holder)) => holder,
+    match (terms.holder.as_ref(), &evidence.authorized_use) {
+        (Some(connection_grant_terms::Holder::SessionAttempt(holder)), InvocationUse::Session(session))
+            if holder.session_id.as_option() == session.session_id.as_option()
+                && holder.execution_attempt_id == session.execution_attempt_id
+                && holder.plan_digest.as_option() == session.plan_digest.as_option() => {}
+        (Some(connection_grant_terms::Holder::Workload(holder)), InvocationUse::Workload(usage))
+            if mode == ConnectionUseMode::HttpProxy
+                && terms.mcp_binding.is_unset()
+                && terms.resource_parent.as_option() == evidence.connection_ref.resource_parent.as_option()
+                && workload::audited_use(holder, grant_ref, &evidence.tenant_id)? == *usage => {}
         _ => return Err(AdmissionError::Denied("grant holder")),
-    };
+    }
     if terms.resource_parent.as_option() != grant_ref.resource_parent.as_option()
         || terms.mode.as_known() != Some(mode)
         || terms.connection_ref.as_option() != Some(&evidence.connection_ref)
         || terms.authorization_generation != evidence.authorization_generation
         || terms.admitting_permit_ref.as_option() != Some(&evidence.permit_ref)
-        || holder.session_id.as_option() != evidence.granted_use.session_id.as_option()
-        || holder.execution_attempt_id != evidence.granted_use.execution_attempt_id
-        || holder.plan_digest.as_option() != evidence.granted_use.plan_digest.as_option()
         || terms.confirmation_key_thumbprint.as_option().is_none()
         || terms.authority_ceiling.as_option().is_none()
     {
@@ -670,6 +684,13 @@ fn derive_use(
                 .proxy
                 .as_option()
                 .ok_or(AdmissionError::Denied("release proxy"))?;
+            if (binding.transport_profile == HttpTransportProfile::ModelSseHttpsV1
+                || proxy.transport_profile == HttpTransportProfile::ModelSseHttpsV1)
+                && (proxy.transport_profile != binding.transport_profile
+                    || !matches!(authentication, authentication::Method::OauthAuthorizationGrant(_)))
+            {
+                return Err(AdmissionError::Denied("model stream"));
+            }
             let api = proxy
                 .api_destinations
                 .iter()
@@ -683,6 +704,9 @@ fn derive_use(
                 || !release.definition.egress_hosts.iter().any(|host| host == &destination)
             {
                 return Err(AdmissionError::Denied("api destination"));
+            }
+            if matches!(grant.terms.holder, Some(connection_grant_terms::Holder::Workload(_))) {
+                workload::validate_model(grant, standing, proxy, api, &role, &destination)?;
             }
             let method = derive_method(authentication, standing, &role)?;
             Ok(DerivedUse {
@@ -759,7 +783,10 @@ fn validate_proxy_binding(binding: &ProxyBinding, requested: Option<&ProxyBindin
     if binding.binding_id.as_option() != requested
         || binding.relay_origin.is_empty()
         || binding.api_destination_id.as_option().is_none()
-        || binding.transport_profile.as_known() != Some(HttpTransportProfile::FiniteBufferedHttpsV1)
+        || !matches!(
+            binding.transport_profile.as_known(),
+            Some(HttpTransportProfile::FiniteBufferedHttpsV1 | HttpTransportProfile::ModelSseHttpsV1)
+        )
     {
         return Err(AdmissionError::Denied("proxy binding"));
     }
@@ -1029,6 +1056,21 @@ fn permit_admits(
     if let Some(ceiling) = permit.ceiling.as_option() {
         validate_ceiling(ceiling, standing, mode, destination)?;
     }
+    let is_workload = matches!(evidence.authorized_use, InvocationUse::Workload(_));
+    if is_workload {
+        workload::validate_permit(observed, grant, permit, destination)?;
+    } else if !permit.workload_purposes.is_empty()
+        || matches!(
+            observed
+                .policy_ref
+                .subject
+                .as_option()
+                .and_then(|subject| subject.subject.as_ref()),
+            Some(policy_subject::Subject::Workload(_))
+        )
+    {
+        return Err(AdmissionError::Denied("session permit"));
+    }
     if let Some(person) = connection.owner.owner.as_ref().and_then(|owner| match owner {
         trogonai_proto::connections::types::v1alpha1::connection_owner::Owner::Person(person) => Some(person),
         _ => None,
@@ -1038,20 +1080,21 @@ fn permit_admits(
             .as_ref()
             .ok_or(AdmissionError::Denied("delegation"))?;
         if !matches!(target, connection_target::Target::ConnectionId(_))
-            || !matches!(
-                observed
-                    .policy_ref
-                    .subject
-                    .as_option()
-                    .and_then(|subject| subject.subject.as_ref()),
-                Some(policy_subject::Subject::AgentId(_))
-            )
+            || (!is_workload
+                && !matches!(
+                    observed
+                        .policy_ref
+                        .subject
+                        .as_option()
+                        .and_then(|subject| subject.subject.as_ref()),
+                    Some(policy_subject::Subject::AgentId(_))
+                ))
             || delegation.owner.as_option() != person.principal_id.as_option()
             || delegation.delegating_permit_ref.as_option() != Some(admitted_ref)
         {
             return Err(AdmissionError::Denied("delegation"));
         }
-    } else if evidence.delegation.is_some() {
+    } else if is_workload || evidence.delegation.is_some() {
         return Err(AdmissionError::Denied("unexpected delegation"));
     }
     Ok(())
@@ -1109,22 +1152,8 @@ fn validate_ceiling(
 }
 
 fn validate_egress(observed: &EgressObservation, query: &EgressQuery) -> Result<(), AdmissionError> {
-    let expected_scope = EgressScope {
-        tenant_id: query.tenant_id.clone(),
-        session_id: query
-            .grant
-            .holder
-            .as_ref()
-            .and_then(|holder| match holder {
-                connection_grant_terms::Holder::SessionAttempt(holder) => Some(holder),
-                _ => None,
-            })
-            .and_then(|holder| holder.session_id.as_option())
-            .cloned()
-            .ok_or(AdmissionError::Denied("egress session"))?,
-        connection_ref: query.connection_ref.clone(),
-    };
-    if observed.scope != expected_scope {
+    let expected_scope = EgressScope::for_query(query)?;
+    if observed.scope != expected_scope || !expected_scope.permits_subject(&observed.policy_ref) {
         return Err(AdmissionError::Denied("egress scope"));
     }
     if observed.policy_ref.kind.as_known() != Some(PolicyRuleKind::EgressPermission)
@@ -1178,7 +1207,7 @@ fn bounded_deadline(
 }
 
 pub(super) fn request_from_acceptance(
-    acceptance: &AcquisitionAcceptance,
+    acceptance: &AcquisitionEvidence,
 ) -> Result<AcquireCredentialRequest, AdmissionError> {
     if acceptance.r#use.as_option().is_none()
         || acceptance.invocation_id.as_option().is_none()

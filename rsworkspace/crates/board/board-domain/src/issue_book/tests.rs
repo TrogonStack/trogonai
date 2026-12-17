@@ -29,6 +29,8 @@ fn issue(id: &str, number: u64, revision: u64) -> Issue {
             milestone: None,
             fields: Default::default(),
         },
+        workflow_step_id: None,
+        started_at_ms: None,
     }
 }
 

@@ -1,8 +1,10 @@
-//! FILE_IMPORT workload grant decisions (ADR 0108 step 5, ADR 0109).
+//! Workload grants for Files (ADR 0109) and standalone LLM Gateway.
 //!
-//! Connector control is the only writer of these grants. The checks here run
-//! at issuance and again at renewal; the relay and the Files worker repeat the
-//! provider-account check on every use.
+//! Connector control verifies the same authority on preparation, activation
+//! and renewal. The relay separately checks the live grant on each use.
+
+mod model;
+pub use model::{WorkloadModelReleaseFacts, valid_model_grant_terms, valid_model_permit_ceiling};
 
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
@@ -16,7 +18,7 @@ use trogonai_proto::policy::connection_permissions::v1alpha1::{
 };
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleRef, PolicySubject, policy_subject};
 
-use super::constants::{FILE_IMPORT_GRANT_MAX_LIFETIME_SECONDS, MAX_SLACK_TEAM_ID_LEN};
+use super::constants::{MAX_SLACK_TEAM_ID_LEN, WORKLOAD_GRANT_MAX_LIFETIME_SECONDS};
 
 #[cfg(test)]
 mod tests;
@@ -27,7 +29,7 @@ pub enum WorkloadGrantError {
     ConnectionTargetMismatch,
     #[error("the requested proxy binding does not match the authorized facts")]
     BindingTargetMismatch,
-    #[error("the workload registration is not live for the Files role")]
+    #[error("the workload registration is not live for the required role")]
     RegistrationNotLive,
     #[error("the workload registration belongs to another tenant")]
     RegistrationTenantMismatch,
@@ -35,7 +37,7 @@ pub enum WorkloadGrantError {
     RegistrationProjectMismatch,
     #[error("the caller is not the replica and proof key that holds the grant")]
     CallerMismatch,
-    #[error("the requested purpose is not FILE_IMPORT")]
+    #[error("the requested workload purpose is invalid")]
     WrongPurpose,
     #[error("the connection is not active")]
     ConnectionInactive,
@@ -45,13 +47,13 @@ pub enum WorkloadGrantError {
     ReleaseMismatch,
     #[error("the release and proxy binding do not match")]
     BindingMismatch,
-    #[error("the connection's provider account does not match the file's provider account")]
+    #[error("the provider account does not match the workload purpose or connection")]
     ProviderAccountMismatch,
-    #[error("no connection permit admits the Files workload")]
+    #[error("no connection permit admits the requested workload")]
     PermitMissing,
-    #[error("the connection permit does not name the Files workload")]
+    #[error("the connection permit does not name the requested workload")]
     PermitSubjectMismatch,
-    #[error("the connection permit does not admit FILE_IMPORT")]
+    #[error("the connection permit does not admit the workload purpose")]
     PermitPurposeMissing,
     #[error("the connection permit does not admit HTTP_PROXY")]
     PermitModeMissing,
@@ -65,11 +67,11 @@ pub enum WorkloadGrantError {
     PermitConnectorMismatch,
     #[error("the connection permit's scope allowlist excludes the granted scopes")]
     PermitScopeExceeded,
-    #[error("the connector release declares no FILE_IMPORT rules for the binding")]
+    #[error("the connector release declares no rules for the workload binding")]
     ReleaseRuleMissing,
-    #[error("the connector release's FILE_IMPORT rules are not GET-only on the binding host")]
+    #[error("the connector release rules are invalid for the workload binding")]
     ReleaseRuleInvalid,
-    #[error("the permit ceiling leaves no FILE_IMPORT authority")]
+    #[error("the permit ceiling leaves no workload authority")]
     AuthorityCeilingEmpty,
     #[error("the grant expiry is outside the workload grant bounds")]
     ExpiryOutOfBounds,
@@ -95,7 +97,7 @@ pub struct WorkloadCaller {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct FileImportGrantRequest {
+pub struct WorkloadGrantRequest {
     pub grant_id: types::ConnectionGrantId,
     pub connection_ref: types::ConnectionRef,
     pub proxy_binding_id: types::ProxyBindingId,
@@ -103,6 +105,9 @@ pub struct FileImportGrantRequest {
     pub provider_account: Option<ProviderAccountRef>,
     pub expires_at: Timestamp,
 }
+
+/// Compatibility name for Files callers.
+pub type FileImportGrantRequest = WorkloadGrantRequest;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkloadGrantCommand {
@@ -132,6 +137,7 @@ pub struct WorkloadReleaseFacts {
     pub api_destination_id: types::ApiDestinationId,
     pub transport_profile: types::HttpTransportProfile,
     pub file_import_rules: Vec<types::HttpRequestRule>,
+    pub model: Option<WorkloadModelReleaseFacts>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -161,20 +167,40 @@ pub struct WorkloadGrantFacts {
 pub fn decide_file_import_grant(
     facts: &WorkloadGrantFacts,
     caller: &WorkloadCaller,
-    request: &FileImportGrantRequest,
+    request: &WorkloadGrantRequest,
     now: &Timestamp,
 ) -> Result<v1::ConnectionGrantTerms, WorkloadGrantError> {
     if request.purpose != WorkloadPurpose::FileImport {
         return Err(WorkloadGrantError::WrongPurpose);
     }
-    validate_caller(facts, caller, now)?;
-    validate_connection(facts)?;
+    decide_workload_grant(facts, caller, request, now)
+}
+
+pub fn decide_workload_grant(
+    facts: &WorkloadGrantFacts,
+    caller: &WorkloadCaller,
+    request: &WorkloadGrantRequest,
+    now: &Timestamp,
+) -> Result<v1::ConnectionGrantTerms, WorkloadGrantError> {
+    let (role, profile) = match request.purpose {
+        WorkloadPurpose::FileImport => (WorkloadRole::Files, types::HttpTransportProfile::FiniteBufferedHttpsV1),
+        WorkloadPurpose::ModelInference => (WorkloadRole::LlmGateway, types::HttpTransportProfile::ModelSseHttpsV1),
+        _ => return Err(WorkloadGrantError::WrongPurpose),
+    };
+    validate_caller(facts, caller, role, now)?;
+    validate_connection(facts, profile)?;
     validate_request_target(facts, request)?;
-    let provider_account = checked_provider_account(facts, request)?;
     let permit = facts.permit.as_ref().ok_or(WorkloadGrantError::PermitMissing)?;
-    validate_permit(facts, permit)?;
-    validate_release_rules(&facts.release.file_import_rules, &facts.proxy_binding)?;
-    let http_requests = permit_http_rules(facts, permit)?;
+    validate_permit(facts, permit, role, request.purpose)?;
+    let (provider_account, http_requests) = match request.purpose {
+        WorkloadPurpose::FileImport => {
+            let account = checked_provider_account(facts, request)?;
+            validate_release_rules(&facts.release.file_import_rules, &facts.proxy_binding)?;
+            (account, permit_http_rules(facts, permit)?)
+        }
+        WorkloadPurpose::ModelInference => (None, model::model_rules(facts, request, permit)?),
+        _ => return Err(WorkloadGrantError::WrongPurpose),
+    };
     validate_expiry(request, caller, now)?;
     Ok(v1::ConnectionGrantTerms {
         connection_ref: MessageField::some(facts.connection.connection_ref.clone()),
@@ -206,11 +232,24 @@ pub fn renew_file_import_grant(
     existing: &v1::ConnectionGrantTerms,
     facts: &WorkloadGrantFacts,
     caller: &WorkloadCaller,
-    request: &FileImportGrantRequest,
+    request: &WorkloadGrantRequest,
+    now: &Timestamp,
+) -> Result<v1::ConnectionGrantTerms, WorkloadGrantError> {
+    if request.purpose != WorkloadPurpose::FileImport {
+        return Err(WorkloadGrantError::WrongPurpose);
+    }
+    renew_workload_grant(existing, facts, caller, request, now)
+}
+
+pub fn renew_workload_grant(
+    existing: &v1::ConnectionGrantTerms,
+    facts: &WorkloadGrantFacts,
+    caller: &WorkloadCaller,
+    request: &WorkloadGrantRequest,
     now: &Timestamp,
 ) -> Result<v1::ConnectionGrantTerms, WorkloadGrantError> {
     let holder = workload_holder(existing).ok_or(WorkloadGrantError::NotWorkloadHeld)?;
-    if holder.purpose.as_known() != Some(WorkloadPurpose::FileImport) {
+    if holder.purpose.as_known() != Some(request.purpose) {
         return Err(WorkloadGrantError::WrongPurpose);
     }
     if holder.provider_account.as_option() != request.provider_account.as_ref() {
@@ -227,7 +266,7 @@ pub fn renew_file_import_grant(
     if !timestamp_gt(&request.expires_at, current_expiry) {
         return Err(WorkloadGrantError::ExpiryOutOfBounds);
     }
-    let candidate = decide_file_import_grant(facts, caller, request, now)?;
+    let candidate = decide_workload_grant(facts, caller, request, now)?;
     let mut expected = existing.clone();
     expected.expires_at = candidate.expires_at.clone();
     if candidate != expected {
@@ -243,9 +282,22 @@ pub fn validate_file_import_grant(
     now: &Timestamp,
 ) -> Result<(), WorkloadGrantError> {
     let holder = workload_holder(existing).ok_or(WorkloadGrantError::NotWorkloadHeld)?;
+    if holder.purpose.as_known() != Some(WorkloadPurpose::FileImport) {
+        return Err(WorkloadGrantError::WrongPurpose);
+    }
+    validate_workload_grant(existing, facts, caller, now)
+}
+
+pub fn validate_workload_grant(
+    existing: &v1::ConnectionGrantTerms,
+    facts: &WorkloadGrantFacts,
+    caller: &WorkloadCaller,
+    now: &Timestamp,
+) -> Result<(), WorkloadGrantError> {
+    let holder = workload_holder(existing).ok_or(WorkloadGrantError::NotWorkloadHeld)?;
     require_same_caller(existing, caller)?;
     let (connection_ref, proxy_binding_id) = request_target(existing)?;
-    let request = FileImportGrantRequest {
+    let request = WorkloadGrantRequest {
         grant_id: types::ConnectionGrantId::default(),
         connection_ref,
         proxy_binding_id,
@@ -257,7 +309,7 @@ pub fn validate_file_import_grant(
             .cloned()
             .ok_or(WorkloadGrantError::ExpiryOutOfBounds)?,
     };
-    let candidate = decide_file_import_grant(facts, caller, &request, now)?;
+    let candidate = decide_workload_grant(facts, caller, &request, now)?;
     if candidate != *existing {
         return Err(WorkloadGrantError::RenewalChangedTerms);
     }
@@ -313,7 +365,7 @@ pub(crate) fn request_target(
 
 fn validate_request_target(
     facts: &WorkloadGrantFacts,
-    request: &FileImportGrantRequest,
+    request: &WorkloadGrantRequest,
 ) -> Result<(), WorkloadGrantError> {
     if facts.connection.connection_ref != request.connection_ref {
         return Err(WorkloadGrantError::ConnectionTargetMismatch);
@@ -327,10 +379,11 @@ fn validate_request_target(
 fn validate_caller(
     facts: &WorkloadGrantFacts,
     caller: &WorkloadCaller,
+    role: WorkloadRole,
     now: &Timestamp,
 ) -> Result<(), WorkloadGrantError> {
     let principal = &caller.principal;
-    if principal.role.as_known() != Some(WorkloadRole::Files)
+    if principal.role.as_known() != Some(role)
         || principal.spiffe_id.is_empty()
         || principal.tenant.is_empty()
         || principal.project.is_empty()
@@ -344,13 +397,18 @@ fn validate_caller(
     if principal.tenant != facts.tenant_id {
         return Err(WorkloadGrantError::RegistrationTenantMismatch);
     }
-    if principal.project != facts.workload_project {
+    if principal.project != facts.workload_project
+        || (role == WorkloadRole::LlmGateway && principal.project != facts.resource_parent.project_id.value)
+    {
         return Err(WorkloadGrantError::RegistrationProjectMismatch);
     }
     Ok(())
 }
 
-fn validate_connection(facts: &WorkloadGrantFacts) -> Result<(), WorkloadGrantError> {
+fn validate_connection(
+    facts: &WorkloadGrantFacts,
+    profile: types::HttpTransportProfile,
+) -> Result<(), WorkloadGrantError> {
     let connection = &facts.connection;
     if !connection.active || connection.authorization_generation == 0 {
         return Err(WorkloadGrantError::ConnectionInactive);
@@ -395,8 +453,8 @@ fn validate_connection(facts: &WorkloadGrantFacts) -> Result<(), WorkloadGrantEr
             .as_option()
             .is_none_or(|id| id.value.is_empty())
         || facts.release.api_destination_id != binding.api_destination_id.as_option().cloned().unwrap_or_default()
-        || facts.release.transport_profile != types::HttpTransportProfile::FiniteBufferedHttpsV1
-        || binding.transport_profile.as_known() != Some(types::HttpTransportProfile::FiniteBufferedHttpsV1)
+        || facts.release.transport_profile != profile
+        || binding.transport_profile.as_known() != Some(profile)
         || binding
             .credential_role
             .as_option()
@@ -408,15 +466,21 @@ fn validate_connection(facts: &WorkloadGrantFacts) -> Result<(), WorkloadGrantEr
     Ok(())
 }
 
-fn validate_permit(facts: &WorkloadGrantFacts, permit: &WorkloadPermitFacts) -> Result<(), WorkloadGrantError> {
+fn validate_permit(
+    facts: &WorkloadGrantFacts,
+    permit: &WorkloadPermitFacts,
+    role: WorkloadRole,
+    purpose: WorkloadPurpose,
+) -> Result<(), WorkloadGrantError> {
     validate_owner(facts)?;
-    if !permit_names_files(permit) {
+    if !matches!(permit.subject.subject.as_ref(), Some(policy_subject::Subject::Workload(actual)) if actual.as_known() == Some(role))
+    {
         return Err(WorkloadGrantError::PermitSubjectMismatch);
     }
     if permit.rule_ref.subject.as_option() != Some(&permit.subject) {
         return Err(WorkloadGrantError::PermitSubjectMismatch);
     }
-    if !permit.purposes.contains(&WorkloadPurpose::FileImport) {
+    if permit.purposes != [purpose] {
         return Err(WorkloadGrantError::PermitPurposeMissing);
     }
     if !permit.modes.is_empty() && !permit.modes.contains(&ConnectionUseMode::HttpProxy) {
@@ -574,7 +638,7 @@ fn validate_release_rules(
 
 fn checked_provider_account(
     facts: &WorkloadGrantFacts,
-    request: &FileImportGrantRequest,
+    request: &WorkloadGrantRequest,
 ) -> Result<Option<ProviderAccountRef>, WorkloadGrantError> {
     let account = match (
         &request.provider_account,
@@ -603,14 +667,6 @@ pub(crate) fn provider_account_ref_is_valid(account: &ProviderAccountRef) -> boo
         Some(types::provider_account_ref::Account::GithubInstallationId(installation)) => *installation > 0,
         None => false,
     }
-}
-
-fn permit_names_files(permit: &WorkloadPermitFacts) -> bool {
-    matches!(
-        permit.subject.subject.as_ref(),
-        Some(policy_subject::Subject::Workload(role))
-            if role.as_known() == Some(WorkloadRole::Files)
-    )
 }
 
 fn intersect_rules(
@@ -672,12 +728,11 @@ fn prefix_boundary(longer: &str, prefix_len: usize) -> bool {
 }
 
 fn validate_expiry(
-    request: &FileImportGrantRequest,
+    request: &WorkloadGrantRequest,
     caller: &WorkloadCaller,
     now: &Timestamp,
 ) -> Result<(), WorkloadGrantError> {
-    let latest =
-        add_seconds(now, FILE_IMPORT_GRANT_MAX_LIFETIME_SECONDS).ok_or(WorkloadGrantError::ExpiryOutOfBounds)?;
+    let latest = add_seconds(now, WORKLOAD_GRANT_MAX_LIFETIME_SECONDS).ok_or(WorkloadGrantError::ExpiryOutOfBounds)?;
     if !timestamp_gt(&request.expires_at, now)
         || timestamp_gt(&request.expires_at, &latest)
         || timestamp_gt(&request.expires_at, &caller.registration_expires_at)

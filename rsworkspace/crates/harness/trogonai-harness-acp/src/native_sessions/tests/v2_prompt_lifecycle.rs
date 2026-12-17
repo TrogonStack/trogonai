@@ -323,6 +323,124 @@ fn a_version_two_turn_the_provider_fails_ends_idle_with_an_error_not_a_refusal()
     );
 }
 
+/// [`Answers`], counting every request that reached the model.
+#[derive(Default)]
+struct CountsRequests {
+    requests: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait]
+impl StreamProvider for CountsRequests {
+    async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        Answers.stream(request).await
+    }
+
+    async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn a_prompt_of_only_spaces_is_refused_before_the_model_and_the_session_still_answers_the_next_one() {
+    for version in [ProtocolVersion::V1, ProtocolVersion::V2] {
+        let provider = Arc::new(CountsRequests::default());
+        let (mut state, sink, backend) = connection(version, provider.clone());
+
+        let frames = prompt(&mut state, &sink, &backend, json!([{"type": "text", "text": "   "}]));
+
+        let answers = answers_to_prompt(&frames);
+        assert_eq!(answers.len(), 1, "{version:?}: {frames:#?}");
+        assert_eq!(answers[0]["error"]["code"], error_code::INVALID_PARAMS, "{version:?}");
+        assert_eq!(answers[0]["error"]["message"], "The prompt is empty", "{version:?}");
+        assert_eq!(
+            provider.requests.load(Ordering::SeqCst),
+            0,
+            "{version:?}: no model call"
+        );
+
+        let frames = prompt(&mut state, &sink, &backend, json!([{"type": "text", "text": "hello"}]));
+
+        let answers = answers_to_prompt(&frames);
+        assert_eq!(answers.len(), 1, "{version:?}: {frames:#?}");
+        assert!(answers[0]["error"].is_null(), "{version:?}: {frames:#?}");
+        assert_eq!(provider.requests.load(Ordering::SeqCst), 1, "{version:?}");
+    }
+}
+
+#[test]
+fn a_prompt_with_no_block_is_refused_before_the_model_and_the_session_still_answers_the_next_one() {
+    for version in [ProtocolVersion::V1, ProtocolVersion::V2] {
+        let provider = Arc::new(CountsRequests::default());
+        let (mut state, sink, backend) = connection(version, provider.clone());
+
+        let frames = prompt(&mut state, &sink, &backend, json!([]));
+
+        let answers = answers_to_prompt(&frames);
+        assert_eq!(answers.len(), 1, "{version:?}: {frames:#?}");
+        assert_eq!(answers[0]["error"]["code"], error_code::INVALID_PARAMS, "{version:?}");
+        assert_eq!(
+            provider.requests.load(Ordering::SeqCst),
+            0,
+            "{version:?}: no model call"
+        );
+
+        let frames = prompt(&mut state, &sink, &backend, json!([{"type": "text", "text": "hello"}]));
+
+        let answers = answers_to_prompt(&frames);
+        assert_eq!(answers.len(), 1, "{version:?}: {frames:#?}");
+        assert!(answers[0]["error"].is_null(), "{version:?}: {frames:#?}");
+        assert_eq!(provider.requests.load(Ordering::SeqCst), 1, "{version:?}");
+    }
+}
+
+#[test]
+fn a_refused_empty_prompt_leaves_its_operation_id_free_for_the_prompt_that_follows() {
+    let provider = Arc::new(CountsRequests::default());
+    let (mut state, sink, backend) = connection(ProtocolVersion::V1, provider.clone());
+    let meta = json!({"trogonai": {"operationId": "op-1"}});
+
+    let frames = prompt_with(&mut state, &sink, &backend, json!([]), meta.clone());
+    assert_eq!(
+        answers_to_prompt(&frames)[0]["error"]["code"],
+        error_code::INVALID_PARAMS,
+        "{frames:#?}"
+    );
+
+    // Had the refusal been recorded under the id, a different prompt would be
+    // told the id was already used.
+    let frames = prompt_with(
+        &mut state,
+        &sink,
+        &backend,
+        json!([{"type": "text", "text": "hello"}]),
+        meta,
+    );
+    let answers = answers_to_prompt(&frames);
+    assert!(answers[0]["error"].is_null(), "{frames:#?}");
+    assert_eq!(provider.requests.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn blank_text_beside_a_resource_link_still_runs_a_turn() {
+    let provider = Arc::new(CountsRequests::default());
+    let (mut state, sink, backend) = connection(ProtocolVersion::V1, provider.clone());
+
+    let frames = prompt(
+        &mut state,
+        &sink,
+        &backend,
+        json!([
+            {"type": "text", "text": "  "},
+            {"type": "resource_link", "uri": "https://example.test/doc", "name": "doc"}
+        ]),
+    );
+
+    let answers = answers_to_prompt(&frames);
+    assert_eq!(answers[0]["result"]["stopReason"], "end_turn", "{frames:#?}");
+    assert_eq!(provider.requests.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn a_version_one_prompt_is_still_answered_when_its_turn_ends() {
     let (mut state, sink, backend) = connection(ProtocolVersion::V1, Arc::new(Answers));
@@ -643,7 +761,7 @@ fn a_version_two_prompt_refused_before_acceptance_leaves_its_key_free_to_run_aga
     let refused = request(
         9,
         "session/prompt",
-        json!({"sessionId": session, "prompt": [], "idempotencyKey": "k1"}),
+        json!({"sessionId": session, "prompt": [{"type": "text", "text": " "}], "idempotencyKey": "k1"}),
     );
     let before = sink.frames().len();
     send(&mut state, &backend, &refused);

@@ -6,6 +6,8 @@ use crate::{
     RelayFetch, RelayFetchClient, RelayFetchResponse, RelayTransport, ReplayStatus, SignedRelayRequest,
 };
 
+mod model_gateway_tests;
+
 struct RegisteredReplicas([WorkloadKeys; 2]);
 
 impl WorkloadConfirmationKeySource for RegisteredReplicas {

@@ -175,8 +175,16 @@ fn assert_history(messages: &[Message], completed: usize, scenario: Scenario) {
             Scenario::Allowed | Scenario::SameRootTraversal => {
                 assert!(edit.contains("settings.txt"), "{edit}")
             }
-            Scenario::InvalidEdit | Scenario::StaleRead => {
+            Scenario::InvalidEdit => {
                 assert!(edit.contains("old_string not found"), "{edit}");
+            }
+            Scenario::StaleRead => {
+                assert!(
+                    edit.contains(
+                        "file mutation not applied: the file changed since the preview; read it again before retrying"
+                    ),
+                    "{edit}"
+                );
             }
             Scenario::OutsideRoot | Scenario::AbsoluteOutsideRoot | Scenario::NestedTraversal => {
                 assert!(trogonai_harness_contracts::is_permission_denied(edit), "{edit}")

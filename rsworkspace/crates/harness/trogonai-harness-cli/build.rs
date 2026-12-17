@@ -43,6 +43,14 @@
 //! each host-native component the release embeds (`<stem>.cwasm`, such as
 //! `trogonai-contract-checker.cwasm`). Code a host cannot run, such as code
 //! compiled for CPU features it lacks, is compiled from the component instead.
+//!
+//! The tests that run a file tool load the components
+//! `trogonai_harness_tool_roles::test_components` reads: the directory
+//! `TROGONAI_HARNESS_COMPONENTS_DIR` names, or else the workspace's
+//! `target/components`. When any is missing (always under Bazel, which does not
+//! build them) this sets `trogonai_missing_tool_components`, and each of those
+//! tests is `#[cfg_attr(trogonai_missing_tool_components, ignore = "..")]`, so
+//! it lands in the ignored column rather than failing or passing unrun.
 
 #![expect(
     clippy::expect_used,
@@ -73,18 +81,14 @@ fn main() -> io::Result<()> {
         directives,
         "cargo:rustc-check-cfg=cfg(trogonai_embedded_tool_components)"
     )?;
+    // Read at run time: a build script compiled in one checkout can be reused
+    // by another sharing its target directory, and `env!` would keep pointing
+    // at the first.
+    let workspace_components = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"))
+        .join("../../../target/components");
     let named = std::env::var_os(EMBED_TOOLS_VARIABLE).filter(|path| !path.is_empty());
     let required = named.is_some();
-    let directory = named.map_or_else(
-        // Read at run time: a build script compiled in one checkout can be
-        // reused by another sharing its target directory, and `env!` would
-        // keep pointing at the first.
-        || {
-            std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"))
-                .join("../../../target/components")
-        },
-        std::path::PathBuf::from,
-    );
+    let directory = named.map_or_else(|| workspace_components.clone(), std::path::PathBuf::from);
     let directory = std::path::absolute(&directory).expect("the components path resolves");
     let mut all_there = true;
     for name in TOOL_COMPONENTS {
@@ -175,6 +179,36 @@ fn main() -> io::Result<()> {
     ] {
         let path = std::env::var_os(variable).filter(|path| !path.is_empty());
         embed_component(&mut directives, variable, path, key, precompiled.as_deref())?;
+    }
+
+    // What the file-tool tests load, which is not what a release embeds: a
+    // release names its own directory, which those tests never read.
+    writeln!(directives, "cargo:rerun-if-env-changed=TROGONAI_HARNESS_COMPONENTS_DIR")?;
+    writeln!(
+        directives,
+        "cargo:rustc-check-cfg=cfg(trogonai_missing_tool_components)"
+    )?;
+    let test_components =
+        std::env::var_os("TROGONAI_HARNESS_COMPONENTS_DIR").map_or(workspace_components, std::path::PathBuf::from);
+    let mut test_components_built = true;
+    for name in TOOL_COMPONENTS {
+        let path = test_components.join(name);
+        writeln!(directives, "cargo:rerun-if-changed={}", path.display())?;
+        test_components_built &= path.is_file();
+    }
+    // A run that must not skip those tests sets this, and then a missing
+    // component fails the build instead.
+    writeln!(
+        directives,
+        "cargo:rerun-if-env-changed=TROGONAI_REQUIRE_TOOL_COMPONENTS"
+    )?;
+    if !test_components_built {
+        assert!(
+            std::env::var_os("TROGONAI_REQUIRE_TOOL_COMPONENTS").is_none(),
+            "TROGONAI_REQUIRE_TOOL_COMPONENTS is set but {} lacks a file-tool component; run mise run harness:file-tool-components",
+            test_components.display()
+        );
+        writeln!(directives, "cargo:rustc-cfg=trogonai_missing_tool_components")?;
     }
 
     writeln!(

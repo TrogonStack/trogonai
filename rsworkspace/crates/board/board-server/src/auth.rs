@@ -58,6 +58,31 @@ struct CheckPermission<'a> {
     subject: SubjectReference<'a>,
 }
 
+/// Certificates that verify the SpiceDB endpoint in addition to the bundled public roots.
+pub struct SpiceDbRoots(Vec<reqwest::Certificate>);
+
+impl SpiceDbRoots {
+    pub fn from_pem(pem: &[u8]) -> Result<Self> {
+        let certificates = reqwest::Certificate::from_pem_bundle(pem)?;
+        ensure!(
+            !certificates.is_empty(),
+            "the SpiceDB CA bundle holds no PEM certificates"
+        );
+        Ok(Self(certificates))
+    }
+}
+
+fn graph_client(roots: SpiceDbRoots) -> Result<reqwest::Client> {
+    let builder = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none());
+    Ok(roots
+        .0
+        .into_iter()
+        .fold(builder, reqwest::ClientBuilder::add_root_certificate)
+        .build()?)
+}
+
 pub struct TenantAuthority {
     verifier: Arc<dyn OidcVerifier>,
     github_verifier: Option<Arc<JwksOidcVerifier>>,
@@ -103,10 +128,7 @@ impl TenantAuthority {
             check_url.scheme() == "https" || (check_url.scheme() == "http" && local),
             "SpiceDB requires HTTPS or a loopback endpoint"
         );
-        let graph = reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+        let graph = graph_client(SpiceDbRoots(Vec::new()))?;
         Ok(Self {
             verifier,
             github_verifier: None,
@@ -114,6 +136,13 @@ impl TenantAuthority {
             graph,
             check_url,
             graph_token,
+        })
+    }
+
+    pub fn with_spicedb_roots(self, roots: SpiceDbRoots) -> Result<Self> {
+        Ok(Self {
+            graph: graph_client(roots)?,
+            ..self
         })
     }
 

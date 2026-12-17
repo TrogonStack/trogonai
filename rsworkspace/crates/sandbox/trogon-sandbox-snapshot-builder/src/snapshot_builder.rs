@@ -212,8 +212,8 @@ async fn handle_release(
 fn report(metrics: &SnapshotBuilderMetrics, event: &LeaseReleased, result: Result<ReleaseOutcome, ExportError>) {
     match result {
         Ok(outcome) => {
-            if let Some(error) = outcome.tag_failure {
-                warn!(lease_id = %event.lease_id.as_str(), %error, "snapshot tag not moved");
+            if let Some(error) = outcome.post_publish_failure {
+                warn!(lease_id = %event.lease_id.as_str(), %error, "snapshot published but a later step failed");
                 metrics.failed_total.with_label_values(&[error.reason_label()]).inc();
             }
             metrics

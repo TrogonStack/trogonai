@@ -193,6 +193,7 @@ async fn images_without_a_pull_secret_need_no_login() -> TestResult {
     };
     login_for_pull_secret(
         "nats://unused.invalid:4222",
+        None,
         &TenantId::new("acme")?,
         &image,
         60,

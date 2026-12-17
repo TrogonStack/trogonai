@@ -109,6 +109,11 @@ message ConnectorDefinition {
     expression: "!has(this.proxy) || this.proxy.credential_injections.all(i, this.credential_roles.exists(r, r.role == i.role && (has(i.basic) ? r.kind == 3 : r.kind in [1, 2])))"
   };
   option (buf.validate.message).cel = {
+    id: "connector_definition.model_sse_oauth"
+    message: "model SSE requires OAuth authorization code access tokens"
+    expression: "!has(this.proxy) || this.proxy.transport_profile != 2 || this.proxy.credential_injections.all(i, this.credential_roles.exists(r, r.role == i.role && r.authentication_method == 1 && r.kind == 1))"
+  };
+  option (buf.validate.message).cel = {
     id: "connector_definition.restriction_api_destination"
     message: "HTTP restrictions name approved API destinations, never OAuth-only or probe-only egress"
     expression: "!has(this.proxy) || !has(this.proxy.restrictions) || this.proxy.restrictions.rules.all(r, this.proxy.api_destinations.exists(d, d.upstream == r.host))"

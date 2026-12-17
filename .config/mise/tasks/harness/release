@@ -24,7 +24,10 @@ fi
 # just built, into a directory nothing else writes (outside target/components,
 # which the component cache and provenance records cover): the binary trusts this code
 # as its own, so it must come from these components and this release.
-precompiled="$(realpath -m "target/precompiled-components/${TARGET:-$(rustc -vV | sed -n 's/^host: //p')}")"
+# Resolve the parent, which mkdir makes exist, rather than the target directory:
+# `realpath -m` resolves a missing path only on GNU, and macOS has BSD realpath.
+mkdir -p target/precompiled-components
+precompiled="$(realpath target/precompiled-components)/${TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
 rm -rf "$precompiled"
 precompile=()
 for name in workspace-read list-files grep glob write edit create-folder delete rename copy check; do

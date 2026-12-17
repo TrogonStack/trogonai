@@ -98,3 +98,62 @@ pub trait ReadyPlanAuthority: SessionAdmission {
         material: ReadyPlanAdmission<'_>,
     ) -> impl Future<Output = Result<(Self::PlanIdentity, Self::Lease), Self::Error>> + Send;
 }
+
+pub struct AssistantStartAdmission<'a, I> {
+    pub caller: &'a SubjectPrincipal,
+    pub key: &'a SessionKey,
+    pub identity: &'a I,
+    pub command: &'a wire::StartAssistantMessage,
+    pub original_command: &'a [u8],
+    pub attempt: AttemptSource<'a>,
+}
+
+/// Reading a Ready plan does not authorize recording a generation.
+pub trait AssistantStartAuthority: ReadyPlanAuthority {
+    fn authorize_assistant_start(
+        &self,
+        material: AssistantStartAdmission<'_, Self::PlanIdentity>,
+    ) -> impl Future<Output = Result<Self::Lease, Self::Error>> + Send;
+}
+
+/// A user prompt is a separate write from starting a provider generation.
+pub struct UserMessageAdmission<'a, I> {
+    pub caller: &'a SubjectPrincipal,
+    pub key: &'a SessionKey,
+    pub identity: &'a I,
+    pub command: &'a wire::RecordUserMessage,
+    pub original_command: &'a [u8],
+    pub attempt: AttemptSource<'a>,
+}
+
+pub trait UserMessageAuthority: ReadyPlanAuthority {
+    fn authorize_user_message(
+        &self,
+        material: UserMessageAdmission<'_, Self::PlanIdentity>,
+    ) -> impl Future<Output = Result<Self::Lease, Self::Error>> + Send;
+}
+
+/// Original command bytes from the trusted runtime. The variants select
+/// different protobuf contracts and separate idempotency namespaces.
+#[derive(Clone, Copy)]
+pub enum AssistantOutcomeCommand<'a> {
+    Complete(&'a [u8]),
+    Fail(&'a [u8]),
+}
+
+pub struct AssistantOutcomeAdmission<'a, I> {
+    pub caller: &'a SubjectPrincipal,
+    pub key: &'a SessionKey,
+    pub identity: &'a I,
+    pub attempt: AttemptSource<'a>,
+    pub start: &'a wire::AssistantMessageStarted,
+    pub command: AssistantOutcomeCommand<'a>,
+}
+
+/// Settlement requires an independent owner of the observed runtime result.
+pub trait AssistantOutcomeAuthority: ReadyPlanAuthority {
+    fn authorize_assistant_outcome(
+        &self,
+        material: AssistantOutcomeAdmission<'_, Self::PlanIdentity>,
+    ) -> impl Future<Output = Result<Self::Lease, Self::Error>> + Send;
+}

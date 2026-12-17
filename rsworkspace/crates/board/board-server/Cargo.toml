@@ -42,6 +42,7 @@ ulid = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt-multi-thread", "net", "signal", "time"] }
 tokio-util = { workspace = true, features = ["io"] }
 tempfile = { workspace = true }
+thiserror = { workspace = true }
 tracing = { workspace = true }
 
 opentelemetry = { workspace = true, features = ["metrics"] }
@@ -53,6 +54,9 @@ trogon-std = { workspace = true, features = ["signal"] }
 sfv = { workspace = true }
 
 [dev-dependencies]
+trogon-std = { workspace = true, features = ["signal", "test-support", "tls"] }
+axum-server = { workspace = true }
+rcgen = { workspace = true }
 board-runtime = { workspace = true, features = ["test-support"] }
 reqwest = { workspace = true }
 opentelemetry-proto = { workspace = true, features = ["gen-tonic-messages", "metrics"] }

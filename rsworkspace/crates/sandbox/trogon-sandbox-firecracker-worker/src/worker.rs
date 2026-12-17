@@ -917,27 +917,29 @@ async fn handle_snapshot_msg(
         };
         match exported {
             Ok(receipt) => SnapshotExportOutcome::Ok(receipt),
-            Err(error)
-                if matches!(
-                    error.downcast_ref::<crate::adapter::CheckpointError>(),
-                    Some(crate::adapter::CheckpointError::Unsupported(_))
-                ) =>
-            {
-                SnapshotExportOutcome::Err(SnapshotExportError::Unsupported {
-                    message: error.to_string(),
-                })
-            }
-            Err(error) if error.downcast_ref::<crate::retained::ReleaseExportError>().is_some() => {
-                SnapshotExportOutcome::Err(SnapshotExportError::Permanent {
-                    message: error.to_string(),
-                })
-            }
-            Err(error) => SnapshotExportOutcome::Err(SnapshotExportError::Transient {
-                message: error.to_string(),
-            }),
+            Err(error) => SnapshotExportOutcome::Err(export_error(&error)),
         }
     };
     respond(&client, reply, &result).await
+}
+
+/// The wire error for a failed snapshot export.
+///
+/// A [`CheckpointError`](crate::adapter::CheckpointError) carries its own class (`to_wire`), so the broadcast
+/// checkpoint path and the release export agree on it. A release export that can never succeed is permanent. Any
+/// other failure leaves the outcome unknown, so retrying may help.
+fn export_error(error: &anyhow::Error) -> SnapshotExportError {
+    if let Some(error) = error.downcast_ref::<crate::adapter::CheckpointError>() {
+        return error.to_wire();
+    }
+    if error.downcast_ref::<crate::retained::ReleaseExportError>().is_some() {
+        return SnapshotExportError::Permanent {
+            message: error.to_string(),
+        };
+    }
+    SnapshotExportError::Transient {
+        message: error.to_string(),
+    }
 }
 
 #[cfg(test)]

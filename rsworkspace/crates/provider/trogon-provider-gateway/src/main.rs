@@ -1,13 +1,27 @@
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
+#[cfg(test)]
+use trogon_model_access::test_registration;
+
+mod activation;
+mod claude;
 mod cli;
 mod config;
+mod connection_approval;
+mod connection_status;
+mod console;
 mod constants;
+mod credential_directory;
 mod error;
 mod model_request;
+mod provider_connection_cli;
+mod registration;
+mod revocation;
 mod server;
+mod settings_rpc;
 mod telemetry;
+mod validation;
 
 use clap::Parser;
 use trogon_std::env::SystemEnv;
@@ -17,9 +31,63 @@ use trogon_std::fs::SystemFs;
 #[cfg_attr(coverage_nightly, coverage(off))]
 async fn main() -> Result<(), error::Error> {
     let cli = cli::Cli::parse();
-    if let Some(cli::Command::ModelRequest { settings }) = &cli.command {
-        init_runtime();
-        let result = model_request::run(settings).await;
+    if let Some(command) = cli.command {
+        if !matches!(
+            command,
+            cli::Command::ServeClaude { .. } | cli::Command::ServeLlm { .. }
+        ) {
+            init_runtime();
+        }
+        let result: Result<(), error::Error> = match command {
+            cli::Command::ServeLlm { settings } => {
+                return trogon_provider_gateway::llm::serve(&settings).await.map_err(Into::into);
+            }
+            cli::Command::ServeClaude { port } => return claude::run(port).await.map_err(Into::into),
+            cli::Command::ServeProviderConsole {
+                origin,
+                issuer,
+                client_id,
+                tenant,
+                port,
+                provider_oauth,
+            } => console::run(&origin, &issuer, &client_id, &tenant, port, provider_oauth.as_deref())
+                .await
+                .map_err(Into::into),
+            cli::Command::ServeProviderCredentials { access } => settings_rpc::run(access, credential_directory::serve)
+                .await
+                .map_err(Into::into),
+            cli::Command::ServeProviderConnectionStatus { access } => {
+                settings_rpc::run(access, connection_status::serve)
+                    .await
+                    .map_err(Into::into)
+            }
+            cli::Command::ServeProviderRegistrations { access } => {
+                settings_rpc::run(access, registration::serve).await.map_err(Into::into)
+            }
+            cli::Command::ServeProviderValidations { access } => {
+                settings_rpc::run(access, validation::serve).await.map_err(Into::into)
+            }
+            cli::Command::ServeProviderActivations { access } => {
+                settings_rpc::run(access, activation::serve).await.map_err(Into::into)
+            }
+            cli::Command::ServeProviderRevocations { access } => {
+                settings_rpc::run(access, revocation::serve).await.map_err(Into::into)
+            }
+            cli::Command::ModelRequest { settings } => model_request::run(&settings).await.map_err(Into::into),
+            cli::Command::PublishProviderCredential { entry } => provider_connection_cli::publish_credential(&entry)
+                .await
+                .map_err(Into::into),
+            cli::Command::ExportProviderCredential { tenant, secret_ref } => {
+                provider_connection_cli::export_credential(&tenant, &secret_ref)
+                    .await
+                    .map_err(Into::into)
+            }
+            cli::Command::ProviderConnection { settings, operation } => {
+                provider_connection_cli::run(&settings, operation)
+                    .await
+                    .map_err(Into::into)
+            }
+        };
         let shutdown = shutdown_telemetry();
         result?;
         shutdown?;

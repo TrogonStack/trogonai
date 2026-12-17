@@ -25,6 +25,8 @@ pub mod __buffa {
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__ISSUE_FORM_JSON_ANY);
+        reg.register_json_any(super::__TRIAGE_SETTINGS_JSON_ANY);
+        reg.register_json_any(super::__TRIAGE_ROUTING_RULE_JSON_ANY);
         reg.register_json_any(super::__FORM_ELEMENT_JSON_ANY);
         reg.register_json_any(super::__FORM_QUESTION_JSON_ANY);
         reg.register_json_any(super::__FORM_INPUT_JSON_ANY);

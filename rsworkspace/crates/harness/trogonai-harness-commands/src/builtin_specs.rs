@@ -15,12 +15,39 @@ pub static TOP_LEVEL_SPECS: [TopLevelSpec; 28] = [
     TopLevelSpec::new(
         TopLevelKind::Ask,
         "ask",
-        "ask [--auto|--yolo] [--image PATH] [--contract PATH] [--json] [--no-save] [--no-color] [--resume <last|id>|--resume-id <id>] [--continue-recovery] [--] <prompt>",
+        "ask [options] [--] <prompt>",
         "Run one noninteractive request",
     )
+    // Every flag `ask` parses is listed here; a test in the cli crate fails
+    // when one is missing.
     .with_options(&[
+        OptionDoc::new("--config <KEY=VALUE>", "Set a validated preference for this run; repeatable"),
+        OptionDoc::new("--provider <name>", "Select a provider for this run"),
+        OptionDoc::new("--model <id>", "Select a model for this run"),
+        OptionDoc::new("--effort <level>", "Select reasoning effort for this run"),
+        OptionDoc::new("--fast", "Enable fast mode for this run"),
+        OptionDoc::new("--no-fast", "Disable fast mode for this run"),
+        OptionDoc::new("--provider-order <a,b>", "Ask the gateway to try these providers first, in this order"),
+        OptionDoc::new("--provider-strict", "Use only the providers in --provider-order"),
+        OptionDoc::new("--no-provider-strict", "Let the gateway fall back to other providers"),
+        OptionDoc::new("--permission-mode <mode>", "Use ask, auto, or full-access for this run"),
+        OptionDoc::new("--full-access", "Alias for --permission-mode full-access"),
         OptionDoc::new("--auto", "Automatically review unresolved permission requests"),
         OptionDoc::new("--yolo", "Disable permission checks and command sandboxing"),
+        OptionDoc::new("--allow PERMISSION[:PATTERN]", "Allow a permission for this run; repeatable"),
+        OptionDoc::new("--deny PERMISSION[:PATTERN]", "Deny a permission for this run; repeatable"),
+        OptionDoc::new("--permissions-file PATH", "Read allow and deny rules for this run from a JSON file"),
+        OptionDoc::new(
+            "--prompt-permissions",
+            "Let JSON and --quiet runs ask for permission when stdin is a terminal",
+        ),
+        OptionDoc::new("--tools <all|+name,-name>", "Offer every tool, or add and remove tools from the default set"),
+        OptionDoc::new(
+            "--timeout SECS",
+            "Stop a shell command after SECS when the command sets no timeout of its own",
+        ),
+        OptionDoc::new("--max-duration SECS", "Cancel the whole run after SECS; exits 124"),
+        OptionDoc::new("--system <text>", "Replace the system prompt for this run"),
         OptionDoc::new("--image PATH", "Attach an image file; repeat for multiple images"),
         OptionDoc::new(
             "--contract PATH",
@@ -29,6 +56,11 @@ pub static TOP_LEVEL_SPECS: [TopLevelSpec; 28] = [
         OptionDoc::new("--ultrafast", "Opt in to supported OpenAI Gateway premium processing at 6x standard rates when served"),
         OptionDoc::new("--no-ultrafast", "Disable premium processing for this process"),
         JSON_OPTION,
+        OptionDoc::new(
+            "--output-format <format>",
+            "Write text, one json result, or stream-json events then the result",
+        ),
+        OptionDoc::new("--quiet", "Print the answer without progress notices"),
         OptionDoc::new(
             "--no-save",
             "Do not save the session; incompatible with --resume and --resume-id",

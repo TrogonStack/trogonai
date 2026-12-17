@@ -24,6 +24,8 @@ pub enum DenialReason {
     UnknownCredential,
     /// The credential's state releases no version.
     NotReleasable,
+    /// The requested pin no longer matches the current version.
+    StaticVersionMismatch,
     /// The store no longer reads the releasable version, as when a revocation
     /// lands between the fold and the read.
     VersionUnreadable,
@@ -47,6 +49,7 @@ impl DenialReason {
             }
             Self::UnknownCredential => "unknown_credential",
             Self::NotReleasable => "not_releasable",
+            Self::StaticVersionMismatch => "static_version_mismatch",
             Self::VersionUnreadable => "version_unreadable",
             Self::VerifierOnly => "verifier_only",
         }
@@ -62,6 +65,7 @@ impl DenialReason {
             | Self::PolicyRefused(_)
             | Self::UnknownCredential
             | Self::NotReleasable
+            | Self::StaticVersionMismatch
             | Self::VersionUnreadable
             | Self::VerifierOnly => CredentialReleaseError::Denied,
         }

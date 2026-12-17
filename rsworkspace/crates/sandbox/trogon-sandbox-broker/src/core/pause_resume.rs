@@ -37,13 +37,12 @@ impl BrokerCore {
             warn!(error = %e, lease_id = %lease_id, thaw, "freeze dispatch failed");
             FreezeFailure::Pending(LeaseError::Backend { message: e.to_string() })
         })?;
-        match serde_json::from_slice::<SandboxFreezeResponse>(&reply) {
+        // A refusal or an undecodable reply leaves the freeze outcome unknown, so it stays pending.
+        match decode_worker_reply::<SandboxFreezeResponse>("freeze", &reply) {
             Ok(SandboxFreezeResponse::Done) => Ok(()),
             Ok(SandboxFreezeResponse::Unsupported) => Err(FreezeFailure::Unsupported),
             Ok(SandboxFreezeResponse::Denied(error)) => Err(FreezeFailure::Denied(error)),
-            Err(e) => Err(FreezeFailure::Pending(LeaseError::Backend {
-                message: format!("freeze reply decode failed: {e}"),
-            })),
+            Err(e) => Err(FreezeFailure::Pending(e)),
         }
     }
 
@@ -254,10 +253,10 @@ impl BrokerCore {
             LeaseStatus::Running => {
                 if record.provider == ProviderKind::E2b {
                     let subject = subjects::provider_inspect_pause(record.provider, &record.lease_id);
-                    let observed = self
-                        .request_exact_pause(&record, &subject)
-                        .await
-                        .and_then(|reply| Ok(serde_json::from_slice::<SandboxPauseObservation>(&reply)?));
+                    let observed = match self.request_exact_pause(&record, &subject).await {
+                        Ok(reply) => decode_worker_reply::<SandboxPauseObservation>("inspect_pause", &reply),
+                        Err(error) => Err(backend(error)),
+                    };
                     match observed {
                         Ok(SandboxPauseObservation::Running) => {}
                         Ok(_) => {
@@ -265,7 +264,7 @@ impl BrokerCore {
                                 message: "the worker could not confirm an unfenced running E2B sandbox".into(),
                             });
                         }
-                        Err(error) => return ResumeLeaseResponse::Denied(backend(error)),
+                        Err(error) => return ResumeLeaseResponse::Denied(error),
                     }
                 }
                 return ResumeLeaseResponse::Resumed {
@@ -347,7 +346,7 @@ impl BrokerCore {
     async fn reconcile_acknowledged_pause(&self, record: &LeaseRecord) -> anyhow::Result<()> {
         let subject = subjects::provider_inspect_pause(record.provider, &record.lease_id);
         let reply = self.request_exact_pause(record, &subject).await?;
-        let observed = serde_json::from_slice(&reply)?;
+        let observed = decode_worker_reply("inspect_pause", &reply)?;
         let now = SystemTime::now();
         let updated = match observed {
             SandboxPauseObservation::FullSnapshot => {
@@ -476,13 +475,13 @@ impl BrokerCore {
             {
                 let subject = subjects::provider_settle_pause(record.provider, &record.lease_id);
                 match self.request_exact_pause(&record, &subject).await {
-                    Ok(reply) => match serde_json::from_slice(&reply) {
+                    Ok(reply) => match decode_worker_reply("settle_pause", &reply) {
                         Ok(SandboxFreezeResponse::Done) => Ok(()),
                         Ok(SandboxFreezeResponse::Unsupported) => Err(FreezeFailure::Denied(LeaseError::Backend {
                             message: "worker cannot settle the interrupted E2B pause".into(),
                         })),
                         Ok(SandboxFreezeResponse::Denied(error)) => Err(FreezeFailure::Denied(error)),
-                        Err(error) => Err(FreezeFailure::Pending(backend(error))),
+                        Err(error) => Err(FreezeFailure::Pending(error)),
                     },
                     Err(error) => Err(FreezeFailure::Pending(backend(error))),
                 }

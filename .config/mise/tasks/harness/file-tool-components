@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Build the ten file tool components the harness agent tests load, without the other components"
+#MISE depends=["harness:component-workspace-read-tool", "harness:component-search-tool", "harness:component-mutation-tool"]
+set -euo pipefail
+
+# The same ten artifacts `trogonai_harness_tool_roles::test_components` loads and
+# the harness agent's build script checks for; `harness:components` builds them
+# with everything else. Keep this list to what those two read.

@@ -21,7 +21,7 @@ use trogon_sandbox_docker_worker::{
     CheckpointKey, CheckpointKeys, CheckpointPolicy, adapter, browser, digest_cache, resources, warm_pool, worker,
 };
 use trogon_sandbox_oci::RegistryHost;
-use trogon_sandbox_providers::ContainerHardening;
+use trogon_sandbox_providers::{ContainerHardening, DockerEngine as _};
 use trogon_sandbox_volumes::{VolumeEndpoint, VolumeRegion};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
@@ -33,6 +33,10 @@ use trogon_std::env::{ReadEnv, SystemEnv};
 struct Args {
     #[arg(long, env = "SANDBOX_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     nats_url: String,
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "SANDBOX_NATS_CREDS_FILE")]
+    nats_creds_file: Option<std::path::PathBuf>,
 
     #[arg(
         long,
@@ -249,9 +253,10 @@ async fn main() -> anyhow::Result<()> {
         &args.observability,
     )?;
 
-    let nats = trogon_sandbox_protocol::nats_connect::connect(&args.nats_url)
-        .await
-        .with_context(|| format!("failed to connect to NATS at {}", args.nats_url))?;
+    let nats =
+        trogon_sandbox_protocol::nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref())
+            .await
+            .with_context(|| format!("failed to connect to NATS at {}", args.nats_url))?;
     let js = jetstream::new(nats.clone());
 
     if requires(&SystemEnv, trogon_sandbox_protocol::ENV_VERIFY_MODE)
@@ -291,6 +296,16 @@ async fn main() -> anyhow::Result<()> {
     let checkpoint_mount_root = args.state_dir.join(format!("checkpoint-network-{owner_digest}"));
     let engine =
         trogon_sandbox_providers::BollardEngine::connect()?.with_checkpoint_mount_root(checkpoint_mount_root.clone());
+    let cpu_limit = engine
+        .enforces_cpu_limit()
+        .await
+        .context("probe whether the container engine can set a CPU limit")?;
+    if !cpu_limit {
+        warn!(
+            "the container engine cannot set a CPU limit (no CPU CFS scheduler or cgroup cpu controller): \
+             containers run without one, vcpu_millis is not advertised, and leases that ask for it are refused"
+        );
+    }
     let inner = trogon_sandbox_providers::LocalDockerProvider::new(Arc::new(engine), args.egress_proxy_image.clone())
         .with_owner(owner.clone())
         .with_violation_nats_url(args.nats_url.clone())
@@ -416,7 +431,8 @@ async fn main() -> anyhow::Result<()> {
             .context("parse the S3 volume endpoint")?,
         warm_pool_config,
     )?
-    .with_browser_support(browser_support);
+    .with_browser_support(browser_support)
+    .with_nats_creds_file(args.nats_creds_file.clone());
     provider.scope_checkpoint_images(owner_digest.clone());
     let checkpoint_key = args
         .checkpoint_key_file
@@ -488,6 +504,7 @@ async fn main() -> anyhow::Result<()> {
         args.max_vcpus
             .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get() as u32)),
         args.disk_quota_max_mib,
+        cpu_limit,
     );
 
     spawn_heartbeat_task(

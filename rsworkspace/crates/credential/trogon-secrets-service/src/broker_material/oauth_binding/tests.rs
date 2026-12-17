@@ -21,7 +21,7 @@ use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::broker::custody::v1alpha1::CustodyOperationRef;
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquisitionAcceptance, AcquisitionId, AcquisitionMethod, AcquisitionPurpose, AcquisitionRecipient, AcquisitionRef,
+    AcquisitionEvidence, AcquisitionId, AcquisitionMethod, AcquisitionPurpose, AcquisitionRecipient, AcquisitionRef,
     ClientCredentialsAcquisition, ReplaceRejectedAccess, StoredOAuthGrant, acquisition_method, acquisition_purpose,
 };
 use trogonai_proto::secrets::credentials::state::v1alpha1::{Credential, State, UnsettledRefresh, state};
@@ -235,8 +235,8 @@ fn store_ref(version: u64) -> TokenSetRef {
     )
 }
 
-fn acceptance() -> AcquisitionAcceptance {
-    AcquisitionAcceptance {
+fn acceptance() -> AcquisitionEvidence {
+    AcquisitionEvidence {
         connection_ref: MessageField::some(connection_ref()),
         credential_role: MessageField::some(role()),
         recipient: MessageField::some(AcquisitionRecipient::default()),

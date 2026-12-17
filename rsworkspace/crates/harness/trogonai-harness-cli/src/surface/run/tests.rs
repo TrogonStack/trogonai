@@ -2155,6 +2155,52 @@ fn dispatch_sessions_with_an_empty_page_renders_success() {
     assert!(!stdout.borrow().is_empty());
 }
 
+/// Lists sessions through [`dispatch_sessions`] from a fake page with one
+/// session, and returns what it printed.
+fn listed_sessions(has_more: bool, arguments: &[String]) -> String {
+    let stdout = Rc::new(RefCell::new(Vec::new()));
+    let stderr = Rc::new(RefCell::new(Vec::new()));
+    let mut deps = deps_with_realpath(Rc::clone(&stderr), Rc::clone(&stdout));
+    deps.list_sessions_page = Rc::new(move |_, _, _, _| {
+        Ok(SessionListPage {
+            summaries: vec![session_summary_stub("only-session")],
+            has_more,
+            skipped_invalid: 0,
+        })
+    });
+
+    let result = dispatch_sessions(&deps, catalog(), arguments);
+
+    assert_eq!(result, RunResult::HandledSuccess);
+    assert!(stderr.borrow().is_empty());
+    stdout.borrow().concat()
+}
+
+#[test]
+fn the_last_page_of_sessions_says_nothing_about_more_sessions() {
+    let text = listed_sessions(false, &[]);
+
+    assert!(text.contains("[sessions] 1 saved"), "{text}");
+    assert!(!text.contains("more saved sessions"), "{text}");
+}
+
+#[test]
+fn the_last_page_of_sessions_as_json_leaves_out_has_more_and_next_cursor() {
+    let json = listed_sessions(false, &["--json".to_owned()]);
+
+    assert!(json.contains("\"count\":1"), "{json}");
+    assert!(!json.contains("has_more"), "{json}");
+    assert!(!json.contains("next_cursor"), "{json}");
+}
+
+#[test]
+fn a_page_with_sessions_after_it_hands_back_the_cursor_for_the_next_page() {
+    let json = listed_sessions(true, &["--json".to_owned()]);
+
+    assert!(json.contains("\"has_more\":true"), "{json}");
+    assert!(json.contains("\"next_cursor\":\"v1:"), "{json}");
+}
+
 #[test]
 fn dispatch_sessions_reports_a_propagated_error_through_stderr() {
     let stdout = Rc::new(RefCell::new(Vec::new()));

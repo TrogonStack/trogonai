@@ -28,6 +28,7 @@ fn form(revision: u64, name: &str) -> IssueForm {
             input: Input::Textarea,
             default: None,
         })],
+        triage: Default::default(),
     }
 }
 

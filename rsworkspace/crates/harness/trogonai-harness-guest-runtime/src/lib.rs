@@ -119,6 +119,8 @@ thread_local! {
 }
 
 struct ComponentRuntime {
+    #[cfg(feature = "durable-bound-worker")]
+    profile: host_provider::BoundRequestProfile,
     state: ServerState<WasiHttpTransport>,
     output: OutputQueue,
 }
@@ -170,7 +172,10 @@ async fn create_runtime_in_environment(
     let permission_mode = configured_permission_mode(configuration.as_deref())?;
     let permission_rules = configured_permission_rules(configuration.as_deref())?;
     #[cfg(feature = "durable-bound-worker")]
-    let stream_provider = host_provider::required_bound_provider()
+    let profile = host_provider::BoundRequestProfile::parse(configuration.as_deref())
+        .map_err(|_| RuntimeError::InvalidConfiguration)?;
+    #[cfg(feature = "durable-bound-worker")]
+    let stream_provider = host_provider::required_bound_provider(profile.clone())
         .await
         .map_err(|_| RuntimeError::InvalidConfiguration)?;
     if persist_model {
@@ -379,7 +384,12 @@ async fn create_runtime_in_environment(
             state.host.clock.as_ref(),
         );
     }
-    Ok(ComponentRuntime { state, output })
+    Ok(ComponentRuntime {
+        state,
+        output,
+        #[cfg(feature = "durable-bound-worker")]
+        profile,
+    })
 }
 
 pub(crate) fn mcp_available() -> bool {

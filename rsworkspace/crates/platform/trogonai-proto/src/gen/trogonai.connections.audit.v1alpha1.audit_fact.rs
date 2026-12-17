@@ -715,6 +715,189 @@ pub const __WORKLOAD_USE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buff
     from_json: ::buffa::type_registry::any_from_json::<WorkloadUse>,
     is_wkt: false,
 };
+/// A managed model request is authorized by a gateway replica. Files
+/// attribution and Session evidence belong to different authorization arms.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct ModelInferenceUse {
+    /// Field 1: `grant_ref`
+    #[serde(rename = "grantRef", alias = "grant_ref")]
+    pub grant_ref: ::buffa::MessageField<
+        super::super::types::v1alpha1::ConnectionGrantRef,
+        ::buffa::Inline<super::super::types::v1alpha1::ConnectionGrantRef>,
+    >,
+    /// Field 2: `principal`
+    #[serde(rename = "principal")]
+    pub principal: ::buffa::MessageField<
+        super::super::super::platform::workload_identity::v1alpha1::WorkloadPrincipal,
+        ::buffa::Inline<
+            super::super::super::platform::workload_identity::v1alpha1::WorkloadPrincipal,
+        >,
+    >,
+    /// Field 3: `purpose`
+    #[serde(rename = "purpose", with = "::buffa::json_helpers::proto_enum")]
+    pub purpose: ::buffa::EnumValue<
+        super::super::super::policy::connection_permissions::v1alpha1::WorkloadPurpose,
+    >,
+}
+impl ::core::fmt::Debug for ModelInferenceUse {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("ModelInferenceUse")
+            .field("grant_ref", &self.grant_ref)
+            .field("principal", &self.principal)
+            .field("purpose", &self.purpose)
+            .finish()
+    }
+}
+impl ModelInferenceUse {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.connections.audit.v1alpha1.ModelInferenceUse";
+}
+::buffa::impl_default_instance!(ModelInferenceUse);
+impl ::buffa::MessageName for ModelInferenceUse {
+    const PACKAGE: &'static str = "trogonai.connections.audit.v1alpha1";
+    const NAME: &'static str = "ModelInferenceUse";
+    const FULL_NAME: &'static str = "trogonai.connections.audit.v1alpha1.ModelInferenceUse";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.connections.audit.v1alpha1.ModelInferenceUse";
+}
+impl ::buffa::Message for ModelInferenceUse {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.grant_ref.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.grant_ref.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.principal.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.principal.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        {
+            let val = self.purpose.to_i32();
+            size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.grant_ref.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.grant_ref.write_to(__cache, buf);
+        }
+        if self.principal.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.principal.write_to(__cache, buf);
+        }
+        ::buffa::types::put_int32_field(3u32, self.purpose.to_i32(), buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.grant_ref.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.principal.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.purpose = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(buf)?,
+                );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.grant_ref = ::buffa::MessageField::none();
+        self.principal = ::buffa::MessageField::none();
+        self.purpose = ::buffa::EnumValue::from(0);
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for ModelInferenceUse {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __MODEL_INFERENCE_USE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.connections.audit.v1alpha1.ModelInferenceUse",
+    to_json: ::buffa::type_registry::any_to_json::<ModelInferenceUse>,
+    from_json: ::buffa::type_registry::any_from_json::<ModelInferenceUse>,
+    is_wkt: false,
+};
 /// The attribution of a delegated call: the owner of a person-owned connection
 /// and the delegating permit, so the call is attributed to both the Agent and
 /// the person (ADR#0093 Decision 4, ADR#0096 Decision 9). The permit is the
@@ -1159,6 +1342,16 @@ impl ::buffa::Message for ConnectionAuditFact {
                         += 2u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                __buffa::oneof::connection_audit_fact::Authorization::ModelInference(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 2u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
                 __buffa::oneof::connection_audit_fact::Authorization::IdentityProbe(
                     x,
                 ) => {
@@ -1307,6 +1500,16 @@ impl ::buffa::Message for ConnectionAuditFact {
                 __buffa::oneof::connection_audit_fact::Authorization::Workload(x) => {
                     ::buffa::types::put_len_delimited_header(
                         19u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::connection_audit_fact::Authorization::ModelInference(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        20u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -1504,6 +1707,28 @@ impl ::buffa::Message for ConnectionAuditFact {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.authorization = ::core::option::Option::Some(
                         __buffa::oneof::connection_audit_fact::Authorization::Workload(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            20u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::connection_audit_fact::Authorization::ModelInference(
+                        ref mut existing,
+                    ),
+                ) = self.authorization
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.authorization = ::core::option::Option::Some(
+                        __buffa::oneof::connection_audit_fact::Authorization::ModelInference(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -1993,6 +2218,30 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                                 }
                                 __oneof_authorization = Some(
                                     __buffa::oneof::connection_audit_fact::Authorization::Workload(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "modelInference" | "model_inference" => {
+                            let v: ::core::option::Option<ModelInferenceUse> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            ModelInferenceUse,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_authorization.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'authorization'",
+                                        ),
+                                    );
+                                }
+                                __oneof_authorization = Some(
+                                    __buffa::oneof::connection_audit_fact::Authorization::ModelInference(
                                         ::buffa::alloc::boxed::Box::new(v),
                                     ),
                                 );

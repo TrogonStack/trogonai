@@ -74,15 +74,16 @@ use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
 use trogonai_proto::connections::types::v1alpha1::{
     AccessExpiry, AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionId, ConnectionRef,
     CredentialBinding, CredentialOperationId, CredentialResourceParent, CredentialRoleName, GrantedAuthority,
-    InvocationId, PrincipalId, ProjectResourceParent, ProviderScope, ScopeEvidence, StagePromotionBinding,
-    StagePromotionProtection, access_expiry::Evidence, credential_resource_parent,
+    InvocationId, PrincipalId, ProjectResourceParent, ProviderAppId, ProviderAppParent, ProviderAppRef, ProviderScope,
+    ScopeEvidence, StagePromotionBinding, StagePromotionProtection, access_expiry::Evidence,
+    credential_resource_parent, provider_app_parent,
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::broker::custody::v1alpha1::{CustodyOperationEvent, custody_operation_event};
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquireCredentialRequest, AcquireCredentialResponse, AcquisitionAcceptance, AcquisitionMethod, AcquisitionPurpose,
+    AcquireCredentialRequest, AcquireCredentialResponse, AcquisitionEvidence, AcquisitionMethod, AcquisitionPurpose,
     AcquisitionRecipient, AcquisitionReplyReserved, ConnectorCredentialUse, CredentialReply,
     GetCredentialAcquisitionRequest, GetCredentialAcquisitionResponse, SealedCredentialReply, StoredOAuthGrant,
     acquire_credential_response, acquisition_method, acquisition_purpose, acquisition_status, connector_credential_use,
@@ -496,7 +497,7 @@ impl AdmissionLease for FixtureLease {
 #[derive(Clone)]
 struct FixtureAdmission {
     recipient: AcquisitionRecipient,
-    accepted: Arc<Mutex<Option<AcquisitionAcceptance>>>,
+    accepted: Arc<Mutex<Option<AcquisitionEvidence>>>,
 }
 
 impl BrokerAdmission for FixtureAdmission {
@@ -508,14 +509,18 @@ impl BrokerAdmission for FixtureAdmission {
         context: &AdmissionContext,
         request: &AcquireCredentialRequest,
     ) -> Result<AdmittedAcquisition<Self::Lease>, Self::Error> {
-        let acceptance = AcquisitionAcceptance {
+        let acceptance = AcquisitionEvidence {
             r#use: request.r#use.clone(),
             granted_use: MessageField::some(GrantedUse {
                 grant_ref: MessageField::some(grant_ref()),
                 ..Default::default()
             }),
             delegated_use: Default::default(),
+            workload_use: Default::default(),
             connection_ref: MessageField::some(ConnectionRef {
+                connection_id: MessageField::some(ConnectionId {
+                    value: "connection-1".to_owned(),
+                }),
                 resource_parent: MessageField::some(project()),
                 ..Default::default()
             }),
@@ -529,7 +534,14 @@ impl BrokerAdmission for FixtureAdmission {
             }),
             method: MessageField::some(AcquisitionMethod {
                 method: Some(acquisition_method::Method::StoredOauth(Box::new(StoredOAuthGrant {
-                    provider_app_ref: MessageField::some(Default::default()),
+                    provider_app_ref: MessageField::some(ProviderAppRef {
+                        provider_app_id: MessageField::some(ProviderAppId {
+                            value: "app-1".to_owned(),
+                        }),
+                        resource_parent: MessageField::some(ProviderAppParent {
+                            scope: Some(provider_app_parent::Scope::Project(Box::new(project()))),
+                        }),
+                    }),
                 }))),
             }),
             recipient: MessageField::some(self.recipient.clone()),
@@ -560,7 +572,7 @@ impl BrokerAdmission for FixtureAdmission {
         &self,
         _context: &AdmissionContext,
         _lease: &Self::Lease,
-        _acceptance: &AcquisitionAcceptance,
+        _acceptance: &AcquisitionEvidence,
     ) -> Result<(), Self::Error> {
         Ok(())
     }
@@ -570,7 +582,7 @@ impl BrokerAdmission for FixtureAdmission {
 struct FixtureCustodyAdmission<R> {
     history: History,
     secret_ref: SecretRef,
-    accepted: Arc<Mutex<Option<AcquisitionAcceptance>>>,
+    accepted: Arc<Mutex<Option<AcquisitionEvidence>>>,
     recipients: R,
 }
 

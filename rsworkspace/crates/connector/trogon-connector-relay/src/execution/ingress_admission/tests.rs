@@ -1609,7 +1609,7 @@ async fn admits_a_workload_grant_and_audits_the_signed_file_attribution() {
     assert_eq!(workload.grant_ref, grant);
     assert_eq!(workload.principal, workload_principal());
     assert_eq!(workload.purpose, WorkloadPurpose::FileImport);
-    assert_eq!(workload.file_import_id, file_import_id());
+    assert_eq!(workload.file_import_id, Some(file_import_id()));
     assert_eq!(workload.provider_account, Some(provider_account("T123")));
     let expected_principal = workload_principal();
     assert_eq!(

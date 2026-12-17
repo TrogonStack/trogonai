@@ -82,6 +82,8 @@ fn issue() -> v1::Issue {
             ],
         }
         .into(),
+        workflow_step_id: None,
+        started_at_ms: None,
     }
 }
 
@@ -117,6 +119,8 @@ fn mutation() -> v1::IssueMutation {
             .into(),
             previous_state: Some("open".to_owned()),
             previous_state_reason: Some(v1::PreviousReason { from: None }).into(),
+            from_step: Default::default(),
+            to_step: Default::default(),
         }
         .into(),
         work: v1::LinkedWork {
@@ -149,6 +153,7 @@ fn mutation() -> v1::IssueMutation {
         issue: issue().into(),
         actor: "user-1".to_owned(),
         receipt: Some(receipt()).into(),
+        triage: Default::default(),
     }
 }
 
@@ -254,6 +259,7 @@ fn transfer() -> v1::Transfer {
         actor: "user-1".to_owned(),
         key: "transfer-1".to_owned(),
         expected: Some(3),
+        destination_step_id: None,
     }
 }
 
@@ -282,6 +288,7 @@ fn transfer_lock() -> v1::TransferLock {
         home: "board-1".to_owned(),
         home_number: 7,
         deadline_ms: 1_000,
+        destination_step_id: None,
     }
 }
 
@@ -426,6 +433,8 @@ fn full_state() -> state_v1::IssueBookState {
                 applied: applied().into(),
             }],
         }],
+        workflow: Default::default(),
+        triage_entries: vec![],
     }
 }
 
@@ -549,6 +558,29 @@ fn every_issue_book_event_case_round_trips_with_its_public_kind() {
         }
         .into(),
         "issue.transfer_unlocked",
+    );
+    assert_case(
+        v1::TriageChanged {
+            entry: v1::TriageEntry {
+                id: "tre-1".to_owned(),
+                issue_id: issue().id,
+                revision: 1,
+                form_id: "intake".to_owned(),
+                form_revision: 1,
+                submission_id: Some("submission-1".to_owned()),
+                rule_id: Some("billing".to_owned()),
+                requested_reviewer: Some("reviewer".to_owned()),
+                reviewer: Some("reviewer".to_owned()),
+                state: "pending".to_owned(),
+                snoozed_until_ms: None,
+                created_at_ms: 1,
+                updated_at_ms: 1,
+                decision: Default::default(),
+            }
+            .into(),
+        }
+        .into(),
+        "issue.triage_changed",
     );
 }
 

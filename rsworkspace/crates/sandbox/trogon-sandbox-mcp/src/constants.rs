@@ -27,3 +27,11 @@ pub(crate) const COMPLETION_GRACE_SECONDS: u64 = 30;
 pub(crate) const DEFAULT_TERMINAL_COLS: u16 = 120;
 /// The height of a terminal opened without one.
 pub(crate) const DEFAULT_TERMINAL_ROWS: u16 = 40;
+/// How long a lease the caller gave no `ttl_seconds` lives. Short on purpose: it is wall-clock quota the tenant
+/// pays up front, and `sandbox_extend_timeout` buys more.
+pub(crate) const DEFAULT_LEASE_TTL_SECONDS: u32 = 600;
+/// The CPU-time budget of a lease the caller gave no `cpu_seconds`. Half the wall-clock default, so a busy
+/// single-threaded job fits and a runaway one is cut off.
+pub(crate) const DEFAULT_LEASE_CPU_SECONDS: u32 = 300;
+/// The memory limit of a lease the caller gave no `memory_mib`. Far below the broker's per-request cap.
+pub(crate) const DEFAULT_LEASE_MEMORY_MIB: u32 = 512;

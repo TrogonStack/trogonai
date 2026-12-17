@@ -7,7 +7,11 @@ pub enum BoardError {
     AuthorizationChangePending(u64),
     #[error(transparent)]
     Watcher(#[from] WatcherError),
-    #[error("invalid channel path")]
+    #[error(
+        "invalid channel path: expected `/`-separated names, each non-empty with no `*`, control characters or \
+         surrounding spaces and never `.` or `..`, such as `agents` or `team/backend`. GetBoard lists \
+         a board's channels, and ListTasks with channel `*` shows tasks in all of them"
+    )]
     InvalidChannel,
     #[error("board, principal, group, or grant name is empty")]
     EmptyName,

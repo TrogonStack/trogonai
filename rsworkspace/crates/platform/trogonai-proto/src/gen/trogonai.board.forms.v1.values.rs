@@ -68,6 +68,14 @@ pub struct IssueForm {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub elements: ::buffa::alloc::vec::Vec<FormElement>,
+    /// Triage opts this form into durable intake. Rules are evaluated in order.
+    ///
+    /// Field 13: `triage`
+    #[serde(
+        rename = "triage",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub triage: ::buffa::MessageField<TriageSettings, ::buffa::Inline<TriageSettings>>,
 }
 impl ::core::fmt::Debug for IssueForm {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -84,6 +92,7 @@ impl ::core::fmt::Debug for IssueForm {
             .field("issue_type", &self.issue_type)
             .field("milestone", &self.milestone)
             .field("elements", &self.elements)
+            .field("triage", &self.triage)
             .finish()
     }
 }
@@ -170,6 +179,14 @@ impl ::buffa::Message for IssueForm {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.triage.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.triage.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -212,6 +229,14 @@ impl ::buffa::Message for IssueForm {
                 buf,
             );
             v.write_to(__cache, buf);
+        }
+        if self.triage.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                13u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.triage.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -336,6 +361,17 @@ impl ::buffa::Message for IssueForm {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.elements.push(elem);
             }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.triage.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -355,6 +391,7 @@ impl ::buffa::Message for IssueForm {
         self.issue_type = ::core::option::Option::None;
         self.milestone = ::core::option::Option::None;
         self.elements.clear();
+        self.triage = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for IssueForm {
@@ -375,6 +412,277 @@ pub const __ISSUE_FORM_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa:
     type_url: "type.googleapis.com/trogonai.board.forms.v1.IssueForm",
     to_json: ::buffa::type_registry::any_to_json::<IssueForm>,
     from_json: ::buffa::type_registry::any_from_json::<IssueForm>,
+    is_wkt: false,
+};
+/// TriageSettings controls whether submissions enter the shared triage queue.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct TriageSettings {
+    /// Field 1: `enabled`
+    #[serde(rename = "enabled", with = "::buffa::json_helpers::proto_bool")]
+    pub enabled: bool,
+    /// Field 2: `rules`
+    #[serde(
+        rename = "rules",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub rules: ::buffa::alloc::vec::Vec<TriageRoutingRule>,
+}
+impl ::core::fmt::Debug for TriageSettings {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TriageSettings")
+            .field("enabled", &self.enabled)
+            .field("rules", &self.rules)
+            .finish()
+    }
+}
+impl TriageSettings {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.forms.v1.TriageSettings";
+}
+::buffa::impl_default_instance!(TriageSettings);
+impl ::buffa::MessageName for TriageSettings {
+    const PACKAGE: &'static str = "trogonai.board.forms.v1";
+    const NAME: &'static str = "TriageSettings";
+    const FULL_NAME: &'static str = "trogonai.board.forms.v1.TriageSettings";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.forms.v1.TriageSettings";
+}
+impl ::buffa::Message for TriageSettings {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        for v in &self.rules {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_bool_field(1u32, self.enabled, buf);
+        for v in &self.rules {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.enabled = ::buffa::types::decode_bool(buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.rules.push(elem);
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.enabled = false;
+        self.rules.clear();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TriageSettings {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TRIAGE_SETTINGS_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.forms.v1.TriageSettings",
+    to_json: ::buffa::type_registry::any_to_json::<TriageSettings>,
+    from_json: ::buffa::type_registry::any_from_json::<TriageSettings>,
+    is_wkt: false,
+};
+/// TriageRoutingRule assigns the first matching submission to one reviewer.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct TriageRoutingRule {
+    /// Field 1: `id`
+    #[serde(rename = "id", with = "::buffa::json_helpers::proto_string")]
+    pub id: ::buffa::alloc::string::String,
+    /// Field 2: `label`
+    #[serde(rename = "label", with = "::buffa::json_helpers::proto_string")]
+    pub label: ::buffa::alloc::string::String,
+    /// Field 3: `reviewer`
+    #[serde(rename = "reviewer", with = "::buffa::json_helpers::proto_string")]
+    pub reviewer: ::buffa::alloc::string::String,
+}
+impl ::core::fmt::Debug for TriageRoutingRule {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TriageRoutingRule")
+            .field("id", &self.id)
+            .field("label", &self.label)
+            .field("reviewer", &self.reviewer)
+            .finish()
+    }
+}
+impl TriageRoutingRule {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.forms.v1.TriageRoutingRule";
+}
+::buffa::impl_default_instance!(TriageRoutingRule);
+impl ::buffa::MessageName for TriageRoutingRule {
+    const PACKAGE: &'static str = "trogonai.board.forms.v1";
+    const NAME: &'static str = "TriageRoutingRule";
+    const FULL_NAME: &'static str = "trogonai.board.forms.v1.TriageRoutingRule";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.forms.v1.TriageRoutingRule";
+}
+impl ::buffa::Message for TriageRoutingRule {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.label) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.reviewer) as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.id, buf);
+        ::buffa::types::put_string_field(2u32, &self.label, buf);
+        ::buffa::types::put_string_field(3u32, &self.reviewer, buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.id, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.label, buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.reviewer, buf)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.id.clear();
+        self.label.clear();
+        self.reviewer.clear();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TriageRoutingRule {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TRIAGE_ROUTING_RULE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.forms.v1.TriageRoutingRule",
+    to_json: ::buffa::type_registry::any_to_json::<TriageRoutingRule>,
+    from_json: ::buffa::type_registry::any_from_json::<TriageRoutingRule>,
     is_wkt: false,
 };
 /// FormElement is either free instructions or one question, in display order.

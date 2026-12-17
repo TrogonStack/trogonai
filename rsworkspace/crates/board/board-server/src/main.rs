@@ -8,10 +8,12 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use board_runtime::{Store, tasks::TaskQueue};
 use board_server::{
-    Gateway, VercelBindings, VercelHttpWakeDelivery, VercelSlackSources, VercelWakeCredential, auth::TenantAuthority,
+    Gateway, VercelBindings, VercelHttpWakeDelivery, VercelSlackSources, VercelWakeCredential,
+    auth::{SpiceDbRoots, TenantAuthority},
+    nats_connection::BoardNatsConnection,
 };
 use serde::Deserialize;
-use trogon_std::env::{ReadEnv, SystemEnv};
+use trogon_std::env::{ReadEnv, SystemEnv, non_blank_var};
 
 fn required(env: &impl ReadEnv, name: &str) -> Result<String> {
     env.var(name).with_context(|| format!("missing {name}"))
@@ -21,7 +23,7 @@ mod claim_retention;
 mod constants;
 mod store_routes;
 mod transfer_worker;
-use constants::{TASK_CLAIM_RETENTION_SECS, VERCEL_WAKE_API_TOKEN, VERCEL_WAKE_PROJECTS};
+use constants::{SPICEDB_CA_FILE, TASK_CLAIM_RETENTION_SECS, VERCEL_WAKE_API_TOKEN, VERCEL_WAKE_PROJECTS};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -95,8 +97,8 @@ async fn main() -> Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
     let metrics = board_server::telemetry::init_metrics_with_env(&env)?;
-    let options = async_nats::ConnectOptions::with_credentials_file(required(&env, "BOARD_NATS_CREDS")?).await?;
-    let nc = options.connect(required(&env, "BOARD_NATS_URL")?).await?;
+    let nats = BoardNatsConnection::from_env(&env)?;
+    let nc = trogon_nats::connect_or_fail(&nats.nats_config(), trogon_nats::constants::DEFAULT_TIMEOUT).await?;
     let store = Store::open(async_nats::jetstream::new(nc.clone())).await?;
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let local_worker = tokio::spawn(transfer_worker::run(store.clone(), stopped));
@@ -120,6 +122,16 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         required(&env, "BOARD_SPICEDB_TOKEN")?,
     )
     .await?;
+    let authority = match non_blank_var(&env, SPICEDB_CA_FILE) {
+        Some(path) => {
+            let pem = tokio::fs::read(&path)
+                .await
+                .with_context(|| format!("read {SPICEDB_CA_FILE} at {path}"))?;
+            authority
+                .with_spicedb_roots(SpiceDbRoots::from_pem(&pem).with_context(|| format!("parse {SPICEDB_CA_FILE}"))?)?
+        }
+        None => authority,
+    };
     let authority = match env.var("BOARD_GITHUB_OIDC_AUDIENCE") {
         Ok(audience) => authority.discover_github(&audience).await?,
         Err(env::VarError::NotPresent) => authority,

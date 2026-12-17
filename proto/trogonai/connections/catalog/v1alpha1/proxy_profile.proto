@@ -54,6 +54,11 @@ message ProxyProfile {
     message: "FILE_IMPORT rules allow only GET"
     expression: "this.api_destinations.all(d, !has(d.file_import_rules) || d.file_import_rules.rules.all(r, r.methods.all(m, m == 1)))"
   };
+  option (buf.validate.message).cel = {
+    id: "proxy_profile.model_sse"
+    message: "model SSE requires Bearer injection and credentialed destinations without file imports"
+    expression: "this.transport_profile != 2 || (this.credential_injections.all(i, has(i.bearer)) && this.api_destinations.all(d, has(d.credential_role) && !has(d.file_import_rules)))"
+  };
   repeated CredentialInjection credential_injections = 1;
   trogonai.connections.types.v1alpha1.HttpRequestRestrictions restrictions = 2;
   ProxyLimits limits = 3;
@@ -73,7 +78,10 @@ message ProxyProfile {
     features.field_presence = LEGACY_REQUIRED,
     (buf.validate.field).enum = {
       defined_only: true
-      in: [1]
+      in: [
+        1,
+        2
+      ]
     }
   ];
   // Exact bytes of a reviewed versioned declarative policy. Missing runtime

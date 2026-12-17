@@ -49,15 +49,13 @@ use crate::provider_grants::{
 
 use super::*;
 
-#[path = "../../../tests/support/openbao.rs"]
-mod openbao_fixture;
 use crate::broker::acquisition::{AcceptAcquisition, RecordDispatch};
 use crate::broker::custody::ClaimCustodyOperation;
 use crate::broker::custody_admission::ScopedCustodyCredentialHistory;
 use crate::broker::startup::{NativeOAuthRecovery, NativeOAuthRecoveryProgress};
 use crate::broker::store::{BrokerStoreConfig, BrokerStores, acquisition_stream_id, custody_stream_id};
+use crate::openbao_fixture::{OpenBaoFixture, provision_transit, scoped_token};
 use async_nats::jetstream::kv;
-use openbao_fixture::{OpenBaoFixture, provision_transit, scoped_token};
 use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
 use trogonai_proto::connections::types::v1alpha1::{ConnectionGrantRef, ConnectionRef, ProxyBindingRef};
 use trogonai_proto::secrets::broker::custody::v1alpha1::{
@@ -1260,7 +1258,7 @@ async fn native_recovery_resolves_the_pinned_custody_link_before_using_openbao()
         &AcceptAcquisition {
             stream_id: acquisition_stream.clone(),
             acquisition_ref: acquisition.clone(),
-            acceptance: AcquisitionAcceptance {
+            acceptance: AcquisitionEvidence {
                 r#use: MessageField::some(ConnectorCredentialUse {
                     binding: Some(connector_credential_use::Binding::HttpProxy(Box::new(
                         ProxyBindingRef {

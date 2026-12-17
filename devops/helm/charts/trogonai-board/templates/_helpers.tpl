@@ -44,3 +44,20 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 {{- printf "%s:%s@%s" $repository $tag $digest -}}
 {{- end -}}
+
+{{- define "trogonai-board.natsIdentity" -}}
+{{- $credentials := .Values.board.nats.credentialsSecret.name -}}
+{{- $tls := .Values.natsTLS.existingSecret -}}
+{{- if and $credentials $tls -}}
+{{- fail "set exactly one NATS identity: board.nats.credentialsSecret.name or natsTLS.existingSecret, not both" -}}
+{{- else if $credentials -}}
+credentials
+{{- else if $tls -}}
+{{- if not (regexMatch "^/" (required "natsTLS.mountPath is required with natsTLS.existingSecret" .Values.natsTLS.mountPath)) -}}
+{{- fail "natsTLS.mountPath must be an absolute path" -}}
+{{- end -}}
+client-certificate
+{{- else -}}
+{{- fail "set exactly one NATS identity: board.nats.credentialsSecret.name or natsTLS.existingSecret" -}}
+{{- end -}}
+{{- end -}}

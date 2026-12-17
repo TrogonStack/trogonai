@@ -361,6 +361,17 @@ url = "https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2
 url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/733789561"
 provenance = "github-attestations"
 
+[[tools."github:leanprover/lean4"]]
+version = "4.35.0-rc4"
+backend = "github:leanprover/lean4"
+specifiers = ["4.35.0-rc4"]
+
+[tools."github:leanprover/lean4"."platforms.linux-x64"]
+checksum = "sha256:e78e14c54c39a145945833cfcdb219458d650c210847a90dcef8fa8ff05ab51a"
+checksum_source = "mise-versions"
+url = "https://github.com/leanprover/lean4/releases/download/v4.35.0-rc4/lean-4.35.0-rc4-linux.tar.zst"
+url_api = "https://api.github.com/repos/leanprover/lean4/releases/assets/615671678"
+
 [[tools."github:mattzcarey/everystate"]]
 version = "0.4.2"
 backend = "github:mattzcarey/everystate"

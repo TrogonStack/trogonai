@@ -1,4 +1,4 @@
-//! Broker-only provider effect for the finite Connector relay.
+//! Broker-only provider effect for the Connector relay.
 //!
 //! The effect is the only implementation of [`HttpEffectPort`] that touches
 //! the provider network. It binds one admitted binding, one reviewed
@@ -18,19 +18,20 @@ use trogonai_proto::connections::catalog::v1alpha1::{ProxyProfile, credential_in
 use trogonai_proto::connections::types::v1alpha1::{
     CredentialRoleName, HttpRequestRestrictions, HttpTransportProfile, ProxyBinding,
 };
+use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use zeroize::Zeroizing;
 
 use super::http_admission::HttpAdmissionRequest;
 use super::http_transport::{
-    self, EgressPolicy, HttpTransport, PreparedProviderRequest, TransportError, TransportLimits, is_field_name,
-    is_valid_field_value,
+    self, EgressPolicy, HttpTransport, PreparedProviderRequest, ProviderReply, TransportError, TransportLimits,
+    is_field_name, is_valid_field_value,
 };
 use super::journaled_http::{
     AdmittedHttpBinding, HttpEffectPort, HttpEffectResponse, HttpRequestFacts, HttpResponseRejection,
     PinnedHttpRequest, ProviderResponseObservation, SendAuthorization,
 };
 use super::linear_response_policy::{LinearResponsePolicy, LinearResponsePolicyError, requires_linear_policy};
-use crate::acquisition::VerifiedCredential;
+use crate::acquisition::{CredentialMaterial, VerifiedCredential};
 
 #[derive(Debug, thiserror::Error)]
 pub enum HttpEffectError {
@@ -73,7 +74,7 @@ impl HttpEffectError {
         }
     }
 
-    /// Whether the provider response was rejected by the finite profile.
+    /// Whether the provider response was rejected by the selected profile.
     #[must_use]
     pub fn is_response_rejection(&self) -> bool {
         matches!(self, Self::Transport(error) | Self::ProviderResponse { source: error, .. }
@@ -278,8 +279,11 @@ impl HttpEffect {
         let mut profiles = HashMap::with_capacity(bindings.len());
         let mut response_policies = HashMap::new();
         for entry in bindings {
-            if entry.profile.transport_profile.as_known()
-                != Some(HttpTransportProfile::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1)
+            if entry.profile.transport_profile != entry.binding.transport_profile
+                || !matches!(
+                    entry.profile.transport_profile.as_known(),
+                    Some(HttpTransportProfile::FiniteBufferedHttpsV1 | HttpTransportProfile::ModelSseHttpsV1)
+                )
             {
                 return Err(HttpEffectError::InvalidProfile);
             }
@@ -294,8 +298,17 @@ impl HttpEffect {
             if profiles.contains_key(&binding_id) {
                 return Err(HttpEffectError::InvalidProfile);
             }
-            http_transport::validate_destination(&entry.profile, &entry.binding)?;
-            resolve_injection(&entry.profile, entry.binding.credential_role.as_option())?;
+            let destination = http_transport::validate_destination(&entry.profile, &entry.binding)?;
+            let injection = resolve_injection(&entry.profile, entry.binding.credential_role.as_option())?;
+            if entry.profile.transport_profile == HttpTransportProfile::ModelSseHttpsV1
+                && (requires_linear_policy(&entry.binding)
+                    || entry.response_policy.is_some()
+                    || entry.profile.response_policy.is_set()
+                    || destination.file_import_rules.is_set()
+                    || !matches!(injection.placement, InjectionPlacement::Bearer))
+            {
+                return Err(HttpEffectError::InvalidProfile);
+            }
             if let Some(profile_restrictions) = entry.profile.restrictions.as_option() {
                 http_transport::validate_restrictions(std::slice::from_ref(profile_restrictions))?;
             }
@@ -367,6 +380,11 @@ impl HttpEffect {
         request: &PreparedProviderRequest,
         credential: &VerifiedCredential,
     ) -> Result<(PreparedProviderRequest, InjectedSecret), HttpEffectError> {
+        if binding.workload_purpose() == Some(WorkloadPurpose::ModelInference)
+            && !matches!(credential.material(), CredentialMaterial::AccessCredential(_))
+        {
+            return Err(HttpEffectError::CredentialPlacement);
+        }
         if credential.valid_until() <= SystemTime::now() {
             return Err(HttpEffectError::CredentialExpired);
         }
@@ -449,11 +467,12 @@ impl HttpEffect {
                 None => return Err(HttpEffectError::Transport(source)),
             },
         };
-        Ok(HttpEffectResponse::from_provider(
-            response.status,
-            response.headers,
-            response.body,
-        ))
+        Ok(match response {
+            ProviderReply::Buffered(response) => {
+                HttpEffectResponse::from_provider(response.status, response.headers, response.body)
+            }
+            ProviderReply::Streamed(bytes) => HttpEffectResponse::from_stream(bytes),
+        })
     }
 
     fn effective_deadline(

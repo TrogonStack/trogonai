@@ -7,7 +7,9 @@ use board_domain::gateway_ingress::GatewayIngressError;
 use board_domain::issue::IssueError;
 use board_domain::schedule::ScheduleError;
 use board_domain::schedule::{ScheduleSpec, ScheduleStatus, ScheduleTarget};
+use board_domain::triage::TriageError;
 use board_domain::watcher::{Target, Watcher};
+use board_domain::workflow::WorkflowError;
 use board_runtime::schema::SchemaError;
 use board_runtime::tasks::{PlanNeed, PlanTask};
 use t::TaskCommand as Cmd;
@@ -15,14 +17,21 @@ mod collaboration;
 mod connector_sources;
 mod enqueue;
 mod gateway_ingress;
+mod github_automation;
+mod inbox;
+mod insights;
 mod issue_artifacts;
 mod issue_catalog;
 mod issue_comments;
 mod issue_relationships;
 mod issues;
+mod projects;
 mod task_lists;
 mod tenant_definitions;
+#[cfg(test)]
+mod tests;
 mod views;
+mod workflow;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -90,6 +99,49 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             };
             return ConnectError::new(code, e.to_string());
         }
+        if let Some(e) = cause.downcast_ref::<t::TaskError>() {
+            let code = match e {
+                t::TaskError::InvalidDuration
+                | t::TaskError::InvalidActor
+                | t::TaskError::InvalidReason
+                | t::TaskError::InvalidSession
+                | t::TaskError::InvalidDependencies => ErrorCode::InvalidArgument,
+                t::TaskError::InvalidState
+                | t::TaskError::StaleLease
+                | t::TaskError::ClaimHeld
+                | t::TaskError::ClaimAssigned
+                | t::TaskError::ClaimWaiting
+                | t::TaskError::ClaimBlocked
+                | t::TaskError::ClaimFinished
+                | t::TaskError::TooManyAttempts => ErrorCode::FailedPrecondition,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<WorkflowError>() {
+            let code = match e {
+                WorkflowError::StepNotFound => ErrorCode::NotFound,
+                WorkflowError::StepExists | WorkflowError::DuplicateName => ErrorCode::AlreadyExists,
+                WorkflowError::RevisionConflict | WorkflowError::ReferenceCountMismatch { .. } => ErrorCode::Aborted,
+                WorkflowError::ReplacementRequired { .. } => ErrorCode::FailedPrecondition,
+                _ => ErrorCode::InvalidArgument,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<TriageError>() {
+            let code = match e {
+                TriageError::Missing => ErrorCode::NotFound,
+                TriageError::RevisionConflict | TriageError::AlreadyDecided => ErrorCode::Aborted,
+                TriageError::Invalid(_) => ErrorCode::InvalidArgument,
+                TriageError::Denied => ErrorCode::PermissionDenied,
+                TriageError::Issue(IssueError::Invalid(_)) => ErrorCode::InvalidArgument,
+                TriageError::Issue(IssueError::Missing) => ErrorCode::NotFound,
+                TriageError::Issue(IssueError::RevisionConflict | IssueError::AdmissionCancelled) => ErrorCode::Aborted,
+                TriageError::Issue(IssueError::KeyConflict) => ErrorCode::AlreadyExists,
+                TriageError::Issue(IssueError::DuplicateCycle) => ErrorCode::FailedPrecondition,
+                TriageError::Issue(IssueError::TransferLocked { .. }) => ErrorCode::NotFound,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
         if let Some(error) = cause.downcast_ref::<board_runtime::attachments::AttachmentError>() {
             if matches!(error, board_runtime::attachments::AttachmentError::Missing) {
                 return ConnectError::new(ErrorCode::NotFound, error.to_string());
@@ -122,6 +174,21 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
         }
         if let Some(e) = cause.downcast_ref::<board_runtime::gateway_ingress::GatewayIntegrationNotConsumedError>() {
             return ConnectError::new(ErrorCode::FailedPrecondition, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<board_runtime::github_automation::GitHubAutomationError>() {
+            let code = match e {
+                board_runtime::github_automation::GitHubAutomationError::RuleConflict
+                | board_runtime::github_automation::GitHubAutomationError::LinkConflict => ErrorCode::Aborted,
+                board_runtime::github_automation::GitHubAutomationError::RuleMissing
+                | board_runtime::github_automation::GitHubAutomationError::LinkMissing
+                | board_runtime::github_automation::GitHubAutomationError::OperationMissing
+                | board_runtime::github_automation::GitHubAutomationError::NotificationMissing => ErrorCode::NotFound,
+                board_runtime::github_automation::GitHubAutomationError::AlreadyApplied => {
+                    ErrorCode::FailedPrecondition
+                }
+                board_runtime::github_automation::GitHubAutomationError::Invalid(_) => ErrorCode::InvalidArgument,
+            };
+            return ConnectError::new(code, e.to_string());
         }
         if let Some(e) = cause.downcast_ref::<board_domain::schedule::ScheduleError>() {
             let code = match e {
@@ -161,6 +228,15 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 th::ThreadError::RevisionConflict
                 | th::ThreadError::ReplyConflict
                 | th::ThreadError::LabelConflict(_) => ErrorCode::Aborted,
+                _ => ErrorCode::FailedPrecondition,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<board_domain::inbox::InboxError>() {
+            let code = match e {
+                board_domain::inbox::InboxError::Missing => ErrorCode::NotFound,
+                board_domain::inbox::InboxError::RevisionConflict => ErrorCode::Aborted,
+                board_domain::inbox::InboxError::Invalid(_) => ErrorCode::InvalidArgument,
                 _ => ErrorCode::FailedPrecondition,
             };
             return ConnectError::new(code, e.to_string());
@@ -695,6 +771,20 @@ fn status_descriptor(value: board_domain::issue_status::StatusDescriptor) -> api
         ..Default::default()
     }
 }
+
+fn workflow_step_status(value: board_domain::issue_status::StatusStepDescriptor) -> api::WorkflowStepStatus {
+    api::WorkflowStepStatus {
+        id: value.id,
+        name: value.name,
+        base_status: board_domain::workflow_step::WorkflowBaseStatus::from_id(value.base_status)
+            .map(workflow::base_status_out)
+            .unwrap_or(api::IssueStatus::Unspecified)
+            .into(),
+        category: value.category,
+        position: value.position,
+        ..Default::default()
+    }
+}
 fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
     let mut out = api::Event {
         cursor: input.cursor.0,
@@ -764,6 +854,7 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             revision,
             status_change,
             current_status,
+            ..
         } => {
             out.current_issue_status = current_status.map(status_descriptor).into();
             out.issue_status_change = status_change
@@ -778,6 +869,8 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
                             ..Default::default()
                         })
                         .into(),
+                    from_step: change.from_step.map(workflow_step_status).into(),
+                    to_step: change.to_step.map(workflow_step_status).into(),
                     ..Default::default()
                 })
                 .into();
@@ -1450,6 +1543,12 @@ impl Gateway {
     ) -> ServiceResult<api::ClaimNextResponse> {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
+        p.channel.parse::<b::ChannelPath>().map_err(invalid)?;
+        if p.lease_ms == 0 {
+            return Err(invalid(
+                "leaseMs is required: how long the claim's lease lasts, in milliseconds",
+            ));
+        }
         let req = ClaimNext {
             actor: caller.actor(),
             channel: p.channel,

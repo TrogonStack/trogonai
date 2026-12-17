@@ -1,0 +1,86 @@
+edition = "2024";
+
+package trogonai.model_access.provider_management.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogon/nats/micro/v1alpha1/options.proto";
+
+// The authenticated caller determines the tenant. Authorize revocation for
+// the parent and verify that the connection belongs to it.
+service ProviderRevocationService {
+  option (trogon.nats.micro.v1alpha1.service) = {
+    version: "0.1.0"
+    description: "Permanently revokes provider connections"
+    content_type: CONTENT_TYPE_PROTOBUF
+  };
+
+  rpc RevokeConnection(RevokeConnectionRequest) returns (RevokeConnectionResponse);
+}
+
+message RevokeConnectionRequest {
+  string parent_node_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  string connection_id = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  uint64 expected_revision = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.gt = 0
+  ];
+  // Retry an unconfirmed revocation with the same command ID and revision.
+  string command_id = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      uuid: true
+      pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    (buf.validate.field).cel = {
+      id: "provider_revocation.command_id.non_nil"
+      message: "command ID must be a non-nil UUID"
+      expression: "this.matches('[1-9a-f]')"
+    }
+  ];
+}
+
+// A successful reply identifies the committed revocation and its revision.
+message RevokeConnectionResponse {
+  string parent_node_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  string connection_id = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  string command_id = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      uuid: true
+      pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    (buf.validate.field).cel = {
+      id: "provider_revocation.command_id.non_nil"
+      message: "command ID must be a non-nil UUID"
+      expression: "this.matches('[1-9a-f]')"
+    }
+  ];
+  uint64 revision = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.gt = 0
+  ];
+}

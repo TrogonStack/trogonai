@@ -8,6 +8,14 @@ The worker implements the provider side of `trogon-sandbox-protocol` for the `lo
 the daemon through `trogon-sandbox-providers`, reads leases and writes lifecycle events in the types of
 `trogon-sandbox-contract`, and pushes and pulls snapshots as OCI artifacts.
 
+## CPU limits
+
+A lease's CPU size rides on the container's CPU limit (`NanoCPUs`). A daemon without the CPU CFS scheduler or the
+cgroup `cpu` controller cannot set one; that is common on rootless Docker, where systemd does not delegate the `cpu`
+controller by default. The worker probes the daemon once at startup. When the daemon cannot set a limit, the worker
+logs a warning, creates its containers without one, leaves `vcpu_millis` out of the profile it advertises, and refuses
+any lease that asks for `vcpu_millis` instead of running it unlimited.
+
 ## Managed clone workspaces
 
 On Unix, initialize a dedicated workspace slot pool with the `trogon-sandbox-workspace-slots` tool.
@@ -44,6 +52,9 @@ hardening. Ordinary root filesystem snapshots and restores are available indepen
 - The Docker daemon runs with experimental features enabled, so `docker info` shows `Experimental: true`. On Linux that
   means starting `dockerd` with `--experimental` or setting `"experimental": true` in `/etc/docker/daemon.json`.
 - CRIU is installed on the host and `criu check` succeeds.
+- The daemon is Docker. Podman's Docker-compatible API has no checkpoint endpoint (404), so the worker leaves live
+  checkpoint unsupported there, and the `live_checkpoint` and `calc_fork` tests print `skipped:` and pass without
+  checking anything.
 - The worker uses the daemon's Unix socket and can read and write checkpoint files in the same filesystem as the
   daemon, including the target container's checkpoint directory under the Docker data root.
 - The Linux worker can see the daemon’s task PIDs and cgroups and has `nsenter` and `ip` to enable private loopback.
@@ -140,6 +151,10 @@ cargo test -p trogon-sandbox-docker-worker --test live_checkpoint -- --ignored -
 In GitHub Actions, select **Docker live checkpoint restore** using the `docker_checkpoint` input of the
 **Sandbox Live Verification** workflow. Set the repository variable `SANDBOX_LIVE_DOCKER_CHECKPOINT` to
 `true` to include the same test in its nightly run.
+
+The tests whose leases ask for a CPU size (`vcpu_millis`) need a daemon that can set a CPU limit; see
+[CPU limits](#cpu-limits). On a daemon that cannot, they print `skipped:` and pass without checking anything. Make the
+controller available (for example, delegate `cpu` to the user's systemd slice) to run them.
 
 | Test target | Needs |
 | --- | --- |

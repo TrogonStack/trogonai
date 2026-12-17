@@ -26,9 +26,8 @@ use trogonai_harness_agent::startup_state::{
 };
 use trogonai_harness_agent::worker_runtime::WorkerRuntime;
 use trogonai_harness_auth::{
-    AuthMode, CredentialResolver, LoadMode, MISSING_CREDENTIAL_MESSAGE, NoOAuthTransport, SelectedCredential,
-    SessionStore as AuthSessionStore, catalog_access_for_credential, catalog_access_for_credential_and_account,
-    missing_credential_message,
+    AuthMode, CredentialResolver, LoadMode, NoOAuthTransport, SelectedCredential, SessionStore as AuthSessionStore,
+    catalog_access_for_credential, catalog_access_for_credential_and_account, missing_credential_message,
 };
 use trogonai_harness_config::MaxAgentSteps;
 use trogonai_harness_config::context_limits::Limits;
@@ -2164,7 +2163,11 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
         startup.credential.take()
     };
     if selected.is_none() && state.cfg.stream_provider.is_none() {
-        return write_error(state, msg, error_code::INVALID_REQUEST, MISSING_CREDENTIAL_MESSAGE);
+        let message = trogonai_harness_auth::configured_credentials::missing_credential_help(
+            startup.active_provider,
+            &startup.configured_providers,
+        );
+        return write_error(state, msg, error_code::INVALID_REQUEST, message);
     }
     let selected_for_review = selected.clone();
     let credential_source = selected.as_ref().map(|selected| selected.source);
@@ -3113,6 +3116,11 @@ pub(crate) async fn start_prompt<Transport: 'static>(
         (settings.mode.clone(), settings.permission_mode)
     };
     let version = state.connection.borrow().protocol_version;
+    // Before the operation is admitted and the input journaled, so a refused
+    // prompt leaves nothing behind that a retry or a resume could run.
+    if let Err(failure) = crate::prompt::input::require_prompt_blocks(version, msg.params.as_ref()) {
+        return write_error(state, msg, error_code::INVALID_PARAMS, failure.to_string());
+    }
     let operation = match prompt_operation(version, msg.params.as_ref(), &mode, permission_mode) {
         Ok(operation) => operation,
         Err(message) => return write_error(state, msg, error_code::INVALID_PARAMS, message),

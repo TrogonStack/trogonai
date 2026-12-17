@@ -45,10 +45,12 @@ pub mod __buffa {
         reg.register_json_any(super::__REPLACE_REJECTED_ACCESS_JSON_ANY);
         reg.register_json_any(super::__ACQUISITION_RECIPIENT_JSON_ANY);
         reg.register_json_any(super::__ACQUISITION_ACCEPTANCE_JSON_ANY);
+        reg.register_json_any(super::__ACQUISITION_EVIDENCE_JSON_ANY);
         reg.register_json_any(super::__ACQUIRED_ACCESS_METADATA_JSON_ANY);
         reg.register_json_any(super::__ACQUISITION_FAILURE_JSON_ANY);
         reg.register_json_any(super::__ACQUISITION_EVENT_JSON_ANY);
         reg.register_json_any(super::__ACQUISITION_ACCEPTED_JSON_ANY);
+        reg.register_json_any(super::__MODEL_ACQUISITION_ACCEPTED_JSON_ANY);
         reg.register_json_any(super::__ACQUISITION_DISPATCHED_JSON_ANY);
         reg.register_json_any(super::__ACQUISITION_OUTCOME_UNKNOWN_JSON_ANY);
         reg.register_json_any(super::__ACQUISITION_SUCCEEDED_JSON_ANY);

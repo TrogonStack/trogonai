@@ -3,13 +3,15 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 use trogon_credential_domain::{
-    AuditCorrelationId, CredentialIdentity, CredentialMetadata, CredentialRef, CredentialStatus, CredentialVersion,
+    AuditCorrelationId, CredentialIdentity, CredentialKey, CredentialMetadata, CredentialRef, CredentialStatus,
+    CredentialVersion,
 };
 use trogon_std::SecretString;
 
 use super::{
-    SecretDestroyReason, SecretMaterial, SecretStoreCorrelatedGet, SecretStoreDestroy, SecretStoreError,
-    SecretStoreGet, SecretStoreMetadata, SecretStorePut, SecretStoreRevoke, SecretStoreRotate, fingerprint,
+    SecretDestroyReason, SecretMaterial, SecretStoreCorrelatedGet, SecretStoreCreateError, SecretStoreDestroy,
+    SecretStoreError, SecretStoreGet, SecretStoreMetadata, SecretStorePut, SecretStoreRevoke, SecretStoreRotate,
+    StaticSecretRead, StaticSecretStore, fingerprint,
 };
 
 #[derive(Clone, Default)]
@@ -20,11 +22,23 @@ pub struct InMemorySecretStore {
 #[derive(Default)]
 struct InMemorySecretStoreState {
     entries: BTreeMap<CredentialRef, StoredCredential>,
+    static_secrets: BTreeMap<CredentialKey, (CredentialVersion, SecretString)>,
     correlation_ids: Vec<AuditCorrelationId>,
 }
 
 impl InMemorySecretStore {
-    /// Every correlation id a correlated read was handed, oldest first.
+    /// Simulate an out-of-band change in the backing store during a release test.
+    pub async fn replace_static_for_test(&self, key: &CredentialKey, value: SecretString) -> CredentialVersion {
+        let mut state = self.state.lock().await;
+        let version = state
+            .static_secrets
+            .get(key)
+            .map_or_else(CredentialVersion::initial, |(current, _)| current.next());
+        state.static_secrets.insert(key.clone(), (version, value));
+        version
+    }
+
+    /// Every correlation id a correlated operation was handed, oldest first.
     pub async fn correlation_ids(&self) -> Vec<AuditCorrelationId> {
         self.state.lock().await.correlation_ids.clone()
     }
@@ -50,21 +64,16 @@ impl InMemorySecretStoreState {
 
         CredentialRef::new(identity, version)
     }
-}
 
-impl SecretStorePut for InMemorySecretStore {
-    type Error = SecretStoreError;
-
-    async fn put(&self, identity: CredentialIdentity, value: SecretString) -> Result<CredentialRef, Self::Error> {
-        let mut state = self.state.lock().await;
-        let credential = state.next_credential_ref(identity);
+    fn put(&mut self, identity: CredentialIdentity, value: SecretString) -> Result<CredentialRef, SecretStoreError> {
+        let credential = self.next_credential_ref(identity);
         let active_metadata = metadata(&credential, CredentialStatus::Active)?;
-        for (stored_ref, stored) in &mut state.entries {
+        for (stored_ref, stored) in &mut self.entries {
             if stored_ref.key() == credential.key() && stored.metadata.status() == CredentialStatus::Active {
                 stored.metadata = metadata(stored_ref, CredentialStatus::Previous)?;
             }
         }
-        state.entries.insert(
+        self.entries.insert(
             credential.clone(),
             StoredCredential {
                 material: Some(SecretMaterial::plaintext(value)),
@@ -73,6 +82,61 @@ impl SecretStorePut for InMemorySecretStore {
             },
         );
         Ok(credential)
+    }
+}
+
+impl StaticSecretStore for InMemorySecretStore {
+    async fn create_static(
+        &self,
+        key: &CredentialKey,
+        value: SecretString,
+        correlation: &AuditCorrelationId,
+    ) -> Result<CredentialVersion, SecretStoreCreateError> {
+        let mut state = self.state.lock().await;
+        state.correlation_ids.push(correlation.clone());
+        let std::collections::btree_map::Entry::Vacant(entry) = state.static_secrets.entry(key.clone()) else {
+            return Err(SecretStoreCreateError::AlreadyExists);
+        };
+        entry.insert((CredentialVersion::initial(), value));
+        Ok(CredentialVersion::initial())
+    }
+
+    async fn static_version(&self, key: &CredentialKey) -> Result<CredentialVersion, SecretStoreError> {
+        self.state
+            .lock()
+            .await
+            .static_secrets
+            .get(key)
+            .map(|(version, _)| *version)
+            .ok_or_else(SecretStoreError::static_unavailable)
+    }
+}
+
+impl StaticSecretRead for InMemorySecretStore {
+    async fn get_static(
+        &self,
+        key: &CredentialKey,
+        version: CredentialVersion,
+        correlation: &AuditCorrelationId,
+    ) -> Result<SecretString, SecretStoreError> {
+        let mut state = self.state.lock().await;
+        state.correlation_ids.push(correlation.clone());
+        let (current, value) = state
+            .static_secrets
+            .get(key)
+            .ok_or_else(SecretStoreError::static_unavailable)?;
+        if *current != version {
+            return Err(SecretStoreError::StaticVersionMismatch);
+        }
+        Ok(value.clone())
+    }
+}
+
+impl SecretStorePut for InMemorySecretStore {
+    type Error = SecretStoreError;
+
+    async fn put(&self, identity: CredentialIdentity, value: SecretString) -> Result<CredentialRef, Self::Error> {
+        self.state.lock().await.put(identity, value)
     }
 }
 

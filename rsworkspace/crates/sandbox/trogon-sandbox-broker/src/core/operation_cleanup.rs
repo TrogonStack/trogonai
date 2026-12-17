@@ -222,6 +222,13 @@ impl BrokerCore {
                 )
                 .await
                 .map_err(OperationCleanupError::bus)?;
+            // A refusal replaces the cleanup response, so decode it first to keep the worker's reason.
+            if let Some(refusal) = trogon_sandbox_protocol::DispatchAuthRefusal::from_reply(&reply) {
+                return Err(OperationCleanupError::WorkerRefused {
+                    code: refusal.code().to_owned(),
+                    message: refusal.message().to_owned(),
+                });
+            }
             let response: trogon_sandbox_contract::CancelOwnedLeaseResponse = serde_json::from_slice(&reply)?;
             let confirmed = matches!(
                 response,

@@ -3,6 +3,10 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+use bollard::container::ListCheckpointsOptions;
+use bollard::models::ContainerCreateBody;
+use bollard::query_parameters::CreateContainerOptions;
 use trogon_sandbox_contract::PollCommandResponse;
 
 use trogon_nats::test_support::JetStreamTestServer;
@@ -12,12 +16,40 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_docker_worker::adapter::{self, DockerWorkerProvider};
 use trogon_sandbox_docker_worker::digest_cache::DigestCache;
-use trogon_sandbox_providers::LocalDockerProvider;
+use trogon_sandbox_providers::{BollardEngine, DOCKER_LABEL_OWNER, DockerEngine, LocalDockerProvider};
 use trogon_sandbox_volumes::VolumeRegion;
 
 pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 pub const ALPINE_IMAGE: &str = "alpine:3.20";
+
+/// Whether live checkpoint tests can run here. Podman's Docker-compatible API has no container checkpoint
+/// endpoint, so this reports the skip and returns `false`. An engine that serves the endpoint returns `true`
+/// whatever it answers, so its failures still fail the test.
+pub async fn engine_has_checkpoint_endpoint() -> TestResult<bool> {
+    let engine = BollardEngine::connect()?;
+    engine.ensure_image(ALPINE_IMAGE).await?;
+    // Docker also answers 404 for a container it does not have, so ask about one that exists.
+    let body = ContainerCreateBody {
+        image: Some(ALPINE_IMAGE.to_string()),
+        ..Default::default()
+    };
+    let container = engine
+        .client()
+        .create_container(None::<CreateContainerOptions>, body)
+        .await?
+        .id;
+    let listed = engine
+        .client()
+        .list_checkpoints(&container, None::<ListCheckpointsOptions>)
+        .await;
+    engine.remove(&container).await?;
+    if let Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) = listed {
+        eprintln!("skipped: this engine has no container checkpoint endpoint, as with Podman's Docker-compatible API");
+        return Ok(false);
+    }
+    Ok(true)
+}
 
 /// A fresh identifier in the ULID shape.
 pub fn fresh_id() -> String {
@@ -116,6 +148,43 @@ pub struct Rig {
     pub server: JetStreamTestServer,
 }
 
+/// Removes every container this rig's provider labelled, so a test that fails or panics before its own cleanup,
+/// or leaves containers in the warm pool, does not leave them running on the shared engine. Kills first: rootless
+/// Podman's forced removal waits out the stop timeout of a process that ignores SIGTERM (#2840). A pass that found
+/// containers lists again, because a lease or warm-pool start that was in flight can land after the first listing.
+impl Drop for Rig {
+    fn drop(&mut self) {
+        const PASSES: usize = 3;
+        let Some(owner) = self.provider.inner.owner() else {
+            return;
+        };
+        let filter = format!("label={DOCKER_LABEL_OWNER}={owner}");
+        for pass in 0..PASSES {
+            let Ok(listed) = std::process::Command::new("docker")
+                .args(["ps", "-aq", "--filter", &filter])
+                .output()
+            else {
+                return;
+            };
+            let ids = String::from_utf8_lossy(&listed.stdout);
+            if ids.trim().is_empty() {
+                return;
+            }
+            for verb in [["kill"].as_slice(), &["rm", "-f"]] {
+                let _ = std::process::Command::new("docker")
+                    .args(verb)
+                    .args(ids.split_whitespace())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+            if pass + 1 < PASSES {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
+    }
+}
+
 impl std::ops::Deref for Rig {
     type Target = DockerWorkerProvider;
 
@@ -136,6 +205,9 @@ pub async fn build_provider(worker: &str) -> TestResult<Rig> {
     let nats_url = server.address().to_string();
     let inner = LocalDockerProvider::with_default_engine("sandbox-egress-proxyd:dev".to_string())?
         .with_owner(format!("command-test-{}", fresh_id()));
+    // The worker binary probes CPU limit support once at startup, before it serves a lease; do the same here so the
+    // probe does not run inside the first lease and shift the timing the tests sample against.
+    inner.engine().enforces_cpu_limit().await?;
     let provider = DockerWorkerProvider::new(
         inner,
         ALPINE_IMAGE.to_string(),

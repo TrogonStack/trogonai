@@ -1,9 +1,9 @@
-//! Finite trusted HTTPS transport for the Connector relay.
+//! Trusted HTTPS transport for the Connector relay.
 //!
 //! The transport is the provider-facing half of the relay boundary. It
 //! validates the admitted request against the immutable binding, the
 //! release-approved destination, the configured HTTP restrictions, and the
-//! finite buffered transport profile before any provider dispatch. It also
+//! selected transport profile before any provider dispatch. It also
 //! owns response framing, bounds, and credential-echo checks.
 //!
 //! It never selects a credential, a destination, or a retry. Credential
@@ -19,12 +19,14 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use sha2::{Digest as _, Sha256};
+use tokio::sync::mpsc::Sender;
 use trogonai_proto::connections::catalog::v1alpha1::{
     ApiDestination, ProxyLimits, ProxyProfile, api_destination::Authentication as ApiDestinationAuthentication,
 };
 use trogonai_proto::connections::types::v1alpha1::{
     HttpMethod, HttpRequestRestrictions, HttpTransportProfile, ProxyBinding,
 };
+use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 
 use super::http_admission::HttpAdmissionRequest;
@@ -204,7 +206,7 @@ pub enum TransportError {
     InvalidLimits,
     #[error("the reviewed HTTP client could not be built")]
     Client,
-    #[error("the admitted binding is not a finite HTTPS binding")]
+    #[error("the admitted binding has an unsupported HTTPS profile")]
     InvalidBinding,
     #[error("the provider destination is not admitted by the connector profile")]
     DestinationNotAdmitted,
@@ -248,7 +250,7 @@ pub enum TransportError {
     ResponseFraming,
     #[error("the provider response coding is not supported")]
     ResponseCoding,
-    #[error("the provider response is not supported by the finite profile")]
+    #[error("the provider response is not supported by the selected profile")]
     ResponseUnsupported,
     #[error("the provider response echoed credential material")]
     CredentialEcho,
@@ -300,7 +302,7 @@ impl TransportError {
         )
     }
 
-    /// Whether the provider response was rejected by the finite profile.
+    /// Whether the provider response was rejected by the selected profile.
     #[must_use]
     pub const fn is_response_rejection(&self) -> bool {
         if let Self::ResponsePolicy(error) = self {
@@ -328,6 +330,7 @@ pub struct PreparedProviderRequest {
     headers: Vec<(String, String)>,
     body: Vec<u8>,
     response_policy: Option<LinearResponsePolicy>,
+    stream_sender: Option<Sender<Vec<u8>>>,
 }
 
 impl std::fmt::Debug for PreparedProviderRequest {
@@ -378,6 +381,11 @@ impl PreparedProviderRequest {
     }
 }
 
+pub(super) enum ProviderReply {
+    Buffered(ProviderResponse),
+    Streamed(u64),
+}
+
 /// A fully buffered, policy-checked provider response.
 #[derive(Clone, Eq, PartialEq)]
 pub struct ProviderResponse {
@@ -426,7 +434,7 @@ impl ProviderResponse {
     }
 }
 
-/// The finite HTTPS transport. One instance may serve one approved origin.
+/// The HTTPS transport. One instance may serve one approved origin.
 #[derive(Clone)]
 pub struct HttpTransport {
     policy: EgressPolicy,
@@ -452,6 +460,10 @@ impl HttpTransport {
         let resolver = PolicyResolver { policy };
         let client = reqwest::Client::builder()
             .no_proxy()
+            .no_gzip()
+            .no_brotli()
+            .no_deflate()
+            .no_zstd()
             .https_only(policy.require_https)
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
@@ -493,12 +505,7 @@ impl HttpTransport {
         request: &HttpAdmissionRequest<'_>,
     ) -> Result<PreparedProviderRequest, TransportError> {
         let proxy = binding.binding();
-        if binding.binding_id().value.is_empty()
-            || proxy.transport_profile.as_known()
-                != Some(HttpTransportProfile::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1)
-            || profile.transport_profile.as_known()
-                != Some(HttpTransportProfile::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1)
-        {
+        if binding.binding_id().value.is_empty() || proxy.transport_profile != profile.transport_profile {
             return Err(TransportError::InvalidBinding);
         }
         validate_relay_origin(&proxy.relay_origin, &self.policy)?;
@@ -523,13 +530,42 @@ impl HttpTransport {
             proxy.credential_role.as_option(),
             request.body(),
         )?;
-        if binding.is_workload() {
-            let rules = destination
-                .file_import_rules
-                .as_option()
-                .ok_or(TransportError::RestrictionDenied)?;
-            validate_file_import_rules(proxy, rules)?;
-            enforce_restrictions(std::slice::from_ref(rules), method, upstream, target.path)?;
+        let stream_sender = match proxy.transport_profile.as_known() {
+            Some(HttpTransportProfile::FiniteBufferedHttpsV1) => None,
+            Some(HttpTransportProfile::ModelSseHttpsV1) => {
+                if destination.file_import_rules.is_set()
+                    || profile.response_policy.is_set()
+                    || self.response_policies.contains_key(&binding.binding_id().value)
+                    || super::linear_response_policy::requires_linear_policy(proxy)
+                {
+                    return Err(TransportError::InvalidBinding);
+                }
+                model_sse::validate_request(request, target.path_query, &headers)?
+            }
+            _ => return Err(TransportError::InvalidBinding),
+        };
+        match binding.workload_purpose() {
+            Some(WorkloadPurpose::ModelInference) => {
+                if proxy.transport_profile.as_known() != Some(HttpTransportProfile::ModelSseHttpsV1)
+                    || binding.restrictions().is_empty()
+                    || !binding
+                        .restrictions()
+                        .iter()
+                        .all(|rules| model_request_allowed(rules, method, upstream, target.path))
+                {
+                    return Err(TransportError::RestrictionDenied);
+                }
+            }
+            Some(WorkloadPurpose::FileImport) => {
+                let rules = destination
+                    .file_import_rules
+                    .as_option()
+                    .ok_or(TransportError::RestrictionDenied)?;
+                validate_file_import_rules(proxy, rules)?;
+                enforce_restrictions(std::slice::from_ref(rules), method, upstream, target.path)?;
+            }
+            Some(_) => return Err(TransportError::InvalidBinding),
+            None => {}
         }
         if let Some(profile_restrictions) = profile.restrictions.as_option() {
             enforce_restrictions(
@@ -553,6 +589,7 @@ impl HttpTransport {
             headers,
             body: request.body().to_vec(),
             response_policy,
+            stream_sender,
         })
     }
 
@@ -568,7 +605,10 @@ impl HttpTransport {
         secrets: &[&[u8]],
         deadline: Duration,
     ) -> Result<ProviderResponse, TransportError> {
-        self.send_observed(request, secrets, deadline, &mut None).await
+        match self.send_observed(request, secrets, deadline, &mut None).await? {
+            ProviderReply::Buffered(response) => Ok(response),
+            ProviderReply::Streamed(_) => Err(TransportError::ResponseUnsupported),
+        }
     }
 
     pub(super) async fn send_observed(
@@ -577,7 +617,7 @@ impl HttpTransport {
         secrets: &[&[u8]],
         deadline: Duration,
         observation: &mut Option<ProviderResponseObservation>,
-    ) -> Result<ProviderResponse, TransportError> {
+    ) -> Result<ProviderReply, TransportError> {
         if deadline.is_zero() {
             return Err(TransportError::DeadlineExceeded);
         }
@@ -598,14 +638,25 @@ impl HttpTransport {
         if !request.body.is_empty() {
             builder = builder.body(request.body.clone());
         }
-        let response = builder.send().await.map_err(classify_send_error)?;
-        let mut received = ProviderResponseObservation {
-            status: response.status().as_u16(),
-            response_bytes: 0,
+        let dispatch = async {
+            let response = builder.send().await.map_err(classify_send_error)?;
+            let received = observation.insert(ProviderResponseObservation {
+                status: response.status().as_u16(),
+                response_bytes: 0,
+            });
+            self.read_response(request, response, secrets, received).await
         };
-        let result = self.read_response(request, response, secrets, &mut received).await;
-        *observation = Some(received);
-        result
+        if let Some(sender) = &request.stream_sender {
+            // Reqwest's timeout alone cannot interrupt a blocked channel send.
+            tokio::select! {
+                biased;
+                () = sender.closed() => Err(TransportError::ResponseIncomplete),
+                () = tokio::time::sleep(deadline) => Err(TransportError::ResponseTimeout),
+                reply = dispatch => reply,
+            }
+        } else {
+            dispatch.await
+        }
     }
 
     async fn read_response(
@@ -614,7 +665,7 @@ impl HttpTransport {
         response: reqwest::Response,
         secrets: &[&[u8]],
         observation: &mut ProviderResponseObservation,
-    ) -> Result<ProviderResponse, TransportError> {
+    ) -> Result<ProviderReply, TransportError> {
         let status = response.status().as_u16();
         let mut raw_headers: Vec<(String, Vec<u8>)> = Vec::new();
         for (name, value) in response.headers() {
@@ -630,6 +681,18 @@ impl HttpTransport {
             observation.response_bytes = self.limits.max_response_content as u64;
             return Err(TransportError::ResponseContentTooLarge);
         }
+        if let Some(sender) = &request.stream_sender {
+            // A close-delimited HTTP/1 response cannot distinguish a broken
+            // connection from a successful end to a paid operation.
+            if response.version() != reqwest::Version::HTTP_2
+                && !response.headers().contains_key(reqwest::header::TRANSFER_ENCODING)
+                && !response.headers().contains_key(reqwest::header::CONTENT_LENGTH)
+            {
+                return Err(TransportError::ResponseFraming);
+            }
+            self.check_response(request, status, raw_headers, &[], secrets)?;
+            return model_sse::forward(response, sender, secrets, self.limits.max_response_content, observation).await;
+        }
         let mut body = Vec::new();
         let mut response = response;
         while let Some(chunk) = response.chunk().await.map_err(classify_response_error)? {
@@ -641,7 +704,7 @@ impl HttpTransport {
             observation.response_bytes = body.len() as u64;
         }
         let headers = self.check_response(request, status, raw_headers, &body, secrets)?;
-        Ok(ProviderResponse { status, headers, body })
+        Ok(ProviderReply::Buffered(ProviderResponse { status, headers, body }))
     }
 
     fn check_response(
@@ -696,10 +759,10 @@ impl HttpTransport {
                 "content-range" => return Err(TransportError::ResponseUnsupported),
                 "trailer" => has_trailer = true,
                 "transfer-encoding" => {
-                    has_transfer_encoding = true;
-                    if !value.eq_ignore_ascii_case(b"chunked") {
+                    if has_transfer_encoding || !value.eq_ignore_ascii_case(b"chunked") {
                         return Err(TransportError::ResponseFraming);
                     }
+                    has_transfer_encoding = true;
                 }
                 "content-length" => {
                     if content_length.is_some() || !is_decimal(value) {
@@ -719,6 +782,19 @@ impl HttpTransport {
         }
         if status == 205 && content_length.is_some_and(|value| value != b"0") {
             return Err(TransportError::ResponseFraming);
+        }
+        if request.stream_sender.is_some() {
+            if status != 200
+                || !model_sse::content_type(&content_types)
+                || connection_tokens.iter().any(|name| name == "content-type")
+                || (has_transfer_encoding && content_length.is_some())
+            {
+                return Err(TransportError::ResponseUnsupported);
+            }
+            if raw_headers.iter().any(|(_, value)| contains_secret(value, secrets)) {
+                return Err(TransportError::CredentialEcho);
+            }
+            return Ok(Vec::new());
         }
         for content_type in content_types {
             let media_type = content_type
@@ -1058,6 +1134,22 @@ fn verify_content_digest(raw: &str, body: &[u8]) -> Result<(), TransportError> {
         return Err(TransportError::ContentDigest);
     }
     Ok(())
+}
+
+// A Messages grant does not implicitly authorize the nested count_tokens endpoint.
+pub(crate) fn model_request_allowed(
+    restrictions: &HttpRequestRestrictions,
+    method: &str,
+    upstream: &EgressHost,
+    path: &str,
+) -> bool {
+    method == "POST"
+        && matches!(path, "/v1/messages" | "/v1/messages/count_tokens")
+        && restrictions.rules.iter().any(|rule| {
+            rule.host.as_option() == Some(upstream)
+                && rule.path_prefix == path
+                && matches!(rule.methods.as_slice(), [method] if method.as_known() == Some(HttpMethod::Post))
+        })
 }
 
 pub(crate) fn validate_file_import_rules(
@@ -1475,6 +1567,7 @@ fn embedded_ipv4(address: Ipv6Addr) -> Option<Ipv4Addr> {
 mod tests;
 
 mod constants;
+mod model_sse;
 pub use constants::ABSOLUTE_CONNECT_TIMEOUT;
 pub use constants::ABSOLUTE_MAX_HEADER_FIELDS;
 pub use constants::ABSOLUTE_MAX_HEADER_SECTION;

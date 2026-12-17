@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import subprocess
 import unittest
+from uuid import UUID
 
 
 spec = importlib.util.spec_from_file_location(
@@ -57,6 +58,92 @@ class ProviderManagementCombinationsTest(unittest.TestCase):
 
     def fixture(self, name):
         return deepcopy(self.fixtures[name])
+
+    def test_provider_credential_history_is_independent_of_webhook_ingress(self):
+        files = json.loads(self.codec.descriptor.read_text())["file"]
+        for source, forbidden in (
+            ("trogonai.model_access.", "trogonai/gateway/"),
+            ("trogonai.gateway.", "trogonai/model_access/"),
+        ):
+            for file in files:
+                if file.get("package", "").startswith(source):
+                    for dependency in file.get("dependency", []):
+                        self.assertFalse(dependency.startswith(forbidden), file["name"])
+
+        # Events carry only reference identity and the confirmed custody version.
+        fields = [("owner_id", "TYPE_STRING"), ("credential_id", "TYPE_STRING"), ("tenant", "TYPE_STRING")]
+        for event, expected in (
+            ("ProviderCredentialWriteRequested", fields),
+            ("ProviderCredentialActivated", fields + [("version", "TYPE_UINT64")]),
+        ):
+            message = self.codec.messages["trogonai.model_access.provider_credentials.v1alpha1." + event]
+            self.assertEqual([(field["name"], field["type"]) for field in message["field"]], expected)
+
+    def test_session_turn_contracts(self):
+        for suffix, limits in (
+            ("Request", {"prompt": 3072}),
+            ("Response", {"model": 512, "text": 65536}),
+        ):
+            message_type = PACKAGE + "RunSessionTurn" + suffix
+            control = self.fixture("session-turn-" + suffix.lower())
+            fields = {
+                field["jsonName"]: field for field in self.codec.messages[message_type]["field"]
+            }
+            for name in control:
+                with self.subTest(message=suffix, required=name):
+                    self.assertEqual(
+                        fields[name]["options"]["features"]["fieldPresence"], "LEGACY_REQUIRED"
+                    )
+
+            turn_id = UUID(control["turnId"])
+            self.assertEqual(str(turn_id), control["turnId"])
+            self.assertNotEqual(turn_id.int, 0)
+            cases = [
+                ("turnId", str(UUID(int=0)), "provider_session.turn_id.non_nil"),
+                ("turnId", str(turn_id).upper(), "string.pattern"),
+                ("turnId", turn_id.hex, "string.pattern"),
+                ("turnId", "not-a-uuid", "string.uuid"),
+                ("expectedRevision", "0", "uint64.gt"),
+                ("expectedRevision", "1", "valid"),
+                ("expectedRevision", "-1", "parse_error"),
+                ("expectedRevision", str(1 << 64), "parse_error"),
+            ]
+            for field, limit in ({"parentNodeId": 256, "connectionId": 256} | limits).items():
+                prefix = "bedrock/" if field == "model" else ""
+                maximum = prefix + "é" * ((limit - len(prefix)) // 2)
+                cases.extend(
+                    [
+                        (field, "", "string.min_bytes"),
+                        (field, maximum, "valid"),
+                        (field, maximum + "x", "string.max_bytes"),
+                    ]
+                )
+
+            results = self.codec.validation_results(
+                [
+                    {"type": message_type, "payload": control | {field: value}}
+                    for field, value, _ in cases
+                ]
+            )
+            for (field, value, expected), result in zip(cases, results, strict=True):
+                with self.subTest(
+                    message=suffix, field=field, size=len(value.encode()), rule=expected
+                ):
+                    if expected in ("valid", "parse_error"):
+                        self.assertEqual(result["kind"], expected, result)
+                    else:
+                        self.assertEqual(result["kind"], "invalid", result)
+                        selector = {
+                            "ruleId": expected,
+                            "fieldPath": [{"fieldName": fields[field]["name"]}],
+                        }
+                        self.assertTrue(
+                            any(
+                                self.codec.validator.violation_matches(selector, violation)
+                                for violation in result["violations"]
+                            ),
+                            result,
+                        )
 
     def test_managed_oauth2_authentication_and_capability_preserve_typed_values(self):
         for name in (

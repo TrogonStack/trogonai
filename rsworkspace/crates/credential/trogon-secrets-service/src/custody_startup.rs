@@ -178,7 +178,11 @@ where
             }
         };
 
-        ready();
+        tokio::select! {
+            biased;
+            () = shutdown.cancelled() => return Ok(()),
+            result = confirm_ready(&context, ready) => result?,
+        }
         let (stage, identity) = until_either_stops(&shutdown, |stop| stage.run(stop), |stop| identity.run(stop)).await;
         match (stage, identity) {
             (Err(error), _) => Err(NativeCustodyError::Stage(error)),
@@ -186,6 +190,15 @@ where
             (Ok(()), Ok(())) => Ok(()),
         }
     }
+}
+
+async fn confirm_ready(context: &jetstream::Context, ready: impl FnOnce()) -> Result<(), NativeCustodyError> {
+    // A client flush drains local writes. A reply on the same connection also
+    // orders readiness after the server has processed both sets of subscriptions.
+    // Recheck the existing registry so this requires no new NATS permissions.
+    JetStreamAccountIdentityStore::open(context).await?;
+    ready();
+    Ok(())
 }
 
 /// The live registry policy for the tenant's registered connections service.

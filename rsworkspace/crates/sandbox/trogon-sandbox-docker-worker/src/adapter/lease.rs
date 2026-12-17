@@ -80,6 +80,10 @@ impl DockerWorkerProvider {
         assignment: Option<&trogon_sandbox_contract::LeaseAttemptIdentity>,
     ) -> anyhow::Result<ProviderLease> {
         trogon_sandbox_protocol::reject_unsupported_privileged(&req.spec, &crate::profile::PROFILE)?;
+        // Running a sized lease without its limit would break the size it asked for, so refuse it outright.
+        if req.spec.vcpu_millis().is_some() && !self.inner.engine().enforces_cpu_limit().await? {
+            return Err(super::CpuLimitUnsupportedError.into());
+        }
         #[cfg(unix)]
         if let Some(slots) = &self.workspace_slots {
             slots.check_external_mount(req.spec.workspace())?;
@@ -91,6 +95,7 @@ impl DockerWorkerProvider {
         if browser.is_none() {
             login_for_pull_secret(
                 &self.nats_url,
+                self.nats_creds_file.as_deref(),
                 &req.tenant,
                 req.spec.image(),
                 req.ttl_seconds,

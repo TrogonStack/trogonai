@@ -78,6 +78,11 @@ message Issue {
   uint64 updated_at_ms = 10 [features.field_presence = LEGACY_REQUIRED];
   uint64 reopened_at_ms = 11;
   IssueData data = 12 [features.field_presence = LEGACY_REQUIRED];
+  // Stable workflow step identity. Empty for issues written before configurable
+  // workflows; readers resolve the base status default in that case.
+  string workflow_step_id = 13;
+  // First entry into a started base status for the current work period.
+  uint64 started_at_ms = 14;
 }
 
 message Receipt {
@@ -89,6 +94,37 @@ message Applied {
   bytes fingerprint = 1 [features.field_presence = LEGACY_REQUIRED];
   string id = 2 [features.field_presence = LEGACY_REQUIRED];
   uint64 revision = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// TriageDecision is the single durable outcome of a triage entry.
+message TriageDecision {
+  string outcome = 1 [features.field_presence = LEGACY_REQUIRED];
+  string classification = 2;
+  string assignee = 3;
+  string reason = 4;
+  string duplicate_of = 5;
+  string decided_by = 6 [features.field_presence = LEGACY_REQUIRED];
+  uint64 decided_at_ms = 7 [features.field_presence = LEGACY_REQUIRED];
+  uint64 issue_revision = 8;
+  string idempotency_key = 9;
+}
+
+// TriageEntry belongs to a board's shared intake queue, not to one recipient.
+message TriageEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 3 [features.field_presence = LEGACY_REQUIRED];
+  string form_id = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint64 form_revision = 5 [features.field_presence = LEGACY_REQUIRED];
+  string submission_id = 6;
+  string rule_id = 7;
+  string requested_reviewer = 8;
+  string reviewer = 9;
+  string state = 10 [features.field_presence = LEGACY_REQUIRED];
+  uint64 snoozed_until_ms = 11;
+  uint64 created_at_ms = 12 [features.field_presence = LEGACY_REQUIRED];
+  uint64 updated_at_ms = 13 [features.field_presence = LEGACY_REQUIRED];
+  TriageDecision decision = 14;
 }
 
 message StatusDescriptor {
@@ -106,6 +142,50 @@ message StatusChange {
   StatusDescriptor to = 2 [features.field_presence = LEGACY_REQUIRED];
   string previous_state = 3;
   PreviousReason previous_state_reason = 4;
+  StatusStepDescriptor from_step = 5;
+  StatusStepDescriptor to_step = 6;
+}
+
+// A workflow step name as it was recorded at a transition. The base status
+// descriptor remains the compatibility contract for older clients.
+message StatusStepDescriptor {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string name = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint32 base_status = 3 [features.field_presence = LEGACY_REQUIRED];
+  string category = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint32 position = 5 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Workflow is the board-owned configurable workflow. Steps retain their stable
+// identity and recorded names after rename or retirement.
+message Workflow {
+  uint64 revision = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated WorkflowStep steps = 2;
+  repeated WorkflowDefault defaults = 3;
+  repeated WorkflowReference references = 4;
+}
+
+message WorkflowStep {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string name = 2 [features.field_presence = LEGACY_REQUIRED];
+  // Stable IssueStatus numeric value: 1 Backlog through 7 Duplicate.
+  uint32 base_status = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint32 position = 4 [features.field_presence = LEGACY_REQUIRED];
+  bool retired = 5 [features.field_presence = LEGACY_REQUIRED];
+  string replacement_id = 6;
+}
+
+message WorkflowDefault {
+  uint32 base_status = 1 [features.field_presence = LEGACY_REQUIRED];
+  string step_id = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// A durable reference to a step, such as an automation rule target. Reference
+// IDs are owned by the referring subsystem and are unique within the board.
+message WorkflowReference {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string kind = 2 [features.field_presence = LEGACY_REQUIRED];
+  string step_id = 3 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message DuplicateChange {
@@ -176,6 +256,7 @@ message TransferLock {
   string home = 4 [features.field_presence = LEGACY_REQUIRED];
   uint64 home_number = 5 [features.field_presence = LEGACY_REQUIRED];
   uint64 deadline_ms = 6 [features.field_presence = LEGACY_REQUIRED];
+  string destination_step_id = 7;
 }
 
 message TransferArrival {
@@ -223,6 +304,7 @@ message Transfer {
   string actor = 5 [features.field_presence = LEGACY_REQUIRED];
   string key = 6 [features.field_presence = LEGACY_REQUIRED];
   uint64 expected = 7;
+  string destination_step_id = 8;
 }
 
 message DeletedIssue {

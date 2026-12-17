@@ -9,12 +9,12 @@ use trogon_decider_nats_server::constants::{
 use trogon_decider_nats_server::{SubjectPrefix, find_detail};
 use trogon_decider_runtime::{CommandPrincipal, PrincipalId, PrincipalKind, ReadFrom, ReadStreamRequest, StreamRead};
 use trogon_scheduler::command_host::{ScheduleCommandHost, SubjectAccess};
+use trogon_scheduler::v1::delivery::nats_message::{LatestFromSubject, Source};
 use trogon_scheduler::{ScheduleOwner, connect_store, v1};
 use trogonai_proto::content::v1alpha1::Content;
 use trogonai_proto::decider::v1::{DecideRequest, DecideResponse};
 use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
 use uuid::Uuid;
-use v1::delivery::nats_message::{LatestFromSubject, Source};
 
 #[path = "support/nats.rs"]
 mod nats;

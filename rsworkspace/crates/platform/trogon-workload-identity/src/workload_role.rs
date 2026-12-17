@@ -4,4 +4,5 @@ pub enum WorkloadRole {
     Agent,
     Supervisor,
     Files,
+    LlmGateway,
 }

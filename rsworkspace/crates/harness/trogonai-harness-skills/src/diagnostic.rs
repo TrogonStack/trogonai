@@ -205,6 +205,17 @@ pub(crate) fn resource_segments(path: &str) -> impl Iterator<Item = &str> {
     path.split(['/', '\\']).filter(|segment| !segment.is_empty())
 }
 
+impl SkillDiagnosticCause {
+    /// Why a candidate was skipped and how to fix it, in the words the
+    /// discovery notice uses after "was skipped because".
+    #[must_use]
+    pub fn reason(self) -> String {
+        let mut out = String::new();
+        write_cause(&mut out, self);
+        out
+    }
+}
+
 impl SkillDiagnosticScope {
     /// The scope as it is written in a trace line.
     #[must_use]

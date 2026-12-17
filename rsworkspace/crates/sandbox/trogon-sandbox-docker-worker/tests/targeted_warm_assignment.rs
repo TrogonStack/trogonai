@@ -11,6 +11,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::DispatchSigner;
 
+mod cpu_limit_support;
 mod image_support;
 #[path = "targeted_process_support/snapshot.rs"]
 mod snapshot;
@@ -118,6 +119,9 @@ async fn event_barrier(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody() -> anyhow::Result<()> {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let nats = Nats::start().await?;
     let directory = tempfile::tempdir()?;
     let signer = targeted_process_support::signer()?;
@@ -283,31 +287,42 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
             let _ = targeted_warm_support::cleanup(&nats, &signer, assigned, &target.worker_id).await;
         }
     }
-    let stopped = worker.as_mut().map(Worker::stop).transpose();
-    let reconciled = native.finish().await;
-    let snapshot_cleaned = match &mut snapshot {
-        Some(snapshot) => snapshot.finish(&docker).await,
-        None => Ok(()),
-    };
-    let effects_stopped = effects.stop().await;
-    let state_directory = directory.path().to_owned();
-    let state_closed = directory.close();
-    stopped?;
-    let fallback = reconciled?;
-    snapshot_cleaned?;
-    effects_stopped?;
-    state_closed?;
-    ensure!(
-        !state_directory.exists(),
-        "owned initial-warm state temporary directory remains"
+    // A teardown failure is often only the consequence of a body failure, so the body's error is reported first and
+    // every teardown error follows it instead of replacing it.
+    let mut teardown = Teardown::default();
+    teardown.record("worker stop", worker.as_mut().map(Worker::stop).transpose());
+    let fallback = teardown.record("native reconciliation", native.finish().await);
+    teardown.record(
+        "snapshot fixture cleanup",
+        match &mut snapshot {
+            Some(snapshot) => snapshot.finish(&docker).await,
+            None => Ok(()),
+        },
     );
+    teardown.record("native event task", effects.stop().await);
+    let state_directory = directory.path().to_owned();
+    teardown.record(
+        "state directory removal",
+        directory.close().map_err(anyhow::Error::from),
+    );
+    if state_directory.exists() {
+        teardown.record::<()>(
+            "state directory removal",
+            Err(anyhow::anyhow!("owned initial-warm state temporary directory remains")),
+        );
+    }
+    let body = match observed {
+        Ok(result) => result,
+        Err(panic) => Err(anyhow::anyhow!(
+            "the fixture body panicked: {}",
+            panic_message(panic.as_ref())
+        )),
+    };
+    let fallback = fallback.unwrap_or(false);
+    let accepted = teardown.report(body)?;
     eprintln!(
         "initial assigned warm physical teardown: exact_worker_stopped=true native_event_task_joined=true state_temporary_directory_absent=true fallback_used={fallback}"
     );
-    let accepted = match observed {
-        Ok(result) => result?,
-        Err(_) => anyhow::bail!("the fixture body panicked"),
-    };
     ensure!(
         accepted,
         "initial signed assigned snapshot must adopt the exact proven warm CID and preserve current assignment, replay and cleanup custody"
@@ -317,4 +332,90 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
         "physical fixture reconciliation cannot promote initial assigned warm reuse acceptance"
     );
     Ok(())
+}
+
+/// Teardown errors of the fixture, kept apart from the body's result so that neither hides the other.
+#[derive(Default)]
+struct Teardown {
+    errors: Vec<String>,
+}
+
+impl Teardown {
+    fn record<T>(&mut self, step: &str, result: anyhow::Result<T>) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(error) => {
+                self.errors.push(format!("{step}: {error:#}"));
+                None
+            }
+        }
+    }
+
+    /// The body's value when everything succeeded; otherwise the body's own error first, then every teardown error.
+    fn report<T>(self, body: anyhow::Result<T>) -> anyhow::Result<T> {
+        match (body, self.errors.is_empty()) {
+            (Ok(value), true) => Ok(value),
+            (Ok(_), false) => Err(anyhow::anyhow!("fixture teardown failed: {}", self.errors.join("; "))),
+            (Err(error), true) => Err(anyhow::anyhow!("fixture body failed: {error:#}")),
+            (Err(error), false) => {
+                // One message, body first: the error printed at the end of a failed test shows only the outermost context.
+                Err(anyhow::anyhow!(
+                    "fixture body failed: {error:#}\nfixture teardown also failed: {}",
+                    self.errors.join("; ")
+                ))
+            }
+        }
+    }
+}
+
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
+    panic
+        .downcast_ref::<&str>()
+        .map(|message| (*message).to_owned())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "non-string panic payload".to_owned())
+}
+
+#[test]
+fn a_teardown_error_follows_the_body_error_instead_of_hiding_it() -> anyhow::Result<()> {
+    let mut teardown = Teardown::default();
+    teardown.record::<()>(
+        "native reconciliation",
+        Err(anyhow::anyhow!("refuses unregistered native")),
+    );
+    let Err(error) = teardown.report::<bool>(Err(anyhow::anyhow!("pool heartbeat never arrived"))) else {
+        anyhow::bail!("a failed body must fail the test");
+    };
+    let message = format!("{error:#}");
+    let body = message
+        .find("pool heartbeat never arrived")
+        .context("the body error is reported")?;
+    let teardown = message
+        .find("native reconciliation: refuses unregistered native")
+        .context("the teardown error is reported")?;
+    ensure!(body < teardown, "{message}");
+    Ok(())
+}
+
+#[test]
+fn a_clean_teardown_keeps_the_body_result_and_a_teardown_error_fails_a_passing_body() -> anyhow::Result<()> {
+    ensure!(Teardown::default().report(Ok(true))?);
+    let mut teardown = Teardown::default();
+    teardown.record::<()>("worker stop", Err(anyhow::anyhow!("worker still running")));
+    let Err(error) = teardown.report(Ok(true)) else {
+        anyhow::bail!("a teardown error must fail a passing body");
+    };
+    let message = format!("{error:#}");
+    ensure!(message.contains("worker stop: worker still running"), "{message}");
+    Ok(())
+}
+
+#[test]
+fn a_body_panic_message_is_kept() {
+    let formatted: Box<dyn std::any::Any + Send> = Box::new(String::from("custody mismatch 7"));
+    assert_eq!(panic_message(formatted.as_ref()), "custody mismatch 7");
+    let literal: Box<dyn std::any::Any + Send> = Box::new("plain");
+    assert_eq!(panic_message(literal.as_ref()), "plain");
+    let other: Box<dyn std::any::Any + Send> = Box::new(7_u8);
+    assert_eq!(panic_message(other.as_ref()), "non-string panic payload");
 }

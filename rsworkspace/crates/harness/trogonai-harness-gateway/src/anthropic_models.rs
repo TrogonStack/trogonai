@@ -16,7 +16,7 @@ use crate::stream_decode::bounded;
 
 mod constants;
 pub(crate) use constants::{DESCRIBE_TIMEOUT, MAX_PAGE_BYTES};
-use constants::{EFFORT_LEVELS, MAX_PAGES, PAGE_LIMIT};
+use constants::{EFFORT_LEVELS, MAX_PAGES, PAGE_LIMIT, RELEASE_DATE_DIGITS};
 
 /// One page of the listing: its models, and where the next page starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,11 +204,29 @@ pub async fn describe_model<T: HttpTransport>(
     };
     let row: Value =
         serde_json::from_str(&body).map_err(|_| CatalogFailureError::new(FailureCategory::MalformedResponse))?;
-    // The description must be of the model that was asked about.
-    if row.get("id").and_then(Value::as_str) != Some(model) {
+    if !row
+        .get("id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| describes(model, id))
+    {
         return Err(CatalogFailureError::new(FailureCategory::MalformedResponse));
     }
     Ok(Some(metadata_for(model, &row)))
+}
+
+/// Whether a description of `described` is one of the model `asked` names.
+///
+/// The API answers an alias with the dated release it points at:
+/// `claude-haiku-4-5` is described as `claude-haiku-4-5-20251001`. Any other
+/// id is some other model, whose limits and thinking would be wrong here.
+fn describes(asked: &str, described: &str) -> bool {
+    match described.strip_prefix(asked) {
+        Some("") => true,
+        Some(rest) => rest
+            .strip_prefix('-')
+            .is_some_and(|date| date.len() == RELEASE_DATE_DIGITS && date.bytes().all(|byte| byte.is_ascii_digit())),
+        None => false,
+    }
 }
 
 /// Everything one authenticated `GET` to the provider needs.

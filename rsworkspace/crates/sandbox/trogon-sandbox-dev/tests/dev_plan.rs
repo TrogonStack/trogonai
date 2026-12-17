@@ -56,6 +56,10 @@ fn plan_wires_every_process_to_the_same_nats() -> TestResult {
     assert!(!broker.env["SANDBOX_DISPATCH_SIGNING_KEY"].is_empty());
     assert!(worker.env["SANDBOX_DISPATCH_PUBLIC_KEYS"].starts_with("k1:"));
     assert_eq!(worker.env["SANDBOX_IMAGE"], "alpine:3.20");
+    assert_eq!(
+        worker.env["SANDBOX_EGRESS_PROXY_IMAGE"], "trogon-sandbox-egress-proxy:dev",
+        "the docker worker refuses to start without an egress proxy image"
+    );
     assert!(worker.env["SANDBOX_DOCKER_STATE_DIR"].ends_with("docker-worker"));
     assert!(
         gateway
@@ -81,6 +85,27 @@ fn every_plan_mints_a_fresh_dispatch_key() -> TestResult {
         first.services[0].env["SANDBOX_DISPATCH_SIGNING_KEY"],
         second.services[0].env["SANDBOX_DISPATCH_SIGNING_KEY"]
     );
+    Ok(())
+}
+
+#[test]
+fn the_docker_worker_gets_the_egress_proxy_image_that_was_asked_for() -> TestResult {
+    let args = args(&["--egress-proxy-image", "registry.example/egress:1"])?;
+    let plan = plan_for(&args, WorkerKind::Docker)?;
+    assert_eq!(
+        plan.services[1].env["SANDBOX_EGRESS_PROXY_IMAGE"],
+        "registry.example/egress:1"
+    );
+    Ok(())
+}
+
+#[test]
+fn other_workers_get_no_egress_proxy_image() -> TestResult {
+    let args = args(&["--agent-binary", "/opt/agent"])?;
+    for worker in [WorkerKind::Memory, WorkerKind::Subprocess] {
+        let plan = plan_for(&args, worker)?;
+        assert!(!plan.services[1].env.contains_key("SANDBOX_EGRESS_PROXY_IMAGE"));
+    }
     Ok(())
 }
 

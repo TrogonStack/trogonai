@@ -32,6 +32,7 @@ use trogonai_proto::connections::types::v1alpha1 as types;
 use trogonai_proto::google::rpc::{Code, Status};
 
 use crate::admin::{AdminAction, AdminAuthorizer, AdminContext, AdminError, AdminNamespace, AdminParent};
+use crate::authorization_attempts::{ConsentAction, ConsentContext, ConsentError};
 use crate::connection_control::{ConnectionAction, ConnectionAuthority, ConnectionAuthorizer, ConnectionControlError};
 use crate::transport::RequestAuthenticator;
 
@@ -781,8 +782,64 @@ impl<A: ActionAuthority> ConnectionAuthorizer for OperatorAdmission<A> {
         action: ConnectionAction,
         authority: &ConnectionAuthority,
     ) -> Result<(), ConnectionControlError> {
-        authority.require_project_owner()?;
+        authority.require_owner(context)?;
         self.authorize_project(context, action, &authority.resource_parent)
+    }
+}
+
+/// Explicit personal consent policy for `ConsentControl` with the trusted
+/// browser resolver. The resolver verifies the browser, method, release and
+/// ProviderApp. This policy separately checks live project access and owner.
+pub struct PersonalConsentAuthorizer<A>(OperatorAdmission<A>);
+
+impl<A: ActionAuthority> OperatorAdmission<A> {
+    pub fn personal_consent(self) -> PersonalConsentAuthorizer<A> {
+        PersonalConsentAuthorizer(self)
+    }
+}
+
+impl<A: ActionAuthority> crate::authorization_attempts::ConsentAuthorizer for PersonalConsentAuthorizer<A> {
+    fn authorize(
+        &self,
+        context: &ConsentContext,
+        action: ConsentAction,
+        parent: &types::ProjectResourceParent,
+        owner: Option<&types::ConnectionOwner>,
+    ) -> Result<(), ConsentError> {
+        if !matches!(action, ConsentAction::StartConnect | ConsentAction::Reconnect)
+            || context.tenant.is_empty()
+            || context.principal.is_empty()
+            || !match &self.0.tenant {
+                TenantBinding::Platform => false,
+                TenantBinding::Subject => true,
+                TenantBinding::Fixed(tenant) => tenant == &context.tenant,
+            }
+        {
+            return Err(ConsentError::PermissionDenied);
+        }
+        // Reconnect first checks the parent before loading the stored owner.
+        match owner.and_then(|value| value.owner.as_ref()) {
+            Some(types::connection_owner::Owner::Person(person))
+                if person
+                    .principal_id
+                    .as_option()
+                    .is_some_and(|id| id.value == context.principal) => {}
+            None if owner.is_none() && action == ConsentAction::Reconnect => {}
+            _ => return Err(ConsentError::PermissionDenied),
+        }
+        let context = AdminContext {
+            namespace: AdminNamespace::Tenant(context.tenant.clone()),
+            principal: context.principal.clone(),
+        };
+        let app = AdminParent::App(types::ProviderAppParent {
+            scope: Some(types::provider_app_parent::Scope::Project(Box::new(parent.clone()))),
+        });
+        self.0
+            .authorize(&context, AdminAction::ProvisionGrant, &app)
+            .map_err(|error| match error {
+                AdminError::Unavailable(message) => ConsentError::AuthorizationUnavailable(message),
+                _ => ConsentError::PermissionDenied,
+            })
     }
 }
 

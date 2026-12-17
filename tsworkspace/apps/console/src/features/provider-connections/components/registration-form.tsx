@@ -1,16 +1,25 @@
 import { useForm } from '@tanstack/react-form';
 import { Link } from '@tanstack/react-router';
 import {
+  AuthorizationScheme,
   OpenAiOutputLimitField,
   ProviderAccessScope,
   ProviderProtocol,
   ProviderRoutingEligibility,
 } from '@trogonai/proto';
-import { CircleAlertIcon, PlusIcon, SparklesIcon, Trash2Icon } from 'lucide-react';
+import { CircleAlertIcon, DownloadIcon, PlusIcon, SparklesIcon, Trash2Icon } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { FaultAlert } from '@/components/fault-alert';
-import { FieldError, FieldShell, SelectField, TextField, firstMessage, type SelectOption } from '@/components/field';
+import {
+  FieldError,
+  FieldShell,
+  SelectField,
+  TextField,
+  describedBy,
+  firstMessage,
+  type SelectOption,
+} from '@/components/field';
 import { ProviderAvatar } from '@/components/provider-avatar';
 import { SpotlightSurface } from '@/components/spotlight-card';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -23,10 +32,13 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import { Segmented, type SegmentedOption } from '@/components/ui/segmented';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 
+import { useProviderConnectionsClient } from '../context';
+import { readCustodyReference } from '../domain/custody-reference-import';
 import type { RegistrationDraft } from '../domain/draft';
 import {
   accessScopeLabels,
@@ -36,6 +48,7 @@ import {
   selectableOutputLimits,
   selectableProtocols,
 } from '../domain/labels';
+import { encodeProviderRegistration } from '../domain/registration-export';
 import { endpointHost } from '../domain/view';
 import { withProtocolAuthorization } from '../forms/binding';
 import { applyPreset, presets, type Preset } from '../forms/presets';
@@ -48,6 +61,7 @@ import {
   type RegistrationFormValues,
 } from '../forms/registration';
 import { BindingFields } from './binding-fields';
+import { credentialScope, CustodyCredentialPicker } from './custody-credential-picker';
 
 const accessScopeOptions: readonly SegmentedOption<string>[] = [
   ProviderAccessScope.MANAGED,
@@ -78,6 +92,24 @@ const sections = [
   { id: 'binding', label: 'Binding' },
   { id: 'profile', label: 'Profile' },
 ] as const;
+
+type RegistrationAction = 'register' | 'download';
+
+function managedBearerScope(
+  values: Pick<
+    RegistrationFormValues,
+    'accessScope' | 'endpointKind' | 'parentNodeId' | 'providerId' | 'baseUrl' | 'binding'
+  >,
+) {
+  if (
+    values.accessScope === ProviderAccessScope.MANAGED &&
+    values.endpointKind === 'network' &&
+    values.binding.authenticationKind === 'stored-api-key' &&
+    values.binding.authorization === AuthorizationScheme.BEARER_TOKEN
+  ) {
+    return credentialScope(values.parentNodeId, values.providerId, values.baseUrl);
+  }
+}
 
 interface RegistrationFormProps {
   onSubmit: (draft: RegistrationDraft) => Promise<unknown>;
@@ -289,6 +321,11 @@ export function RegistrationForm({
   initialValues = emptyRegistrationValues,
   initialPreset,
 }: RegistrationFormProps) {
+  const client = useProviderConnectionsClient();
+  const [operatorError, setOperatorError] = useState<string>();
+  const [importError, setImportError] = useState<string>();
+  const [importedReference, setImportedReference] = useState<string>();
+  const importState = useRef<{ generation: number; reference?: string }>({ generation: 0 });
   const [presetKey, setPresetKey] = useState(initialPreset?.key ?? '');
   const schemePicked = useRef(false);
   const [defaultValues, setDefaultValues] = useState(() =>
@@ -298,12 +335,112 @@ export function RegistrationForm({
   const form = useForm({
     defaultValues,
     validators: { onChange: registrationFormSchema },
-    onSubmit: async ({ value }) => {
+    onSubmitMeta: { action: 'register' as RegistrationAction },
+    onSubmit: async ({ value, meta, formApi }) => {
       const parsed = registrationFormSchema.safeParse(value);
       if (!parsed.success) return;
-      await onSubmit(toRegistrationDraft(parsed.data));
+      const draft = toRegistrationDraft(parsed.data);
+      const binding = draft.binding.authentication;
+      const selectedImport = binding.kind === 'stored-api-key' && binding.secretRef === importState.current.reference;
+      const importGeneration = importState.current.generation;
+      if (selectedImport && meta.action === 'register' && !client.listEligibleCredentials) {
+        setOperatorError('Download the provider registration to use the imported custody reference.');
+        return;
+      }
+      if (
+        !(selectedImport && meta.action === 'download') &&
+        client.listEligibleCredentials &&
+        draft.accessScope === ProviderAccessScope.MANAGED &&
+        draft.endpoint.kind === 'network' &&
+        binding.kind === 'stored-api-key'
+      ) {
+        const scope = credentialScope(draft.parentNodeId, draft.providerId, draft.endpoint.baseUrl);
+        try {
+          const eligible = scope ? await client.listEligibleCredentials(scope) : [];
+          if (!eligible.some(({ secretRef }) => secretRef === binding.secretRef)) {
+            setOperatorError('Select an eligible custody credential for this endpoint.');
+            return;
+          }
+        } catch {
+          setOperatorError('Eligible credentials are unavailable. Try again.');
+          return;
+        }
+      }
+
+      if (meta.action === 'download') {
+        try {
+          const bytes = await encodeProviderRegistration(draft);
+          if (
+            selectedImport &&
+            (importState.current.generation !== importGeneration ||
+              formApi.state.values.binding.secretRef !== importState.current.reference)
+          ) {
+            setOperatorError('The custody reference changed. Select the credential again before downloading.');
+            return;
+          }
+          const href = URL.createObjectURL(new Blob([Uint8Array.from(bytes)], { type: 'application/protobuf' }));
+          const link = document.createElement('a');
+          link.href = href;
+          link.download = 'provider-registration.binpb';
+          document.body.append(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(href), 0);
+        } catch (error) {
+          setOperatorError(
+            error instanceof Error ? error.message : 'The provider registration could not be downloaded.',
+          );
+        }
+        return;
+      }
+
+      await onSubmit(draft);
     },
   });
+
+  useEffect(() => {
+    let scopeKey = JSON.stringify(managedBearerScope(form.state.values));
+    const subscription = form.store.subscribe(({ values }) => {
+      const nextScopeKey = JSON.stringify(managedBearerScope(values));
+      if (nextScopeKey === scopeKey) return;
+      scopeKey = nextScopeKey;
+
+      const { generation, reference } = importState.current;
+      importState.current = { generation: generation + 1 };
+      setImportedReference(undefined);
+      setImportError(undefined);
+      if (reference && values.binding.secretRef === reference) {
+        form.setFieldValue('binding', { ...values.binding, secretRef: '' });
+      }
+    });
+    return () => {
+      subscription.unsubscribe();
+      importState.current.generation += 1;
+    };
+  }, [form]);
+
+  const importCredential = async (file: File) => {
+    const scope = managedBearerScope(form.state.values);
+    if (!scope) return;
+    const generation = ++importState.current.generation;
+    setImportError(undefined);
+    try {
+      const reference = await readCustodyReference(file, scope);
+      if (generation !== importState.current.generation) return;
+      importState.current.reference = reference;
+      setImportedReference(reference);
+      form.setFieldValue('binding', { ...form.state.values.binding, secretRef: reference });
+    } catch (error) {
+      if (generation === importState.current.generation) {
+        setImportError(error instanceof Error ? error.message : 'The custody reference file could not be opened.');
+      }
+    }
+  };
+
+  const submit = (action: RegistrationAction) => {
+    setOperatorError(undefined);
+    void form.handleSubmit({ action });
+  };
 
   const choosePreset = (preset: Preset | undefined) => {
     setPresetKey(preset?.key ?? '');
@@ -324,13 +461,24 @@ export function RegistrationForm({
       onSubmit={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        void form.handleSubmit();
+        submit('register');
       }}
     >
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-[10rem_minmax(0,1fr)]">
         <SectionNav />
         <div className="flex min-w-0 flex-col gap-5">
           <FaultAlert error={submitError} title="The registration was rejected" />
+          {client.mode === 'demo' ? (
+            <p className="text-muted-foreground text-sm">
+              Register connection saves a demo entry. Download provider registration creates a file for the Model Access
+              CLI.
+            </p>
+          ) : null}
+          {operatorError ? (
+            <p role="alert" className="text-danger-ink text-sm">
+              {operatorError}
+            </p>
+          ) : null}
 
           <Section
             id="preset"
@@ -665,21 +813,74 @@ export function RegistrationForm({
                 binding: state.values.binding,
                 accessScope: state.values.accessScope,
                 endpointKind: state.values.endpointKind,
+                parentNodeId: state.values.parentNodeId,
+                providerId: state.values.providerId,
+                baseUrl: state.values.baseUrl,
                 attempted: state.submissionAttempts > 0,
               })}
             >
-              {({ binding, accessScope, endpointKind, attempted }) => (
-                <BindingFields
-                  idPrefix="initial"
-                  value={binding}
-                  context={{ accessScope, endpointKind }}
-                  showErrors={attempted}
-                  onChange={(next) => {
-                    if (next.authorization !== binding.authorization) schemePicked.current = true;
-                    form.setFieldValue('binding', next);
-                  }}
-                />
-              )}
+              {({ binding, accessScope, endpointKind, parentNodeId, providerId, baseUrl, attempted }) => {
+                const importScope = managedBearerScope({
+                  binding,
+                  accessScope,
+                  endpointKind,
+                  parentNodeId,
+                  providerId,
+                  baseUrl,
+                });
+                const importId = 'initial-custody-reference-file';
+                const importHint =
+                  importedReference && binding.secretRef === importedReference
+                    ? 'Imported custody reference selected for provider registration.'
+                    : 'Choose a provider custody reference file for this connection.';
+                return (
+                  <>
+                    <BindingFields
+                      idPrefix="initial"
+                      value={binding}
+                      context={{ accessScope, endpointKind }}
+                      showErrors={attempted}
+                      credentialSelection={
+                        client.listEligibleCredentials &&
+                        accessScope === ProviderAccessScope.MANAGED &&
+                        endpointKind === 'network' &&
+                        binding.authenticationKind === 'stored-api-key'
+                          ? (error) => (
+                              <CustodyCredentialPicker
+                                id="initial-custody-credential"
+                                scope={credentialScope(parentNodeId, providerId, baseUrl)}
+                                value={binding.secretRef}
+                                importedReference={importScope ? importedReference : undefined}
+                                error={error}
+                                onChange={(secretRef) => form.setFieldValue('binding', { ...binding, secretRef })}
+                              />
+                            )
+                          : undefined
+                      }
+                      onChange={(next) => {
+                        if (next.authorization !== binding.authorization) schemePicked.current = true;
+                        form.setFieldValue('binding', next);
+                      }}
+                    />
+                    {importScope ? (
+                      <FieldShell id={importId} label="Import custody reference" hint={importHint} error={importError}>
+                        <Input
+                          id={importId}
+                          type="file"
+                          accept=".json,application/json"
+                          aria-describedby={describedBy(importId, importError, importHint)}
+                          aria-invalid={importError ? true : undefined}
+                          onChange={(event) => {
+                            const file = event.currentTarget.files?.[0];
+                            event.currentTarget.value = '';
+                            if (file) void importCredential(file);
+                          }}
+                        />
+                      </FieldShell>
+                    ) : null}
+                  </>
+                );
+              }}
             </form.Subscribe>
           </Section>
 
@@ -772,9 +973,21 @@ export function RegistrationForm({
           </Link>
           <form.Subscribe selector={(state) => state.isSubmitting}>
             {(submitting) => (
-              <Button type="submit" size="lg" disabled={submitting}>
-                {submitting ? 'Registering...' : 'Register connection'}
-              </Button>
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  disabled={submitting}
+                  onClick={() => submit('download')}
+                >
+                  <DownloadIcon data-icon="inline-start" />
+                  Download provider registration
+                </Button>
+                <Button type="submit" size="lg" disabled={submitting}>
+                  {submitting ? 'Submitting...' : 'Register connection'}
+                </Button>
+              </>
             )}
           </form.Subscribe>
         </div>

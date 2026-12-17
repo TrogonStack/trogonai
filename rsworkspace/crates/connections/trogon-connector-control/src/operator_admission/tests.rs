@@ -5,6 +5,7 @@ use trogonai_proto::connections::types::v1alpha1 as types;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 
 use super::*;
+use crate::authorization_attempts::ConsentAuthorizer as _;
 
 const TENANT: &str = "tenant-a";
 const PROJECT: &str = "project-1";
@@ -780,6 +781,88 @@ fn connection_control_requires_live_membership_in_the_exact_owner_project() {
         withdrawn.authorize_owner(&context, ConnectionAction::ReadStatus, &authority),
         Err(ConnectionControlError::PermissionDenied)
     );
+}
+
+#[test]
+fn personal_owner_checks_keep_live_project_access_and_restrict_consent_actions() {
+    let parent = types::ProjectResourceParent {
+        project_id: ProjectId {
+            value: PROJECT.to_owned(),
+        }
+        .into(),
+    };
+    let person = |id: &str| types::ConnectionOwner {
+        owner: Some(types::connection_owner::Owner::Person(Box::new(types::PersonOwner {
+            principal_id: types::PrincipalId { value: id.to_owned() }.into(),
+        }))),
+    };
+    let context = tenant_context(TENANT, "alice");
+    let consent = ConsentContext {
+        tenant: TENANT.to_owned(),
+        principal: context.principal.clone(),
+    };
+    let own = ConnectionAuthority {
+        resource_parent: parent.clone(),
+        owner: person("alice"),
+    };
+    let other = ConnectionAuthority {
+        resource_parent: parent.clone(),
+        owner: person("bob"),
+    };
+    let gate = |access: bool| {
+        let facts = admission_facts(TENANT, person_fact(TENANT, "alice"));
+        admission(FixtureAuthority::new(
+            facts.clone(),
+            AuthorityFacts {
+                project: Some(project_fact(TENANT, PROJECT)),
+                grants: if access {
+                    BTreeSet::from([AuthorityGrant::ProjectAccess {
+                        tenant: TENANT.to_owned(),
+                        project: PROJECT.to_owned(),
+                    }])
+                } else {
+                    BTreeSet::new()
+                },
+                admission: facts,
+            },
+        ))
+    };
+    for action in [ConnectionAction::ReadStatus, ConnectionAction::Disconnect] {
+        assert_eq!(gate(true).authorize_owner(&context, action, &own), Ok(()));
+        assert_eq!(
+            gate(true).authorize_owner(&context, action, &other),
+            Err(ConnectionControlError::PermissionDenied)
+        );
+        assert_eq!(
+            gate(false).authorize_owner(&context, action, &own),
+            Err(ConnectionControlError::PermissionDenied)
+        );
+    }
+    let live = gate(true).personal_consent();
+    let withdrawn = gate(false).personal_consent();
+    for action in [ConsentAction::StartConnect, ConsentAction::Reconnect] {
+        assert!(live.authorize(&consent, action, &parent, Some(&own.owner)).is_ok());
+        assert!(matches!(
+            live.authorize(&consent, action, &parent, Some(&other.owner)),
+            Err(ConsentError::PermissionDenied)
+        ));
+        assert!(matches!(
+            withdrawn.authorize(&consent, action, &parent, Some(&own.owner)),
+            Err(ConsentError::PermissionDenied)
+        ));
+    }
+    assert!(
+        live.authorize(&consent, ConsentAction::Reconnect, &parent, None)
+            .is_ok()
+    );
+    assert!(matches!(
+        live.authorize(&consent, ConsentAction::StartConnect, &parent, None),
+        Err(ConsentError::PermissionDenied)
+    ));
+    assert!(matches!(
+        live.authorize(&consent, ConsentAction::CancelConnect, &parent, Some(&own.owner)),
+        Err(ConsentError::PermissionDenied)
+    ));
 }
 
 #[test]

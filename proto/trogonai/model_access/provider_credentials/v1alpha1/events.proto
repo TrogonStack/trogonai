@@ -1,0 +1,19 @@
+edition = "2024";
+
+package trogonai.model_access.provider_credentials.v1alpha1;
+
+// Reserves a scoped credential before the create-only custody write.
+// Only opaque identifiers enter the stream. The key stays in custody.
+message ProviderCredentialWriteRequested {
+  string owner_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string credential_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string tenant = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Records the confirmed custody version eligible for authorized release.
+message ProviderCredentialActivated {
+  string owner_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string credential_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string tenant = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint64 version = 4 [features.field_presence = LEGACY_REQUIRED];
+}

@@ -405,7 +405,9 @@ async fn recheck_key<K: KeyPolicy>(key_policy: &K, request: &KeyPolicyRequest) -
 
 fn map_store_error(error: SecretStoreError) -> RefreshProfileError {
     match error {
-        SecretStoreError::Missing { .. } | SecretStoreError::Unreadable { .. } => RefreshProfileError::Denied,
+        SecretStoreError::Missing { .. }
+        | SecretStoreError::Unreadable { .. }
+        | SecretStoreError::StaticVersionMismatch => RefreshProfileError::Denied,
         SecretStoreError::BackendUnavailable { .. } => RefreshProfileError::Unavailable,
         SecretStoreError::Unwritable { .. } | SecretStoreError::InvalidGenerated { .. } => RefreshProfileError::Invalid,
     }

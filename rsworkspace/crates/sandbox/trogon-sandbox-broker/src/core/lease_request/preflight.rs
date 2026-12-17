@@ -1,5 +1,21 @@
 use super::*;
 
+/// The grant that hands `record`'s lease back to a named request that found it
+/// already holding the name.
+fn existing_grant(record: &LeaseRecord) -> LeaseGranted {
+    LeaseGranted {
+        entity_id: None,
+        operation_id: None,
+        lease_id: record.lease_id.clone(),
+        provider: record.provider,
+        sandbox_id: record.sandbox_id.clone(),
+        evidence_subject: subjects::evidence_subject(&record.lease_id),
+        deadline: record.deadline,
+        created: LeaseCreation::Existing,
+        capabilities: Vec::new(),
+    }
+}
+
 impl BrokerCore {
     pub(in crate::core) async fn check_existing_guest(
         &self,
@@ -116,6 +132,20 @@ impl BrokerCore {
             return Err(denied());
         }
         Ok(current)
+    }
+
+    /// Hands a running lease back to a request for its name, after the checks
+    /// that make it a fit for this request. Preflight and the name claim both
+    /// find running holders, and both answer through here.
+    pub(super) async fn reconnect_running_holder(&self, req: &LeaseRequest, record: &LeaseRecord) -> LeaseResponse {
+        if let Err(denied) = self.check_existing_guest(req, record).await {
+            return denied;
+        }
+        let mut granted = existing_grant(record);
+        match self.entity_stamp_existing(req, &mut granted).await {
+            Ok(()) => LeaseResponse::Granted(granted),
+            Err(error) => LeaseResponse::Denied(error),
+        }
     }
 
     pub(in crate::core) async fn reuse_attempt_response(
@@ -281,28 +311,13 @@ impl BrokerCore {
                             && record.lease_id == existing_lease_id
                             && !self.purge_pending(&existing_lease_id).await =>
                     {
-                        self.check_existing_guest(req, &record).await?;
                         info!(
                             tenant = %req.tenant,
                             name = %name,
                             lease_id = %existing_lease_id,
                             "named lease reconnect: returning existing running lease"
                         );
-                        let mut granted = LeaseGranted {
-                            entity_id: None,
-                            operation_id: None,
-                            lease_id: existing_lease_id,
-                            provider: record.provider,
-                            sandbox_id: record.sandbox_id.clone(),
-                            evidence_subject: subjects::evidence_subject(&record.lease_id),
-                            deadline: record.deadline,
-                            created: LeaseCreation::Existing,
-                            capabilities: Vec::new(),
-                        };
-                        if let Err(e) = self.entity_stamp_existing(req, &mut granted).await {
-                            return Err(LeaseResponse::Denied(e));
-                        }
-                        return Err(LeaseResponse::Granted(granted));
+                        return Err(self.reconnect_running_holder(req, &record).await);
                     }
                     // A paused or dormant holder keeps its name: the request
                     // gets what a verb on it would, before any quota is taken,

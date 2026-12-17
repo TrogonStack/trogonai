@@ -48,7 +48,7 @@ pub async fn launch_until(args: WorkerArgs, mode: AuthorityMode, stop: Cancellat
     {
         return Err(LaunchError::WorkerIdMismatch);
     }
-    let client = nats_connect::connect(&args.nats_url).await?;
+    let client = nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref()).await?;
     Ok(SpaceWorker::new(client, provider, AuthorityConfig::new(mode))
         .run(stop)
         .await?)

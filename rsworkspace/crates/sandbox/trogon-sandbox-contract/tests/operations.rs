@@ -143,6 +143,21 @@ fn quota_steps_round_trip_each_variant() -> TestResult {
         "reservation": reservation(),
         "error": { "kind": "lease_not_found", "lease_id": "lease-1" },
     }))?;
+    let reconnecting = canonical::<CreateQuotaStep>(json!({
+        "step": "reconnecting",
+        "reservation": reservation(),
+        "grant": {
+            "lease_id": "lease-2",
+            "provider": "mock",
+            "sandbox_id": "sandbox-2",
+            "evidence_subject": "evidence.lease-2",
+            "deadline": time(1),
+            "created": false,
+        },
+    }))?;
+    assert!(
+        matches!(reconnecting, CreateQuotaStep::Reconnecting { grant, .. } if grant.lease_id.as_str() == "lease-2")
+    );
     canonical::<CreateQuotaStep>(json!({ "step": "counted" }))?;
     Ok(())
 }

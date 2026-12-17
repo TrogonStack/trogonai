@@ -66,3 +66,115 @@ fn model_request_requires_its_own_operator_settings() {
         .is_err()
     );
 }
+
+#[test]
+fn provider_connection_mutations_require_command_identity_and_positive_revision() {
+    let prefix = [
+        "trogon-provider-gateway",
+        "provider-connection",
+        "--settings",
+        "route.toml",
+    ];
+    let revoke = ["revoke", "--expected-revision", "7"];
+    assert!(Cli::try_parse_from(prefix.into_iter().chain(revoke)).is_err());
+
+    let command_id = uuid::Uuid::new_v4().to_string();
+    let arguments = ["--command-id", command_id.as_str()];
+    let cli = Cli::try_parse_from(prefix.into_iter().chain(revoke).chain(arguments)).unwrap();
+    let Some(super::Command::ProviderConnection {
+        settings,
+        operation:
+            super::ProviderConnectionOperation::Revoke {
+                expected_revision,
+                command_id: parsed_id,
+            },
+    }) = cli.command
+    else {
+        panic!("expected a scoped revoke command");
+    };
+    assert_eq!(settings, Path::new("route.toml"));
+    assert_eq!(expected_revision.get(), 7);
+    assert_eq!(parsed_id.to_string(), command_id);
+
+    let zero = ["revoke", "--expected-revision", "0"];
+    assert!(Cli::try_parse_from(prefix.into_iter().chain(zero).chain(arguments)).is_err());
+}
+
+#[test]
+fn console_requires_a_dedicated_origin_issuer_client_and_tenant() {
+    let args = [
+        "trogon-provider-gateway",
+        "serve-provider-console",
+        "--origin",
+        "https://console.example",
+        "--issuer",
+        "https://login.example",
+        "--client-id",
+        "console",
+        "--port",
+        "8081",
+        "--tenant",
+        "account",
+    ];
+    assert!(Cli::try_parse_from(&args[..10]).is_err());
+    let cli = Cli::try_parse_from(args).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(super::Command::ServeProviderConsole { port: 8081, .. })
+    ));
+}
+
+#[test]
+fn status_reader_requires_a_dedicated_access_file() {
+    let args = ["trogon-provider-gateway", "serve-provider-connection-status"];
+    assert!(Cli::try_parse_from(args).is_err());
+    let cli = Cli::try_parse_from(args.into_iter().chain(["--access", "connections.toml"])).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(super::Command::ServeProviderConnectionStatus { access }) if access == Path::new("connections.toml")
+    ));
+}
+
+#[test]
+fn revocation_writer_requires_an_explicit_policy_file() {
+    let args = ["trogon-provider-gateway", "serve-provider-revocations"];
+    assert!(Cli::try_parse_from(args).is_err());
+    let cli = Cli::try_parse_from(args.into_iter().chain(["--access", "revocations.toml"])).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(super::Command::ServeProviderRevocations { access }) if access == Path::new("revocations.toml")
+    ));
+}
+
+#[test]
+fn registration_writer_requires_an_explicit_policy_file() {
+    let args = ["trogon-provider-gateway", "serve-provider-registrations"];
+    assert!(Cli::try_parse_from(args).is_err());
+    let cli = Cli::try_parse_from(args.into_iter().chain(["--access", "registrations.toml"])).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(super::Command::ServeProviderRegistrations { access }) if access == Path::new("registrations.toml")
+    ));
+}
+
+#[test]
+fn validation_writer_requires_an_explicit_policy_file() {
+    let args = ["trogon-provider-gateway", "serve-provider-validations"];
+    assert!(Cli::try_parse_from(args).is_err());
+    let cli = Cli::try_parse_from(args.into_iter().chain(["--access", "validations.toml"])).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(super::Command::ServeProviderValidations { access }) if access == Path::new("validations.toml")
+    ));
+}
+
+#[test]
+fn activation_writer_requires_an_explicit_policy_file() {
+    let args = ["trogon-provider-gateway", "serve-provider-activations"];
+    assert!(Cli::try_parse_from(args).is_err());
+    let cli = Cli::try_parse_from(args.into_iter().chain(["--access", "activations.toml"])).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(super::Command::ServeProviderActivations { access }) if access == Path::new("activations.toml")
+    ));
+}

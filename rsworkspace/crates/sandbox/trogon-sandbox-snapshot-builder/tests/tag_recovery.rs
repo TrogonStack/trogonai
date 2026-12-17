@@ -796,3 +796,45 @@ async fn a_release_with_an_out_of_range_retention_is_dropped_without_export() ->
     assert!(capture.get(&refused.lease_id).await?.is_none());
     builder.stop().await
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unconfirmed_accounting_on_a_release_without_a_tag_is_not_reported_as_a_tag_failure() -> TestResult {
+    tokio::time::timeout(Duration::from_secs(30), untagged_unconfirmed_scenario()).await?
+}
+
+async fn untagged_unconfirmed_scenario() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let nats = server.client().await;
+    let js = jetstream::new(nats.clone());
+    let receipt = fixture_receipt('a')?;
+    let _exporter = fake_exporter(nats.clone(), {
+        let receipt = receipt.clone();
+        move |_| receipt.clone()
+    })
+    .await?;
+    nats.flush().await?;
+
+    // No accounting responder runs, so the broker never confirms the publication.
+    let metrics = fresh_metrics()?;
+    let mut builder = RunningBuilder::start(SnapshotBuilder::connect(fixture_config(&server), metrics.clone()).await?);
+    let event = fixture_release("untagged-unconfirmed", 100, None)?;
+    publish_release(&nats, &event).await?;
+    wait_capture(&capture_store(&js).await?, &event.lease_id).await?;
+
+    let failures = |reason| metrics.failed_total.with_label_values(&[reason]).get();
+    eventually(Duration::from_secs(5), || async {
+        Ok(failures("accounting_unconfirmed") + failures("tag_not_moved") > 0)
+    })
+    .await?;
+    assert_eq!(
+        failures("tag_not_moved"),
+        0,
+        "the release asked for no tag, so no tag can have failed to move"
+    );
+    assert_eq!(
+        failures("accounting_unconfirmed"),
+        1,
+        "the unconfirmed accounting is still reported"
+    );
+    builder.stop().await
+}
