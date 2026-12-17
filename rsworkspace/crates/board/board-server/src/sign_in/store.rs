@@ -1,0 +1,204 @@
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use async_nats::jetstream::{self, kv};
+use buffa::Message as _;
+use trogon_decider_nats::ensure_bucket;
+use trogonai_proto::board::sign_in::state_v1::{BrowserSession, SignInTransaction};
+
+use super::constants::{MAX_SESSION_LIFETIME, SESSIONS_BUCKET, TRANSACTION_LIFETIME, TRANSACTIONS_BUCKET};
+use super::return_to::ReturnTo;
+use super::secrets::{CodeVerifier, Nonce, OAuthState, SessionId};
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("sign-in store unavailable")]
+    Unavailable(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("system clock unavailable")]
+    Clock,
+    #[error("random source unavailable")]
+    Random,
+}
+
+fn unavailable(error: impl std::error::Error + Send + Sync + 'static) -> StoreError {
+    StoreError::Unavailable(Box::new(error))
+}
+
+pub(crate) fn now_ms() -> Result<u64, StoreError> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|now| u64::try_from(now.as_millis()).ok())
+        .ok_or(StoreError::Clock)
+}
+
+pub(crate) fn after(lifetime: Duration) -> Result<u64, StoreError> {
+    let lifetime = u64::try_from(lifetime.as_millis()).map_err(|_| StoreError::Clock)?;
+    now_ms()?.checked_add(lifetime).ok_or(StoreError::Clock)
+}
+
+/// The verified identity behind a browser session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionIdentity {
+    pub issuer: String,
+    pub subject: String,
+    pub caller_id: String,
+    pub display_name: Option<String>,
+    pub expires_at_ms: u64,
+}
+
+/// Browser sessions in a JetStream KV bucket, shared by every Board replica.
+#[derive(Clone)]
+pub struct BrowserSessions {
+    kv: kv::Store,
+    issuer: String,
+    tenant: String,
+}
+
+impl BrowserSessions {
+    pub async fn open(js: &jetstream::Context, issuer: &str, tenant: &str) -> anyhow::Result<Self> {
+        let kv = ensure_bucket(
+            js,
+            kv::Config {
+                bucket: SESSIONS_BUCKET.into(),
+                history: 1,
+                max_age: MAX_SESSION_LIFETIME,
+                ..Default::default()
+            },
+        )
+        .await?;
+        Ok(Self {
+            kv,
+            issuer: issuer.to_owned(),
+            tenant: tenant.to_owned(),
+        })
+    }
+
+    /// Starts a session for an identity the callback has already verified.
+    pub async fn create(&self, identity: &SessionIdentity) -> Result<SessionId, StoreError> {
+        let id = SessionId::generate().map_err(|_| StoreError::Random)?;
+        let record = BrowserSession {
+            issuer: identity.issuer.clone(),
+            subject: identity.subject.clone(),
+            tenant: self.tenant.clone(),
+            caller_id: identity.caller_id.clone(),
+            display_name: identity.display_name.clone(),
+            expires_at_ms: identity.expires_at_ms,
+        };
+        self.kv
+            .create(id.storage_key(), record.encode_to_vec().into())
+            .await
+            .map_err(unavailable)?;
+        Ok(id)
+    }
+
+    /// The live identity behind `id`, or `None` for an unknown, expired or foreign session.
+    pub async fn resolve(&self, id: &SessionId) -> Result<Option<SessionIdentity>, StoreError> {
+        let Some(bytes) = self.kv.get(id.storage_key()).await.map_err(unavailable)? else {
+            return Ok(None);
+        };
+        let Ok(record) = BrowserSession::decode_from_slice(&bytes) else {
+            tracing::warn!("discarding an undecodable browser session");
+            return Ok(None);
+        };
+        if record.issuer != self.issuer || record.tenant != self.tenant {
+            return Ok(None);
+        }
+        if record.expires_at_ms <= now_ms()? {
+            let _ = self.kv.delete(id.storage_key()).await;
+            return Ok(None);
+        }
+        Ok(Some(SessionIdentity {
+            issuer: record.issuer,
+            subject: record.subject,
+            caller_id: record.caller_id,
+            display_name: record.display_name,
+            expires_at_ms: record.expires_at_ms,
+        }))
+    }
+
+    pub(crate) async fn revoke(&self, id: &SessionId) -> Result<(), StoreError> {
+        self.kv.delete(id.storage_key()).await.map_err(unavailable)
+    }
+}
+
+/// A sign-in that has left for the IdP and not come back yet.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingSignIn {
+    pub(crate) binding_digest: Vec<u8>,
+    pub(crate) verifier: CodeVerifier,
+    pub(crate) nonce: Nonce,
+    pub(crate) return_to: ReturnTo,
+    pub(crate) expires_at_ms: u64,
+}
+
+#[derive(Clone)]
+pub(crate) struct Transactions {
+    kv: kv::Store,
+}
+
+impl Transactions {
+    pub(crate) async fn open(js: &jetstream::Context) -> anyhow::Result<Self> {
+        let kv = ensure_bucket(
+            js,
+            kv::Config {
+                bucket: TRANSACTIONS_BUCKET.into(),
+                history: 1,
+                max_age: TRANSACTION_LIFETIME,
+                ..Default::default()
+            },
+        )
+        .await?;
+        Ok(Self { kv })
+    }
+
+    pub(crate) async fn begin(&self, state: &OAuthState, pending: &PendingSignIn) -> Result<(), StoreError> {
+        let record = SignInTransaction {
+            browser_binding_digest: pending.binding_digest.clone(),
+            code_verifier: pending.verifier.expose().to_owned(),
+            nonce: pending.nonce.expose().to_owned(),
+            return_to: pending.return_to.as_str().to_owned(),
+            expires_at_ms: pending.expires_at_ms,
+        };
+        self.kv
+            .create(state.storage_key(), record.encode_to_vec().into())
+            .await
+            .map_err(unavailable)?;
+        Ok(())
+    }
+
+    /// Consumes the transaction for `state`. Only the first caller gets it, so a replayed state finds nothing.
+    pub(crate) async fn take(&self, state: &OAuthState) -> Result<Option<PendingSignIn>, StoreError> {
+        let key = state.storage_key();
+        let Some(entry) = self.kv.entry(key.as_str()).await.map_err(unavailable)? else {
+            return Ok(None);
+        };
+        if entry.operation != kv::Operation::Put {
+            return Ok(None);
+        }
+        if self
+            .kv
+            .delete_expect_revision(&key, Some(entry.revision))
+            .await
+            .is_err()
+        {
+            return Ok(None);
+        }
+        let Ok(record) = SignInTransaction::decode_from_slice(&entry.value) else {
+            return Ok(None);
+        };
+        let (Some(verifier), Some(nonce)) = (CodeVerifier::parse(&record.code_verifier), Nonce::parse(&record.nonce))
+        else {
+            return Ok(None);
+        };
+        if record.expires_at_ms <= now_ms()? {
+            return Ok(None);
+        }
+        Ok(Some(PendingSignIn {
+            binding_digest: record.browser_binding_digest,
+            verifier,
+            nonce,
+            return_to: ReturnTo::parse_or_default(Some(&record.return_to)),
+            expires_at_ms: record.expires_at_ms,
+        }))
+    }
+}

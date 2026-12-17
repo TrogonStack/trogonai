@@ -17,6 +17,7 @@ pub mod nats_connection;
 mod preview;
 pub mod reactors;
 pub mod rpc;
+pub mod sign_in;
 pub mod telemetry;
 pub mod transport;
 mod vercel_reads;
@@ -52,14 +53,18 @@ impl Gateway {
     }
 
     async fn resolve_caller(&self, ctx: &RequestContext, board_id: &str) -> Result<Caller, ConnectError> {
-        let bearer = ctx
-            .headers()
-            .get(http::header::AUTHORIZATION)
-            .and_then(|h| h.to_str().ok())
-            .and_then(|h| h.split_once(' '))
-            .filter(|(scheme, value)| scheme.eq_ignore_ascii_case("bearer") && !value.is_empty())
-            .map(|(_, value)| value)
-            .ok_or_else(|| ConnectError::new(ErrorCode::Unauthenticated, "bearer credential required"))?;
+        let required = || ConnectError::new(ErrorCode::Unauthenticated, "bearer credential required");
+        // An Authorization header always wins, so a browser session never changes what a bearer resolves to.
+        let credential = match ctx.headers().get(http::header::AUTHORIZATION) {
+            Some(header) => Err(header
+                .to_str()
+                .ok()
+                .and_then(|h| h.split_once(' '))
+                .filter(|(scheme, value)| scheme.eq_ignore_ascii_case("bearer") && !value.is_empty())
+                .map(|(_, value)| value)
+                .ok_or_else(required)?),
+            None => Ok(sign_in::session_id(ctx.headers()).ok_or_else(required)?),
+        };
         if !board_id.is_empty() {
             board_runtime::board_id(board_id).map_err(rpc::service_error)?;
         }
@@ -70,6 +75,10 @@ impl Gateway {
             .map(|h| h.to_str())
             .transpose()
             .map_err(|_| ConnectError::new(ErrorCode::InvalidArgument, "invalid profile selector"))?;
+        let bearer = match credential {
+            Ok(session) => return self.auth.session_caller(store, board_id, &session, profile).await,
+            Err(bearer) => bearer,
+        };
         if bearer.starts_with(board_runtime::handles::PREFIX) {
             let invalid = || ConnectError::new(ErrorCode::Unauthenticated, "invalid or expired handle");
             let owner = store
@@ -323,6 +332,10 @@ impl Gateway {
             .route(
                 "/forms.js",
                 axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/forms.js"))),
+            )
+            .route(
+                "/session.js",
+                axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/session.js"))),
             )
             .route(
                 "/triage.js",

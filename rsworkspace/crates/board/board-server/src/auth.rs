@@ -13,6 +13,8 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::board::{AccessContext, Grantee, Permission, Principal, PrincipalId, vercel_projects_group};
 use board_runtime::{Store, access::Caller};
 use connectrpc::{ConnectError, ErrorCode};
+
+use crate::sign_in::{BrowserSessions, SessionId};
 use serde::Deserialize;
 
 mod github;
@@ -34,6 +36,19 @@ pub trait Authority: Send + Sync {
         bearer: &str,
         profile: Option<&str>,
     ) -> Result<Caller, ConnectError>;
+    /// The caller behind a browser session cookie. Authorities without browser sign-in reject every session.
+    async fn session_caller(
+        &self,
+        _store: &Store,
+        _board: &str,
+        _session: &SessionId,
+        _profile: Option<&str>,
+    ) -> Result<Caller, ConnectError> {
+        Err(ConnectError::new(
+            ErrorCode::Unauthenticated,
+            "bearer credential required",
+        ))
+    }
     async fn assignment_ids(&self) -> Result<BTreeSet<String>, ConnectError>;
     async fn assignment_identity(&self, store: &Store, board: &str, id: &str) -> Result<Option<Caller>, ConnectError>;
     async fn is_vercel_project_member(&self, caller: &Caller, team: &str, environment: &str) -> Result<bool> {
@@ -90,6 +105,7 @@ pub struct TenantAuthority {
     graph: reqwest::Client,
     check_url: reqwest::Url,
     graph_token: String,
+    sessions: Option<BrowserSessions>,
 }
 
 #[derive(Deserialize)]
@@ -136,7 +152,16 @@ impl TenantAuthority {
             graph,
             check_url,
             graph_token,
+            sessions: None,
         })
+    }
+
+    /// Accept browser session cookies minted by sign-in.
+    pub fn with_browser_sessions(self, sessions: BrowserSessions) -> Self {
+        Self {
+            sessions: Some(sessions),
+            ..self
+        }
     }
 
     pub fn with_spicedb_roots(self, roots: SpiceDbRoots) -> Result<Self> {
@@ -254,6 +279,31 @@ impl Authority for TenantAuthority {
                 .try_into()
                 .map_err(|_| ConnectError::new(ErrorCode::Unauthenticated, "invalid credential deadline"))?,
         );
+        Ok(caller)
+    }
+
+    async fn session_caller(
+        &self,
+        store: &Store,
+        board: &str,
+        session: &SessionId,
+        profile: Option<&str>,
+    ) -> Result<Caller, ConnectError> {
+        if profile.is_some_and(|p| !valid_profile(p)) {
+            return Err(ConnectError::new(
+                ErrorCode::InvalidArgument,
+                "invalid principal-scoped profile",
+            ));
+        }
+        let unauthenticated = || ConnectError::new(ErrorCode::Unauthenticated, "browser session expired or unknown");
+        let sessions = self.sessions.as_ref().ok_or_else(unauthenticated)?;
+        let identity = sessions
+            .resolve(session)
+            .await
+            .map_err(|_| ConnectError::new(ErrorCode::Unavailable, "session store unavailable"))?
+            .ok_or_else(unauthenticated)?;
+        let mut caller = self.membership(store, board, &identity.caller_id, profile).await?;
+        caller.credential_until = Some(identity.expires_at_ms / 1000);
         Ok(caller)
     }
 

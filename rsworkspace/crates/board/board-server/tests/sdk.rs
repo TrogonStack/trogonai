@@ -186,6 +186,31 @@ impl Authority for TestAuthority {
             .await?;
         Ok((caller.owner() == *owner).then_some(caller))
     }
+    /// Browser tests sign in by setting the session cookie to the SHA-256 of one of these tokens.
+    async fn session_caller(
+        &self,
+        store: &Store,
+        board: &str,
+        session: &board_server::sign_in::SessionId,
+        profile: Option<&str>,
+    ) -> Result<Caller, ConnectError> {
+        use base64::Engine as _;
+        use sha2::Digest as _;
+        let token = [
+            self.owner.clone(),
+            self.observer.clone(),
+            self.machine_credential(),
+            self.project_credential("preview"),
+            self.project_credential("production"),
+        ]
+        .into_iter()
+        .find(|token| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(token.as_bytes()))
+                == session.as_str()
+        })
+        .ok_or_else(|| ConnectError::new(ErrorCode::Unauthenticated, "browser session expired or unknown"))?;
+        self.caller(store, board, &token, profile).await
+    }
     async fn caller(&self, _: &Store, _: &str, token: &str, profile: Option<&str>) -> Result<Caller, ConnectError> {
         let is_owner = token == self.owner;
         let is_machine = token == self.machine_credential();

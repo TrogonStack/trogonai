@@ -1,0 +1,31 @@
+use std::time::Duration;
+
+pub(crate) const PUBLIC_URL: &str = "BOARD_PUBLIC_URL";
+pub(crate) const CLIENT_ID: &str = "BOARD_OIDC_CLIENT_ID";
+pub(crate) const CLIENT_SECRET_FILE: &str = "BOARD_OIDC_CLIENT_SECRET_FILE";
+pub(crate) const SESSION_LIFETIME_SECS: &str = "BOARD_SESSION_LIFETIME_SECS";
+
+pub(crate) const LOGIN_PATH: &str = "/auth/login";
+pub(crate) const CALLBACK_PATH: &str = "/auth/callback";
+pub(crate) const LOGOUT_PATH: &str = "/auth/logout";
+pub(crate) const SESSION_PATH: &str = "/auth/session";
+pub(crate) const DEFAULT_RETURN_TO: &str = "/board";
+
+pub(crate) const SESSION_COOKIE: &str = "__Host-board_session";
+pub(crate) const TRANSACTION_COOKIE: &str = "__Host-board_sign_in";
+
+pub(crate) const SESSIONS_BUCKET: &str = "board-browser-sessions";
+pub(crate) const TRANSACTIONS_BUCKET: &str = "board-sign-in-transactions";
+
+/// How long a browser has to come back from the IdP before the sign-in is abandoned.
+pub(crate) const TRANSACTION_LIFETIME: Duration = Duration::from_secs(600);
+pub(crate) const DEFAULT_SESSION_LIFETIME: Duration = Duration::from_secs(8 * 60 * 60);
+pub(crate) const MIN_SESSION_LIFETIME: Duration = Duration::from_secs(5 * 60);
+/// The sessions bucket keeps no record longer than this, whatever lifetime is configured.
+pub(crate) const MAX_SESSION_LIFETIME: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+pub(crate) const OUTBOUND_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const OUTBOUND_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Domain separation for the keyed digest of the transaction cookie.
+pub(crate) const BINDING_CONTEXT: &[u8] = b"trogonai board sign-in browser binding v1\0";

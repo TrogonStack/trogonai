@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const {signIn} = require("./session.cjs");
 
 module.exports = async function repositoryViews(page) {
   const base = process.env.BOARD_ENDPOINT + "/v1/boards/" + process.env.BOARD_ID;
@@ -89,7 +90,7 @@ module.exports = async function repositoryViews(page) {
   try {
     await reader.goto(process.env.BOARD_ENDPOINT + "/board");
     await reader.getByRole("textbox",{name:"Board ID",exact:true}).fill(process.env.BOARD_ID);
-    await reader.getByLabel("Access token").fill(process.env.BOARD_TEST_READER);
+    await signIn(reader, process.env.BOARD_TEST_READER);
     await reader.getByRole("button",{name:"Connect",exact:true}).click();
     await reader.getByRole("button",{name:"Repository planning",exact:true}).click();
     await reader.getByRole("heading",{name:"reports",exact:true}).waitFor();

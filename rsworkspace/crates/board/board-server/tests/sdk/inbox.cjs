@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const {signIn} = require("./session.cjs");
 
 module.exports = async function verifyInbox(page) {
   const endpoint = process.env.BOARD_ENDPOINT;
@@ -23,7 +24,7 @@ module.exports = async function verifyInbox(page) {
   const connect = async target => {
     await target.goto(endpoint + "/board");
     await target.getByLabel("Board ID", {exact:true}).fill(board);
-    await target.getByLabel("Access token").fill(process.env.BOARD_TEST_READER);
+    await signIn(target, process.env.BOARD_TEST_READER);
     await target.getByRole("button", {name:"Connect", exact:true}).click();
     await target.getByRole("heading", {name:"Issues", exact:true}).waitFor();
   };

@@ -1,0 +1,403 @@
+use std::sync::Arc;
+
+use a2a_auth_callout::{
+    AudienceAccount,
+    credentials::oidc::{BearerToken, OidcIssuerUrl, OidcVerifier},
+};
+use axum::{
+    Json, Router,
+    extract::{Query, Request, State},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use http::{
+    HeaderMap, HeaderValue, Method, StatusCode,
+    header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, LOCATION, ORIGIN, REFERRER_POLICY, SET_COOKIE},
+};
+use serde::{Deserialize, Serialize};
+
+use super::config::{ClientId, ClientSecret, PublicUrl, SessionLifetime};
+use super::constants::{
+    CALLBACK_PATH, LOGIN_PATH, LOGOUT_PATH, SESSION_COOKIE, SESSION_PATH, TRANSACTION_COOKIE, TRANSACTION_LIFETIME,
+};
+use super::cookies;
+use super::provider::ProviderMetadata;
+use super::return_to::ReturnTo;
+use super::secrets::{BindingKey, BrowserBinding, CodeVerifier, Nonce, OAuthState};
+use super::store::{self, BrowserSessions, PendingSignIn, SessionIdentity, Transactions};
+
+/// Everything the sign-in routes need, already discovered and parsed.
+pub struct SignInSetup {
+    pub public_url: PublicUrl,
+    pub client_id: ClientId,
+    pub client_secret: ClientSecret,
+    pub session_lifetime: SessionLifetime,
+    pub issuer: OidcIssuerUrl,
+    pub provider: ProviderMetadata,
+    /// Verifies ID tokens: the Board issuer with the client id as the audience.
+    pub id_tokens: Arc<dyn OidcVerifier>,
+    pub tenant: AudienceAccount,
+    pub http: reqwest::Client,
+}
+
+/// Browser sign-in: the routes under `/auth/` and the `Origin` guard for cookie-authenticated writes.
+pub struct BrowserSignIn {
+    public_url: PublicUrl,
+    redirect_uri: url::Url,
+    client_id: ClientId,
+    client_secret: ClientSecret,
+    binding: BindingKey,
+    session_lifetime: SessionLifetime,
+    issuer: OidcIssuerUrl,
+    provider: ProviderMetadata,
+    id_tokens: Arc<dyn OidcVerifier>,
+    tenant: AudienceAccount,
+    http: reqwest::Client,
+    sessions: BrowserSessions,
+    transactions: Transactions,
+}
+
+/// Why a callback failed. Only the category is logged; nothing from the IdP reaches the browser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Failure {
+    IdpError,
+    MissingParameters,
+    UnknownState,
+    BrowserMismatch,
+    Exchange,
+    IdToken,
+    Nonce,
+    AuthorizedParty,
+    Store,
+}
+
+impl Failure {
+    fn status(self) -> StatusCode {
+        match self {
+            Self::Exchange => StatusCode::BAD_GATEWAY,
+            Self::Store => StatusCode::SERVICE_UNAVAILABLE,
+            _ => StatusCode::BAD_REQUEST,
+        }
+    }
+
+    fn reason(self) -> &'static str {
+        match self {
+            Self::IdpError => "identity provider returned an error",
+            Self::MissingParameters => "callback missing code or state",
+            Self::UnknownState => "state unknown, replayed or expired",
+            Self::BrowserMismatch => "transaction cookie does not match the state",
+            Self::Exchange => "code exchange failed",
+            Self::IdToken => "ID token verification failed",
+            Self::Nonce => "ID token nonce mismatch",
+            Self::AuthorizedParty => "ID token authorized party mismatch",
+            Self::Store => "sign-in store unavailable",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct LoginQuery {
+    return_to: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CallbackQuery {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionView {
+    issuer: String,
+    subject: String,
+    display_name: Option<String>,
+    expires_at_ms: u64,
+}
+
+#[derive(Deserialize)]
+struct IdTokenClaims {
+    nonce: Option<String>,
+    azp: Option<String>,
+    preferred_username: Option<String>,
+    email: Option<String>,
+    name: Option<String>,
+}
+
+fn no_store(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn failure_page(status: StatusCode) -> Response {
+    let body = format!(
+        "<!doctype html><meta charset=utf-8><title>Sign-in failed</title>\
+         <p>Sign-in did not complete.</p><p><a href=\"{LOGIN_PATH}\">Try again</a></p>"
+    );
+    no_store((status, [(CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response())
+}
+
+fn see_other(location: &str) -> Response {
+    let mut response = StatusCode::SEE_OTHER.into_response();
+    if let Ok(location) = HeaderValue::from_str(location) {
+        response.headers_mut().insert(LOCATION, location);
+    }
+    no_store(response)
+}
+
+fn same_origin(headers: &HeaderMap, public_url: &PublicUrl) -> bool {
+    let mut origins = headers.get_all(ORIGIN).iter();
+    matches!((origins.next(), origins.next()), (Some(origin), None) if origin.as_bytes() == public_url.origin().as_bytes())
+}
+
+/// Rejects a state-changing request that rides on the session cookie from any other origin.
+async fn origin_guard(State(sign_in): State<Arc<BrowserSignIn>>, request: Request, next: Next) -> Response {
+    let safe = matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    let headers = request.headers();
+    if !safe
+        && !headers.contains_key(AUTHORIZATION)
+        && cookies::has_session(headers)
+        && !same_origin(headers, &sign_in.public_url)
+    {
+        return (StatusCode::FORBIDDEN, "cross-origin request refused").into_response();
+    }
+    next.run(request).await
+}
+
+async fn login(
+    State(sign_in): State<Arc<BrowserSignIn>>,
+    headers: HeaderMap,
+    Query(query): Query<LoginQuery>,
+) -> Response {
+    match sign_in
+        .begin(&headers, ReturnTo::parse_or_default(query.return_to.as_deref()))
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::warn!(error = %error, "browser sign-in could not start");
+            failure_page(StatusCode::SERVICE_UNAVAILABLE)
+        }
+    }
+}
+
+async fn callback(
+    State(sign_in): State<Arc<BrowserSignIn>>,
+    headers: HeaderMap,
+    Query(query): Query<CallbackQuery>,
+) -> Response {
+    let mut response = match sign_in.complete(&headers, query).await {
+        Ok((session, return_to)) => {
+            let mut response = see_other(return_to.as_str());
+            if let Some(cookie) = cookies::set(SESSION_COOKIE, session.expose(), sign_in.session_lifetime.as_duration())
+            {
+                response.headers_mut().append(SET_COOKIE, cookie);
+            }
+            response
+        }
+        Err(failure) => {
+            tracing::warn!(reason = failure.reason(), "browser sign-in callback refused");
+            failure_page(failure.status())
+        }
+    };
+    let headers = response.headers_mut();
+    headers.append(SET_COOKIE, cookies::clear(TRANSACTION_COOKIE));
+    headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    response
+}
+
+async fn session(State(sign_in): State<Arc<BrowserSignIn>>, headers: HeaderMap) -> Response {
+    let Some(id) = cookies::session_id(&headers) else {
+        return no_store(StatusCode::UNAUTHORIZED.into_response());
+    };
+    match sign_in.sessions.resolve(&id).await {
+        Ok(Some(identity)) => no_store(
+            Json(SessionView {
+                issuer: identity.issuer,
+                subject: identity.subject,
+                display_name: identity.display_name,
+                expires_at_ms: identity.expires_at_ms,
+            })
+            .into_response(),
+        ),
+        Ok(None) => no_store(StatusCode::UNAUTHORIZED.into_response()),
+        Err(error) => {
+            tracing::warn!(error = %error, "browser session lookup failed");
+            no_store(StatusCode::SERVICE_UNAVAILABLE.into_response())
+        }
+    }
+}
+
+async fn logout(State(sign_in): State<Arc<BrowserSignIn>>, headers: HeaderMap) -> Response {
+    if !same_origin(&headers, &sign_in.public_url) {
+        return (StatusCode::FORBIDDEN, "cross-origin request refused").into_response();
+    }
+    if let Some(id) = cookies::session_id(&headers)
+        && let Err(error) = sign_in.sessions.revoke(&id).await
+    {
+        tracing::warn!(error = %error, "browser session revocation failed");
+        return no_store(StatusCode::SERVICE_UNAVAILABLE.into_response());
+    }
+    let mut response = no_store(StatusCode::NO_CONTENT.into_response());
+    response
+        .headers_mut()
+        .append(SET_COOKIE, cookies::clear(SESSION_COOKIE));
+    response
+}
+
+impl BrowserSignIn {
+    pub async fn open(js: &async_nats::jetstream::Context, setup: SignInSetup) -> anyhow::Result<Self> {
+        let binding = BindingKey::new(&setup.client_secret)
+            .ok_or_else(|| anyhow::anyhow!("the OIDC client secret cannot key the browser binding"))?;
+        let sessions = BrowserSessions::open(js, setup.issuer.as_str(), setup.tenant.as_str()).await?;
+        let transactions = Transactions::open(js).await?;
+        Ok(Self {
+            redirect_uri: setup.public_url.redirect_uri(),
+            public_url: setup.public_url,
+            client_id: setup.client_id,
+            client_secret: setup.client_secret,
+            binding,
+            session_lifetime: setup.session_lifetime,
+            issuer: setup.issuer,
+            provider: setup.provider,
+            id_tokens: setup.id_tokens,
+            tenant: setup.tenant,
+            http: setup.http,
+            sessions,
+            transactions,
+        })
+    }
+
+    /// The session store the authority resolves cookies against.
+    pub fn sessions(&self) -> BrowserSessions {
+        self.sessions.clone()
+    }
+
+    /// The redirect URI to register with the IdP.
+    pub fn redirect_uri(&self) -> &url::Url {
+        &self.redirect_uri
+    }
+
+    /// Adds the sign-in routes and guards every route of `router` against cross-origin cookie writes.
+    pub fn mount(self: Arc<Self>, router: Router) -> Router {
+        let routes = Router::new()
+            .route(LOGIN_PATH, get(login))
+            .route(CALLBACK_PATH, get(callback))
+            .route(SESSION_PATH, get(session))
+            .route(LOGOUT_PATH, post(logout))
+            .with_state(self.clone());
+        router
+            .merge(routes)
+            .layer(middleware::from_fn_with_state(self, origin_guard))
+    }
+
+    async fn begin(&self, headers: &HeaderMap, return_to: ReturnTo) -> Result<Response, store::StoreError> {
+        // A browser already holding a binding keeps it, so sign-ins started in two tabs both complete.
+        let binding = match cookies::read(headers, TRANSACTION_COOKIE).and_then(BrowserBinding::parse) {
+            Some(binding) => binding,
+            None => BrowserBinding::generate().map_err(|_| store::StoreError::Random)?,
+        };
+        let random = |_| store::StoreError::Random;
+        let state = OAuthState::generate().map_err(random)?;
+        let nonce = Nonce::generate().map_err(random)?;
+        let verifier = CodeVerifier::generate().map_err(random)?;
+        let destination = self.provider.authorization_url(
+            &self.client_id,
+            &self.redirect_uri,
+            &state,
+            &nonce,
+            &verifier.challenge(),
+        );
+        let pending = PendingSignIn {
+            binding_digest: self.binding.digest(&binding),
+            verifier,
+            nonce,
+            return_to,
+            expires_at_ms: store::after(TRANSACTION_LIFETIME)?,
+        };
+        self.transactions.begin(&state, &pending).await?;
+        let mut response = see_other(destination.as_str());
+        if let Some(cookie) = cookies::set(TRANSACTION_COOKIE, binding.expose(), TRANSACTION_LIFETIME) {
+            response.headers_mut().append(SET_COOKIE, cookie);
+        }
+        Ok(response)
+    }
+
+    async fn complete(
+        &self,
+        headers: &HeaderMap,
+        query: CallbackQuery,
+    ) -> Result<(super::secrets::SessionId, ReturnTo), Failure> {
+        if query.error.is_some() {
+            return Err(Failure::IdpError);
+        }
+        let (Some(code), Some(state)) = (query.code.filter(|c| !c.is_empty()), query.state) else {
+            return Err(Failure::MissingParameters);
+        };
+        let state = OAuthState::parse(&state).ok_or(Failure::UnknownState)?;
+        // Taking the transaction first makes the state single-use even when the browser check fails.
+        let pending = self
+            .transactions
+            .take(&state)
+            .await
+            .map_err(|_| Failure::Store)?
+            .ok_or(Failure::UnknownState)?;
+        let binding = cookies::read(headers, TRANSACTION_COOKIE)
+            .and_then(BrowserBinding::parse)
+            .ok_or(Failure::BrowserMismatch)?;
+        if !self.binding.verify(&binding, &pending.binding_digest) {
+            return Err(Failure::BrowserMismatch);
+        }
+        let id_token = self
+            .provider
+            .exchange(
+                &self.http,
+                &self.client_id,
+                &self.client_secret,
+                &self.redirect_uri,
+                &code,
+                &pending.verifier,
+            )
+            .await
+            .map_err(|_| Failure::Exchange)?;
+        let verified = self
+            .id_tokens
+            .verify(&BearerToken::new(id_token.as_str()), &self.tenant)
+            .await
+            .map_err(|_| Failure::IdToken)?;
+        let claims = id_token
+            .split('.')
+            .nth(1)
+            .and_then(|payload| URL_SAFE_NO_PAD.decode(payload).ok())
+            .and_then(|payload| serde_json::from_slice::<IdTokenClaims>(&payload).ok())
+            .ok_or(Failure::IdToken)?;
+        if !claims
+            .nonce
+            .as_deref()
+            .is_some_and(|nonce| pending.nonce.matches(nonce))
+        {
+            return Err(Failure::Nonce);
+        }
+        if claims.azp.as_deref().is_some_and(|azp| azp != self.client_id.as_str()) {
+            return Err(Failure::AuthorizedParty);
+        }
+        let identity = SessionIdentity {
+            issuer: self.issuer.as_str().to_owned(),
+            subject: verified.claims().sub.as_str().to_owned(),
+            caller_id: verified.claims().caller_id.as_str().to_owned(),
+            display_name: claims.preferred_username.or(claims.email).or(claims.name),
+            expires_at_ms: store::after(self.session_lifetime.as_duration()).map_err(|_| Failure::Store)?,
+        };
+        let session = self.sessions.create(&identity).await.map_err(|_| Failure::Store)?;
+        // A new session replaces whatever the browser held before, so a planted cookie cannot survive sign-in.
+        if let Some(previous) = cookies::session_id(headers) {
+            let _ = self.sessions.revoke(&previous).await;
+        }
+        Ok((session, pending.return_to))
+    }
+}

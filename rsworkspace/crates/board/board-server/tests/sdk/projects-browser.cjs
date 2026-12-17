@@ -1,5 +1,6 @@
 const {chromium} = require("playwright");
 const assert = require("node:assert/strict");
+const {signIn} = require("./session.cjs");
 
 function click(dialog, name) {
   return dialog.getByRole("button", {name, exact:true}).click();
@@ -10,7 +11,7 @@ async function open(browser, token) {
   page.setDefaultTimeout(10000);
   await page.goto(process.env.BOARD_ENDPOINT + "/board");
   await page.getByLabel("Board ID", {exact:true}).fill(process.env.BOARD_ID);
-  await page.getByLabel("Access token").fill(token);
+  await signIn(page, token);
   await click(page, "Connect");
   await click(page, "Projects");
   return page.getByRole("dialog", {name:"Projects", exact:true});

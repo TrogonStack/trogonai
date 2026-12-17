@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const {signIn} = require("./session.cjs");
 
 module.exports = async function issueEditor(page) {
   const editor = page.locator("#editor");
@@ -76,7 +77,7 @@ module.exports = async function issueEditor(page) {
   try {
     await reader.goto(process.env.BOARD_ENDPOINT + "/board");
     await reader.getByLabel("Board ID",{exact:true}).fill(process.env.BOARD_ID);
-    await reader.getByLabel("Access token").fill(process.env.BOARD_TEST_READER);
+    await signIn(reader, process.env.BOARD_TEST_READER);
     await reader.getByRole("button",{name:"Connect",exact:true}).click();
     await reader.getByRole("button",{name:"New issue",exact:true}).click();
     const form = reader.locator("#edit");

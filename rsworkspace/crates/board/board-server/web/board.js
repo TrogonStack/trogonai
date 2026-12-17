@@ -13,6 +13,7 @@ import { configureSwimlanes, selectedSwimlane, groupSwimlanes } from "./swimlane
 import { mountProjects } from "./projects.js";
 import { mountGitHubAutomation } from "./github-automation.js";
 import { mountInsights } from "./insights.js";
+import { mountSession, sessionFetch } from "./session.js";
 import {
   activeSteps, colorFor, currentStepValue, fillStepSelect, hasCustomSteps, loadWorkflow,
   mountWorkflow, selectedStepId, stepById, stepForIssue, visibleSteps,
@@ -57,11 +58,11 @@ function report(message = "", error = false) {
 }
 async function boardRequest(path, method = "GET", data) {
   if (!session) throw Error("Connect to a board first.");
-  return fetchResponse(session.base + path, session.token, method, data);
+  return fetchResponse(session.base + path, method, data);
 }
-async function fetchResponse(path, token, method = "GET", data) {
-  const response = await fetch(path, {method, cache:"no-store", redirect:"error",
-    headers: {Authorization:"Bearer " + token, ...(data ? {"Content-Type":"application/json"} : {})},
+async function fetchResponse(path, method = "GET", data) {
+  const response = await sessionFetch(path, {method,
+    headers: data ? {"Content-Type":"application/json"} : {},
     body: data ? JSON.stringify(data) : undefined});
   if (!response.ok) {
     const error = Error((await response.json()).message || "Board request failed (" + response.status + ")");
@@ -73,8 +74,8 @@ async function fetchResponse(path, token, method = "GET", data) {
 async function api(path, method, data) {
   return (await boardRequest(path, method, data)).json();
 }
-async function request(path, token, method, data) {
-  return (await fetchResponse(path, token, method, data)).json();
+async function request(path, method, data) {
+  return (await fetchResponse(path, method, data)).json();
 }
 function on(selector, event, handler) {
   $(selector).addEventListener(event, e => {
@@ -180,7 +181,7 @@ async function readFieldDefinitions(channel) {
   };
   const [board, tenant] = await Promise.all([
     readable(api("/metadata?kind=METADATA_KIND_FIELD")),
-    readable(request("/v1/issue-definitions?" + query, session.token)),
+    readable(request("/v1/issue-definitions?" + query)),
   ]);
   return {board:board.filter(d => d.multiSelectField),tenant:tenant.filter(d => d.field?.multiSelect)};
 }
@@ -275,12 +276,12 @@ on("#pinView","click",async () => {
   if (activeView === view) activeView = changed;
   await views();
 });
-async function connectBoard(board, token) {
+async function connectBoard(board) {
   const form = $("#credentials");
   const base = "/v1/boards/" + encodeURIComponent(board);
-  const repo = await request(base, token);
-  if (session?.board !== board || session?.token !== token) openInbox.reset();
-  session = {base, board, token};
+  const repo = await request(base);
+  if (session?.board !== board) openInbox.reset();
+  session = {base, board};
   activeView = null; presentation = {}; $("#layout").value = "board"; $("#search").reset();
   form.elements.board.value = board;
   $("#repository").textContent = repo.name;
@@ -290,36 +291,30 @@ async function connectBoard(board, token) {
   await loadWorkflow(api);
   refreshWorkflowControls();
   await views(); await load(); mountIssueForms(api, load); mountTriage(api, load);
-  form.elements.token.value = "";
   $("#connect").hidden = true; $("#workspace").hidden = false;
   $("#attention").hidden = false; $("#inbox").hidden = false; $("#disconnect").hidden = false;
 }
-const openDashboard = dashboard(request, async (board, issue, token) => {
-  await connectBoard(board, token); await openIssue(issue);
+const openDashboard = dashboard(request, async (board, issue) => {
+  await connectBoard(board); await openIssue(issue);
 });
-const openInbox = inbox(request, async (board, issue, token, comment) => {
-  await connectBoard(board, token); await openIssue(issue, undefined, undefined, comment);
+const openInbox = inbox(request, async (board, issue, comment) => {
+  await connectBoard(board); await openIssue(issue, undefined, undefined, comment);
 });
-on("#connectInbox","click",async () => {
-  const input = $("#credentials").elements.token;
-  if (!input.reportValidity()) return;
-  const token = input.value; input.value = "";
-  await openDashboard(token);
-});
-on("#inbox","click",() => openDashboard(session.token));
+on("#connectInbox","click",() => openDashboard());
+on("#inbox","click",() => openDashboard());
 const projects = mountProjects({
   api, element, report, statuses,
   board: () => session.board,
   openMember: async member => {
-    if (member.boardId !== session.board) await connectBoard(member.boardId, session.token);
+    if (member.boardId !== session.board) await connectBoard(member.boardId);
     await openIssue(member.issueId);
   },
 });
 on("#projects","click",projects.open);
-on("#attention","click",() => openInbox.open(session.token, session.board));
+on("#attention","click",() => openInbox.open(session.board));
 on("#credentials","submit",async () => {
   const form = $("#credentials"), board = form.elements.board.value.trim();
-  await connectBoard(board, form.elements.token.value);
+  await connectBoard(board);
   if (destination.get("board") === board && destination.get("issue"))
     await openIssue(destination.get("issue"), destination.get("artifact"), destination.get("version"), destination.get("comment"));
 });
@@ -348,7 +343,7 @@ on("#issueForm select[name=issueStatus]","change", async () => {
 async function readableSharedFields(channel) {
   const query = new URLSearchParams({boardId:session.board});
   if (channel) query.set("channel",channel);
-  try { return (await request("/v1/issue-definitions?" + query,session.token)).entries || []; }
+  try { return (await request("/v1/issue-definitions?" + query)).entries || []; }
   catch (error) { if (error.status === 403) return []; throw error; }
 }
 let readComposerFields = () => ({}), composerGeneration = 0, composerCatalog;
@@ -505,17 +500,17 @@ async function openIssue(id, revealArtifact, revealVersion, revealComment) {
   if ($("#deleteIssue")) $("#deleteIssue").hidden = true;
   const at = await api("/issues/"+encodeURIComponent(id)+":location");
   if (at.boardId !== session.board) {
-    await connectBoard(at.boardId,session.token);
+    await connectBoard(at.boardId);
     replaceIssueLocation(at, revealArtifact, revealVersion);
   }
   selectedIssue = await api("/issues/"+encodeURIComponent(at.issueId));
   const openDestination = async target => {
-    await connectBoard(target.boardId,session.token);
+    await connectBoard(target.boardId);
     replaceIssueLocation(target);
     await openIssue(target.issueId);
   };
   mountTransfer(selectedIssue, api, openDestination, report);
-  refreshClonePanel = mountClone(selectedIssue, session.board, api, path => request(path, session.token), openDestination, report);
+  refreshClonePanel = mountClone(selectedIssue, session.board, api, path => request(path), openDestination, report);
   $("#issueHeading").textContent = "Issue #" + selectedIssue.number;
   const form = $("#issueForm");
   fillStepSelect(headerStatus, selectedIssue.workflowStepId);
@@ -561,11 +556,11 @@ async function openIssue(id, revealArtifact, revealVersion, revealComment) {
     form.after(fields);
   }
   fields.replaceChildren();
-  const definitions = request("/v1/issue-definitions?" + new URLSearchParams({boardId, channel:issue.channel}), session.token);
+  const definitions = request("/v1/issue-definitions?" + new URLSearchParams({boardId, channel:issue.channel}));
   const hierarchy = mountHierarchy($("#hierarchy"), boardId, issueId,
-    (path) => request(path, session.token),
+    (path) => request(path),
     async (target) => {
-      if (session.board !== target.boardId) await connectBoard(target.boardId, session.token);
+      if (session.board !== target.boardId) await connectBoard(target.boardId);
       await openIssue(target.issueId);
       replaceIssueLocation({boardId:session.board, issueId:selectedIssue.id});
     }, report);
@@ -713,3 +708,4 @@ on("#enqueue","click",async () => {
   await api("/issues/"+encodeURIComponent(id)+":enqueue","POST",{idempotencyKey:"enqueue-web-"+id});
   await discussion();
 });
+mountSession();

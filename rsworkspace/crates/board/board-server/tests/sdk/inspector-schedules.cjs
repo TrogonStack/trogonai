@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const {chromium} = require("playwright");
+const {signIn} = require("./session.cjs");
 
 async function verify() {
   const endpoint = process.env.BOARD_ENDPOINT;
@@ -18,7 +19,7 @@ async function verify() {
     page.setDefaultTimeout(6000);
     const open = async (target, token) => {
       await target.goto(endpoint + "/board/inspect?" + new URLSearchParams({board, channel: "inspector-schedules", thread: root}));
-      await target.getByLabel("Access token", {exact: true}).fill(token);
+      await signIn(target, token);
       await target.getByRole("button", {name: "Connect", exact: true}).click();
       await target.getByRole("region", {name: "Thread", exact: true})
         .getByText("Schedule destination thread.", {exact: true}).waitFor();

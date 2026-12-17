@@ -1,5 +1,6 @@
 const {chromium} = require("playwright");
 const assert = require("node:assert/strict");
+const {signIn} = require("./session.cjs");
 
 async function verify() {
   const browser = await chromium.launch({headless:true,executablePath:process.env.BOARD_TEST_CHROMIUM});
@@ -9,7 +10,7 @@ async function verify() {
     await page.goto(process.env.BOARD_ENDPOINT + "/board");
     const connect = async () => {
       await page.getByLabel("Board ID",{exact:true}).fill(process.env.BOARD_ID);
-      await page.getByLabel("Access token").fill(process.env.BOARD_TOKEN);
+      await signIn(page, process.env.BOARD_TOKEN);
       await page.getByRole("button",{name:"Connect",exact:true}).click();
       await page.getByRole("heading",{name:"Issues",exact:true}).waitFor();
     };

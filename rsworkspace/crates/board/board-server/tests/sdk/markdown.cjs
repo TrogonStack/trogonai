@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const {signIn} = require("./session.cjs");
 
 module.exports = async function verifyMarkdown(panel) {
   const original = [
@@ -52,7 +53,7 @@ module.exports = async function verifyMarkdown(panel) {
   const page = await panel.page().context().browser().newPage();
   try {
     await page.goto(versionLink);
-    await page.getByLabel("Access token").fill(process.env.BOARD_TOKEN);
+    await signIn(page, process.env.BOARD_TOKEN);
     await page.getByRole("button",{name:"Connect", exact:true}).click();
     await page.locator('details[open] details[open] img[alt="Release screenshot"][src]').evaluate(image => image.decode());
     await page.getByRole("button",{name:"Restore this version"}).waitFor();

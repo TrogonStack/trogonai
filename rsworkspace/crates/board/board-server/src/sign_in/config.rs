@@ -1,0 +1,180 @@
+use std::{fmt, path::PathBuf, time::Duration};
+
+use trogon_std::env::{ReadEnv, non_blank_var};
+
+use super::constants::{
+    CALLBACK_PATH, CLIENT_ID, CLIENT_SECRET_FILE, DEFAULT_SESSION_LIFETIME, MAX_SESSION_LIFETIME, MIN_SESSION_LIFETIME,
+    PUBLIC_URL, SESSION_LIFETIME_SECS,
+};
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum SignInConfigError {
+    #[error("browser sign-in needs {PUBLIC_URL}, {CLIENT_ID} and {CLIENT_SECRET_FILE} together; missing {0}")]
+    Partial(String),
+    #[error("{PUBLIC_URL} must be an https origin (http only for loopback) without path, query or credentials")]
+    PublicUrl,
+    #[error("{CLIENT_ID} must not contain whitespace or control characters")]
+    ClientId,
+    #[error("the file named by {CLIENT_SECRET_FILE} must hold a non-empty client secret")]
+    ClientSecret,
+    #[error(
+        "{SESSION_LIFETIME_SECS} must be a whole number of seconds between {} and {}",
+        MIN_SESSION_LIFETIME.as_secs(),
+        MAX_SESSION_LIFETIME.as_secs()
+    )]
+    SessionLifetime,
+}
+
+/// The origin browsers use to reach Board. Cookies, redirects and the `Origin` check all derive from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicUrl {
+    base: url::Url,
+    origin: String,
+}
+
+impl PublicUrl {
+    pub fn parse(raw: &str) -> Result<Self, SignInConfigError> {
+        let base = url::Url::parse(raw.trim()).map_err(|_| SignInConfigError::PublicUrl)?;
+        let loopback = match base.host() {
+            Some(url::Host::Domain(host)) => host == "localhost",
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            None => return Err(SignInConfigError::PublicUrl),
+        };
+        let secure = base.scheme() == "https" || (base.scheme() == "http" && loopback);
+        if !secure
+            || !base.username().is_empty()
+            || base.password().is_some()
+            || base.path() != "/"
+            || base.query().is_some()
+            || base.fragment().is_some()
+        {
+            return Err(SignInConfigError::PublicUrl);
+        }
+        let origin = base.origin().ascii_serialization();
+        Ok(Self { base, origin })
+    }
+
+    /// The serialized origin, as browsers send it in the `Origin` header.
+    pub fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    /// The redirect URI to register with the IdP.
+    pub fn redirect_uri(&self) -> url::Url {
+        let mut uri = self.base.clone();
+        uri.set_path(CALLBACK_PATH);
+        uri
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientId(String);
+
+impl ClientId {
+    pub fn parse(raw: &str) -> Result<Self, SignInConfigError> {
+        let raw = raw.trim();
+        if raw.is_empty() || raw.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(SignInConfigError::ClientId);
+        }
+        Ok(Self(raw.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The confidential client secret. It never appears in `Debug` output.
+#[derive(Clone)]
+pub struct ClientSecret(String);
+
+impl fmt::Debug for ClientSecret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ClientSecret(<redacted>)")
+    }
+}
+
+impl ClientSecret {
+    /// Parses a mounted secret file's contents, dropping the trailing newline secret tooling often adds.
+    pub fn parse(contents: &str) -> Result<Self, SignInConfigError> {
+        let secret = contents.trim_end_matches(['\r', '\n']);
+        if secret.is_empty() || secret.chars().any(char::is_control) {
+            return Err(SignInConfigError::ClientSecret);
+        }
+        Ok(Self(secret.to_owned()))
+    }
+
+    pub(crate) fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The absolute lifetime of a browser session; it does not slide with activity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionLifetime(Duration);
+
+impl Default for SessionLifetime {
+    fn default() -> Self {
+        Self(DEFAULT_SESSION_LIFETIME)
+    }
+}
+
+impl SessionLifetime {
+    pub fn parse(raw: &str) -> Result<Self, SignInConfigError> {
+        let seconds: u64 = raw.trim().parse().map_err(|_| SignInConfigError::SessionLifetime)?;
+        let lifetime = Duration::from_secs(seconds);
+        if !(MIN_SESSION_LIFETIME..=MAX_SESSION_LIFETIME).contains(&lifetime) {
+            return Err(SignInConfigError::SessionLifetime);
+        }
+        Ok(Self(lifetime))
+    }
+
+    pub fn as_duration(self) -> Duration {
+        self.0
+    }
+}
+
+/// Browser sign-in settings read from the environment. The client secret is read later from its file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignInConfig {
+    pub public_url: PublicUrl,
+    pub client_id: ClientId,
+    pub client_secret_file: PathBuf,
+    pub session_lifetime: SessionLifetime,
+}
+
+impl SignInConfig {
+    /// `None` when browser sign-in is off; an error when only part of it is configured.
+    pub fn from_env(env: &impl ReadEnv) -> Result<Option<Self>, SignInConfigError> {
+        let public_url = non_blank_var(env, PUBLIC_URL);
+        let client_id = non_blank_var(env, CLIENT_ID);
+        let secret_file = non_blank_var(env, CLIENT_SECRET_FILE);
+        let (public_url, client_id, secret_file) = match (public_url, client_id, secret_file) {
+            (None, None, None) => return Ok(None),
+            (Some(public_url), Some(client_id), Some(secret_file)) => (public_url, client_id, secret_file),
+            (public_url, client_id, secret_file) => {
+                let missing = [
+                    (public_url.is_none(), PUBLIC_URL),
+                    (client_id.is_none(), CLIENT_ID),
+                    (secret_file.is_none(), CLIENT_SECRET_FILE),
+                ]
+                .into_iter()
+                .filter_map(|(missing, name)| missing.then_some(name))
+                .collect::<Vec<_>>()
+                .join(", ");
+                return Err(SignInConfigError::Partial(missing));
+            }
+        };
+        let session_lifetime = non_blank_var(env, SESSION_LIFETIME_SECS)
+            .map(|raw| SessionLifetime::parse(&raw))
+            .transpose()?
+            .unwrap_or_default();
+        Ok(Some(Self {
+            public_url: PublicUrl::parse(&public_url)?,
+            client_id: ClientId::parse(&client_id)?,
+            client_secret_file: PathBuf::from(secret_file),
+            session_lifetime,
+        }))
+    }
+}

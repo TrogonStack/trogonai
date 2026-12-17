@@ -1,0 +1,894 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use a2a_auth_callout::{
+    AudienceAccount,
+    credentials::oidc::{BearerToken, JwksOidcVerifier, OidcIssuerUrl, OidcVerifier},
+};
+use axum::{
+    Router,
+    extract::State,
+    routing::{get, post},
+};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
+use board_runtime::test_support::Server;
+use http::{HeaderMap, HeaderValue, StatusCode, header};
+use jsonwebtoken::{Algorithm, EncodingKey, Header, encode, jwk::JwkSet};
+use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, rand_core::OsRng, traits::PublicKeyParts};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use trogon_std::env::InMemoryEnv;
+
+use super::config::{ClientId, ClientSecret, PublicUrl, SessionLifetime, SignInConfig, SignInConfigError};
+use super::constants::{
+    CLIENT_ID, CLIENT_SECRET_FILE, PUBLIC_URL, SESSION_COOKIE, SESSION_LIFETIME_SECS, TRANSACTION_COOKIE,
+};
+use super::cookies;
+use super::provider::{ClientAuthentication, ProviderError, ProviderMetadata, http_client};
+use super::return_to::ReturnTo;
+use super::routes::{BrowserSignIn, SignInSetup};
+use super::secrets::{BindingKey, BrowserBinding, CodeVerifier, Nonce, OAuthState, SessionId};
+use super::store::{self, BrowserSessions, PendingSignIn, SessionIdentity, Transactions};
+
+const ISSUER: &str = "https://issuer.example.invalid";
+const TENANT: &str = "board-test";
+const CLIENT: &str = "board-web";
+const SECRET: &str = "client secret: with reserved & characters";
+const BEARER_AUDIENCE: &str = "board";
+
+// ---------------------------------------------------------------- configuration
+
+fn env(vars: &[(&str, &str)]) -> InMemoryEnv {
+    let env = InMemoryEnv::new();
+    for (key, value) in vars {
+        env.set(*key, *value);
+    }
+    env
+}
+
+#[test]
+fn sign_in_stays_off_when_nothing_is_configured() {
+    assert_eq!(SignInConfig::from_env(&env(&[])), Ok(None));
+}
+
+#[test]
+fn partial_sign_in_configuration_fails_and_names_what_is_missing() {
+    let error = SignInConfig::from_env(&env(&[(PUBLIC_URL, "https://board.example.com")])).unwrap_err();
+    let SignInConfigError::Partial(missing) = &error else {
+        panic!("expected a partial configuration error, got {error:?}");
+    };
+    assert!(missing.contains(CLIENT_ID) && missing.contains(CLIENT_SECRET_FILE));
+    assert!(!missing.contains(PUBLIC_URL));
+    let error = SignInConfig::from_env(&env(&[(CLIENT_ID, CLIENT), (CLIENT_SECRET_FILE, "/run/secret")])).unwrap_err();
+    assert!(matches!(error, SignInConfigError::Partial(missing) if missing.contains(PUBLIC_URL)));
+}
+
+#[test]
+fn complete_configuration_parses_with_a_default_lifetime() {
+    let vars = [
+        (PUBLIC_URL, "https://board.example.com"),
+        (CLIENT_ID, CLIENT),
+        (CLIENT_SECRET_FILE, "/run/secret"),
+    ];
+    let config = SignInConfig::from_env(&env(&vars)).unwrap().unwrap();
+    assert_eq!(config.public_url.origin(), "https://board.example.com");
+    assert_eq!(
+        config.public_url.redirect_uri().as_str(),
+        "https://board.example.com/auth/callback"
+    );
+    assert_eq!(config.session_lifetime, SessionLifetime::default());
+    let mut with_lifetime = vars.to_vec();
+    with_lifetime.push((SESSION_LIFETIME_SECS, "3600"));
+    let config = SignInConfig::from_env(&env(&with_lifetime)).unwrap().unwrap();
+    assert_eq!(config.session_lifetime.as_duration(), Duration::from_secs(3600));
+    for invalid in ["10", "99999999", "soon"] {
+        let mut vars = vars.to_vec();
+        vars.push((SESSION_LIFETIME_SECS, invalid));
+        assert_eq!(
+            SignInConfig::from_env(&env(&vars)),
+            Err(SignInConfigError::SessionLifetime)
+        );
+    }
+}
+
+#[test]
+fn public_url_is_a_secure_bare_origin() {
+    for valid in [
+        "https://board.example.com",
+        "https://board.example.com/",
+        "http://127.0.0.1:8080",
+        "http://localhost:3000",
+    ] {
+        assert!(PublicUrl::parse(valid).is_ok(), "{valid}");
+    }
+    for invalid in [
+        "http://board.example.com",
+        "https://board.example.com/board",
+        "https://board.example.com/?x=1",
+        "https://user:pass@board.example.com",
+        "board.example.com",
+    ] {
+        assert_eq!(
+            PublicUrl::parse(invalid),
+            Err(SignInConfigError::PublicUrl),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn client_secret_never_prints_and_rejects_blank_files() {
+    let secret = ClientSecret::parse("hunter2\n").unwrap();
+    assert_eq!(secret.expose(), "hunter2");
+    assert!(!format!("{secret:?}").contains("hunter2"));
+    assert_eq!(ClientSecret::parse("\n").unwrap_err(), SignInConfigError::ClientSecret);
+    assert!(ClientId::parse("has space").is_err());
+}
+
+#[test]
+fn return_to_only_accepts_same_origin_paths() {
+    for valid in ["/board", "/board/inspect?board=brd-1", "/"] {
+        assert_eq!(
+            ReturnTo::parse(valid).map(|r| r.as_str().to_owned()),
+            Some(valid.to_owned())
+        );
+    }
+    for invalid in [
+        "//evil.example",
+        "/\\evil.example",
+        "https://evil.example/",
+        "board",
+        "/a b",
+        "/auth/logout",
+        "/x\u{0007}",
+        "",
+    ] {
+        assert_eq!(ReturnTo::parse(invalid), None, "{invalid:?}");
+    }
+    assert_eq!(ReturnTo::parse_or_default(Some("//evil.example")).as_str(), "/board");
+    assert_eq!(ReturnTo::parse_or_default(None).as_str(), "/board");
+}
+
+// ---------------------------------------------------------------- secrets and cookies
+
+#[test]
+fn pkce_challenge_matches_the_rfc_7636_example() {
+    let verifier = CodeVerifier::parse("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk").unwrap();
+    assert_eq!(
+        verifier.challenge().as_str(),
+        "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    );
+}
+
+#[test]
+fn opaque_values_are_256_random_bits_in_canonical_form() {
+    let state = OAuthState::generate().unwrap();
+    assert_eq!(state.expose().len(), 43);
+    assert_ne!(state, OAuthState::generate().unwrap());
+    assert!(OAuthState::parse(state.expose()).is_some());
+    for invalid in ["", "short", &format!("{}=", state.expose()), &"A".repeat(44)] {
+        assert!(OAuthState::parse(invalid).is_none(), "{invalid}");
+    }
+    let session = SessionId::generate().unwrap();
+    assert!(!format!("{session:?}").contains(session.as_str()));
+    assert_ne!(session.storage_key(), session.as_str());
+}
+
+#[test]
+fn browser_binding_digest_is_keyed_and_verified() {
+    let key = BindingKey::new(&ClientSecret::parse(SECRET).unwrap()).unwrap();
+    let other = BindingKey::new(&ClientSecret::parse("another secret").unwrap()).unwrap();
+    let binding = BrowserBinding::generate().unwrap();
+    let digest = key.digest(&binding);
+    assert!(key.verify(&binding, &digest));
+    assert!(!key.verify(&BrowserBinding::generate().unwrap(), &digest));
+    assert!(!other.verify(&binding, &digest));
+    assert_ne!(digest, binding.expose().as_bytes());
+}
+
+#[test]
+fn nonce_comparison_is_exact() {
+    let nonce = Nonce::generate().unwrap();
+    assert!(nonce.matches(nonce.expose()));
+    assert!(!nonce.matches(&nonce.expose()[1..]));
+    assert!(!nonce.matches(""));
+}
+
+#[test]
+fn cookies_are_host_only_secure_http_only_and_lax() {
+    let cookie = cookies::set(SESSION_COOKIE, "value", Duration::from_secs(60)).unwrap();
+    assert_eq!(
+        cookie.to_str().unwrap(),
+        "__Host-board_session=value; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=60"
+    );
+    assert_eq!(
+        cookies::clear(TRANSACTION_COOKIE).to_str().unwrap(),
+        "__Host-board_sign_in=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"
+    );
+    let mut headers = HeaderMap::new();
+    let id = SessionId::generate().unwrap();
+    headers.append(header::COOKIE, HeaderValue::from_static("theme=dark"));
+    headers.append(
+        header::COOKIE,
+        HeaderValue::from_str(&format!("other=1; {SESSION_COOKIE}={}", id.as_str())).unwrap(),
+    );
+    assert_eq!(cookies::session_id(&headers), Some(id));
+    headers.insert(
+        header::COOKIE,
+        HeaderValue::from_static("__Host-board_session=not-a-session"),
+    );
+    assert_eq!(cookies::session_id(&headers), None);
+}
+
+// ---------------------------------------------------------------- discovery
+
+fn issuer() -> OidcIssuerUrl {
+    OidcIssuerUrl::parse(ISSUER).unwrap()
+}
+
+fn discovery(overrides: Value) -> Vec<u8> {
+    let mut document = json!({
+        "issuer": ISSUER,
+        "authorization_endpoint": "https://issuer.example.invalid/authorize",
+        "token_endpoint": "https://issuer.example.invalid/token",
+        "response_types_supported": ["code"],
+        "code_challenge_methods_supported": ["S256"],
+    });
+    for (key, value) in overrides.as_object().unwrap() {
+        document[key] = value.clone();
+    }
+    serde_json::to_vec(&document).unwrap()
+}
+
+#[test]
+fn discovery_refuses_an_idp_without_s256() {
+    for methods in [json!([]), json!(["plain"])] {
+        let error = ProviderMetadata::from_document(
+            &issuer(),
+            &discovery(json!({"code_challenge_methods_supported": methods})),
+        );
+        assert!(matches!(error, Err(ProviderError::PkceS256)));
+    }
+    let document = discovery(json!({}));
+    let mut without = serde_json::from_slice::<Value>(&document).unwrap();
+    without
+        .as_object_mut()
+        .unwrap()
+        .remove("code_challenge_methods_supported");
+    assert!(matches!(
+        ProviderMetadata::from_document(&issuer(), &serde_json::to_vec(&without).unwrap()),
+        Err(ProviderError::PkceS256)
+    ));
+}
+
+#[test]
+fn discovery_picks_the_client_authentication_method() {
+    let pick = |methods: Value| {
+        ProviderMetadata::from_document(
+            &issuer(),
+            &discovery(json!({"token_endpoint_auth_methods_supported": methods})),
+        )
+        .map(|m| m.client_authentication())
+    };
+    assert_eq!(
+        pick(json!(["client_secret_post", "client_secret_basic"])).unwrap(),
+        ClientAuthentication::Basic
+    );
+    assert_eq!(pick(json!(["client_secret_post"])).unwrap(), ClientAuthentication::Post);
+    assert!(matches!(
+        pick(json!(["private_key_jwt"])),
+        Err(ProviderError::ClientAuthentication)
+    ));
+    let defaulted = ProviderMetadata::from_document(&issuer(), &discovery(json!({}))).unwrap();
+    assert_eq!(defaulted.client_authentication(), ClientAuthentication::Basic);
+}
+
+#[test]
+fn discovery_requests_only_advertised_scopes() {
+    let metadata = ProviderMetadata::from_document(&issuer(), &discovery(json!({}))).unwrap();
+    assert_eq!(metadata.scope(), "openid");
+    let metadata = ProviderMetadata::from_document(
+        &issuer(),
+        &discovery(json!({"scopes_supported": ["email", "openid", "groups"]})),
+    )
+    .unwrap();
+    assert_eq!(metadata.scope(), "openid email");
+    assert!(matches!(
+        ProviderMetadata::from_document(&issuer(), &discovery(json!({"scopes_supported": ["profile"]}))),
+        Err(ProviderError::OpenIdScope)
+    ));
+}
+
+#[test]
+fn discovery_rejects_a_foreign_issuer_and_insecure_endpoints() {
+    assert!(matches!(
+        ProviderMetadata::from_document(
+            &issuer(),
+            &discovery(json!({"issuer": "https://other.example.invalid"}))
+        ),
+        Err(ProviderError::IssuerMismatch)
+    ));
+    assert!(matches!(
+        ProviderMetadata::from_document(
+            &issuer(),
+            &discovery(json!({"token_endpoint": "http://idp.example.invalid/token"}))
+        ),
+        Err(ProviderError::Endpoint("token_endpoint"))
+    ));
+    assert!(matches!(
+        ProviderMetadata::from_document(&issuer(), &discovery(json!({"response_types_supported": ["id_token"]}))),
+        Err(ProviderError::CodeFlow)
+    ));
+}
+
+// ---------------------------------------------------------------- token signing
+
+struct Keys {
+    encoding: EncodingKey,
+    jwks: JwkSet,
+}
+
+fn keys() -> Keys {
+    let private = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
+    let public = private.to_public_key();
+    let jwks = serde_json::from_value(json!({"keys":[{
+        "kty":"RSA","alg":"RS256","kid":"sign-in","use":"sig","key_ops":["verify"],
+        "n":URL_SAFE_NO_PAD.encode(public.n().to_bytes_be()),"e":URL_SAFE_NO_PAD.encode(public.e().to_bytes_be())
+    }]}))
+    .unwrap();
+    Keys {
+        encoding: EncodingKey::from_rsa_der(private.to_pkcs1_der().unwrap().as_bytes()),
+        jwks,
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
+}
+
+fn mint(keys: &Keys, claims: Value) -> String {
+    let mut header = Header::new(Algorithm::RS256);
+    header.kid = Some("sign-in".into());
+    let mut claims = claims.as_object().unwrap().clone();
+    claims.insert("iss".into(), json!(ISSUER));
+    claims.entry("iat").or_insert(json!(now()));
+    claims.entry("exp").or_insert(json!(now() + 300));
+    encode(&header, &claims, &keys.encoding).unwrap()
+}
+
+#[tokio::test]
+async fn an_id_token_yields_the_caller_id_of_a_bearer_for_the_same_subject() {
+    let keys = keys();
+    let tenant = AudienceAccount::try_new(TENANT).unwrap();
+    let bearers = JwksOidcVerifier::with_static_jwks(issuer(), vec![BEARER_AUDIENCE.into()], keys.jwks.clone());
+    let id_tokens = JwksOidcVerifier::with_static_jwks(issuer(), vec![CLIENT.into()], keys.jwks.clone());
+    let bearer = mint(&keys, json!({"sub": "person-1", "aud": BEARER_AUDIENCE}));
+    let id_token = mint(&keys, json!({"sub": "person-1", "aud": CLIENT, "nonce": "n"}));
+    let from_bearer = bearers
+        .verify(&BearerToken::new(bearer.as_str()), &tenant)
+        .await
+        .unwrap();
+    let from_id_token = id_tokens
+        .verify(&BearerToken::new(id_token.as_str()), &tenant)
+        .await
+        .unwrap();
+    assert_eq!(from_bearer.claims().caller_id, from_id_token.claims().caller_id);
+    // Each verifier holds its own audience, so neither credential passes as the other.
+    assert!(
+        id_tokens
+            .verify(&BearerToken::new(bearer.as_str()), &tenant)
+            .await
+            .is_err()
+    );
+    assert!(
+        bearers
+            .verify(&BearerToken::new(id_token.as_str()), &tenant)
+            .await
+            .is_err()
+    );
+}
+
+// ---------------------------------------------------------------- the flow against a fake IdP
+
+#[derive(Clone)]
+struct Grant {
+    nonce: String,
+    challenge: String,
+    redirect_uri: String,
+}
+
+#[derive(Default)]
+struct IdpState {
+    grants: HashMap<String, Grant>,
+    nonce_override: Option<String>,
+    subject: String,
+}
+
+struct FakeIdp {
+    keys: Keys,
+    state: Mutex<IdpState>,
+}
+
+async fn token_endpoint(State(idp): State<Arc<FakeIdp>>, headers: HeaderMap, body: String) -> (StatusCode, String) {
+    let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes()).into_owned().collect();
+    let expected = {
+        let encode = |value: &str| url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>();
+        format!(
+            "Basic {}",
+            STANDARD.encode(format!("{}:{}", encode(CLIENT), encode(SECRET)))
+        )
+    };
+    if headers.get(header::AUTHORIZATION).and_then(|h| h.to_str().ok()) != Some(expected.as_str()) {
+        return (StatusCode::UNAUTHORIZED, r#"{"error":"invalid_client"}"#.into());
+    }
+    let mut state = idp.state.lock().unwrap();
+    let Some(grant) = form.get("code").and_then(|code| state.grants.remove(code)) else {
+        return (StatusCode::BAD_REQUEST, r#"{"error":"invalid_grant"}"#.into());
+    };
+    let verifier = form.get("code_verifier").cloned().unwrap_or_default();
+    if form.get("grant_type").map(String::as_str) != Some("authorization_code")
+        || form.get("redirect_uri") != Some(&grant.redirect_uri)
+        || URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())) != grant.challenge
+    {
+        return (StatusCode::BAD_REQUEST, r#"{"error":"invalid_grant"}"#.into());
+    }
+    let nonce = state.nonce_override.clone().unwrap_or(grant.nonce);
+    let id_token = mint(
+        &idp.keys,
+        json!({"sub": state.subject, "aud": CLIENT, "azp": CLIENT, "nonce": nonce, "preferred_username": "ada"}),
+    );
+    (
+        StatusCode::OK,
+        json!({"access_token": "opaque", "token_type": "Bearer", "id_token": id_token}).to_string(),
+    )
+}
+
+struct Harness {
+    _nats: Server,
+    board: String,
+    idp: Arc<FakeIdp>,
+    sessions: BrowserSessions,
+    http: reqwest::Client,
+}
+
+struct Authorization {
+    binding_cookie: String,
+    state: String,
+    code: String,
+}
+
+fn set_cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with(&format!("{name}=")))
+}
+
+fn cookie_pair(set_cookie: &str) -> String {
+    set_cookie.split(';').next().unwrap().to_owned()
+}
+
+impl Harness {
+    async fn start() -> Self {
+        let nats = Server::start().await;
+        let js = nats.jetstream().await;
+        let idp = Arc::new(FakeIdp {
+            keys: keys(),
+            state: Mutex::new(IdpState {
+                subject: "person-1".into(),
+                ..Default::default()
+            }),
+        });
+        let idp_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let idp_base = format!("http://{}", idp_listener.local_addr().unwrap());
+        let idp_router = Router::new()
+            .route("/token", post(token_endpoint))
+            .with_state(idp.clone());
+        tokio::spawn(async move { axum::serve(idp_listener, idp_router).await });
+        let provider = ProviderMetadata::from_document(
+            &issuer(),
+            &discovery(json!({
+                "authorization_endpoint": format!("{idp_base}/authorize"),
+                "token_endpoint": format!("{idp_base}/token"),
+                "scopes_supported": ["openid", "profile", "email"],
+            })),
+        )
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let board = format!("http://{}", listener.local_addr().unwrap());
+        let sign_in = BrowserSignIn::open(
+            &js,
+            SignInSetup {
+                public_url: PublicUrl::parse(&board).unwrap(),
+                client_id: ClientId::parse(CLIENT).unwrap(),
+                client_secret: ClientSecret::parse(SECRET).unwrap(),
+                session_lifetime: SessionLifetime::default(),
+                issuer: issuer(),
+                provider,
+                id_tokens: Arc::new(JwksOidcVerifier::with_static_jwks(
+                    issuer(),
+                    vec![CLIENT.into()],
+                    idp.keys.jwks.clone(),
+                )),
+                tenant: AudienceAccount::try_new(TENANT).unwrap(),
+                http: http_client().unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+        let sessions = sign_in.sessions();
+        let app = Arc::new(sign_in).mount(
+            Router::new()
+                .route("/write", post(async || "written"))
+                .route("/read", get(async || "read")),
+        );
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        Self {
+            _nats: nats,
+            board,
+            idp,
+            sessions,
+            http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap(),
+        }
+    }
+
+    /// Starts sign-in and plays the IdP's authorization endpoint: it records the grant and issues a code.
+    async fn authorize(&self, return_to: &str) -> Authorization {
+        let response = self
+            .http
+            .get(format!("{}/auth/login", self.board))
+            .query(&[("return_to", return_to)])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let transaction = set_cookie(response.headers(), TRANSACTION_COOKIE).unwrap();
+        assert!(transaction.ends_with("; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600"));
+        let location = url::Url::parse(response.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+        let query: HashMap<String, String> = location.query_pairs().into_owned().collect();
+        assert_eq!(query["response_type"], "code");
+        assert_eq!(query["client_id"], CLIENT);
+        assert_eq!(query["scope"], "openid profile email");
+        assert_eq!(query["code_challenge_method"], "S256");
+        assert_eq!(query["redirect_uri"], format!("{}/auth/callback", self.board));
+        assert!(!location.as_str().contains("code_verifier"));
+        let code = OAuthState::generate().unwrap().expose().to_owned();
+        self.idp.state.lock().unwrap().grants.insert(
+            code.clone(),
+            Grant {
+                nonce: query["nonce"].clone(),
+                challenge: query["code_challenge"].clone(),
+                redirect_uri: query["redirect_uri"].clone(),
+            },
+        );
+        Authorization {
+            binding_cookie: cookie_pair(transaction),
+            state: query["state"].clone(),
+            code,
+        }
+    }
+
+    async fn callback(&self, cookie: Option<&str>, code: &str, state: &str) -> reqwest::Response {
+        let mut request = self
+            .http
+            .get(format!("{}/auth/callback", self.board))
+            .query(&[("code", code), ("state", state)]);
+        if let Some(cookie) = cookie {
+            request = request.header(header::COOKIE, cookie);
+        }
+        request.send().await.unwrap()
+    }
+
+    async fn sign_in(&self) -> String {
+        let authorization = self.authorize("/board").await;
+        let response = self
+            .callback(
+                Some(&authorization.binding_cookie),
+                &authorization.code,
+                &authorization.state,
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        cookie_pair(set_cookie(response.headers(), SESSION_COOKIE).unwrap())
+    }
+
+    async fn session(&self, cookie: &str) -> reqwest::Response {
+        self.http
+            .get(format!("{}/auth/session", self.board))
+            .header(header::COOKIE, cookie)
+            .send()
+            .await
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn sign_in_establishes_a_session_that_logout_ends() {
+    let harness = Harness::start().await;
+    let authorization = harness.authorize("/board/inspect?board=brd-1").await;
+    let response = harness
+        .callback(
+            Some(&authorization.binding_cookie),
+            &authorization.code,
+            &authorization.state,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[header::LOCATION], "/board/inspect?board=brd-1");
+    assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
+    let session_cookie = set_cookie(response.headers(), SESSION_COOKIE).unwrap();
+    assert_eq!(
+        &session_cookie[session_cookie.find(';').unwrap()..],
+        "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=28800"
+    );
+    assert!(
+        set_cookie(response.headers(), TRANSACTION_COOKIE)
+            .unwrap()
+            .ends_with("Max-Age=0")
+    );
+    let cookie = cookie_pair(session_cookie);
+
+    let session = harness.session(&cookie).await;
+    assert_eq!(session.status(), StatusCode::OK);
+    let view: Value = session.json().await.unwrap();
+    assert_eq!(view["issuer"], ISSUER);
+    assert_eq!(view["subject"], "person-1");
+    assert_eq!(view["displayName"], "ada");
+    assert!(view.get("idToken").is_none() && view.get("accessToken").is_none());
+
+    let id = SessionId::parse(cookie.split_once('=').unwrap().1).unwrap();
+    let identity = harness.sessions.resolve(&id).await.unwrap().unwrap();
+    let tenant = AudienceAccount::try_new(TENANT).unwrap();
+    let bearers =
+        JwksOidcVerifier::with_static_jwks(issuer(), vec![BEARER_AUDIENCE.into()], harness.idp.keys.jwks.clone());
+    let bearer = mint(&harness.idp.keys, json!({"sub": "person-1", "aud": BEARER_AUDIENCE}));
+    let from_bearer = bearers
+        .verify(&BearerToken::new(bearer.as_str()), &tenant)
+        .await
+        .unwrap();
+    assert_eq!(identity.caller_id, from_bearer.claims().caller_id.as_str());
+
+    let logout = |origin: Option<String>| {
+        let mut request = harness
+            .http
+            .post(format!("{}/auth/logout", harness.board))
+            .header(header::COOKIE, &cookie);
+        if let Some(origin) = origin {
+            request = request.header(header::ORIGIN, origin);
+        }
+        request.send()
+    };
+    assert_eq!(logout(None).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        logout(Some("https://evil.example".into())).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(harness.session(&cookie).await.status(), StatusCode::OK);
+    let response = logout(Some(harness.board.clone())).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(
+        set_cookie(response.headers(), SESSION_COOKIE)
+            .unwrap()
+            .ends_with("Max-Age=0")
+    );
+    assert_eq!(harness.session(&cookie).await.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(harness.sessions.resolve(&id).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_state_completes_sign_in_only_once() {
+    let harness = Harness::start().await;
+    let authorization = harness.authorize("/board").await;
+    let first = harness
+        .callback(
+            Some(&authorization.binding_cookie),
+            &authorization.code,
+            &authorization.state,
+        )
+        .await;
+    assert_eq!(first.status(), StatusCode::SEE_OTHER);
+    // A replayed callback carries a fresh code so only the state can refuse it.
+    let fresh = OAuthState::generate().unwrap().expose().to_owned();
+    let grant = Grant {
+        nonce: String::new(),
+        challenge: String::new(),
+        redirect_uri: String::new(),
+    };
+    harness.idp.state.lock().unwrap().grants.insert(fresh.clone(), grant);
+    let replay = harness
+        .callback(Some(&authorization.binding_cookie), &fresh, &authorization.state)
+        .await;
+    assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
+    assert!(set_cookie(replay.headers(), SESSION_COOKIE).is_none());
+}
+
+#[tokio::test]
+async fn the_callback_requires_the_browser_that_started_sign_in() {
+    let harness = Harness::start().await;
+    let authorization = harness.authorize("/board").await;
+    let missing = harness.callback(None, &authorization.code, &authorization.state).await;
+    assert_eq!(missing.status(), StatusCode::BAD_REQUEST);
+    assert!(set_cookie(missing.headers(), SESSION_COOKIE).is_none());
+    // The failed attempt consumed the state, so the original browser cannot finish it either.
+    let original = harness
+        .callback(
+            Some(&authorization.binding_cookie),
+            &authorization.code,
+            &authorization.state,
+        )
+        .await;
+    assert_eq!(original.status(), StatusCode::BAD_REQUEST);
+
+    let authorization = harness.authorize("/board").await;
+    let attacker = harness.authorize("/board").await;
+    let swapped = harness
+        .callback(
+            Some(&attacker.binding_cookie),
+            &authorization.code,
+            &authorization.state,
+        )
+        .await;
+    assert_eq!(swapped.status(), StatusCode::BAD_REQUEST);
+    assert!(set_cookie(swapped.headers(), SESSION_COOKIE).is_none());
+}
+
+#[tokio::test]
+async fn the_callback_rejects_an_id_token_with_another_nonce() {
+    let harness = Harness::start().await;
+    harness.idp.state.lock().unwrap().nonce_override = Some(Nonce::generate().unwrap().expose().to_owned());
+    let authorization = harness.authorize("/board").await;
+    let response = harness
+        .callback(
+            Some(&authorization.binding_cookie),
+            &authorization.code,
+            &authorization.state,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(set_cookie(response.headers(), SESSION_COOKIE).is_none());
+}
+
+#[tokio::test]
+async fn the_callback_fails_closed_without_echoing_the_idp() {
+    let harness = Harness::start().await;
+    let authorization = harness.authorize("/board").await;
+    let response = harness
+        .http
+        .get(format!("{}/auth/callback", harness.board))
+        .query(&[
+            ("error", "access_denied"),
+            ("error_description", "<script>alert(1)</script>"),
+            ("state", authorization.state.as_str()),
+        ])
+        .header(header::COOKIE, &authorization.binding_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = response.text().await.unwrap();
+    assert!(!body.contains("script") && !body.contains("access_denied"));
+
+    // A code the IdP refuses to redeem is a failed sign-in too.
+    let authorization = harness.authorize("/board").await;
+    let response = harness
+        .callback(
+            Some(&authorization.binding_cookie),
+            "unknown-code",
+            &authorization.state,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert!(!response.text().await.unwrap().contains("invalid_grant"));
+}
+
+#[tokio::test]
+async fn cookie_authenticated_writes_need_the_public_origin() {
+    let harness = Harness::start().await;
+    let cookie = harness.sign_in().await;
+    let write = |origin: Option<&str>, authorization: Option<&str>, cookie: Option<&str>| {
+        let mut request = harness.http.post(format!("{}/write", harness.board));
+        if let Some(origin) = origin {
+            request = request.header(header::ORIGIN, origin);
+        }
+        if let Some(authorization) = authorization {
+            request = request.header(header::AUTHORIZATION, authorization);
+        }
+        if let Some(cookie) = cookie {
+            request = request.header(header::COOKIE, cookie);
+        }
+        request.send()
+    };
+    let status = |response: reqwest::Result<reqwest::Response>| response.unwrap().status();
+    assert_eq!(status(write(None, None, Some(&cookie)).await), StatusCode::FORBIDDEN);
+    assert_eq!(
+        status(write(Some("null"), None, Some(&cookie)).await),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        status(write(Some("https://evil.example"), None, Some(&cookie)).await),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        status(write(Some(&harness.board), None, Some(&cookie)).await),
+        StatusCode::OK
+    );
+    // A bearer request is not ambient authority, and neither is a request without the cookie.
+    assert_eq!(
+        status(write(None, Some("Bearer token"), Some(&cookie)).await),
+        StatusCode::OK
+    );
+    assert_eq!(status(write(None, None, None).await), StatusCode::OK);
+    let read = harness
+        .http
+        .get(format!("{}/read", harness.board))
+        .header(header::COOKIE, &cookie)
+        .header(header::ORIGIN, "https://evil.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(read.status(), StatusCode::OK);
+    assert!(read.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+}
+
+#[tokio::test]
+async fn expired_transactions_and_sessions_are_refused() {
+    let nats = Server::start().await;
+    let js = nats.jetstream().await;
+    let transactions = Transactions::open(&js).await.unwrap();
+    let key = BindingKey::new(&ClientSecret::parse(SECRET).unwrap()).unwrap();
+    let pending = |expires_at_ms| PendingSignIn {
+        binding_digest: key.digest(&BrowserBinding::generate().unwrap()),
+        verifier: CodeVerifier::generate().unwrap(),
+        nonce: Nonce::generate().unwrap(),
+        return_to: ReturnTo::default(),
+        expires_at_ms,
+    };
+    let expired = OAuthState::generate().unwrap();
+    transactions
+        .begin(&expired, &pending(store::now_ms().unwrap() - 1))
+        .await
+        .unwrap();
+    assert!(transactions.take(&expired).await.unwrap().is_none());
+    let live = OAuthState::generate().unwrap();
+    transactions
+        .begin(&live, &pending(store::after(Duration::from_secs(60)).unwrap()))
+        .await
+        .unwrap();
+    assert!(
+        transactions
+            .begin(&live, &pending(store::after(Duration::from_secs(60)).unwrap()))
+            .await
+            .is_err()
+    );
+    assert!(transactions.take(&live).await.unwrap().is_some());
+    assert!(transactions.take(&live).await.unwrap().is_none());
+
+    let sessions = BrowserSessions::open(&js, ISSUER, TENANT).await.unwrap();
+    let identity = |expires_at_ms| SessionIdentity {
+        issuer: ISSUER.into(),
+        subject: "person-1".into(),
+        caller_id: "caller".into(),
+        display_name: None,
+        expires_at_ms,
+    };
+    let stale = sessions.create(&identity(store::now_ms().unwrap() - 1)).await.unwrap();
+    assert_eq!(sessions.resolve(&stale).await.unwrap(), None);
+    let fresh = sessions
+        .create(&identity(store::after(Duration::from_secs(60)).unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(sessions.resolve(&fresh).await.unwrap().unwrap().subject, "person-1");
+    // A session minted for another tenant or issuer resolves to nobody.
+    let elsewhere = BrowserSessions::open(&js, ISSUER, "another-tenant").await.unwrap();
+    assert_eq!(elsewhere.resolve(&fresh).await.unwrap(), None);
+    assert_eq!(sessions.resolve(&SessionId::generate().unwrap()).await.unwrap(), None);
+}

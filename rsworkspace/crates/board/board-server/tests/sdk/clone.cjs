@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const {signIn} = require("./session.cjs");
 
 module.exports = async function clone(page) {
   const {BOARD_ENDPOINT:endpoint, BOARD_TOKEN:token, BOARD_ID:board} = process.env;
@@ -11,7 +12,7 @@ module.exports = async function clone(page) {
   const url = new URL("/board",endpoint);
   url.search = new URLSearchParams({board,issue:source.id});
   await page.goto(url.href);
-  await page.getByLabel("Access token").fill(token);
+  await signIn(page, token);
   await page.getByRole("button",{name:"Connect",exact:true}).click();
   await page.getByText("Clone issue",{exact:true}).click();
   await page.getByRole("button",{name:"Prepare clone"}).click();
@@ -49,7 +50,7 @@ module.exports = async function clone(page) {
   await page.waitForFunction(() => document.querySelector("#tenantFields select[aria-label=Platforms]")?.selectedOptions.length === 1);
   assert.deepEqual(await page.locator("#tenantFields select[aria-label=Platforms] option:checked").allTextContents(),["macOS"]);
   await page.goto(url.href);
-  await page.getByLabel("Access token").fill(token);
+  await signIn(page, token);
   await page.getByRole("button",{name:"Connect",exact:true}).click();
   await page.waitForFunction(() => document.querySelector("#issueForm input[name=title]").value === "Clone source");
 };
