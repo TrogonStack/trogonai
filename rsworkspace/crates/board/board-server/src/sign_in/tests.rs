@@ -121,6 +121,16 @@ fn public_url_is_a_secure_bare_origin() {
 }
 
 #[test]
+fn the_redirect_uri_has_no_doubled_slash_for_a_trailing_slash_origin() {
+    for origin in ["https://board.example.com", "https://board.example.com/"] {
+        assert_eq!(
+            PublicUrl::parse(origin).unwrap().redirect_uri().as_str(),
+            "https://board.example.com/auth/callback"
+        );
+    }
+}
+
+#[test]
 fn client_secret_never_prints_and_rejects_blank_files() {
     let secret = ClientSecret::parse("hunter2\n").unwrap();
     assert_eq!(secret.expose(), "hunter2");

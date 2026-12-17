@@ -65,9 +65,10 @@ reach page scripts. Browser sign-in is off until `BOARD_PUBLIC_URL`,
 gateway refuses to start with only some of them.
 
 1. Register a confidential client at the issuer named by `BOARD_OIDC_ISSUER`.
-   Set its redirect URI to `BOARD_PUBLIC_URL` followed by `/auth/callback`,
-   such as `https://board.example.com/auth/callback`. Allow the
-   `authorization_code` grant.
+   Set its redirect URI to `BOARD_PUBLIC_URL` with any trailing slash removed,
+   followed by `/auth/callback`, such as
+   `https://board.example.com/auth/callback`. The gateway logs the exact URI at
+   startup. Allow the `authorization_code` grant.
 2. Make sure the issuer's discovery document lists `S256` in
    `code_challenge_methods_supported` and `client_secret_basic` or
    `client_secret_post` in `token_endpoint_auth_methods_supported`. The
