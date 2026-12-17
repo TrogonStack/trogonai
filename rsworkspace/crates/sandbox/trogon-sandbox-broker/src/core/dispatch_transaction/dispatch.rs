@@ -94,7 +94,7 @@ impl BrokerCore {
             }
         }
         if let Err(error) = self.active_leases.put(&record).await {
-            let cleanup = self.discard_unstarted(&record).await;
+            let cleanup = self.discard_unstarted(&record, held_quota.is_some()).await;
             return LeaseResponse::Denied(LeaseError::Backend {
                 message: format!("pending lease persist failed: {error}; preparation cleanup: {cleanup:?}"),
             });
@@ -108,7 +108,7 @@ impl BrokerCore {
             }
         };
         if let Err(error) = self.quota.reserve_attempt(&reservation, &self.quota_limits()).await {
-            return match self.discard_unstarted(&record).await {
+            return match self.discard_unstarted(&record, held_quota.is_some()).await {
                 Ok(()) => LeaseResponse::Denied(error),
                 Err(cleanup) => LeaseResponse::Denied(LeaseError::Backend {
                     message: format!(
@@ -162,7 +162,7 @@ impl BrokerCore {
         let payload = match preparation {
             Ok(payload) => payload,
             Err(error) => {
-                let cleanup = self.discard_unstarted(&record).await;
+                let cleanup = self.discard_unstarted(&record, held_quota.is_some()).await;
                 return LeaseResponse::Denied(LeaseError::Backend {
                     message: match cleanup {
                         Ok(()) => format!("dispatch preparation failed: {error}"),

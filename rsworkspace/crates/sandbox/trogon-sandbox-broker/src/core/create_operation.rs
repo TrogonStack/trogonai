@@ -384,16 +384,19 @@ impl BrokerCore {
                 _ => Outcome::Done(Ok(OperationResult::Granted(grant))),
             },
             LeaseResponse::Denied(error) => {
-                // Denied before this drive reserved, with no attempt of its own
-                // journaled: the saved reservation backs nothing.
+                let journal = self.idempotency.get_attempt(&tenant, &key).await;
+                let ours = |journal: &LeaseRecord| is_ours(journal, &lease_id, &attempt_id);
+                // The saved reservation backs nothing when this drive was denied
+                // before it reserved with no attempt of its own journaled, or
+                // when its attempt ended before launch.
                 let saved_unused = ctx.quota_reservation.is_some()
-                    && !ctx.quota_reserved
                     && !ctx.dispatch_unknown
                     && !ctx.quota_retry
-                    && matches!(
-                        self.idempotency.get_attempt(&tenant, &key).await,
-                        Ok(journal) if journal.as_ref().is_none_or(|journal| !is_ours(journal, &lease_id, &attempt_id))
-                    );
+                    && match &journal {
+                        Ok(Some(journal)) if ours(journal) => journal.status == LeaseStatus::Released,
+                        Ok(_) => !ctx.quota_reserved,
+                        Err(_) => false,
+                    };
                 if (ctx.quota_release_requested || saved_unused)
                     && let Some(reservation) = &ctx.quota_reservation
                 {
@@ -414,10 +417,8 @@ impl BrokerCore {
                 let in_flight = ctx.dispatch_unknown
                     || ctx.quota_retry
                     || ctx.quota_reservation.is_some()
-                    || match self.idempotency.get_attempt(&tenant, &key).await {
-                        Ok(Some(journal)) => {
-                            is_ours(&journal, &lease_id, &attempt_id) && journal.status == LeaseStatus::Pending
-                        }
+                    || match &journal {
+                        Ok(Some(journal)) => ours(journal) && journal.status == LeaseStatus::Pending,
                         Ok(None) => false,
                         Err(_) => true,
                     };
@@ -658,6 +659,20 @@ impl BrokerCore {
                     Err(error) => Some(Outcome::Unsettled(backend(error.to_string()))),
                 },
             },
+            LeaseStatus::Released
+                if let Some(saved) = saved
+                    && Self::attempt_reservation(&journal).ok().as_ref() == Some(saved) =>
+            {
+                // The attempt took over the saved receipt and ended; a broker
+                // that lost its claim while preparing it left the receipt held.
+                if let Err(error) = self.quota.release_attempt(saved, &self.quota_limits()).await {
+                    return Some(Outcome::Unsettled(backend(error.to_string())));
+                }
+                Some(Outcome::Done(Err(backend(format!(
+                    "dispatch attempt for lease {} ended before it launched",
+                    journal.lease_id.as_str()
+                )))))
+            }
             _ => Some(Outcome::Done(Err(backend(format!(
                 "dispatch attempt for lease {} is {:?}; inspect or cancel that lease before retrying",
                 journal.lease_id.as_str(),

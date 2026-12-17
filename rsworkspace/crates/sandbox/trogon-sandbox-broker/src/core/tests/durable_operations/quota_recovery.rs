@@ -736,7 +736,7 @@ async fn saved_receipt(
 /// A restarted core whose registry offers a targeted E2B worker.
 async fn targeted_restart(
     first: &BrokerCore,
-    bus: Arc<LaunchBus>,
+    bus: Arc<dyn crate::bus::BrokerBus>,
     store: Arc<dyn OperationStore>,
     owner: &str,
 ) -> anyhow::Result<Arc<BrokerCore>> {
@@ -814,4 +814,86 @@ async fn durable_quota_targeted_redrive_that_crashed_before_its_dispatch_reuses_
     third.recover_operations().await;
     assert_eq!(bus.launches()?, 1);
     assert_one_reused_receipt(&third, &store, &tenant, operation, &saved).await
+}
+
+/// A targeted worker that refuses every launch and confirms every teardown.
+struct RefusingTargetedBus {
+    dispatches: AtomicU32,
+}
+
+#[async_trait::async_trait]
+impl crate::bus::BrokerBus for RefusingTargetedBus {
+    async fn request(&self, _subject: &str, payload: Bytes) -> anyhow::Result<Bytes> {
+        if let Ok(cleanup) = serde_json::from_slice::<trogon_sandbox_contract::ProviderCleanupRequest>(&payload) {
+            let response = trogon_sandbox_contract::ProviderCleanupResponse::Cleaned {
+                identity: cleanup.identity,
+                intent: cleanup.intent,
+            };
+            return Ok(serde_json::to_vec(&response)?.into());
+        }
+        self.dispatches.fetch_add(1, Ordering::SeqCst);
+        Ok(serde_json::to_vec(&ProviderDispatchReply::LaunchFailed {
+            provider_error: "image unavailable".into(),
+        })?
+        .into())
+    }
+
+    async fn publish(&self, _subject: &str, _payload: Bytes) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn durable_quota_targeted_refusal_of_a_reused_reservation_fails_and_releases_it() -> TestResult {
+    let operation = "quota-unsent-targeted-refused";
+    let (first, _, store, tenant) = reserved_but_unsent(operation, ProviderKind::E2b).await?;
+    let refusing = Arc::new(RefusingTargetedBus {
+        dispatches: AtomicU32::new(0),
+    });
+    let core = targeted_restart(&first, refusing.clone(), store.clone(), "unsent/b").await?;
+    core.recover_operations().await;
+    let done = store_record(&store, &tenant, operation).await?;
+    assert_eq!(done.state, OperationState::Failed);
+    assert!(
+        matches!(&done.error,
+        Some(LeaseError::ProviderLaunchFailed { reason, .. }) if reason == "image unavailable"),
+        "the create keeps the worker's refusal: {:?}",
+        done.error
+    );
+    assert_eq!(refusing.dispatches.load(Ordering::SeqCst), 1);
+    assert_eq!(durable_quota_values(&core, &tenant).await?, (0, 0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn durable_quota_reused_reservation_left_by_a_stale_broker_is_released_on_redrive() -> TestResult {
+    let operation = "quota-unsent-targeted-stale";
+    let (first, bus, store, tenant, fault) = reserved_but_unsent_cut(operation, ProviderKind::E2b, 2).await?;
+    let second = targeted_restart(&first, bus.clone(), store.clone(), "unsent/b").await?;
+    let driving = second.clone();
+    interrupt_quota_drive(&fault.entered, async move { driving.recover_operations().await }).await?;
+    // A broker that lost its claim while preparing the attempt tears it down
+    // and leaves the reused receipt to the operation.
+    let Some(OperationRequest::Create { request, .. }) = store_record(&store, &tenant, operation).await?.request
+    else {
+        return Err("the create intent is gone".into());
+    };
+    let journal = second
+        .idempotency
+        .get_attempt(&tenant, &request.idempotency_key)
+        .await?
+        .ok_or("the attempt is journaled")?;
+    second.discard_unstarted(&journal, true).await?;
+    assert_eq!(durable_quota_values(&second, &tenant).await?, (60, 300, 1));
+    let third = targeted_restart(&second, bus.clone(), store.clone(), "unsent/c").await?;
+    third.recover_operations().await;
+    let done = store_record(&store, &tenant, operation).await?;
+    assert!(
+        done.progress.as_deref().is_some_and(|progress| progress.contains("ended before it launched")),
+        "the redrive reports the ended attempt: {:?}",
+        done.progress
+    );
+    assert_eq!(bus.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(durable_quota_values(&third, &tenant).await?, (0, 0, 0));
+    Ok(())
 }
