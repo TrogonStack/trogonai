@@ -43,7 +43,7 @@ Set these variables using the service environment or credential manager.
 | `BOARD_PUBLIC_URL` | Origin browsers use to reach the gateway, such as `https://board.example.com`; enables browser sign-in together with the client settings |
 | `BOARD_OIDC_CLIENT_ID` | OIDC client ID the gateway signs browsers in with |
 | `BOARD_OIDC_CLIENT_SECRET_FILE` | Path to a file holding that client's secret |
-| `BOARD_OIDC_TOKEN_AUTH_METHOD` | Optional `client_secret_basic` or `client_secret_post`, to match how the client is registered; the gateway refuses to start when the issuer does not advertise it. Unset uses `client_secret_basic` when the issuer advertises it, otherwise `client_secret_post` |
+| `BOARD_OIDC_TOKEN_AUTH_METHOD` | Optional `client_secret_basic` or `client_secret_post`, to match how the client is registered. The gateway checks it against the issuer during background sign-in discovery: when the issuer does not advertise it, the gateway logs an error and browser sign-in stays unavailable (`503`) until the setting is fixed and the gateway restarts, while bearer requests keep being served. Unset uses `client_secret_basic` when the issuer advertises it, otherwise `client_secret_post` |
 | `BOARD_SESSION_LIFETIME_SECS` | Optional absolute browser session lifetime, default `28800` (8 hours), from `300` to `604800` |
 | `BOARD_BROWSER_TOKEN_ENTRY` | Local development only: `local-development` shows a pasted-token field in the pages when browser sign-in is off; unset by default, any other non-empty value stops startup |
 | `BOARD_SPICEDB_ENDPOINT`, `BOARD_SPICEDB_TOKEN` | SpiceDB HTTP endpoint and service credential; the endpoint uses HTTPS unless it is a loopback address |
@@ -93,11 +93,15 @@ derived from issuer, subject, and tenant, as a bearer for the same subject,
 so the same SpiceDB relationships apply.
 
 Missing or invalid sign-in settings and an unreadable client secret file stop
-the gateway at startup. An issuer or NATS outage does not: the gateway starts,
-serves bearer requests, and keeps retrying discovery and the session buckets
-in the background, backing off up to a minute between attempts. Until they
-answer, every `/auth/` route returns `503` with `Retry-After`, and a request
-that relies on the session cookie is refused as unavailable.
+the gateway at startup. NATS and bearer issuer discovery stay startup
+dependencies: the gateway connects to NATS and reads the discovery document
+of `BOARD_OIDC_ISSUER` for bearer verification before it listens, and exits
+when either fails. Browser sign-in does not hold the listener back. Once the
+gateway serves bearer requests, it reaches the issuer for sign-in discovery
+and its key set, and opens the session buckets, in the background, retrying
+with backoff up to a minute between attempts. Until they answer, every
+`/auth/` route returns `503` with `Retry-After`, and a request that relies on
+the session cookie is refused as unavailable.
 
 Sessions and in-progress sign-ins live in the `board-browser-sessions` and
 `board-sign-in-transactions` KV buckets in the tenant account; the service
