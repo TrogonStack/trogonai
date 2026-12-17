@@ -35,6 +35,15 @@ review, set the `FOSSA_BASELINE_READY` repository secret to `true` to turn
 on policy testing: `main` then tests the whole project, and pull requests test
 only the issues they introduce.
 
+Each push to `main` has its own scan queue. For each project, the policy
+test waits up to ten minutes for FOSSA to process the exact PR base and
+merge revision and return the comparison. If the base is missing, find the
+`CI FOSSA` push run on `main` for the SHA in the error. Wait for the affected
+project to upload or rerun that push workflow if the upload failed. Then
+rerun the PR check. If the original run is unavailable, update the PR branch
+against a successfully scanned `main` and let the new PR run compare against
+its new base. A later upload alone cannot repair an older missing revision.
+
 On full PR runs, fork coverage comparison also gates `Bazel result` using a read-only job in
 `CI Bazel`. See the [fork coverage contract](../reference/bazel-fork-coverage.md)
 for policy, provenance, publishing boundaries and stale-run handling.

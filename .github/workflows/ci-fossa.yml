@@ -14,10 +14,10 @@ on:
     types: [opened, synchronize, reopened]
 
 concurrency:
-  group: ci-fossa-${{ github.ref }}
-  # A pull request can name any commit on main as its diff base, so a main
-  # scan must finish uploading before the next push can replace it.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # GitHub replaces pending runs even with cancellation disabled. Each main
+  # revision needs its own queue because a PR may use it as the diff base.
+  group: ci-fossa-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
