@@ -63,5 +63,6 @@ Each message is JSON with the repository, actor, ref name, the change
 (`created`, `updated` or `deleted`), the old and new object ids, and the push
 options. A `401` means the signature check failed before anything was read. If
 the push is refused, the gateway could not publish: check that JetStream is
-reachable. A repeated push of the same change is dropped by JetStream within the
-stream's duplicate window.
+reachable. Replays of the same signed delivery are deduplicated by JetStream.
+Distinct deliveries of the same change are stored again, so consumers must be
+idempotent on (`repo`, `refname`, `new_object_id`).

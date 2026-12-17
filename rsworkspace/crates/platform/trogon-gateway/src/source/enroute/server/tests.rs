@@ -212,8 +212,21 @@ async fn the_context_is_never_forwarded() {
     assert!(!String::from_utf8_lossy(&messages[0].payload).contains("secret-context"));
 }
 
+fn published_ids(publisher: &MockJetStreamPublisher) -> Vec<String> {
+    publisher
+        .published_messages()
+        .iter()
+        .map(|message| message.headers.get("Nats-Msg-Id").unwrap().as_str().to_owned())
+        .collect()
+}
+
+fn signed_request_created(body: &[u8], created: u64) -> (Request<Body>, String) {
+    let signed = sign(body, created, TEST_KEY_ID, REQUIRED_COMPONENTS, &digest_of(body));
+    (request_with(body, Some(&signed)), signed.signature)
+}
+
 #[tokio::test]
-async fn the_dedup_id_is_deterministic_and_distinguishes_commands() {
+async fn a_replay_of_the_same_signed_delivery_has_the_same_ids() {
     let _guard = tracing_guard();
     let publisher = MockJetStreamPublisher::new();
     let body = pre_receive(vec![
@@ -228,36 +241,44 @@ async fn the_dedup_id_is_deterministic_and_distinguishes_commands() {
         assert_eq!(response.status(), StatusCode::OK);
     }
 
-    let ids: Vec<String> = publisher
-        .published_messages()
-        .iter()
-        .map(|message| message.headers.get("Nats-Msg-Id").unwrap().as_str().to_owned())
-        .collect();
+    let ids = published_ids(&publisher);
     assert_eq!(ids.len(), 4);
     assert_eq!(ids[0], ids[2]);
     assert_eq!(ids[1], ids[3]);
+    // Two commands of one delivery never share an id.
     assert_ne!(ids[0], ids[1]);
-    assert_eq!(
-        ids[0],
-        dedup_id(
-            HookKind::PreReceive,
-            "acme/widgets",
-            "refs/heads/main",
-            Some("aaaa"),
-            Some("bbbb")
-        )
-    );
+}
+
+#[tokio::test]
+async fn the_same_change_in_two_deliveries_is_published_with_distinct_ids() {
+    let _guard = tracing_guard();
+    let publisher = MockJetStreamPublisher::new();
+    let body = pre_receive(vec![command("refs/heads/main", Some("aaaa"), Some("bbbb"))]);
+    let (first, first_signature) = signed_request_created(&body, TEST_NOW);
+    let (second, second_signature) = signed_request_created(&body, TEST_NOW - 5);
+    assert_ne!(first_signature, second_signature);
+
+    for request in [first, second] {
+        let response = mock_app(publisher.clone()).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    let ids = published_ids(&publisher);
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+}
+
+#[test]
+fn the_dedup_id_separates_every_field() {
+    let id = |signature, kind, repo, refname, old, new| dedup_id(signature, kind, repo, refname, old, new);
+    let base = id("s", HookKind::PreReceive, "r", "ref", Some("a"), None);
+    assert_eq!(base, id("s", HookKind::PreReceive, "r", "ref", Some("a"), None));
+    assert_ne!(base, id("t", HookKind::PreReceive, "r", "ref", Some("a"), None));
+    assert_ne!(base, id("s", HookKind::PostReceive, "r", "ref", Some("a"), None));
+    assert_ne!(base, id("s", HookKind::PreReceive, "r", "ref", None, Some("a")));
     assert_ne!(
-        dedup_id(HookKind::PreReceive, "r", "ref", Some("a"), None),
-        dedup_id(HookKind::PostReceive, "r", "ref", Some("a"), None)
-    );
-    assert_ne!(
-        dedup_id(HookKind::PreReceive, "r", "ref", Some("a"), None),
-        dedup_id(HookKind::PreReceive, "r", "ref", None, Some("a"))
-    );
-    assert_ne!(
-        dedup_id(HookKind::PreReceive, "ab", "c", None, None),
-        dedup_id(HookKind::PreReceive, "a", "bc", None, None)
+        id("s", HookKind::PreReceive, "ab", "c", None, None),
+        id("s", HookKind::PreReceive, "a", "bc", None, None)
     );
 }
 

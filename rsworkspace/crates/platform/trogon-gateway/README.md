@@ -382,9 +382,11 @@ hold credentials, so it is never decoded or forwarded. Fields are `call`, `repo`
 `push_options`. Headers are `Nats-Msg-Id`, `X-Enroute-Call` and `X-Enroute-Repo` (omitted when the key is not
 printable ASCII without whitespace).
 
-`Nats-Msg-Id` is a SHA-256 over the call kind, repository key, refname, old id and new id, so a retry of the same
-change is dropped within the stream's duplicate window. Because the id names the change and not the delivery, a
-ref that moves A to B, back to A, and again to B within that window loses the third event.
+`Nats-Msg-Id` is a SHA-256 over the verified `Signature` value of the delivery plus the call kind, repository key,
+refname, old id and new id. The signature covers the creation time and the body digest, so only a replay of the
+exact same signed delivery is dropped within the stream's duplicate window. Distinct deliveries of the same change,
+such as a client retry or a ref that moves A to B, back to A, and to B again, are stored again so a change that lands
+is never lost. Consumers must be idempotent on (`repo`, `refname`, `new_object_id`).
 
 Missing, repeated or invalid signature headers answer `401`. A body that does not decode, carries no call, or holds
 a command without a repository, refname or object id answers `400`, and nothing is published for that request.

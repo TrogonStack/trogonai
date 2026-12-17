@@ -144,12 +144,29 @@ fn validate<'a>(
     Ok((repo, valid))
 }
 
-/// A deterministic id, so a client retry of the same push is dropped by JetStream's duplicate
-/// window instead of producing a second event. Fields are length prefixed so no two different
-/// tuples serialize to the same input.
-fn dedup_id(kind: HookKind, repo: &str, refname: &str, old: Option<&str>, new: Option<&str>) -> String {
+/// An id for one command of one signed delivery. The verified `Signature` value covers the
+/// creation time and the body digest, so it is unique per delivery: only a replay of the exact
+/// same signed request is dropped by JetStream's duplicate window. The same change delivered again
+/// in a new request (a client retry, or a ref that moves A to B, back to A, and to B again) gets a
+/// new id and is stored, so a change that lands is never lost to deduplication. Fields are length
+/// prefixed so no two different tuples serialize to the same input.
+fn dedup_id(
+    signature: &str,
+    kind: HookKind,
+    repo: &str,
+    refname: &str,
+    old: Option<&str>,
+    new: Option<&str>,
+) -> String {
     let mut hasher = Sha256::new();
-    for part in [kind.as_str(), repo, refname, old.unwrap_or(""), new.unwrap_or("")] {
+    for part in [
+        signature,
+        kind.as_str(),
+        repo,
+        refname,
+        old.unwrap_or(""),
+        new.unwrap_or(""),
+    ] {
         hasher.update((part.len() as u64).to_be_bytes());
         hasher.update(part.as_bytes());
     }
@@ -301,6 +318,7 @@ async fn handle_hook<P: JetStreamPublisher, S: ObjectStorePut, C: EpochClock>(
             };
             if let Err(status) = publish_commands(
                 &state,
+                signature,
                 HookKind::PreReceive,
                 repo,
                 &call.actor,
@@ -335,6 +353,7 @@ async fn handle_hook<P: JetStreamPublisher, S: ObjectStorePut, C: EpochClock>(
             };
             if let Err(status) = publish_commands(
                 &state,
+                signature,
                 HookKind::PostReceive,
                 repo,
                 &call.actor,
@@ -367,10 +386,11 @@ fn unsupported(call: &'static str) -> Response {
 }
 
 /// Publishes one JetStream message per command, in order, waiting for each ack. The first failure
-/// stops the push: the caller answers non-200, and a retry of the same push reuses the same
-/// message ids, so commands that already landed are not duplicated.
+/// stops the push: the caller answers non-200. A client retry is a new signed delivery, so
+/// commands that were already stored are stored again and consumers must be idempotent.
 async fn publish_commands<P: JetStreamPublisher, S: ObjectStorePut, C: EpochClock>(
     state: &AppState<P, S, C>,
+    signature: &str,
     kind: HookKind,
     repo: &str,
     actor: &str,
@@ -402,7 +422,7 @@ async fn publish_commands<P: JetStreamPublisher, S: ObjectStorePut, C: EpochCloc
         }
         nats_headers.insert(
             async_nats::header::NATS_MESSAGE_ID,
-            dedup_id(kind, repo, &valid.command.refname, valid.old, valid.new),
+            dedup_id(signature, kind, repo, &valid.command.refname, valid.old, valid.new),
         );
 
         let outcome = state
