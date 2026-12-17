@@ -152,7 +152,7 @@ async fn a_failed_post_allocation_inspection_retains_the_real_native_receipt_dur
             ProviderKind::LocalDocker,
         ))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = Worker::start(&nats.url, &state, &owner, &signer, Some(&proxy))?;
     let mut restarted = None;
     let mut stage = "unfaulted_proxy_control";
@@ -204,7 +204,7 @@ async fn a_failed_post_allocation_inspection_retains_the_real_native_receipt_dur
 
         sub.unsubscribe().await?;
         sub = nats.client.subscribe(trogon_sandbox_protocol::subjects::worker_heartbeat_filter(ProviderKind::LocalDocker)).await?;
-        nats.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
         stage = "actual_worker_restart";
         restarted = Some(Worker::start(&nats.url, &state, &owner, &signer, None)?);
         let recovered = heartbeat(&nats, &mut sub, restarted.as_mut().context("fixture state not prepared")?).await?;

@@ -139,7 +139,7 @@ async fn the_worker_announces_itself_and_stops_when_cancelled() -> TestResult {
     let mut beats = client
         .subscribe(subjects::worker_heartbeat(ProviderKind::Substrate, &worker_id))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let cancel = CancellationToken::new();
     let env = InMemoryEnv::new();
     let stopper = async {

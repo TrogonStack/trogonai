@@ -147,7 +147,7 @@ async fn attempt_start_mode(
         .client
         .subscribe(subjects::provider_run_command(PROVIDER, &record.lease_id))
         .await?;
-    harness.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&harness.client).await?;
     let mut readiness = if strong {
         Some(
             harness
@@ -236,7 +236,7 @@ async fn failed_authority_read_keeps_old_cancellation_unsettled_without_dispatch
         .client
         .subscribe("sandbox.provider.*.cancel_command_launch.*")
         .await?;
-    harness.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&harness.client).await?;
     let response = harness
         .core
         .handle_cancel_command_launch(cancellation(&record.lease_id, "owned-launch")?)
@@ -265,7 +265,7 @@ async fn a_missing_custody_record_cannot_invent_retained_cancellation_authority(
         .client
         .subscribe("sandbox.provider.*.cancel_command_launch.*")
         .await?;
-    harness.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&harness.client).await?;
     let response = harness
         .core
         .handle_cancel_command_launch(cancellation(&record.lease_id, "owned-launch")?)
@@ -344,7 +344,7 @@ async fn retained_after_reply_removal_with_mode(expired: bool, strong_duplicate:
         .client
         .subscribe(subjects::provider_cancel_command_launch(PROVIDER, &record.lease_id))
         .await?;
-    harness.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&harness.client).await?;
     let expected = CancelCommandLaunchResponse::Canceled {
         execution_id: Some(started.execution_id),
     };

@@ -55,7 +55,7 @@ async fn a_running_worker_heartbeats_and_stops_when_told_to() -> TestResult {
     let mut beats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Vercel))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let url = format!("nats://{}", nats.address());
     let args = args(&url, &["--plan", "hobby", "--max-vcpus", "16", "--regions", "iad1"])?;
     let (stop, stopped) = oneshot::channel::<()>();

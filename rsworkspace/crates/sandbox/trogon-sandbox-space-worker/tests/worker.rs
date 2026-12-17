@@ -25,20 +25,6 @@ async fn within<T>(what: &str, future: impl std::future::Future<Output = T>) -> 
         .map_err(|_| format!("timed out after {WAIT:?} waiting for {what}").into())
 }
 
-/// Returns once the server has processed every subscription `client` made so far. `Client::flush` only writes the
-/// client's buffer to the socket, so a message another connection publishes right after it can still beat the
-/// subscription and be lost. The server reads one connection's commands in order, so hearing back a message
-/// `client` publishes to itself means the subscriptions made before it are in place.
-async fn confirm_subscribed(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
-    let sync = client.new_inbox();
-    let mut echoed = client.subscribe(sync.clone()).await?;
-    client.publish(sync, Bytes::new()).await?;
-    within("the server to confirm the heartbeat subscription", echoed.next())
-        .await?
-        .ok_or("the subscription confirmation closed")?;
-    Ok(())
-}
-
 struct Running {
     _server: nats_common::Server,
     client: Client,
@@ -60,7 +46,7 @@ impl Running {
         let worker_client = server.client().await?;
         let heartbeat = subjects::worker_heartbeat(ProviderKind::Space, rig.provider.dispatch_ledger().worker_id());
         let mut beats = client.subscribe(heartbeat).await?;
-        confirm_subscribed(&client).await?;
+        trogon_nats::test_support::confirm_subscribed(&client).await?;
         let stop = CancellationToken::new();
         let worker = SpaceWorker::new(worker_client, rig.provider.clone(), authority).with_drain(drain);
         let mut task = tokio::spawn(worker.run(stop.clone()));

@@ -61,7 +61,7 @@ async fn actual_guard(replace_uid: bool) -> TestResult {
         .subscribe(subjects::worker_heartbeat(ProviderKind::Substrate, &owner))
         .await?;
     let mut queries = client.subscribe(subjects::worker_authority_check(&owner)).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let checks = Arc::new(AtomicUsize::new(0));
     let (confirm_heartbeat, heartbeat_confirmed) = tokio::sync::oneshot::channel::<()>();
     let oracle = tokio::spawn({

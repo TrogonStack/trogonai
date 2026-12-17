@@ -31,6 +31,10 @@ struct Args {
         hide_env_values = true
     )]
     nats_url: String,
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "TROGON_SANDBOX_NATS_CREDS_FILE")]
+    nats_creds_file: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -128,9 +132,14 @@ pub async fn run() -> Result<()> {
     let pool = Arc::new(SlotPool::open(
         serde_json::from_reader(config).context("read workspace slot pool configuration")?,
     )?);
-    let client = nats_connect::connect(&args.nats_url)
+    let client = nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref())
         .await
-        .context("connect workspace slots to NATS")?;
+        .map_err(|source| {
+            anyhow::anyhow!(
+                "connect workspace slots to NATS at {}: {source}",
+                nats_connect::redact_server_userinfo(&args.nats_url)
+            )
+        })?;
     serve(client, pool, args.worker).await
 }
 

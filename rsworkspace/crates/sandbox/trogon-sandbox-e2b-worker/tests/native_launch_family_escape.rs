@@ -48,7 +48,7 @@ async fn strong_cancellation_does_not_reach_an_environment_empty_new_session_chi
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = worker_process_support::worker_with_epoch_mode(
         &nats.url,
         &api.url,

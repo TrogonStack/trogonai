@@ -27,7 +27,7 @@ async fn observe_worker(client: &Client, pinned: Option<&str>) -> Result<WorkerH
     let mut beats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Vercel))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(client).await?;
     let deadline = tokio::time::Instant::now() + HEARTBEAT_WAIT;
     loop {
         let message = tokio::time::timeout_at(deadline, beats.next())

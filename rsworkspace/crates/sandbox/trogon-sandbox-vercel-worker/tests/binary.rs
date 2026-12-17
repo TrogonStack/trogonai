@@ -98,7 +98,7 @@ async fn a_started_worker_heartbeats_and_exits_cleanly_on_interrupt() -> TestRes
     let mut beats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Vercel))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let mut command = worker(&format!("nats://{}", nats.address()));
     let child = command
         .args(["--max-concurrent-leases", "3"])

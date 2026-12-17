@@ -129,7 +129,7 @@ use trogon_sandbox_protocol::subjects;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let agent = std::env::var("AGENT")?;
-    let client = SandboxClient::connect("nats://127.0.0.1:4222").await?;
+    let client = SandboxClient::connect_persistent("nats://127.0.0.1:4222", None).await?;
 
     let spec = SandboxSpec::new(SandboxSpecParts {
         image: SandboxImage::Registry {

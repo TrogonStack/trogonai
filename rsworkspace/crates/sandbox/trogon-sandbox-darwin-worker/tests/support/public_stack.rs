@@ -108,7 +108,7 @@ pub async fn run(
         SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() == Some(std::ffi::OsStr::new("1"));
     let heartbeat_subject = trogon_sandbox_protocol::subjects::worker_heartbeat(ProviderKind::DarwinVm, worker);
     let mut beats = client.subscribe(heartbeat_subject).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(client).await?;
     let ready_heartbeat = tokio::time::timeout(Duration::from_secs(20), beats.next())
         .await?
         .context("worker stopped heartbeating")?;

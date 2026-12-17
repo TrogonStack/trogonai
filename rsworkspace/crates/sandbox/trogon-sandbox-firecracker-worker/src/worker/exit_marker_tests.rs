@@ -22,7 +22,7 @@ async fn evidence(
     let mut evidence = client
         .subscribe(format!("sandbox.evidence.{}.>", request.lease_id))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
 
     let (agent, _socket) = serve(router).await?;
     exec_streamed(&agent, js, &request).await;

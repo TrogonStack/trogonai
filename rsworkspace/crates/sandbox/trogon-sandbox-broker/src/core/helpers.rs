@@ -49,6 +49,33 @@ pub(super) fn launching(lease_id: LeaseId) -> LeaseResponse {
     })
 }
 
+/// Whether `record`'s lease has stopped: its release started or finished,
+/// or its launch failed. It ignores the deadline, which a dispatch journal
+/// may hold stale after an extension.
+pub(super) fn lease_stopped(record: &LeaseRecord) -> bool {
+    matches!(
+        record.status,
+        LeaseStatus::Cancelling | LeaseStatus::Released | LeaseStatus::Failed
+    ) || record
+        .dispatch_attempt
+        .as_ref()
+        .is_some_and(|attempt| attempt.cleanup_reason.is_some() || attempt.cleanup_started_at.is_some())
+}
+
+/// Whether `record`'s lease has ended: it stopped, or it is running past its
+/// deadline. A paused or suspended lease keeps its reap time in `deadline`
+/// and can still resume, so its deadline does not end it here.
+pub(super) fn lease_ended(record: &LeaseRecord, now: SystemTime) -> bool {
+    lease_stopped(record) || (record.status == LeaseStatus::Running && record.deadline <= now)
+}
+
+/// The answer to a repeated request whose idempotency key already created
+/// `lease_id`, which has since ended. A key creates at most one lease, so the
+/// caller leases again with a new key.
+pub(super) fn key_lease_ended(lease_id: LeaseId) -> LeaseResponse {
+    LeaseResponse::Denied(LeaseError::IdempotencyKeyLeaseEnded { lease_id })
+}
+
 pub(super) fn backend(error: impl std::fmt::Display) -> LeaseError {
     LeaseError::Backend {
         message: error.to_string(),

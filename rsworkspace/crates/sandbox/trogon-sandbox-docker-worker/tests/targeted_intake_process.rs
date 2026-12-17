@@ -306,7 +306,7 @@ async fn production_worker_adopts_exact_signed_targeted_assignment_once() -> any
             ProviderKind::LocalDocker,
         ))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = targeted_process_support::worker(&nats, &directory.path().join("state"), &owner, &signer)?;
     let observation = async {
         let message = tokio::time::timeout(targeted_process_support::WORKER_READY_TIMEOUT, heartbeats.next()).await?
@@ -391,7 +391,7 @@ async fn production_worker_adopts_exact_signed_targeted_assignment_once() -> any
         // Subscribe after the refusals. Only the accepted cleanup should close the terminal and start reclaim.
         // One subscription preserves the publication order across the two subjects.
         let events = nats.client.subscribe("sandbox.*.*.*").await?;
-        nats.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
         let response: ProviderCleanupResponse = serde_json::from_value(cleanup(&nats, &signer, &assigned, &target.worker_id).await?)?;
         ensure!(matches!(response, ProviderCleanupResponse::Cleaned { ref identity, intent: CancelIntent::Release }
             if identity.lease_id == targeted_lease && identity.provider == ProviderKind::LocalDocker && identity.target == target),
@@ -441,7 +441,7 @@ async fn assigned_rollback_refuses_before_restoring_or_replacing_exact_native_cu
         snapshot = Some(rollback_snapshot::SnapshotFixture::prepare(&docker, &mut native, &owner).await?);
         let snapshot = snapshot.as_mut().context("fixture state not prepared")?;
         let mut heartbeats = nats.client.subscribe(trogon_sandbox_protocol::subjects::worker_heartbeat_filter(ProviderKind::LocalDocker)).await?;
-        nats.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
         worker = Some(targeted_process_support::worker_with_registry(&nats, &state, &owner, &signer, &snapshot.reference.registry)?);
         let message = tokio::time::timeout(targeted_process_support::WORKER_READY_TIMEOUT, heartbeats.next()).await?
             .context("actual assigned-rollback worker heartbeat absent")?;
@@ -659,7 +659,7 @@ async fn assigned_lease_cleanup_survives_canonical_fence_loss_without_restoring_
             ProviderKind::LocalDocker,
         ))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = targeted_process_support::worker(&nats, &state, &owner, &signer)?;
     let mut grants: Vec<(ProviderDispatchPayload, ProviderLease)> = Vec::new();
     let mut fault: Option<CanonicalFenceFault> = None;

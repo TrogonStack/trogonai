@@ -82,7 +82,7 @@ async fn authority_grant_matches_the_actual_worker_binary_heartbeat_identity() -
     let mut heartbeats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Subprocess))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let worker = OwnedWorker(
         Command::new(BINARY)
             .arg("--nats-url")
