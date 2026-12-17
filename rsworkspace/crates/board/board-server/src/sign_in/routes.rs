@@ -14,7 +14,7 @@ use axum::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use http::{
     HeaderMap, HeaderValue, Method, StatusCode,
-    header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, LOCATION, ORIGIN, REFERRER_POLICY, SET_COOKIE},
+    header::{ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, LOCATION, ORIGIN, REFERRER_POLICY, SET_COOKIE},
 };
 use serde::{Deserialize, Serialize};
 
@@ -191,6 +191,13 @@ async fn origin_guard(State(sign_in): State<Arc<BrowserSignIn>>, request: Reques
     next.run(request).await
 }
 
+/// axum answers HEAD with the GET handler, which would start or spend a sign-in. HEAD must change nothing.
+async fn head_refused() -> Response {
+    let mut response = no_store(StatusCode::METHOD_NOT_ALLOWED.into_response());
+    response.headers_mut().insert(ALLOW, HeaderValue::from_static("GET"));
+    response
+}
+
 async fn login(State(sign_in): State<Arc<BrowserSignIn>>, Query(query): Query<LoginQuery>) -> Response {
     match sign_in
         .begin(ReturnTo::parse_or_default(query.return_to.as_deref()))
@@ -314,8 +321,8 @@ impl BrowserSignIn {
     /// Adds the sign-in routes and guards every route of `router` against cross-origin cookie writes.
     pub fn mount(self: Arc<Self>, router: Router) -> Router {
         let routes = Router::new()
-            .route(LOGIN_PATH, get(login))
-            .route(CALLBACK_PATH, get(callback))
+            .route(LOGIN_PATH, get(login).head(head_refused))
+            .route(CALLBACK_PATH, get(callback).head(head_refused))
             .route(SESSION_PATH, get(session))
             .route(LOGOUT_PATH, post(logout))
             .with_state(self.clone());

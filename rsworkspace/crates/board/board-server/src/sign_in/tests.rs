@@ -854,6 +854,43 @@ async fn two_tabs_of_one_browser_can_both_finish_signing_in() {
 }
 
 #[tokio::test]
+async fn head_requests_neither_start_nor_spend_a_sign_in() {
+    let harness = Harness::start().await;
+    let head = |path: &str, query: &[(&str, &str)], cookie: Option<&str>| {
+        let mut request = harness.http.head(format!("{}{path}", harness.board)).query(query);
+        if let Some(cookie) = cookie {
+            request = request.header(header::COOKIE, cookie);
+        }
+        request.send()
+    };
+    let response = head("/auth/login", &[], None).await.unwrap();
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(response.headers()[header::ALLOW], "GET");
+    assert!(response.headers().get(header::LOCATION).is_none());
+    assert!(response.headers().get(header::SET_COOKIE).is_none());
+
+    // A HEAD on the callback leaves the transaction for the GET the browser actually makes.
+    let authorization = harness.authorize("/board").await;
+    let response = head(
+        "/auth/callback",
+        &[("code", &authorization.code), ("state", &authorization.state)],
+        Some(&authorization.binding_cookie),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert!(response.headers().get(header::SET_COOKIE).is_none());
+    let response = harness
+        .callback(
+            Some(&authorization.binding_cookie),
+            &authorization.code,
+            &authorization.state,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
 async fn a_binding_cookie_only_serves_its_own_transaction() {
     let harness = Harness::start().await;
     let first = harness.authorize("/board").await;
