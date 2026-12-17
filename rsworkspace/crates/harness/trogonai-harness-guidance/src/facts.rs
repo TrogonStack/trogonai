@@ -123,8 +123,10 @@ pub struct DuplicateSkill {
     /// The shared name.
     pub name: String,
     /// The other `SKILL.md` files with that name, in the order the loader
-    /// lists them.
+    /// lists them, at most `MAX_LISTED_DUPLICATES` of them.
     pub others: Vec<PathBuf>,
+    /// How many more there are beyond `others`.
+    pub omitted: usize,
 }
 
 impl WorkspaceFacts {
