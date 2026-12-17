@@ -21,9 +21,15 @@ ignored test and pass none; if it passes a test the tag is wrong and the task
 fails naming the target. Every other manual target must pass at least one test.
 A `live-stack` tag anywhere but beside `manual` in integration_tests fails the
 task.
+
+CI runs the task as parallel shards: `CARGO_ONLY_SHARD` names one (a key of
+`SHARDS`, or `rest` for every crate no shard names), and the task runs only that
+shard's crates. Unset, it runs everything. A shard holds whole crates, so a
+crate's dependencies build in one job, not several.
 """
 
 import ast
+import os
 import re
 import subprocess
 import sys
@@ -35,6 +41,20 @@ WORKSPACE = ROOT / "rsworkspace"
 
 UNIT_TEST_ARGS = re.compile(r"unit_test_args\s*=\s*\[(.*?)\]", re.S)
 STRING = re.compile(r'"([^"]*)"')
+# Crates whose every test the `component-tests` task already runs under Cargo
+# (`cargo test -p <crate> --all-features`): their manual and skipped tests are a
+# subset of that run, so running them here too only builds the crate a second
+# time and repeats them. tests/github_actions/test_bazel_manual_tests.py checks
+# the component-tests task still runs each one.
+RUN_BY_COMPONENT_TESTS = {"trogonai-harness-wasmtime-host"}
+
+# The crates each CI shard runs, chosen to even out their wall time. `rest` is
+# every other crate, so a crate that is in no list still runs.
+SHARDS = {
+    "tui": {"trogonai-harness-tui-app", "a2a-gateway", "trogon-peer-mcp", "trogon-decider-wit"},
+}
+REST = "rest"
+
 PASSED = re.compile(r"test result: ok\. (\d+) passed")
 IGNORED = re.compile(r"test result: ok\. \d+ passed; \d+ failed; (\d+) ignored")
 
@@ -131,7 +151,18 @@ def cargo_test(*arguments, live_stack=False):
         sys.exit(f"{' '.join(command)} passed no tests, expected at least one")
 
 
+def in_shard(crate, shard):
+    if shard is None:
+        return True
+    if shard == REST:
+        return not any(crate in crates for crates in SHARDS.values())
+    return crate in SHARDS[shard]
+
+
 def main():
+    shard = os.environ.get("CARGO_ONLY_SHARD") or None
+    if shard is not None and shard != REST and shard not in SHARDS:
+        sys.exit(f"CARGO_ONLY_SHARD names no shard: {shard!r}; expected one of {sorted([*SHARDS, REST])}")
     runs = []
     for build in build_files():
         text = build.read_text()
@@ -145,6 +176,8 @@ def main():
         if not manual and not skipped:
             continue
         crate = crate_name(build.parent)
+        if crate in RUN_BY_COMPONENT_TESTS or not in_shard(crate, shard):
+            continue
         runs += [("--test", crate, name, name in live) for name, _ in manual]
         runs += [("--lib", crate, name, None) for name in skipped]
     if not runs:
