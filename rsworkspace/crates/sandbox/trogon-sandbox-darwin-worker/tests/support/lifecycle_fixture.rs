@@ -89,7 +89,7 @@ fn journal(root: &Path) -> Result<Option<Journal>> {
 async fn heartbeat(client: &Client, worker: &WorkerId, count: u32, since: SystemTime) -> Result<WorkerHeartbeat> {
     let subject = trogon_sandbox_protocol::subjects::worker_heartbeat(ProviderKind::DarwinVm, worker);
     let mut beats = client.subscribe(subject).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(client).await?;
     tokio::time::timeout(Duration::from_secs(20), async {
         while let Some(message) = beats.next().await {
             let beat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;

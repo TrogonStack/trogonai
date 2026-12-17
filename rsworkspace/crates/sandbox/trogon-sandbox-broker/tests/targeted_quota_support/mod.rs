@@ -273,7 +273,7 @@ impl AssignedWorker {
         let worker = WorkerId::new(scenario.worker)?;
         let dispatch = client.subscribe(worker_dispatch(scenario.provider, &worker)).await?;
         let cleanup = client.subscribe(worker_cleanup(scenario.provider, &worker)).await?;
-        client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&client).await?;
         let state = Arc::new(Mutex::new(WorkerState::default()));
         let fault = Arc::new(Mutex::new(None));
         let task = {
@@ -358,7 +358,7 @@ async fn report_lost(
         },
     };
     let mut released = client.subscribe(lease_released(lease)).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(client).await?;
     let request = WorkerAuthorityRequest {
         worker_id,
         lease_ids: vec![lease.clone()],
@@ -555,7 +555,7 @@ async fn run_inner(scenario: &'static Scenario, ending: Ending) -> Result<(), Fa
     let (seed, public) = DispatchSigner::generate_keypair_b64();
     let worker = AssignedWorker::start(client.clone(), &public, scenario).await?;
     let mut legacy_dispatch = client.subscribe(provider_dispatch(scenario.provider)).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let mut broker = spawn_broker(scenario, &nats_url, &seed)?;
     wait_for_worker_profile(&client, &worker, &mut broker, scenario).await?;
     if quota_record(&quota, &tenant).await?.is_some() {

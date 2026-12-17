@@ -6,6 +6,8 @@ runtime acceptance evidence.
 
 Explore [the TrogonAI stack](./stack.md) for the tools that model behavior,
 execute decisions, store events, deploy services, and observe them.
+Follow a Scheduler rule [from Atlas to production](./journey.md) to see
+what the team can check before coding, against the implementation and after deployment.
 
 ## Agent teams
 

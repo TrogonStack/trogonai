@@ -258,7 +258,7 @@ async fn pipeline() -> anyhow::Result<()> {
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Firecracker))
         .await?;
     let mut published = client.subscribe(subjects::SNAPSHOT_PUBLISHED).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let worker_id = provider.dispatch_ledger().await?.worker_id().clone();
     let stop = tokio_util::sync::CancellationToken::new();
     let worker = tokio::spawn(crate::worker::run(

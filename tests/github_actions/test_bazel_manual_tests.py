@@ -139,6 +139,56 @@ workspace_crate(
                 [['test', '-p', 'example', '--all-features', '--lib', '--', '--test-threads=1', 'terminal_session_pty_tests']],
             )
 
+    def run_task(self, builds):
+        with tempfile.TemporaryDirectory(prefix='bazel-manual-tests-') as temporary:
+            root = Path(temporary)
+            for name, build in builds.items():
+                package = root / 'rsworkspace/crates' / name
+                package.mkdir(parents=True)
+                (package / 'Cargo.toml').write_text(f'[package]\nname = "{name}"\nversion = "0.0.1"\n', encoding='utf-8')
+                (package / 'BUILD.bazel').write_text(f'load("//.config/bazel:rust.bzl", "workspace_crate")\n\nworkspace_crate(\n    {build},\n)\n', encoding='utf-8')
+            subprocess.run(['git', 'init', '-q'], cwd=root, check=True)
+            subprocess.run(['git', 'add', 'rsworkspace'], cwd=root, check=True)
+            binary = root / 'bin'
+            binary.mkdir()
+            cargo = binary / 'cargo'
+            cargo.write_text(f'#!{sys.executable}\n{FAKE_CARGO}', encoding='utf-8')
+            cargo.chmod(0o700)
+            log = root / 'cargo.jsonl'
+            completed = subprocess.run(
+                [sys.executable, str(TASK)],
+                cwd=root,
+                env={**os.environ, 'PATH': str(binary) + os.pathsep + os.defpath, 'CARGO_LOG': str(log)},
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            calls = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()] if log.exists() else []
+            return completed, calls
+
+    def test_flags_beside_skip_pairs_name_no_test_to_rerun(self):
+        completed, calls = self.run_task({
+            'flag_only': 'unit_test_args = ["--include-ignored"]',
+            'mixed': 'unit_test_args = ["--include-ignored", "--skip", "slow_a", "--skip", "slow_b", "--skip=slow_c", "--nocapture"]',
+        })
+
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertEqual(
+            [call[call.index('--') + 1] for call in calls],
+            ['slow_a', 'slow_b', 'slow_c'],
+        )
+        self.assertEqual({call[2] for call in calls}, {'mixed'})
+
+    def test_a_bare_value_no_skip_claims_fails_the_task(self):
+        completed, calls = self.run_task({
+            'stray': 'unit_test_args = ["--test-threads", "1", "--skip", "slow_a"]',
+        })
+
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn('cannot place', completed.stdout + completed.stderr)
+        self.assertEqual(calls, [])
+
 
 if __name__ == '__main__':
     unittest.main()

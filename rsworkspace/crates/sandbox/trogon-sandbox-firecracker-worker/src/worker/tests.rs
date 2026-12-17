@@ -200,7 +200,7 @@ async fn an_untargeted_dispatch_is_refused_with_its_lifecycle_published() -> cra
     };
     let cancel = CancellationToken::new();
     let serving = trogon_sandbox_protocol::serve_targeted(&client, host, &cancel).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
 
     let payload = serde_json::json!({
         "lease_id": lease.as_str(),
@@ -244,7 +244,7 @@ async fn a_lost_lease_publishes_only_its_failed_lifecycle_event() -> anyhow::Res
     let lease = LeaseId::new("lost-lease");
     let mut lifecycle = client.subscribe(lifecycle_subject(&lease)).await?;
     let mut cancels = client.subscribe(subjects::lease_cancel(&lease)).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
 
     NatsLeaseLossEvents::new(jetstream::new(client.clone()))
         .lost(&lease, &LeaseLoss::WorkerStopped)

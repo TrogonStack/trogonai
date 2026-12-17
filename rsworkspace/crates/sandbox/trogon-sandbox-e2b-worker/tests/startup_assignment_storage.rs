@@ -79,7 +79,7 @@ async fn unsafe_storage_refuses_startup(policy: Policy) -> Result<(), Boxed> {
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = start_worker(&nats, &api, &ledger, &signer)?;
     assert!(
         refused(&mut worker, &mut heartbeats).await?,
@@ -122,7 +122,7 @@ async fn safe_assignment_storage_is_created_and_accepted_again_after_a_restart()
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     for _ in 0..2 {
         let mut worker = start_worker(&nats, &api, &ledger, &signer)?;
         let heartbeat = tokio::time::timeout(Duration::from_secs(30), heartbeats.next())

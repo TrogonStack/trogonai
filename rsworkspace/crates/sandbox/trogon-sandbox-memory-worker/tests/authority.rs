@@ -292,7 +292,7 @@ async fn a_transferred_lease_is_settled_only_after_its_command_ended() -> TestRe
     let client = server.client().await?;
     let transferred = Arc::new(AtomicBool::new(false));
     let mut queries = client.subscribe("sandbox.worker.authority.*").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let oracle = tokio::spawn({
         let (client, transferred) = (client.clone(), Arc::clone(&transferred));
         async move {

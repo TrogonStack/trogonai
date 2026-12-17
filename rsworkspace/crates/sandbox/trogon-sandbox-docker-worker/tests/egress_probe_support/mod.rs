@@ -258,7 +258,7 @@ pub async fn heartbeat(client: &Client, worker: &mut Process) -> anyhow::Result<
     let mut subscription = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::LocalDocker))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(client).await?;
     let message = tokio::time::timeout(WAIT, subscription.next())
         .await?
         .context("actual Docker heartbeat missing")?;

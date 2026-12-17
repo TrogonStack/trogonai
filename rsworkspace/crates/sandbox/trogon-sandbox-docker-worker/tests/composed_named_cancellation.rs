@@ -742,7 +742,7 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
         let mut heartbeats = client
             .subscribe(subjects::worker_heartbeat_filter(ProviderKind::LocalDocker))
             .await?;
-        client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&client).await?;
         let state_dir = directory.path().join("worker-state");
         std::fs::create_dir(&state_dir)?;
         std::fs::set_permissions(&state_dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;

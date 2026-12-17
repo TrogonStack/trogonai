@@ -4,7 +4,9 @@
 
 Each crate's BUILD.bazel tags `manual` the integration tests Bazel cannot run
 (trybuild, nested cargo builds, files outside the package) and passes `--skip`
-for unit tests it cannot run. Libtest matches a `--skip` value as a substring,
+for unit tests it cannot run. Other `--flag` arguments in `unit_test_args`
+(such as `--include-ignored`) shape the Bazel run and name no test, so they are
+skipped; a bare value that no `--skip` claims fails the task. Libtest matches a `--skip` value as a substring,
 so each one is re-run here as a filter of its own that must pass at least one
 test; a whole module (`terminal_session::tests::`) is a valid skip. Reading
 that list from the BUILD files instead of keeping a copy here means a test that
@@ -82,12 +84,19 @@ def crate_name(package):
 def skipped_unit_tests(text):
     names = []
     for block in UNIT_TEST_ARGS.findall(text):
-        arguments = STRING.findall(block)
-        for flag, value in zip(arguments, arguments[1:]):
-            if flag == "--skip":
+        arguments = iter(STRING.findall(block))
+        for argument in arguments:
+            if argument == "--skip":
+                value = next(arguments, None)
+                if value is None:
+                    sys.exit(f"unit_test_args ends with --skip and no test name: {block!r}")
                 names.append(value)
-        if arguments.count("--skip") != len([a for a in arguments if a != "--skip"]):
-            sys.exit(f"unit_test_args holds arguments other than --skip pairs: {arguments}")
+            elif argument.startswith("--skip="):
+                names.append(argument.removeprefix("--skip="))
+            elif not argument.startswith("--"):
+                sys.exit(f"unit_test_args holds a value this task cannot place: {argument!r} in {block!r}")
+            # Any other `--flag` (`--include-ignored`) changes how Bazel runs
+            # the unit tests and names none to re-run under Cargo.
     return names
 
 

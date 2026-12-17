@@ -170,7 +170,7 @@ impl Fixture {
     async fn collect(&self, subject: String, lease: &LeaseId, body: Vec<u8>) -> anyhow::Result<Vec<Vec<u8>>> {
         let inbox = self.client.new_inbox();
         let mut replies = self.client.subscribe(inbox.clone()).await?;
-        self.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&self.client).await?;
         self.client
             .publish_with_reply_and_headers(
                 subject.clone(),
@@ -381,7 +381,7 @@ async fn observe(fixture: &mut Fixture, agent: &Path) -> anyhow::Result<Vec<Stri
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Subprocess))
         .await?;
-    fixture.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&fixture.client).await?;
     fixture.start_worker(agent)?;
     fixture.start_worker(agent)?;
     let identities = tokio::time::timeout(Duration::from_secs(8), async {

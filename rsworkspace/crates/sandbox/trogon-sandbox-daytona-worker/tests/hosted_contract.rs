@@ -428,7 +428,7 @@ async fn terminal_lane(
     )?;
     let id = TerminalId::new(format!("daytona-pty-{nonce}"))?;
     let mut output = client.subscribe(terminal_output(&id)).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(client).await?;
     let opened = terminal(session, held, &id, terminal_op_open(80, 24, &["/bin/sh"])?).await?;
     if !matches!(&opened, TerminalResponse::Opened { terminal_id } if terminal_id == &id) {
         return fail("the terminal did not open");

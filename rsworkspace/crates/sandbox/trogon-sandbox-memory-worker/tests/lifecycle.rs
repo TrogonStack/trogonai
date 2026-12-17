@@ -240,7 +240,7 @@ async fn watches_report_quiet_polls_and_overflow_evidence() -> TestResult {
         .client
         .subscribe(file_watch_overflow_evidence(&LeaseId::new("l1")))
         .await?;
-    h.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&h.client).await?;
     let files: Vec<Value> = (0..4200)
         .map(|n| json!({"path": format!("/w/{n}"), "content": [1]}))
         .collect();
