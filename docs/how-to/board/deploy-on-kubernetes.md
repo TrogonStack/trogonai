@@ -25,6 +25,7 @@ your secret manager before installing the chart:
 | `board-nats-tls` | `ca.crt`, `tls.crt`, `tls.key` | NATS CA bundle, client certificate and key, when NATS authenticates with mutual TLS |
 | `board-spicedb-ca` | `ca.crt` | PEM bundle for a SpiceDB certificate from a private CA, when needed |
 | `board-spicedb-token` | `token` | SpiceDB service credential |
+| `board-oidc-client` | `client-secret` | OIDC client secret, when browser sign-in is enabled |
 | `board-tls` | `tls.crt`, `tls.key` | Ingress certificate and key, when ingress is enabled |
 
 The names and keys are configurable. The chart references Secrets and does not
@@ -137,9 +138,35 @@ board:
       key: ca.crt
 ```
 
+### Enable browser sign-in
+
+To let people sign in to the issue UI and inspector from a browser, register
+a confidential client at the issuer as described in
+[Sign in from a browser](/how-to/board/run-for-a-tenant#sign-in-from-a-browser).
+Use the ingress origin as `publicUrl` and register that origin followed by
+`/auth/callback` as the redirect URI. Name the Secret that holds the client
+secret:
+
+```yaml
+board:
+  signIn:
+    publicUrl: https://board.example.invalid
+    clientId: board-web
+    clientSecret:
+      existingSecret: board-oidc-client
+      key: client-secret
+    sessionLifetimeSeconds: 28800
+```
+
+The chart mounts the secret as a file and passes only its path to the
+gateway. Set `publicUrl`, `clientId` and `clientSecret.existingSecret`
+together, or leave all of them empty to keep browser sign-in off; the chart
+refuses to render with only some of them. `sessionLifetimeSeconds` accepts
+300 to 604800.
+
 ### Route outbound requests through a proxy
 
-OIDC discovery, JWKS and SpiceDB requests honor `HTTPS_PROXY`, `HTTP_PROXY`,
+OIDC discovery, JWKS, token and SpiceDB requests honor `HTTPS_PROXY`, `HTTP_PROXY`,
 `ALL_PROXY` and `NO_PROXY`. Watcher deliveries and wakes ignore them. To reach
 the identity provider through a proxy sidecar while SpiceDB stays in-cluster,
 add the sidecar and the proxy settings:
@@ -180,7 +207,7 @@ configuration. Configure that transport for your controller before using it;
 the generic ingress template does not select a controller-specific protocol.
 
 The pod runs as UID and GID 65532 with a read-only root filesystem, dropped
-capabilities and no Kubernetes API token. Its NATS and SpiceDB Secret volumes
+capabilities and no Kubernetes API token. Its NATS, SpiceDB and OIDC client Secret volumes
 are group-readable using `fsGroup: 65532` and mode `0440`. A size-limited temporary
 volume supplies `/tmp`. Set resources and scheduling values for the chosen
 nodes. Network policies must allow DNS and the configured dependency traffic.
@@ -217,8 +244,8 @@ operations, rather than by the probe.
 Use the [authenticated client verification](/how-to/board/run-for-a-tenant#verify-with-an-authenticated-client)
 against the HTTPS ingress endpoint. Create a disposable board, post and read a
 message, and inspect effective access. Confirm an identity without the grant
-is denied. Open `/board/inspect` with the authorized board ID and bearer to
-check the same data in the browser.
+is denied. With browser sign-in enabled, open `/board/inspect`, sign in as the
+authorized identity, and connect with the board ID to check the same data.
 
 The native gateway does not require a Node container. Applications that embed
 the SDK and handle external connector callbacks run their own

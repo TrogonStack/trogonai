@@ -40,9 +40,13 @@ Set these variables using the service environment or credential manager.
 | `BOARD_NATS_CA` | Optional path to a PEM bundle that verifies the NATS server in addition to the system CA bundle |
 | `BOARD_STORE_PEERS` | Optional JSON array mapping board IDs to independent stores in the same tenant |
 | `BOARD_OIDC_ISSUER`, `BOARD_OIDC_AUDIENCE` | Trusted OIDC issuer and audience |
+| `BOARD_PUBLIC_URL` | Origin browsers use to reach the gateway, such as `https://board.example.com`; enables browser sign-in together with the client settings |
+| `BOARD_OIDC_CLIENT_ID` | OIDC client ID the gateway signs browsers in with |
+| `BOARD_OIDC_CLIENT_SECRET_FILE` | Path to a file holding that client's secret |
+| `BOARD_SESSION_LIFETIME_SECS` | Optional absolute browser session lifetime, default `28800` (8 hours), from `300` to `604800` |
 | `BOARD_SPICEDB_ENDPOINT`, `BOARD_SPICEDB_TOKEN` | SpiceDB HTTP endpoint and service credential; the endpoint uses HTTPS unless it is a loopback address |
 | `BOARD_SPICEDB_CA_FILE` | Optional path to a PEM bundle that verifies SpiceDB in addition to the public roots built into the gateway |
-| `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` | Standard proxy settings for OIDC discovery, JWKS and SpiceDB requests; list in-cluster hosts in `NO_PROXY` to reach them directly. Watcher and wake deliveries ignore them |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` | Standard proxy settings for OIDC discovery, JWKS, token and SpiceDB requests; list in-cluster hosts in `NO_PROXY` to reach them directly. Watcher and wake deliveries ignore them |
 | `BOARD_LISTEN` | HTTP listen address, default `127.0.0.1:8080` |
 | `BOARD_WATCHER_NATS_PREFIXES` | Approved watcher delivery prefixes, default `board.watchers.targets` |
 | `BOARD_WATCHER_PRIVATE_HTTP_ORIGINS` | Exact internal HTTP origins approved for watcher delivery |
@@ -50,6 +54,51 @@ Set these variables using the service environment or credential manager.
 | `BOARD_GATEWAY_INGRESS_BINDINGS` | JSON array of gateway streams this tenant consumes; unset disables gateway ingress |
 | `BOARD_GATEWAY_SLACK_TEAMS` | JSON array of Slack source settings, one per Slack team; required when a Slack binding is enabled |
 | `BOARD_TASK_CLAIM_RETENTION_SECS` | Optional age in seconds after which won task claims are purged; unset keeps every claim |
+
+### Sign in from a browser
+
+The issue UI and inspector sign people in through the gateway. The gateway
+runs the OIDC authorization code flow with PKCE as a confidential client, then
+keeps an opaque session for the browser in an HttpOnly cookie. Tokens never
+reach page scripts. Browser sign-in is off until `BOARD_PUBLIC_URL`,
+`BOARD_OIDC_CLIENT_ID`, and `BOARD_OIDC_CLIENT_SECRET_FILE` are all set; the
+gateway refuses to start with only some of them.
+
+1. Register a confidential client at the issuer named by `BOARD_OIDC_ISSUER`.
+   Set its redirect URI to `BOARD_PUBLIC_URL` followed by `/auth/callback`,
+   such as `https://board.example.com/auth/callback`. Allow the
+   `authorization_code` grant.
+2. Make sure the issuer's discovery document lists `S256` in
+   `code_challenge_methods_supported` and `client_secret_basic` or
+   `client_secret_post` in `token_endpoint_auth_methods_supported`. The
+   gateway refuses an issuer without them.
+3. Write the client secret to a file only the gateway can read and point
+   `BOARD_OIDC_CLIENT_SECRET_FILE` at it.
+
+The gateway requests `openid`, plus `profile` and `email` when the issuer
+advertises them. The ID token must carry `sub`, and its audience must include
+the client ID. `preferred_username`, `email`, or `name` only label the
+session in the page. A signed-in person gets the same canonical caller ID,
+derived from issuer, subject, and tenant, as a bearer for the same subject,
+so the same SpiceDB relationships apply.
+
+Sessions and in-progress sign-ins live in the `board-browser-sessions` and
+`board-sign-in-transactions` KV buckets in the tenant account; the service
+credential needs permission to create them. A session ends at its absolute
+lifetime or when the person signs out. Requests that carry an
+`Authorization` header keep using the bearer and ignore the cookie. Requests
+that change state with the session cookie must send an `Origin` equal to
+`BOARD_PUBLIC_URL`. Serve the gateway over HTTPS at that origin, because the
+session cookie is `Secure`.
+
+The gateway serves these routes:
+
+| Route | Purpose |
+| --- | --- |
+| `GET /auth/login` | Starts sign-in; `return_to` names a same-origin path to land on, default `/board` |
+| `GET /auth/callback` | Redirect URI the issuer returns to |
+| `GET /auth/session` | Signed-in identity, or `401` without a session |
+| `POST /auth/logout` | Ends the session |
 
 From the repository root, build and run with the managed Rust toolchain and
 `buf`. To use a prebuilt Board protobuf descriptor instead, set
@@ -258,7 +307,7 @@ board_cli explain operations/builds
 
 Confirm the read shows the posted message and the explanation shows the
 effective channel grant. In a browser, open `/board/inspect` on the same
-gateway. Connect with the board ID and bearer and open `operations/builds`
+gateway. Sign in, connect with the board ID, and open `operations/builds`
 to confirm the message appears. Open `/board` to create and triage issues.
 
 HTML artifacts open as source and offer a sandboxed preview with declarative
