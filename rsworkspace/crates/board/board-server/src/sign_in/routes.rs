@@ -24,7 +24,7 @@ use super::cookies;
 use super::provider::ProviderMetadata;
 use super::return_to::ReturnTo;
 use super::secrets::{BindingKey, BrowserBinding, CodeVerifier, Nonce, OAuthState};
-use super::store::{self, BrowserSessions, PendingSignIn, SessionIdentity, Transactions};
+use super::store::{self, BrowserSessions, PendingSignIn, Revocation, SessionIdentity, Transactions};
 
 /// Everything the sign-in routes need, already discovered and parsed.
 pub struct SignInSetup {
@@ -447,9 +447,14 @@ impl BrowserSignIn {
         let session = self.sessions.create(&identity).await.map_err(|_| Failure::Store)?;
         // A new session replaces whatever the browser held before, so a planted cookie cannot survive sign-in.
         if let Some(previous) = cookies::session_id(headers)
-            && self.sessions.revoke(&previous).await.is_err()
+            && !matches!(
+                self.sessions.revoke(&previous).await,
+                Ok(Revocation::Ended | Revocation::Absent)
+            )
         {
             // Failing closed keeps the planted session from outliving the sign-in; the new one is not handed out.
+            // Losing the race means a concurrent callback presenting the same cookie already minted its own
+            // successor, so this one is withdrawn rather than left live with no cookie pointing at it.
             let _ = self.sessions.revoke(&session).await;
             return Err(Failure::Store);
         }

@@ -35,7 +35,7 @@ use super::provider::{ProviderError, ProviderMetadata, http_client};
 use super::return_to::ReturnTo;
 use super::routes::{BrowserSignIn, SignInSetup};
 use super::secrets::{BindingKey, BrowserBinding, CodeVerifier, Nonce, OAuthState, SessionId};
-use super::store::{self, BrowserSessions, PendingSignIn, SessionIdentity, Transactions};
+use super::store::{self, BrowserSessions, PendingSignIn, Revocation, SessionIdentity, Transactions};
 
 const ISSUER: &str = "https://issuer.example.invalid";
 const TENANT: &str = "board-test";
@@ -1177,4 +1177,34 @@ async fn expired_transactions_and_sessions_are_refused() {
     let elsewhere = BrowserSessions::open(&js, ISSUER, "another-tenant").await.unwrap();
     assert_eq!(elsewhere.resolve(&fresh).await.unwrap(), None);
     assert_eq!(sessions.resolve(&SessionId::generate().unwrap()).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_revocation_that_lost_the_race_says_so() {
+    let nats = Server::start().await;
+    let js = nats.jetstream().await;
+    let sessions = BrowserSessions::open(&js, ISSUER, TENANT).await.unwrap();
+    let id = sessions
+        .create(&SessionIdentity {
+            issuer: ISSUER.into(),
+            subject: "person-1".into(),
+            caller_id: "caller".into(),
+            display_name: None,
+            expires_at_ms: store::after(Duration::from_secs(60)).unwrap(),
+        })
+        .await
+        .unwrap();
+
+    // Two callbacks presenting the same cookie both read the live session before either deletes it.
+    let first = sessions.observe(&id).await.unwrap();
+    let second = sessions.observe(&id).await.unwrap();
+    assert_eq!(sessions.revoke_observed(&id, first).await.unwrap(), Revocation::Ended);
+    assert_eq!(sessions.revoke_observed(&id, second).await.unwrap(), Revocation::Raced);
+
+    // A session that is simply gone, or never existed, is not a race.
+    assert_eq!(sessions.revoke(&id).await.unwrap(), Revocation::Absent);
+    assert_eq!(
+        sessions.revoke(&SessionId::generate().unwrap()).await.unwrap(),
+        Revocation::Absent
+    );
 }

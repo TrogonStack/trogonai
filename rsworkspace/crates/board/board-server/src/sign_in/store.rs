@@ -117,7 +117,7 @@ impl BrowserSessions {
             return Ok(None);
         }
         if record.expires_at_ms <= now_ms()? {
-            let _ = delete_live(&self.kv, &id.storage_key()).await;
+            let _ = self.revoke(id).await;
             return Ok(None);
         }
         Ok(Some(SessionIdentity {
@@ -129,23 +129,49 @@ impl BrowserSessions {
         }))
     }
 
-    pub(crate) async fn revoke(&self, id: &SessionId) -> Result<(), StoreError> {
-        delete_live(&self.kv, &id.storage_key()).await
+    pub(crate) async fn revoke(&self, id: &SessionId) -> Result<Revocation, StoreError> {
+        let observed = self.observe(id).await?;
+        self.revoke_observed(id, observed).await
+    }
+
+    /// What the store holds for `id` right now, to be handed to [`Self::revoke_observed`].
+    pub(crate) async fn observe(&self, id: &SessionId) -> Result<Option<kv::Entry>, StoreError> {
+        self.kv.entry(id.storage_key()).await.map_err(unavailable)
+    }
+
+    /// Ends the session `observed` showed. Split from [`Self::revoke`] so a caller that lost a race can be told so.
+    pub(crate) async fn revoke_observed(
+        &self,
+        id: &SessionId,
+        observed: Option<kv::Entry>,
+    ) -> Result<Revocation, StoreError> {
+        delete_live(&self.kv, &id.storage_key(), observed).await
     }
 }
 
-/// Deletes `key` only while it holds a value, so revoking an absent session leaves no tombstone behind.
-async fn delete_live(kv: &kv::Store, key: &str) -> Result<(), StoreError> {
-    let Some(entry) = kv.entry(key).await.map_err(unavailable)? else {
-        return Ok(());
+/// How a revocation found the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Revocation {
+    /// This call ended a live session.
+    Ended,
+    /// There was no live session: unknown, expired or ended earlier.
+    Absent,
+    /// The session was live when read and another caller ended it before this one could.
+    Raced,
+}
+
+/// Deletes `key` only while `entry` shows a value, so revoking an absent session leaves no tombstone behind.
+async fn delete_live(kv: &kv::Store, key: &str, entry: Option<kv::Entry>) -> Result<Revocation, StoreError> {
+    let Some(entry) = entry else {
+        return Ok(Revocation::Absent);
     };
     if entry.operation != kv::Operation::Put {
-        return Ok(());
+        return Ok(Revocation::Absent);
     }
     match kv.delete_expect_revision(key, Some(entry.revision)).await {
-        Ok(()) => Ok(()),
-        // Keys are digests of random ids and never reused, so a changed revision means it is already gone.
-        Err(error) if error.kind() == kv::DeleteErrorKind::WrongLastRevision => Ok(()),
+        Ok(()) => Ok(Revocation::Ended),
+        // Keys are digests of random ids and never reused, so a changed revision means another caller ended it.
+        Err(error) if error.kind() == kv::DeleteErrorKind::WrongLastRevision => Ok(Revocation::Raced),
         Err(error) => Err(unavailable(error)),
     }
 }
