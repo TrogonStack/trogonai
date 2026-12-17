@@ -420,7 +420,7 @@ async fn actual_guest_cannot_destroy_strong_command_custody_and_escape_public_ki
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::LocalDocker))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = targeted_process_support::worker_with_supervisor(
         &nats,
         &directory.path().join("worker"),

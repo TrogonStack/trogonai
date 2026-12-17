@@ -24,7 +24,7 @@ pub(super) async fn start(
         .client
         .subscribe(subjects::provider_run_command(PROVIDER, &record.lease_id))
         .await?;
-    harness.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&harness.client).await?;
     let readiness = if strong {
         Some(
             harness
@@ -76,7 +76,7 @@ async fn observer(harness: &Harness) -> TestResult<Subscriber> {
         .client
         .subscribe("sandbox.provider.*.cancel_command_launch.*")
         .await?;
-    harness.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&harness.client).await?;
     Ok(observer)
 }
 

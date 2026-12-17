@@ -60,7 +60,7 @@ impl NamedLease {
         }
         let inbox = self.client.new_inbox();
         let mut replies = self.client.subscribe(inbox.clone()).await?;
-        self.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&self.client).await?;
         let body = serde_json::to_vec(&request)?;
         let message = async_nats::Message {
             subject: RUN_COMMAND_SUBJECT.into(),

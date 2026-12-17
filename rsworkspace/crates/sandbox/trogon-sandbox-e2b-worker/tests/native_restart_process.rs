@@ -68,7 +68,7 @@ async fn a_lost_start_reply_retains_native_authority_and_capacity_after_actual_w
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = worker_process_support::worker_with_epoch_mode(
         &nats.url,
         &api.url,
@@ -159,7 +159,7 @@ async fn a_lost_start_reply_retains_native_authority_and_capacity_after_actual_w
         drop(heartbeats);
         api.control.recovered_access.store(true, Ordering::SeqCst);
         let mut restarted_heartbeats = nats.client.subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b)).await?;
-        nats.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
         worker = worker_process_support::worker_with_epoch_mode(&nats.url, &api.url, &native.url, &ledger, &signer, 10, EpochMode::Require)?;
         let restarted_pid = worker.id();
         let recovered = tokio::time::timeout(Duration::from_secs(15), restarted_heartbeats.next()).await?.context("the restarted production process did not become ready")?;

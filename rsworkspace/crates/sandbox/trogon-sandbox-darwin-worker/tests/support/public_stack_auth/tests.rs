@@ -52,7 +52,7 @@ async fn broker_readiness_and_refusal_contract_over_nats() -> anyhow::Result<()>
         response_delay: std::time::Duration,
     ) -> anyhow::Result<(Result<(), super::DevError>, usize)> {
         let mut requests = client.subscribe(super::TENANT_LIMITS_REQUEST).await?;
-        client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(client).await?;
         let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let observed = count.clone();
         let responder = client.clone();

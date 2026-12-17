@@ -189,3 +189,31 @@ async fn aborting_child() {
     eprintln!("aborting-child-container={}", server.0.container.id());
     std::process::abort();
 }
+
+#[tokio::test]
+async fn a_publish_from_another_connection_reaches_a_subscription_that_was_confirmed() {
+    const ROUNDS: usize = 300;
+    let server = CoreTestServer::start().await;
+    let subscriber = async_nats::connect(format!("nats://{}", server.address()))
+        .await
+        .expect("connect the subscriber");
+    let publisher = async_nats::connect(format!("nats://{}", server.address()))
+        .await
+        .expect("connect the publisher");
+    let mut lost = 0;
+    for round in 0..ROUNDS {
+        let subject = format!("barrier.round.{round}");
+        let mut subscription = subscriber.subscribe(subject.clone()).await.expect("subscribe");
+        confirm_subscribed(&subscriber).await.expect("confirm the subscription");
+        publisher.publish(subject, "x".into()).await.expect("publish");
+        publisher.flush().await.expect("flush the publisher");
+        let delivered = tokio::time::timeout(Duration::from_secs(5), futures::StreamExt::next(&mut subscription)).await;
+        if !matches!(delivered, Ok(Some(_))) {
+            lost += 1;
+        }
+    }
+    assert_eq!(
+        lost, 0,
+        "{lost} of {ROUNDS} messages published after a confirmed subscription were lost"
+    );
+}

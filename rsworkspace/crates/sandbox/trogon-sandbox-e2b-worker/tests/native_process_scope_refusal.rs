@@ -226,7 +226,7 @@ async fn foreign_and_stale_incoming_scopes_cannot_change_native_or_durable_autho
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = worker_process_support::worker_with_epoch_mode(
         &nats.url,
         &api.url,
@@ -312,7 +312,7 @@ async fn foreign_and_stale_incoming_scopes_cannot_change_native_or_durable_autho
                 drop(heartbeats);
                 api.control.recovered_access.store(true, Ordering::SeqCst);
                 heartbeats = nats.client.subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b)).await?;
-                nats.client.flush().await?;
+                trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
                 worker = worker_process_support::worker_with_epoch_mode(&nats.url, &api.url, &native.url, &ledger, &signer, 10, EpochMode::Require)?;
                 let heartbeat = tokio::time::timeout(Duration::from_secs(15), heartbeats.next())
                     .await?

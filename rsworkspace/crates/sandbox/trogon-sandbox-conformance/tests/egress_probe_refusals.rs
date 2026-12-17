@@ -142,7 +142,7 @@ async fn exercise_at(preflight: Reply, probes: Vec<Reply>, endpoint: SocketAddr)
     let server = CoreTestServer::start().await;
     let client = async_nats::connect(server.address()).await?;
     let mut messages = client.subscribe("sandbox.provider.mock.>").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let recorded = Arc::new(Mutex::new(Recorded::default()));
     let mut serving = Worker {
         client: client.clone(),
