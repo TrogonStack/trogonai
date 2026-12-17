@@ -997,7 +997,7 @@
           "FILE:@@//rsworkspace/crates/board/board-runtime/Cargo.toml 7ff8665eef3f40d9711aace9e6a2055cfe90a28bb3185cfcd0b6aeaacc046eaa",
           "FILE:@@//rsworkspace/crates/files/trogon-files-domain/Cargo.toml baad094c0eed4d13eaba687d8885b391bce039d9e200b163b195ec8f44109844",
           "FILE:@@//rsworkspace/crates/files/trogon-files-service/Cargo.toml 93e74bc0b65883a58971c629bd3f16d6c6991ec17d9cf5156f973da69fc82a3d",
-          "FILE:@@//rsworkspace/crates/board/board-server/Cargo.toml 958c1b2436291246fbcd470baf546cc298113e0cac8dc65e3fcaf623f9501504",
+          "FILE:@@//rsworkspace/crates/board/board-server/Cargo.toml 8227486a15253bfa99fdcf4878298376944660cce37cc277f19f67f0e3bf78e8",
           "FILE:@@//rsworkspace/crates/board/board-demo/Cargo.toml 24d2e55653ccffc3ea14dd5b2f0a0f28c26642661870a510a8f2b3c0542a2324",
           "FILE:@@//rsworkspace/crates/board/board-mcp/Cargo.toml 8103c00fa8cfad7cfbdb4060b29cc03c6b5f49c2397f6ce2c6b79a79bd5061b8",
           "FILE:@@//rsworkspace/crates/channel/channel-acp-port/Cargo.toml 26352c34352a03fdae12f5e70492ac91fda58faa02b0d9f6f6fe071031e2db30",
