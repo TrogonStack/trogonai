@@ -140,5 +140,119 @@ workspace_crate(
             )
 
 
+    def run_task(self, builds):
+        with tempfile.TemporaryDirectory(prefix='bazel-manual-tests-') as temporary:
+            root = Path(temporary)
+            for name, build in builds.items():
+                package = root / 'rsworkspace/crates' / name
+                package.mkdir(parents=True)
+                (package / 'Cargo.toml').write_text(
+                    f'[package]\nname = "{name}"\nversion = "0.0.1"\n',
+                    encoding='utf-8',
+                )
+                (package / 'BUILD.bazel').write_text(build, encoding='utf-8')
+            subprocess.run(['git', 'init', '-q'], cwd=root, check=True)
+            subprocess.run(['git', 'add', 'rsworkspace'], cwd=root, check=True)
+            binary = root / 'bin'
+            binary.mkdir()
+            cargo = binary / 'cargo'
+            cargo.write_text(f'#!{sys.executable}\n{FAKE_CARGO}', encoding='utf-8')
+            cargo.chmod(0o700)
+            log = root / 'cargo.jsonl'
+            completed = subprocess.run(
+                [sys.executable, str(TASK)],
+                cwd=root,
+                env={
+                    **os.environ,
+                    'PATH': str(binary) + os.pathsep + os.defpath,
+                    'CARGO_LOG': str(log),
+                },
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            calls = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()] if log.exists() else []
+            return completed, calls
+
+    def test_include_ignored_only_does_not_invent_a_fallback_or_block_other_manual_tests(self):
+        arguments = json.dumps(['--include-ignored'])
+        completed, calls = self.run_task({
+            'producer': f'workspace_crate(unit_test_args = {arguments})\n',
+            'unrelated': 'workspace_crate(integration_tests = {"fallback": {"tags": ["manual"]}})\n',
+        })
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertEqual(calls, [['test', '-p', 'unrelated', '--all-features', '--test', 'fallback']])
+
+    def test_include_ignored_reaches_every_skipped_filter_in_any_option_order(self):
+        filters = ['first_filter', 'terminal_session_pty_tests', '']
+        pairs = ['--skip', filters[0], '--skip', filters[1], '--skip', filters[2]]
+        cases = [
+            ['--include-ignored', *pairs],
+            [*pairs[:2], '--include-ignored', *pairs[2:]],
+            [*pairs, '--include-ignored'],
+        ]
+        for arguments in cases:
+            with self.subTest(arguments=arguments):
+                completed, calls = self.run_task({
+                    'example': f'workspace_crate(unit_test_args = {json.dumps(arguments)})\n',
+                })
+                self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+                self.assertEqual(len(calls), len(filters))
+                for call, name in zip(calls, filters):
+                    self.assertEqual(call[:6], ['test', '-p', 'example', '--all-features', '--lib', '--'])
+                    self.assertEqual(call.count('--'), 1)
+                    expected = [name, '--include-ignored']
+                    if 'pty' in name:
+                        expected.append('--test-threads=1')
+                    self.assertCountEqual(call[6:], expected)
+
+    def test_include_ignored_is_scoped_to_its_argument_block(self):
+        blocks = [
+            ['--skip', 'plain_filter'],
+            ['--skip', 'ignored_filter', '--include-ignored'],
+            ['--include-ignored'],
+            ['--skip', ''],
+        ]
+        completed, calls = self.run_task({
+            'example': '\n'.join(f'workspace_crate(unit_test_args = {json.dumps(arguments)})' for arguments in blocks),
+        })
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertEqual(len(calls), 3)
+        for call, name, include_ignored in zip(calls, ['plain_filter', 'ignored_filter', ''], [False, True, False]):
+            self.assertEqual(call[:6], ['test', '-p', 'example', '--all-features', '--lib', '--'])
+            expected = [name, '--include-ignored'] if include_ignored else [name]
+            self.assertCountEqual(call[6:], expected)
+
+    def test_unknown_malformed_and_nonliteral_unit_args_fail_before_cargo(self):
+        expressions = {
+            'unknown_option': '["--unknown"]',
+            'include_with_equals_value': '["--include-ignored=true"]',
+            'include_with_separate_value': '["--include-ignored", "true"]',
+            'dangling_skip': '["--skip"]',
+            'skip_followed_by_include_ignored': '["--skip", "--include-ignored"]',
+            'skip_followed_by_skip': '["--skip", "--skip"]',
+            'skip_followed_by_unknown_option': '["--skip", "--unknown"]',
+            'skip_followed_by_short_option': '["--skip", "-q"]',
+            'duplicate_include_ignored': '["--include-ignored", "--include-ignored"]',
+            'balanced_unknown_and_dangling_skip': '["--skip", "kept", "orphan", "--skip"]',
+            'nonstring_value': '["--skip", 7]',
+            'nonstring_extra': '["--skip", "kept", 7]',
+            'nonliteral_extra': '["--skip", "kept", EXTRA]',
+            'expanded_extra': '["--skip", "kept", *EXTRA]',
+            'computed_list': '["--skip", "kept"] + EXTRA',
+            'nonliteral_list': 'ARGS',
+            'nonlist_value': '7',
+        }
+        for name, expression in expressions.items():
+            with self.subTest(case=name):
+                completed, calls = self.run_task({
+                    'a_manual': 'workspace_crate(integration_tests = {"fallback": {"tags": ["manual"]}})\n',
+                    'z_invalid': f'workspace_crate(unit_test_args = {expression})\n',
+                })
+                self.assertNotEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+                self.assertEqual(calls, [], completed.stdout + completed.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()
