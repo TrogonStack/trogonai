@@ -9,16 +9,13 @@ fi
 
 # The CLI waits for both builds before comparing policy results.
 args=(--timeout 600)
-if [ -n "${FOSSA_PROJECT:-}" ]; then
-  args+=(--project "$FOSSA_PROJECT")
-fi
 if [ -n "${FOSSA_DIFF_REVISION:-}" ]; then
   args+=(--diff "$FOSSA_DIFF_REVISION")
 fi
 fossa test "${args[@]}" || {
   status=$?
   if [[ -n ${FOSSA_DIFF_REVISION:-} ]]; then
-    echo "::error::FOSSA policy test failed for ${FOSSA_PROJECT:-workspace} against $FOSSA_DIFF_REVISION. Check the CLI output for policy issues. If the base scan is missing, rerun CI FOSSA for that main push before retrying the PR." >&2
+    echo "::error::FOSSA policy test failed against $FOSSA_DIFF_REVISION. Check the CLI output for policy issues. If the base scan is missing, rerun CI FOSSA for that main push before retrying the PR." >&2
   fi
   exit "$status"
 }

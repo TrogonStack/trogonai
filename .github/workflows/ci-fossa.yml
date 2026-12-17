@@ -28,7 +28,7 @@ env:
 
 jobs:
   scan:
-    name: FOSSA scan (${{ matrix.target }})
+    name: FOSSA scan (workspace)
     # Fork pull requests cannot read FOSSA_API_KEY, so they cannot be scanned.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     # GitHub-hosted on purpose: the scan sends dependency metadata to a
@@ -38,23 +38,6 @@ jobs:
     timeout-minutes: 30
     env:
       FOSSA_BASELINE_READY: ${{ secrets.FOSSA_BASELINE_READY }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: workspace
-            working-directory: .
-            project: ''
-          # FOSSA does not descend into a Cargo workspace nested under another
-          # one, so the fuzz and script-sandbox graphs need their own scans.
-          # Each project name gives the scan its own FOSSA project, so the
-          # uploads do not replace the workspace's dependency graph.
-          - target: harness-fuzz
-            working-directory: rsworkspace/fuzz/trogonai-harness-fuzz
-            project: trogonai-harness-fuzz
-          - target: script-sandbox
-            working-directory: rsworkspace/standalone/trogonai-harness-script-sandbox
-            project: trogonai-harness-script-sandbox
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,22 +62,20 @@ jobs:
         run: mise run --skip-tools github:workflows:ci-fossa:install
 
       - name: Install Mix for the Durable NATS SDK
-        if: steps.token.outputs.present == 'true' && matrix.target == 'workspace'
+        if: steps.token.outputs.present == 'true'
         uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           otp-version: '28.3.1'
           elixir-version: '1.18.4'
 
       - name: Prepare the locked Elixir dependency graph
-        if: steps.token.outputs.present == 'true' && matrix.target == 'workspace'
+        if: steps.token.outputs.present == 'true'
         run: mise run --skip-tools github:workflows:ci-fossa:prepare-mix
 
       - name: Upload the dependency graph
         if: steps.token.outputs.present == 'true'
-        working-directory: ${{ matrix.working-directory }}
         env:
           FOSSA_API_KEY: ${{ secrets.FOSSA_API_KEY }}
-          FOSSA_PROJECT: ${{ matrix.project }}
         run: mise run --skip-tools github:workflows:ci-fossa:analyze
 
       # The first scans only upload the dependency graph, so the baseline and
@@ -105,9 +86,7 @@ jobs:
       # issues they introduce.
       - name: Test the license policy
         if: steps.token.outputs.present == 'true' && env.FOSSA_BASELINE_READY == 'true'
-        working-directory: ${{ matrix.working-directory }}
         env:
           FOSSA_API_KEY: ${{ secrets.FOSSA_API_KEY }}
-          FOSSA_PROJECT: ${{ matrix.project }}
           FOSSA_DIFF_REVISION: ${{ github.event.pull_request.base.sha }}
         run: mise run --skip-tools github:workflows:ci-fossa:test

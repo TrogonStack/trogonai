@@ -23,10 +23,13 @@ CodeQL, title validation, DCO and the FOSSA license scan keep their own checks.
 | `CI Bazel Fork Coverage` | Independently compare a fork's report and publish its PR comment | Publishing needs a trusted default-branch workflow with separate token permissions. |
 | `CI FOSSA` | Dependency license and vulnerability scan | It uploads dependency metadata to the hosted FOSSA service, which cannot run inside a Bazel target. |
 
-`CI FOSSA` scans every dependency ecosystem in the repository for license and
-security policy violations. The root workspace, the harness fuzz workspace and
-the script sandbox component each upload as their own FOSSA project. The
-workflow needs the `FOSSA_API_KEY` repository secret, a push-only token that
+`CI FOSSA` uploads one dependency report per revision to the TrogonAI
+repository project. FOSSA stops looking for Cargo workspaces when it finds
+`rsworkspace/Cargo.toml`. The scan temporarily links the harness fuzz and
+script sandbox workspaces under `fossa-cargo/` at the repository root so the
+same report includes both. CI fails if any of these Cargo scans is missing.
+
+The workflow needs the `FOSSA_API_KEY` repository secret, a push-only token that
 can upload results but cannot read the FOSSA account. It downloads the pinned
 FOSSA CLI directly because the organization's Actions allowlist does not
 include the FOSSA action. The first scans only upload the dependency graph, so
@@ -35,11 +38,11 @@ review, set the `FOSSA_BASELINE_READY` repository secret to `true` to turn
 on policy testing: `main` then tests the whole project, and pull requests test
 only the issues they introduce.
 
-Each push to `main` has its own scan queue. For each project, the policy
+Each push to `main` has its own scan queue. The policy
 test waits up to ten minutes for FOSSA to process the exact PR base and
 merge revision and return the comparison. If the base is missing, find the
-`CI FOSSA` push run on `main` for the SHA in the error. Wait for the affected
-project to upload or rerun that push workflow if the upload failed. Then
+`CI FOSSA` push run on `main` for the SHA in the error. Wait for the report
+or rerun that push workflow if the upload failed. Then
 rerun the PR check. If the original run is unavailable, update the PR branch
 against a successfully scanned `main` and let the new PR run compare against
 its new base. A later upload alone cannot repair an older missing revision.

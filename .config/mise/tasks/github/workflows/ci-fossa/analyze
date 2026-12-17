@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 #MISE description="Upload the current dependency graph to FOSSA"
-#MISE dir="{{cwd}}"
 set -euo pipefail
 
 root="${MISE_PROJECT_ROOT:-${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}}"
+cd "$root"
+
+# Cargo discovery stops at rsworkspace/Cargo.toml. Expose the independent
+# workspaces beside it for this scan, keeping one repository upload.
+mkdir fossa-cargo
+trap 'rm -f fossa-cargo/trogonai-harness-{fuzz,script-sandbox}; rmdir fossa-cargo' EXIT
+ln -s ../rsworkspace/fuzz/trogonai-harness-fuzz fossa-cargo/
+ln -s ../rsworkspace/standalone/trogonai-harness-script-sandbox fossa-cargo/
+
 args=(-c "$root/.config/fossa/.fossa.yml")
-if [ -n "${FOSSA_PROJECT:-}" ]; then
-  args+=(--project "$FOSSA_PROJECT")
-fi
 if [ -n "${GITHUB_HEAD_REF:-}" ]; then
   args+=(--branch "$GITHUB_HEAD_REF")
 fi
@@ -20,10 +25,13 @@ fossa analyze "${args[@]}" 2>&1 | awk '
     summaries++
     if (/projects scanned; +[0-9]+ skipped, +[1-9][0-9]* succeeded, +0 failed,/) complete++
   }
-  END { exit !(summaries == 1 && complete == 1) }
+  /cargo project in ".*\/rsworkspace\/": succeeded/ { workspace = 1 }
+  /cargo project in ".*\/fossa-cargo\/trogonai-harness-fuzz\/": succeeded/ { fuzz = 1 }
+  /cargo project in ".*\/fossa-cargo\/trogonai-harness-script-sandbox\/": succeeded/ { sandbox = 1 }
+  END { exit !(summaries == 1 && complete == 1 && workspace && fuzz && sandbox) }
 ' || {
   status=${PIPESTATUS[0]}
   if ((status != 0)); then exit "$status"; fi
-  echo "::error::FOSSA reported failed projects or no successful scan summary." >&2
+  echo "::error::FOSSA analysis incomplete. Check the summary and the root, fuzz and script sandbox Cargo scans." >&2
   exit 1
 }
