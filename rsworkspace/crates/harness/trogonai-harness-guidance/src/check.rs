@@ -7,6 +7,8 @@ use trogonai_harness_config::{Limit, Limits, Name};
 use trogonai_harness_text::estimate::StreamingEstimator;
 use trogonai_harness_types::TokenCount;
 
+use trogonai_harness_skills::{WORKSPACE_ROOTS, workspace_skill_file_source};
+
 use crate::facts::{PackageManager, WorkspaceFacts};
 use crate::scan::{Document, DocumentKind, Position, Reference, Runner, Stance};
 
@@ -53,6 +55,10 @@ pub enum Code {
     UnreadInstructions,
     /// A `SKILL.md` the skill loader refuses, so the skill never loads.
     InvalidSkill,
+    /// A `SKILL.md` outside `<skill root>/<skill>/`, which the loader never opens.
+    UnreadSkill,
+    /// Two skills the loader reads that resolve to the same name.
+    DuplicateSkill,
 }
 
 impl Code {
@@ -69,6 +75,8 @@ impl Code {
             Self::InstructionTruncated => "instruction-truncated",
             Self::UnreadInstructions => "unread-instructions",
             Self::InvalidSkill => "invalid-skill",
+            Self::UnreadSkill => "unread-skill",
+            Self::DuplicateSkill => "duplicate-skill",
         }
     }
 
@@ -81,9 +89,12 @@ impl Code {
             | Self::MissingCargoPackage
             | Self::InstructionTruncated
             | Self::InvalidSkill => Severity::Error,
-            Self::MissingPath | Self::LockfileConflict | Self::ConflictingInstructions | Self::UnreadInstructions => {
-                Severity::Warning
-            }
+            Self::MissingPath
+            | Self::LockfileConflict
+            | Self::ConflictingInstructions
+            | Self::UnreadInstructions
+            | Self::UnreadSkill
+            | Self::DuplicateSkill => Severity::Warning,
         }
     }
 }
@@ -196,6 +207,8 @@ pub fn lint(documents: &[Document], facts: &WorkspaceFacts, options: Options) ->
         size_findings(document, options, &mut findings);
         unread_findings(document, facts, &mut findings);
         skipped_skill_findings(document, facts, &mut findings);
+        unread_skill_findings(document, &mut findings);
+        duplicate_skill_findings(document, facts, &mut findings);
 
         for reference in &document.references {
             match reference {
@@ -349,6 +362,49 @@ fn skipped_skill_findings(document: &Document, facts: &WorkspaceFacts, findings:
     });
 }
 
+fn unread_skill_findings(document: &Document, findings: &mut Vec<Finding>) {
+    if document.kind != DocumentKind::Skill || workspace_skill_file_source(&document.path).is_some() {
+        return;
+    }
+    findings.push(Finding {
+        path: document.path.clone(),
+        at: Position { line: 1, column: 1 },
+        code: Code::UnreadSkill,
+        message: "the agent never reads this skill file: it opens only `<skill>/SKILL.md` directly under a skill root"
+            .to_owned(),
+        hint: Some(format!(
+            "move it to `<skill root>/<skill>/SKILL.md`, such as `.agents/skills/<skill>/SKILL.md`; the roots are {}",
+            WORKSPACE_ROOTS
+                .iter()
+                .map(|spec| format!("`{}`", spec.path.as_path().display()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    });
+}
+
+fn duplicate_skill_findings(document: &Document, facts: &WorkspaceFacts, findings: &mut Vec<Finding>) {
+    let Some(duplicate) = facts.duplicate_skills.get(&document.path) else {
+        return;
+    };
+    let others = duplicate
+        .others
+        .iter()
+        .map(|p| format!("`{}`", p.display()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    findings.push(Finding {
+        path: document.path.clone(),
+        at: Position { line: 1, column: 1 },
+        code: Code::DuplicateSkill,
+        message: format!(
+            "skill `{}` is also defined by {others}; the agent keeps and lists every one, but a request by name matches none of them",
+            duplicate.name
+        ),
+        hint: Some("give each skill its own name, or delete the copies".to_owned()),
+    });
+}
+
 /// `base` joined with `relative`, with `.` and `..` folded. `None` when the
 /// result would leave the workspace.
 fn resolve(base: &Path, relative: &str) -> Option<PathBuf> {
@@ -357,8 +413,14 @@ fn resolve(base: &Path, relative: &str) -> Option<PathBuf> {
     } else {
         base.join(relative)
     };
+    fold(&joined)
+}
+
+/// `path` with `.` and `..` folded. `None` when it would leave its start or is
+/// rooted.
+pub(crate) fn fold(path: &Path) -> Option<PathBuf> {
     let mut out = PathBuf::new();
-    for component in joined.components() {
+    for component in path.components() {
         match component {
             Component::Normal(part) => out.push(part),
             Component::CurDir => {}

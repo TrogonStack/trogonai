@@ -92,6 +92,7 @@ pub use resource_limit::{
 };
 pub use roots::{
     GLOBAL_ROOTS, ROOT_POLICY, SkillRoot, WORKSPACE_ROOTS, visible_skill_roots, visible_skill_roots_within,
+    workspace_skill_file_source,
 };
 pub use runtime::SkillRuntime;
 pub use skill::{Skill, SkillGroup, SkillName, SkillResolution, display_source, resolve_skill};

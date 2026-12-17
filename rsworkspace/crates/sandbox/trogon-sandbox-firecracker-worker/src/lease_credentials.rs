@@ -27,6 +27,7 @@ pub async fn for_lease(
             let mut credentials = LeaseCredentials::refreshable(CredentialRefresh {
                 connector: Arc::new(BrokerConnector {
                     nats_url: url.to_string(),
+                    nats_creds_file: config.credential_broker_nats_creds_file.clone(),
                 }),
                 tenant: tenant.clone(),
                 lease: lease.clone(),

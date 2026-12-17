@@ -242,6 +242,7 @@ async fn answer_exports(
 async fn connect(server: &JetStreamTestServer) -> Result<SnapshotBuilder, Box<dyn std::error::Error + Send + Sync>> {
     let config = BuilderConfig {
         nats_url: format!("nats://{}", server.address()),
+        nats_creds_file: None,
         default_registry: "127.0.0.1:1".to_string(),
         max_concurrent: NonZeroUsize::MIN,
         cosign_kms_uri: None,
