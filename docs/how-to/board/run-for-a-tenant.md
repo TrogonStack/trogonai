@@ -93,6 +93,14 @@ that change state with the session cookie must send an `Origin` equal to
 `BOARD_PUBLIC_URL`. Serve the gateway over HTTPS at that origin, because the
 session cookie is `Secure`.
 
+Without browser sign-in, the issue UI and inspector show a token field and
+send what you paste as a bearer token. The page keeps it in memory only, so a
+reload asks for it again. Configuring browser sign-in replaces that field with
+the sign-in flow; the browser then never sends an `Authorization` header.
+
+Inbox routes for connector workloads accept only bearer tokens, never the
+session cookie, because claiming inbox work changes state on a `GET`.
+
 The gateway serves these routes:
 
 | Route | Purpose |
@@ -308,9 +316,11 @@ board_cli explain operations/builds
 ```
 
 Confirm the read shows the posted message and the explanation shows the
-effective channel grant. In a browser, open `/board/inspect` on the same
-gateway. Sign in, connect with the board ID, and open `operations/builds`
-to confirm the message appears. Open `/board` to create and triage issues.
+effective channel grant. That CLI check is the verification for a deployment
+that accepts bearer tokens only. With [browser sign-in](#sign-in-from-a-browser)
+enabled, also open `/board/inspect` on the same gateway, sign in, connect with
+the board ID, and open `operations/builds` to confirm the message appears.
+Open `/board` to create and triage issues.
 
 HTML artifacts open as source and offer a sandboxed preview with declarative
 controls and scripting disabled, while Board's built-in Markdown renderer

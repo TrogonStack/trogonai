@@ -1,7 +1,9 @@
-// The browser never holds a credential: Board keeps the session behind an HttpOnly cookie.
+// With browser sign-in the page never holds a credential: Board keeps the session behind an HttpOnly cookie.
+// Without it there is no cookie, so the person pastes a bearer token that lives only in this variable.
 const signInPath = "/auth/login";
 // Unknown until /auth/session answers; a 404 there means this gateway has browser sign-in turned off.
 let signInEnabled = true;
+let token;
 
 function signInLocation() {
   return signInPath + "?" + new URLSearchParams({return_to: location.pathname + location.search});
@@ -12,7 +14,27 @@ function controls() {
     identity: document.querySelector("#identity"),
     signIn: document.querySelector("#signIn"),
     signOut: document.querySelector("#signOut"),
+    tokenField: document.querySelector("#tokenField"),
   };
+}
+
+function enableTokenMode() {
+  signInEnabled = false;
+  const {tokenField} = controls();
+  if (!tokenField) return;
+  tokenField.querySelector("input").required = true;
+  tokenField.hidden = false;
+}
+
+/** Moves a pasted token out of the form into memory. False when token mode needs one and none was given. */
+export function adoptToken() {
+  if (signInEnabled) return true;
+  const input = controls().tokenField?.querySelector("input");
+  if (!input) return true;
+  if (!input.reportValidity()) return false;
+  token = input.value;
+  input.value = "";
+  return true;
 }
 
 export function showSignIn() {
@@ -36,7 +58,8 @@ function showIdentity(session) {
 }
 
 export async function sessionFetch(path, init = {}) {
-  const response = await fetch(path, {cache: "no-store", redirect: "error", ...init, credentials: "same-origin"});
+  const headers = token ? {...init.headers, Authorization: "Bearer " + token} : init.headers;
+  const response = await fetch(path, {cache: "no-store", redirect: "error", ...init, headers, credentials: "same-origin"});
   if (response.status === 401) showSignIn();
   return response;
 }
@@ -60,7 +83,7 @@ export async function mountSession() {
     const response = await fetch("/auth/session", {credentials: "same-origin", cache: "no-store", redirect: "error"});
     if (response.ok) showIdentity(await response.json());
     else if (response.status === 401) showSignIn();
-    else if (response.status === 404) { signInEnabled = false; showSignIn(); }
+    else if (response.status === 404) { enableTokenMode(); showSignIn(); }
     else showUnavailable("Sign-in unavailable");
   } catch {
     showUnavailable("Sign-in unavailable");

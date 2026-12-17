@@ -1,6 +1,6 @@
 import {renderMarkdown} from "/markdown.js";
 import {reactionCatalog} from "/board/inspect-emojis.js";
-import {mountSession, sessionFetch} from "/session.js";
+import {adoptToken, mountSession, sessionFetch} from "/session.js";
 
 const byId = id => document.getElementById(id);
 const credentials = byId("credentials");
@@ -1630,6 +1630,7 @@ submit(credentials, async () => {
   invalidateExternalRequest();
   const board = credentials.elements.board.value.trim();
   if (!board) throw Error("Enter a board ID.");
+  if (!adoptToken()) return;
   session = {
     board,
     base: "/v1/boards/" + encodeURIComponent(board),

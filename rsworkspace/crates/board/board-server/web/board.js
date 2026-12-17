@@ -13,7 +13,7 @@ import { configureSwimlanes, selectedSwimlane, groupSwimlanes } from "./swimlane
 import { mountProjects } from "./projects.js";
 import { mountGitHubAutomation } from "./github-automation.js";
 import { mountInsights } from "./insights.js";
-import { mountSession, sessionFetch } from "./session.js";
+import { adoptToken, mountSession, sessionFetch } from "./session.js";
 import {
   activeSteps, colorFor, currentStepValue, fillStepSelect, hasCustomSteps, loadWorkflow,
   mountWorkflow, selectedStepId, stepById, stepForIssue, visibleSteps,
@@ -300,7 +300,9 @@ const openDashboard = dashboard(request, async (board, issue) => {
 const openInbox = inbox(request, async (board, issue, comment) => {
   await connectBoard(board); await openIssue(issue, undefined, undefined, comment);
 });
-on("#connectInbox","click",() => openDashboard());
+on("#connectInbox","click",async () => {
+  if (adoptToken()) await openDashboard();
+});
 on("#inbox","click",() => openDashboard());
 const projects = mountProjects({
   api, element, report, statuses,
@@ -314,6 +316,7 @@ on("#projects","click",projects.open);
 on("#attention","click",() => openInbox.open(session.board));
 on("#credentials","submit",async () => {
   const form = $("#credentials"), board = form.elements.board.value.trim();
+  if (!adoptToken()) return;
   await connectBoard(board);
   if (destination.get("board") === board && destination.get("issue"))
     await openIssue(destination.get("issue"), destination.get("artifact"), destination.get("version"), destination.get("comment"));
