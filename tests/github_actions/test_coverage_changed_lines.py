@@ -36,12 +36,20 @@ class ChangedLinesTest(unittest.TestCase):
             '--- a/rsworkspace/a.rs',
             '+++ b/rsworkspace/a.rs',
             '@@ -3 +3 @@',
+            '-    old();',
+            '+    new();',
             '@@ -10,0 +11,2 @@',
+            '+++ x;',
+            '+@@ -1 +900 @@',
             '@@ -20,2 +22,0 @@',
+            '---- y;',
+            '-    gone();',
             'diff --git a/rsworkspace/gone.rs b/rsworkspace/gone.rs',
             '--- a/rsworkspace/gone.rs',
             '+++ /dev/null',
-            '@@ -1,4 +0,0 @@',
+            '@@ -1,2 +0,0 @@',
+            '-fn a() {}',
+            '-fn b() {}',
         ])
         self.assertEqual(gate.changed_lines(diff), {'rsworkspace/a.rs': {3, 11, 12}})
 

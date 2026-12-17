@@ -19,21 +19,27 @@ import subprocess
 import sys
 from xml.etree import ElementTree as ET
 
-HUNK = re.compile(r'^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@')
+HUNK = re.compile(r'^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
 
 
 def changed_lines(diff):
     """Map each file to the line numbers a zero-context unified diff adds in it."""
     changed = {}
     path = None
+    body = 0
     for line in diff.splitlines():
-        if line.startswith('+++ '):
+        # Hunk bodies are skipped by count: a source line can look like a
+        # `+++ ` header or an `@@` hunk.
+        if body:
+            body -= 1
+        elif line.startswith('+++ '):
             target = line[4:]
             path = None if target == '/dev/null' else target.removeprefix('b/')
-        elif path is not None and (match := HUNK.match(line)):
-            start, count = int(match.group(1)), int(match.group(2) or 1)
-            if count:
-                changed.setdefault(path, set()).update(range(start, start + count))
+        elif match := HUNK.match(line):
+            old, start, new = (int(group) if group else 1 for group in (match.group(1), match.group(2), match.group(3)))
+            body = old + new
+            if path is not None and new:
+                changed.setdefault(path, set()).update(range(start, start + new))
     return changed
 
 
