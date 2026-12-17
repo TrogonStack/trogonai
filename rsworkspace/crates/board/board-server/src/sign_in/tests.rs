@@ -1443,6 +1443,34 @@ async fn only_one_sign_in_can_replace_a_session() {
     assert!(!sessions.is_replaced(&stranger).await.unwrap());
 }
 
+#[tokio::test]
+async fn a_failed_revocation_leaves_no_replacement_marker() {
+    let nats = Server::start().await;
+    let js = nats.jetstream().await;
+    let sessions = BrowserSessions::open(&js, ISSUER, TENANT).await.unwrap();
+    let previous = sessions
+        .create(&SessionIdentity {
+            issuer: ISSUER.into(),
+            subject: "person-1".into(),
+            caller_id: "caller".into(),
+            display_name: None,
+            expires_at_ms: store::after(Duration::from_secs(60)).unwrap(),
+        })
+        .await
+        .unwrap();
+
+    let failed = sessions
+        .replace_with(&previous, |_| async {
+            Err(store::StoreError::Unavailable("broker unavailable".into()))
+        })
+        .await;
+    assert!(matches!(failed, Err(store::StoreError::Unavailable(_))));
+    // No successor went out, so once the broker recovers the same cookie may sign in again.
+    assert!(!sessions.is_replaced(&previous).await.unwrap());
+    assert_eq!(sessions.replace(&previous).await.unwrap(), Replacement::Proceed);
+    assert!(sessions.is_replaced(&previous).await.unwrap());
+}
+
 // ---------------------------------------------------------------- startup while the IdP or session store is down
 
 fn fast_backoff() -> Backoff {

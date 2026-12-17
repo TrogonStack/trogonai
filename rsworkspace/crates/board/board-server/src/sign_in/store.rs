@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_nats::jetstream::{self, kv};
@@ -182,6 +183,17 @@ impl BrowserSessions {
     /// authenticated by the IdP, so unauthenticated traffic cannot write markers. Markers live in the sessions
     /// bucket and expire with its `max_age` like the sessions themselves.
     pub(crate) async fn replace(&self, previous: &SessionId) -> Result<Replacement, StoreError> {
+        self.replace_with(previous, |observed| self.revoke_observed(previous, observed))
+            .await
+    }
+
+    /// [`Self::replace`] with the revocation of `previous` supplied by the caller, so a failed revocation can be
+    /// exercised.
+    pub(crate) async fn replace_with<F, Fut>(&self, previous: &SessionId, revoke: F) -> Result<Replacement, StoreError>
+    where
+        F: FnOnce(Option<kv::Entry>) -> Fut,
+        Fut: Future<Output = Result<Revocation, StoreError>>,
+    {
         let observed = self.observe(previous).await?;
         if !observed
             .as_ref()
@@ -192,14 +204,34 @@ impl BrowserSessions {
             }
             return Ok(Replacement::Proceed);
         }
-        match self.kv.create(replaced_key(previous), Bytes::new()).await {
-            Ok(_) => {}
+        let marker = match self.kv.create(replaced_key(previous), Bytes::new()).await {
+            Ok(revision) => revision,
             Err(error) if error.kind() == kv::CreateErrorKind::AlreadyExists => {
                 return Ok(Replacement::AlreadyReplaced);
             }
             Err(error) => return Err(unavailable(error)),
-        }
-        match self.revoke_observed(previous, observed).await? {
+        };
+        let revocation = match revoke(observed).await {
+            Ok(revocation) => revocation,
+            Err(error) => {
+                // No successor is handed out, so the marker must not refuse the next sign-in with this cookie. If
+                // the revocation applied despite the error, `previous` is gone with no successor issued, and a later
+                // sign-in may proceed just the same.
+                if let Err(release) = self
+                    .kv
+                    .purge_expect_revision(replaced_key(previous), Some(marker))
+                    .await
+                {
+                    tracing::warn!(
+                        error = %release,
+                        "could not release a sign-in replacement marker; sign-ins presenting that session are \
+                         refused until it expires"
+                    );
+                }
+                return Err(error);
+            }
+        };
+        match revocation {
             Revocation::Ended | Revocation::Absent => Ok(Replacement::Proceed),
             Revocation::Raced => {
                 // Holding the marker means no other sign-in replaced `previous`, so a logout or an expiry ended it.
