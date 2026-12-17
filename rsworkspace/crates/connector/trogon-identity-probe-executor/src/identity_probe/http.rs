@@ -4,13 +4,12 @@ use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, Hea
 use serde::Serialize;
 
 use super::ports::{IdentityProviderTransport, ProviderIdentityResponse};
-use super::profile::{IdentityQuery, REVIEWED_LINEAR_IDENTITY_QUERY};
+use super::profile::{self, IdentityQuery};
 use super::response::MAX_IDENTITY_PROVIDER_RESPONSE_BYTES;
 use trogon_connector_control::authorization_attempts::IdentityError;
 
 mod constants;
 
-use constants::LINEAR_IDENTITY_URL;
 pub use constants::{IDENTITY_CONNECT_TIMEOUT, IDENTITY_TOTAL_TIMEOUT};
 
 #[derive(Serialize)]
@@ -45,7 +44,7 @@ impl IdentityProviderTransport for ReqwestIdentityTransport {
         query: &'static IdentityQuery,
         bearer: &[u8],
     ) -> Result<ProviderIdentityResponse, IdentityError> {
-        if query != &REVIEWED_LINEAR_IDENTITY_QUERY {
+        if !profile::profiles()?.iter().any(|profile| profile.query == *query) {
             return Err(probe_failed("refused a non-reviewed GraphQL identity query"));
         }
         let mut authorization = Vec::with_capacity(bearer.len().saturating_add(7));
@@ -57,7 +56,7 @@ impl IdentityProviderTransport for ReqwestIdentityTransport {
             .map_err(|_| probe_failed("GraphQL identity query could not be encoded"))?;
         let response = self
             .client
-            .post(LINEAR_IDENTITY_URL)
+            .post(query.url()?)
             .header(AUTHORIZATION, authorization)
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "application/json")
