@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 
 use super::{Outcome, log_tail};
@@ -46,8 +48,6 @@ fn log_tail_keeps_the_last_lines_and_counts_the_rest() {
 #[cfg(unix)]
 #[test]
 fn agent_settings_are_private_without_relying_on_the_callers_umask() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let home = tempfile::tempdir().expect("a temporary home");
     super::write_agent_settings(home.path(), "http://127.0.0.1:12345/v1").expect("the demo settings are written");
     let profile = home.path().join(".trogonai-agent");
