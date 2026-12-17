@@ -117,9 +117,13 @@ impl BrokerCore {
             {
                 return Outcome::Unsettled(backend(format!("exact create cleanup remains pending: {error}")));
             }
+            // Every step that still names a receipt holds it until it is released.
             let saved = match quota {
                 Some(CreateQuotaStep::Reserved { reservation, .. }) => reservation.as_ref(),
-                _ => None,
+                Some(
+                    CreateQuotaStep::Releasing { reservation, .. } | CreateQuotaStep::Reconnecting { reservation, .. },
+                ) => Some(reservation),
+                Some(CreateQuotaStep::Counted) | None => None,
             };
             if let Err(error) = self.release_taken_over(&journal, saved).await {
                 return Outcome::Unsettled(backend(format!("create quota release remains pending: {error}")));

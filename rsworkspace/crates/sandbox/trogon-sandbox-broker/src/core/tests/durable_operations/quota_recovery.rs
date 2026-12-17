@@ -874,8 +874,7 @@ async fn stale_broker_teardown(
     let second = targeted_restart(&first, bus.clone(), store.clone(), "unsent/b").await?;
     let driving = second.clone();
     interrupt_quota_drive(&fault.entered, async move { driving.recover_operations().await }).await?;
-    let Some(OperationRequest::Create { request, .. }) = store_record(&store, &tenant, operation).await?.request
-    else {
+    let Some(OperationRequest::Create { request, .. }) = store_record(&store, &tenant, operation).await?.request else {
         anyhow::bail!("the create intent is gone");
     };
     let journal = second
@@ -896,7 +895,9 @@ async fn durable_quota_reused_reservation_left_by_a_stale_broker_is_released_on_
     third.recover_operations().await;
     let done = store_record(&store, &tenant, operation).await?;
     assert!(
-        done.progress.as_deref().is_some_and(|progress| progress.contains("ended before it launched")),
+        done.progress
+            .as_deref()
+            .is_some_and(|progress| progress.contains("ended before it launched")),
         "the redrive reports the ended attempt: {:?}",
         done.progress
     );
@@ -909,6 +910,42 @@ async fn durable_quota_reused_reservation_left_by_a_stale_broker_is_released_on_
 async fn durable_quota_cancel_after_a_stale_broker_teardown_releases_the_reused_reservation() -> TestResult {
     let operation = "quota-unsent-targeted-stale-cancel";
     let (second, bus, store, tenant) = stale_broker_teardown(operation).await?;
+    let third = targeted_restart(&second, bus.clone(), store.clone(), "unsent/c").await?;
+    third
+        .operations
+        .as_ref()
+        .ok_or("durable operations are on")?
+        .request_cancel(&tenant, &op_id(operation)?, SystemTime::now())
+        .await?;
+    third.recover_operations().await;
+    let done = store_record(&store, &tenant, operation).await?;
+    assert!(done.state.is_terminal(), "the cancel settles: {:?}", done.state);
+    assert_eq!(bus.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(durable_quota_values(&third, &tenant).await?, (0, 0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn durable_quota_cancel_after_a_stale_broker_teardown_releases_a_releasing_step() -> TestResult {
+    let operation = "quota-unsent-targeted-stale-cancel-releasing";
+    let (second, bus, store, tenant) = stale_broker_teardown(operation).await?;
+    let reservation = saved_receipt(&store, &tenant, operation).await?;
+    let key = crate::operations::op_key(&tenant, &op_id(operation)?);
+    let entry = store.get(&key).await?.ok_or("the operation is stored")?;
+    let mut record: OperationRecord = serde_json::from_slice(&entry.value)?;
+    let Some(OperationRequest::Create { quota, .. }) = record.request.as_mut() else {
+        return Err("the create intent is gone".into());
+    };
+    *quota = Some(CreateQuotaStep::Releasing {
+        reservation,
+        error: LeaseError::ProviderLaunchFailed {
+            provider: ProviderKind::E2b,
+            reason: "image unavailable".to_owned(),
+        },
+    });
+    store
+        .update(&key, serde_json::to_vec(&record)?.into(), entry.revision)
+        .await?;
     let third = targeted_restart(&second, bus.clone(), store.clone(), "unsent/c").await?;
     third
         .operations
