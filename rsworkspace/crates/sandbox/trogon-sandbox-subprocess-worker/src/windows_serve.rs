@@ -7,7 +7,7 @@ use clap::Parser;
 use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_shutdown};
 use tokio_util::sync::CancellationToken;
 use tracing::info;
-use trogon_sandbox_subprocess_worker::heartbeat::spawn_heartbeat_task;
+use trogon_sandbox_subprocess_worker::heartbeat::spawn_heartbeat_after_intake;
 use trogon_sandbox_subprocess_worker::{WindowsWorker, WindowsWorkerConfig};
 
 use crate::worker;
@@ -83,7 +83,9 @@ pub async fn serve() -> anyhow::Result<()> {
     let cancel = CancellationToken::new();
     let worker_id = trogon_sandbox_contract::WorkerId::new(uuid::Uuid::now_v7().simple().to_string())
         .map_err(|error| anyhow::anyhow!("invalid worker id: {error}"))?;
-    spawn_heartbeat_task(
+    let (intake_ready, intake_open) = tokio::sync::oneshot::channel();
+    spawn_heartbeat_after_intake(
+        intake_open,
         nats.clone(),
         worker_id.clone(),
         args.max_concurrent_leases,
@@ -101,7 +103,21 @@ pub async fn serve() -> anyhow::Result<()> {
     // AppContainer leases have no namespace to enter, so nothing registers a
     // forward and every domain lookup answers that the lease holds none.
     let port_forwards = trogon_sandbox_subprocess_worker::port_forward::PortForwardRegistry::new();
-    worker::run(nats, js, provider, workspaces, port_forwards, cancel, Some(worker_id)).await
+    let served = worker::run(
+        nats,
+        js,
+        provider,
+        worker::Registries {
+            workspaces,
+            port_forwards,
+        },
+        cancel.clone(),
+        Some(worker_id),
+        intake_ready,
+    )
+    .await;
+    cancel.cancel();
+    served
 }
 
 fn spawn_shutdown_listener(cancel: CancellationToken) -> anyhow::Result<()> {
