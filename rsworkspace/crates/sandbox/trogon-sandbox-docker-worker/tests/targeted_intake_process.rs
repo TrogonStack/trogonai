@@ -424,11 +424,14 @@ async fn production_worker_adopts_exact_signed_targeted_assignment_once() -> any
         .and_then(|()| reconciled.context("native reconciliation"));
     match (teardown, observation) {
         (Ok(fallback), observation) => {
-            ensure!(
-                !fallback,
-                "fixture reconciliation cannot promote native product cleanup to acceptance"
-            );
-            observation
+            let promotion = "fixture reconciliation cannot promote native product cleanup to acceptance";
+            match observation {
+                Err(body) if fallback => Err(anyhow::anyhow!("fixture body failed: {body:#}\n{promotion}")),
+                observation => {
+                    ensure!(!fallback, "{promotion}");
+                    observation
+                }
+            }
         }
         (Err(teardown), Ok(())) => Err(teardown.context("fixture teardown failed")),
         (Err(teardown), Err(body)) => Err(anyhow::anyhow!(
