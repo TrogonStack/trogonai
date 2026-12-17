@@ -2,12 +2,13 @@ use trogon_sandbox_contract::{
     CapabilitySupport, DormancyCapability, EgressCapability, EgressEnforcementLevel, IngressCapability,
     IsolationCapability, IsolationTier, LifecycleCapability, PerformanceProfile, PlacementCapability,
     ProviderCapabilityProfile, ResourceCapability, ResourceLimitMechanism, ResourceRange, SnapshotCapability,
-    VolumeCapability,
+    SuspendLevel, VolumeCapability,
 };
 
 use crate::PROVIDER;
 
 pub fn capability_profile(cpus: u32, memory_mib: u32, image: &str, max_leases: u32) -> ProviderCapabilityProfile {
+    let on = CapabilitySupport::Supported;
     let off = CapabilitySupport::Unsupported;
     ProviderCapabilityProfile {
         provider: PROVIDER,
@@ -33,7 +34,7 @@ pub fn capability_profile(cpus: u32, memory_mib: u32, image: &str, max_leases: u
             supported_tiers: vec![IsolationTier::FullVm],
             egress_enforcement: EgressEnforcementLevel::BestEffort,
             supports_privileged: off,
-            supports_sandbox_users: off,
+            supports_sandbox_users: on,
             supports_interactive_stdin: off,
             supports_named_processes: off,
             supports_process_readiness: off,
@@ -51,10 +52,10 @@ pub fn capability_profile(cpus: u32, memory_mib: u32, image: &str, max_leases: u
             supports_secret_bindings: off,
             supports_masked_files: off,
             supports_fs_policy: off,
-            supports_file_ops: off,
+            supports_file_ops: on,
             supports_file_search: off,
             supports_file_archive: off,
-            supports_output_redaction: off,
+            supports_output_redaction: on,
             supports_terminal: off,
             resource_limits: ResourceLimitMechanism::Runtime,
             egress: EgressCapability::DENY_ONLY,
@@ -72,10 +73,13 @@ pub fn capability_profile(cpus: u32, memory_mib: u32, image: &str, max_leases: u
             max_warm_pool_size: None,
             supports_named_tags: off,
             supports_prewarm_per_tenant: off,
-            supports_pause_resume: off,
+            supports_pause_resume: on,
             supports_native_auto_stop: off,
             max_lease_lifetime_seconds: None,
-            dormancy: DormancyCapability::NONE,
+            dormancy: DormancyCapability {
+                freeze: on,
+                suspend: Some(SuspendLevel::Memory),
+            },
         },
         performance: PerformanceProfile {
             cold_start_p50_ms: 0,
@@ -85,12 +89,13 @@ pub fn capability_profile(cpus: u32, memory_mib: u32, image: &str, max_leases: u
             max_concurrent_sandboxes: Some(max_leases),
         },
         resources: ResourceCapability {
-            vcpu_millis: ResourceRange::new(cpus.saturating_mul(1000), cpus.saturating_mul(1000)).ok(),
-            memory_mib: ResourceRange::new(memory_mib, memory_mib).ok(),
+            vcpu_millis: ResourceRange::new(1000, cpus.saturating_mul(1000)).ok(),
+            memory_mib: ResourceRange::new(1, memory_mib).ok(),
             ..ResourceCapability::default()
         },
         placement: PlacementCapability {
             template: Some(image.to_owned()),
+            supports_native_passthrough: on,
             ..PlacementCapability::default()
         },
         ingress: IngressCapability {

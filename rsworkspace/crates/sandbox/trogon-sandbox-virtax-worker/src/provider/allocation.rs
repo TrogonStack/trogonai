@@ -14,9 +14,20 @@ use crate::provider_error::ProviderError;
 pub(super) enum Allocation {
     CreatingDisk,
     Absent,
-    Disk { disk: String },
-    CreatingMachine { disk: String },
-    Machine { disk: String, machine: String },
+    Disk {
+        disk: String,
+    },
+    CreatingMachine {
+        disk: String,
+    },
+    Machine {
+        disk: String,
+        machine: String,
+        #[serde(default)]
+        user: Option<String>,
+        #[serde(default)]
+        working_dir: Option<String>,
+    },
 }
 
 #[derive(Serialize, Deserialize)]

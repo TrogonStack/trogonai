@@ -18,6 +18,9 @@ struct Args {
     nats_creds_file: Option<std::path::PathBuf>,
     #[arg(long, env = "VIRTAX_API")]
     api: String,
+    /// JSON mapping tenant IDs to approved Virtax resource profiles.
+    #[arg(long, env = "VIRTAX_PROFILES", hide_env_values = true, default_value = "{}")]
+    profiles: trogon_sandbox_virtax_worker::TenantProfiles,
     #[arg(long, env = "TROGON_SANDBOX_VIRTAX_VX_PATH")]
     vx_path: PathBuf,
     #[arg(long, env = "TROGON_SANDBOX_VIRTAX_IMAGE")]
@@ -49,6 +52,7 @@ async fn main() -> anyhow::Result<()> {
     let key = SystemEnv.var("VIRTAX_API_KEY").context("VIRTAX_API_KEY is required")?;
     let config = VirtaxConfig {
         api: args.api,
+        profiles: args.profiles,
         vx_path: args.vx_path,
         image: args.image,
         cpus: args.cpus,

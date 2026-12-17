@@ -277,6 +277,10 @@ const COMMAND_RETIREMENT_WAIT_MS = 30_000;
  */
 const SERVER_DEFAULT_WAIT_SECONDS: Readonly<Record<string, number>> = {
   sandbox_run_command: 60,
+  // FILE_TRANSFER_TIMEOUT and FILE_OP_TIMEOUT in the gateway's Rust client.
+  sandbox_write_files: 30,
+  sandbox_read_file: 30,
+  sandbox_file_op: 60,
   sandbox_wait_ready: 30,
   sandbox_wait_sandbox_ready: 30,
   sandbox_lease: 30,

@@ -78,20 +78,38 @@ fn matches_configured_machine(
         return true;
     };
     let memory = spec.memory_mib().get();
-    profile
-        .resources
-        .memory_mib
-        .is_some_and(|range| range.min() == memory && range.max() == memory)
-        && spec
-            .vcpu_millis()
-            .is_none_or(|cpu| profile.resources.vcpu_millis.is_some_and(|range| range.contains(cpu)))
-        && profile.placement.template.as_deref().is_some_and(|template| {
-            matches!(
-                spec.image(),
-                trogon_sandbox_contract::SandboxImage::Registry { reference, pull_secret: None }
-                    if reference.allowlist_string() == template
-            )
-        })
+    if provider == ProviderKind::Virtax {
+        if let Some(most) = constraints.virtax_most_cpus {
+            let Some(range) = profile.resources.vcpu_millis else {
+                return false;
+            };
+            let boot = spec.vcpu_millis().unwrap_or(range.max());
+            if !(u64::from(boot)..=u64::from(range.max())).contains(&most.saturating_mul(1000)) {
+                return false;
+            }
+        }
+        if let Some(most) = constraints.virtax_most_memory_mib
+            && !profile
+                .resources
+                .memory_mib
+                .is_some_and(|range| most <= u64::from(range.max()))
+        {
+            return false;
+        }
+    }
+    profile.resources.memory_mib.is_some_and(|range| match provider {
+        ProviderKind::Virtax => range.contains(memory),
+        _ => range.min() == memory && range.max() == memory,
+    }) && spec.vcpu_millis().is_none_or(|cpu| {
+        (provider != ProviderKind::Virtax || cpu.is_multiple_of(1000))
+            && profile.resources.vcpu_millis.is_some_and(|range| range.contains(cpu))
+    }) && profile.placement.template.as_deref().is_some_and(|template| {
+        matches!(
+            spec.image(),
+            trogon_sandbox_contract::SandboxImage::Registry { reference, pull_secret: None }
+                if reference.allowlist_string() == template
+        )
+    })
 }
 
 async fn candidate(

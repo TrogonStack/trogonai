@@ -8,6 +8,8 @@ pub(crate) enum ProviderError {
     #[error(transparent)]
     Api(#[from] VxError),
     #[error(transparent)]
+    Native(#[from] trogon_sandbox_protocol::NativeOptionsError),
+    #[error(transparent)]
     Ledger(#[from] AttemptLedgerError),
     #[error("Virtax allocation evidence I/O failed")]
     Storage(#[from] std::io::Error),

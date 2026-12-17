@@ -8,8 +8,8 @@ use futures::StreamExt;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::{
-    CapabilitySupport, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind,
-    ProviderLease, TenantId, WorkerCapabilities, WorkerCapacity, WorkerDispatchProtocol, WorkerHeartbeat,
+    CapabilitySupport, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderDispatchReply,
+    ProviderKind, ProviderLease, TenantId, WorkerCapabilities, WorkerCapacity, WorkerDispatchProtocol, WorkerHeartbeat,
 };
 use trogon_sandbox_observability::Health;
 use trogon_sandbox_protocol::{
@@ -152,6 +152,15 @@ impl TargetedHost for AssignmentHost {
     const PROVIDER: ProviderKind = PROVIDER;
     type Error = ProviderError;
 
+    fn dispatch_failure(error: &Self::Error) -> ProviderDispatchReply {
+        match error {
+            ProviderError::Native(error) => ProviderDispatchReply::NativeRejected {
+                native_error: error.reason().to_owned(),
+            },
+            _ => trogon_sandbox_protocol::targeted_failure_reply(error),
+        }
+    }
+
     fn dispatch_ledger(&self) -> Option<&Arc<AttemptLedger>> {
         Some(&self.0.ledger)
     }
@@ -162,5 +171,24 @@ impl TargetedHost for AssignmentHost {
 
     async fn cleanup(&self, request: &ProviderCleanupRequest, tenant: &TenantId) -> ProviderCleanupResponse {
         self.0.cleanup(request, Some(tenant)).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trogon_sandbox_protocol::NativeOptionsError;
+
+    #[test]
+    fn native_refusal_keeps_its_type_across_targeted_dispatch() {
+        let error = ProviderError::Native(NativeOptionsError::new("unknown option"));
+        assert!(matches!(
+            AssignmentHost::dispatch_failure(&error),
+            ProviderDispatchReply::NativeRejected { native_error } if native_error == "unknown option"
+        ));
+        assert!(matches!(
+            AssignmentHost::dispatch_failure(&ProviderError::Capacity),
+            ProviderDispatchReply::LaunchFailed { .. }
+        ));
     }
 }

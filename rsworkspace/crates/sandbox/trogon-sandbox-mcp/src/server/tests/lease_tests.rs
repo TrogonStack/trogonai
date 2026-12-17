@@ -184,6 +184,22 @@ async fn virtax_requires_an_explicit_isolated_lease() -> TestResult {
     assert_eq!(lease.json()?["spec"]["network_policy"], json!("deny_all"));
     assert_eq!(lease.timeout, Duration::from_secs(600));
 
+    let networked = call(
+        "sandbox_lease",
+        json!({
+            "image":"alpine", "provider_pref":["virtax"],
+            "spec":{"network_policy":"allow_all"}, "native":{"virtax":{"profile":"ci"}}
+        }),
+        &LeaseResponse::Granted(granted()),
+    )
+    .await?;
+    assert!(!networked.is_error(), "{}", networked.text()?);
+    let [request] = networked.sent.as_slice() else {
+        return Err("expected a profiled lease".into());
+    };
+    assert_eq!(request.json()?["native"]["virtax"]["profile"], "ci");
+    assert_eq!(request.json()?["spec"]["network_policy"], "allow_all");
+
     for invalid in [
         json!({"image":"alpine", "provider_pref":["virtax","mock"]}),
         json!({"image":"alpine", "provider_pref":["virtax"], "spec":{"network_policy":"allow_all"}}),

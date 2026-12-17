@@ -1,14 +1,15 @@
+mod files;
+mod lifecycle;
+pub(crate) use lifecycle::Transitions;
+
 use async_nats::Client;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use trogon_sandbox_contract::{
-    FileOpRequest, GetSandboxDomainResponse, LeaseError, LeaseId, ReadFileResponse, RunCommandRequest,
-    RunCommandResponse, SandboxFreezeResponse, SandboxSuspendResponse, SandboxWakeResponse, SnapshotExportError,
-    SnapshotExportOutcome, WriteFilesResponse,
+    GetSandboxDomainResponse, LeaseError, LeaseId, NativeHandle, NativeHandleResponse, RunCommandRequest,
+    RunCommandResponse, SnapshotExportError, SnapshotExportOutcome,
 };
-use trogon_sandbox_protocol::{
-    VerbScope, VerifiedRequest, fit_run_command_response, nats_transfer, unsupported_file_op_response,
-};
+use trogon_sandbox_protocol::{VerbScope, VerifiedRequest, fit_run_command_response, nats_transfer};
 
 use crate::provider::Provider;
 
@@ -45,15 +46,18 @@ pub(crate) async fn handle(client: &Client, provider: &Provider, verified: Verif
                 }
                 _ => encode(&Refusal::Denied(LeaseError::InvalidSpec {
                     reason: "invalid Virtax operation request".to_owned(),
-                })),
+                }))
+                .map(Some),
             }
         }
         _ => encode(&Refusal::Denied(LeaseError::Unauthorized {
             reason: "invalid Virtax operation authority".to_owned(),
-        })),
+        }))
+        .map(Some),
     };
     let response = match response {
-        Ok(response) => response,
+        Ok(Some(response)) => response,
+        Ok(None) => return Ok(()),
         Err(_) => encode(&Refusal::Denied(LeaseError::InvalidSpec {
             reason: "invalid Virtax operation request".to_owned(),
         }))?,
@@ -77,8 +81,8 @@ async fn operation(
     scope: &VerbScope,
     verb: &str,
     payload: &[u8],
-) -> serde_json::Result<Bytes> {
-    match verb {
+) -> serde_json::Result<Option<Bytes>> {
+    let response = match verb {
         "run_command" => {
             let request: RunCommandRequest = decode(payload)?;
             let response = match provider.run(&request, scope).await {
@@ -89,25 +93,44 @@ async fn operation(
             };
             encode(&response)
         }
-        "pause" | "resume" => encode(&SandboxFreezeResponse::Unsupported),
-        "suspend" => encode(&SandboxSuspendResponse::Unsupported),
-        "wake" => encode(&SandboxWakeResponse::Unsupported),
-        "get_domain" => encode(&GetSandboxDomainResponse::Unsupported),
-        "file_op" => {
-            let request: FileOpRequest = decode(payload)?;
-            encode(&unsupported_file_op_response("virtax", &request.op))
+        "pause" | "resume" | "suspend" | "wake" => {
+            return lifecycle::handle(provider, lease, scope, verb, payload).await;
         }
-        "read_file" => encode(&ReadFileResponse::Denied(unsupported())),
-        "write_files" => encode(&WriteFilesResponse::Denied(unsupported())),
+        "native_handle" => encode(&match provider.machine_for(lease, scope).await {
+            Ok(vendor_id) => NativeHandleResponse::Available(NativeHandle {
+                provider: crate::PROVIDER,
+                vendor_id,
+                url: None,
+                region: None,
+            }),
+            Err(error) => NativeHandleResponse::Denied(error.denial(lease)),
+        }),
+        "get_domain" => encode(&GetSandboxDomainResponse::Unsupported),
+        "file_op" | "read_file" | "write_files" => files::handle(provider, lease, scope, verb, payload).await,
         "checkpoint_running" | "snapshot" => encode(&SnapshotExportOutcome::Err(SnapshotExportError::Unsupported {
             message: "Virtax snapshots are unavailable".to_owned(),
         })),
         _ => encode(&Refusal::Denied(unsupported())),
-    }
+    };
+    response.map(Some)
 }
 
 fn unsupported() -> LeaseError {
     LeaseError::InvalidSpec {
         reason: "operation unavailable on Virtax".to_owned(),
     }
+}
+
+#[cfg(all(test, unix))]
+fn fake_vx(script: &str) -> anyhow::Result<(tempfile::TempDir, crate::vx::Vx)> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("vx");
+    std::fs::write(&path, format!("#!/bin/sh\nset -eu\n{script}\n"))?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+    Ok((
+        dir,
+        crate::vx::Vx::new(path, "https://api.example.com".into(), "fixture".into())?,
+    ))
 }

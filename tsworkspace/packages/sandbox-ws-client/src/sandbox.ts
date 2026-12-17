@@ -68,6 +68,7 @@ import {
 import type { EditFileOptions, ListFilesOptions, SearchFilesOptions } from './structured-files.ts';
 import type { DirFile, DownloadedDir, TransferReport } from './transfer.ts';
 import { SandboxUser } from './user.ts';
+import { parseVirtaxNativeOptions, validateVirtaxSpec } from './virtax.ts';
 import type {
   CommandDeadline,
   CommandLaunchOrigin,
@@ -214,7 +215,7 @@ export interface RunCommandParams {
   env?: Record<string, string>;
   /**
    * Merge `NON_INTERACTIVE_ENV` under `env`. Defaults to true except on Virtax,
-   * where the worker rejects environment overrides. Pass `false` to send exactly
+   * where defaults are opt-in. Pass `false` to send exactly
    * `env`. Never applied with `stdin: 'interactive'`.
    */
   nonInteractive?: boolean;
@@ -1105,7 +1106,7 @@ export interface CreateSandboxOptions {
    * `{ daytona: { auto_stop_interval: 30 } }`. Denied unless the tenant is
    * allowed it, and only the named provider's worker sees its entry.
    */
-  native?: Record<string, Record<string, unknown>>;
+  native?: LeaseRequest['native'];
   /** Region to place the sandbox in. Fails with `no_worker_in_region` when no worker serves it. */
   region?: string;
   /** Regions to try, in order, when no worker serves `region`. Needs `region`. */
@@ -1296,7 +1297,7 @@ function snapshotImage(
   return { kind: 'snapshot', reference: 'reference' in source ? source.reference : source };
 }
 
-function defaultSpec({ image, env, providerPref }: CreateSandboxOptions): SandboxSpec {
+function defaultSpec({ image, env }: CreateSandboxOptions): SandboxSpec {
   return {
     image: image ?? {
       kind: 'registry',
@@ -1306,7 +1307,6 @@ function defaultSpec({ image, env, providerPref }: CreateSandboxOptions): Sandbo
     env: env ?? {},
     cpu_seconds: 3600,
     memory_mib: 512,
-    boot_mode: providerPref?.length === 1 && providerPref[0] === 'virtax' ? 'entrypoint_default' : 'bare',
   };
 }
 
@@ -1486,6 +1486,21 @@ export class Sandbox {
   ): Promise<Sandbox> {
     opts.signal?.throwIfAborted();
     const spec: SandboxSpec = { ...(opts.spec ?? defaultSpec(opts)) };
+    const virtax = opts.providerPref?.length === 1 && opts.providerPref[0] === 'virtax';
+    let native = opts.native;
+    if (native?.virtax !== undefined) {
+      if (!virtax) throw new SandboxWsError('invalid_request', 'native.virtax requires sole provider virtax');
+      native = { ...native, virtax: parseVirtaxNativeOptions(native.virtax) };
+    }
+    if (virtax) {
+      spec.boot_mode ??= 'entrypoint_default';
+      spec.network_policy ??= 'deny_all';
+      if (opts.vcpus !== undefined && !Number.isInteger(opts.vcpus)) {
+        throw new SandboxWsError('invalid_request', 'Virtax requires whole vCPUs');
+      }
+    } else if (opts.spec === undefined) {
+      spec.boot_mode = 'bare';
+    }
     if (opts.fromSnapshot !== undefined) {
       if (opts.image !== undefined) {
         throw new SandboxWsError(
@@ -1581,6 +1596,7 @@ export class Sandbox {
     if (opts.monitoring === false || opts.snapshots === false) {
       spec.retention = { monitoring: opts.monitoring ?? true, snapshots: opts.snapshots ?? true };
     }
+    if (virtax) validateVirtaxSpec(spec, native?.virtax);
     const tags = withOwnershipTag(opts.tags, opts.ownershipTag ?? true);
     const request: LeaseRequest = {
       ...(operationId === undefined ? {} : { operation_id: operationId }),
@@ -1595,7 +1611,7 @@ export class Sandbox {
       name: opts.name,
       persistent: opts.persistent,
       ...(requiredCapabilities === undefined ? {} : { required_capabilities: requiredCapabilities }),
-      ...(opts.native === undefined ? {} : { native: opts.native }),
+      ...(native === undefined ? {} : { native }),
       ...(opts.region === undefined ? {} : { region: opts.region }),
       ...(opts.fallbackRegions === undefined ? {} : { fallback_regions: opts.fallbackRegions }),
     };
