@@ -1,9 +1,8 @@
 name: CI FOSSA
 
-# FOSSA scans every dependency ecosystem in the repository (Cargo, Go modules,
-# npm/pnpm) for license compliance and known vulnerabilities. It is a hosted
-# service, so it cannot run as a Bazel target. The scan uploads dependency
-# metadata, and the API token is push-only: it cannot read the FOSSA account.
+# FOSSA checks dependency graphs for license compliance and known
+# vulnerabilities. Its hosted service runs outside Bazel. The CLI uploads
+# dependency metadata with a push-only token.
 #
 # The CLI is downloaded directly instead of using fossas/fossa-action because
 # the organization's Actions allowlist does not include it. The release archive
@@ -78,6 +77,17 @@ jobs:
       - name: Install the FOSSA CLI
         if: steps.token.outputs.present == 'true'
         run: mise run --skip-tools github:workflows:ci-fossa:install
+
+      - name: Install Mix for the Durable NATS SDK
+        if: steps.token.outputs.present == 'true' && matrix.target == 'workspace'
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          otp-version: '28.3.1'
+          elixir-version: '1.18.4'
+
+      - name: Prepare the locked Elixir dependency graph
+        if: steps.token.outputs.present == 'true' && matrix.target == 'workspace'
+        run: mise run --skip-tools github:workflows:ci-fossa:prepare-mix
 
       - name: Upload the dependency graph
         if: steps.token.outputs.present == 'true'

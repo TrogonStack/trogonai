@@ -8,4 +8,22 @@ args=(-c "$root/.config/fossa/.fossa.yml")
 if [ -n "${FOSSA_PROJECT:-}" ]; then
   args+=(--project "$FOSSA_PROJECT")
 fi
-fossa analyze "${args[@]}"
+if [ -n "${GITHUB_HEAD_REF:-}" ]; then
+  args+=(--branch "$GITHUB_HEAD_REF")
+fi
+
+# FOSSA 3.23.0 can upload a partial graph and exit zero. Check its summary
+# while streaming the full log, including the report link.
+fossa analyze "${args[@]}" 2>&1 | awk '
+  { print }
+  /projects scanned;/ {
+    summaries++
+    if (/projects scanned; +[0-9]+ skipped, +[1-9][0-9]* succeeded, +0 failed,/) complete++
+  }
+  END { exit !(summaries == 1 && complete == 1) }
+' || {
+  status=${PIPESTATUS[0]}
+  if ((status != 0)); then exit "$status"; fi
+  echo "::error::FOSSA reported failed projects or no successful scan summary." >&2
+  exit 1
+}
