@@ -15,13 +15,14 @@ impl BrokerCore {
             operation,
             reservation: worker_pick,
             journaled,
+            held_quota,
         } = admission;
         let key = request.idempotency_key.clone();
         let epoch = epoch_for_assignment(None, &target.worker_id, &target.attempt_id);
         // The record and the worker's authority guard both hold the lease to this epoch, so the dispatch always
         // carries it.
         target.epoch = Some(epoch);
-        let record = LeaseRecord {
+        let mut record = LeaseRecord {
             entity_id: entity_id.clone(),
             lease_id: lease_id.clone(),
             tenant: request.tenant.clone(),
@@ -67,6 +68,13 @@ impl BrokerCore {
             dormancy: None,
             restored_from: dispatch.spec.image().snapshot_digest().cloned(),
         };
+        // A held receipt is the attempt's own: the attempt records its terms,
+        // so the reservation below replays it and every later release frees it.
+        if let Some(held) = &held_quota {
+            record.created_at = held.created_at;
+            record.cpu_seconds_consumed = held.cpu_seconds;
+            record.wall_seconds_consumed = held.wall_seconds;
+        }
         let _admission = self.attempt_lock(&lease_id).lock_owned().await;
         match self.idempotency.begin_attempt(&record.tenant, &key, &record).await {
             Ok(true) => (),

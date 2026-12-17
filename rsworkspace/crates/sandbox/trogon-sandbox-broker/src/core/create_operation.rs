@@ -322,7 +322,7 @@ impl BrokerCore {
         match self.idempotency.get_attempt(&tenant, &key).await {
             Err(error) => return Outcome::Unsettled(backend(error.to_string())),
             Ok(Some(journal)) if is_ours(&journal, &lease_id, &attempt_id) => {
-                if let Some(outcome) = self.resume_attempt(journal, dispatch).await {
+                if let Some(outcome) = self.resume_attempt(journal, dispatch, saved_reservation.as_ref()).await {
                     return outcome;
                 }
                 confirmed_unsent = true;
@@ -529,8 +529,15 @@ impl BrokerCore {
             return Err(CreateOperationError::ReceiptMismatchesOperation);
         }
         if let Some(active) = self.active_leases.get(lease_id).await? {
-            if active.tenant != operation.tenant || active.quota_reservation.as_ref() != Some(&reservation) {
+            if active.tenant != operation.tenant
+                || super::operation_cleanup::reservation(&active).as_ref() != Some(&reservation)
+            {
                 return Err(CreateOperationError::ReceiptMismatchesLease);
+            }
+            // A targeted attempt holds the receipt through its journal, which
+            // gives it back to this step if the attempt is discarded unsent.
+            if active.dispatch_attempt.is_some() {
+                return Ok(());
             }
             let saved = operations
                 .save_quota_step(token, Some(CreateQuotaStep::Counted))
@@ -616,11 +623,13 @@ impl BrokerCore {
     }
 
     /// Picks up an attempt the journal already holds for this operation.
-    /// `None` means nothing was sent and the create starts over.
+    /// `None` means nothing was sent and the create starts over. `saved` is
+    /// the receipt the operation's quota step still holds.
     async fn resume_attempt(
         &self,
         journal: LeaseRecord,
         dispatch: Option<Box<ProviderDispatchPayload>>,
+        saved: Option<&trogon_sandbox_contract::AttemptQuotaReservation>,
     ) -> Option<Outcome> {
         match journal.status {
             LeaseStatus::Running | LeaseStatus::Paused => {
@@ -640,7 +649,7 @@ impl BrokerCore {
                     .map(Box::new)
             }) {
                 Some(payload) => Some(self.resend_attempt(journal, &payload).await),
-                None => match self.discard_unsent(&journal).await {
+                None => match self.discard_unsent(&journal, saved).await {
                     Ok(true) => None,
                     Ok(false) => Some(Outcome::Unsettled(backend(format!(
                         "attempt for lease {} changed while discarding it",
@@ -659,7 +668,13 @@ impl BrokerCore {
 
     /// The crash came before the payload was stored, so no worker saw this
     /// attempt. Undo its reservations and free the journal key for a fresh try.
-    async fn discard_unsent(&self, journal: &LeaseRecord) -> Result<bool, CreateOperationError> {
+    /// A receipt the attempt took over from the operation's quota step stays
+    /// held: the step still owns it, and the next try takes it over again.
+    async fn discard_unsent(
+        &self,
+        journal: &LeaseRecord,
+        saved: Option<&trogon_sandbox_contract::AttemptQuotaReservation>,
+    ) -> Result<bool, CreateOperationError> {
         let attempt = journal
             .dispatch_attempt
             .as_ref()
@@ -677,9 +692,10 @@ impl BrokerCore {
                 .release_if_attached(&mount.drive_id, &journal.lease_id)
                 .await?;
         }
-        self.quota
-            .release_attempt(&Self::attempt_reservation(journal)?, &self.quota_limits())
-            .await?;
+        let reservation = Self::attempt_reservation(journal)?;
+        if saved != Some(&reservation) {
+            self.quota.release_attempt(&reservation, &self.quota_limits()).await?;
+        }
         self.snapshot_pins
             .unpin(&journal.lease_id)
             .await
