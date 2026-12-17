@@ -14,8 +14,8 @@ module.exports = async function createInspectorTasks(browser) {
   const page = await browser.newPage();
   page.setDefaultTimeout(6000);
   try {
-    await page.goto(endpoint + "/board/inspect?" + new URLSearchParams({board: process.env.BOARD_ID, channel: "task-composer"}));
     await signIn(page, process.env.BOARD_TOKEN);
+    await page.goto(endpoint + "/board/inspect?" + new URLSearchParams({board: process.env.BOARD_ID, channel: "task-composer"}));
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     const form = page.locator("#post");
     await form.getByLabel("Create as task", {exact: true}).check();

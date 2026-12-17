@@ -71,8 +71,8 @@ async function verify() {
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(6000);
-    await page.goto(endpoint + "/board/inspect?" + new URLSearchParams({board, channel, thread: root}));
     await signIn(page, process.env.BOARD_TOKEN);
+    await page.goto(endpoint + "/board/inspect?" + new URLSearchParams({board, channel, thread: root}));
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     const thread = page.getByRole("region", {name: "Thread", exact: true});
     await thread.getByText("Imported external thread.", {exact: true}).waitFor();
@@ -104,8 +104,8 @@ async function verify() {
     await page.route("**/threads/" + root + "/external", route => route.fulfill({
       status: 503, contentType: "application/json", body: JSON.stringify({message: "External records unavailable."}),
     }));
-    await page.reload();
     await signIn(page, process.env.BOARD_TOKEN);
+    await page.reload();
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     await thread.getByText("A recorded Slack delivery.", {exact: true}).waitFor();
     await external.getByText("External delivery unavailable.", {exact: true}).waitFor();

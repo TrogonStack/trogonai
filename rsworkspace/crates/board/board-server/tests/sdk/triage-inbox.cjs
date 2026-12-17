@@ -52,9 +52,9 @@ module.exports = async function verifyTriageInbox(page) {
 
   const second = await page.context().browser().newPage();
   try {
+    await signIn(second, process.env.BOARD_TEST_READER);
     await second.goto(endpoint + "/board");
     await second.getByLabel("Board ID", {exact: true}).fill(board);
-    await signIn(second, process.env.BOARD_TEST_READER);
     await second.getByRole("button", {name: "Connect", exact: true}).click();
     await second.getByRole("heading", {name: "Issues", exact: true}).waitFor();
     await second.getByRole("button", {name: "Inbox", exact: true}).click();

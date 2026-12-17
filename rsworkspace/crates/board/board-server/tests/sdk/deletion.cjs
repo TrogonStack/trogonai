@@ -23,8 +23,8 @@ module.exports = async function verifyDeletion(browser) {
   permalink.searchParams.set("board",board);
   permalink.searchParams.set("issue",issue.id);
   async function open(page, token) {
-    await page.goto(permalink.href);
     await signIn(page, token);
+    await page.goto(permalink.href);
     const access = page.waitForResponse(r => r.url().includes("/access:explain?") && r.ok());
     await page.getByRole("button",{name:"Connect",exact:true}).click();
     await access;

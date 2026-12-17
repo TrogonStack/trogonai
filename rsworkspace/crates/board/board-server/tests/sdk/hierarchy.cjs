@@ -26,8 +26,8 @@ module.exports = async function hierarchy(page) {
 
   const url = new URL("/board",endpoint);
   url.search = new URLSearchParams({board,issue:root.id});
-  await page.goto(url.href);
   await signIn(page, token);
+  await page.goto(url.href);
   await page.getByRole("button",{name:"Connect",exact:true}).click();
   const tree = page.getByRole("region",{name:"Issue hierarchy"});
   await tree.getByRole("link",{name:/Check the route/}).waitFor();

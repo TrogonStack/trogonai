@@ -22,9 +22,9 @@ module.exports = async function verifyInbox(page) {
   const first = await page.context().browser().newPage();
   const second = await page.context().browser().newPage();
   const connect = async target => {
+    await signIn(target, process.env.BOARD_TEST_READER);
     await target.goto(endpoint + "/board");
     await target.getByLabel("Board ID", {exact:true}).fill(board);
-    await signIn(target, process.env.BOARD_TEST_READER);
     await target.getByRole("button", {name:"Connect", exact:true}).click();
     await target.getByRole("heading", {name:"Issues", exact:true}).waitFor();
   };

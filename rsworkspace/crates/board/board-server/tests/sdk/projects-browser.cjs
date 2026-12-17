@@ -9,9 +9,9 @@ function click(dialog, name) {
 async function open(browser, token) {
   const page = await browser.newPage();
   page.setDefaultTimeout(10000);
+  await signIn(page, token);
   await page.goto(process.env.BOARD_ENDPOINT + "/board");
   await page.getByLabel("Board ID", {exact:true}).fill(process.env.BOARD_ID);
-  await signIn(page, token);
   await click(page, "Connect");
   await click(page, "Projects");
   return page.getByRole("dialog", {name:"Projects", exact:true});

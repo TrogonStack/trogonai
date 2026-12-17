@@ -11,8 +11,8 @@ module.exports = async function clone(page) {
   const source = await response.json();
   const url = new URL("/board",endpoint);
   url.search = new URLSearchParams({board,issue:source.id});
-  await page.goto(url.href);
   await signIn(page, token);
+  await page.goto(url.href);
   await page.getByRole("button",{name:"Connect",exact:true}).click();
   await page.getByText("Clone issue",{exact:true}).click();
   await page.getByRole("button",{name:"Prepare clone"}).click();
@@ -49,8 +49,8 @@ module.exports = async function clone(page) {
   await page.waitForFunction(() => document.querySelector("#issueForm input[name=title]").value === "Edited clone");
   await page.waitForFunction(() => document.querySelector("#tenantFields select[aria-label=Platforms]")?.selectedOptions.length === 1);
   assert.deepEqual(await page.locator("#tenantFields select[aria-label=Platforms] option:checked").allTextContents(),["macOS"]);
-  await page.goto(url.href);
   await signIn(page, token);
+  await page.goto(url.href);
   await page.getByRole("button",{name:"Connect",exact:true}).click();
   await page.waitForFunction(() => document.querySelector("#issueForm input[name=title]").value === "Clone source");
 };

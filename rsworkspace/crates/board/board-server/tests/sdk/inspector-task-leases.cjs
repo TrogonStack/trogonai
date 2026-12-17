@@ -28,8 +28,8 @@ module.exports = async function inspectorTaskLeases(browser) {
   const observer = await browser.newPage();
   for (const page of [owner, sameActor, observer]) page.setDefaultTimeout(6000);
   async function connect(page, token, destination = url) {
-    await page.goto(destination);
     await signIn(page, token);
+    await page.goto(destination);
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     await page.getByRole("region", {name: "Task details", exact: true}).waitFor();
     await page.locator("#workspace:not([aria-busy])").waitFor();

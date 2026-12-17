@@ -3,9 +3,9 @@ const assert = require("node:assert/strict");
 const {signIn} = require("./session.cjs");
 
 async function connect(page, token) {
+  await signIn(page, token);
   await page.goto(process.env.BOARD_ENDPOINT + "/board");
   await page.getByLabel("Board ID", {exact: true}).fill(process.env.BOARD_ID);
-  await signIn(page, token);
   await page.getByRole("button", {name: "Connect", exact: true}).click();
   await page.getByRole("heading", {name: "Issues", exact: true}).waitFor();
 }

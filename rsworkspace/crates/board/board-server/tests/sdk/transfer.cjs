@@ -33,14 +33,14 @@ module.exports = async function transfer(page) {
   assert.equal(await page.getByLabel(/^Urgency/).inputValue(),"urgent");
   assert.deepEqual(await page.getByRole("listbox",{name:"Platforms",exact:true}).locator("option:checked").allTextContents(),["Linux","macOS"]);
   assert.equal(await page.locator("#issueForm input[name=title]").inputValue(),title);
-  await page.goto(before.href);
   await signIn(page, process.env.BOARD_TOKEN);
+  await page.goto(before.href);
   await page.getByRole("button",{name:"Connect",exact:true}).click();
   await page.waitForURL(url => url.searchParams.get("board") === destination);
   await heading.waitFor();
   assert.equal(await page.locator("#issueForm input[name=title]").inputValue(),title);
-  await page.goto(artifactLink);
   await signIn(page, process.env.BOARD_TOKEN);
+  await page.goto(artifactLink);
   await page.getByRole("button",{name:"Connect",exact:true}).click();
   await page.waitForURL(url => url.searchParams.get("board") === destination && url.searchParams.get("artifact") === "1");
   await artifacts.getByText("This note follows the issue.",{exact:true}).waitFor();

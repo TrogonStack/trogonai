@@ -26,12 +26,12 @@ async function verify() {
       };
     });
 
+    await signIn(page, process.env.BOARD_TOKEN);
     await page.goto(process.env.BOARD_ENDPOINT + "/board");
     const inspector = page.getByRole("link", {name: "Channels", exact: true});
     assert.equal(await inspector.getAttribute("href", {timeout: 3000}), "/board/inspect");
     await inspector.click();
     await page.getByLabel("Board ID").fill(process.env.BOARD_ID);
-    await signIn(page, process.env.BOARD_TOKEN);
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     await page.getByRole("heading", {name: "Studio", exact: true}).waitFor();
     await page.getByText("No channels yet.", {exact: true}).waitFor();
@@ -105,8 +105,8 @@ async function verify() {
     assert.deepEqual(new URL(page.url()).searchParams.getAll("label"), ["state=blocked|ready", "review=done"]);
 
     const filteredLink = page.url();
-    await page.goto(filteredLink);
     await signIn(page, process.env.BOARD_TOKEN);
+    await page.goto(filteredLink);
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     await match.waitFor();
     assert.equal(await labelFilters.inputValue(), "state=blocked|ready\nreview=done");
@@ -141,9 +141,9 @@ async function verify() {
     await match.waitFor();
     await page.getByRole("button", {name: "Clear search"}).click();
 
+    await signIn(page, process.env.BOARD_TOKEN);
     await page.goto(permalink);
     assert.equal(await page.getByLabel("Board ID").inputValue(), process.env.BOARD_ID);
-    await signIn(page, process.env.BOARD_TOKEN);
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     await thread.getByText("I will confirm the rollout.", {exact: true}).waitFor();
     await reaction.waitFor();
@@ -351,16 +351,16 @@ async function verify() {
     const {events} = await snapshot.json();
     assert.deepEqual(events.map(event => event.message.content.markdown), ["Activity delivered live."]);
 
-    await page.goto(permalink);
     await signIn(page, process.env.BOARD_OBSERVER_TOKEN);
+    await page.goto(permalink);
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     await thread.getByText("An edit from another session.", {exact: true}).waitFor();
     await thread.getByText("A newer reply from another session.", {exact: true}).waitFor();
     assert.equal(await thread.getByRole("button", {name: "Edit message", exact: true}).count(), 0);
     await thread.getByText("stage=deployed", {exact: true}).waitFor();
     assert.equal(await thread.getByRole("button", {name: "Edit labels", exact: true}).count(), 0);
-    await page.goto(activityLink);
     await signIn(page, process.env.BOARD_OBSERVER_TOKEN);
+    await page.goto(activityLink);
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     await activity.getByRole("button", {name: "Activity delivered live.", exact: true}).waitFor();
     await thread.getByText("Activity delivered live.", {exact: true}).waitFor();
@@ -379,8 +379,8 @@ async function verify() {
 
     await channels.getByRole("button", {name: "engineering/releases", exact: true}).click();
     await page.getByRole("region", {name: "engineering/releases", exact: true}).waitFor();
-    await page.reload();
     await signIn(page, process.env.BOARD_OBSERVER_TOKEN);
+    await page.reload();
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     await page.getByRole("region", {name: "engineering/releases", exact: true}).waitFor();
     await page.locator("#workspace:not([aria-busy])").waitFor();
@@ -393,9 +393,9 @@ async function verify() {
     await page.getByRole("region", {name: "operations", exact: true}).waitFor();
     await channels.getByRole("button", {name: "engineering/releases", exact: true}).click();
     await page.getByRole("region", {name: "engineering/releases", exact: true}).waitFor();
+    await signIn(page, process.env.BOARD_OBSERVER_TOKEN);
     await page.reload();
     await postOutsideInspector("operations", "Posted while the inspector was disconnected.");
-    await signIn(page, process.env.BOARD_OBSERVER_TOKEN);
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     await channels.locator('button[aria-description="Unread activity"]', {hasText: "operations"}).waitFor();
     assert.equal(await channels.getByRole("button", {name: "private", exact: true}).count(), 0);
@@ -455,8 +455,8 @@ async function verify() {
     assert.equal(editedHistory.status, 200);
     await historicalMatch.waitFor({state: "detached"});
 
-    await page.goto(activityFilterLink);
     await signIn(page, process.env.BOARD_OBSERVER_TOKEN);
+    await page.goto(activityFilterLink);
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     await liveMatch.waitFor();
     assert.equal(await labelFilters.inputValue(), "state=ready|shipping\nkind");
@@ -513,9 +513,9 @@ async function verify() {
     assert.equal(await page.evaluate(() => window.fixtureNotifications[0].closed), true);
 
     const notificationLink = page.url();
+    await signIn(page, process.env.BOARD_OBSERVER_TOKEN);
     await page.goto(notificationLink);
     await page.evaluate(() => { Notification.permission = "denied"; });
-    await signIn(page, process.env.BOARD_OBSERVER_TOKEN);
     const reopenedTail = page.waitForResponse(response => response.url().endsWith("/events:tail") &&
       !response.request().postDataJSON()?.filter.threadId);
     await page.getByRole("button", {name: "Connect", exact: true}).click();
@@ -592,8 +592,8 @@ async function verify() {
     assert.equal(new URL(page.url()).searchParams.get("taskState"), "ready");
 
     const taskLink = page.url();
-    await page.goto(taskLink);
     await signIn(page, process.env.BOARD_OBSERVER_TOKEN);
+    await page.goto(taskLink);
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     await taskDetails.getByText("Ready", {exact: true}).waitFor();
     await firstTask.waitFor();

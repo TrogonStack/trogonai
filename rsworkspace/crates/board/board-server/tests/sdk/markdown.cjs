@@ -52,8 +52,8 @@ module.exports = async function verifyMarkdown(panel) {
   assert.equal(new URL(versionLink).searchParams.get("version"), "1");
   const page = await panel.page().context().browser().newPage();
   try {
-    await page.goto(versionLink);
     await signIn(page, process.env.BOARD_TOKEN);
+    await page.goto(versionLink);
     await page.getByRole("button",{name:"Connect", exact:true}).click();
     await page.locator('details[open] details[open] img[alt="Release screenshot"][src]').evaluate(image => image.decode());
     await page.getByRole("button",{name:"Restore this version"}).waitFor();

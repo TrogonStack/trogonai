@@ -29,8 +29,8 @@ module.exports = async function editInspectorTasks(browser) {
   const assignment = owner.locator("#task-assignment-form");
   const needs = owner.locator("#task-needs-form");
   async function connect(page, token) {
-    await page.goto(url);
     await signIn(page, token);
+    await page.goto(url);
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     await details(page).waitFor();
     await idle(page);

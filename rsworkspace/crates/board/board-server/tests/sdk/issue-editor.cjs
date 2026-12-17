@@ -75,9 +75,9 @@ module.exports = async function issueEditor(page) {
   assert.equal(grant.status(),200);
   const reader = await page.context().browser().newPage();
   try {
+    await signIn(reader, process.env.BOARD_TEST_READER);
     await reader.goto(process.env.BOARD_ENDPOINT + "/board");
     await reader.getByLabel("Board ID",{exact:true}).fill(process.env.BOARD_ID);
-    await signIn(reader, process.env.BOARD_TEST_READER);
     await reader.getByRole("button",{name:"Connect",exact:true}).click();
     await reader.getByRole("button",{name:"New issue",exact:true}).click();
     const form = reader.locator("#edit");

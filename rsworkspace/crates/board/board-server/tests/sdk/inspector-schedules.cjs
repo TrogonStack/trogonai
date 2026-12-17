@@ -18,8 +18,8 @@ async function verify() {
     const page = await browser.newPage();
     page.setDefaultTimeout(6000);
     const open = async (target, token) => {
-      await target.goto(endpoint + "/board/inspect?" + new URLSearchParams({board, channel: "inspector-schedules", thread: root}));
       await signIn(target, token);
+      await target.goto(endpoint + "/board/inspect?" + new URLSearchParams({board, channel: "inspector-schedules", thread: root}));
       await target.getByRole("button", {name: "Connect", exact: true}).click();
       await target.getByRole("region", {name: "Thread", exact: true})
         .getByText("Schedule destination thread.", {exact: true}).waitFor();

@@ -38,8 +38,8 @@ async function verify() {
   async function open(token) {
     const page = await browser.newPage();
     page.setDefaultTimeout(6000);
-    await page.goto(destination);
     await signIn(page, token);
+    await page.goto(destination);
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     await state(page, "Ready");
     await idle(page);

@@ -25,8 +25,8 @@ async function verify() {
     const page = await browser.newPage();
     page.setDefaultTimeout(6000);
     async function connect(token) {
-      await page.goto(url.href);
       await signIn(page, token);
+      await page.goto(url.href);
       await page.getByRole("button", {name: "Connect", exact: true}).click();
       await page.getByRole("heading", {name: "Studio", exact: true}).waitFor();
     }

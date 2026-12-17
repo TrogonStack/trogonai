@@ -4,9 +4,9 @@ const {readFile} = require("node:fs/promises");
 const {signIn} = require("./session.cjs");
 
 async function connect(page, endpoint, board, token, address = "/board/inspect") {
+  await signIn(page, token);
   await page.goto(new URL(address, endpoint).href);
   await page.getByLabel("Board ID").fill(board);
-  await signIn(page, token);
   await page.getByRole("button", {name: "Connect", exact: true}).click();
   await page.getByRole("heading", {name: "Studio", exact: true}).waitFor();
   await page.locator("#workspace:not([aria-busy])").waitFor();
