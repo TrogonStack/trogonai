@@ -14,6 +14,20 @@ CARGO = ('rsworkspace', 'fossa-cargo/trogonai-harness-fuzz', 'fossa-cargo/trogon
 
 
 class FossaAnalyzeTest(unittest.TestCase):
+    def test_installs_workspace_toolchain_before_parallel_analysis(self):
+        workflow = (ROOT / '.github/workflows/ci-fossa.yml').read_text()
+        before_upload = workflow.split('github:workflows:ci-fossa:analyze')[0]
+        self.assertIn('github:workflows:ci-fossa:prepare-rust', before_upload)
+        with tempfile.TemporaryDirectory() as directory:
+            stub = Path(directory) / 'rustup'
+            stub.write_text('#!/bin/sh\npwd\necho "$@"\n')
+            stub.chmod(0o700)
+            result = subprocess.run(
+                [TASK.with_name('prepare-rust')], cwd=ROOT, text=True, capture_output=True, check=True,
+                env={'PATH': directory + os.pathsep + os.environ['PATH']},
+            )
+            self.assertEqual(result.stdout.splitlines(), [str(ROOT / 'rsworkspace'), 'toolchain install --no-self-update'])
+
     def analyze(self, summary, status=0, head_ref='', cargo=CARGO):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

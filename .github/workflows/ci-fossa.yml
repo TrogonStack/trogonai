@@ -72,6 +72,10 @@ jobs:
         if: steps.token.outputs.present == 'true'
         run: mise run --skip-tools github:workflows:ci-fossa:prepare-mix
 
+      - name: Prepare the pinned Rust toolchain
+        if: steps.token.outputs.present == 'true'
+        run: mise run --skip-tools github:workflows:ci-fossa:prepare-rust
+
       - name: Upload the dependency graph
         if: steps.token.outputs.present == 'true'
         env:
