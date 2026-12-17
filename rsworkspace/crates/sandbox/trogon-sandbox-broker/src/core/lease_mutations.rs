@@ -78,10 +78,8 @@ impl BrokerCore {
         if let Ok(Some(cached)) = self.idempotency.get(&req.tenant, &req.idempotency_key).await
             && !crate::worker_registry::requires_targeted_dispatch(cached.provider)
         {
-            return LeaseResponse::Granted(LeaseGranted {
-                created: LeaseCreation::Existing,
-                ..cached
-            });
+            let response = self.replay_cached_grant(cached).await;
+            return self.with_provider_capabilities(response).await;
         }
 
         let checkpoint = match self.checkpoint_running_source(&record).await {
