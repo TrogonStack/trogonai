@@ -6,6 +6,10 @@ let signInEnabled = true;
 let token;
 // Names the session whose identity this page shows; the gateway refuses requests once the cookie names another.
 let sessionTag;
+// The one lookup of /auth/session every request waits for, so none leaves the page before its tag is known.
+let initialization;
+const lookupAttempts = 3;
+const lookupDelayMs = 300;
 
 function signInLocation() {
   return signInPath + "?" + new URLSearchParams({return_to: location.pathname + location.search});
@@ -73,10 +77,59 @@ async function sessionChanged() {
   }
 }
 
+function signedOutResponse() {
+  return new Response(JSON.stringify({message: "Sign in to continue."}), {
+    status: 401,
+    headers: {"Content-Type": "application/json"},
+  });
+}
+
+/** Asks /auth/session once. Resolves when the answer is final (signed in, signed out or no sign-in), rejects otherwise. */
+async function lookup() {
+  const response = await fetch("/auth/session", {credentials: "same-origin", cache: "no-store", redirect: "error"});
+  if (response.ok) showIdentity(await response.json());
+  else if (response.status === 401) showSignIn();
+  else if (response.status === 404) { enableTokenMode(); showSignIn(); }
+  else throw new Error("unexpected status " + response.status);
+}
+
+async function lookupWithRetries() {
+  let failure;
+  for (let attempt = 0; attempt < lookupAttempts; attempt++) {
+    if (attempt) await new Promise(resolve => setTimeout(resolve, lookupDelayMs * attempt));
+    try {
+      await lookup();
+      return;
+    } catch (error) {
+      failure = error;
+    }
+  }
+  throw failure;
+}
+
+/** Resolves once the page knows its session tag or knows it has none. A failed lookup is tried again on the next call. */
+function ready() {
+  initialization ??= lookupWithRetries().catch(error => {
+    initialization = undefined;
+    showUnavailable("Sign-in unavailable");
+    throw error;
+  });
+  return initialization;
+}
+
 export async function sessionFetch(path, init = {}) {
+  try {
+    await ready();
+  } catch {
+    throw new Error("Sign-in unavailable");
+  }
+  // Token mode with the token still sitting in the form because the lookup had not answered when it was submitted.
+  if (!signInEnabled && !token && controls().tokenField?.querySelector("input")?.value) adoptToken();
   const headers = {...init.headers};
   if (token) headers.Authorization = "Bearer " + token;
   else if (sessionTag) headers["Board-Session"] = sessionTag;
+  // Signed out: a cookie request without a tag would not be tied to any identity this page showed, so none is sent.
+  else if (signInEnabled) { showSignIn(); return signedOutResponse(); }
   const response = await fetch(path, {cache: "no-store", redirect: "error", ...init, headers, credentials: "same-origin"});
   if (response.status === 401) showSignIn();
   else if (response.status === 409 && sessionTag && await sessionChanged()) showSessionChanged();
@@ -87,24 +140,24 @@ export async function mountSession() {
   const {signOut} = controls();
   signOut.addEventListener("click", async () => {
     signOut.disabled = true;
-    let signedOut = false;
+    let outcome = "failed";
     try {
-      const response = await fetch("/auth/logout", {method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error"});
-      signedOut = response.ok;
+      const headers = sessionTag ? {"Board-Session": sessionTag} : {};
+      const response = await fetch("/auth/logout", {method: "POST", headers, credentials: "same-origin", cache: "no-store", redirect: "error"});
+      if (response.ok) outcome = "done";
+      else if (response.status === 409) outcome = "changed";
     } catch {
-      signedOut = false;
+      outcome = "failed";
     }
-    if (signedOut) { location.reload(); return; }
+    // The cookie is left in place: the revoked session answers 401, so the reload lands signed out.
+    if (outcome === "done") { location.reload(); return; }
+    if (outcome === "changed") { showSessionChanged(); return; }
     signOut.textContent = "Sign out failed, retry";
     signOut.disabled = false;
   });
   try {
-    const response = await fetch("/auth/session", {credentials: "same-origin", cache: "no-store", redirect: "error"});
-    if (response.ok) showIdentity(await response.json());
-    else if (response.status === 401) showSignIn();
-    else if (response.status === 404) { enableTokenMode(); showSignIn(); }
-    else showUnavailable("Sign-in unavailable");
+    await ready();
   } catch {
-    showUnavailable("Sign-in unavailable");
+    // ready() has already said the lookup failed; the next request tries again.
   }
 }
