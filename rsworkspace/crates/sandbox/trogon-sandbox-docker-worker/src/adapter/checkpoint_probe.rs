@@ -57,6 +57,12 @@ impl DockerWorkerProvider {
             labels: self.inner.owner_labels("checkpoint-probe", None, None),
         };
         let engine = self.inner.engine();
+        // The Engine API never pulls on a create, and the operator chose this image, so fetch it the way the warm
+        // pool does. Otherwise a daemon that has not run the image yet fails the probe until the worker restarts.
+        engine
+            .ensure_image(&spec.image)
+            .await
+            .context("checkpoint probe image pull failed")?;
         let source = engine.create_and_start(spec.clone()).await?.container_id;
         // A cold start of the target cannot pass the PID 1 check.
         spec.name.push_str("-restore");
