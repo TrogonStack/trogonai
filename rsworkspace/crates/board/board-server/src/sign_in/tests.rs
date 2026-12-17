@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
 };
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -1588,6 +1588,101 @@ async fn unusable_idp_metadata_stops_the_attempts_and_leaves_sign_in_unavailable
         .await
         .unwrap();
     assert_eq!(session.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+/// A loopback IdP that serves discovery, and serves its key set only once `keys_served` is set.
+struct KeyOutageIdp {
+    issuer: OidcIssuerUrl,
+    keys_served: Arc<AtomicBool>,
+    key_requests: Arc<AtomicU32>,
+}
+
+impl KeyOutageIdp {
+    async fn start() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let keys_served = Arc::new(AtomicBool::new(false));
+        let key_requests = Arc::new(AtomicU32::new(0));
+        let document = discovery(json!({
+            "issuer": base,
+            "authorization_endpoint": format!("{base}/authorize"),
+            "token_endpoint": format!("{base}/token"),
+            "jwks_uri": format!("{base}/jwks"),
+        }));
+        let jwks = serde_json::to_string(&keys().jwks).unwrap();
+        let (served, requests) = (keys_served.clone(), key_requests.clone());
+        let router = Router::new()
+            .route(
+                "/.well-known/openid-configuration",
+                get(move || async move { (StatusCode::OK, document) }),
+            )
+            .route(
+                "/jwks",
+                get(move || async move {
+                    requests.fetch_add(1, Ordering::SeqCst);
+                    if served.load(Ordering::SeqCst) {
+                        (StatusCode::OK, jwks)
+                    } else {
+                        (StatusCode::SERVICE_UNAVAILABLE, String::new())
+                    }
+                }),
+            );
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        Self {
+            issuer: OidcIssuerUrl::loopback_for_test(base),
+            keys_served,
+            key_requests,
+        }
+    }
+}
+
+#[tokio::test]
+async fn sign_in_stays_pending_until_the_idp_key_set_loads() {
+    let nats = Server::start().await;
+    let js = nats.jetstream().await;
+    let idp = KeyOutageIdp::start().await;
+    let secret_dir = tempfile::tempdir().unwrap();
+    let client_secret_file = secret_dir.path().join("client-secret");
+    tokio::fs::write(&client_secret_file, SECRET).await.unwrap();
+    let config = SignInConfig {
+        public_url: PublicUrl::parse("https://board.example.com").unwrap(),
+        client_id: ClientId::parse(CLIENT).unwrap(),
+        client_secret_file,
+        session_lifetime: SessionLifetime::default(),
+        token_auth_method: None,
+    };
+    let prepared = PreparedSignIn::prepare_for(config, idp.issuer.clone(), TENANT)
+        .await
+        .unwrap();
+    let readiness = prepared.readiness();
+    let attempts = AtomicU32::new(0);
+    let connect = || async {
+        let attempt = attempts.fetch_add(1, Ordering::SeqCst);
+        let result = prepared.connect(&js).await;
+        if attempt < 2 {
+            assert!(
+                matches!(result, Err(SetupError::Transient(_))),
+                "an unreachable key set must be retried"
+            );
+            assert!(
+                readiness.get().is_none(),
+                "sign-in must stay pending without the key set"
+            );
+        }
+        if attempt == 1 {
+            idp.keys_served.store(true, Ordering::SeqCst);
+        }
+        result
+    };
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        until_ready(&readiness, fast_backoff(), connect),
+    )
+    .await
+    .expect("sign-in must become ready once the key set loads");
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    assert_eq!(idp.key_requests.load(Ordering::SeqCst), 3);
+    assert!(readiness.get().is_some());
 }
 
 #[test]

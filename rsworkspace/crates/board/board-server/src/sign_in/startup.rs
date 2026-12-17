@@ -78,6 +78,11 @@ impl PreparedSignIn {
     /// Reads the client secret and checks every setting that needs no network. Any error here is a configuration
     /// error and must stop startup.
     pub async fn prepare(config: SignInConfig, issuer: &str, tenant: &str) -> anyhow::Result<Self> {
+        Self::prepare_for(config, OidcIssuerUrl::parse(issuer)?, tenant).await
+    }
+
+    /// [`Self::prepare`] for an issuer that is already parsed.
+    pub(super) async fn prepare_for(config: SignInConfig, issuer: OidcIssuerUrl, tenant: &str) -> anyhow::Result<Self> {
         let contents = tokio::fs::read_to_string(&config.client_secret_file)
             .await
             .with_context(|| format!("reading the file named by {CLIENT_SECRET_FILE}"))?;
@@ -87,7 +92,7 @@ impl PreparedSignIn {
         Ok(Self {
             config,
             client_secret,
-            issuer: OidcIssuerUrl::parse(issuer)?,
+            issuer,
             tenant: AudienceAccount::try_new(tenant)?,
             http: provider::http_client()?,
         })
@@ -98,7 +103,7 @@ impl PreparedSignIn {
         SignInReadiness::pending(self.config.public_url.clone())
     }
 
-    /// Discovers the IdP and opens the session buckets once.
+    /// Discovers the IdP, loads its key set and opens the session buckets once.
     pub async fn connect(&self, js: &async_nats::jetstream::Context) -> Result<BrowserSignIn, SetupError> {
         let provider = ProviderMetadata::discover(&self.http, &self.issuer, self.config.token_auth_method).await?;
         // A JWKS failure is retried even when it comes from a misconfigured IdP: retrying is harmless, and the
@@ -107,6 +112,12 @@ impl PreparedSignIn {
             JwksOidcVerifier::discover(self.issuer.clone(), vec![self.config.client_id.as_str().to_owned()])
                 .await
                 .map_err(|error| SetupError::Transient(error.into()))?;
+        // Discovery only names `jwks_uri`. Without loading the keys once, sign-in would turn ready while no callback
+        // could verify its ID token.
+        id_tokens
+            .check_keys()
+            .await
+            .map_err(|error| SetupError::Transient(anyhow::Error::from(error).context("loading the IdP key set")))?;
         BrowserSignIn::open(
             js,
             SignInSetup {
