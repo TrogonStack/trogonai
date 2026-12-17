@@ -259,10 +259,20 @@ async fn relative_to(fs: &dyn FileSystem, root: &Path, path: &Path) -> Option<Pa
             Component::Normal(part) => out.push(part),
             Component::CurDir => {}
             Component::ParentDir => {
-                // Resolve what has been walked so far before stepping up; a
-                // path that cannot be resolved yet is stepped up lexically.
-                if let Ok(resolved) = fs.canonicalize(&root.join(&out)).await {
-                    out = resolved.strip_prefix(&canonical_root).ok()?.to_path_buf();
+                // Step up from where the path has got to on the filesystem.
+                // When that is the directory holding the last component, keep
+                // the spelling, which the loader's skill roots are matched
+                // by; when the last component is a link to somewhere else,
+                // follow it. A path that cannot be resolved yet is stepped
+                // up lexically.
+                let parent = out.parent()?.to_path_buf();
+                if let (Ok(here), Ok(holder)) = (
+                    fs.canonicalize(&root.join(&out)).await,
+                    fs.canonicalize(&root.join(&parent)).await,
+                ) && here.parent() != Some(holder.as_path())
+                {
+                    out = here.parent()?.strip_prefix(&canonical_root).ok()?.to_path_buf();
+                    continue;
                 }
                 if !out.pop() {
                     return None;

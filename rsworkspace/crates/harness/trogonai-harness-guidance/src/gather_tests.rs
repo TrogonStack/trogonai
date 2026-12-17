@@ -465,6 +465,22 @@ fn a_dot_dot_after_a_symlink_steps_up_from_where_the_link_points() {
 }
 
 #[test]
+fn a_dot_dot_inside_a_linked_skill_root_keeps_the_root_spelling() {
+    // `.agents/skills` is a link to `shared`; stepping up from `a` is still
+    // `.agents/skills`, the spelling the loader knows the file by.
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/shared/a/SKILL.md", skill("a"))
+        .with_file("/w/shared/b/SKILL.md", skill("b"))
+        .with_link("/w/.agents/skills", "/w/shared");
+    let relative = block_on(relative_to(
+        &fs,
+        Path::new("/w"),
+        Path::new(".agents/skills/a/../b/SKILL.md"),
+    ));
+    assert_eq!(relative, Some(PathBuf::from(".agents/skills/b/SKILL.md")));
+}
+
+#[test]
 fn a_dot_dot_after_a_link_that_leaves_the_workspace_is_refused() {
     let fs = MemoryFileSystem::new()
         .with_file("/outside/deep/SKILL.md", skill("x"))
