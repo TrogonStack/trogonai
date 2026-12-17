@@ -19,6 +19,13 @@ impl crate::bus::BrokerBus for CountingAssignmentBus {
     }
 }
 
+/// The denial for a retry whose key already created `record`'s ended lease.
+fn key_spent(record: &LeaseRecord) -> LeaseResponse {
+    LeaseResponse::Denied(LeaseError::IdempotencyKeyLeaseEnded {
+        lease_id: record.lease_id.clone(),
+    })
+}
+
 struct OrdinaryJournalFixture {
     core: BrokerCore,
     bus: Arc<CountingAssignmentBus>,
@@ -228,12 +235,18 @@ async fn assert_current_record_survives_retry(fixture: OrdinaryJournalFixture, c
     let response = fixture.retry_preserving(&active).await?;
     match change {
         ActiveChange::Released
-        | ActiveChange::SandboxLost
-        | ActiveChange::CpuAdmissionChanged
-        | ActiveChange::DifferentSandbox
         | ActiveChange::CleanupReason
         | ActiveChange::CleanupStartedAt
-        | ActiveChange::CleanupReasonAndStartedAt
+        | ActiveChange::CleanupReasonAndStartedAt => {
+            assert_eq!(
+                response,
+                key_spent(&active),
+                "a retry of an ended lease must say its key is spent: {change:?}"
+            );
+        }
+        ActiveChange::SandboxLost
+        | ActiveChange::CpuAdmissionChanged
+        | ActiveChange::DifferentSandbox
         | ActiveChange::DifferentWorker
         | ActiveChange::DifferentAttempt
         | ActiveChange::DifferentEpoch => {
@@ -380,9 +393,46 @@ async fn assert_stopped_journal_does_not_overwrite_current_projection(stop: Jour
             .await?
     );
     let response = fixture.retry_preserving(&active).await?;
+    assert_eq!(
+        response,
+        key_spent(&active),
+        "stopped journal granted against a stale running index"
+    );
+    Ok(())
+}
+
+/// #2899: once a released lease leaves the index, a retry of its request
+/// must neither put the released record back nor hand the lease out again.
+#[tokio::test]
+async fn ordinary_retry_of_a_released_lease_gone_from_the_index_reports_the_key_spent() -> TestResult {
+    let fixture = OrdinaryJournalFixture::new().await?;
+    let mut released = fixture.journal.clone();
+    released.status = LeaseStatus::Released;
     assert!(
-        matches!(response, LeaseResponse::Denied(_)),
-        "stopped journal granted against a stale running index: {response:?}"
+        fixture
+            .core
+            .idempotency
+            .replace_attempt(
+                &fixture.request.tenant,
+                &fixture.request.idempotency_key,
+                &fixture.journal,
+                &released
+            )
+            .await?
+    );
+    assert!(fixture.core.active_leases.delete(&released.lease_id).await?);
+
+    let response = fixture.core.handle_lease_request(fixture.request.clone()).await;
+
+    assert_eq!(response, key_spent(&released));
+    assert!(
+        fixture.core.active_leases.get(&released.lease_id).await?.is_none(),
+        "the retry put the released lease back in the index"
+    );
+    assert_eq!(
+        fixture.bus.dispatches.load(Ordering::SeqCst),
+        1,
+        "the retry dispatched a create"
     );
     Ok(())
 }

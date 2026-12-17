@@ -130,10 +130,17 @@ async fn stopped_or_withdrawn_projection_is_not_revived_by_a_strict_retry() -> T
             stopped.status = LeaseStatus::Released;
             core.active_leases.put(&stopped).await?;
         }
-        assert!(matches!(
-            core.handle_lease_request(request).await,
-            LeaseResponse::Denied(_)
-        ));
+        let response = core.handle_lease_request(request).await;
+        if withdrawn {
+            assert!(matches!(response, LeaseResponse::Denied(_)), "{response:?}");
+        } else {
+            assert_eq!(
+                response,
+                LeaseResponse::Denied(LeaseError::IdempotencyKeyLeaseEnded {
+                    lease_id: record.lease_id.clone()
+                })
+            );
+        }
         let current = core.active_leases.get(&record.lease_id).await?;
         if withdrawn {
             assert!(current.is_none(), "strict retry must not recreate a withdrawn lease");
@@ -176,10 +183,18 @@ async fn strict_retry_never_overwrites_current_owner_or_expired_state() -> TestR
             _ => unreachable!(),
         }
         core.active_leases.put(&current).await?;
-        assert!(
-            matches!(core.handle_lease_request(request).await, LeaseResponse::Denied(_)),
-            "{change}"
-        );
+        let response = core.handle_lease_request(request).await;
+        if matches!(change, "expired" | "terminal") {
+            assert_eq!(
+                response,
+                LeaseResponse::Denied(LeaseError::IdempotencyKeyLeaseEnded {
+                    lease_id: record.lease_id.clone()
+                }),
+                "{change}"
+            );
+        } else {
+            assert!(matches!(response, LeaseResponse::Denied(_)), "{change}");
+        }
         assert_eq!(
             core.active_leases.get(&record.lease_id).await?,
             Some(current),

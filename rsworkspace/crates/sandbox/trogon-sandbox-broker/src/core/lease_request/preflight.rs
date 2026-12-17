@@ -124,6 +124,9 @@ impl BrokerCore {
             .await
             .map_err(|error| LeaseResponse::Denied(backend(error)))?
             .ok_or_else(denied)?;
+        if lease_stopped(&current) || current.deadline <= SystemTime::now() {
+            return Err(key_lease_ended(current.lease_id));
+        }
         if !super::has_cpu_admission(&current)
             || !super::super::dispatch_transaction::same_assignment(record, &current)
             || current.spec != record.spec
@@ -153,6 +156,9 @@ impl BrokerCore {
         req: &LeaseRequest,
         record: LeaseRecord,
     ) -> LeaseResponse {
+        if lease_stopped(&record) {
+            return key_lease_ended(record.lease_id);
+        }
         let Some(requirements) = req
             .required_capabilities
             .as_ref()
@@ -426,12 +432,10 @@ impl BrokerCore {
                     tenant = %req.tenant,
                     idempotency_key = %request_key_for_log(req),
                     lease_id = %cached.lease_id,
-                    "idempotent lease request: returning cached grant"
+                    "idempotent lease request: replaying the cached grant"
                 );
-                return Err(LeaseResponse::Granted(LeaseGranted {
-                    created: LeaseCreation::Existing,
-                    ..cached
-                }));
+                let response = self.replay_cached_grant(cached).await;
+                return Err(response);
             }
             Ok(None) => {}
             Err(e) => {
