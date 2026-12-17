@@ -23,6 +23,9 @@ pub(crate) const SESSION_COOKIE: &str = "__Host-board_session";
 pub(crate) const TRANSACTION_COOKIE: &str = "__Host-board_sign_in";
 
 pub(crate) const SESSIONS_BUCKET: &str = "board-browser-sessions";
+/// Prefix of the key that marks a session as replaced by a sign-in. Session keys are bare hex digests and never hold
+/// a `.`, so a marker can neither collide with a session nor be read as one.
+pub(crate) const REPLACED_KEY_PREFIX: &str = "replaced.";
 pub(crate) const TRANSACTIONS_BUCKET: &str = "board-sign-in-transactions";
 
 /// How long a browser has to come back from the IdP before the sign-in is abandoned.

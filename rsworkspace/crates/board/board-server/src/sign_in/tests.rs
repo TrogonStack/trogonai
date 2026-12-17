@@ -16,6 +16,7 @@ use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use board_runtime::test_support::Server;
+use futures_util::TryStreamExt;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode, jwk::JwkSet};
 use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, rand_core::OsRng, traits::PublicKeyParts};
@@ -27,15 +28,15 @@ use super::config::{
     ClientAuthentication, ClientId, ClientSecret, PublicUrl, SessionLifetime, SignInConfig, SignInConfigError,
 };
 use super::constants::{
-    CLIENT_ID, CLIENT_SECRET_FILE, PUBLIC_URL, SESSION_COOKIE, SESSION_LIFETIME_SECS, TOKEN_AUTH_METHOD,
-    TRANSACTION_COOKIE,
+    CLIENT_ID, CLIENT_SECRET_FILE, PUBLIC_URL, REPLACED_KEY_PREFIX, SESSION_COOKIE, SESSION_LIFETIME_SECS,
+    SESSIONS_BUCKET, TOKEN_AUTH_METHOD, TRANSACTION_COOKIE,
 };
 use super::cookies;
 use super::provider::{ProviderError, ProviderMetadata, http_client};
 use super::return_to::ReturnTo;
 use super::routes::{BrowserSignIn, SignInSetup};
 use super::secrets::{BindingKey, BrowserBinding, CodeVerifier, Nonce, OAuthState, SessionId};
-use super::store::{self, BrowserSessions, PendingSignIn, Revocation, SessionIdentity, Transactions};
+use super::store::{self, BrowserSessions, PendingSignIn, Replacement, Revocation, SessionIdentity, Transactions};
 
 const ISSUER: &str = "https://issuer.example.invalid";
 const TENANT: &str = "board-test";
@@ -750,6 +751,19 @@ impl Harness {
         cookie_pair(set_cookie(response.headers(), SESSION_COOKIE).unwrap())
     }
 
+    /// The keys of the sessions bucket, split into live-looking session keys and replacement markers.
+    async fn bucket_keys(&self) -> (Vec<String>, Vec<String>) {
+        let kv = self
+            ._nats
+            .jetstream()
+            .await
+            .get_key_value(SESSIONS_BUCKET)
+            .await
+            .unwrap();
+        let keys: Vec<String> = kv.keys().await.unwrap().try_collect().await.unwrap();
+        keys.into_iter().partition(|key| !key.starts_with(REPLACED_KEY_PREFIX))
+    }
+
     async fn session(&self, cookie: &str) -> reqwest::Response {
         self.http
             .get(format!("{}/auth/session", self.board))
@@ -1224,4 +1238,123 @@ async fn a_single_node_bucket_opens_with_the_defaults() {
     let js = nats.jetstream().await;
     BrowserSessions::open(&js, ISSUER, TENANT).await.unwrap();
     Transactions::open(&js).await.unwrap();
+}
+
+fn session_id_of(cookie: &str) -> SessionId {
+    SessionId::parse(cookie.split_once('=').unwrap().1).unwrap()
+}
+
+#[tokio::test]
+async fn a_second_callback_presenting_the_same_cookie_cannot_displace_the_first_sign_in() {
+    let harness = Harness::start().await;
+    let previous = harness.sign_in().await;
+    // Two tabs start signing in while the browser holds the same session.
+    let first = harness.authorize("/board").await;
+    let second = harness.authorize("/board/inspect").await;
+
+    let response = harness
+        .callback(
+            Some(&format!("{}; {previous}", first.binding_cookie)),
+            &first.code,
+            &first.state,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let winner = cookie_pair(set_cookie(response.headers(), SESSION_COOKIE).unwrap());
+
+    // The browser sent the old cookie with the second callback too.
+    let response = harness
+        .callback(
+            Some(&format!("{}; {previous}", second.binding_cookie)),
+            &second.code,
+            &second.state,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert!(set_cookie(response.headers(), SESSION_COOKIE).is_none());
+
+    assert_eq!(harness.session(&winner).await.status(), StatusCode::OK);
+    assert_eq!(harness.session(&previous).await.status(), StatusCode::UNAUTHORIZED);
+    // The refused sign-in's session was withdrawn: only the winner is left.
+    let (sessions, markers) = harness.bucket_keys().await;
+    assert_eq!(sessions, vec![session_id_of(&winner).storage_key()]);
+    assert_eq!(markers.len(), 1);
+}
+
+#[tokio::test]
+async fn signing_in_with_a_cookie_logout_already_ended_succeeds() {
+    let harness = Harness::start().await;
+    let previous = harness.sign_in().await;
+    let response = harness
+        .http
+        .post(format!("{}/auth/logout", harness.board))
+        .header(header::COOKIE, &previous)
+        .header(header::ORIGIN, &harness.board)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    // Logout leaves the cookie in the browser, so the next sign-in presents the ended session.
+    let authorization = harness.authorize("/board").await;
+    let response = harness
+        .callback(
+            Some(&format!("{}; {previous}", authorization.binding_cookie)),
+            &authorization.code,
+            &authorization.state,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let fresh = cookie_pair(set_cookie(response.headers(), SESSION_COOKIE).unwrap());
+    assert_eq!(harness.session(&fresh).await.status(), StatusCode::OK);
+    assert!(harness.bucket_keys().await.1.is_empty());
+}
+
+#[tokio::test]
+async fn signing_in_with_an_unknown_session_cookie_succeeds_and_leaves_no_marker() {
+    let harness = Harness::start().await;
+    let unknown = format!("{SESSION_COOKIE}={}", SessionId::generate().unwrap().expose());
+    for garbage in [unknown.as_str(), &format!("{SESSION_COOKIE}=not-a-session")] {
+        let authorization = harness.authorize("/board").await;
+        let response = harness
+            .callback(
+                Some(&format!("{}; {garbage}", authorization.binding_cookie)),
+                &authorization.code,
+                &authorization.state,
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        let fresh = cookie_pair(set_cookie(response.headers(), SESSION_COOKIE).unwrap());
+        assert_eq!(harness.session(&fresh).await.status(), StatusCode::OK);
+    }
+    assert!(harness.bucket_keys().await.1.is_empty());
+}
+
+#[tokio::test]
+async fn only_one_sign_in_can_replace_a_session() {
+    let nats = Server::start().await;
+    let js = nats.jetstream().await;
+    let sessions = BrowserSessions::open(&js, ISSUER, TENANT).await.unwrap();
+    let identity = SessionIdentity {
+        issuer: ISSUER.into(),
+        subject: "person-1".into(),
+        caller_id: "caller".into(),
+        display_name: None,
+        expires_at_ms: store::after(Duration::from_secs(60)).unwrap(),
+    };
+    let previous = sessions.create(&identity).await.unwrap();
+
+    assert!(!sessions.is_replaced(&previous).await.unwrap());
+    assert_eq!(sessions.replace(&previous).await.unwrap(), Replacement::Proceed);
+    assert!(sessions.is_replaced(&previous).await.unwrap());
+    assert_eq!(sessions.resolve(&previous).await.unwrap(), None);
+    // Ended and replaced: every later sign-in presenting it is refused.
+    assert_eq!(sessions.replace(&previous).await.unwrap(), Replacement::AlreadyReplaced);
+    assert_eq!(sessions.replace(&previous).await.unwrap(), Replacement::AlreadyReplaced);
+
+    // A session never replaced, live or not, lets a sign-in proceed without leaving a marker.
+    let stranger = SessionId::generate().unwrap();
+    assert_eq!(sessions.replace(&stranger).await.unwrap(), Replacement::Proceed);
+    assert!(!sessions.is_replaced(&stranger).await.unwrap());
 }

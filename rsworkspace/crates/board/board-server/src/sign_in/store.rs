@@ -2,10 +2,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_nats::jetstream::{self, kv};
 use buffa::Message as _;
+use bytes::Bytes;
 use trogon_decider_nats::ensure_bucket;
 use trogonai_proto::board::sign_in::state_v1::{BrowserSession, SignInTransaction};
 
-use super::constants::{MAX_SESSION_LIFETIME, SESSIONS_BUCKET, TRANSACTION_LIFETIME, TRANSACTIONS_BUCKET};
+use super::constants::{
+    MAX_SESSION_LIFETIME, REPLACED_KEY_PREFIX, SESSIONS_BUCKET, TRANSACTION_LIFETIME, TRANSACTIONS_BUCKET,
+};
 use super::return_to::ReturnTo;
 use super::secrets::{CodeVerifier, Nonce, OAuthState, SessionId};
 
@@ -160,6 +163,60 @@ impl BrowserSessions {
         self.revoke_observed(id, observed).await
     }
 
+    /// Retires `previous`, the session a browser presented at sign-in, in favour of a successor the caller has just
+    /// created, and says whether the caller may hand that successor out.
+    ///
+    /// Several callbacks may present the same `previous` (one per tab). Exactly one may replace it, or the others
+    /// would each hand out a successor while the earlier ones stay live with no cookie pointing at them. A
+    /// `previous` that is no longer live is not enough to tell, since sign-in leaves the cookie of a logged-out
+    /// session in place, so the winner leaves a create-only marker under a key derived from `previous`.
+    ///
+    /// The marker is written before `previous` is revoked, which covers every interleaving of two callbacks A and
+    /// B. If both see `previous` live, both race to create the marker and only one succeeds; the loser is refused.
+    /// If B sees `previous` dead, A has already revoked it, so A's marker, written earlier, is visible to B and B is
+    /// refused; the only other reasons `previous` is dead are a logout, an expiry or a garbage cookie, none of which
+    /// leave a marker, and then B proceeds. A caller never revokes any session but `previous`, so presenting
+    /// someone else's id gains nothing beyond what holding that session already allows.
+    ///
+    /// Only a `previous` that is live gets a marker, and callers reach this only after a callback has been
+    /// authenticated by the IdP, so unauthenticated traffic cannot write markers. Markers live in the sessions
+    /// bucket and expire with its `max_age` like the sessions themselves.
+    pub(crate) async fn replace(&self, previous: &SessionId) -> Result<Replacement, StoreError> {
+        let observed = self.observe(previous).await?;
+        if !observed
+            .as_ref()
+            .is_some_and(|entry| entry.operation == kv::Operation::Put)
+        {
+            if self.is_replaced(previous).await? {
+                return Ok(Replacement::AlreadyReplaced);
+            }
+            return Ok(Replacement::Proceed);
+        }
+        match self.kv.create(replaced_key(previous), Bytes::new()).await {
+            Ok(_) => {}
+            Err(error) if error.kind() == kv::CreateErrorKind::AlreadyExists => {
+                return Ok(Replacement::AlreadyReplaced);
+            }
+            Err(error) => return Err(unavailable(error)),
+        }
+        match self.revoke_observed(previous, observed).await? {
+            Revocation::Ended | Revocation::Absent => Ok(Replacement::Proceed),
+            Revocation::Raced => {
+                // Holding the marker means no other sign-in replaced `previous`, so a logout or an expiry ended it.
+                // Release the marker so retrying with the same cookie is not refused for the bucket's whole
+                // retention; if that fails the retry is refused until the marker expires.
+                let _ = self.kv.purge(replaced_key(previous)).await;
+                Ok(Replacement::Raced)
+            }
+        }
+    }
+
+    /// Whether a sign-in has already replaced `previous`.
+    pub(crate) async fn is_replaced(&self, previous: &SessionId) -> Result<bool, StoreError> {
+        let entry = self.kv.entry(replaced_key(previous)).await.map_err(unavailable)?;
+        Ok(entry.is_some_and(|entry| entry.operation == kv::Operation::Put))
+    }
+
     /// What the store holds for `id` right now, to be handed to [`Self::revoke_observed`].
     pub(crate) async fn observe(&self, id: &SessionId) -> Result<Option<kv::Entry>, StoreError> {
         self.kv.entry(id.storage_key()).await.map_err(unavailable)
@@ -173,6 +230,21 @@ impl BrowserSessions {
     ) -> Result<Revocation, StoreError> {
         delete_live(&self.kv, &id.storage_key(), observed).await
     }
+}
+
+fn replaced_key(previous: &SessionId) -> String {
+    format!("{REPLACED_KEY_PREFIX}{}", previous.storage_key())
+}
+
+/// What replacing the session a browser presented at sign-in came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Replacement {
+    /// The caller is the one sign-in that replaced it, or there was nothing to replace.
+    Proceed,
+    /// Another sign-in already replaced it, so this one's successor would displace that one's.
+    AlreadyReplaced,
+    /// It was live when read and ended by someone else before this sign-in could end it.
+    Raced,
 }
 
 /// How a revocation found the session.

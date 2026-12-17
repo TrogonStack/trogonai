@@ -24,7 +24,7 @@ use super::cookies;
 use super::provider::ProviderMetadata;
 use super::return_to::ReturnTo;
 use super::secrets::{BindingKey, BrowserBinding, CodeVerifier, Nonce, OAuthState};
-use super::store::{self, BrowserSessions, PendingSignIn, Revocation, SessionIdentity, Transactions};
+use super::store::{self, BrowserSessions, PendingSignIn, Replacement, SessionIdentity, Transactions};
 
 /// Everything the sign-in routes need, already discovered and parsed.
 pub struct SignInSetup {
@@ -71,6 +71,7 @@ enum Failure {
     Issuer,
     Audience,
     Store,
+    SignedInElsewhere,
 }
 
 impl Failure {
@@ -78,6 +79,7 @@ impl Failure {
         match self {
             Self::Exchange => StatusCode::BAD_GATEWAY,
             Self::Store => StatusCode::SERVICE_UNAVAILABLE,
+            Self::SignedInElsewhere => StatusCode::CONFLICT,
             _ => StatusCode::BAD_REQUEST,
         }
     }
@@ -95,6 +97,7 @@ impl Failure {
             Self::Issuer => "ID token issuer missing or not the configured issuer",
             Self::Audience => "ID token audience missing or without the client id",
             Self::Store => "sign-in store unavailable",
+            Self::SignedInElsewhere => "the browser signed in again in another tab",
         }
     }
 }
@@ -446,17 +449,19 @@ impl BrowserSignIn {
         };
         let session = self.sessions.create(&identity).await.map_err(|_| Failure::Store)?;
         // A new session replaces whatever the browser held before, so a planted cookie cannot survive sign-in.
-        if let Some(previous) = cookies::session_id(headers)
-            && !matches!(
-                self.sessions.revoke(&previous).await,
-                Ok(Revocation::Ended | Revocation::Absent)
-            )
-        {
-            // Failing closed keeps the planted session from outliving the sign-in; the new one is not handed out.
-            // Losing the race means a concurrent callback presenting the same cookie already minted its own
-            // successor, so this one is withdrawn rather than left live with no cookie pointing at it.
-            let _ = self.sessions.revoke(&session).await;
-            return Err(Failure::Store);
+        if let Some(previous) = cookies::session_id(headers) {
+            let refusal = match self.sessions.replace(&previous).await {
+                Ok(Replacement::Proceed) => None,
+                Ok(Replacement::AlreadyReplaced) => Some(Failure::SignedInElsewhere),
+                Ok(Replacement::Raced) | Err(_) => Some(Failure::Store),
+            };
+            if let Some(failure) = refusal {
+                // Failing closed keeps the planted session from outliving the sign-in and a tab that lost to another
+                // sign-in from displacing the winner; the new session is withdrawn rather than left live with no
+                // cookie pointing at it.
+                let _ = self.sessions.revoke(&session).await;
+                return Err(failure);
+            }
         }
         Ok((session, pending.return_to))
     }
