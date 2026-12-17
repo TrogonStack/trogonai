@@ -1,8 +1,14 @@
 use std::error::Error;
+use std::sync::Arc;
+use std::time::Duration;
 
+use futures::StreamExt;
+use tokio_util::sync::CancellationToken;
+use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::{EgressEnforcementLevel, ProviderKind, WorkerCapabilities, WorkerId};
+use trogon_sandbox_protocol::subjects::worker_heartbeat;
 
-use super::build_heartbeat;
+use super::{build_heartbeat, spawn_heartbeat_after_intake};
 use crate::{IsolationBackendKind, PROFILE, profile_for_backend};
 
 #[test]
@@ -30,16 +36,6 @@ fn an_unisolated_backend_advertises_no_egress_enforcement() -> Result<(), Box<dy
 
 #[tokio::test]
 async fn no_heartbeat_is_published_until_intake_is_open() -> Result<(), Box<dyn Error>> {
-    use std::sync::Arc;
-    use std::time::Duration;
-
-    use futures::StreamExt;
-    use tokio_util::sync::CancellationToken;
-    use trogon_nats::test_support::JetStreamTestServer;
-    use trogon_sandbox_protocol::subjects::worker_heartbeat;
-
-    use super::spawn_heartbeat_after_intake;
-
     let server = JetStreamTestServer::start().await;
     let client = server.client().await;
     let worker_id = WorkerId::new("heartbeat-order")?;
