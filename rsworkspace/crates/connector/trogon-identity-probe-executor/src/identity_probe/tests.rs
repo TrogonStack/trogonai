@@ -401,7 +401,7 @@ struct FakeProvider {
     error: Arc<Mutex<Option<IdentityError>>>,
     calls: Arc<Mutex<usize>>,
     queries: Arc<Mutex<Vec<LinearIdentityQuery>>>,
-    bearers: Arc<Mutex<Vec<Vec<u8>>>>,
+    bearer_matches: Arc<Mutex<Vec<bool>>>,
 }
 
 impl FakeProvider {
@@ -416,7 +416,7 @@ impl FakeProvider {
             error: Arc::new(Mutex::new(None)),
             calls: Arc::new(Mutex::new(0)),
             queries: Arc::new(Mutex::new(Vec::new())),
-            bearers: Arc::new(Mutex::new(Vec::new())),
+            bearer_matches: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -429,7 +429,7 @@ impl IdentityProviderTransport for FakeProvider {
     ) -> Result<ProviderIdentityResponse, IdentityError> {
         *self.calls.lock().expect("provider calls") += 1;
         self.queries.lock().expect("provider queries").push(*query);
-        self.bearers.lock().expect("provider bearers").push(bearer.to_vec());
+        self.bearer_matches.lock().expect("bearer check").push(bearer == TOKEN);
         if let Some(error) = self.error.lock().expect("provider error").clone() {
             return Err(error);
         }
@@ -659,7 +659,7 @@ async fn executes_one_attempt_scoped_probe_and_hands_off_only_sealed_identity() 
         harness.provider.queries.lock().expect("queries")[0],
         REVIEWED_LINEAR_IDENTITY_QUERY
     );
-    assert_eq!(harness.provider.bearers.lock().expect("bearers")[0], TOKEN);
+    assert!(harness.provider.bearer_matches.lock().expect("bearer check")[0]);
 
     let fingerprint = &harness.custody.fingerprint_requests.lock().expect("fingerprints")[0];
     assert_eq!(fingerprint.correlation_id.as_option(), Some(&correlation()));
