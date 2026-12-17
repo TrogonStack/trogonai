@@ -17,6 +17,28 @@ use trogon_sandbox_space_worker::{SpaceWorker, SpaceWorkerError};
 const WAIT: Duration = Duration::from_secs(10);
 const SILENT: Duration = Duration::from_millis(400);
 
+/// Waits up to [`WAIT`] for `future`, and names what it waited for when that runs out, so a failed run says which phase
+/// stalled instead of only `Elapsed(())`.
+async fn within<T>(what: &str, future: impl std::future::Future<Output = T>) -> Result<T, Box<dyn std::error::Error>> {
+    tokio::time::timeout(WAIT, future)
+        .await
+        .map_err(|_| format!("timed out after {WAIT:?} waiting for {what}").into())
+}
+
+/// Returns once the server has processed every subscription `client` made so far. `Client::flush` only writes the
+/// client's buffer to the socket, so a message another connection publishes right after it can still beat the
+/// subscription and be lost. The server reads one connection's commands in order, so hearing back a message
+/// `client` publishes to itself means the subscriptions made before it are in place.
+async fn confirm_subscribed(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
+    let sync = client.new_inbox();
+    let mut echoed = client.subscribe(sync.clone()).await?;
+    client.publish(sync, Bytes::new()).await?;
+    within("the server to confirm the heartbeat subscription", echoed.next())
+        .await?
+        .ok_or("the subscription confirmation closed")?;
+    Ok(())
+}
+
 struct Running {
     _server: nats_common::Server,
     client: Client,
@@ -38,11 +60,23 @@ impl Running {
         let worker_client = server.client().await?;
         let heartbeat = subjects::worker_heartbeat(ProviderKind::Space, rig.provider.dispatch_ledger().worker_id());
         let mut beats = client.subscribe(heartbeat).await?;
-        client.flush().await?;
+        confirm_subscribed(&client).await?;
         let stop = CancellationToken::new();
         let worker = SpaceWorker::new(worker_client, rig.provider.clone(), authority).with_drain(drain);
-        let task = tokio::spawn(worker.run(stop.clone()));
-        tokio::time::timeout(WAIT, beats.next()).await?.ok_or("no heartbeat")?;
+        let mut task = tokio::spawn(worker.run(stop.clone()));
+        // A worker that ends before it beats would otherwise show up only as the wait running out.
+        let first = within("the worker's first heartbeat", async {
+            tokio::select! {
+                beat = beats.next() => Ok(beat),
+                ended = &mut task => Err(ended),
+            }
+        })
+        .await?;
+        match first {
+            Ok(Some(_)) => {}
+            Ok(None) => return Err("the heartbeat subscription closed before the first heartbeat".into()),
+            Err(ended) => return Err(format!("the worker ended before its first heartbeat: {ended:?}").into()),
+        }
         Ok(Self {
             _server: server,
             client,
@@ -52,8 +86,9 @@ impl Running {
     }
 
     async fn ask(&self, subject: String, body: &Value) -> Result<Value, Box<dyn std::error::Error>> {
-        let reply = tokio::time::timeout(
-            WAIT,
+        let what = format!("the worker's reply on {subject}");
+        let reply = within(
+            &what,
             self.client.request(subject, Bytes::from(serde_json::to_vec(body)?)),
         )
         .await??;
@@ -62,7 +97,11 @@ impl Running {
 
     async fn finish(self) -> Result<(), Box<dyn std::error::Error>> {
         self.stop.cancel();
-        tokio::time::timeout(WAIT, self.task).await???;
+        within(
+            "the worker to stop after the stop signal (drain, then provider shutdown)",
+            self.task,
+        )
+        .await???;
         Ok(())
     }
 }
