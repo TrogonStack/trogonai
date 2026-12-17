@@ -42,8 +42,39 @@ async fn an_attached_command_returns_its_output() -> TestResult {
     .await?;
     assert!(!outcome.is_error());
     let text = outcome.text()?;
-    assert!(text.contains("\"completed\""), "{text}");
-    assert!(text.contains("aGk="), "{text}");
+    let body: Value = serde_json::from_str(&text)?;
+    assert_eq!(body["outcome"], json!("completed"));
+    assert_eq!(body["stdout"], json!("hi"));
+    assert_eq!(body["stderr"], json!(""));
+    assert!(
+        body.get("stdout_base64").is_none() && body.get("stderr_base64").is_none(),
+        "{text}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn output_that_is_not_utf8_comes_back_as_base64_only() -> TestResult {
+    let binary = CommandOutput {
+        stdout: vec![0xFF, 0x00, b'a'],
+        ..finished(0)
+    };
+    let attached = call(
+        "sandbox_run_command",
+        run_args(json!({})),
+        &RunCommandResponse::Completed(binary.clone()),
+    )
+    .await?;
+    let body: Value = serde_json::from_str(&attached.text()?)?;
+    assert_eq!(body["stdout_base64"], json!("/wBh"));
+    assert!(body.get("stdout").is_none(), "{body}");
+    assert_eq!(body["stderr"], json!(""));
+
+    let args = json!({"lease_id": "l1", "execution_id": "e1"});
+    let polled = call("sandbox_poll_command", args, &PollCommandResponse::Completed(binary)).await?;
+    let body: Value = serde_json::from_str(&polled.text()?)?;
+    assert_eq!(body["stdout_base64"], json!("/wBh"));
+    assert!(body.get("stdout").is_none(), "{body}");
     Ok(())
 }
 
@@ -157,7 +188,11 @@ async fn polling_reports_every_state() -> TestResult {
         &PollCommandResponse::Completed(finished(3)),
     )
     .await?;
-    assert!(done.text()?.contains("\"exit_code\":3"));
+    let body: Value = serde_json::from_str(&done.text()?)?;
+    assert_eq!(
+        (body["exit_code"].as_i64(), body["stdout"].as_str()),
+        (Some(3), Some("hi"))
+    );
     let sent = done.sent.first().ok_or("nothing was sent")?;
     assert_eq!(sent.subject, subjects::lease_poll_command(&LeaseId::new("l1")));
     Ok(())

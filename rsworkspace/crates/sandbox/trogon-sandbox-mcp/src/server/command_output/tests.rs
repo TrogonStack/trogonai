@@ -32,19 +32,68 @@ fn started() -> RunCommandResponse {
     })
 }
 
+fn completed(bytes_out: &[u8], bytes_err: &[u8]) -> CommandOutput {
+    CommandOutput {
+        exit_code: 3,
+        stdout: bytes_out.to_vec(),
+        stderr: bytes_err.to_vec(),
+        ..CommandOutput::default()
+    }
+}
+
 #[test]
-fn a_completed_command_is_base64_encoded() -> TestResult {
-    let RunCommandOutput::Completed {
-        exit_code,
-        stdout_base64,
-        stderr_base64,
-    } = completed_output(&output())
+fn a_utf8_command_returns_decoded_text_without_base64() -> TestResult {
+    let RunCommandOutput::Completed { exit_code, output } = completed_output(&output()) else {
+        return Err("expected a completed output".into());
+    };
+    assert_eq!(exit_code, 3);
+    assert_eq!(output.stdout.as_deref(), Some("out"));
+    assert_eq!(output.stderr.as_deref(), Some("err"));
+    assert_eq!((output.stdout_base64, output.stderr_base64), (None, None));
+    Ok(())
+}
+
+#[test]
+fn text_is_decoded_exactly_including_multibyte_characters_and_empty_streams() -> TestResult {
+    let RunCommandOutput::Completed { output, .. } = completed_output(&completed("héllo ✓\n".as_bytes(), b""))
     else {
         return Err("expected a completed output".into());
     };
+    assert_eq!(output.stdout.as_deref(), Some("héllo ✓\n"));
+    assert_eq!(output.stderr.as_deref(), Some(""));
+    Ok(())
+}
+
+#[test]
+fn a_stream_that_is_not_utf8_keeps_its_exact_bytes_as_base64() -> TestResult {
+    // 0xFF 0xFE can never start a UTF-8 sequence; the clean stderr is unaffected.
+    let RunCommandOutput::Completed { output, .. } = completed_output(&completed(&[b'a', 0xFF, 0xFE, b'b'], b"fine"))
+    else {
+        return Err("expected a completed output".into());
+    };
+    assert_eq!(output.stdout, None);
+    assert_eq!(output.stdout_base64.as_deref(), Some("Yf/+Yg=="));
+    assert_eq!(output.stderr.as_deref(), Some("fine"));
+    assert_eq!(output.stderr_base64, None);
+    Ok(())
+}
+
+#[test]
+fn a_multibyte_character_cut_in_half_is_not_utf8() -> TestResult {
+    let truncated = &"✓".as_bytes()[..2];
+    let RunCommandOutput::Completed { output, .. } = completed_output(&completed(b"", truncated)) else {
+        return Err("expected a completed output".into());
+    };
+    assert_eq!((output.stderr.as_deref(), output.stderr_base64.is_some()), (None, true));
+    Ok(())
+}
+
+#[test]
+fn the_json_carries_one_field_per_stream() -> TestResult {
+    let json = serde_json::to_value(completed_output(&completed(b"ok\n", &[0xC3])))?;
     assert_eq!(
-        (exit_code, stdout_base64.as_str(), stderr_base64.as_str()),
-        (3, "b3V0", "ZXJy")
+        json,
+        serde_json::json!({"outcome": "completed", "exit_code": 3, "stdout": "ok\n", "stderr_base64": "ww=="})
     );
     Ok(())
 }

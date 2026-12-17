@@ -184,10 +184,17 @@ Start it detached and poll for the result:
 
 Set `stream_progress` to `true`, with a progress token on the call, to receive the output as MCP progress notifications while an attached command runs. Use `redact_values` to scrub exact literal secrets from the output.
 
-Write and read a file. File content travels as base64:
+A finished command (from `sandbox_run_command` or `sandbox_poll_command`) reports `exit_code` and, per stream, either decoded text or base64. A stream that is valid UTF-8 comes back as `stdout` / `stderr` text, exactly as the command wrote it. A stream that is not valid UTF-8 (binary data, or text in another encoding) has no text field: it comes back only as `stdout_base64` / `stderr_base64`, so its bytes are never altered. Each stream carries exactly one of the two. `sandbox_read_logs` chunks stay base64, because a chunk boundary can fall inside a multi-byte character.
 
 ```json
-{"name": "sandbox_write_files", "arguments": {"lease_id": "<lease-id>", "files": [{"path": "hello.txt", "content_base64": "aGVsbG8K"}]}}
+{"outcome": "completed", "exit_code": 0, "stdout": "hello\n", "stderr": ""}
+{"outcome": "completed", "exit_code": 0, "stdout_base64": "/wBh", "stderr": ""}
+```
+
+Write and read a file. A file entry takes its content as UTF-8 `content` text or as `content_base64` (for binary data), exactly one of them. Reads return base64:
+
+```json
+{"name": "sandbox_write_files", "arguments": {"lease_id": "<lease-id>", "files": [{"path": "hello.txt", "content": "hello\n"}]}}
 {"name": "sandbox_read_file", "arguments": {"lease_id": "<lease-id>", "path": "hello.txt"}}
 ```
 
