@@ -11,10 +11,11 @@ import { defaultSlot, readPersonalAccount, type PersonalAccount } from './person
 
 type ConsentProps = {
   account: PersonalAccount;
-  awaitingConsent: RefObject<boolean>;
+  awaitingConsent?: RefObject<boolean>;
+  cancel?: () => void;
   submit: (value: string) => void;
   onUpdate: (account: PersonalAccount) => void;
-  requireSignIn: () => void;
+  requireSignIn?: () => void;
 };
 
 function SignIn({ account, onStart, started }: { account: PersonalAccount; onStart: () => void; started: boolean }) {
@@ -88,7 +89,9 @@ function ManualCallback({ submit }: Pick<ConsentProps, 'submit'>) {
   );
 }
 
-export function PersonalConsent({ account, submit, awaitingConsent, onUpdate, requireSignIn }: ConsentProps) {
+export function PersonalConsent({ account, submit, cancel, awaitingConsent, onUpdate, requireSignIn }: ConsentProps) {
+  const local = !!cancel;
+  const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<'ready' | 'waiting' | 'stopped'>(
     account.state === 'pending' ? 'waiting' : 'ready',
   );
@@ -96,11 +99,11 @@ export function PersonalConsent({ account, submit, awaitingConsent, onUpdate, re
   const stopped = phase === 'stopped';
   const provider = account.accounts?.find((entry) => entry.slot === account.slot)?.provider ?? account.label;
   const update = useEffectEvent(onUpdate);
-  const signIn = useEffectEvent(requireSignIn);
+  const signIn = useEffectEvent(() => requireSignIn?.());
 
   useEffect(() => {
     if (!waiting) return;
-    awaitingConsent.current = true;
+    if (awaitingConsent) awaitingConsent.current = true;
     const request = new AbortController();
     const deadline = Date.now() + 10 * 60_000;
     let timer: ReturnType<typeof setTimeout>;
@@ -110,7 +113,7 @@ export function PersonalConsent({ account, submit, awaitingConsent, onUpdate, re
         return;
       }
       try {
-        const latest = await readPersonalAccount(account.slot, request.signal);
+        const latest = await readPersonalAccount(account.slot, request.signal, local);
         if (request.signal.aborted) return;
         const currentProvider =
           latest?.accounts?.find((entry) => entry.slot === account.slot)?.provider ?? latest?.label;
@@ -124,13 +127,19 @@ export function PersonalConsent({ account, submit, awaitingConsent, onUpdate, re
           setPhase('stopped');
           return;
         }
+        if (local && latest.state === 'available') {
+          setOpen(false);
+          setPhase('ready');
+          update(latest);
+          return;
+        }
         if (latest.state === 'active') {
           update(latest);
           return;
         }
       } catch (error) {
         if (request.signal.aborted) return;
-        if (ConnectError.from(error).code === Code.Unauthenticated) {
+        if (!local && ConnectError.from(error).code === Code.Unauthenticated) {
           signIn();
           return;
         }
@@ -141,14 +150,20 @@ export function PersonalConsent({ account, submit, awaitingConsent, onUpdate, re
     }
     timer = setTimeout(poll, 3000);
     return () => {
-      awaitingConsent.current = false;
+      if (awaitingConsent) awaitingConsent.current = false;
       clearTimeout(timer);
       request.abort();
     };
-  }, [account, awaitingConsent, provider, waiting]);
+  }, [account, awaitingConsent, local, provider, waiting]);
+
+  const cancelButton = cancel && (waiting || stopped) && (
+    <Button type="button" className="self-start" variant="outline" onClick={cancel}>
+      Cancel sign-in
+    </Button>
+  );
 
   return (
-    <Dialog>
+    <Dialog open={open} onOpenChange={setOpen}>
       {stopped && <p role="status">Automatic checks stopped. Select Check again to refresh your account.</p>}
       <DialogTrigger render={<Button type="button" className="self-start" />}>
         {waiting || stopped
@@ -157,6 +172,7 @@ export function PersonalConsent({ account, submit, awaitingConsent, onUpdate, re
             ? 'Reconnect with OAuth'
             : 'Connect with OAuth'}
       </DialogTrigger>
+      {!open && cancelButton}
       <BrowserSignIn
         provider={provider}
         callback={<ManualCallback submit={submit} />}
@@ -171,10 +187,17 @@ export function PersonalConsent({ account, submit, awaitingConsent, onUpdate, re
                   : 'Ready to sign in'}
             </p>
             {waiting && <span className="text-muted-foreground">Closing this dialog won’t stop sign-in.</span>}
+            {open && cancelButton}
           </>
         }
       >
         <p className="font-medium">Open the sign-in page and authorize access</p>
+        {local && (
+          <p className="text-muted-foreground text-sm">
+            OpenRouter will create an API key. You can edit the suggested $0.01 limit and one-hour expiry before
+            approving.
+          </p>
+        )}
         {account.authorizationOrigin && (
           <code className="bg-muted rounded-lg border px-3 py-2 text-xs break-all">{account.authorizationOrigin}</code>
         )}

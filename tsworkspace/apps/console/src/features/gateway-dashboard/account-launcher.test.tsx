@@ -50,3 +50,16 @@ it.each([
 ])('rejects an invalid Console origin %s', (value) => {
   expect(consoleOrigin(value)).toBeUndefined();
 });
+
+it('directs local users to the Compose demo in their saved Chrome profile', () => {
+  vi.stubEnv('VITE_PROVIDER_CONSOLE_ORIGIN', '');
+  render(<AccountLauncher />);
+  fireEvent.click(screen.getByText('Set up local sign-in'));
+  expect(screen.getByText('mise run provider-demo:up')).toBeVisible();
+  expect(screen.getByText('mise run provider-demo:open').parentElement).toHaveTextContent('saved Chrome profile');
+  expect(screen.getByRole('link', { name: 'local Provider Settings' })).toHaveAttribute(
+    'href',
+    'https://localhost:8444/provider-settings?view=personal',
+  );
+  expect(screen.queryByText(/pnpm run serve:/)).not.toBeInTheDocument();
+});

@@ -26,7 +26,7 @@ export default function AccountLauncher() {
         <PageHeader
           eyebrow="Provider settings"
           title="Connect a provider account"
-          description="Sign in to TrogonAI, choose your provider and approve access on the provider’s site."
+          description="Open Provider Settings, choose your provider and approve access on the provider’s site."
         />
         <Card className="w-full">
           <CardHeader>
@@ -36,8 +36,7 @@ export default function AccountLauncher() {
           <CardContent className="flex flex-col gap-3">
             {!configured && (
               <p role="status" className="text-sm">
-                Provider sign-in isn’t configured on this computer. Start the local sign-in service or use an existing
-                TrogonAI Console.
+                Start the local demo with Docker Compose or use an existing TrogonAI Console.
               </p>
             )}
             <details open={!!configured} className="min-w-0">
@@ -87,12 +86,25 @@ export default function AccountLauncher() {
             <CardFooter className="text-muted-foreground text-xs">
               <details>
                 <summary className="text-foreground cursor-pointer">Set up local sign-in</summary>
-                <p className="pt-2">
-                  The dashboard needs the Console sign-in service in addition to the LLM Gateway. Start
-                  <code> trogon-provider-gateway serve-provider-console </code> with your OAuth policy, then run
-                  <code> pnpm run serve:settings </code> in the Console app with its TLS and relay settings. Use{' '}
-                  <code>https://localhost:8443</code> for the default local address.
-                </p>
+                <ol className="flex list-decimal flex-col gap-2 pt-2 pl-4">
+                  <li>
+                    From the repository root, run <code>mise run provider-demo:up</code> to start the Console and
+                    backend with Docker Compose.
+                  </li>
+                  <li>
+                    Run <code>mise run provider-demo:open</code> to open the saved Chrome profile. If you’re already
+                    using it, open{' '}
+                    <a
+                      className="underline"
+                      href="https://localhost:8444/provider-settings?view=personal"
+                      referrerPolicy="no-referrer"
+                    >
+                      local Provider Settings
+                    </a>{' '}
+                    on the default port.
+                  </li>
+                  <li>Choose ChatGPT or OpenRouter and approve the connection.</li>
+                </ol>
               </details>
             </CardFooter>
           )}

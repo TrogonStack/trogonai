@@ -1,0 +1,6 @@
+[deployment]
+organization = "acme"
+environment = "staging"
+
+[oauth.application]
+display_name = "Acme AI Staging"

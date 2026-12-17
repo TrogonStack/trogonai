@@ -2,6 +2,8 @@
 //! cookie and verified principal cross the protected callback handoff.
 mod config;
 mod control;
+mod gateway;
+pub(super) use gateway::test_prompt;
 mod manual;
 mod profiles;
 
@@ -30,8 +32,38 @@ use url::{Url, form_urlencoded};
 
 use super::{Console, ConsoleError, same_origin};
 
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum EnrollmentIntent {
+    Register,
+    Reconnect,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnrollmentRequest {
+    slot: String,
+    intent: EnrollmentIntent,
+}
+
+/// The enrollment service retains the PKCE verifier and callback. The
+/// Console supplies an authenticated principal and an opaque session binding.
+#[async_trait::async_trait]
+pub(super) trait Enrollment: Send + Sync {
+    async fn start(
+        &self,
+        person: &SubjectPrincipal,
+        slot: &str,
+        intent: EnrollmentIntent,
+        binding: [u8; 32],
+    ) -> Result<String, StatusCode>;
+    async fn finish(&self, person: &SubjectPrincipal, binding: [u8; 32], receipt: &str) -> Result<(), StatusCode>;
+}
+
 pub(super) struct Personal {
+    pub(super) enrollment: Option<Arc<dyn Enrollment>>,
     tenant: String,
+    gateways: gateway::Routes,
     profiles: Profiles,
     project: String,
     redirect: String,
@@ -51,6 +83,8 @@ struct Account<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     authorization_origin: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    gateway_model: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     connection_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     revision: Option<String>,
@@ -69,6 +103,7 @@ fn account<'a>(
         project,
         state: "available",
         authorization_origin: None,
+        gateway_model: None,
         connection_id: None,
         revision: None,
     };
@@ -165,15 +200,27 @@ async fn post(app: Arc<Console>, request: Request, action: Action) -> Result<Res
             return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
         }
     }
-    let selected = selection(&oauth.profiles, &action, &body)?;
     let live = || app.sessions.authenticate(headers).as_ref() == Some(&person);
     if !live() {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(14),
-        oauth.perform(&person, action, selected),
-    )
+    let result = tokio::time::timeout(std::time::Duration::from_secs(14), async {
+        if let Some(service) = &oauth.enrollment
+            && matches!(action, Action::Connect)
+        {
+            let form: EnrollmentRequest = serde_urlencoded::from_bytes(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+            let profile = oauth.profiles.select(Some(&form.slot)).ok_or(StatusCode::BAD_REQUEST)?;
+            let binding = app.sessions.binding(headers).ok_or(StatusCode::UNAUTHORIZED)?;
+            let location = service.start(&person, profile.slot(), form.intent, binding).await?;
+            let mut response = Redirect::to(&location).into_response();
+            if let Some(value) = response.headers_mut().get_mut(header::LOCATION) {
+                value.set_sensitive(true);
+            }
+            return Ok(response);
+        }
+        let selected = selection(&oauth.profiles, &action, &body)?;
+        oauth.perform(&person, action, selected).await
+    })
     .await;
     if !live() {
         return Err(StatusCode::UNAUTHORIZED);
@@ -202,6 +249,9 @@ impl Personal {
                 let mut view = account(&self.profiles, profile, &self.project, status)?;
                 if matches!(action, Action::StatusWithOrigin) {
                     view.authorization_origin = Some(self.control.authorization_origin(profile).map_err(failure)?);
+                    if view.state == "active" {
+                        view.gateway_model = self.gateways.model(person, profile);
+                    }
                 }
                 Ok(Json(view).into_response())
             }
@@ -293,6 +343,23 @@ pub(super) async fn callback(
     let neutral = StatusCode::BAD_REQUEST;
     let person = app.sessions.authenticate(&headers).ok_or(neutral)?;
     let oauth = app.oauth.as_ref().ok_or(neutral)?;
+    if let Some(service) = &oauth.enrollment {
+        let receipt = query
+            .as_deref()
+            .and_then(|q| q.strip_prefix("receipt="))
+            .ok_or(neutral)?;
+        let binding = app.sessions.binding(&headers).ok_or(neutral)?;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            service.finish(&person, binding, receipt),
+        )
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
+        if app.sessions.authenticate(&headers).as_ref() != Some(&person) {
+            return Err(neutral);
+        }
+        return Ok(Redirect::to("/provider-settings?oauth=returned"));
+    }
     let session = VerifiedGatewaySession::from_verified_session(&oauth.tenant, person.principal_id().as_str())
         .map_err(|_| neutral)?;
     let cookie = connector_cookie(&headers).ok_or(neutral)?;

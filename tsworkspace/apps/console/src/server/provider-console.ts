@@ -3,12 +3,24 @@ import { request, type IncomingMessage, type RequestListener, type ServerRespons
 import { extname, join } from 'node:path';
 
 const callbacks = new Set(['/auth/callback', '/auth/provider/callback']);
+const localPosts = new Set([
+  '/auth/chatgpt/ledger',
+  '/auth/provider/ledger',
+  '/auth/provider/cancel',
+  '/auth/chatgpt/status',
+  '/auth/chatgpt/connect',
+  '/auth/chatgpt/cancel',
+  '/auth/chatgpt/disconnect',
+  '/auth/chatgpt/test',
+  '/auth/chatgpt/models',
+]);
 const posts = new Set([
   '/auth/login',
   '/auth/logout',
   '/auth/provider/status',
   '/auth/provider/connect',
   '/auth/provider/reconnect',
+  '/auth/provider/test',
   '/auth/provider/disconnect',
   '/auth/provider/callback',
   ...[
@@ -29,10 +41,24 @@ const assetTypes = new Map([
   ['.woff2', 'font/woff2'],
 ]);
 
+const relayMarker = '<meta name="trogonai-provider-backend" content="relay">';
+const localMarker = '<meta name="trogonai-local-oauth" content="openrouter">';
+
+export function matchesProviderPage(page: string, mode: 'relay' | 'local') {
+  const relay = page.includes(relayMarker);
+  const local = page.includes(localMarker);
+  return mode === 'relay' ? relay && !local : mode === 'local' && local && !relay;
+}
+
 // Snapshot a single production build. Request paths never reach the filesystem.
-function settingsFiles(dist: string) {
+function settingsFiles(dist: string, local: boolean) {
   const files = new Map<string, { type: string; data: Buffer }>();
-  const entry = { type: 'text/html; charset=utf-8', data: readFileSync(join(dist, 'index.html')) };
+  const html = readFileSync(join(dist, 'index.html'), 'utf8');
+  if (!html.includes('<head>') || html.includes(localMarker) || html.includes(relayMarker)) {
+    throw new Error('Expected an unconfigured Console build');
+  }
+  const page = html.replace('<head>', '<head>' + (local ? localMarker : relayMarker));
+  const entry = { type: 'text/html; charset=utf-8', data: Buffer.from(page) };
   files.set('/provider-settings', entry);
   files.set('/provider-settings/', entry);
   const assets = join(dist, 'assets');
@@ -70,7 +96,7 @@ function forward(req: IncomingMessage, res: ServerResponse, port: number) {
     path: req.url,
     headers,
     agent: false,
-    signal: AbortSignal.timeout(75_000),
+    signal: AbortSignal.timeout(req.url === '/auth/provider/test' ? 85_000 : 75_000),
   });
   const fail = () => {
     if (res.headersSent) res.destroy();
@@ -91,22 +117,30 @@ function forward(req: IncomingMessage, res: ServerResponse, port: number) {
   req.pipe(upstream);
 }
 
-export function providerConsole(options: { dist: string; origin: string; relayPort: number }): RequestListener {
-  const { origin, relayPort, dist } = options;
+type Backend = { relayPort: number } | { localOAuth: RequestListener; gateway?: string };
+
+export function providerConsole(options: { dist: string; origin: string } & Backend): RequestListener {
+  const { origin, dist } = options;
   const url = new URL(origin);
   if (url.protocol !== 'https:' || url.origin !== origin || !['localhost', '127.0.0.1'].includes(url.hostname)) {
     throw new Error('Expected a canonical HTTPS loopback origin');
   }
-  if (!Number.isInteger(relayPort) || relayPort < 1 || relayPort > 65535 || relayPort === Number(url.port || 443)) {
-    throw new Error('Expected a separate loopback relay port');
+  if ('relayPort' in options) {
+    const { relayPort } = options;
+    if (!Number.isInteger(relayPort) || relayPort < 1 || relayPort > 65535 || relayPort === Number(url.port || 443)) {
+      throw new Error('Expected a separate loopback relay port');
+    }
   }
-  const files = settingsFiles(dist);
+  const local = 'localOAuth' in options;
+  if (local === 'relayPort' in options) throw new Error('Expected exactly one Console backend');
+  const files = settingsFiles(dist, local);
   return (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     if (
-      req.socket.remoteAddress !== '127.0.0.1' ||
+      (req.socket.remoteAddress !== '127.0.0.1' &&
+        !(local && options.gateway && req.socket.remoteAddress === options.gateway)) ||
       req.headersDistinct.host?.length !== 1 ||
       req.headers.host !== url.host
     ) {
@@ -121,11 +155,20 @@ export function providerConsole(options: { dist: string; origin: string; relayPo
       res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'none'; object-src 'none'");
       return res.writeHead(200, { 'Content-Type': file.type }).end(file.data);
     }
-    if (req.method === 'POST' && posts.has(target)) {
-      if (req.headers.origin !== origin) return res.writeHead(403).end();
+    if (req.method === 'POST' && (posts.has(target) || (local && localPosts.has(target)))) {
+      if (req.headersDistinct.origin?.length !== 1 || req.headers.origin !== origin) return res.writeHead(403).end();
     } else if (req.method !== 'GET' || !callbacks.has(path)) {
       return res.writeHead(404).end();
     }
-    forward(req, res, relayPort);
+    if (local) {
+      if (
+        (!path.startsWith('/auth/provider/') && !path.startsWith('/auth/chatgpt/')) ||
+        path === '/auth/provider/reconnect' ||
+        path === '/auth/provider/test'
+      )
+        return res.writeHead(404).end();
+      return options.localOAuth(req, res);
+    }
+    forward(req, res, options.relayPort);
   };
 }

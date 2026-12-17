@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { providerConsole } from './provider-console';
+import { matchesProviderPage, providerConsole } from './provider-console';
 
 const origin = 'https://localhost:8443';
 const servers = new Set<ReturnType<typeof createServer>>();
@@ -15,7 +15,7 @@ let dist: string;
 beforeEach(() => {
   dist = mkdtempSync(join(tmpdir(), 'console-test-'));
   mkdirSync(join(dist, 'assets'));
-  writeFileSync(join(dist, 'index.html'), '<main>Settings</main>');
+  writeFileSync(join(dist, 'index.html'), '<head></head><main>Settings</main>');
   writeFileSync(join(dist, 'assets', 'index-test.js'), 'export {}');
   writeFileSync(join(dist, 'assets', 'demo-test.js'), 'export {}');
 });
@@ -39,7 +39,10 @@ async function listen(handler: RequestListener) {
 }
 
 async function fixture(relay: RequestListener) {
-  const relayPort = await listen(relay);
+  return consoleClient(await listen(relay));
+}
+
+async function consoleClient(relayPort: number) {
   const port = await listen(providerConsole({ dist, origin, relayPort }));
   return async (method: string, path: string, headers: OutgoingHttpHeaders = {}, body = '') => {
     const req = request({ host: '127.0.0.1', port, method, path, headers: { host: 'localhost:8443', ...headers } });
@@ -58,7 +61,9 @@ it('serves only Provider Settings and production assets on the configured host',
     const result = await call('GET', path);
     expect(result.status).toBe(200);
     expect(result.headers['referrer-policy']).toBe('same-origin');
-    expect(result.text).toBe('<main>Settings</main>');
+    expect(result.text).toContain('<main>Settings</main>');
+    expect(matchesProviderPage(result.text, 'relay')).toBe(true);
+    expect(matchesProviderPage(result.text, 'local')).toBe(false);
   }
   expect((await call('GET', '/assets/index-test.js')).headers['content-type']).toBe('text/javascript');
   expect((await call('GET', '/provider-settings', { host: 'other.example' })).status).toBe(403);
@@ -122,7 +127,7 @@ it('preserves manual callback completion, account forms and Connect request bodi
   expect(reply.status).toBe(204);
   expect(reply.headers.location).toBe('/provider-settings?oauth=returned');
   expect(seen).toHaveBeenLastCalledWith(callback, 'text/plain', address, undefined);
-  for (const action of ['connect', 'reconnect', 'status', 'disconnect']) {
+  for (const action of ['connect', 'reconnect', 'status', 'disconnect', 'test']) {
     const path = '/auth/provider/' + action;
     const type = 'application/x-www-form-urlencoded';
     expect((await call('POST', path, { origin, 'content-type': type }, 'slot=work')).status).toBe(204);
@@ -150,6 +155,7 @@ it('keeps invalid requests out of the relay', async () => {
   );
   expect((await call('GET', '/auth/provider/connect')).status).toBe(404);
   for (const path of [
+    '/internal/provider-ready',
     '/auth/callback',
     '/auth/provider/callback?query',
     '/auth/provider/other',
@@ -176,4 +182,89 @@ it('requires a canonical HTTPS loopback origin and a distinct relay port', () =>
   for (const relayPort of [0, 8443, 65536, 2.5]) {
     expect(() => providerConsole({ dist, origin, relayPort })).toThrow();
   }
+});
+
+it('requires a single explicit backend for the server, page and Chrome launcher', () => {
+  const localOAuth = vi.fn();
+  expect(() => providerConsole({ dist, origin, relayPort: 8316, localOAuth })).toThrow();
+  const relay = '<meta name="trogonai-provider-backend" content="relay">';
+  const local = '<meta name="trogonai-local-oauth" content="openrouter">';
+  expect(matchesProviderPage(local, 'local')).toBe(true);
+  expect(matchesProviderPage(local, 'relay')).toBe(false);
+  for (const markers of ['', relay + local]) {
+    expect(matchesProviderPage(markers, 'relay')).toBe(false);
+    expect(matchesProviderPage(markers, 'local')).toBe(false);
+  }
+  for (const page of ['<main>Settings</main>', '<head>' + local + '</head>']) {
+    writeFileSync(join(dist, 'index.html'), page);
+    expect(() => providerConsole({ dist, origin, relayPort: 8316 })).toThrow();
+  }
+});
+
+it('never dispatches isolated OAuth endpoints from the managed Console', async () => {
+  const relay = vi.fn((_req, res) => res.writeHead(200).end());
+  const call = await fixture(relay);
+  for (const action of ['connect', 'cancel', 'status', 'models', 'test', 'disconnect']) {
+    expect((await call('POST', '/auth/chatgpt/' + action, { origin })).status).toBe(404);
+  }
+  expect((await call('GET', '/auth/chatgpt/finish')).status).toBe(404);
+  expect((await call('POST', '/auth/provider/cancel', { origin })).status).toBe(404);
+  expect(relay).not.toHaveBeenCalled();
+});
+
+it('reads accounts from the relay across Console instances and never shares browser state', async () => {
+  let connected = true;
+  const paths: string[] = [];
+  const relayPort = await listen((req, res) => {
+    paths.push(req.url!);
+    if (req.headers.cookie !== 'browser=first') return res.writeHead(401).end();
+    if (req.url === '/auth/provider/disconnect') {
+      connected = false;
+      return res.writeHead(204).end();
+    }
+    if (req.url === '/auth/provider/status') {
+      return res.writeHead(200).end(connected ? 'active' : 'disconnected');
+    }
+    res.writeHead(404).end();
+  });
+  const first = await consoleClient(relayPort);
+  const browser = { origin, cookie: 'browser=first' };
+  const status = '/auth/provider/status';
+  expect((await first('POST', status, browser)).text).toBe('active');
+  const second = await consoleClient(relayPort);
+  expect((await second('POST', status, browser)).text).toBe('active');
+  expect((await second('POST', status, { origin, cookie: 'browser=other' })).status).toBe(401);
+  expect((await second('POST', status, { origin })).status).toBe(401);
+  expect((await second('POST', '/auth/provider/disconnect', browser)).status).toBe(204);
+  expect((await first('POST', status, browser)).text).toBe('disconnected');
+  expect(paths).toEqual([status, status, status, status, '/auth/provider/disconnect', status]);
+});
+
+it('only trusts the configured Docker gateway as an added local peer and still verifies host and origin', async () => {
+  const gateway = '172.16.0.1';
+  const localOAuth: RequestListener = (_, res) => res.writeHead(204).end();
+  const submit = async (peer: string, bridge?: string, change?: OutgoingHttpHeaders) => {
+    const handler = providerConsole({ dist, origin, localOAuth, gateway: bridge });
+    const port = await listen((req, res) => {
+      Object.defineProperty(req.socket, 'remoteAddress', { value: peer });
+      handler(req, res);
+    });
+    const req = request({
+      host: '127.0.0.1',
+      port,
+      path: '/auth/chatgpt/status',
+      method: 'POST',
+      headers: { origin, host: 'localhost:8443', 'X-Forwarded-For': '127.0.0.1', ...change },
+    });
+    req.end();
+    const [reply] = await once(req, 'response');
+    reply.resume();
+    return reply.statusCode;
+  };
+  expect(await submit(gateway)).toBe(403);
+  expect(await submit('172.16.0.2', gateway)).toBe(403);
+  expect(await submit(gateway, gateway, { host: 'other.example' })).toBe(403);
+  expect(await submit(gateway, gateway, { origin: 'https://other.example' })).toBe(403);
+  expect(await submit(gateway, gateway)).toBe(204);
+  expect(await submit('127.0.0.1', gateway)).toBe(204);
 });

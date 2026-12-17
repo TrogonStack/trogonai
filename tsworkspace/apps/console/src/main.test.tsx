@@ -1,4 +1,4 @@
-import { act, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import ReactDOM from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -89,7 +89,13 @@ it('explains missing setup without trusting a query-supplied Console address', a
   await openConsole('/provider-settings/?origin=https://other.test', async () => {
     expect(await screen.findByRole('heading', { name: 'Connect a provider account' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('href', '/');
-    expect(screen.getByText(/Provider sign-in isn’t configured/)).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent('Start the local demo with Docker Compose');
+    fireEvent.click(screen.getByText('Set up local sign-in'));
+    expect(screen.getByRole('link', { name: 'local Provider Settings' })).toHaveAttribute(
+      'href',
+      'https://localhost:8444/provider-settings?view=personal',
+    );
+    expect(document.querySelector('a[href^="https://other.test"]')).toBeNull();
     expect(screen.queryByRole('link', { name: 'Connect account' })).not.toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalled();
   });

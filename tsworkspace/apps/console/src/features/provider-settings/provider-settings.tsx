@@ -14,7 +14,9 @@ import type { SecretRefId } from '@/features/secrets/domain/secret-ref';
 
 import { ActivationControls } from './activation-controls';
 import { BedrockCredentials } from './bedrock-credentials';
+import { ChatGPTConnection } from './chatgpt-connection';
 import { bedrock, openAI } from './directory';
+import { returnedAccountSlot } from './personal-account';
 import { PersonalConnection } from './personal-connection';
 import { RegistrationControls } from './registration-controls';
 import { SessionControls } from './session-controls';
@@ -210,6 +212,57 @@ function ConnectionStatusCard({ directory }: { directory: ReturnType<typeof useD
 }
 
 export default function ProviderSettings() {
+  if (!document.head.querySelector('meta[name="trogonai-local-oauth"][content="openrouter"]')) {
+    return <HostedSettings />;
+  }
+  return <LocalSettings />;
+}
+
+function LocalSettings() {
+  const [expanded, setExpanded] = useState(() => !!returnedAccountSlot());
+  return (
+    <ThemeProvider>
+      <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-12">
+        <PageHeader
+          eyebrow="TrogonAI Console · Local test"
+          title="Provider settings"
+          description="Connect an account on this computer and verify access with your provider."
+        />
+        <ChatGPTConnection />
+        <div className="flex flex-col gap-3">
+          <Button
+            type="button"
+            variant="outline"
+            className="self-start"
+            aria-expanded={expanded}
+            aria-controls="local-openrouter"
+            onClick={() => setExpanded(!expanded)}
+          >
+            <ProviderAvatar providerId="openrouter" size="sm" />{' '}
+            {expanded ? 'Hide OpenRouter' : 'Check OpenRouter access'}
+          </Button>
+          <div id="local-openrouter" hidden={!expanded}>
+            {expanded && (
+              <div className="flex flex-col gap-3">
+                <PersonalConnection local />
+                <p className="text-muted-foreground text-sm">
+                  The local backend keeps your key for up to one hour while it runs. Disconnect ends local access.
+                  Revoke the key in{' '}
+                  <a className="underline" href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">
+                    OpenRouter key settings
+                  </a>
+                  .
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      </main>
+    </ThemeProvider>
+  );
+}
+
+function HostedSettings() {
   const directory = useDirectory();
   const { state, signedOut, clear, logout, requireSignIn } = directory;
   const signingOut = state.kind === 'signing-out';

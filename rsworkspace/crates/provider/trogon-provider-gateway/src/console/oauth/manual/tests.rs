@@ -7,6 +7,7 @@ fn preserves_the_original_callback_query() {
     for raw in [
         "state=bound&code=a%2Bb%3D&iss=https%3A%2F%2Fissuer.example",
         "state=bound&error=access_denied",
+        "state=bound&code=ok&client_id=registered",
     ] {
         let url = format!("{REDIRECT}?{raw}");
         assert!(query(url.as_bytes(), REDIRECT) == Some(raw));
@@ -48,6 +49,8 @@ fn rejects_malformed_or_ambiguous_provider_replies() {
         "state=bound&code=ok&%73tate=other",
         "state=bound&code=ok&error=access_denied",
         "state=bound&code=ok&next=other",
+        "state=bound&code=ok&client_id=first&client_id=second",
+        "state=bound&code=ok&client_id=%00",
     ] {
         let url = format!("{REDIRECT}?{raw}");
         assert!(query(url.as_bytes(), REDIRECT).is_none());

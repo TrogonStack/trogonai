@@ -1,4 +1,4 @@
-//! A single approved workload account uses only the native Messages routes.
+//! A single approved workload account exposes only its selected native protocol.
 use super::*;
 use crate::provider_connection::validation::session::oauth::GatewayAccount;
 
@@ -12,12 +12,24 @@ impl MessagesEndpoint {
         account: GatewayAccount,
         shutdown: impl Future<Output = ()>,
     ) -> Result<(), SettingsError> {
+        self.serve_standalone_instrumented(account, shutdown, std::convert::identity)
+            .await
+    }
+
+    /// Install host telemetry once around the authenticated native listener.
+    pub async fn serve_standalone_instrumented(
+        mut self,
+        account: GatewayAccount,
+        shutdown: impl Future<Output = ()>,
+        instrument: impl FnOnce(Router) -> Router + Send,
+    ) -> Result<(), SettingsError> {
         if self.identity.mode != Mode::Native {
             return Err(SettingsError::Policy);
         }
         let key = account
             .selection(&self.identity.caller)
             .map_err(|_| SettingsError::Policy)?;
+        self.identity.standalone = Some((account.protocol(), account.connection_digest()));
         let expires = self.identity.expires;
         let (approval, live) = tokio::sync::watch::channel(true);
         let stopped = CancellationToken::new();
@@ -28,6 +40,7 @@ impl MessagesEndpoint {
         };
         turns.register(key, account.clone(), Arc::new(ApprovalLease::acquire(&live, expires)))?;
         let (listener, router) = self.attach(Arc::new(turns));
+        let router = instrument(router);
         let monitor = async {
             loop {
                 tokio::time::sleep(RECHECK).await;

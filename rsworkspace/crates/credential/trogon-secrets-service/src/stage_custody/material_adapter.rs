@@ -533,6 +533,7 @@ impl PreparedStage {
             token_type: context.token_type.clone(),
             access_expiry: request.tokens.access_expiry.clone(),
             refresh_token_expires_at: request.tokens.refresh_token_expires_at,
+            earliest_refresh_at: request.tokens.earliest_refresh_at,
             granted_scope: request.tokens.granted_scope.clone(),
             issuer: request.issuer.clone(),
             resource: request.resource.clone(),
@@ -700,6 +701,7 @@ fn scope_matches(opened: Option<&[String]>, expected: &[String]) -> bool {
     }
 }
 
+#[derive(Clone)]
 pub struct StagePromotionAuthority<X, B> {
     context: X,
     owners: LiveTokenSetOwnerRegistry<B>,
@@ -712,6 +714,7 @@ impl<X, B> StagePromotionAuthority<X, B> {
 }
 
 /// `StageMaterial` composition for promotion and staged destruction.
+#[derive(Clone)]
 pub struct StageMaterialAdapter<C, G, W, D, O, S, X, B> {
     create: C,
     get: G,
@@ -1086,6 +1089,7 @@ impl PreparedPromotion {
             token_type: self.token_type.clone(),
             access_expiry: opened.access_expiry,
             refresh_token_expires_at: opened.refresh_token_expires_at,
+            earliest_refresh_at: opened.earliest_refresh_at,
             granted_scope,
             issuer: self.issuer.clone(),
             resource: self.resource.clone(),

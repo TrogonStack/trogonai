@@ -21,6 +21,8 @@ mod revocation;
 mod server;
 mod settings_rpc;
 mod telemetry;
+#[cfg(test)]
+mod test_gateway_history;
 mod validation;
 
 use clap::Parser;

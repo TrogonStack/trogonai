@@ -135,7 +135,7 @@ fn only_active_connections_can_run() {
 }
 
 mod handoff;
-pub(in crate::console) use handoff::fixture;
+pub(in crate::console) use handoff::{fixture, reload_with_gateway};
 
 #[test]
 fn named_providers_have_distinct_slots_and_local_account_labels() {
@@ -171,3 +171,5 @@ fn shared_redirect_requires_an_unambiguous_response_issuer() {
         assert!(!callback_issuer_present(raw));
     }
 }
+
+pub(in crate::console) use control::tests::pin_verified_link;

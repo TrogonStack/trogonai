@@ -1,3 +1,6 @@
+#[cfg(feature = "connector-authority")]
+mod gateway_oauth;
+
 use std::future::Future;
 use std::sync::Arc;
 
@@ -14,11 +17,11 @@ use crate::broker::admission::{
     AdmissionError, ReadySessionEgressContext, SessionEgressContext, SessionEgressContextSource, SessionEgressQuery,
 };
 #[cfg(feature = "connector-authority")]
+use crate::broker::startup::NativeConnectorExchange;
+#[cfg(feature = "connector-authority")]
 use crate::broker::{BrokerStartupError, NativeStoredOAuthStartupInputs};
 #[cfg(feature = "connector-authority")]
 use trogon_decider_runtime::StreamRead;
-#[cfg(feature = "connector-authority")]
-use trogon_secret_store::OpenBaoAppRole;
 #[cfg(feature = "connector-authority")]
 use trogon_session_plan::ReadyPlanIdentity;
 #[cfg(feature = "connector-authority")]
@@ -219,14 +222,7 @@ impl SecretsService {
         A: crate::broker_material::ClientAuthenticationSource + 'static,
         H: crate::provider_grants::ProviderHttp + Clone,
     {
-        let serve_broker = stored_oauth_runner(
-            broker,
-            self.config.clone(),
-            self.sources.approle.clone(),
-            self.sources.sealer.clone(),
-            sessions,
-            inputs,
-        )?;
+        let serve_broker = stored_oauth_runner(&self, broker, sessions, inputs)?;
         self.run_services(shutdown, move |client, limit, stopping| async move {
             serve_broker(client, limit, stopping).await
         })
@@ -272,20 +268,56 @@ impl SecretsService {
         IC: EpochClock + 'static,
         CR: CapsuleServiceRegistry + 'static,
     {
-        let serve_broker = stored_oauth_runner(
-            broker,
-            self.config.clone(),
-            self.sources.approle.clone(),
-            self.sources.sealer.clone(),
-            sessions,
-            inputs,
-        )?;
+        let serve_broker = stored_oauth_runner(&self, broker, sessions, inputs)?;
         self.run_connector_exchange(
             move |client, limit, stopping| async move { serve_broker(client, limit, stopping).await },
             capsule_admission,
             capsule_cipher,
             custody,
             exchange,
+            shutdown,
+        )
+        .await
+    }
+
+    /// Serves personal gateway grants, refresh recovery and Connector consent without a Session host.
+    /// Pass the matching capsule and exchange returned by
+    /// [`open_code_exchange`](crate::broker::startup::NativeConnectorStartup::open_code_exchange).
+    #[cfg(feature = "connector-authority")]
+    pub async fn run_with_gateway_stored_oauth_and_exchange<R, T, A, H, SA, SM, I, IK, IX, IC, CR>(
+        self,
+        broker: NativeBroker,
+        people: Arc<dyn trogon_connector_control::operator_admission::ActionAuthority>,
+        inputs: NativeStoredOAuthStartupInputs<R, T, A, H>,
+        custody: NativeCustody<SA, SM, I, IK, IX, IC, CR>,
+        exchange: NativeConnectorExchange<
+            impl AuthorizationCodeAdmission + 'static,
+            impl AuthorizationCodeEffect + 'static,
+            impl AuthorizationCodeStage + 'static,
+        >,
+        shutdown: CancellationToken,
+    ) -> Result<(), SecretsServiceError>
+    where
+        R: trogon_key_custody::openbao_binding_validation::OpenBaoAuthTransport + Clone + 'static,
+        T: trogon_key_custody::OpenBaoTokenSource + Clone + 'static,
+        A: crate::broker_material::ClientAuthenticationSource + 'static,
+        H: crate::provider_grants::ProviderHttp + Clone,
+        SA: StageAuthority + 'static,
+        SM: StageMaterial + 'static,
+        I: AccountIdentityAuthority + 'static,
+        IK: AccountIdentityKeys + 'static,
+        IX: AccountIdentityProbeSealer + 'static,
+        IC: EpochClock + 'static,
+        CR: CapsuleServiceRegistry + 'static,
+    {
+        let broker = broker.with_personal_project_authority(people)?;
+        let serve_broker = stored_oauth_runner(&self, broker, GatewayOnly, inputs)?;
+        self.run_connector_exchange(
+            move |client, limit, stopping| async move { serve_broker(client, limit, stopping).await },
+            exchange.capsule_admission,
+            exchange.capsule_cipher,
+            custody,
+            exchange.exchange,
             shutdown,
         )
         .await
@@ -656,14 +688,13 @@ impl SecretsService {
 
 #[cfg(feature = "connector-authority")]
 fn stored_oauth_runner<E, R, T, A, H>(
+    service: &SecretsService,
     broker: NativeBroker,
-    config: ServiceConfig,
-    approle: OpenBaoAppRole,
-    reply_sealer: XkeySealer,
     sessions: E,
     inputs: NativeStoredOAuthStartupInputs<R, T, A, H>,
 ) -> Result<
-    impl std::ops::AsyncFnOnce(async_nats::Client, AdmissionLimit, CancellationToken) -> Result<(), SecretsServiceError>,
+    impl std::ops::AsyncFnOnce(async_nats::Client, AdmissionLimit, CancellationToken) -> Result<(), SecretsServiceError>
+    + use<E, R, T, A, H>,
     BrokerStartupError,
 >
 where
@@ -674,6 +705,9 @@ where
     H: crate::provider_grants::ProviderHttp + Clone,
 {
     let connector = broker.connector_startup()?;
+    let config = service.config.clone();
+    let approle = service.sources.approle.clone();
+    let reply_sealer = service.sources.sealer.clone();
     Ok(async move |client, limit, stopping: CancellationToken| {
         let (start_recovery, ready) = tokio::sync::oneshot::channel();
         let (broker, recovery) = until_either_stops(

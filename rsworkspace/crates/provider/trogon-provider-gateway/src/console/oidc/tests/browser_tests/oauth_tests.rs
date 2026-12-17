@@ -32,6 +32,7 @@ async fn personal_oauth_checks_origin_and_login_before_disclosing_availability()
     let active = login(app, &fixture.issuer, "other=1", "person.example").await;
     let paths = [
         "/auth/provider/status",
+        "/auth/provider/test",
         "/auth/provider/connect",
         "/auth/provider/reconnect",
         "/auth/provider/disconnect",
@@ -242,3 +243,10 @@ async fn check_handoff(flow: CallbackMode) {
     assert_eq!(session.tenant_account_id(), tenant.to_string());
     assert_eq!(session.principal_id(), person.principal_id().as_str());
 }
+
+mod gateway_tests;
+
+mod local_gateway;
+mod local_stack;
+#[path = "../../../../../../../credential/trogon-secrets-service/tests/support/managed_broker.rs"]
+mod managed_broker;
