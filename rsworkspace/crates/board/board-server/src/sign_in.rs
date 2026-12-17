@@ -22,6 +22,7 @@ use a2a_auth_callout::{
 use anyhow::Context as _;
 
 pub use config::{ClientId, ClientSecret, PublicUrl, SessionLifetime, SignInConfig, SignInConfigError};
+pub(crate) use cookies::has_session;
 pub use cookies::session_id;
 pub use provider::{ClientAuthentication, ExchangeError, ProviderError, ProviderMetadata};
 pub use return_to::ReturnTo;
