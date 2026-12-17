@@ -20,7 +20,8 @@ pub(crate) struct LeaseInput {
     /// Providers to try, most preferred first: `local_docker`, `subprocess`, `k8s_micro_vm`, `docker_sandboxes`,
     /// `daytona`, `modal`, `hyperlight`, `v8_wasm`, `darwin_vm`, `kubevirt`, `azure_container_apps`, `substrate`,
     /// `firecracker`, `proxmox`, `fly`, `e2b`, `vercel`, `space`, `agent37`, `instabox`, `celesto`, `virtax`,
-    /// `wasmcloud` or `mock`. Request `virtax` alone with the configured image. Its network policy is `deny_all`.
+    /// `wasmcloud` or `mock`. Request `virtax` alone with the configured image. Networking defaults to `deny_all`.
+    /// `allow_all` requires a network profile approved for this tenant in `native.virtax.profile`.
     /// Omitted providers default to live workers in broker order, excluding `virtax` and including `celesto` only
     /// when no other default is available. Name the provider when an image needs a particular one.
     pub provider_pref: Option<Vec<String>>,

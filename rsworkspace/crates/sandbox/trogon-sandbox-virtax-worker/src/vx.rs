@@ -1,3 +1,4 @@
+mod creation;
 mod exec;
 #[cfg(all(test, unix))]
 mod tests;
@@ -46,7 +47,7 @@ struct Created {
     id: String,
 }
 
-fn checked_id<'a>(id: &'a str, prefix: &str) -> Result<&'a str, VxError> {
+pub(crate) fn checked_id<'a>(id: &'a str, prefix: &str) -> Result<&'a str, VxError> {
     id.strip_prefix(prefix)
         .filter(|suffix| (1..=64).contains(&suffix.len()) && suffix.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .map(|_| id)
@@ -78,7 +79,7 @@ impl Vx {
         })
     }
 
-    fn command(&self) -> Command {
+    pub(crate) fn command(&self) -> Command {
         let mut command = Command::new(&self.path);
         command
             .env_clear()
@@ -91,11 +92,13 @@ impl Vx {
         command
     }
 
-    async fn control(&self, args: &[&str], limit: Duration) -> Result<Vec<u8>, VxError> {
+    pub(crate) async fn control(&self, args: &[&str], limit: Duration) -> Result<Vec<u8>, VxError> {
+        let (options, trailing) = args.split_at(args.iter().position(|arg| *arg == "--").unwrap_or(args.len()));
         let mut child = self
             .command()
-            .args(args)
+            .args(options)
             .arg("--json")
+            .args(trailing)
             .spawn()
             .map_err(|_| VxError::Spawn)?;
         timeout(limit, async {
@@ -123,48 +126,10 @@ impl Vx {
         Ok(created.id)
     }
 
-    pub(crate) async fn create_disk(&self, image: &str, attempt: &str) -> Result<String, VxError> {
-        self.create(
-            &[
-                "disk",
-                "from-image",
-                image,
-                "--label",
-                &format!("trogon-attempt={attempt}"),
-            ],
-            "dsk_",
-        )
-        .await
-    }
-
     pub(crate) async fn wait_disk(&self, disk: &str) -> Result<(), VxError> {
         self.control(&["disk", "wait", checked_id(disk, "dsk_")?], READY_TIMEOUT)
             .await?;
         Ok(())
-    }
-
-    pub(crate) async fn create_machine(
-        &self,
-        disk: &str,
-        attempt: &str,
-        cpus: u32,
-        memory_mib: u32,
-    ) -> Result<String, VxError> {
-        self.create(
-            &[
-                "machine",
-                "create",
-                checked_id(disk, "dsk_")?,
-                "--cpus",
-                &cpus.to_string(),
-                "--memory",
-                &format!("{memory_mib}MiB"),
-                "--label",
-                &format!("trogon-attempt={attempt}"),
-            ],
-            "mch_",
-        )
-        .await
     }
 
     pub(crate) async fn wait_machine(&self, machine: &str) -> Result<(), VxError> {

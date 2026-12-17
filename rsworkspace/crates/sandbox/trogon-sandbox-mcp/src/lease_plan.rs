@@ -99,14 +99,19 @@ fn spec(input: &LeaseInput) -> Result<Map<String, Value>, ToolError> {
                 message: "request virtax as the sole provider".into(),
             });
         }
-        let isolated = encode(NetworkPolicy::DenyAll)?;
-        if spec
-            .insert("network_policy".into(), isolated.clone())
-            .is_some_and(|policy| policy != isolated)
+        let network = spec.entry("network_policy").or_insert(encode(NetworkPolicy::DenyAll)?);
+        let named_profile = input
+            .native
+            .as_ref()
+            .and_then(|native| native.pointer("/virtax/profile"))
+            .and_then(Value::as_str)
+            .is_some_and(|name| !name.is_empty());
+        if network != &encode(NetworkPolicy::DenyAll)?
+            && !(named_profile && network == &encode(NetworkPolicy::AllowAll)?)
         {
             return Err(ToolError::Rejected {
                 field: "spec.network_policy",
-                message: "virtax requires deny_all".into(),
+                message: "virtax requires deny_all or allow_all with a tenant network profile".into(),
             });
         }
     }

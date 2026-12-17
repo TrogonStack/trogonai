@@ -629,12 +629,14 @@ async fn virtax_matches_the_configured_oci_image_and_size_before_load_balancing(
         ("b", "alpine:3.23", 1024, 1000),
         ("c", "alpine:3.23", 512, 2000),
         ("d", "alpine:3.23", 512, 1000),
+        ("e", "alpine:3.23", 512, 1000),
     ] {
         let mut beat = hb(worker, ProviderKind::Virtax, 0, 4, Duration::ZERO)?;
         beat.profile.provider = ProviderKind::Virtax;
         beat.profile.placement.template = Some(image.to_owned());
-        beat.profile.resources.memory_mib = Some(ResourceRange::new(memory, memory)?);
-        beat.profile.resources.vcpu_millis = Some(ResourceRange::new(cpu, cpu)?);
+        let growth = if worker == "e" { 2 } else { 1 };
+        beat.profile.resources.memory_mib = Some(ResourceRange::new(memory, memory + 512 * growth)?);
+        beat.profile.resources.vcpu_millis = Some(ResourceRange::new(cpu, cpu + 1000 * growth)?);
         beat.dispatch_protocol = WorkerDispatchProtocol::TargetedV1;
         beat.supports_lease_epoch = CapabilitySupport::Supported;
         registry.inject(beat).await;
@@ -648,19 +650,26 @@ async fn virtax_matches_the_configured_oci_image_and_size_before_load_balancing(
         "memory_mib": 512,
         "vcpu_millis": 1000,
     }))?;
-    let selected = select_provider_with_constraints(
-        registry.as_ref(),
-        &[ProviderKind::Virtax],
-        None,
-        None,
-        WorkerSelectionConstraints {
-            guest_spec: Some((&tenant, &spec)),
-            ..Default::default()
-        },
-    )
-    .await
-    .map_err(|error| format!("{error:?}"))?;
-    assert_eq!(selected.worker_id.as_ref().map(|worker| worker.as_str()), Some("d"));
+    for (cpus, memory, expected) in [(None, None, "d"), (Some(3), None, "e"), (None, Some(1536), "e")] {
+        let selected = select_provider_with_constraints(
+            registry.as_ref(),
+            &[ProviderKind::Virtax],
+            None,
+            None,
+            WorkerSelectionConstraints {
+                guest_spec: Some((&tenant, &spec)),
+                virtax_most_cpus: cpus,
+                virtax_most_memory_mib: memory,
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|error| format!("{error:?}"))?;
+        assert_eq!(
+            selected.worker_id.as_ref().map(|worker| worker.as_str()),
+            Some(expected)
+        );
+    }
     Ok(())
 }
 

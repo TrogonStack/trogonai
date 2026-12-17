@@ -1,14 +1,29 @@
-import type { OciImageRef } from '@trogonai/sandbox-ws-client';
+import { parseVirtaxNativeOptions, type OciImageRef } from '@trogonai/sandbox-ws-client';
 
-export function virtaxLeaseOptions(providers: string[], policy?: 'allow-all' | 'deny-all') {
-  if (!providers.includes('virtax')) return undefined;
+import { readJsonInput } from './json-input.js';
+
+export async function virtaxLeaseOptions(providers: string[], policy?: 'allow-all' | 'deny-all', optionsFile?: string) {
+  if (!providers.includes('virtax')) {
+    if (optionsFile !== undefined) throw new Error('--virtax-options requires --provider virtax');
+    return undefined;
+  }
   if (providers.some((provider) => provider !== 'virtax')) {
     throw new Error('--provider virtax cannot be combined with other providers');
   }
-  if (policy !== undefined && policy !== 'deny-all') {
-    throw new Error('--provider virtax requires --network-policy deny-all');
+  const options =
+    optionsFile === undefined
+      ? undefined
+      : parseVirtaxNativeOptions(await readJsonInput(optionsFile, '--virtax-options', 512));
+  if (policy !== undefined && policy !== 'deny-all' && !(policy === 'allow-all' && options?.profile)) {
+    throw new Error('--provider virtax requires --network-policy deny-all unless using an approved network profile');
   }
-  return { providerPref: ['virtax' as const], networkPolicy: 'deny-all' as const, snapshots: false, persistent: false };
+  return {
+    providerPref: ['virtax' as const],
+    networkPolicy: policy ?? 'deny-all',
+    snapshots: false,
+    persistent: false,
+    ...(options === undefined ? {} : { native: { virtax: options } }),
+  };
 }
 
 /**

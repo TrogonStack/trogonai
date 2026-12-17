@@ -1,4 +1,5 @@
 mod allocation;
+pub(crate) mod native;
 #[cfg(all(test, unix))]
 mod tests;
 mod validation;
@@ -20,8 +21,16 @@ use crate::provider_error::ProviderError;
 use crate::vx::Vx;
 use crate::{PROVIDER, VirtaxConfig};
 
+struct HeldMachine {
+    identity: LeaseAttemptIdentity,
+    machine: String,
+    user: Option<String>,
+    working_dir: Option<String>,
+}
+
 pub(crate) struct Provider {
-    api: Vx,
+    pub(crate) api: Vx,
+    pub(crate) transitions: crate::operations::Transitions,
     pub(crate) config: VirtaxConfig,
     pub(crate) ledger: Arc<AttemptLedger>,
     admission: Mutex<()>,
@@ -62,6 +71,7 @@ impl Provider {
         Ok(Self {
             api,
             config,
+            transitions: Default::default(),
             ledger: Arc::new(ledger),
             admission: Mutex::new(()),
             provisioning: RwLock::new(()),
@@ -97,7 +107,7 @@ impl Provider {
     }
 
     pub(crate) async fn dispatch(&self, dispatch: ProviderDispatchPayload) -> Result<ProviderLease, ProviderError> {
-        self.validate(&dispatch)?;
+        let plan = self.validate(&dispatch)?;
         let target = dispatch
             .target
             .filter(|target| target.epoch.is_some())
@@ -117,7 +127,7 @@ impl Provider {
             .ledger
             .dispatch_with_deferred_start(&identity, &tenant, || async {
                 started = true;
-                self.provision(&identity).await
+                self.provision(&identity, &plan).await
             })
             .await;
         if started && result.is_err() {
@@ -126,7 +136,11 @@ impl Provider {
         result
     }
 
-    async fn provision(&self, identity: &LeaseAttemptIdentity) -> Result<ProviderLease, ProviderError> {
+    async fn provision(
+        &self,
+        identity: &LeaseAttemptIdentity,
+        plan: &native::Provisioning,
+    ) -> Result<ProviderLease, ProviderError> {
         {
             let _admission = self.admission.lock().await;
             let occupied = self.occupied().await?;
@@ -146,7 +160,7 @@ impl Provider {
             self.ledger.start_allocation(identity).await?;
         }
         let attempt = identity.target.attempt_id.as_str();
-        let disk = match self.api.create_disk(&self.config.image, attempt).await {
+        let disk = match self.api.create_disk(&self.config.image, attempt, plan).await {
             Ok(disk) => disk,
             Err(error) => {
                 if error.definitely_refused_create() {
@@ -173,11 +187,7 @@ impl Provider {
             return Err(ProviderError::PlacementClosed);
         }
         self.record(identity, Allocation::CreatingMachine { disk: disk.clone() })?;
-        let machine = match self
-            .api
-            .create_machine(&disk, attempt, self.config.cpus, self.config.memory_mib)
-            .await
-        {
+        let machine = match self.api.create_machine(&disk, attempt, plan).await {
             Ok(machine) => machine,
             Err(error) => {
                 if error.definitely_refused_create() {
@@ -191,6 +201,8 @@ impl Provider {
             Allocation::Machine {
                 disk: disk.clone(),
                 machine: machine.clone(),
+                user: plan.user.clone(),
+                working_dir: plan.working_dir.clone(),
             },
         ) {
             self.api.remove_machine(&machine).await?;
@@ -245,8 +257,9 @@ impl Provider {
             Allocation::Absent => Ok(()),
             Allocation::CreatingDisk | Allocation::CreatingMachine { .. } => Err(ProviderError::UnconfirmedCreate),
             Allocation::Disk { disk } => Ok(self.api.remove_disk(&disk).await?),
-            Allocation::Machine { disk, machine } => {
+            Allocation::Machine { disk, machine, .. } => {
                 self.api.remove_machine(&machine).await?;
+                self.transitions.forget(&machine).await;
                 Ok(self.api.remove_disk(&disk).await?)
             }
         }
@@ -272,12 +285,8 @@ impl Provider {
         Ok(clean)
     }
 
-    pub(crate) async fn run(
-        &self,
-        request: &RunCommandRequest,
-        scope: &VerbScope,
-    ) -> Result<CommandOutput, ProviderError> {
-        if scope.lease_id != request.lease_id || scope.epoch.is_none() {
+    async fn held(&self, lease: &LeaseId, scope: &VerbScope) -> Result<HeldMachine, ProviderError> {
+        if &scope.lease_id != lease || scope.epoch.is_none() {
             return Err(ProviderError::Unauthorized);
         }
         let identity = LeaseAttemptIdentity {
@@ -301,8 +310,47 @@ impl Provider {
             .receipt
             .filter(|_| state.phase == AttemptPhase::Ready && !state.backend_cleaned)
             .ok_or(ProviderError::NotHeld)?;
+        let Allocation::Machine {
+            machine,
+            user,
+            working_dir,
+            ..
+        } = self.allocation(&identity)?
+        else {
+            return Err(ProviderError::AssignmentMismatch);
+        };
+        if machine != receipt.sandbox_id.as_str() {
+            return Err(ProviderError::AssignmentMismatch);
+        }
+        crate::vx::checked_id(&machine, "mch_")?;
+        Ok(HeldMachine {
+            identity,
+            machine,
+            user,
+            working_dir,
+        })
+    }
+
+    pub(crate) async fn machine_for(&self, lease: &LeaseId, scope: &VerbScope) -> Result<String, ProviderError> {
+        Ok(self.held(lease, scope).await?.machine)
+    }
+
+    pub(crate) async fn run(
+        &self,
+        request: &RunCommandRequest,
+        scope: &VerbScope,
+    ) -> Result<CommandOutput, ProviderError> {
+        let HeldMachine {
+            identity,
+            machine,
+            user,
+            working_dir,
+        } = self.held(&request.lease_id, scope).await?;
         validation::command(request)?;
-        let output = self.api.exec(receipt.sandbox_id.as_str(), request).await;
+        let output = self
+            .api
+            .exec_with_defaults(&machine, request, user.as_deref(), working_dir.as_deref())
+            .await;
         // Disconnecting vx does not prove that the guest process stopped.
         if !matches!(&output, Ok(output) if !output.timed_out.is_timed_out()) {
             self.purge(identity).await;

@@ -45,6 +45,7 @@ esac
         vx,
         VirtaxConfig {
             api,
+            profiles: Default::default(),
             vx_path,
             image: "example.org/tools:stable".to_owned(),
             cpus: 1,
@@ -310,5 +311,20 @@ async fn reconciliation_requires_both_label_checks_and_the_known_disk_to_be_abse
     confirm().await?;
     assert_eq!(worker(tmp.path())?.capacity_used().await?, 0);
     assert!(!fs::read_to_string(tmp.path().join("calls"))?.contains("remove"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn unknown_native_key_is_named_before_any_backend_allocation() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let provider = worker(tmp.path())?;
+    let mut request = dispatch(&provider)?;
+    request.request.native = Some(json!({"virtax":{"conformance_unknown_option":true}}));
+    assert!(
+        matches!(provider.dispatch(request).await, Err(ProviderError::Native(error))
+        if error.reason().contains("conformance_unknown_option"))
+    );
+    assert!(!tmp.path().join("calls").exists());
+    assert_eq!(provider.capacity_used().await?, 0);
     Ok(())
 }

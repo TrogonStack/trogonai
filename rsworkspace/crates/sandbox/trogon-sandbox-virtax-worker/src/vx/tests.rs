@@ -91,7 +91,9 @@ async fn only_a_confirmed_refusal_releases_create_capacity() -> anyhow::Result<(
         ("echo '{\"id\":\"dsk_1 --all\"}'", false),
     ] {
         let (_dir, vx) = fake(script)?;
-        let result = vx.create_disk("registry.example.com/agent:1", "test").await;
+        let result = vx
+            .create_disk("registry.example.com/agent:1", "test", &Default::default())
+            .await;
         assert!(result.is_err_and(|e| e.definitely_refused_create() == refused));
     }
     Ok(())

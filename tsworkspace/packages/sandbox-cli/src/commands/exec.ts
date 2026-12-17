@@ -105,6 +105,9 @@ interface RunOptions extends GlobalOptions {
   executionMode?: string;
   accelerator?: string;
   provider: string[];
+  virtaxOptions?: string;
+  vcpus?: string;
+  leaseUser?: string;
   port: string[];
   cpuSeconds?: string;
   memoryMib?: string;
@@ -127,6 +130,9 @@ export function registerRunCommand(program: Command, remoteArgv: string[]): void
     .option('--provider <kind>', 'preferred provider kind (repeatable)', collectFlag, [])
     .option('--port <number>', 'expose a guest port (repeatable, distinct ports from 1 to 65535)', collectFlag, [])
     .option('--cpu-seconds <n>', 'CPU seconds quota')
+    .option('--virtax-options <file>', 'JSON file with native.virtax settings for --provider virtax')
+    .option('--vcpus <n>', 'vCPU share (whole cores for Virtax)')
+    .option('--lease-user <name>', 'guest user for the image entrypoint')
     .option('--memory-mib <n>', 'memory quota in MiB')
     .option('--working-dir <path>', 'default working directory inside the guest')
     .requiredOption('--image <ref>', 'OCI image reference, e.g. docker.io/library/alpine:latest')
@@ -157,7 +163,7 @@ export function registerRunCommand(program: Command, remoteArgv: string[]): void
             });
       const ports = parsePorts(opts.port);
       const providers = opts.provider.map((value) => providerKindSchema.parse(value));
-      const virtax = virtaxLeaseOptions(providers, opts.networkPolicy);
+      const virtax = await virtaxLeaseOptions(providers, opts.networkPolicy, opts.virtaxOptions);
       const resource = (value: string | undefined, name: string, fallback: number): number => {
         const parsed = value === undefined ? fallback : Number(value);
         if (!Number.isSafeInteger(parsed) || parsed <= 0) throw new Error(`--${name} requires a positive integer`);
@@ -170,7 +176,10 @@ export function registerRunCommand(program: Command, remoteArgv: string[]): void
       const env = parseKeyValueFlags(opts.env, '--env');
       const reference = parseImageReference(opts.image);
       const spec =
-        opts.cpuSeconds === undefined && opts.memoryMib === undefined && opts.workingDir === undefined
+        opts.cpuSeconds === undefined &&
+        opts.memoryMib === undefined &&
+        opts.workingDir === undefined &&
+        opts.leaseUser === undefined
           ? undefined
           : {
               image: { kind: 'registry' as const, reference },
@@ -178,6 +187,7 @@ export function registerRunCommand(program: Command, remoteArgv: string[]): void
               env,
               cpu_seconds: cpu,
               memory_mib: memory,
+              user: opts.leaseUser,
               working_dir: opts.workingDir,
             };
       const global = command.optsWithGlobals() as GlobalOptions;
@@ -195,6 +205,7 @@ export function registerRunCommand(program: Command, remoteArgv: string[]): void
           env: spec === undefined && Object.keys(env).length > 0 ? env : undefined,
           timeoutMs: opts.timeout !== undefined ? Number(opts.timeout) : undefined,
           networkPolicy: opts.networkPolicy,
+          vcpus: opts.vcpus === undefined ? undefined : Number(opts.vcpus),
           ...virtax,
         });
 

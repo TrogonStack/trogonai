@@ -203,6 +203,8 @@ impl BrokerCore {
             || targeted_e2b_available
         {
             let pick = self.worker_reservations.begin_pick().await;
+            let virtax = dispatch_req.native.as_ref().and_then(|native| native.get("virtax"));
+            let ceiling = |key: &str| virtax.and_then(|options| options.get(key)?.as_u64());
             let selected = select_provider_in_regions(
                 self.worker_registry.as_ref(),
                 &provider_pref,
@@ -214,6 +216,8 @@ impl BrokerCore {
                 snapshot_digest,
                 WorkerSelectionConstraints {
                     guest_spec: Some((&req.tenant, &dispatch_req.spec)),
+                    virtax_most_cpus: ceiling("most_cpus"),
+                    virtax_most_memory_mib: ceiling("most_memory_mib"),
                     guest: req.spec.platform().guest,
                     isolation_tier: req.isolation_tier,
                     native_volume_bindings: &native_bindings,
