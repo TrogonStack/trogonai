@@ -14,6 +14,8 @@ pub(crate) const LOGIN_PATH: &str = "/auth/login";
 pub(crate) const CALLBACK_PATH: &str = "/auth/callback";
 pub(crate) const LOGOUT_PATH: &str = "/auth/logout";
 pub(crate) const SESSION_PATH: &str = "/auth/session";
+/// Routes under this prefix belong to sign-in itself and are never a return destination.
+pub(crate) const AUTH_PREFIX: &str = "/auth/";
 pub(crate) const DEFAULT_RETURN_TO: &str = "/board";
 pub(crate) const MAX_RETURN_TO_LENGTH: usize = 2048;
 

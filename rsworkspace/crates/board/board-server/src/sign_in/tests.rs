@@ -143,6 +143,46 @@ fn client_secret_never_prints_and_rejects_blank_files() {
 }
 
 #[test]
+fn return_to_never_lands_on_a_sign_in_route_through_dot_segments() {
+    for sneaky in [
+        "/board/../auth/session",
+        "/board/./../auth/logout",
+        "/board/%2e%2e/auth/session",
+        "/board/%2E%2E/auth/session",
+        "/board/.%2e/auth/session",
+        "/board/..%2fauth/session",
+        "/board%2f..%2fauth%2fsession",
+        "/%61uth/session",
+        "/auth",
+        "/auth?x=1",
+        "/a/../auth/callback?code=x",
+        "/board/%5c..",
+        "/board/%ff",
+    ] {
+        assert_eq!(ReturnTo::parse(sneaky), None, "{sneaky:?}");
+        assert_eq!(
+            ReturnTo::parse_or_default(Some(sneaky)).as_str(),
+            "/board",
+            "{sneaky:?}"
+        );
+    }
+    // Dot segments that stay inside Board, and a query that merely mentions /auth/, are fine.
+    for fine in [
+        "/board/../board/inspect?board=brd-1",
+        "/board/./inspect?next=/auth/session",
+        "/board/%2e/inspect",
+        "/authors",
+        "/board?return=%2e%2e%2fauth",
+    ] {
+        assert_eq!(
+            ReturnTo::parse(fine).map(|r| r.as_str().to_owned()),
+            Some(fine.to_owned()),
+            "{fine:?}"
+        );
+    }
+}
+
+#[test]
 fn return_to_only_accepts_same_origin_paths() {
     for valid in ["/board", "/board/inspect?board=brd-1", "/"] {
         assert_eq!(
