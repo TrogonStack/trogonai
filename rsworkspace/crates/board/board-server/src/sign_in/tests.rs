@@ -1208,3 +1208,20 @@ async fn a_revocation_that_lost_the_race_says_so() {
         Revocation::Absent
     );
 }
+
+#[test]
+fn replicated_buckets_with_direct_gets_are_refused() {
+    assert!(!store::reads_may_be_stale(1, true));
+    assert!(!store::reads_may_be_stale(1, false));
+    assert!(!store::reads_may_be_stale(3, false));
+    assert!(store::reads_may_be_stale(3, true));
+    assert!(store::reads_may_be_stale(2, true));
+}
+
+#[tokio::test]
+async fn a_single_node_bucket_opens_with_the_defaults() {
+    let nats = Server::start().await;
+    let js = nats.jetstream().await;
+    BrowserSessions::open(&js, ISSUER, TENANT).await.unwrap();
+    Transactions::open(&js).await.unwrap();
+}

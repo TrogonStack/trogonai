@@ -43,6 +43,31 @@ fn require_retention(kv: &kv::Store, lifetime: Duration) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// True when direct gets may read from a follower that has not yet applied the latest write.
+///
+/// Sessions and sign-in transactions are revoked and consumed through a compare-and-delete on the last revision, and
+/// read back right after. A replicated stream with direct gets enabled lets any replica answer those reads, so a
+/// revoked session or a spent sign-in could still read as live for a moment on a different Board replica. Refusing
+/// to start is explicit and costs nothing per request; forcing every read through the stream leader would instead
+/// need a bypass of the shared bucket helper and a leader round trip on every request.
+pub(crate) fn reads_may_be_stale(replicas: usize, allow_direct: bool) -> bool {
+    replicas > 1 && allow_direct
+}
+
+/// Refuses a bucket whose direct reads could return a revoked session or a spent transaction as live.
+fn require_consistent_reads(kv: &kv::Store) -> anyhow::Result<()> {
+    let config = &kv.stream.cached_info().config;
+    if reads_may_be_stale(config.num_replicas, config.allow_direct) {
+        anyhow::bail!(
+            "bucket {} has {} replicas with direct gets enabled, so a revoked sign-in record could still read as \
+             live; recreate the bucket with a single replica or disable allow_direct on its stream",
+            kv.name,
+            config.num_replicas
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn after(lifetime: Duration) -> Result<u64, StoreError> {
     let lifetime = u64::try_from(lifetime.as_millis()).map_err(|_| StoreError::Clock)?;
     now_ms()?.checked_add(lifetime).ok_or(StoreError::Clock)
@@ -79,6 +104,7 @@ impl BrowserSessions {
         )
         .await?;
         require_retention(&kv, MAX_SESSION_LIFETIME)?;
+        require_consistent_reads(&kv)?;
         Ok(Self {
             kv,
             issuer: issuer.to_owned(),
@@ -204,6 +230,7 @@ impl Transactions {
         )
         .await?;
         require_retention(&kv, TRANSACTION_LIFETIME)?;
+        require_consistent_reads(&kv)?;
         Ok(Self { kv })
     }
 
