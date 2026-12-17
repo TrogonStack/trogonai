@@ -1026,16 +1026,29 @@ fn reviewed_profile_rejects_another_endpoint_issuer_or_query() {
     if let Some(catalog_v1::identity_probe::Request::GraphqlQuery(query)) = probe.request.as_mut() {
         query.path = "/other".to_owned();
     }
-    assert!(profile::validate_release(&release, &expected_ref, &probe, &issuer()).is_err());
+    assert!(
+        profile::validate_release(profile::profiles().unwrap(), &release, &expected_ref, &probe, &issuer()).is_err()
+    );
 
     let mut probe = linear_probe();
     probe.subject_kind = types::ProviderSubjectKind::User.into();
-    assert!(profile::validate_release(&release, &expected_ref, &probe, &issuer()).is_err());
+    assert!(
+        profile::validate_release(profile::profiles().unwrap(), &release, &expected_ref, &probe, &issuer()).is_err()
+    );
 
     let other_issuer = types::Issuer {
         value: "https://issuer.example.invalid".to_owned(),
     };
-    assert!(profile::validate_release(&release, &expected_ref, &linear_probe(), &other_issuer).is_err());
+    assert!(
+        profile::validate_release(
+            profile::profiles().unwrap(),
+            &release,
+            &expected_ref,
+            &linear_probe(),
+            &other_issuer
+        )
+        .is_err()
+    );
 }
 
 #[tokio::test]
@@ -1186,5 +1199,78 @@ fn response(body: &[u8]) -> ProviderIdentityResponse {
         content_type: Some("application/json; charset=utf-8".to_owned()),
         content_encoding: None,
         body: body.to_vec(),
+    }
+}
+
+#[tokio::test]
+async fn recomputed_digest_cannot_authorize_a_changed_exchange_url() {
+    let mut harness = harness();
+    let mut oauth = oauth_profile();
+    let Some(catalog_v1::o_auth_profile::Endpoints::Declared(endpoints)) = oauth.endpoints.as_mut() else {
+        panic!("expected declared endpoints");
+    };
+    endpoints.exchange_url = "https://other.example.org/token".into();
+    let release = release_with_definition(catalog_v1::ConnectorDefinition {
+        oauth: oauth.into(),
+        ..definition(linear_probe())
+    });
+    harness.request = request_for(&release);
+    harness
+        .authority
+        .state
+        .lock()
+        .unwrap()
+        .authorized
+        .as_mut()
+        .unwrap()
+        .connector_release = release;
+    assert!(matches!(
+        harness.executor.probe(harness.request.clone()).await,
+        Err(IdentityError::Invalid(_))
+    ));
+    assert_no_dispatch(&harness);
+}
+
+#[test]
+fn reviewed_destination_must_round_trip_without_changing_host_or_path() {
+    for (host, path) in [
+        ("user@api.example.org", "/graphql"),
+        ("api.example.org", "/a/../graphql"),
+        ("api.example.org", "/graphql?other"),
+    ] {
+        let query = profile::IdentityQuery {
+            host,
+            path,
+            ..REVIEWED_LINEAR_IDENTITY_QUERY
+        };
+        assert!(query.url().is_err());
+    }
+}
+
+#[test]
+fn reviewed_graphql_query_and_mapping_cannot_be_replaced_by_a_release() {
+    let mut destination = linear_probe();
+    let Some(catalog_v1::identity_probe::Request::GraphqlQuery(query)) = destination.request.as_mut() else {
+        panic!("expected GraphQL");
+    };
+    query.host = EgressHost {
+        host: "other.example.org".into(),
+        port: 443,
+    }
+    .into();
+    let mut mapping = linear_probe();
+    mapping.fields[0].response_field = "/data/viewer/displayName".into();
+    for probe in [destination, mapping] {
+        let release = release_with_definition(definition(probe.clone()));
+        assert!(
+            profile::validate_release(
+                profile::profiles().unwrap(),
+                &release,
+                &release_ref(&release),
+                &probe,
+                &issuer()
+            )
+            .is_err()
+        );
     }
 }

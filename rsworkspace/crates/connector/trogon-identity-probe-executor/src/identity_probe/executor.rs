@@ -121,6 +121,7 @@ where
             return Err(invalid("identity probe observation is outside its admitted window"));
         }
         profile::validate_release(
+            profile::profiles()?,
             &authorized.connector_release,
             &request.connector_release,
             &request.identity_probe,
