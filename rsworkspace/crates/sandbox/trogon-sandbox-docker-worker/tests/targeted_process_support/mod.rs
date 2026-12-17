@@ -2,12 +2,13 @@
 #![allow(dead_code, reason = "shared test support; every binary uses a different subset")]
 
 use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
 use std::io::{Read, Write};
 use std::num::NonZeroU32;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, ensure};
 use bollard::query_parameters::{ListContainersOptionsBuilder, RemoveContainerOptionsBuilder};
@@ -25,6 +26,24 @@ use trogon_sandbox_providers::is_missing_container;
 /// live checkpoint support against the Docker daemon before it serves, so the budget covers a
 /// container create, start and restore on a busy daemon.
 pub const WORKER_READY_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// How long one container-engine call may take while other tests remove containers. Podman removes containers one at
+/// a time, about 0.85 s each (measured on a shared bench box: 12 concurrent `rm -f` finish after 1.8 s to 10 s), and an
+/// inspect of a container queued for removal blocks until its turn. The 4-test group cap and any parallel run set how
+/// deep that queue gets, so a bound below the queue turns a slow removal into a failure.
+pub const ENGINE_CALL_LIMIT: Duration = Duration::from_secs(30);
+
+/// How long a container may take to disappear after a cleanup answered. The worker finishes removing inside the broker's
+/// reply window and then keeps waiting in the background, so the test allows twice that window.
+pub const ABSENCE_LIMIT: Duration = Duration::from_secs(60);
+
+/// The reply window the broker gives a worker's targeted cleanup. A worker may use all of it, so a shorter test
+/// deadline fails a cleanup the product still counts as on time.
+pub const CLEANUP_REPLY_LIMIT: Duration = trogon_sandbox_protocol::WORKER_CLEANUP_REPLY_TIMEOUT;
+
+/// How long a worker may take to answer a dispatch that creates a container. The broker allows 600 s by default;
+/// creating one behind a queue of removals takes seconds, so a minute separates a slow engine from a stuck worker.
+pub const DISPATCH_REPLY_LIMIT: Duration = Duration::from_secs(60);
 
 pub const IMAGE: &str = "docker.io/library/node:22-bookworm-slim";
 const OWNER_LABEL: &str = "sandbox.trogon.live/owner";
@@ -255,6 +274,85 @@ impl Nats {
     }
 }
 
+/// Runs one named step of a test within `limit`. A timeout or an error names the step, so a failing run says which
+/// wait it was in; a bare `deadline has elapsed` does not.
+pub async fn bounded<T, E>(step: &str, limit: Duration, work: impl Future<Output = Result<T, E>>) -> anyhow::Result<T>
+where
+    E: Into<anyhow::Error>,
+{
+    match tokio::time::timeout(limit, work).await {
+        Ok(result) => result.map_err(Into::into).with_context(|| format!("{step} failed")),
+        Err(_) => anyhow::bail!("{step} did not finish within {limit:?}"),
+    }
+}
+
+/// Waits for the first heartbeat of the worker `who` for [`WORKER_READY_TIMEOUT`], and names that worker if none comes.
+pub async fn first_heartbeat(
+    subscription: &mut async_nats::Subscriber,
+    who: &str,
+) -> anyhow::Result<async_nats::Message> {
+    tokio::time::timeout(WORKER_READY_TIMEOUT, futures::StreamExt::next(subscription))
+        .await
+        .with_context(|| format!("{who} published no heartbeat within {WORKER_READY_TIMEOUT:?}"))?
+        .with_context(|| format!("{who} heartbeat subscription ended"))
+}
+
+impl Nats {
+    /// Sends one request and waits at most `limit` for its reply. A failure names the step, the subject, how long
+    /// the request waited and its limit, so a slow worker is told apart from one that never answered.
+    pub async fn request(
+        &self,
+        step: &str,
+        subject: impl Into<String>,
+        headers: Option<async_nats::HeaderMap>,
+        payload: Vec<u8>,
+        limit: Duration,
+    ) -> anyhow::Result<async_nats::Message> {
+        let subject = subject.into();
+        let mut request = async_nats::Request::new().payload(payload.into()).timeout(Some(limit));
+        if let Some(headers) = headers {
+            request = request.headers(headers);
+        }
+        let started = Instant::now();
+        self.client
+            .send_request(subject.clone(), request)
+            .await
+            .with_context(|| {
+                format!(
+                    "{step}: request on {subject} failed after {:?} (limit {limit:?})",
+                    started.elapsed()
+                )
+            })
+    }
+}
+
+/// The errors a test turned into a `false` verdict. A test that reports several verdicts at the end keeps each
+/// failed step's error here, so the final failure names what went wrong and not only which verdict was false.
+#[derive(Default)]
+pub struct Observed(Vec<String>);
+
+impl Observed {
+    /// Whether `result` succeeded; a failure is kept under `step`.
+    pub fn ok<T>(&mut self, step: &str, result: anyhow::Result<T>) -> bool {
+        match result {
+            Ok(_) => true,
+            Err(error) => {
+                self.0.push(format!("{step}: {error:#}"));
+                false
+            }
+        }
+    }
+
+    /// The kept errors, one per line, ready to append to a failure message.
+    pub fn report(&self) -> String {
+        if self.0.is_empty() {
+            "no step reported an error".to_owned()
+        } else {
+            self.0.join("\n")
+        }
+    }
+}
+
 pub fn signer() -> anyhow::Result<DispatchSigner> {
     let mut bytes = [0; 32];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
@@ -355,12 +453,13 @@ pub struct Native {
 impl Native {
     pub async fn new(owner: String) -> anyhow::Result<Self> {
         let docker = bollard::Docker::connect_with_defaults()?;
-        tokio::time::timeout(Duration::from_secs(5), docker.ping()).await??;
-        tokio::time::timeout(
+        bounded("container engine ping", Duration::from_secs(5), docker.ping()).await?;
+        bounded(
+            "fixture image pull",
             Duration::from_secs(300),
             crate::image_support::ensure_image(&docker, IMAGE),
         )
-        .await??;
+        .await?;
         Ok(Self {
             docker,
             owner,
@@ -389,13 +488,14 @@ impl Native {
         if !states.is_empty() {
             filters.insert("status".to_owned(), states.iter().map(ToString::to_string).collect());
         }
-        let containers = tokio::time::timeout(
-            Duration::from_secs(5),
+        let containers = bounded(
+            "list owned containers",
+            ENGINE_CALL_LIMIT,
             self.docker.list_containers(Some(
                 ListContainersOptionsBuilder::new().all(true).filters(&filters).build(),
             )),
         )
-        .await??;
+        .await?;
         containers
             .into_iter()
             .map(|container| container.id.context("owned container has no canonical ID"))
@@ -407,7 +507,12 @@ impl Native {
             id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit()),
             "grant must carry a canonical actual Docker ID"
         );
-        let inspected = tokio::time::timeout(Duration::from_secs(5), self.docker.inspect_container(id, None)).await??;
+        let inspected = bounded(
+            &format!("inspect running container {id}"),
+            ENGINE_CALL_LIMIT,
+            self.docker.inspect_container(id, None),
+        )
+        .await?;
         ensure!(
             inspected.id.as_deref() == Some(id)
                 && inspected.state.as_ref().and_then(|state| state.running) == Some(true)
@@ -423,7 +528,12 @@ impl Native {
     }
 
     pub async fn absent(&self, id: &str) -> anyhow::Result<bool> {
-        match tokio::time::timeout(Duration::from_secs(5), self.docker.inspect_container(id, None)).await? {
+        let inspected = tokio::time::timeout(ENGINE_CALL_LIMIT, self.docker.inspect_container(id, None))
+            .await
+            .with_context(|| {
+                format!("inspect container {id} for absence did not finish within {ENGINE_CALL_LIMIT:?}")
+            })?;
+        match inspected {
             Err(error) if is_missing_container(&error, id) => Ok(true),
             Ok(_) => Ok(false),
             Err(_) => anyhow::bail!("native absence inspection failed without an exact 404"),
@@ -431,17 +541,19 @@ impl Native {
     }
 
     pub async fn wait_absent(&self, id: &str) -> anyhow::Result<()> {
-        tokio::time::timeout(Duration::from_secs(20), async {
-            loop {
-                if self.absent(id).await? {
-                    return Ok::<_, anyhow::Error>(());
+        bounded(
+            &format!("product cleanup confirming exact native absence of {id}"),
+            ABSENCE_LIMIT,
+            async {
+                loop {
+                    if self.absent(id).await? {
+                        return Ok::<_, anyhow::Error>(());
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
                 }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
+            },
+        )
         .await
-        .context("product cleanup did not confirm exact native absence")??;
-        Ok(())
     }
 
     /// Waits for the containers of an answered cleanup to disappear: it answers once they have stopped, with Docker
@@ -454,14 +566,18 @@ impl Native {
     }
 
     pub async fn finish(&mut self) -> anyhow::Result<bool> {
-        if self.wait_stopped_removed().await.is_err() {
-            eprintln!("targeted intake reconciliation: stopped containers remain");
+        if let Err(error) = self.wait_stopped_removed().await {
+            eprintln!("targeted intake reconciliation: stopped containers remain: {error:#}");
         }
         let remaining = self.owned().await?;
         let fallback = !remaining.is_empty();
         for id in remaining {
-            let inspected =
-                tokio::time::timeout(Duration::from_secs(5), self.docker.inspect_container(&id, None)).await??;
+            let inspected = bounded(
+                &format!("inspect remaining container {id} during reconciliation"),
+                ENGINE_CALL_LIMIT,
+                self.docker.inspect_container(&id, None),
+            )
+            .await?;
             let labels = inspected.config.as_ref().and_then(|config| config.labels.as_ref());
             ensure!(
                 inspected.id.as_deref() == Some(id.as_str())
@@ -485,14 +601,15 @@ impl Native {
             // Podman's forced removal waits out the container's 10 s stop timeout, so kill it first. A container that
             // is not running refuses the kill, and the removal below reports any real failure.
             let _ = tokio::time::timeout(Duration::from_secs(10), self.docker.kill_container(&id, None)).await;
-            tokio::time::timeout(
-                Duration::from_secs(10),
+            bounded(
+                &format!("force-remove container {id} during reconciliation"),
+                ENGINE_CALL_LIMIT,
                 self.docker.remove_container(
                     &id,
                     Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
                 ),
             )
-            .await??;
+            .await?;
         }
         self.ids.sort();
         self.ids.dedup();

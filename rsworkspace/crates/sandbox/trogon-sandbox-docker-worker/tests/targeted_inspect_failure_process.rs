@@ -1,9 +1,6 @@
 #![cfg(unix)]
 
-use std::time::Duration;
-
 use anyhow::{Context, ensure};
-use futures::StreamExt;
 use trogon_sandbox_contract::{
     CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, ProviderCleanupRequest,
     ProviderCleanupResponse, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind, WorkerDispatchProtocol,
@@ -38,9 +35,7 @@ async fn heartbeat(
     sub: &mut async_nats::Subscriber,
     worker: &mut Worker,
 ) -> anyhow::Result<WorkerHeartbeat> {
-    let message = tokio::time::timeout(targeted_process_support::WORKER_READY_TIMEOUT, sub.next())
-        .await?
-        .context("actual fault-fixture worker heartbeat absent")?;
+    let message = targeted_process_support::first_heartbeat(sub, "the actual fault-fixture worker").await?;
     let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
     ensure!(
         worker.alive()?
@@ -78,12 +73,12 @@ async fn dispatch(
         .sign_payload(&serde_json::to_vec(payload)?, OP_LEASE_DISPATCH)
         .map_err(anyhow::Error::msg)?;
     let message = nats
-        .client
-        .send_request(
+        .request(
+            &format!("dispatch lease {}", payload.lease_id),
             trogon_sandbox_protocol::subjects::worker_dispatch(ProviderKind::LocalDocker, &target.worker_id),
-            async_nats::Request::new()
-                .payload(bytes.into())
-                .timeout(Some(Duration::from_secs(30))),
+            None,
+            bytes,
+            targeted_process_support::DISPATCH_REPLY_LIMIT,
         )
         .await?;
     Ok(serde_json::from_slice(&message.payload)?)
@@ -121,13 +116,12 @@ async fn cleanup(
         )?,
     );
     let message = nats
-        .client
-        .send_request(
+        .request(
+            &format!("targeted cleanup of lease {}", payload.lease_id),
             subject,
-            async_nats::Request::new()
-                .headers(headers)
-                .payload(bytes.into())
-                .timeout(Some(Duration::from_secs(20))),
+            Some(headers),
+            bytes,
+            targeted_process_support::CLEANUP_REPLY_LIMIT,
         )
         .await?;
     Ok(serde_json::from_slice(&message.payload)?)

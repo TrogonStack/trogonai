@@ -12,7 +12,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope};
 
-use crate::targeted_process_support::{IMAGE, Native, Nats};
+use crate::targeted_process_support::{CLEANUP_REPLY_LIMIT, DISPATCH_REPLY_LIMIT, IMAGE, Native, Nats};
 
 pub struct Worker(Option<Child>);
 
@@ -110,12 +110,12 @@ pub async fn dispatch(
         .sign_payload(&serde_json::to_vec(payload)?, OP_LEASE_DISPATCH)
         .map_err(anyhow::Error::msg)?;
     let reply = nats
-        .client
-        .send_request(
-            subject.to_owned(),
-            async_nats::Request::new()
-                .payload(body.into())
-                .timeout(Some(Duration::from_secs(30))),
+        .request(
+            &format!("dispatch lease {}", payload.lease_id),
+            subject,
+            None,
+            body,
+            DISPATCH_REPLY_LIMIT,
         )
         .await?;
     Ok(serde_json::from_slice(&reply.payload)?)
@@ -152,16 +152,16 @@ async fn rpc<T: serde::Serialize, R: serde::de::DeserializeOwned>(
     assigned: &ProviderDispatchPayload,
     subject: String,
     request: &T,
+    limit: Duration,
 ) -> anyhow::Result<R> {
     let bytes = serde_json::to_vec(request)?;
     let reply = nats
-        .client
-        .send_request(
+        .request(
+            &format!("signed request for lease {}", assigned.lease_id),
             subject.clone(),
-            async_nats::Request::new()
-                .headers(headers(signer, &subject, &bytes, assigned)?)
-                .payload(bytes.into())
-                .timeout(Some(Duration::from_secs(15))),
+            Some(headers(signer, &subject, &bytes, assigned)?),
+            bytes,
+            limit,
         )
         .await?;
     Ok(serde_json::from_slice(&reply.payload)?)
@@ -183,6 +183,7 @@ pub async fn command(
         assigned,
         trogon_sandbox_protocol::subjects::provider_run_command(ProviderKind::LocalDocker, &assigned.lease_id),
         &request,
+        Duration::from_secs(15),
     )
     .await?;
     ensure!(
@@ -287,6 +288,7 @@ pub async fn cleanup(
             },
             intent: CancelIntent::Release,
         },
+        CLEANUP_REPLY_LIMIT,
     )
     .await
 }
@@ -309,6 +311,7 @@ pub async fn native_handle(
         &NativeHandleRequest {
             lease_id: assigned.lease_id.clone(),
         },
+        Duration::from_secs(15),
     )
     .await
 }

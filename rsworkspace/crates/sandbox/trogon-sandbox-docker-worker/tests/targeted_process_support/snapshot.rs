@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::{ArtifactType, Digest, OciArtifactRef};
 use trogon_sandbox_docker_worker::snapshot::{ROOTFS_LAYER_MEDIA_TYPE, gzip_tar};
 
-use crate::targeted_process_support::{IMAGE, Native, fresh_id};
+use crate::targeted_process_support::{IMAGE, Native, bounded, fresh_id};
 
 const ROOTFS_BOUND: usize = 512 * 1024 * 1024;
 const COMPRESSED_BOUND: usize = 128 * 1024 * 1024;
@@ -189,7 +189,7 @@ impl NativeEffects {
     pub async fn stop(&mut self) -> anyhow::Result<()> {
         self.cancel.cancel();
         if let Some(task) = self.task.take() {
-            tokio::time::timeout(Duration::from_secs(5), task).await??;
+            bounded("stop the native event task", Duration::from_secs(5), task).await?;
         }
         self.checkpoint()?;
         Ok(())
@@ -220,7 +220,8 @@ pub struct SnapshotFixture {
 impl SnapshotFixture {
     pub async fn prepare(docker: &Docker, native: &mut Native, owner: &str) -> anyhow::Result<Self> {
         let base_id = crate::image_support::ensure_image(docker, IMAGE)
-            .await?
+            .await
+            .context("ensure the cached Node image for the snapshot fixture")?
             .id
             .context("cached immutable Node image required")?;
         let marker = fresh_id();
@@ -251,9 +252,13 @@ impl SnapshotFixture {
                     ..Default::default()
                 },
             )
-            .await?;
+            .await
+            .context("create the snapshot source container")?;
         native.register_id(&created.id);
-        docker.start_container(&created.id, None).await?;
+        docker
+            .start_container(&created.id, None)
+            .await
+            .context("start the snapshot source container")?;
         native.running(&created.id, &lease).await?;
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
@@ -288,7 +293,8 @@ impl SnapshotFixture {
                 &created.id,
                 Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
             )
-            .await?;
+            .await
+            .context("remove the snapshot source container")?;
         ensure!(
             native.absent(&created.id).await?,
             "exact snapshot source native absence unconfirmed"
@@ -405,7 +411,10 @@ impl SnapshotFixture {
     }
 
     pub async fn seal_import(&mut self, docker: &Docker) -> anyhow::Result<String> {
-        let image = docker.inspect_image(&self.image_tag).await?;
+        let image = docker
+            .inspect_image(&self.image_tag)
+            .await
+            .context("inspect the imported snapshot image")?;
         let id = image.id.context("snapshot import image identity absent")?;
         ensure!(id != self.base_id, "snapshot control did not import its unique rootfs");
         self.imported_id = Some(id.clone());
@@ -415,11 +424,20 @@ impl SnapshotFixture {
     pub async fn finish(&mut self, docker: &Docker) -> anyhow::Result<()> {
         self.cancel.cancel();
         if let Some(task) = self.task.take() {
-            tokio::time::timeout(Duration::from_secs(5), task).await??;
+            bounded(
+                "stop the snapshot registry fixture server",
+                Duration::from_secs(5),
+                task,
+            )
+            .await?;
         }
         match docker.inspect_image(&self.image_tag).await {
             Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {}
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                return Err(
+                    anyhow::Error::from(error).context("inspect the owned imported snapshot image during cleanup")
+                );
+            }
             Ok(image) => {
                 let id = image.id.context("owned imported image has no canonical ID")?;
                 ensure!(
@@ -436,7 +454,8 @@ impl SnapshotFixture {
                         Some(RemoveImageOptionsBuilder::new().force(false).noprune(true).build()),
                         None,
                     )
-                    .await?;
+                    .await
+                    .context("remove the owned imported snapshot image")?;
                 ensure!(
                     missing(&docker.inspect_image(&id).await) && missing(&docker.inspect_image(&self.image_tag).await),
                     "exact owned snapshot import image absence unconfirmed"
@@ -444,7 +463,13 @@ impl SnapshotFixture {
             }
         }
         ensure!(
-            docker.inspect_image(&self.base_id).await?.id.as_ref() == Some(&self.base_id),
+            docker
+                .inspect_image(&self.base_id)
+                .await
+                .context("inspect the cached base image during cleanup")?
+                .id
+                .as_ref()
+                == Some(&self.base_id),
             "snapshot fixture changed cached base-image custody"
         );
         ensure!(
