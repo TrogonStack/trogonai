@@ -133,6 +133,7 @@ trogon-sandbox-substrate-worker = { path = "crates/sandbox/trogon-sandbox-substr
 trogon-sandbox-v8-wasm-worker = { path = "crates/sandbox/trogon-sandbox-v8-wasm-worker" }
 trogon-sandbox-wasmcloud-worker = { path = "crates/sandbox/trogon-sandbox-wasmcloud-worker" }
 trogon-sandbox-vercel-worker = { path = "crates/sandbox/trogon-sandbox-vercel-worker" }
+trogon-sandbox-virtax-worker = { path = "crates/sandbox/trogon-sandbox-virtax-worker" }
 trogon-sandbox-volumes = { path = "crates/sandbox/trogon-sandbox-volumes" }
 trogon-sandbox-windows-fence = { path = "crates/sandbox/trogon-sandbox-windows-fence" }
 trogon-sandbox-ws-gateway = { path = "crates/sandbox/trogon-sandbox-ws-gateway" }

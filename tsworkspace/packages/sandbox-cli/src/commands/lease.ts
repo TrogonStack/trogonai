@@ -26,6 +26,7 @@ import {
   parseInstaboxTemplate,
   parseKeyValueFlags,
   validateTagCount,
+  virtaxLeaseOptions,
 } from '../parsing.js';
 import { parsePorts } from '../ports.js';
 import { readNativeSnapshot } from '../snapshot-input.js';
@@ -43,6 +44,7 @@ const PROVIDER_KINDS: ProviderKind[] = [
   'agent37',
   'instabox',
   'celesto',
+  'virtax',
   'docker_sandboxes',
   'hyperlight',
   'v8_wasm',
@@ -209,6 +211,7 @@ export function registerCreateCommand(program: Command): void {
         for (const provider of opts.provider) {
           assertProviderKind(provider);
         }
+        const virtax = virtaxLeaseOptions(opts.provider, opts.networkPolicy);
         const celestoOnly = opts.provider.includes('celesto');
         if (celestoOnly && opts.provider.some((provider) => provider !== 'celesto')) {
           throw new Error('--provider celesto cannot be combined with other providers');
@@ -285,6 +288,7 @@ export function registerCreateCommand(program: Command): void {
           monitoring: opts.monitoring,
           snapshots: reservation ? false : opts.snapshots,
           ...(celestoOnly ? { persistent: false } : {}),
+          ...virtax,
           ...(reservation ? { idempotencyKey: reservation.id, persistent: false } : {}),
         });
 

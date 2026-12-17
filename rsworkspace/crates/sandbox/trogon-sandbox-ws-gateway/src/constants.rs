@@ -175,6 +175,7 @@ pub(crate) const PROVIDER_KINDS: &[ProviderKind] = &[
     ProviderKind::Agent37,
     ProviderKind::Instabox,
     ProviderKind::Celesto,
+    ProviderKind::Virtax,
     ProviderKind::DockerSandboxes,
     ProviderKind::Wasmcloud,
     ProviderKind::Mock,

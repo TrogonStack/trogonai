@@ -1,5 +1,16 @@
 import type { OciImageRef } from '@trogonai/sandbox-ws-client';
 
+export function virtaxLeaseOptions(providers: string[], policy?: 'allow-all' | 'deny-all') {
+  if (!providers.includes('virtax')) return undefined;
+  if (providers.some((provider) => provider !== 'virtax')) {
+    throw new Error('--provider virtax cannot be combined with other providers');
+  }
+  if (policy !== undefined && policy !== 'deny-all') {
+    throw new Error('--provider virtax requires --network-policy deny-all');
+  }
+  return { providerPref: ['virtax' as const], networkPolicy: 'deny-all' as const, snapshots: false, persistent: false };
+}
+
 /**
  * Parses a repeatable `k=v` flag into a `Record<string, string>`. Duplicate
  * keys are rejected rather than silently overwritten or silently deduped,

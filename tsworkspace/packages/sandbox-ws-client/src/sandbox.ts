@@ -149,7 +149,7 @@ function decodeBytes(bytes: number[]): Uint8Array {
 }
 
 /**
- * Environment merged under the caller's `env` on every non-interactive run so
+ * Environment merged under the caller's `env` on non-interactive runs so
  * a tool that would stop to ask a question fails or proceeds instead of
  * hanging. Cosmetic variables such as `TERM=dumb` and `NO_COLOR=1` are left
  * out because they change output rather than prevent stalls.
@@ -213,8 +213,9 @@ export interface RunCommandParams {
   /** Overrides `NON_INTERACTIVE_ENV` per variable. */
   env?: Record<string, string>;
   /**
-   * Merge `NON_INTERACTIVE_ENV` under `env`. Defaults to true; pass `false` to
-   * send exactly `env`. Never applied with `stdin: 'interactive'`.
+   * Merge `NON_INTERACTIVE_ENV` under `env`. Defaults to true except on Virtax,
+   * where the worker rejects environment overrides. Pass `false` to send exactly
+   * `env`. Never applied with `stdin: 'interactive'`.
    */
   nonInteractive?: boolean;
   detached?: boolean;
@@ -1295,7 +1296,7 @@ function snapshotImage(
   return { kind: 'snapshot', reference: 'reference' in source ? source.reference : source };
 }
 
-function defaultSpec(image: SandboxSpec['image'] | undefined, env: Record<string, string> | undefined): SandboxSpec {
+function defaultSpec({ image, env, providerPref }: CreateSandboxOptions): SandboxSpec {
   return {
     image: image ?? {
       kind: 'registry',
@@ -1305,7 +1306,7 @@ function defaultSpec(image: SandboxSpec['image'] | undefined, env: Record<string
     env: env ?? {},
     cpu_seconds: 3600,
     memory_mib: 512,
-    boot_mode: 'bare',
+    boot_mode: providerPref?.length === 1 && providerPref[0] === 'virtax' ? 'entrypoint_default' : 'bare',
   };
 }
 
@@ -1484,7 +1485,7 @@ export class Sandbox {
     operationId?: string,
   ): Promise<Sandbox> {
     opts.signal?.throwIfAborted();
-    const spec: SandboxSpec = { ...(opts.spec ?? defaultSpec(opts.image, opts.env)) };
+    const spec: SandboxSpec = { ...(opts.spec ?? defaultSpec(opts)) };
     if (opts.fromSnapshot !== undefined) {
       if (opts.image !== undefined) {
         throw new SandboxWsError(
@@ -1959,7 +1960,10 @@ export class Sandbox {
     const startedAtMs = Date.now();
     const started = this.client.runCommand(this.sandboxId, [params.cmd, ...(params.args ?? [])], {
       cwd: params.cwd,
-      env: withNonInteractiveEnv(params.env, params),
+      env: withNonInteractiveEnv(params.env, {
+        nonInteractive: params.nonInteractive ?? this.provider !== 'virtax',
+        stdin: params.stdin,
+      }),
       detached: signal === undefined ? params.detached : true,
       streamOutput: params.streamOutput,
       runAsUser: params.user,

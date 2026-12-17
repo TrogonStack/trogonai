@@ -618,8 +618,11 @@ export class SandboxWsClient {
 
   async lease(request: LeaseRequest, opts?: { timeoutSeconds?: number }): Promise<LeaseGranted> {
     const payload: Record<string, unknown> = { ...request };
-    // A cold ARM64 guest can use the broker's full provider dispatch budget.
-    const timeoutSeconds = opts?.timeoutSeconds ?? (request.spec?.platform?.guest?.os === 'darwin' ? 600 : undefined);
+    // Cold VM boots can use the broker's full provider dispatch budget.
+    const coldBoot =
+      request.spec?.platform?.guest?.os === 'darwin' ||
+      (request.provider_pref?.length === 1 && request.provider_pref[0] === 'virtax');
+    const timeoutSeconds = opts?.timeoutSeconds ?? (coldBoot ? 600 : undefined);
     if (timeoutSeconds !== undefined) {
       payload.timeout_seconds = timeoutSeconds;
     }
