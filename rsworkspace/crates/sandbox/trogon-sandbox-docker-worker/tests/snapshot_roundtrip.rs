@@ -6,7 +6,7 @@ mod zot_support;
 use std::sync::Arc;
 use std::time::Duration;
 
-use docker_support::{TestResult, fresh_id};
+use docker_support::{ALPINE_IMAGE, TestResult, fresh_id};
 use trogon_sandbox_contract::ArtifactType;
 use trogon_sandbox_docker_worker::snapshot::{gunzip_tar, gzip_tar, pull_rootfs_layer, push_rootfs_artifact};
 use trogon_sandbox_providers::{BollardEngine, DockerEngine, InspectStatus, LocalDockerProvider};
@@ -22,6 +22,9 @@ async fn snapshot_roundtrip() -> TestResult {
         Arc::clone(&source_engine) as Arc<dyn DockerEngine>,
         "sandbox-egress-proxyd:dev".to_string(),
     );
+
+    // The Engine API never pulls on a create, and a fresh daemon starts without the image.
+    source_engine.ensure_image(ALPINE_IMAGE).await?;
 
     // The containers are auto-removed, so they need a command that keeps
     // running: alpine's default shell exits at once, and an imported rootfs
