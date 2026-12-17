@@ -1,0 +1,85 @@
+name: CI OSV
+
+on:
+  schedule:
+    - cron: '23 7 * * 1'
+  pull_request:
+    paths:
+      - '.github/workflows/ci-osv.yml'
+      - '**/Cargo.lock'
+      - '**/go.mod'
+      - '**/mix.lock'
+      - '**/package-lock.json'
+      - '**/pnpm-lock.yaml'
+      - '**/uv.lock'
+      - '**/osv-scanner.toml'
+
+concurrency:
+  group: ci-osv-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    name: OSV dependency advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: current
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - name: Install OSV-Scanner
+        env:
+          VERSION: 2.8.0
+          SHA256: 8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/google/osv-scanner/releases/download/v$VERSION/osv-scanner_linux_amd64" -o osv-scanner
+          echo "$SHA256  osv-scanner" | sha256sum --check
+          chmod +x osv-scanner
+
+      - name: Report new PR advisories or the weekly inventory
+        shell: bash
+        run: |
+          export LC_ALL=C
+          scan() {
+            local status=0
+            ./osv-scanner scan source --no-resolve --x-no-default-plugins --x-plugins lockfile \
+              --recursive --format json --output-file "$1.json" "$1" || status=$?
+            # Exit 1 means findings. Operational errors still fail the check.
+            if (( status > 1 )); then return "$status"; fi
+            jq -e '.results | type == "array"' "$1.json" > /dev/null
+            jq -r --arg root "$PWD/$1/" --arg dir "$1/" '
+              .results[] |
+              (.source.path | if startswith($root) then ltrimstr($root) else ltrimstr($dir) end) as $path |
+              .packages[] | .package as $p | .vulnerabilities[] |
+              [$path, $p.ecosystem, $p.name, $p.version, .id] | @tsv
+            ' "$1.json" | sort -u > "$1.tsv"
+          }
+
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            scan base
+            title="New OSV findings by lockfile and package version"
+          else
+            touch base.tsv
+            title="Weekly OSV findings"
+          fi
+          scan current
+          comm -13 base.tsv current.tsv > findings.tsv
+          {
+            echo "### $title ($(awk 'END {print NR}' findings.tsv))"
+            echo
+            echo "    Lockfile    Ecosystem    Package    Version    Advisory"
+            sed 's/^/    /' findings.tsv
+          } >> "$GITHUB_STEP_SUMMARY"
