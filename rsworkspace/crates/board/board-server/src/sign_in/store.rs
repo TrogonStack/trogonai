@@ -117,7 +117,7 @@ impl BrowserSessions {
             return Ok(None);
         }
         if record.expires_at_ms <= now_ms()? {
-            let _ = self.kv.delete(id.storage_key()).await;
+            let _ = delete_live(&self.kv, &id.storage_key()).await;
             return Ok(None);
         }
         Ok(Some(SessionIdentity {
@@ -130,7 +130,23 @@ impl BrowserSessions {
     }
 
     pub(crate) async fn revoke(&self, id: &SessionId) -> Result<(), StoreError> {
-        self.kv.delete(id.storage_key()).await.map_err(unavailable)
+        delete_live(&self.kv, &id.storage_key()).await
+    }
+}
+
+/// Deletes `key` only while it holds a value, so revoking an absent session leaves no tombstone behind.
+async fn delete_live(kv: &kv::Store, key: &str) -> Result<(), StoreError> {
+    let Some(entry) = kv.entry(key).await.map_err(unavailable)? else {
+        return Ok(());
+    };
+    if entry.operation != kv::Operation::Put {
+        return Ok(());
+    }
+    match kv.delete_expect_revision(key, Some(entry.revision)).await {
+        Ok(()) => Ok(()),
+        // Keys are digests of random ids and never reused, so a changed revision means it is already gone.
+        Err(error) if error.kind() == kv::DeleteErrorKind::WrongLastRevision => Ok(()),
+        Err(error) => Err(unavailable(error)),
     }
 }
 

@@ -1,6 +1,4 @@
-use super::constants::DEFAULT_RETURN_TO;
-
-const MAX_LENGTH: usize = 2048;
+use super::constants::{DEFAULT_RETURN_TO, MAX_RETURN_TO_LENGTH};
 
 /// A same-origin path the browser returns to after sign-in. Anything that could leave the origin falls back to Board.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,7 +15,8 @@ impl ReturnTo {
         let mut chars = raw.chars();
         let relative = chars.next() == Some('/') && !matches!(chars.next(), Some('/' | '\\'));
         let plain = !raw.chars().any(|c| c == '\\' || c.is_control() || c.is_whitespace());
-        (relative && plain && raw.len() <= MAX_LENGTH && !raw.starts_with("/auth/")).then(|| Self(raw.to_owned()))
+        (relative && plain && raw.len() <= MAX_RETURN_TO_LENGTH && !raw.starts_with("/auth/"))
+            .then(|| Self(raw.to_owned()))
     }
 
     /// Falls back to the Board page for a missing or unsafe value.

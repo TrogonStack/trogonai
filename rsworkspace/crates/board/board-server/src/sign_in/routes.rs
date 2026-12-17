@@ -19,9 +19,7 @@ use http::{
 use serde::{Deserialize, Serialize};
 
 use super::config::{ClientId, ClientSecret, PublicUrl, SessionLifetime};
-use super::constants::{
-    CALLBACK_PATH, LOGIN_PATH, LOGOUT_PATH, SESSION_COOKIE, SESSION_PATH, TRANSACTION_COOKIE, TRANSACTION_LIFETIME,
-};
+use super::constants::{CALLBACK_PATH, LOGIN_PATH, LOGOUT_PATH, SESSION_COOKIE, SESSION_PATH, TRANSACTION_LIFETIME};
 use super::cookies;
 use super::provider::ProviderMetadata;
 use super::return_to::ReturnTo;
@@ -169,13 +167,9 @@ async fn origin_guard(State(sign_in): State<Arc<BrowserSignIn>>, request: Reques
     next.run(request).await
 }
 
-async fn login(
-    State(sign_in): State<Arc<BrowserSignIn>>,
-    headers: HeaderMap,
-    Query(query): Query<LoginQuery>,
-) -> Response {
+async fn login(State(sign_in): State<Arc<BrowserSignIn>>, Query(query): Query<LoginQuery>) -> Response {
     match sign_in
-        .begin(&headers, ReturnTo::parse_or_default(query.return_to.as_deref()))
+        .begin(ReturnTo::parse_or_default(query.return_to.as_deref()))
         .await
     {
         Ok(response) => response,
@@ -191,6 +185,12 @@ async fn callback(
     headers: HeaderMap,
     Query(query): Query<CallbackQuery>,
 ) -> Response {
+    // Each transaction owns its cookie, so it is spent with the transaction, whether or not the sign-in succeeded.
+    let spent = query
+        .state
+        .as_deref()
+        .and_then(OAuthState::parse)
+        .map(|state| cookies::transaction_name(&state));
     let mut response = match sign_in.complete(&headers, query).await {
         Ok((session, return_to)) => {
             let mut response = see_other(return_to.as_str());
@@ -205,7 +205,9 @@ async fn callback(
             failure_page(failure.status())
         }
     };
-    // The transaction cookie stays until it expires: other tabs may still have sign-ins bound to it.
+    if let Some(name) = spent {
+        response.headers_mut().append(SET_COOKIE, cookies::clear(&name));
+    }
     response
         .headers_mut()
         .insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
@@ -297,13 +299,10 @@ impl BrowserSignIn {
             .layer(middleware::from_fn_with_state(self, origin_guard))
     }
 
-    async fn begin(&self, headers: &HeaderMap, return_to: ReturnTo) -> Result<Response, store::StoreError> {
-        // A browser already holding a binding keeps it, so sign-ins started in two tabs both complete.
-        let binding = match cookies::read(headers, TRANSACTION_COOKIE).and_then(BrowserBinding::parse) {
-            Some(binding) => binding,
-            None => BrowserBinding::generate().map_err(|_| store::StoreError::Random)?,
-        };
+    async fn begin(&self, return_to: ReturnTo) -> Result<Response, store::StoreError> {
         let random = |_| store::StoreError::Random;
+        // The binding cookie is named for this transaction, so tabs signing in at once never overwrite each other.
+        let binding = BrowserBinding::generate().map_err(random)?;
         let state = OAuthState::generate().map_err(random)?;
         let nonce = Nonce::generate().map_err(random)?;
         let verifier = CodeVerifier::generate().map_err(random)?;
@@ -323,7 +322,11 @@ impl BrowserSignIn {
         };
         self.transactions.begin(&state, &pending).await?;
         let mut response = see_other(destination.as_str());
-        if let Some(cookie) = cookies::set(TRANSACTION_COOKIE, binding.expose(), TRANSACTION_LIFETIME) {
+        if let Some(cookie) = cookies::set(
+            &cookies::transaction_name(&state),
+            binding.expose(),
+            TRANSACTION_LIFETIME,
+        ) {
             response.headers_mut().append(SET_COOKIE, cookie);
         }
         Ok(response)
@@ -348,7 +351,7 @@ impl BrowserSignIn {
             .await
             .map_err(|_| Failure::Store)?
             .ok_or(Failure::UnknownState)?;
-        let binding = cookies::read(headers, TRANSACTION_COOKIE)
+        let binding = cookies::read(headers, &cookies::transaction_name(&state))
             .and_then(BrowserBinding::parse)
             .ok_or(Failure::BrowserMismatch)?;
         if !self.binding.verify(&binding, &pending.binding_digest) {
@@ -396,8 +399,12 @@ impl BrowserSignIn {
         };
         let session = self.sessions.create(&identity).await.map_err(|_| Failure::Store)?;
         // A new session replaces whatever the browser held before, so a planted cookie cannot survive sign-in.
-        if let Some(previous) = cookies::session_id(headers) {
-            let _ = self.sessions.revoke(&previous).await;
+        if let Some(previous) = cookies::session_id(headers)
+            && self.sessions.revoke(&previous).await.is_err()
+        {
+            // Failing closed keeps the planted session from outliving the sign-in; the new one is not handed out.
+            let _ = self.sessions.revoke(&session).await;
+            return Err(Failure::Store);
         }
         Ok((session, pending.return_to))
     }

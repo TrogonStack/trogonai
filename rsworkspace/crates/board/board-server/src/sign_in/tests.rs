@@ -469,6 +469,15 @@ fn set_cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         .find(|value| value.starts_with(&format!("{name}=")))
 }
 
+/// The binding cookie a transaction set, whatever its per-transaction name.
+fn transaction_set_cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with(&format!("{TRANSACTION_COOKIE}-")))
+}
+
 fn cookie_pair(set_cookie: &str) -> String {
     set_cookie.split(';').next().unwrap().to_owned()
 }
@@ -542,22 +551,16 @@ impl Harness {
 
     /// Starts sign-in and plays the IdP's authorization endpoint: it records the grant and issues a code.
     async fn authorize(&self, return_to: &str) -> Authorization {
-        self.authorize_in(None, return_to).await
-    }
-
-    /// Like `authorize`, from a browser that already holds the transaction cookie `binding`.
-    async fn authorize_in(&self, binding: Option<&str>, return_to: &str) -> Authorization {
-        let mut request = self
+        let response = self
             .http
             .get(format!("{}/auth/login", self.board))
-            .query(&[("return_to", return_to)]);
-        if let Some(binding) = binding {
-            request = request.header(header::COOKIE, binding);
-        }
-        let response = request.send().await.unwrap();
+            .query(&[("return_to", return_to)])
+            .send()
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-        let transaction = set_cookie(response.headers(), TRANSACTION_COOKIE).unwrap();
+        let transaction = transaction_set_cookie(response.headers()).unwrap();
         assert!(transaction.ends_with("; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600"));
         let location = url::Url::parse(response.headers()[header::LOCATION].to_str().unwrap()).unwrap();
         let query: HashMap<String, String> = location.query_pairs().into_owned().collect();
@@ -636,7 +639,9 @@ async fn sign_in_establishes_a_session_that_logout_ends() {
         &session_cookie[session_cookie.find(';').unwrap()..],
         "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=28800"
     );
-    assert!(set_cookie(response.headers(), TRANSACTION_COOKIE).is_none());
+    // The transaction is spent, and so is the cookie that belonged to it.
+    let spent = cookies::transaction_name(&OAuthState::parse(&authorization.state).unwrap());
+    assert!(set_cookie(response.headers(), &spent).unwrap().ends_with("Max-Age=0"));
     let cookie = cookie_pair(session_cookie);
 
     let session = harness.session(&cookie).await;
@@ -689,23 +694,38 @@ async fn sign_in_establishes_a_session_that_logout_ends() {
 #[tokio::test]
 async fn two_tabs_of_one_browser_can_both_finish_signing_in() {
     let harness = Harness::start().await;
+    // Neither tab holds a cookie yet, as on a first visit.
     let first = harness.authorize("/board").await;
-    let second = harness
-        .authorize_in(Some(&first.binding_cookie), "/board/inspect")
-        .await;
-    assert_eq!(second.binding_cookie, first.binding_cookie);
+    let second = harness.authorize("/board/inspect").await;
+    assert_ne!(first.binding_cookie, second.binding_cookie);
+    assert_ne!(
+        first.binding_cookie.split_once('=').unwrap().0,
+        second.binding_cookie.split_once('=').unwrap().0
+    );
+    // The browser sends every cookie it holds, so each callback carries both bindings.
+    let jar = format!("{}; {}", first.binding_cookie, second.binding_cookie);
 
-    let response = harness
-        .callback(Some(&first.binding_cookie), &first.code, &first.state)
-        .await;
+    let response = harness.callback(Some(&jar), &first.code, &first.state).await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    assert!(set_cookie(response.headers(), TRANSACTION_COOKIE).is_none());
+    assert_eq!(response.headers()[header::LOCATION], "/board");
+    let spent = cookies::transaction_name(&OAuthState::parse(&first.state).unwrap());
+    assert!(set_cookie(response.headers(), &spent).unwrap().ends_with("Max-Age=0"));
 
-    let response = harness
-        .callback(Some(&second.binding_cookie), &second.code, &second.state)
-        .await;
+    let response = harness.callback(Some(&jar), &second.code, &second.state).await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert_eq!(response.headers()[header::LOCATION], "/board/inspect");
+}
+
+#[tokio::test]
+async fn a_binding_cookie_only_serves_its_own_transaction() {
+    let harness = Harness::start().await;
+    let first = harness.authorize("/board").await;
+    let second = harness.authorize("/board").await;
+    let response = harness
+        .callback(Some(&first.binding_cookie), &second.code, &second.state)
+        .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(set_cookie(response.headers(), SESSION_COOKIE).is_none());
 }
 
 #[tokio::test]

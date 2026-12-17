@@ -10,6 +10,7 @@ pub(crate) const CALLBACK_PATH: &str = "/auth/callback";
 pub(crate) const LOGOUT_PATH: &str = "/auth/logout";
 pub(crate) const SESSION_PATH: &str = "/auth/session";
 pub(crate) const DEFAULT_RETURN_TO: &str = "/board";
+pub(crate) const MAX_RETURN_TO_LENGTH: usize = 2048;
 
 pub(crate) const SESSION_COOKIE: &str = "__Host-board_session";
 pub(crate) const TRANSACTION_COOKIE: &str = "__Host-board_sign_in";
@@ -26,6 +27,11 @@ pub(crate) const MAX_SESSION_LIFETIME: Duration = Duration::from_secs(7 * 24 * 6
 
 pub(crate) const OUTBOUND_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const OUTBOUND_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Random bytes behind every state, nonce, verifier, binding and session id.
+pub(crate) const ENTROPY_BYTES: usize = 32;
+/// Bytes of the state digest that name its transaction cookie.
+pub(crate) const COOKIE_TAG_BYTES: usize = 8;
 
 /// Domain separation for the keyed digest of the transaction cookie.
 pub(crate) const BINDING_CONTEXT: &[u8] = b"trogonai board sign-in browser binding v1\0";

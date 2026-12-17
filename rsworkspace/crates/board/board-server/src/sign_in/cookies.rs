@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use http::{HeaderMap, HeaderValue, header::COOKIE};
 
-use super::constants::SESSION_COOKIE;
-use super::secrets::SessionId;
+use super::constants::{SESSION_COOKIE, TRANSACTION_COOKIE};
+use super::secrets::{OAuthState, SessionId};
 
 /// The first value of the named cookie across every `Cookie` header.
 pub(crate) fn read<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -39,4 +39,9 @@ pub(crate) fn clear(name: &str) -> HeaderValue {
         Ok(value) => value,
         Err(_) => HeaderValue::from_static("__Host-invalid=; Path=/; Secure; HttpOnly; Max-Age=0"),
     }
+}
+
+/// The binding cookie of one transaction. The tag is a digest of the state, never the state itself.
+pub(crate) fn transaction_name(state: &OAuthState) -> String {
+    format!("{TRANSACTION_COOKIE}-{}", state.cookie_tag())
 }

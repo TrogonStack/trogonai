@@ -8,9 +8,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use super::config::ClientSecret;
-use super::constants::BINDING_CONTEXT;
-
-const ENTROPY_BYTES: usize = 32;
+use super::constants::{BINDING_CONTEXT, COOKIE_TAG_BYTES, ENTROPY_BYTES};
 
 /// 256 random bits, base64url encoded without padding.
 #[derive(Clone, PartialEq, Eq)]
@@ -87,6 +85,11 @@ opaque!(
 impl OAuthState {
     pub(crate) fn storage_key(&self) -> String {
         self.0.storage_key()
+    }
+
+    /// A short non-secret tag of the state, safe to put in a cookie name.
+    pub(crate) fn cookie_tag(&self) -> String {
+        hex::encode(&Sha256::digest(self.expose().as_bytes())[..COOKIE_TAG_BYTES])
     }
 }
 
