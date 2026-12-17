@@ -30,7 +30,11 @@ fn native_origin(fixture: &Fixture) -> anyhow::Result<&str> {
 async fn a_browser_session_cannot_issue_a_handle() -> anyhow::Result<()> {
     let fixture = Fixture::start().await?;
     let response = Client::new()
-        .post(format!("{}/v1/boards/{}/handles:narrow", native_origin(&fixture)?, fixture.board))
+        .post(format!(
+            "{}/v1/boards/{}/handles:narrow",
+            native_origin(&fixture)?,
+            fixture.board
+        ))
         .header("cookie", session_cookie(&fixture.auth.owner))
         .json(&json!({"profile":"reviewer","can":["PERMISSION_READ"],"ttlSeconds":60}))
         .send()
@@ -54,11 +58,112 @@ async fn a_page_acting_for_a_replaced_session_is_refused() -> anyhow::Result<()>
         .send()
     };
     assert_eq!(read(None).await?.status(), StatusCode::OK);
-    assert_eq!(read(Some(session_tag(&fixture.auth.owner))).await?.status(), StatusCode::OK);
+    assert_eq!(
+        read(Some(session_tag(&fixture.auth.owner))).await?.status(),
+        StatusCode::OK
+    );
     // Another tab signed the browser in as someone else after this page showed the owner.
     assert_eq!(
         read(Some(session_tag(&fixture.auth.observer))).await?.status(),
         StatusCode::CONFLICT
     );
+    Ok(())
+}
+
+/// `web/session.js` reads a 404 from `/auth/session` as "this deployment has no browser sign-in" and falls back to
+/// the token field. Any other status there is treated as sign-in being unavailable, so the answer must be exact.
+#[tokio::test]
+async fn a_deployment_without_sign_in_answers_not_found_on_the_session_route() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let origin = native_origin(&fixture)?;
+    for (method, path) in [
+        (reqwest::Method::GET, "/auth/session"),
+        (reqwest::Method::GET, "/auth/login"),
+    ] {
+        let response = Client::new()
+            .request(method.clone(), format!("{origin}{path}"))
+            .send()
+            .await?;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    Ok(())
+}
+
+/// Every route a page can reach with its cookie runs the session-tag check, not only the board read: the page
+/// attaches its tag to each request, and a tag for another session must be refused before anything is served.
+#[tokio::test]
+async fn every_cookie_route_refuses_a_page_acting_for_a_replaced_session() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let origin = native_origin(&fixture)?;
+    let board = &fixture.board;
+    let stale = session_tag(&fixture.auth.observer);
+    let routes = [
+        ("REST read", reqwest::Method::GET, format!("{origin}/v1/boards/{board}"), json!(null)),
+        (
+            "REST mutation",
+            reqwest::Method::POST,
+            format!("{origin}/v1/boards/{board}:mutate"),
+            json!({"createName": "Renamed"}),
+        ),
+        (
+            "REST stream",
+            reqwest::Method::POST,
+            format!("{origin}/v1/boards/{board}/events:tail"),
+            json!({"filter": {}}),
+        ),
+        (
+            "attachment download",
+            reqwest::Method::GET,
+            format!("{origin}/v1/boards/{board}/attachments/none"),
+            json!(null),
+        ),
+        (
+            "attachment upload",
+            reqwest::Method::POST,
+            format!("{origin}/v1/boards/{board}/attachments"),
+            json!(null),
+        ),
+        (
+            "inspector sync read",
+            reqwest::Method::GET,
+            format!("{origin}/v1/boards/{board}/threads/none/external"),
+            json!(null),
+        ),
+        (
+            "Connect RPC",
+            reqwest::Method::POST,
+            format!("{origin}/trogonai.board.v1.BoardService/GetBoard"),
+            json!({"boardId": board}),
+        ),
+        (
+            "compat read",
+            reqwest::Method::GET,
+            format!("{}/channels", fixture.mount),
+            json!(null),
+        ),
+    ];
+    for (name, method, url, body) in routes {
+        let request = |tag: Option<&str>| {
+            let mut request = Client::new()
+                .request(method.clone(), &url)
+                .header("cookie", session_cookie(&fixture.auth.owner));
+            if let Some(tag) = tag {
+                request = request.header("board-session", tag);
+            }
+            if !body.is_null() {
+                request = request.json(&body);
+            }
+            request
+        };
+        let refused = request(Some(&stale)).send().await?;
+        let status = refused.status();
+        assert!(
+            status == StatusCode::CONFLICT || status == StatusCode::SERVICE_UNAVAILABLE,
+            "{name}: a tag for another session got {status}"
+        );
+        // The same request with the right tag is not refused for its tag.
+        let accepted = request(Some(&session_tag(&fixture.auth.owner))).send().await?;
+        assert_ne!(accepted.status(), StatusCode::CONFLICT, "{name}: the matching tag was refused");
+    }
     Ok(())
 }
