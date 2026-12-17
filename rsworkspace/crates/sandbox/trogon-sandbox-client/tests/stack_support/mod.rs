@@ -58,7 +58,7 @@ pub fn nats_url() -> String {
 /// A client connected to the broker's NATS server.
 pub async fn connect() -> Result<SandboxClient, Box<dyn std::error::Error>> {
     let url = nats_url();
-    SandboxClient::connect(&url)
+    SandboxClient::connect_persistent(&url, None)
         .await
         .map_err(|error| format!("connect to {url}: {error}").into())
 }

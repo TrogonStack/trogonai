@@ -37,6 +37,7 @@ pub async fn run(cli: Cli, nats: Client, console: &mut Console<'_>) -> anyhow::R
         kms_key,
         command,
         nats_url: _,
+        nats_creds_file: _,
     } = cli;
 
     match command {

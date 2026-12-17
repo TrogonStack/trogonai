@@ -68,6 +68,9 @@ struct SandboxArgs {
     /// The NATS server of the sandbox broker; the ACP server when unset.
     #[arg(long, env = "SANDBOX_NATS_URL")]
     sandbox_nats_url: Option<String>,
+    /// NATS user credentials file for the sandbox broker's server, for one that uses JWT accounts.
+    #[arg(long, env = "SANDBOX_NATS_CREDS_FILE")]
+    sandbox_nats_creds_file: Option<PathBuf>,
     /// The tenant the sandboxes are leased for.
     #[arg(long, env = "SANDBOX_TENANT")]
     sandbox_tenant: Option<String>,
@@ -163,9 +166,14 @@ async fn main() -> Result<()> {
     };
     if args.sandbox.sandbox {
         let sandboxes = match &args.sandbox.sandbox_nats_url {
-            Some(url) => SandboxClient::connect(url)
+            Some(url) => SandboxClient::connect_persistent(url, args.sandbox.sandbox_nats_creds_file.as_deref())
                 .await
-                .with_context(|| format!("connect to the sandbox broker's NATS at {url}"))?,
+                .with_context(|| {
+                    format!(
+                        "connect to the sandbox broker's NATS at {}",
+                        trogon_nats::redact_server_userinfo(url)
+                    )
+                })?,
             None => SandboxClient::from_client(nats.clone()),
         };
         let sandboxes = match SystemEnv.var("SANDBOX_API_KEY") {

@@ -225,7 +225,7 @@ async fn a_file_request_nobody_serves_is_a_transfer_error() -> TestResult {
 #[tokio::test]
 async fn connect_reaches_a_running_server() -> TestResult {
     let server = CoreTestServer::start().await;
-    let client = SandboxClient::connect(&url(&server)).await?;
+    let client = SandboxClient::connect_persistent(&url(&server), None).await?;
     let mut released = client.evidence_stream(&LeaseId::new("lease-1")).await?;
     let raw = async_nats::connect(url(&server)).await?;
     raw.flush().await?;
@@ -238,7 +238,7 @@ async fn connect_reaches_a_running_server() -> TestResult {
 
 #[tokio::test]
 async fn connect_fails_for_an_unreachable_server() -> TestResult {
-    let result = SandboxClient::connect("nats://127.0.0.1:1").await;
+    let result = SandboxClient::connect_persistent("nats://127.0.0.1:1", None).await;
     assert!(result.is_err());
     Ok(())
 }

@@ -73,7 +73,8 @@ pub async fn run(cli: Cli, env: &impl ReadEnv, shutdown: CancellationToken) -> R
         metrics.registry().clone(),
         cli.observability.health().clone(),
     );
-    let nats = trogon_sandbox_protocol::nats_connect::connect(&cli.nats_url).await?;
+    let nats = trogon_sandbox_protocol::nats_connect::connect_persistent(&cli.nats_url, cli.nats_creds_file.as_deref())
+        .await?;
     info!(nats_url = %trogon_sandbox_protocol::nats_connect::redact_server_userinfo(&cli.nats_url), "broker starting");
     if let Some(path) = &cli.cosign_public_key {
         info!(
