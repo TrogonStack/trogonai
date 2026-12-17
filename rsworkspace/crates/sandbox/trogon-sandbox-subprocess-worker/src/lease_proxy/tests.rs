@@ -4,7 +4,7 @@ use trogon_sandbox_egress_proxy::ingress::ListenAddress;
 use trogon_sandbox_protocol::RegistryHandoff;
 use trogon_std::env::SystemEnv;
 
-use super::{CaFilePaths, LeaseProxyExtras, LeaseProxyToken, ProxyPaths, proxy_command};
+use super::{BrokerEndpoint, CaFilePaths, LeaseProxyExtras, LeaseProxyToken, ProxyPaths, proxy_command};
 
 fn paths() -> ProxyPaths {
     ProxyPaths {
@@ -57,5 +57,29 @@ fn a_supplied_ca_reaches_the_proxy_as_file_paths() -> Result<(), Box<dyn std::er
         .collect();
     assert!(envs.contains(&"\"EGRESS_PROXY_CA_CERT_FILE\"=Some(\"/ca/cert.pem\")".to_string()));
     assert!(envs.contains(&"\"EGRESS_PROXY_CA_KEY_FILE\"=Some(\"/ca/key.pem\")".to_string()));
+    Ok(())
+}
+
+#[test]
+fn the_broker_creds_file_reaches_the_proxy_as_a_path() -> Result<(), Box<dyn std::error::Error>> {
+    let token = LeaseProxyToken::parse("abc123")?;
+    let extras = LeaseProxyExtras {
+        broker: Some(BrokerEndpoint {
+            nats_url: "nats://broker:4222".to_string(),
+            nats_creds_file: Some(PathBuf::from("/creds/worker.creds")),
+            tenant: trogon_sandbox_contract::TenantId::new("tenant-1")?,
+            fence: None,
+        }),
+        ..LeaseProxyExtras::default()
+    };
+    let command = proxy_command(Path::new("/bin/proxyd"), &paths(), &token, &extras, None, &SystemEnv);
+    let envs: Vec<_> = command
+        .as_std()
+        .get_envs()
+        .map(|(key, value)| format!("{key:?}={value:?}"))
+        .collect();
+    assert!(
+        envs.contains(&"\"EGRESS_PROXY_CREDENTIAL_BROKER_NATS_CREDS_FILE\"=Some(\"/creds/worker.creds\")".to_string())
+    );
     Ok(())
 }

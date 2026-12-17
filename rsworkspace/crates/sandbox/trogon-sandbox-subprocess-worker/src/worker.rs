@@ -46,15 +46,25 @@ fn any_lease() -> LeaseId {
     LeaseId::new(">")
 }
 
+/// The registries the worker's verbs read and write.
+pub struct Registries {
+    pub workspaces: WorkspaceRegistry,
+    pub port_forwards: PortForwardRegistry,
+}
+
 pub async fn run(
     client: Client,
     js: jetstream::Context,
     provider: Arc<dyn Provider>,
-    workspaces: WorkspaceRegistry,
-    port_forwards: PortForwardRegistry,
+    registries: Registries,
     cancel: CancellationToken,
     legacy_worker: Option<WorkerId>,
+    _intake_ready: tokio::sync::oneshot::Sender<()>,
 ) -> anyhow::Result<()> {
+    let Registries {
+        workspaces,
+        port_forwards,
+    } = registries;
     let kind = ProviderKind::Subprocess;
     let any = any_lease();
     let (mut lease_sub, mut cancel_sub) = if legacy_worker.is_some() {
@@ -75,6 +85,10 @@ pub async fn run(
 
     let active: ActiveLeases = Arc::new(Mutex::new(HashMap::new()));
     let grants = Arc::new(RedispatchGuard::new());
+
+    // The server must have processed every subscription before anything advertises this worker.
+    confirm_subscribed(&client).await?;
+    let _ = _intake_ready.send(());
 
     info!("worker ready");
 
@@ -212,6 +226,21 @@ pub async fn run(
         }
     }
 
+    Ok(())
+}
+
+/// Returns once the server has processed every subscription `client` made so far. `Client::flush` only writes the
+/// client's buffer to the socket, so a message another connection publishes right after it can still beat a
+/// SUBSCRIBE and be lost. The server reads one connection's commands in order, so hearing back a message the client
+/// publishes to itself means the subscriptions made before it are in place.
+async fn confirm_subscribed(client: &Client) -> anyhow::Result<()> {
+    let sync = client.new_inbox();
+    let mut echoed = client.subscribe(sync.clone()).await?;
+    client.publish(sync, Bytes::new()).await?;
+    echoed
+        .next()
+        .await
+        .ok_or_else(|| anyhow::anyhow!("the connection closed before the server confirmed the intake subscriptions"))?;
     Ok(())
 }
 

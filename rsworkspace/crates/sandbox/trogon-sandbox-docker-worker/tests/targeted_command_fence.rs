@@ -331,7 +331,7 @@ async fn replaced_fence_refuses_fresh_assigned_commands_and_restart_but_preserve
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::LocalDocker))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker =
         targeted_process_support::worker_with_supervisor(&nats, &state, &owner, &signer, Some(Path::new(&supervisor)))?;
     let mut assignment = None;

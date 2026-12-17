@@ -22,6 +22,7 @@ export default async () => {
   const releaseNotes = await readReleaseNotes(rootDir);
   const productItems = [
     { text: "Overview", link: "/product/" },
+    { text: "From Atlas to production", link: "/journey" },
     ...(await readProductAreaRecords(rootDir)).map(toProductNavItem),
   ];
 
@@ -52,7 +53,7 @@ export default async () => {
         provider: "local",
       },
       nav: [
-        { text: "Product", activeMatch: "^/product/", items: productItems },
+        { text: "Product", activeMatch: "^/(product/|journey$)", items: productItems },
         { text: "Stack", link: "/stack" },
         { text: "Releases", link: "/releases/" },
         {

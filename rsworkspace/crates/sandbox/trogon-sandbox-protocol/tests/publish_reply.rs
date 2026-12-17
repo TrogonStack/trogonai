@@ -25,7 +25,7 @@ async fn a_value_is_published_as_json_on_the_reply_subject() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let client = server.client().await;
     let mut replies = client.subscribe("reply.json").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     publish_json(&client, Subject::from("reply.json"), &vec![1, 2, 3], "test").await;
     let message = tokio::time::timeout(Duration::from_secs(5), replies.next())
         .await?
@@ -39,7 +39,7 @@ async fn a_value_that_cannot_be_encoded_publishes_nothing() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let client = server.client().await;
     let mut replies = client.subscribe("reply.unencodable").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     publish_json(&client, Subject::from("reply.unencodable"), &Unencodable, "test").await;
     client.flush().await?;
     assert!(
@@ -55,7 +55,7 @@ async fn a_body_larger_than_the_server_accepts_publishes_nothing() -> TestResult
     let server = JetStreamTestServer::start().await;
     let client = server.client().await;
     let mut replies = client.subscribe("reply.oversize").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let body = Bytes::from(vec![0; client.server_info().max_payload + 1]);
     publish_body(&client, Subject::from("reply.oversize"), body, "test").await;
     client.flush().await?;

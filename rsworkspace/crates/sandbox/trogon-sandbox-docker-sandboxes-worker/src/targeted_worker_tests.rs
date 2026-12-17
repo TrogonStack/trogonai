@@ -180,7 +180,7 @@ async fn targeted_worker_creates_runs_and_releases_a_docker_sandbox() -> TestRes
     let nats = format!("nats://{}", server.address());
     let client = async_nats::connect(&nats).await?;
     let mut beats = client.subscribe(subjects::worker_heartbeat_filter(KIND)).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let mock = MockServer::start().await;
     mount_docker(&mock).await;
     let state = tempfile::tempdir()?;

@@ -74,10 +74,7 @@ impl BrokerCore {
                 let _ = self.snapshot_pins.unpin(&lease_id).await;
                 let _ = self.resolved_digests.clear(&lease_id).await;
                 return match self.idempotency.get_attempt(&record.tenant, &key).await {
-                    Ok(Some(existing)) => match self.check_existing_guest(&request, &existing).await {
-                        Ok(()) => self.reuse_attempt_response(&request, existing).await,
-                        Err(denied) => denied,
-                    },
+                    Ok(Some(existing)) => self.reuse_attempt_response(&request, existing).await,
                     _ => LeaseResponse::Denied(LeaseError::Backend {
                         message: "request attempt changed while reserving it; retry".into(),
                     }),

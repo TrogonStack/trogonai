@@ -93,7 +93,7 @@ async fn first_heartbeat(nats: &Nats, mut command: Command) -> Boxed<(Child, Wor
     let mut beats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Modal))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let child = command.spawn()?;
     let beat = tokio::time::timeout(WAIT, beats.next()).await?.ok_or("no heartbeat")?;
     Ok((child, serde_json::from_slice(&beat.payload)?))

@@ -219,7 +219,7 @@ async fn answer_exports(
     nats: &async_nats::Client,
 ) -> Result<Arc<AtomicUsize>, Box<dyn std::error::Error + Send + Sync>> {
     let mut requests = nats.subscribe(worker_snapshot_export(&WorkerId::new(WORKER)?)).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(nats).await?;
     let count = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&count);
     let worker_nats = nats.clone();

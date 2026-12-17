@@ -151,7 +151,7 @@ async fn invalid_egress_endpoints_are_refused_before_any_dispatch() -> anyhow::R
     let result = async {
         let (client, _) = egress_probe_support::nats(&mut children, directory.path()).await?;
         let mut effects = client.subscribe("sandbox.>").await?;
-        client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&client).await?;
         let ledger = GrantLedger::default();
         let mut target = Target::new(client.clone(), ProviderKind::LocalDocker).with_grant_ledger(ledger.clone());
         let check = denied_connect_check()?;

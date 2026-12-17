@@ -137,7 +137,7 @@ async fn terminals_publish_their_frames_over_nats() -> TestResult {
         .client
         .subscribe(trogon_sandbox_protocol::subjects::terminal_output(&id))
         .await?;
-    h.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&h.client).await?;
     let reply = h
         .call_raw("terminal", "l1", serde_json::from_slice(&open("l1", "t1"))?)
         .await?;

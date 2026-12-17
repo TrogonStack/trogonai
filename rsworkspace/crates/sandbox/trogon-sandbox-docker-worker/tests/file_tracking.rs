@@ -194,7 +194,7 @@ async fn a_watch_overflow_lands_on_the_lease_evidence_subject() -> TestResult {
     let mut evidence = nats
         .subscribe(trogon_sandbox_protocol::subjects::file_watch_overflow_evidence(&lease))
         .await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
     provider.lease(&bare_lease_request()?, &lease).await?;
     sh(&provider, &lease, "mkdir -p /work").await?;
 

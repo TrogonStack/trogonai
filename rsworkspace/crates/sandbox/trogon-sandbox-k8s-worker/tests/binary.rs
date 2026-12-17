@@ -114,7 +114,7 @@ async fn serve(command: &mut Command, nats: &JetStreamTestServer) -> Boxed<(Chil
     let mut beats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::K8sMicroVm))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let child = command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -614,7 +614,7 @@ async fn a_targeted_cleanup_ends_the_lease_terminals_before_reclaiming_its_resou
     cluster.script(ExecScript::new(".sbx-term-term-1").hold());
     let terminal = trogon_sandbox_contract::TerminalId::new("term-1")?;
     let mut output = api.client.subscribe(subjects::terminal_output(&terminal)).await?;
-    api.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&api.client).await?;
     let opened = api
         .verb(
             subjects::provider_terminal(ProviderKind::K8sMicroVm, &LeaseId::new("lease-t")),
@@ -768,7 +768,7 @@ async fn a_restart_reports_the_attempt_it_lost_on_its_authority_check() -> TestR
         .client
         .subscribe(subjects::worker_authority_check(&api.worker))
         .await?;
-    api.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&api.client).await?;
 
     let (child, _) = serve(&mut command, &nats).await?;
 

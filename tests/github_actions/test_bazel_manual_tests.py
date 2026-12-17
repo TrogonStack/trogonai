@@ -139,6 +139,45 @@ workspace_crate(
                 [['test', '-p', 'example', '--all-features', '--lib', '--', '--test-threads=1', 'terminal_session_pty_tests']],
             )
 
+    def test_known_flags_and_equals_skip_preserve_ignored_execution(self):
+        filters = ['slow_a', 'terminal_session_pty_tests', '']
+        cases = [
+            ['--include-ignored', '--skip=slow_a', '--skip', filters[1], '--nocapture', '--skip='],
+            ['--skip', filters[0], '--skip=' + filters[1], '--skip=', '--nocapture', '--include-ignored'],
+            ['--nocapture', '--skip=slow_a', '--skip=' + filters[1], '--skip', '', '--include-ignored'],
+        ]
+        for arguments in cases:
+            with self.subTest(arguments=arguments):
+                completed, calls = self.run_task({
+                    'flag_only': 'workspace_crate(unit_test_args = ["--include-ignored", "--nocapture"])',
+                    'mixed': f'workspace_crate(unit_test_args = {json.dumps(arguments)})',
+                })
+                self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+                self.assertEqual(len(calls), len(filters))
+                for call, name in zip(calls, filters):
+                    self.assertEqual(call[:6], ['test', '-p', 'mixed', '--all-features', '--lib', '--'])
+                    expected = [name, '--include-ignored']
+                    if 'pty' in name:
+                        expected.append('--test-threads=1')
+                    self.assertCountEqual(call[6:], expected)
+
+    def test_equals_skip_without_flags_preserves_all_filters(self):
+        completed, calls = self.run_task({
+            'example': 'workspace_crate(unit_test_args = ["--skip=first", "--skip", "second", "--skip="])',
+        })
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertEqual(
+            calls,
+            [['test', '-p', 'example', '--all-features', '--lib', '--', name] for name in ['first', 'second', '']],
+        )
+
+    def test_a_bare_value_no_skip_claims_fails_the_task(self):
+        completed, calls = self.run_task({
+            'stray': 'workspace_crate(unit_test_args = ["--nocapture", "orphan", "--skip", "slow_a"])',
+        })
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn('unsupported option: orphan', completed.stdout + completed.stderr)
+        self.assertEqual(calls, [])
 
     def run_task(self, builds):
         with tempfile.TemporaryDirectory(prefix='bazel-manual-tests-') as temporary:
@@ -227,6 +266,11 @@ workspace_crate(
     def test_unknown_malformed_and_nonliteral_unit_args_fail_before_cargo(self):
         expressions = {
             'unknown_option': '["--unknown"]',
+            'nocapture_with_equals_value': '["--nocapture=true"]',
+            'nocapture_with_separate_value': '["--nocapture", "true"]',
+            'equals_skip_followed_by_option': '["--skip=--include-ignored"]',
+            'equals_skip_followed_by_short_option': '["--skip=-q"]',
+            'equals_skip_with_stray_value': '["--skip=kept", "orphan"]',
             'include_with_equals_value': '["--include-ignored=true"]',
             'include_with_separate_value': '["--include-ignored", "true"]',
             'dangling_skip': '["--skip"]',

@@ -136,7 +136,7 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
         snapshot = Some(snapshot::SnapshotFixture::prepare(&docker, &mut native, &owner).await?);
         let snapshot = snapshot.as_mut().context("fixture state not prepared")?;
         let mut heartbeats = nats.client.subscribe(trogon_sandbox_protocol::subjects::worker_heartbeat_filter(ProviderKind::LocalDocker)).await?;
-        nats.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
         worker = Some(Worker::start(&nats, &directory.path().join("state"), &owner, &signer, &snapshot.reference.registry)?);
         let message = tokio::time::timeout(Duration::from_secs(15), heartbeats.next()).await?.context("actual warm worker heartbeat absent")?;
         let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;

@@ -14,6 +14,26 @@ async fn ordinary_retry_preserves_expired_current_record_and_denies() -> TestRes
     Ok(())
 }
 
+/// A paused lease keeps its reap time in `deadline` and can still resume, so
+/// a retry past that time is told the lease is not running, not that its key
+/// is spent.
+#[tokio::test]
+async fn ordinary_retry_of_a_paused_lease_past_its_reap_time_keeps_the_key() -> TestResult {
+    let fixture = OrdinaryJournalFixture::new().await?;
+    let mut paused = fixture.journal.clone();
+    paused.status = LeaseStatus::Paused;
+    paused.deadline = SystemTime::UNIX_EPOCH;
+    fixture.core.active_leases.put(&paused).await?;
+    let response = fixture.retry_preserving(&paused).await?;
+    assert_eq!(
+        response,
+        LeaseResponse::Denied(LeaseError::LeaseNotRunning {
+            lease_id: paused.lease_id.clone()
+        })
+    );
+    Ok(())
+}
+
 async fn expire_journal(fixture: &mut OrdinaryJournalFixture) -> anyhow::Result<()> {
     let original = fixture.journal.clone();
     fixture.journal.deadline = SystemTime::UNIX_EPOCH;

@@ -130,10 +130,17 @@ async fn stopped_or_withdrawn_projection_is_not_revived_by_a_strict_retry() -> T
             stopped.status = LeaseStatus::Released;
             core.active_leases.put(&stopped).await?;
         }
-        assert!(matches!(
-            core.handle_lease_request(request).await,
-            LeaseResponse::Denied(_)
-        ));
+        let response = core.handle_lease_request(request).await;
+        if withdrawn {
+            assert!(matches!(response, LeaseResponse::Denied(_)), "{response:?}");
+        } else {
+            assert_eq!(
+                response,
+                LeaseResponse::Denied(LeaseError::IdempotencyKeyLeaseEnded {
+                    lease_id: record.lease_id.clone()
+                })
+            );
+        }
         let current = core.active_leases.get(&record.lease_id).await?;
         if withdrawn {
             assert!(current.is_none(), "strict retry must not recreate a withdrawn lease");
@@ -141,6 +148,31 @@ async fn stopped_or_withdrawn_projection_is_not_revived_by_a_strict_retry() -> T
             assert_eq!(current.ok_or("stopped record missing")?.status, LeaseStatus::Released);
         }
     }
+    Ok(())
+}
+
+/// #2899: a strict retry of a cancelled lease learns its key is spent, not
+/// that no worker fits.
+#[tokio::test]
+async fn strict_retry_of_a_released_journal_reports_the_key_spent() -> TestResult {
+    let (core, mut request, record) = fixture(Some(true), GuestExecutionMode::Wasm, true).await?;
+    strict(&mut request);
+    let mut released = record.clone();
+    released.status = LeaseStatus::Released;
+    assert!(
+        core.idempotency
+            .replace_attempt(&record.tenant, &request.idempotency_key, &record, &released)
+            .await?
+    );
+    core.active_leases.delete(&record.lease_id).await?;
+
+    assert_eq!(
+        core.handle_lease_request(request).await,
+        LeaseResponse::Denied(LeaseError::IdempotencyKeyLeaseEnded {
+            lease_id: record.lease_id.clone()
+        })
+    );
+    assert!(core.active_leases.get(&record.lease_id).await?.is_none());
     Ok(())
 }
 
@@ -176,10 +208,18 @@ async fn strict_retry_never_overwrites_current_owner_or_expired_state() -> TestR
             _ => unreachable!(),
         }
         core.active_leases.put(&current).await?;
-        assert!(
-            matches!(core.handle_lease_request(request).await, LeaseResponse::Denied(_)),
-            "{change}"
-        );
+        let response = core.handle_lease_request(request).await;
+        if matches!(change, "expired" | "terminal") {
+            assert_eq!(
+                response,
+                LeaseResponse::Denied(LeaseError::IdempotencyKeyLeaseEnded {
+                    lease_id: record.lease_id.clone()
+                }),
+                "{change}"
+            );
+        } else {
+            assert!(matches!(response, LeaseResponse::Denied(_)), "{change}");
+        }
         assert_eq!(
             core.active_leases.get(&record.lease_id).await?,
             Some(current),

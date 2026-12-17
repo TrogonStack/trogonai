@@ -242,12 +242,19 @@ impl BrokerCore {
             None => self.await_operation(&operations, &tenant, &operation_id).await,
         };
         match outcome {
-            Ok((_, OperationResult::Granted(mut grant))) => {
-                if replay {
-                    grant.created = LeaseCreation::Existing;
+            Ok((_, OperationResult::Granted(grant))) => {
+                let response = if replay {
+                    self.replay_cached_grant(grant).await
+                } else {
+                    LeaseResponse::Granted(grant)
+                };
+                match response {
+                    LeaseResponse::Granted(mut grant) => {
+                        grant.operation_id = Some(operation_id);
+                        LeaseResponse::Granted(grant)
+                    }
+                    other => other,
                 }
-                grant.operation_id = Some(operation_id);
-                LeaseResponse::Granted(grant)
             }
             Ok((_, other)) => LeaseResponse::Denied(unexpected_result(&other)),
             Err(error) => LeaseResponse::Denied(error),

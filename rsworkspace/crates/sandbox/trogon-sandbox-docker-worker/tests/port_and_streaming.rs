@@ -274,7 +274,7 @@ async fn exit_marker_of_streamed(
             subjects::evidence_command_exit_suffix(&ExecutionId::new("*"))
         ))
         .await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
 
     let execution_id = provider
         .run_command_for_lease_detached(

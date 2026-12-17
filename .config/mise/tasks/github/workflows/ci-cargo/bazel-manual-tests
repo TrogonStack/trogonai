@@ -4,7 +4,10 @@
 
 Each crate's BUILD.bazel tags `manual` the integration tests Bazel cannot run
 (trybuild, nested cargo builds, files outside the package) and passes `--skip`
-for unit tests it cannot run. Libtest matches a `--skip` value as a substring,
+for unit tests it cannot run. Both `--skip name` and `--skip=name` are supported.
+`--include-ignored` reaches every skipped filter in its argument block;
+`--nocapture` affects only output and names no additional test to run. Unknown
+options and unclaimed values fail the task. Libtest matches a skip value as a substring,
 so each one is re-run here as a filter of its own that must pass at least one
 test; a whole module (`terminal_session::tests::`) is a valid skip. Reading
 that list from the BUILD files instead of keeping a copy here means a test that
@@ -98,14 +101,20 @@ def skipped_unit_tests(text):
                     sys.exit("unit_test_args repeats --include-ignored")
                 include_ignored = True
                 index += 1
-            elif flag == "--skip":
-                if index + 1 == len(arguments):
-                    sys.exit("unit_test_args has a dangling --skip")
-                name = arguments[index + 1]
+            elif flag == "--nocapture":
+                index += 1
+            elif flag == "--skip" or flag.startswith("--skip="):
+                if flag == "--skip":
+                    if index + 1 == len(arguments):
+                        sys.exit("unit_test_args has a dangling --skip")
+                    name = arguments[index + 1]
+                    index += 2
+                else:
+                    name = flag.removeprefix("--skip=")
+                    index += 1
                 if name.startswith("-"):
                     sys.exit(f"unit_test_args --skip value looks like an option: {name}")
                 names.append(name)
-                index += 2
             else:
                 sys.exit(f"unit_test_args holds an unsupported option: {flag}")
         skipped.extend((name, include_ignored) for name in names)

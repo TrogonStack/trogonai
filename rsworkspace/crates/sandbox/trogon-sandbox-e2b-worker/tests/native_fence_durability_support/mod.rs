@@ -86,7 +86,7 @@ impl Fixture {
             .client
             .subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b))
             .await?;
-        nats.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
         let worker = worker_process_support::worker_with_epoch_mode(
             &nats.url,
             &api.url,

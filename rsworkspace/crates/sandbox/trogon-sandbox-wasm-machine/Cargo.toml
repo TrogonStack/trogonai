@@ -3,9 +3,9 @@ name = "trogon-sandbox-wasm-machine"
 default-run = "trogon-sandbox-wasm-machine"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 publish = false
 description = "Bounded core WebAssembly machine host for sandbox workers"
-license = "Apache-2.0"
 
 [lints]
 workspace = true
