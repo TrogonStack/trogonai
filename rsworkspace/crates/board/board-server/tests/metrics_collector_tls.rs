@@ -13,6 +13,8 @@ use tokio::sync::mpsc;
 use trogon_semconv::metric::{BOARD_RPC_REQUESTS, build_board_rpc_requests};
 use trogon_std::env::{InMemoryEnv, ReadEnv as _, SystemEnv};
 
+const METRICS_INITIALIZED: &str = "board metrics initialized";
+
 struct PrivateCollector {
     endpoint: String,
     ca: String,
@@ -59,7 +61,12 @@ async fn export_in_child(endpoint: &str, certificate: &[(&str, &OsStr)]) -> Resu
     Ok(tokio::task::spawn_blocking(move || {
         let mut command = Command::new(executable);
         command
-            .args(["--exact", "export_metrics_in_isolated_process", "--ignored"])
+            .args([
+                "--exact",
+                "export_metrics_in_isolated_process",
+                "--ignored",
+                "--nocapture",
+            ])
             .env_clear()
             .env("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", endpoint)
             .env("OTEL_EXPORTER_OTLP_METRICS_PROTOCOL", "http/protobuf")
@@ -148,8 +155,13 @@ async fn a_bundle_path_that_is_not_utf8_is_still_read() -> Result<()> {
 async fn a_collector_behind_a_private_ca_is_refused_without_its_bundle() -> Result<()> {
     let mut collector = private_collector().await?;
 
-    export_in_child(&collector.endpoint, &[]).await?;
+    let child = export_in_child(&collector.endpoint, &[]).await?;
 
+    assert!(
+        String::from_utf8_lossy(&child.stdout).contains(METRICS_INITIALIZED),
+        "metrics must initialize before the export is refused: {}",
+        String::from_utf8_lossy(&child.stderr)
+    );
     assert!(collector.received.try_recv().is_err());
     Ok(())
 }
@@ -186,6 +198,7 @@ fn a_missing_collector_bundle_is_rejected() {
 #[ignore = "Runs in a subprocess to isolate the OpenTelemetry environment"]
 fn export_metrics_in_isolated_process() -> Result<()> {
     let provider = board_server::telemetry::init_metrics()?.context("the metrics endpoint should enable export")?;
+    println!("{METRICS_INITIALIZED}");
     build_board_rpc_requests(&provider.meter("trogonai-board")).add(1, &[]);
     provider.shutdown()?;
     Ok(())
