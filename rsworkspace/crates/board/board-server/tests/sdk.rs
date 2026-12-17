@@ -103,11 +103,13 @@ mod vercel_watchers_tests;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_client::trogonai::board::v1 as api;
 use board_domain::board::{AccessContext, Permission, Principal};
 use board_runtime::{Store, access::Caller};
 use board_server::{Gateway, auth::Authority};
 use connectrpc::{ConnectError, ErrorCode, Protocol};
+use sha2::{Digest as _, Sha256};
 use ulid::Ulid;
 
 #[path = "sdk/thread_search.rs"]
@@ -194,8 +196,6 @@ impl Authority for TestAuthority {
         session: &board_server::sign_in::SessionId,
         profile: Option<&str>,
     ) -> Result<Caller, ConnectError> {
-        use base64::Engine as _;
-        use sha2::Digest as _;
         let token = [
             self.owner.clone(),
             self.observer.clone(),
@@ -204,10 +204,7 @@ impl Authority for TestAuthority {
             self.project_credential("production"),
         ]
         .into_iter()
-        .find(|token| {
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(token.as_bytes()))
-                == session.as_str()
-        })
+        .find(|token| URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes())) == session.as_str())
         .ok_or_else(|| ConnectError::new(ErrorCode::Unauthenticated, "browser session expired or unknown"))?;
         self.caller(store, board, &token, profile).await
     }
