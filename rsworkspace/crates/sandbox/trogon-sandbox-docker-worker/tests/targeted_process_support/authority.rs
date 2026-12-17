@@ -187,7 +187,7 @@ pub(super) async fn ordinary_cleanup_control(
         matches!(response, trogon_sandbox_contract::RunCommandResponse::Completed(ref output)
         if output.exit_code == 0 && output.stdout == b"lease-cleanup-control" && output.stderr.is_empty()
             && output.timed_out.is_within_deadline() && output.truncated.is_complete()),
-        "healthy assigned ordinary native control failed"
+        "healthy assigned ordinary native control failed: {response:?}"
     );
     Ok(())
 }
@@ -264,7 +264,7 @@ pub(super) async fn snapshot_command_control(
         matches!(response, trogon_sandbox_contract::RunCommandResponse::Completed(ref output)
         if output.exit_code == 0 && output.stdout == b"valid-snapshot-control" && output.stderr.is_empty()
             && output.timed_out.is_within_deadline() && output.truncated.is_complete()),
-        "valid snapshot ordinary native command control failed"
+        "valid snapshot ordinary native command control failed: {response:?}"
     );
     Ok(())
 }
@@ -295,7 +295,7 @@ pub(super) async fn rollback_effect_barrier(
         matches!(response, trogon_sandbox_contract::RunCommandResponse::Completed(ref output)
         if output.exit_code == 0 && output.stdout == marker.as_bytes() && output.stderr.is_empty()
             && output.timed_out.is_within_deadline() && output.truncated.is_complete()),
-        "owned effect barrier ordinary command failed"
+        "owned effect barrier ordinary command failed: {response:?}"
     );
     effects.wait_for_barrier(&marker).await
 }

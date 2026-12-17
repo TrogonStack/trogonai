@@ -177,7 +177,7 @@ pub async fn command(
     let request: RunCommandRequest = serde_json::from_value(serde_json::json!({
         "lease_id": assigned.lease_id, "command": ["node", "-e", script], "timeout_seconds": 5, "max_output_bytes": 4096
     }))?;
-    let reply: RunCommandResponse = rpc(
+    let response: RunCommandResponse = rpc(
         nats,
         signer,
         assigned,
@@ -187,9 +187,9 @@ pub async fn command(
     )
     .await?;
     ensure!(
-        matches!(reply, RunCommandResponse::Completed(ref output)
+        matches!(response, RunCommandResponse::Completed(ref output)
         if output.exit_code == 0 && output.stdout == expected && output.stderr.is_empty() && output.timed_out.is_within_deadline() && output.truncated.is_complete()),
-        "warm assignment exact ordinary command control failed"
+        "warm assignment exact ordinary command control failed: {response:?}"
     );
     Ok(())
 }
