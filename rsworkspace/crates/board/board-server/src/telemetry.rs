@@ -10,7 +10,7 @@ use opentelemetry_sdk::{
     metrics::SdkMeterProvider,
     resource::{EnvResourceDetector, TelemetryResourceDetector},
 };
-use std::{future::Future, sync::LazyLock, time::Duration};
+use std::{future::Future, path::PathBuf, sync::LazyLock, time::Duration};
 use trogon_semconv::attribute::{OPERATION, OUTCOME, SERVICE_NAMESPACE};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
@@ -64,14 +64,13 @@ impl CollectorRoots {
 
     fn from_env(env: &impl ReadEnv) -> anyhow::Result<Option<Self>> {
         let Some((variable, path)) = CERTIFICATE_VARIABLES.iter().find_map(|variable| {
-            env.var(variable)
-                .ok()
-                .filter(|path| !path.trim().is_empty())
-                .map(|path| (*variable, path))
+            env.var_os(variable)
+                .filter(|path| path.to_str().is_none_or(|path| !path.trim().is_empty()))
+                .map(|path| (*variable, PathBuf::from(path)))
         }) else {
             return Ok(None);
         };
-        let pem = std::fs::read(&path).with_context(|| format!("read {variable} at {path}"))?;
+        let pem = std::fs::read(&path).with_context(|| format!("read {variable} at {}", path.display()))?;
         Self::from_pem(&pem)
             .with_context(|| format!("parse {variable}"))
             .map(Some)
