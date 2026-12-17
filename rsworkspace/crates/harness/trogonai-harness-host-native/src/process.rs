@@ -513,6 +513,12 @@ impl NativeProcessSpawn {
                 {
                     signal_leader(leader, Escalation::Told);
                     natural = Some(NaturalDrain::default());
+                    // The drain's byte budget is for what the command left in
+                    // its pipes. Everything read while it ran is already
+                    // spent, so counting it would end the drain after one
+                    // poll for any command that wrote past the budget, and
+                    // drop whatever a reader had yet to pick up.
+                    read = outlet.read();
                 }
                 if let Some(drain) = natural.as_mut() {
                     let stopping = cancel.is_cancelled() || dropped.load(Ordering::Acquire);
