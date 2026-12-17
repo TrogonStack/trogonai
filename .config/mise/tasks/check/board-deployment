@@ -53,6 +53,16 @@ assert_manifest '
     (.valueFrom.secretKeyRef.name == "existing-board-spicedb" and
     .valueFrom.secretKeyRef.key == "service-token")))
 ' "${work}/default.yaml"
+# The pasted-token browser path is local development only (ADR 0018). An explicit empty entry overrides the same name
+# from envFrom, so neither the chart ConfigMap nor an extraEnvFrom source can turn it on.
+assert_browser_token_entry_off() {
+  assert_manifest '
+    select(.kind == "Deployment") | .spec.template.spec.containers[0] | (
+    ([.env[] | select(.name == "BOARD_BROWSER_TOKEN_ENTRY")] | length) == 1 and
+    (.env[] | select(.name == "BOARD_BROWSER_TOKEN_ENTRY") | (.value == "" and has("valueFrom") == false)))
+  ' "$1"
+}
+assert_browser_token_entry_off "${work}/default.yaml"
 
 assert_manifest '
   select(.kind == "ConfigMap") | .data | (
@@ -151,6 +161,7 @@ assert_manifest '
   (.spec.containers[0].volumeMounts[] | select(.name == "proxy-config") | .mountPath == "/etc/board-proxy") and
   .spec.containers[1].name == "egress-proxy")
 ' "${work}/extras-rendered.yaml"
+assert_browser_token_entry_off "${work}/extras-rendered.yaml"
 
 helm template ci "${chart}" -f "${values}" --set board.telemetry=null > "${work}/without-telemetry.yaml"
 assert_manifest '

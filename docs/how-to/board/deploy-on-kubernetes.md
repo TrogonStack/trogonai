@@ -166,8 +166,10 @@ refuses to render with only some of them. `sessionLifetimeSeconds` accepts
 `client_secret_post` when the client is registered for only one of them.
 
 Without browser sign-in, the deployed pages offer no browser access. The
-local development token field is not a chart setting, and the chart refuses
-`BOARD_BROWSER_TOKEN_ENTRY` in `extraEnv`; see
+local development token field is not a chart setting. The chart refuses
+`BOARD_BROWSER_TOKEN_ENTRY` in `extraEnv`, and it sets that variable to an
+empty value on the container, which turns the field off and overrides any
+ConfigMap or Secret in `extraEnvFrom` that names it; see
 [ADR#0018](../../adr/0018-connectrpc-gateway-for-browser-product-surfaces.md).
 
 ### Route outbound requests through a proxy
