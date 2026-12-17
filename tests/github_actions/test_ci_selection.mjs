@@ -228,6 +228,26 @@ test('workflow and action steps each run one task owned by that workflow or acti
   assert.equal(fs.existsSync(path.join(root, '.config/mise/tasks/github-actions')), false);
 });
 
+test('the Cargo-only matrix runs every shard of the manual tests task and no other', () => {
+  const task = fs.readFileSync(path.join(root, '.config/mise/tasks/github/workflows/ci-cargo/bazel-manual-tests'), 'utf8');
+  const shards = [...task.match(/^SHARDS = \{\n([\s\S]*?)^\}/m)[1].matchAll(/^    "([^"]+)":/gm)].map((match) => match[1]);
+  assert.ok(shards.length > 0);
+  const { jobs } = load('.github/workflows/ci-cargo.yml');
+  assert.deepEqual([...jobs['manual-tests'].strategy.matrix.shard].sort(), [...shards, 'rest'].sort());
+});
+
+test('every Cargo-only job that loads the Wasm components verifies their provenance first', () => {
+  const { jobs } = load('.github/workflows/ci-cargo.yml');
+  for (const id of ['component-tests', 'manual-tests', 'demo']) {
+    assert.equal(jobs[id].needs, 'wasm-components', id);
+    const runs = jobs[id].steps.map((step) => step.run ?? '');
+    const verify = runs.findIndex((run) => run.endsWith('ci-cargo:verify-component-provenance'));
+    const download = jobs[id].steps.findIndex((step) => step.uses?.startsWith('actions/download-artifact@'));
+    const tests = runs.findIndex((run) => /ci-cargo:(component-tests|bazel-manual-tests|demo)$/.test(run));
+    assert.ok(download >= 0 && download < verify && verify < tests, id);
+  }
+});
+
 test('InstaBox teardown preserves state until each ownership sweep succeeds', (t) => {
   const runnerTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'instabox-recovery-'));
   t.after(() => fs.rmSync(runnerTemp, { recursive: true, force: true }));
