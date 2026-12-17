@@ -21,10 +21,12 @@ use a2a_auth_callout::{
 };
 use anyhow::Context as _;
 
-pub use config::{ClientId, ClientSecret, PublicUrl, SessionLifetime, SignInConfig, SignInConfigError};
+pub use config::{
+    ClientAuthentication, ClientId, ClientSecret, PublicUrl, SessionLifetime, SignInConfig, SignInConfigError,
+};
 pub(crate) use cookies::has_session;
 pub use cookies::{session_id, session_tag_matches};
-pub use provider::{ClientAuthentication, ExchangeError, ProviderError, ProviderMetadata};
+pub use provider::{ExchangeError, ProviderError, ProviderMetadata};
 pub use return_to::ReturnTo;
 pub use routes::{BrowserSignIn, SignInSetup};
 pub use secrets::SessionId;
@@ -44,7 +46,7 @@ impl BrowserSignIn {
         let client_secret = ClientSecret::parse(&contents)?;
         let issuer = OidcIssuerUrl::parse(issuer)?;
         let http = provider::http_client()?;
-        let provider = ProviderMetadata::discover(&http, &issuer).await?;
+        let provider = ProviderMetadata::discover(&http, &issuer, config.token_auth_method).await?;
         let id_tokens = JwksOidcVerifier::discover(issuer.clone(), vec![config.client_id.as_str().to_owned()]).await?;
         let sign_in = Self::open(
             js,

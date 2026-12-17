@@ -163,6 +163,14 @@
               "type": "integer",
               "minimum": 300,
               "maximum": 604800
+            },
+            "tokenAuthMethod": {
+              "type": "string",
+              "enum": [
+                "",
+                "client_secret_basic",
+                "client_secret_post"
+              ]
             }
           }
         },

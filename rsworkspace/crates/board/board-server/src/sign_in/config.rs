@@ -3,8 +3,8 @@ use std::{fmt, path::PathBuf, time::Duration};
 use trogon_std::env::{ReadEnv, non_blank_var};
 
 use super::constants::{
-    CALLBACK_PATH, CLIENT_ID, CLIENT_SECRET_FILE, DEFAULT_SESSION_LIFETIME, MAX_SESSION_LIFETIME, MIN_SESSION_LIFETIME,
-    PUBLIC_URL, SESSION_LIFETIME_SECS,
+    CALLBACK_PATH, CLIENT_ID, CLIENT_SECRET_BASIC, CLIENT_SECRET_FILE, CLIENT_SECRET_POST, DEFAULT_SESSION_LIFETIME,
+    MAX_SESSION_LIFETIME, MIN_SESSION_LIFETIME, PUBLIC_URL, SESSION_LIFETIME_SECS, TOKEN_AUTH_METHOD,
 };
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -23,6 +23,33 @@ pub enum SignInConfigError {
         MAX_SESSION_LIFETIME.as_secs()
     )]
     SessionLifetime,
+    #[error("{TOKEN_AUTH_METHOD} must be {CLIENT_SECRET_BASIC} or {CLIENT_SECRET_POST}")]
+    TokenAuthMethod,
+}
+
+/// How Board presents its client credentials at the token endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientAuthentication {
+    Basic,
+    Post,
+}
+
+impl ClientAuthentication {
+    pub fn parse(raw: &str) -> Result<Self, SignInConfigError> {
+        match raw.trim() {
+            CLIENT_SECRET_BASIC => Ok(Self::Basic),
+            CLIENT_SECRET_POST => Ok(Self::Post),
+            _ => Err(SignInConfigError::TokenAuthMethod),
+        }
+    }
+
+    /// The name RFC 8414 gives this method in `token_endpoint_auth_methods_supported`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Basic => CLIENT_SECRET_BASIC,
+            Self::Post => CLIENT_SECRET_POST,
+        }
+    }
 }
 
 /// The origin browsers use to reach Board. Cookies, redirects and the `Origin` check all derive from it.
@@ -142,6 +169,8 @@ pub struct SignInConfig {
     pub client_id: ClientId,
     pub client_secret_file: PathBuf,
     pub session_lifetime: SessionLifetime,
+    /// The method the client is registered for; `None` lets discovery choose.
+    pub token_auth_method: Option<ClientAuthentication>,
 }
 
 impl SignInConfig {
@@ -170,11 +199,15 @@ impl SignInConfig {
             .map(|raw| SessionLifetime::parse(&raw))
             .transpose()?
             .unwrap_or_default();
+        let token_auth_method = non_blank_var(env, TOKEN_AUTH_METHOD)
+            .map(|raw| ClientAuthentication::parse(&raw))
+            .transpose()?;
         Ok(Some(Self {
             public_url: PublicUrl::parse(&public_url)?,
             client_id: ClientId::parse(&client_id)?,
             client_secret_file: PathBuf::from(secret_file),
             session_lifetime,
+            token_auth_method,
         }))
     }
 }

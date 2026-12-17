@@ -23,12 +23,15 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use trogon_std::env::InMemoryEnv;
 
-use super::config::{ClientId, ClientSecret, PublicUrl, SessionLifetime, SignInConfig, SignInConfigError};
+use super::config::{
+    ClientAuthentication, ClientId, ClientSecret, PublicUrl, SessionLifetime, SignInConfig, SignInConfigError,
+};
 use super::constants::{
-    CLIENT_ID, CLIENT_SECRET_FILE, PUBLIC_URL, SESSION_COOKIE, SESSION_LIFETIME_SECS, TRANSACTION_COOKIE,
+    CLIENT_ID, CLIENT_SECRET_FILE, PUBLIC_URL, SESSION_COOKIE, SESSION_LIFETIME_SECS, TOKEN_AUTH_METHOD,
+    TRANSACTION_COOKIE,
 };
 use super::cookies;
-use super::provider::{ClientAuthentication, ProviderError, ProviderMetadata, http_client};
+use super::provider::{ProviderError, ProviderMetadata, http_client};
 use super::return_to::ReturnTo;
 use super::routes::{BrowserSignIn, SignInSetup};
 use super::secrets::{BindingKey, BrowserBinding, CodeVerifier, Nonce, OAuthState, SessionId};
@@ -260,6 +263,7 @@ fn discovery_refuses_an_idp_without_s256() {
         let error = ProviderMetadata::from_document(
             &issuer(),
             &discovery(json!({"code_challenge_methods_supported": methods})),
+            None,
         );
         assert!(matches!(error, Err(ProviderError::PkceS256)));
     }
@@ -270,7 +274,7 @@ fn discovery_refuses_an_idp_without_s256() {
         .unwrap()
         .remove("code_challenge_methods_supported");
     assert!(matches!(
-        ProviderMetadata::from_document(&issuer(), &serde_json::to_vec(&without).unwrap()),
+        ProviderMetadata::from_document(&issuer(), &serde_json::to_vec(&without).unwrap(), None),
         Err(ProviderError::PkceS256)
     ));
 }
@@ -281,6 +285,7 @@ fn discovery_picks_the_client_authentication_method() {
         ProviderMetadata::from_document(
             &issuer(),
             &discovery(json!({"token_endpoint_auth_methods_supported": methods})),
+            None,
         )
         .map(|m| m.client_authentication())
     };
@@ -293,22 +298,84 @@ fn discovery_picks_the_client_authentication_method() {
         pick(json!(["private_key_jwt"])),
         Err(ProviderError::ClientAuthentication)
     ));
-    let defaulted = ProviderMetadata::from_document(&issuer(), &discovery(json!({}))).unwrap();
+    let defaulted = ProviderMetadata::from_document(&issuer(), &discovery(json!({})), None).unwrap();
     assert_eq!(defaulted.client_authentication(), ClientAuthentication::Basic);
 }
 
 #[test]
+fn a_configured_client_authentication_must_be_advertised() {
+    let pick = |advertised: Value, preferred: ClientAuthentication| {
+        ProviderMetadata::from_document(
+            &issuer(),
+            &discovery(json!({"token_endpoint_auth_methods_supported": advertised})),
+            Some(preferred),
+        )
+        .map(|m| m.client_authentication())
+    };
+    // A client registered for client_secret_post stays on it although the IdP also offers Basic.
+    assert_eq!(
+        pick(
+            json!(["client_secret_basic", "client_secret_post"]),
+            ClientAuthentication::Post
+        )
+        .unwrap(),
+        ClientAuthentication::Post
+    );
+    assert_eq!(
+        pick(
+            json!(["client_secret_basic", "client_secret_post"]),
+            ClientAuthentication::Basic
+        )
+        .unwrap(),
+        ClientAuthentication::Basic
+    );
+    assert!(matches!(
+        pick(json!(["client_secret_basic"]), ClientAuthentication::Post),
+        Err(ProviderError::ClientAuthenticationUnsupported("client_secret_post"))
+    ));
+    // An IdP that lists nothing defaults to Basic, so Post cannot be assumed.
+    assert!(matches!(
+        ProviderMetadata::from_document(&issuer(), &discovery(json!({})), Some(ClientAuthentication::Post)),
+        Err(ProviderError::ClientAuthenticationUnsupported("client_secret_post"))
+    ));
+}
+
+#[test]
+fn the_token_auth_method_is_an_optional_setting() {
+    let vars = [
+        (PUBLIC_URL, "https://board.example.com"),
+        (CLIENT_ID, CLIENT),
+        (CLIENT_SECRET_FILE, "/run/secret"),
+    ];
+    let parse = |method: Option<&str>| {
+        let mut vars = vars.to_vec();
+        if let Some(method) = method {
+            vars.push((TOKEN_AUTH_METHOD, method));
+        }
+        SignInConfig::from_env(&env(&vars)).map(|config| config.unwrap().token_auth_method)
+    };
+    assert_eq!(parse(None), Ok(None));
+    assert_eq!(parse(Some("client_secret_post")), Ok(Some(ClientAuthentication::Post)));
+    assert_eq!(
+        parse(Some("client_secret_basic")),
+        Ok(Some(ClientAuthentication::Basic))
+    );
+    assert_eq!(parse(Some("private_key_jwt")), Err(SignInConfigError::TokenAuthMethod));
+}
+
+#[test]
 fn discovery_requests_only_advertised_scopes() {
-    let metadata = ProviderMetadata::from_document(&issuer(), &discovery(json!({}))).unwrap();
+    let metadata = ProviderMetadata::from_document(&issuer(), &discovery(json!({})), None).unwrap();
     assert_eq!(metadata.scope(), "openid");
     let metadata = ProviderMetadata::from_document(
         &issuer(),
         &discovery(json!({"scopes_supported": ["email", "openid", "groups"]})),
+        None,
     )
     .unwrap();
     assert_eq!(metadata.scope(), "openid email");
     assert!(matches!(
-        ProviderMetadata::from_document(&issuer(), &discovery(json!({"scopes_supported": ["profile"]}))),
+        ProviderMetadata::from_document(&issuer(), &discovery(json!({"scopes_supported": ["profile"]})), None),
         Err(ProviderError::OpenIdScope)
     ));
 }
@@ -318,19 +385,25 @@ fn discovery_rejects_a_foreign_issuer_and_insecure_endpoints() {
     assert!(matches!(
         ProviderMetadata::from_document(
             &issuer(),
-            &discovery(json!({"issuer": "https://other.example.invalid"}))
+            &discovery(json!({"issuer": "https://other.example.invalid"})),
+            None
         ),
         Err(ProviderError::IssuerMismatch)
     ));
     assert!(matches!(
         ProviderMetadata::from_document(
             &issuer(),
-            &discovery(json!({"token_endpoint": "http://idp.example.invalid/token"}))
+            &discovery(json!({"token_endpoint": "http://idp.example.invalid/token"})),
+            None
         ),
         Err(ProviderError::Endpoint("token_endpoint"))
     ));
     assert!(matches!(
-        ProviderMetadata::from_document(&issuer(), &discovery(json!({"response_types_supported": ["id_token"]}))),
+        ProviderMetadata::from_document(
+            &issuer(),
+            &discovery(json!({"response_types_supported": ["id_token"]})),
+            None
+        ),
         Err(ProviderError::CodeFlow)
     ));
 }
@@ -520,6 +593,7 @@ impl Harness {
                 "token_endpoint": format!("{idp_base}/token"),
                 "scopes_supported": ["openid", "profile", "email"],
             })),
+            None,
         )
         .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -160,7 +160,7 @@ assert_manifest '
 assert_manifest '
   select(.kind == "ConfigMap") | .data |
   (has("BOARD_PUBLIC_URL") or has("BOARD_OIDC_CLIENT_ID") or has("BOARD_OIDC_CLIENT_SECRET_FILE") or
-  has("BOARD_SESSION_LIFETIME_SECS")) == false
+  has("BOARD_SESSION_LIFETIME_SECS") or has("BOARD_OIDC_TOKEN_AUTH_METHOD")) == false
 ' "${work}/default.yaml"
 assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec | ([.volumes[] | select(.name == "oidc-client")] | length) == 0
@@ -174,6 +174,7 @@ helm template ci "${chart}" -f "${values}" \
   --set-string board.signIn.clientSecret.existingSecret=existing-board-oidc-client \
   --set-string board.signIn.clientSecret.key=secret \
   --set board.signIn.sessionLifetimeSeconds=3600 \
+  --set-string board.signIn.tokenAuthMethod=client_secret_post \
   > "${work}/sign-in.yaml"
 kubeconform -strict -summary "${work}/sign-in.yaml"
 assert_manifest '
@@ -182,6 +183,7 @@ assert_manifest '
   .BOARD_OIDC_CLIENT_ID == "board-web" and
   .BOARD_OIDC_CLIENT_SECRET_FILE == "/var/run/board/oidc-client/client-secret" and
   .BOARD_SESSION_LIFETIME_SECS == "3600" and
+  .BOARD_OIDC_TOKEN_AUTH_METHOD == "client_secret_post" and
   has("BOARD_OIDC_CLIENT_SECRET") == false)
 ' "${work}/sign-in.yaml"
 assert_manifest '
@@ -273,6 +275,7 @@ reject_values --set-string board.signIn.publicUrl=http://board.example.invalid -
 reject_values --set-string board.signIn.publicUrl=https://board.example.invalid/board \
   --set-string board.signIn.clientId=board-web --set-string board.signIn.clientSecret.existingSecret=existing-board-oidc-client
 reject_values --set board.signIn.sessionLifetimeSeconds=60
+reject_values --set-string board.signIn.tokenAuthMethod=private_key_jwt
 reject_values --set-string board.signIn.clientSecret.value=inline-value
 reject_values --set replicaCount=2
 reject_values --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=board.example.invalid

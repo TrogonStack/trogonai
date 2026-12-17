@@ -4,6 +4,11 @@ pub(crate) const PUBLIC_URL: &str = "BOARD_PUBLIC_URL";
 pub(crate) const CLIENT_ID: &str = "BOARD_OIDC_CLIENT_ID";
 pub(crate) const CLIENT_SECRET_FILE: &str = "BOARD_OIDC_CLIENT_SECRET_FILE";
 pub(crate) const SESSION_LIFETIME_SECS: &str = "BOARD_SESSION_LIFETIME_SECS";
+pub(crate) const TOKEN_AUTH_METHOD: &str = "BOARD_OIDC_TOKEN_AUTH_METHOD";
+
+/// The `token_endpoint_auth_methods_supported` names Board can authenticate with.
+pub(crate) const CLIENT_SECRET_BASIC: &str = "client_secret_basic";
+pub(crate) const CLIENT_SECRET_POST: &str = "client_secret_post";
 
 pub(crate) const LOGIN_PATH: &str = "/auth/login";
 pub(crate) const CALLBACK_PATH: &str = "/auth/callback";

@@ -24,6 +24,9 @@ data:
   BOARD_OIDC_CLIENT_ID: {{ $signIn.clientId | quote }}
   BOARD_OIDC_CLIENT_SECRET_FILE: /var/run/board/oidc-client/client-secret
   BOARD_SESSION_LIFETIME_SECS: {{ $signIn.sessionLifetimeSeconds | quote }}
+  {{- with $signIn.tokenAuthMethod }}
+  BOARD_OIDC_TOKEN_AUTH_METHOD: {{ . | quote }}
+  {{- end }}
   {{- end }}
   BOARD_SPICEDB_ENDPOINT: {{ required "board.spicedb.endpoint is required" .Values.board.spicedb.endpoint | quote }}
   {{- if (.Values.board.spicedb.caSecret | default dict).name }}

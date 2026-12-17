@@ -2,7 +2,7 @@ use a2a_auth_callout::credentials::oidc::OidcIssuerUrl;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 
-use super::config::{ClientId, ClientSecret};
+use super::config::{ClientAuthentication, ClientId, ClientSecret};
 use super::constants::{OUTBOUND_CONNECT_TIMEOUT, OUTBOUND_TIMEOUT};
 use super::secrets::{CodeChallenge, CodeVerifier, Nonce, OAuthState};
 
@@ -22,6 +22,8 @@ pub enum ProviderError {
     PkceS256,
     #[error("the IdP supports neither client_secret_basic nor client_secret_post")]
     ClientAuthentication,
+    #[error("the IdP does not advertise {0} in token_endpoint_auth_methods_supported")]
+    ClientAuthenticationUnsupported(&'static str),
     #[error("the IdP does not advertise the openid scope")]
     OpenIdScope,
 }
@@ -35,12 +37,6 @@ pub enum ExchangeError {
     Refused(reqwest::StatusCode),
     #[error("token endpoint response held no ID token")]
     MissingIdToken,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClientAuthentication {
-    Basic,
-    Post,
 }
 
 #[derive(Deserialize)]
@@ -94,7 +90,12 @@ pub(crate) fn http_client() -> reqwest::Result<reqwest::Client> {
 }
 
 impl ProviderMetadata {
-    pub async fn discover(http: &reqwest::Client, issuer: &OidcIssuerUrl) -> Result<Self, ProviderError> {
+    /// `preferred` is the method the client is registered for; without it the IdP's advertised methods decide.
+    pub async fn discover(
+        http: &reqwest::Client,
+        issuer: &OidcIssuerUrl,
+        preferred: Option<ClientAuthentication>,
+    ) -> Result<Self, ProviderError> {
         let uri = format!(
             "{}/.well-known/openid-configuration",
             issuer.as_str().trim_end_matches('/')
@@ -108,10 +109,14 @@ impl ProviderMetadata {
             .bytes()
             .await
             .map_err(ProviderError::Discovery)?;
-        Self::from_document(issuer, &document)
+        Self::from_document(issuer, &document, preferred)
     }
 
-    pub fn from_document(issuer: &OidcIssuerUrl, document: &[u8]) -> Result<Self, ProviderError> {
+    pub fn from_document(
+        issuer: &OidcIssuerUrl,
+        document: &[u8],
+        preferred: Option<ClientAuthentication>,
+    ) -> Result<Self, ProviderError> {
         let document: DiscoveryDocument = serde_json::from_slice(document).map_err(ProviderError::Document)?;
         if document.issuer != issuer.as_str() {
             return Err(ProviderError::IssuerMismatch);
@@ -129,13 +134,14 @@ impl ProviderMetadata {
         // RFC 8414 makes client_secret_basic the default when the IdP lists nothing.
         let methods = document
             .token_endpoint_auth_methods_supported
-            .unwrap_or_else(|| vec!["client_secret_basic".to_owned()]);
-        let client_authentication = if methods.iter().any(|m| m == "client_secret_basic") {
-            ClientAuthentication::Basic
-        } else if methods.iter().any(|m| m == "client_secret_post") {
-            ClientAuthentication::Post
-        } else {
-            return Err(ProviderError::ClientAuthentication);
+            .unwrap_or_else(|| vec![ClientAuthentication::Basic.as_str().to_owned()]);
+        let advertises = |method: ClientAuthentication| methods.iter().any(|m| m == method.as_str());
+        let client_authentication = match preferred {
+            Some(method) if advertises(method) => method,
+            Some(method) => return Err(ProviderError::ClientAuthenticationUnsupported(method.as_str())),
+            None if advertises(ClientAuthentication::Basic) => ClientAuthentication::Basic,
+            None if advertises(ClientAuthentication::Post) => ClientAuthentication::Post,
+            None => return Err(ProviderError::ClientAuthentication),
         };
         let scope = match document.scopes_supported {
             None => "openid".to_owned(),
@@ -151,6 +157,11 @@ impl ProviderMetadata {
                     .join(" ")
             }
         };
+        tracing::info!(
+            configured = ?preferred.map(ClientAuthentication::as_str),
+            chosen = client_authentication.as_str(),
+            "OIDC token endpoint client authentication"
+        );
         Ok(Self {
             authorization_endpoint: endpoint(&document.authorization_endpoint, "authorization_endpoint")?,
             token_endpoint: endpoint(&document.token_endpoint, "token_endpoint")?,

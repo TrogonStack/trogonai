@@ -26,6 +26,8 @@ board:
       existingSecret: ""
       key: client-secret
     sessionLifetimeSeconds: 28800
+    # Optional: client_secret_basic or client_secret_post, to match how the client is registered.
+    tokenAuthMethod: ""
   spicedb:
     endpoint: ""
     tokenSecret:

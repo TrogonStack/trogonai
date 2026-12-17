@@ -162,7 +162,8 @@ The chart mounts the secret as a file and passes only its path to the
 gateway. Set `publicUrl`, `clientId` and `clientSecret.existingSecret`
 together, or leave all of them empty to keep browser sign-in off; the chart
 refuses to render with only some of them. `sessionLifetimeSeconds` accepts
-300 to 604800.
+300 to 604800. Set `tokenAuthMethod` to `client_secret_basic` or
+`client_secret_post` when the client is registered for only one of them.
 
 ### Route outbound requests through a proxy
 

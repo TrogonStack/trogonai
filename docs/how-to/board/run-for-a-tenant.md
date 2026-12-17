@@ -43,6 +43,7 @@ Set these variables using the service environment or credential manager.
 | `BOARD_PUBLIC_URL` | Origin browsers use to reach the gateway, such as `https://board.example.com`; enables browser sign-in together with the client settings |
 | `BOARD_OIDC_CLIENT_ID` | OIDC client ID the gateway signs browsers in with |
 | `BOARD_OIDC_CLIENT_SECRET_FILE` | Path to a file holding that client's secret |
+| `BOARD_OIDC_TOKEN_AUTH_METHOD` | Optional `client_secret_basic` or `client_secret_post`, to match how the client is registered; the gateway refuses to start when the issuer does not advertise it. Unset uses `client_secret_basic` when the issuer advertises it, otherwise `client_secret_post` |
 | `BOARD_SESSION_LIFETIME_SECS` | Optional absolute browser session lifetime, default `28800` (8 hours), from `300` to `604800` |
 | `BOARD_SPICEDB_ENDPOINT`, `BOARD_SPICEDB_TOKEN` | SpiceDB HTTP endpoint and service credential; the endpoint uses HTTPS unless it is a loopback address |
 | `BOARD_SPICEDB_CA_FILE` | Optional path to a PEM bundle that verifies SpiceDB in addition to the public roots built into the gateway |
@@ -74,7 +75,10 @@ gateway refuses to start with only some of them.
    `client_secret_post` in `token_endpoint_auth_methods_supported`. The
    gateway refuses an issuer without them. An issuer that omits
    `token_endpoint_auth_methods_supported` is treated as supporting
-   `client_secret_basic`, the default RFC 8414 defines.
+   `client_secret_basic`, the default RFC 8414 defines. When the client is
+   registered for one method only, set `BOARD_OIDC_TOKEN_AUTH_METHOD` to it;
+   otherwise the gateway prefers `client_secret_basic` whenever the issuer
+   advertises it.
 3. Write the client secret to a file only the gateway can read and point
    `BOARD_OIDC_CLIENT_SECRET_FILE` at it.
 
