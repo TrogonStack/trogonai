@@ -14,7 +14,7 @@ use board_domain::board::{AccessContext, Grantee, Permission, Principal, Princip
 use board_runtime::{Store, access::Caller};
 use connectrpc::{ConnectError, ErrorCode};
 
-use crate::sign_in::{BrowserSessions, SessionId};
+use crate::sign_in::{BrowserSessions, SessionId, SignInReadiness};
 use serde::Deserialize;
 
 mod github;
@@ -105,7 +105,14 @@ pub struct TenantAuthority {
     graph: reqwest::Client,
     check_url: reqwest::Url,
     graph_token: String,
-    sessions: Option<BrowserSessions>,
+    sessions: Option<SessionSource>,
+}
+
+/// Where browser session cookies resolve. Sign-in that is still pending refuses every cookie as unavailable rather
+/// than letting it through or reading it as a missing credential.
+enum SessionSource {
+    Ready(Box<BrowserSessions>),
+    SignIn(SignInReadiness),
 }
 
 #[derive(Deserialize)]
@@ -159,7 +166,15 @@ impl TenantAuthority {
     /// Accept browser session cookies minted by sign-in.
     pub fn with_browser_sessions(self, sessions: BrowserSessions) -> Self {
         Self {
-            sessions: Some(sessions),
+            sessions: Some(SessionSource::Ready(Box::new(sessions))),
+            ..self
+        }
+    }
+
+    /// Accept browser session cookies once `sign_in` is ready; until then refuse them as unavailable.
+    pub fn with_browser_sign_in(self, sign_in: SignInReadiness) -> Self {
+        Self {
+            sessions: Some(SessionSource::SignIn(sign_in)),
             ..self
         }
     }
@@ -296,7 +311,13 @@ impl Authority for TenantAuthority {
             ));
         }
         let unauthenticated = || ConnectError::new(ErrorCode::Unauthenticated, "browser session expired or unknown");
-        let sessions = self.sessions.as_ref().ok_or_else(unauthenticated)?;
+        let sessions = match &self.sessions {
+            None => return Err(unauthenticated()),
+            Some(SessionSource::Ready(sessions)) => sessions,
+            Some(SessionSource::SignIn(sign_in)) => sign_in
+                .sessions()
+                .ok_or_else(|| ConnectError::new(ErrorCode::Unavailable, "browser sign-in unavailable"))?,
+        };
         let identity = sessions
             .resolve(session)
             .await

@@ -1,5 +1,8 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU32, Ordering},
+};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use a2a_auth_callout::{
@@ -15,7 +18,8 @@ use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use board_runtime::test_support::Server;
+use board_runtime::{Store, test_support::Server};
+use connectrpc::ErrorCode;
 use futures_util::TryStreamExt;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode, jwk::JwkSet};
@@ -34,9 +38,11 @@ use super::constants::{
 use super::cookies;
 use super::provider::{ProviderError, ProviderMetadata, http_client};
 use super::return_to::ReturnTo;
-use super::routes::{BrowserSignIn, SignInSetup};
+use super::routes::{BrowserSignIn, SignInReadiness, SignInSetup};
 use super::secrets::{BindingKey, BrowserBinding, CodeVerifier, Nonce, OAuthState, SessionId};
+use super::startup::{Backoff, PreparedSignIn, SetupError, until_ready};
 use super::store::{self, BrowserSessions, PendingSignIn, Replacement, Revocation, SessionIdentity, Transactions};
+use crate::auth::{Authority, TenantAuthority};
 
 const ISSUER: &str = "https://issuer.example.invalid";
 const TENANT: &str = "board-test";
@@ -585,8 +591,11 @@ async fn token_endpoint(State(idp): State<Arc<FakeIdp>>, headers: HeaderMap, bod
 
 struct Harness {
     _nats: Server,
+    js: async_nats::jetstream::Context,
     board: String,
     idp: Arc<FakeIdp>,
+    provider: ProviderMetadata,
+    readiness: SignInReadiness,
     sessions: BrowserSessions,
     http: reqwest::Client,
 }
@@ -624,6 +633,13 @@ fn cookie_pair(set_cookie: &str) -> String {
 
 impl Harness {
     async fn start() -> Self {
+        let harness = Self::pending().await;
+        harness.become_ready().await;
+        harness
+    }
+
+    /// Board serving with sign-in configured but not yet able to reach the IdP or the session store.
+    async fn pending() -> Self {
         let nats = Server::start().await;
         let js = nats.jetstream().await;
         let idp = Arc::new(FakeIdp {
@@ -651,28 +667,9 @@ impl Harness {
         .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let board = format!("http://{}", listener.local_addr().unwrap());
-        let sign_in = BrowserSignIn::open(
-            &js,
-            SignInSetup {
-                public_url: PublicUrl::parse(&board).unwrap(),
-                client_id: ClientId::parse(CLIENT).unwrap(),
-                client_secret: ClientSecret::parse(SECRET).unwrap(),
-                session_lifetime: SessionLifetime::default(),
-                issuer: issuer(),
-                provider,
-                id_tokens: Arc::new(JwksOidcVerifier::with_static_jwks(
-                    issuer(),
-                    vec![CLIENT.into()],
-                    idp.keys.jwks.clone(),
-                )),
-                tenant: AudienceAccount::try_new(TENANT).unwrap(),
-                http: http_client().unwrap(),
-            },
-        )
-        .await
-        .unwrap();
-        let sessions = sign_in.sessions();
-        let app = Arc::new(sign_in).mount(
+        let readiness = SignInReadiness::pending(PublicUrl::parse(&board).unwrap());
+        let sessions = BrowserSessions::open(&js, ISSUER, TENANT).await.unwrap();
+        let app = readiness.clone().mount(
             Router::new()
                 .route("/write", post(async || "written"))
                 .route("/read", get(async || "read")),
@@ -680,14 +677,45 @@ impl Harness {
         tokio::spawn(async move { axum::serve(listener, app).await });
         Self {
             _nats: nats,
+            js,
             board,
             idp,
+            provider,
+            readiness,
             sessions,
             http: reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .unwrap(),
         }
+    }
+
+    fn setup(&self) -> SignInSetup {
+        SignInSetup {
+            public_url: PublicUrl::parse(&self.board).unwrap(),
+            client_id: ClientId::parse(CLIENT).unwrap(),
+            client_secret: ClientSecret::parse(SECRET).unwrap(),
+            session_lifetime: SessionLifetime::default(),
+            issuer: issuer(),
+            provider: self.provider.clone(),
+            id_tokens: Arc::new(JwksOidcVerifier::with_static_jwks(
+                issuer(),
+                vec![CLIENT.into()],
+                self.idp.keys.jwks.clone(),
+            )),
+            tenant: AudienceAccount::try_new(TENANT).unwrap(),
+            http: http_client().unwrap(),
+        }
+    }
+
+    async fn connect(&self) -> Result<BrowserSignIn, SetupError> {
+        BrowserSignIn::open(&self.js, self.setup())
+            .await
+            .map_err(SetupError::Transient)
+    }
+
+    async fn become_ready(&self) {
+        self.readiness.set(Arc::new(self.connect().await.unwrap()));
     }
 
     /// Starts sign-in and plays the IdP's authorization endpoint: it records the grant and issues a code.
@@ -1357,4 +1385,251 @@ async fn only_one_sign_in_can_replace_a_session() {
     let stranger = SessionId::generate().unwrap();
     assert_eq!(sessions.replace(&stranger).await.unwrap(), Replacement::Proceed);
     assert!(!sessions.is_replaced(&stranger).await.unwrap());
+}
+
+// ---------------------------------------------------------------- startup while the IdP or session store is down
+
+fn fast_backoff() -> Backoff {
+    Backoff {
+        initial: Duration::from_millis(1),
+        ceiling: Duration::from_millis(2),
+    }
+}
+
+#[tokio::test]
+async fn sign_in_answers_unavailable_until_ready_while_the_rest_of_board_serves() {
+    let harness = Harness::pending().await;
+    for (method, path) in [
+        (reqwest::Method::GET, "/auth/login"),
+        (reqwest::Method::HEAD, "/auth/login"),
+        (reqwest::Method::GET, "/auth/callback?code=c&state=s"),
+        (reqwest::Method::HEAD, "/auth/callback"),
+        (reqwest::Method::GET, "/auth/session"),
+        (reqwest::Method::POST, "/auth/logout"),
+    ] {
+        let response = harness
+            .http
+            .request(method.clone(), format!("{}{path}", harness.board))
+            .header(header::ORIGIN, &harness.board)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{method} {path}");
+        assert_eq!(response.headers()[header::RETRY_AFTER], "5", "{method} {path}");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store", "{method} {path}");
+    }
+    let read = harness
+        .http
+        .get(format!("{}/read", harness.board))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(read.status(), StatusCode::OK);
+    let bearer_write = harness
+        .http
+        .post(format!("{}/write", harness.board))
+        .header(header::AUTHORIZATION, "Bearer token")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bearer_write.status(), StatusCode::OK);
+    // The cross-origin guard needs only the configured origin, so it holds while sign-in is pending.
+    let cookie_write = harness
+        .http
+        .post(format!("{}/write", harness.board))
+        .header(header::COOKIE, format!("{SESSION_COOKIE}=whatever"))
+        .header(header::ORIGIN, "https://evil.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cookie_write.status(), StatusCode::FORBIDDEN);
+
+    harness.become_ready().await;
+    let cookie = harness.sign_in().await;
+    assert_eq!(harness.session(&cookie).await.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_session_cookie_is_refused_while_sign_in_is_pending() {
+    let harness = Harness::pending().await;
+    let store = Store::open(harness.js.clone()).await.unwrap();
+    let bearers =
+        JwksOidcVerifier::with_static_jwks(issuer(), vec![BEARER_AUDIENCE.into()], harness.idp.keys.jwks.clone());
+    // Nothing listens on the discard port, so a cookie that resolves stops at the membership check.
+    let auth = TenantAuthority::with_verifier(Arc::new(bearers), TENANT, "http://127.0.0.1:9", "graph".into())
+        .unwrap()
+        .with_browser_sign_in(harness.readiness.clone());
+    let live = harness
+        .sessions
+        .create(&SessionIdentity {
+            issuer: ISSUER.into(),
+            subject: "person-1".into(),
+            caller_id: "caller-1".into(),
+            display_name: None,
+            expires_at_ms: store::after(Duration::from_secs(600)).unwrap(),
+        })
+        .await
+        .unwrap();
+
+    let refused = auth.session_caller(&store, "", &live, None).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Unavailable);
+    assert!(format!("{refused:?}").contains("browser sign-in unavailable"));
+
+    harness.become_ready().await;
+    let resolved = auth.session_caller(&store, "", &live, None).await.unwrap_err();
+    assert!(format!("{resolved:?}").contains("membership service unavailable"));
+    let unknown = auth
+        .session_caller(&store, "", &SessionId::generate().unwrap(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(unknown.code, ErrorCode::Unauthenticated);
+}
+
+#[tokio::test]
+async fn sign_in_becomes_ready_once_the_idp_and_session_store_answer() {
+    let harness = Harness::pending().await;
+    let attempts = AtomicU32::new(0);
+    let connect = || async {
+        if attempts.fetch_add(1, Ordering::SeqCst) < 2 {
+            return Err(SetupError::Transient(anyhow::anyhow!("IdP unreachable")));
+        }
+        harness.connect().await
+    };
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        until_ready(&harness.readiness, fast_backoff(), connect),
+    )
+    .await
+    .expect("sign-in must become ready once connecting succeeds");
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    assert!(harness.readiness.get().is_some());
+    let cookie = harness.sign_in().await;
+    assert_eq!(harness.session(&cookie).await.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn unusable_idp_metadata_stops_the_attempts_and_leaves_sign_in_unavailable() {
+    let harness = Harness::pending().await;
+    let attempts = AtomicU32::new(0);
+    // A second attempt fails the test at once: a loop that kept going would never yield, so a timeout alone would hang.
+    let connect = || async {
+        let attempt = attempts.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(attempt, 0, "a permanent failure must end the attempts");
+        Err(SetupError::from(ProviderError::IssuerMismatch))
+    };
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        until_ready(&harness.readiness, fast_backoff(), connect),
+    )
+    .await
+    .expect("a permanent failure must end the attempts");
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert!(harness.readiness.get().is_none());
+    let session = harness
+        .http
+        .get(format!("{}/auth/session", harness.board))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(session.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[test]
+fn only_unreachable_or_unreadable_discovery_is_retried() {
+    let transient = |error: ProviderError| matches!(SetupError::from(error), SetupError::Transient(_));
+    assert!(transient(
+        ProviderMetadata::from_document(&issuer(), b"<html>maintenance</html>", None).unwrap_err()
+    ));
+    for document in [
+        discovery(json!({"issuer": "https://other.example.invalid"})),
+        discovery(json!({"code_challenge_methods_supported": ["plain"]})),
+        discovery(json!({"token_endpoint": "http://idp.example.invalid/token"})),
+    ] {
+        assert!(!transient(
+            ProviderMetadata::from_document(&issuer(), &document, None).unwrap_err()
+        ));
+    }
+    assert!(!transient(
+        ProviderMetadata::from_document(
+            &issuer(),
+            &discovery(json!({"token_endpoint_auth_methods_supported": ["client_secret_basic"]})),
+            Some(ClientAuthentication::Post),
+        )
+        .unwrap_err()
+    ));
+}
+
+#[test]
+fn backoff_doubles_with_jitter_up_to_its_ceiling() {
+    let backoff = Backoff::default();
+    for _ in 0..32 {
+        let first = backoff.delay(0);
+        assert!(
+            (Duration::from_millis(500)..=Duration::from_secs(1)).contains(&first),
+            "{first:?}"
+        );
+        let third = backoff.delay(2);
+        assert!(
+            (Duration::from_secs(2)..=Duration::from_secs(4)).contains(&third),
+            "{third:?}"
+        );
+        let late = backoff.delay(u32::MAX);
+        assert!(
+            (Duration::from_secs(30)..=Duration::from_secs(60)).contains(&late),
+            "{late:?}"
+        );
+    }
+}
+
+fn prepared_config(secret_file: &std::path::Path) -> SignInConfig {
+    SignInConfig::from_env(&env(&[
+        (PUBLIC_URL, "https://board.example.invalid"),
+        (CLIENT_ID, CLIENT),
+        (CLIENT_SECRET_FILE, secret_file.to_str().unwrap()),
+    ]))
+    .unwrap()
+    .unwrap()
+}
+
+#[tokio::test]
+async fn an_unreadable_or_blank_client_secret_still_stops_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing");
+    assert!(
+        PreparedSignIn::prepare(prepared_config(&missing), ISSUER, TENANT)
+            .await
+            .is_err()
+    );
+    let blank = dir.path().join("blank");
+    std::fs::write(&blank, "\n").unwrap();
+    assert!(
+        PreparedSignIn::prepare(prepared_config(&blank), ISSUER, TENANT)
+            .await
+            .is_err()
+    );
+    let secret = dir.path().join("secret");
+    std::fs::write(&secret, format!("{SECRET}\n")).unwrap();
+    assert!(
+        PreparedSignIn::prepare(prepared_config(&secret), "http://insecure.example.invalid", TENANT)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn an_unreachable_idp_neither_stops_startup_nor_makes_sign_in_ready() {
+    let nats = Server::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let secret = dir.path().join("secret");
+    std::fs::write(&secret, format!("{SECRET}\n")).unwrap();
+    // Nothing listens on the discard port, so discovery fails the way an IdP outage does.
+    let prepared = PreparedSignIn::prepare(prepared_config(&secret), "https://127.0.0.1:9", TENANT)
+        .await
+        .unwrap();
+    let readiness = prepared.readiness();
+    assert!(readiness.get().is_none());
+    let Err(failure) = prepared.connect(&nats.jetstream().await).await else {
+        panic!("sign-in became ready without an IdP");
+    };
+    assert!(matches!(failure, SetupError::Transient(_)), "{failure:?}");
 }

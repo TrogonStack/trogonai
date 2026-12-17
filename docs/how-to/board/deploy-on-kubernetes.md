@@ -237,7 +237,9 @@ Exported metrics always use `service.name=trogonai-board` and default to
 ## Verify access
 
 The chart's startup, liveness and readiness probes request `/board`. The
-listener starts after OIDC discovery and NATS initialization. A successful
+listener starts after bearer OIDC discovery and NATS initialization. Browser
+sign-in does not hold it back: the gateway reaches the issuer for sign-in in the
+background and answers `503` on `/auth/` routes until it can. A successful
 probe confirms that the gateway serves HTTP; it does not continuously verify
 NATS, SpiceDB or the identity provider. SpiceDB is exercised by authenticated
 operations, rather than by the probe.

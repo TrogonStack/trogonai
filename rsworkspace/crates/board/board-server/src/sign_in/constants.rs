@@ -35,6 +35,12 @@ pub(crate) const MIN_SESSION_LIFETIME: Duration = Duration::from_secs(5 * 60);
 /// The sessions bucket keeps no record longer than this, whatever lifetime is configured.
 pub(crate) const MAX_SESSION_LIFETIME: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+/// What `Retry-After` tells a browser while sign-in waits for the IdP or the session store.
+pub(crate) const UNAVAILABLE_RETRY_AFTER_SECS: &str = "5";
+/// The first wait before reaching the IdP and the session store again; it doubles up to the ceiling.
+pub(crate) const SETUP_RETRY_INITIAL: Duration = Duration::from_secs(1);
+pub(crate) const SETUP_RETRY_CEILING: Duration = Duration::from_secs(60);
+
 pub(crate) const OUTBOUND_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const OUTBOUND_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 

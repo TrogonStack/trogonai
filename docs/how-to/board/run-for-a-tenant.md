@@ -68,12 +68,14 @@ gateway refuses to start with only some of them.
 1. Register a confidential client at the issuer named by `BOARD_OIDC_ISSUER`.
    Set its redirect URI to `BOARD_PUBLIC_URL` with any trailing slash removed,
    followed by `/auth/callback`, such as
-   `https://board.example.com/auth/callback`. The gateway logs the exact URI at
-   startup. Allow the `authorization_code` grant.
+   `https://board.example.com/auth/callback`. The gateway logs the exact URI
+   once sign-in is ready. Allow the `authorization_code` grant.
 2. Make sure the issuer's discovery document lists `S256` in
    `code_challenge_methods_supported` and `client_secret_basic` or
    `client_secret_post` in `token_endpoint_auth_methods_supported`. The
-   gateway refuses an issuer without them. An issuer that omits
+   gateway refuses an issuer without them: it logs an error and leaves browser
+   sign-in unavailable until the configuration is fixed and the gateway
+   restarts. An issuer that omits
    `token_endpoint_auth_methods_supported` is treated as supporting
    `client_secret_basic`, the default RFC 8414 defines. When the client is
    registered for one method only, set `BOARD_OIDC_TOKEN_AUTH_METHOD` to it;
@@ -88,6 +90,13 @@ the client ID. `preferred_username`, `email`, or `name` only label the
 session in the page. A signed-in person gets the same canonical caller ID,
 derived from issuer, subject, and tenant, as a bearer for the same subject,
 so the same SpiceDB relationships apply.
+
+Missing or invalid sign-in settings and an unreadable client secret file stop
+the gateway at startup. An issuer or NATS outage does not: the gateway starts,
+serves bearer requests, and keeps retrying discovery and the session buckets
+in the background, backing off up to a minute between attempts. Until they
+answer, every `/auth/` route returns `503` with `Retry-After`, and a request
+that relies on the session cookie is refused as unavailable.
 
 Sessions and in-progress sign-ins live in the `board-browser-sessions` and
 `board-sign-in-transactions` KV buckets in the tenant account; the service

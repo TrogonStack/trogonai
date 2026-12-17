@@ -11,7 +11,7 @@ use board_server::{
     Gateway, VercelBindings, VercelHttpWakeDelivery, VercelSlackSources, VercelWakeCredential,
     auth::{SpiceDbRoots, TenantAuthority},
     nats_connection::BoardNatsConnection,
-    sign_in::{BrowserSignIn, SignInConfig},
+    sign_in::{PreparedSignIn, SignInConfig},
 };
 use serde::Deserialize;
 use trogon_std::env::{ReadEnv, SystemEnv, non_blank_var};
@@ -142,16 +142,14 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
     };
     let (authority, sign_in) = match sign_in_config {
         Some(config) => {
-            let sign_in = BrowserSignIn::discover(
-                &async_nats::jetstream::new(nc.clone()),
-                config,
-                &issuer,
-                &required(&env, "BOARD_TENANT")?,
-            )
-            .await
-            .context("browser sign-in setup")?;
-            tracing::info!(redirect_uri = %sign_in.redirect_uri(), "browser sign-in enabled");
-            (authority.with_browser_sessions(sign_in.sessions()), Some(sign_in))
+            // Bad settings or an unreadable secret stop startup here. Reaching the IdP and the session buckets does
+            // not: that runs in the background, and the bearer API serves while sign-in is pending.
+            let prepared = PreparedSignIn::prepare(config, &issuer, &required(&env, "BOARD_TENANT")?)
+                .await
+                .context("browser sign-in setup")?;
+            let sign_in = prepared.readiness();
+            tokio::spawn(prepared.run(async_nats::jetstream::new(nc.clone()), sign_in.clone()));
+            (authority.with_browser_sign_in(sign_in.clone()), Some(sign_in))
         }
         None => (authority, None),
     };

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use a2a_auth_callout::{
     AudienceAccount,
@@ -6,7 +6,7 @@ use a2a_auth_callout::{
 };
 use axum::{
     Json, Router,
-    extract::{Query, Request, State},
+    extract::{FromRequestParts, Query, Request, State},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -14,12 +14,17 @@ use axum::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use http::{
     HeaderMap, HeaderValue, Method, StatusCode,
-    header::{ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, LOCATION, ORIGIN, REFERRER_POLICY, SET_COOKIE},
+    header::{
+        ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, LOCATION, ORIGIN, REFERRER_POLICY, RETRY_AFTER, SET_COOKIE,
+    },
 };
 use serde::{Deserialize, Serialize};
 
 use super::config::{ClientId, ClientSecret, PublicUrl, SessionLifetime};
-use super::constants::{CALLBACK_PATH, LOGIN_PATH, LOGOUT_PATH, SESSION_COOKIE, SESSION_PATH, TRANSACTION_LIFETIME};
+use super::constants::{
+    CALLBACK_PATH, LOGIN_PATH, LOGOUT_PATH, SESSION_COOKIE, SESSION_PATH, TRANSACTION_LIFETIME,
+    UNAVAILABLE_RETRY_AFTER_SECS,
+};
 use super::cookies;
 use super::provider::ProviderMetadata;
 use super::return_to::ReturnTo;
@@ -55,6 +60,81 @@ pub struct BrowserSignIn {
     http: reqwest::Client,
     sessions: BrowserSessions,
     transactions: Transactions,
+}
+
+/// Browser sign-in as the routes and the authority see it. It stays empty until the IdP and the session store first
+/// answer; until then every sign-in route answers 503 and no session cookie authenticates anything.
+#[derive(Clone)]
+pub struct SignInReadiness {
+    public_url: PublicUrl,
+    ready: Arc<OnceLock<Arc<BrowserSignIn>>>,
+}
+
+impl SignInReadiness {
+    /// Sign-in that is configured but has not reached the IdP and the session store yet.
+    pub fn pending(public_url: PublicUrl) -> Self {
+        Self {
+            public_url,
+            ready: Arc::new(OnceLock::new()),
+        }
+    }
+
+    /// Sign-in that is ready from the start.
+    pub fn ready(sign_in: Arc<BrowserSignIn>) -> Self {
+        let readiness = Self::pending(sign_in.public_url.clone());
+        readiness.set(sign_in);
+        readiness
+    }
+
+    /// Makes sign-in available. Only the first call counts; sign-in never goes back to pending.
+    pub fn set(&self, sign_in: Arc<BrowserSignIn>) {
+        let _ = self.ready.set(sign_in);
+    }
+
+    pub fn get(&self) -> Option<&Arc<BrowserSignIn>> {
+        self.ready.get()
+    }
+
+    /// The session store cookies resolve against, once sign-in is ready.
+    pub fn sessions(&self) -> Option<&BrowserSessions> {
+        self.get().map(|sign_in| &sign_in.sessions)
+    }
+
+    /// Adds the sign-in routes and guards every route of `router` against cross-origin cookie writes. The guard
+    /// needs only the configured origin, so it holds while sign-in is still pending.
+    pub fn mount(self, router: Router) -> Router {
+        let routes = Router::new()
+            .route(LOGIN_PATH, get(login).head(head_refused))
+            .route(CALLBACK_PATH, get(callback).head(head_refused))
+            .route(SESSION_PATH, get(session))
+            .route(LOGOUT_PATH, post(logout))
+            .with_state(self.clone());
+        router
+            .merge(routes)
+            .layer(middleware::from_fn_with_state(self, origin_guard))
+    }
+}
+
+fn unavailable() -> Response {
+    let mut response = no_store(StatusCode::SERVICE_UNAVAILABLE.into_response());
+    response
+        .headers_mut()
+        .insert(RETRY_AFTER, HeaderValue::from_static(UNAVAILABLE_RETRY_AFTER_SECS));
+    response
+}
+
+/// The ready sign-in a route needs; a route asked while sign-in is pending answers 503 before it reads anything.
+struct Ready(Arc<BrowserSignIn>);
+
+impl FromRequestParts<SignInReadiness> for Ready {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        _parts: &mut http::request::Parts,
+        readiness: &SignInReadiness,
+    ) -> Result<Self, Response> {
+        readiness.get().cloned().map(Self).ok_or_else(unavailable)
+    }
 }
 
 /// Why a callback failed. Only the category is logged; nothing from the IdP reaches the browser.
@@ -181,13 +261,13 @@ fn same_origin(headers: &HeaderMap, public_url: &PublicUrl) -> bool {
 }
 
 /// Rejects a state-changing request that rides on the session cookie from any other origin.
-async fn origin_guard(State(sign_in): State<Arc<BrowserSignIn>>, request: Request, next: Next) -> Response {
+async fn origin_guard(State(readiness): State<SignInReadiness>, request: Request, next: Next) -> Response {
     let safe = matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);
     let headers = request.headers();
     if !safe
         && !headers.contains_key(AUTHORIZATION)
         && cookies::has_session(headers)
-        && !same_origin(headers, &sign_in.public_url)
+        && !same_origin(headers, &readiness.public_url)
     {
         return (StatusCode::FORBIDDEN, "cross-origin request refused").into_response();
     }
@@ -195,13 +275,13 @@ async fn origin_guard(State(sign_in): State<Arc<BrowserSignIn>>, request: Reques
 }
 
 /// axum answers HEAD with the GET handler, which would start or spend a sign-in. HEAD must change nothing.
-async fn head_refused() -> Response {
+async fn head_refused(_: Ready) -> Response {
     let mut response = no_store(StatusCode::METHOD_NOT_ALLOWED.into_response());
     response.headers_mut().insert(ALLOW, HeaderValue::from_static("GET"));
     response
 }
 
-async fn login(State(sign_in): State<Arc<BrowserSignIn>>, Query(query): Query<LoginQuery>) -> Response {
+async fn login(Ready(sign_in): Ready, Query(query): Query<LoginQuery>) -> Response {
     match sign_in
         .begin(ReturnTo::parse_or_default(query.return_to.as_deref()))
         .await
@@ -214,11 +294,7 @@ async fn login(State(sign_in): State<Arc<BrowserSignIn>>, Query(query): Query<Lo
     }
 }
 
-async fn callback(
-    State(sign_in): State<Arc<BrowserSignIn>>,
-    headers: HeaderMap,
-    Query(query): Query<CallbackQuery>,
-) -> Response {
+async fn callback(Ready(sign_in): Ready, headers: HeaderMap, Query(query): Query<CallbackQuery>) -> Response {
     // Each transaction owns its cookie, so it is spent with the transaction, whether or not the sign-in succeeded.
     let spent = query
         .state
@@ -248,7 +324,7 @@ async fn callback(
     response
 }
 
-async fn session(State(sign_in): State<Arc<BrowserSignIn>>, headers: HeaderMap) -> Response {
+async fn session(Ready(sign_in): Ready, headers: HeaderMap) -> Response {
     let Some(id) = cookies::session_id(&headers) else {
         return no_store(StatusCode::UNAUTHORIZED.into_response());
     };
@@ -271,7 +347,7 @@ async fn session(State(sign_in): State<Arc<BrowserSignIn>>, headers: HeaderMap) 
     }
 }
 
-async fn logout(State(sign_in): State<Arc<BrowserSignIn>>, headers: HeaderMap) -> Response {
+async fn logout(Ready(sign_in): Ready, headers: HeaderMap) -> Response {
     if !same_origin(&headers, &sign_in.public_url) {
         return (StatusCode::FORBIDDEN, "cross-origin request refused").into_response();
     }
@@ -322,19 +398,6 @@ impl BrowserSignIn {
     /// The redirect URI to register with the IdP.
     pub fn redirect_uri(&self) -> &url::Url {
         &self.redirect_uri
-    }
-
-    /// Adds the sign-in routes and guards every route of `router` against cross-origin cookie writes.
-    pub fn mount(self: Arc<Self>, router: Router) -> Router {
-        let routes = Router::new()
-            .route(LOGIN_PATH, get(login).head(head_refused))
-            .route(CALLBACK_PATH, get(callback).head(head_refused))
-            .route(SESSION_PATH, get(session))
-            .route(LOGOUT_PATH, post(logout))
-            .with_state(self.clone());
-        router
-            .merge(routes)
-            .layer(middleware::from_fn_with_state(self, origin_guard))
     }
 
     async fn begin(&self, return_to: ReturnTo) -> Result<Response, store::StoreError> {
