@@ -474,12 +474,20 @@ fn now() -> u64 {
 }
 
 fn mint(keys: &Keys, claims: Value) -> String {
+    mint_without(keys, claims, &[])
+}
+
+/// A token signed as usual but with the named claims left out, as a lax IdP might issue it.
+fn mint_without(keys: &Keys, claims: Value, omitted: &[&str]) -> String {
     let mut header = Header::new(Algorithm::RS256);
     header.kid = Some("sign-in".into());
     let mut claims = claims.as_object().unwrap().clone();
-    claims.insert("iss".into(), json!(ISSUER));
+    claims.entry("iss").or_insert(json!(ISSUER));
     claims.entry("iat").or_insert(json!(now()));
     claims.entry("exp").or_insert(json!(now() + 300));
+    for name in omitted {
+        claims.remove(*name);
+    }
     encode(&header, &claims, &keys.encoding).unwrap()
 }
 
@@ -529,6 +537,10 @@ struct IdpState {
     grants: HashMap<String, Grant>,
     nonce_override: Option<String>,
     subject: String,
+    /// Claims to add to or replace in the ID token the IdP issues.
+    claim_overrides: serde_json::Map<String, Value>,
+    /// Claims to leave out of it.
+    omitted_claims: Vec<&'static str>,
 }
 
 struct FakeIdp {
@@ -560,10 +572,10 @@ async fn token_endpoint(State(idp): State<Arc<FakeIdp>>, headers: HeaderMap, bod
         return (StatusCode::BAD_REQUEST, r#"{"error":"invalid_grant"}"#.into());
     }
     let nonce = state.nonce_override.clone().unwrap_or(grant.nonce);
-    let id_token = mint(
-        &idp.keys,
-        json!({"sub": state.subject, "aud": CLIENT, "azp": CLIENT, "nonce": nonce, "preferred_username": "ada"}),
-    );
+    let mut claims =
+        json!({"sub": state.subject, "aud": CLIENT, "azp": CLIENT, "nonce": nonce, "preferred_username": "ada"});
+    claims.as_object_mut().unwrap().extend(state.claim_overrides.clone());
+    let id_token = mint_without(&idp.keys, claims, &state.omitted_claims);
     (
         StatusCode::OK,
         json!({"access_token": "opaque", "token_type": "Bearer", "id_token": id_token}).to_string(),
@@ -924,6 +936,45 @@ async fn the_callback_rejects_an_id_token_with_another_nonce() {
         .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert!(set_cookie(response.headers(), SESSION_COOKIE).is_none());
+}
+
+#[tokio::test]
+async fn the_callback_needs_the_issuer_and_the_client_as_audience_in_the_id_token() {
+    let harness = Harness::start().await;
+    let attempt = async |overrides: Value, omitted: &[&'static str]| {
+        {
+            let mut idp = harness.idp.state.lock().unwrap();
+            idp.claim_overrides = overrides.as_object().unwrap().clone();
+            idp.omitted_claims = omitted.to_vec();
+        }
+        let authorization = harness.authorize("/board").await;
+        let response = harness
+            .callback(
+                Some(&authorization.binding_cookie),
+                &authorization.code,
+                &authorization.state,
+            )
+            .await;
+        (
+            response.status(),
+            set_cookie(response.headers(), SESSION_COOKIE).is_none(),
+        )
+    };
+    for (overrides, omitted) in [
+        (json!({}), vec!["aud"]),
+        (json!({}), vec!["iss"]),
+        (json!({"aud": "another-client"}), vec![]),
+        (json!({"aud": ["another-client"]}), vec![]),
+        (json!({"iss": "https://other.example.invalid"}), vec![]),
+    ] {
+        let (status, no_session) = attempt(overrides.clone(), &omitted).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{overrides} without {omitted:?}");
+        assert!(no_session, "{overrides} without {omitted:?}");
+    }
+    // The audience may be a list that includes the client.
+    let (status, no_session) = attempt(json!({"aud": ["another-client", CLIENT]}), &[]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(!no_session);
 }
 
 #[tokio::test]

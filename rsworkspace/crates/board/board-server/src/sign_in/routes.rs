@@ -68,6 +68,8 @@ enum Failure {
     IdToken,
     Nonce,
     AuthorizedParty,
+    Issuer,
+    Audience,
     Store,
 }
 
@@ -90,6 +92,8 @@ impl Failure {
             Self::IdToken => "ID token verification failed",
             Self::Nonce => "ID token nonce mismatch",
             Self::AuthorizedParty => "ID token authorized party mismatch",
+            Self::Issuer => "ID token issuer missing or not the configured issuer",
+            Self::Audience => "ID token audience missing or without the client id",
             Self::Store => "sign-in store unavailable",
         }
     }
@@ -117,8 +121,27 @@ struct SessionView {
     session_tag: String,
 }
 
+/// The `aud` claim: one string or a list.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Audience {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl Audience {
+    fn contains(&self, client_id: &str) -> bool {
+        match self {
+            Self::One(audience) => audience == client_id,
+            Self::Many(audiences) => audiences.iter().any(|audience| audience == client_id),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct IdTokenClaims {
+    iss: Option<String>,
+    aud: Option<Audience>,
     nonce: Option<String>,
     azp: Option<String>,
     preferred_username: Option<String>,
@@ -382,6 +405,18 @@ impl BrowserSignIn {
             .and_then(|payload| URL_SAFE_NO_PAD.decode(payload).ok())
             .and_then(|payload| serde_json::from_slice::<IdTokenClaims>(&payload).ok())
             .ok_or(Failure::IdToken)?;
+        // The shared verifier checks `iss` and `aud` only when a token carries them, so a token without either is
+        // refused here: a session may only come from this issuer's token minted for this client.
+        if claims.iss.as_deref() != Some(self.issuer.as_str()) {
+            return Err(Failure::Issuer);
+        }
+        if !claims
+            .aud
+            .as_ref()
+            .is_some_and(|aud| aud.contains(self.client_id.as_str()))
+        {
+            return Err(Failure::Audience);
+        }
         if !claims
             .nonce
             .as_deref()
