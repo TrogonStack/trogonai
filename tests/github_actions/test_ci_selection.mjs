@@ -186,6 +186,7 @@ const pythonTasks = new Set([
   '.config/mise/tasks/github/workflows/container-artifacts/image-matrices',
   '.config/mise/tasks/github/workflows/ci-bazel/cache-report',
   '.config/mise/tasks/github/workflows/ci-bazel/coverage-report',
+  '.config/mise/tasks/github/workflows/ci-bazel/coverage-changed-lines',
   '.config/mise/tasks/github/workflows/ci-bazel/coverage-context',
   '.config/mise/tasks/github/workflows/ci-bazel/coverage-fork',
   '.config/mise/tasks/github/workflows/ci-bazel-fork-coverage/compare',
