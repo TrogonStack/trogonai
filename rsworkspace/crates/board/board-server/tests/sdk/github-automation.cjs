@@ -2,9 +2,8 @@ const {chromium} = require("playwright");
 const assert = require("node:assert/strict");
 const {signIn} = require("./session.cjs");
 
-async function connect(page, token, stage) {
+async function connect(page, stage) {
   await page.getByLabel("Board ID", {exact: true}).fill(process.env.BOARD_ID);
-  await signIn(page, token);
   await page.getByRole("button", {name: "Connect", exact: true}).click();
   try {
     await page.getByRole("heading", {name: "Issues", exact: true}).waitFor();
@@ -23,8 +22,9 @@ async function verify() {
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(12000);
+    await signIn(page, process.env.BOARD_TOKEN);
     await page.goto(process.env.BOARD_ENDPOINT + "/board");
-    await connect(page, process.env.BOARD_TOKEN, "owner initial");
+    await connect(page, "owner initial");
 
     await page.getByRole("button", {name: "GitHub automation", exact: true}).click();
     const dialog = page.getByRole("dialog", {name: "GitHub automation"});
@@ -64,7 +64,7 @@ async function verify() {
     await dialog.getByRole("button", {name: "Close", exact: true}).click();
 
     await page.reload();
-    await connect(page, process.env.BOARD_TOKEN, "owner reload");
+    await connect(page, "owner reload");
     await page.getByRole("button", {name: "GitHub automation", exact: true}).click();
     await dialog.waitFor();
     assert.equal(await dialog.getByLabel("Rule repository ID", {exact: true}).inputValue(), "42");
@@ -75,8 +75,9 @@ async function verify() {
 
     const observer = await browser.newPage();
     observer.setDefaultTimeout(12000);
+    await signIn(observer, process.env.BOARD_TEST_READER);
     await observer.goto(process.env.BOARD_ENDPOINT + "/board");
-    await connect(observer, process.env.BOARD_TEST_READER, "observer");
+    await connect(observer, "observer");
     await observer.getByRole("button", {name: "GitHub automation", exact: true}).click();
     const denied = observer.getByRole("dialog", {name: "GitHub automation"});
     await denied.waitFor();

@@ -1,7 +1,7 @@
 const {chromium} = require("playwright");
 const assert = require("node:assert/strict");
 const {readFile} = require("node:fs/promises");
-const {signIn} = require("./session.cjs");
+const {sessionId, sessionTag, signIn} = require("./session.cjs");
 
 async function connect(page, endpoint, board, token, address = "/board/inspect") {
   await signIn(page, token);
@@ -125,7 +125,10 @@ async function verify() {
     const [download, fetched] = await Promise.all([downloading, fileRequest]);
     assert.equal(download.suggestedFilename(), "release.txt");
     assert.equal(await readFile(await download.path(), "utf8"), "green release\n");
-    assert.ok(await fetched.request().headerValue("authorization") === "Bearer " + observer, "attachment GET uses the connected reader's authorization");
+    const sent = await fetched.request().allHeaders();
+    assert.equal(sent.authorization, undefined, "a signed-in page never holds a bearer credential");
+    assert.equal(sent["board-session"], sessionTag(observer), "attachment GET names the connected reader's session");
+    assert.ok(sent.cookie.includes("__Host-board_session=" + sessionId(observer)), "attachment GET authenticates as the connected reader");
     assert.ok(!new URL(fetched.url()).search, "attachment URL contains no credentials");
     const anonymous = await fetch(fetched.url());
     assert.ok([401, 403, 404].includes(anonymous.status), "an anonymous download cannot read attachment bytes");
