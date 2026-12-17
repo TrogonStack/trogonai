@@ -31,6 +31,18 @@ pub(crate) fn now_ms() -> Result<u64, StoreError> {
         .ok_or(StoreError::Clock)
 }
 
+/// Refuses a bucket that already existed with a shorter retention than `lifetime`, which would drop records early.
+fn require_retention(kv: &kv::Store, lifetime: Duration) -> anyhow::Result<()> {
+    let max_age = kv.stream.cached_info().config.max_age;
+    if !max_age.is_zero() && max_age < lifetime {
+        anyhow::bail!(
+            "bucket {} keeps records for {max_age:?}, shorter than the {lifetime:?} sign-in needs",
+            kv.name
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn after(lifetime: Duration) -> Result<u64, StoreError> {
     let lifetime = u64::try_from(lifetime.as_millis()).map_err(|_| StoreError::Clock)?;
     now_ms()?.checked_add(lifetime).ok_or(StoreError::Clock)
@@ -66,6 +78,7 @@ impl BrowserSessions {
             },
         )
         .await?;
+        require_retention(&kv, MAX_SESSION_LIFETIME)?;
         Ok(Self {
             kv,
             issuer: issuer.to_owned(),
@@ -148,6 +161,7 @@ impl Transactions {
             },
         )
         .await?;
+        require_retention(&kv, TRANSACTION_LIFETIME)?;
         Ok(Self { kv })
     }
 
@@ -175,13 +189,11 @@ impl Transactions {
         if entry.operation != kv::Operation::Put {
             return Ok(None);
         }
-        if self
-            .kv
-            .delete_expect_revision(&key, Some(entry.revision))
-            .await
-            .is_err()
-        {
-            return Ok(None);
+        match self.kv.delete_expect_revision(&key, Some(entry.revision)).await {
+            Ok(()) => {}
+            // Another callback took this state first.
+            Err(error) if error.kind() == kv::DeleteErrorKind::WrongLastRevision => return Ok(None),
+            Err(error) => return Err(unavailable(error)),
         }
         let Ok(record) = SignInTransaction::decode_from_slice(&entry.value) else {
             return Ok(None);

@@ -71,7 +71,9 @@ gateway refuses to start with only some of them.
 2. Make sure the issuer's discovery document lists `S256` in
    `code_challenge_methods_supported` and `client_secret_basic` or
    `client_secret_post` in `token_endpoint_auth_methods_supported`. The
-   gateway refuses an issuer without them.
+   gateway refuses an issuer without them. An issuer that omits
+   `token_endpoint_auth_methods_supported` is treated as supporting
+   `client_secret_basic`, the default RFC 8414 defines.
 3. Write the client secret to a file only the gateway can read and point
    `BOARD_OIDC_CLIENT_SECRET_FILE` at it.
 

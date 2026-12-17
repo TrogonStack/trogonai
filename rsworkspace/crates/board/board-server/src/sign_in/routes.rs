@@ -205,9 +205,10 @@ async fn callback(
             failure_page(failure.status())
         }
     };
-    let headers = response.headers_mut();
-    headers.append(SET_COOKIE, cookies::clear(TRANSACTION_COOKIE));
-    headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    // The transaction cookie stays until it expires: other tabs may still have sign-ins bound to it.
+    response
+        .headers_mut()
+        .insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     response
 }
 

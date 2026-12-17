@@ -542,13 +542,19 @@ impl Harness {
 
     /// Starts sign-in and plays the IdP's authorization endpoint: it records the grant and issues a code.
     async fn authorize(&self, return_to: &str) -> Authorization {
-        let response = self
+        self.authorize_in(None, return_to).await
+    }
+
+    /// Like `authorize`, from a browser that already holds the transaction cookie `binding`.
+    async fn authorize_in(&self, binding: Option<&str>, return_to: &str) -> Authorization {
+        let mut request = self
             .http
             .get(format!("{}/auth/login", self.board))
-            .query(&[("return_to", return_to)])
-            .send()
-            .await
-            .unwrap();
+            .query(&[("return_to", return_to)]);
+        if let Some(binding) = binding {
+            request = request.header(header::COOKIE, binding);
+        }
+        let response = request.send().await.unwrap();
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
         let transaction = set_cookie(response.headers(), TRANSACTION_COOKIE).unwrap();
@@ -630,11 +636,7 @@ async fn sign_in_establishes_a_session_that_logout_ends() {
         &session_cookie[session_cookie.find(';').unwrap()..],
         "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=28800"
     );
-    assert!(
-        set_cookie(response.headers(), TRANSACTION_COOKIE)
-            .unwrap()
-            .ends_with("Max-Age=0")
-    );
+    assert!(set_cookie(response.headers(), TRANSACTION_COOKIE).is_none());
     let cookie = cookie_pair(session_cookie);
 
     let session = harness.session(&cookie).await;
@@ -682,6 +684,28 @@ async fn sign_in_establishes_a_session_that_logout_ends() {
     );
     assert_eq!(harness.session(&cookie).await.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(harness.sessions.resolve(&id).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn two_tabs_of_one_browser_can_both_finish_signing_in() {
+    let harness = Harness::start().await;
+    let first = harness.authorize("/board").await;
+    let second = harness
+        .authorize_in(Some(&first.binding_cookie), "/board/inspect")
+        .await;
+    assert_eq!(second.binding_cookie, first.binding_cookie);
+
+    let response = harness
+        .callback(Some(&first.binding_cookie), &first.code, &first.state)
+        .await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(set_cookie(response.headers(), TRANSACTION_COOKIE).is_none());
+
+    let response = harness
+        .callback(Some(&second.binding_cookie), &second.code, &second.state)
+        .await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[header::LOCATION], "/board/inspect");
 }
 
 #[tokio::test]
