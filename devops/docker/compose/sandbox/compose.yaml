@@ -10,6 +10,11 @@ services:
     ports:
       - "127.0.0.1:${SANDBOX_NATS_PORT:-24222}:4222"
       - "127.0.0.1:${SANDBOX_NATS_MONITOR_PORT:-28222}:8222"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
 
   trogon-sandbox-broker:
     build:
@@ -28,5 +33,8 @@ services:
       # .config/mise/lib/sandbox-dispatch-keys.sh to generate a throwaway key, or
       # export your own base64 Ed25519 seed.
       SANDBOX_DISPATCH_SIGNING_KEY: ${SANDBOX_DISPATCH_SIGNING_KEY:?source .config/mise/lib/sandbox-dispatch-keys.sh or set a base64 Ed25519 seed}
+    # The broker dials NATS once at startup and exits if the server is not
+    # listening yet, so start it only after NATS answers its health check.
     depends_on:
-      - nats
+      nats:
+        condition: service_healthy
