@@ -823,13 +823,42 @@ async fn sign_in_establishes_a_session_that_logout_ends() {
     assert_eq!(harness.session(&cookie).await.status(), StatusCode::OK);
     let response = logout(Some(harness.board.clone())).await.unwrap();
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    assert!(
-        set_cookie(response.headers(), SESSION_COOKIE)
-            .unwrap()
-            .ends_with("Max-Age=0")
-    );
     assert_eq!(harness.session(&cookie).await.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(harness.sessions.resolve(&id).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn logout_leaves_the_cookie_alone_and_a_page_for_another_session_cannot_end_it() {
+    let harness = Harness::start().await;
+    let first = harness.sign_in().await;
+    let id = |cookie: &str| SessionId::parse(cookie.split_once('=').unwrap().1).unwrap();
+    let first_id = id(&first);
+    let logout = |cookie: &str, tag: Option<String>| {
+        let mut request = harness
+            .http
+            .post(format!("{}/auth/logout", harness.board))
+            .header(header::ORIGIN, &harness.board)
+            .header(header::COOKIE, cookie);
+        if let Some(tag) = tag {
+            request = request.header("board-session", tag);
+        }
+        request.send()
+    };
+    // Another tab signs in as someone else, so the cookie now names a session this page never showed.
+    let second = harness.sign_in().await;
+    let second_id = id(&second);
+    let stale = logout(&second, Some(first_id.tag())).await.unwrap();
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(harness.session(&second).await.status(), StatusCode::OK);
+    assert!(harness.sessions.resolve(&second_id).await.unwrap().is_some());
+
+    // The page that does show the session ends it. The response never clears the cookie, because by the time it
+    // arrives another tab may have set a newer one.
+    let response = logout(&second, Some(second_id.tag())).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(response.headers().get(header::SET_COOKIE).is_none());
+    assert_eq!(harness.session(&second).await.status(), StatusCode::UNAUTHORIZED);
+    assert!(harness.sessions.resolve(&first_id).await.unwrap().is_some());
 }
 
 #[tokio::test]

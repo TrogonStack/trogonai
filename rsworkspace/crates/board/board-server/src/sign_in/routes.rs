@@ -272,17 +272,20 @@ async fn logout(State(sign_in): State<Arc<BrowserSignIn>>, headers: HeaderMap) -
     if !same_origin(&headers, &sign_in.public_url) {
         return (StatusCode::FORBIDDEN, "cross-origin request refused").into_response();
     }
-    if let Some(id) = cookies::session_id(&headers)
-        && let Err(error) = sign_in.sessions.revoke(&id).await
-    {
-        tracing::warn!(error = %error, "browser session revocation failed");
-        return no_store(StatusCode::SERVICE_UNAVAILABLE.into_response());
+    if let Some(id) = cookies::session_id(&headers) {
+        // The cookie is shared by every tab: a page showing one person must not end the session another tab
+        // signed in since. Nothing is revoked before the page's tag has been checked.
+        if !cookies::session_tag_matches(&headers, &id) {
+            return no_store(StatusCode::CONFLICT.into_response());
+        }
+        if let Err(error) = sign_in.sessions.revoke(&id).await {
+            tracing::warn!(error = %error, "browser session revocation failed");
+            return no_store(StatusCode::SERVICE_UNAVAILABLE.into_response());
+        }
     }
-    let mut response = no_store(StatusCode::NO_CONTENT.into_response());
-    response
-        .headers_mut()
-        .append(SET_COOKIE, cookies::clear(SESSION_COOKIE));
-    response
+    // No clearing Set-Cookie: this response can arrive after another tab signed in, and clearing then would wipe
+    // that newer cookie. The revoked id no longer authenticates and the next sign-in overwrites it.
+    no_store(StatusCode::NO_CONTENT.into_response())
 }
 
 impl BrowserSignIn {
