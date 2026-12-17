@@ -98,7 +98,12 @@ async fn every_cookie_route_refuses_a_page_acting_for_a_replaced_session() -> an
     let board = &fixture.board;
     let stale = session_tag(&fixture.auth.observer);
     let routes = [
-        ("REST read", reqwest::Method::GET, format!("{origin}/v1/boards/{board}"), json!(null)),
+        (
+            "REST read",
+            reqwest::Method::GET,
+            format!("{origin}/v1/boards/{board}"),
+            json!(null),
+        ),
         (
             "REST mutation",
             reqwest::Method::POST,
@@ -163,7 +168,11 @@ async fn every_cookie_route_refuses_a_page_acting_for_a_replaced_session() -> an
         );
         // The same request with the right tag is not refused for its tag.
         let accepted = request(Some(&session_tag(&fixture.auth.owner))).send().await?;
-        assert_ne!(accepted.status(), StatusCode::CONFLICT, "{name}: the matching tag was refused");
+        assert_ne!(
+            accepted.status(),
+            StatusCode::CONFLICT,
+            "{name}: the matching tag was refused"
+        );
     }
     Ok(())
 }
