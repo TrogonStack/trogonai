@@ -66,6 +66,7 @@ configured as a named integration and mounted at its integration path.
 | Datadog | `/sources/datadog/{integration}/webhook` |
 | Zoom | `/sources/zoom/{integration}/webhook` |
 | LiveKit | `/sources/livekit/{integration}/webhook` |
+| Enroute | `/sources/enroute/{integration}/webhook` |
 | Plaid | `/sources/plaid/{integration}/webhook` |
 
 Integration IDs must contain only ASCII letters, numbers, `_`, or `-`. They cannot be empty, contain path
@@ -96,6 +97,7 @@ or explicit environment reference shape.
 | Datadog | `webhook_token` |
 | Zoom | `secret_token` |
 | LiveKit | `api_secret` |
+| Enroute | `public_keys`, `endpoint_url` |
 | Plaid | `client_id`, `secret`, `environment` |
 
 ## Core configuration
@@ -147,6 +149,7 @@ Source-specific extras:
 - Datadog webhooks are not signed. `webhook_token` is a shared secret the operator sends as a custom header (configured in the Datadog webhook's *Custom Headers*), verified in constant time. The header name defaults to `X-Datadog-Webhook-Token` and can be overridden per integration with `webhook_token_header`. Routing keys off an `event_type` field in the payload template, falling back to `.unroutable` when it is absent or invalid; an optional `id` field is used as the NATS message ID for deduplication
 - Datadog `timestamp_tolerance_secs` (optional, disabled by default) enables a freshness/anti-replay check. Datadog sends no timestamp header, so the operator must template a `timestamp` field carrying `$DATE_POSIX` (POSIX seconds) into the payload. When enabled, requests whose `timestamp` is outside the window are rejected (`401`), and requests missing/with an unparseable `timestamp` are rejected (`400`). `0` or unset disables the check
 - Zoom `secret_token` is the app's Secret Token. Requests are verified with `x-zm-signature` over `v0:{x-zm-request-timestamp}:{body}`, and `timestamp_tolerance_secs` (default: `300`) bounds how far `x-zm-request-timestamp` may drift from the gateway clock. Zoom provides no stable per-delivery identifier, so no NATS message ID is set and retries are not deduplicated
+- Enroute signs every hook request with an Ed25519 key (RFC 9421 with an RFC 9530 `Content-Digest`). `public_keys` lists the hook public keys the gateway trusts, each as a PEM `PUBLIC KEY`, base64 DER, or base64 raw 32-byte key, so a rotation lists both keys. The key is selected by the signature `keyid`, the RFC 7638 thumbprint Enroute reports for it. `endpoint_url` is the exact `hooks.endpoint_url` configured in Enroute: its authority and path are part of the signed data, so it is used instead of the `Host` the request arrived with. The signature must cover exactly `@method`, `@authority`, `@path` and `content-digest`, and `created` must be within `timestamp_tolerance_secs` (default: `300`). Public keys are not secrets
 - LiveKit `api_key` and `api_secret` are the project's API key pair. Each request carries a raw HS256 JWT in `Authorization` (no `Bearer` prefix) whose `iss` must equal `api_key`, whose `exp` is required, and whose `sha256` claim is the base64 SHA-256 of the body. `token_leeway_secs` (default: `60`) is the clock skew allowed on `exp` and `nbf`. The event `id` becomes the NATS message ID, so LiveKit retries are deduplicated
 - Plaid `client_id` is either a string or `{ env = "VAR" }` naming an environment variable that holds it; it is an identifier, not a secret. Plaid `secret` is the API secret for the `client_id` and `environment` (`sandbox` or `production`) that own the webhooks. The gateway verifies the `Plaid-Verification` JWT (ES256 only) against the key Plaid serves for its `kid` from `/webhook_verification_key/get`, caches keys by `kid`, rejects expired keys, and requires `iat` within `timestamp_tolerance_secs` (default: `300`, `0` is rejected) of the gateway clock and `request_body_sha256` to match the SHA-256 of the raw body. `api_base_url` optionally overrides the host derived from `environment`
 
@@ -234,6 +237,11 @@ environment = "production"  # sandbox or production
 api_key = "APIxxxxxxxxxxxx"
 api_secret = { env = "LIVEKIT_PRIMARY_API_SECRET" }
 # token_leeway_secs = 60  # optional; clock skew allowed on the token exp and nbf
+
+[sources.enroute.integrations.primary.webhook]
+endpoint_url = "https://gateway.example.com/sources/enroute/primary/webhook"  # must equal Enroute's hooks.endpoint_url
+public_keys = [{ env = "ENROUTE_PRIMARY_PUBLIC_KEY" }]  # list both keys during a rotation
+# timestamp_tolerance_secs = 300  # optional; max drift of the signature created time
 ```
 
 Configure the matching Datadog webhook (Integrations > Webhooks) with a custom header and a payload template, for example:
@@ -349,6 +357,37 @@ The gateway verifies the JWT in `Authorization` and the body hash it carries bef
 `X-LiveKit-Created-At` headers. Authenticated bodies that are not JSON, lack `event`, or carry an event name that
 is not a valid subject go to `{subject_prefix}.unroutable` with an `X-LiveKit-Reject-Reason` header and are
 acknowledged with `200` so LiveKit does not retry them.
+
+## Enroute
+
+Point Enroute's `hooks.endpoint_url` at `https://<gateway-host>/sources/enroute/{integration}/webhook`, set the same
+URL as `endpoint_url`, and list Enroute's hook public key in `public_keys`. Enable only `pre_receive` and
+`post_receive` in Enroute's `hooks.enabled`. `authorize` and `visible_refs` are not supported: the gateway answers
+them with `501` and logs the call, which fails the Git request, because the gateway is an ingress and not a policy
+engine.
+
+The gateway verifies the signature and decodes the protobuf `HookRequest`, then publishes one message per ref
+command and waits for the JetStream ack before it answers.
+
+- `pre_receive` publishes to `{subject_prefix}.ref.proposed` and replies `200` with a response that allows every
+  command, since Enroute fails the whole push when a command has no judgement. If any publish fails the gateway
+  answers `500`, so Enroute refuses the push and nothing is accepted that was not recorded. A retried push repeats
+  the same commands and is deduplicated.
+- `post_receive` publishes to `{subject_prefix}.ref.updated` and replies with the empty `post_receive` answer.
+
+The repository is not part of the subject because repository keys contain `.` and `/`. Messages are JSON rather
+than the raw protobuf: a push can carry many refs, consumers want one event per ref, and the request `context` can
+hold credentials, so it is never decoded or forwarded. Fields are `call`, `repo`, `actor`, `refname`, `change`
+(`created`, `updated` or `deleted`), `old_object_id`, `new_object_id` (omitted when absent), `force` and
+`push_options`. Headers are `Nats-Msg-Id`, `X-Enroute-Call` and `X-Enroute-Repo` (omitted when the key is not
+printable ASCII without whitespace).
+
+`Nats-Msg-Id` is a SHA-256 over the call kind, repository key, refname, old id and new id, so a retry of the same
+change is dropped within the stream's duplicate window. Because the id names the change and not the delivery, a
+ref that moves A to B, back to A, and again to B within that window loses the third event.
+
+Missing, repeated or invalid signature headers answer `401`. A body that does not decode, carries no call, or holds
+a command without a repository, refname or object id answers `400`, and nothing is published for that request.
 
 ## Microsoft Graph change notifications
 

@@ -165,6 +165,9 @@ pub const DECIDER_WRITE_SNAPSHOT: &str = "decider.write_snapshot";
 /// ACP client method dispatch. Span name is `dispatch_client_method` (no namespace) today
 pub const DISPATCH_CLIENT_METHOD: &str = "dispatch_client_method";
 
+/// Enroute hook ingestion
+pub const ENROUTE_HOOK: &str = "enroute.hook";
+
 /// GitHub webhook ingestion
 pub const GITHUB_WEBHOOK: &str = "github.webhook";
 
