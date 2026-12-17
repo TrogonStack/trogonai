@@ -37,6 +37,9 @@ pub(super) struct TargetedAdmission {
     pub reservation: Option<crate::worker_registry::WorkerReservation>,
     /// Told the lease id once the attempt is journaled.
     pub journaled: Option<tokio::sync::oneshot::Sender<LeaseId>>,
+    /// The quota receipt this create already holds under the attempt id.
+    /// The attempt takes it over instead of reserving a second one.
+    pub held_quota: Option<AttemptQuotaReservation>,
 }
 
 mod cancel;

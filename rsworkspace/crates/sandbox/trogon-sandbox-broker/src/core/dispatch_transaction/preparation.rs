@@ -14,15 +14,23 @@ impl BrokerCore {
         Ok(())
     }
 
-    pub(super) async fn discard_unstarted(&self, record: &LeaseRecord) -> Result<(), DispatchTransactionError> {
+    pub(in crate::core) async fn discard_unstarted(
+        &self,
+        record: &LeaseRecord,
+        held_quota: bool,
+    ) -> Result<(), DispatchTransactionError> {
         for mount in record.spec.drives() {
             self.drive_store
                 .release_claim(&mount.drive_id, &record.lease_id)
                 .await?;
         }
-        self.quota
-            .release_attempt(&Self::attempt_reservation(record)?, &self.quota_limits())
-            .await?;
+        // A receipt taken over from the operation's quota step stays with that
+        // step: it is released only under the operation's claim.
+        if !held_quota {
+            self.quota
+                .release_attempt(&Self::attempt_reservation(record)?, &self.quota_limits())
+                .await?;
+        }
         let key = &record
             .dispatch_attempt
             .as_ref()
