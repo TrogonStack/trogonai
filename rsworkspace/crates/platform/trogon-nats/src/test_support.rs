@@ -5,6 +5,7 @@ mod configured_fixture_startup_error;
 mod configured_fixture_startup_stage_error;
 mod failed_start;
 mod lifeline;
+mod subscription_barrier;
 mod tls_cluster;
 
 pub use configured_fixture::{ConfiguredFixtureError, ConfiguredFixtureOwnership};
@@ -12,6 +13,7 @@ pub use configured_fixture_startup_error::ConfiguredFixtureStartupError;
 pub use configured_fixture_startup_stage_error::ConfiguredFixtureStartupStageError;
 
 pub use lifeline::process_lifeline;
+pub use subscription_barrier::{ConfirmSubscribedError, confirm_subscribed};
 pub use tls_cluster::TlsJetStreamCluster;
 
 use std::path::PathBuf;

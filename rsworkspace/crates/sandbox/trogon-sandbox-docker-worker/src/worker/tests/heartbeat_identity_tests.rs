@@ -127,7 +127,7 @@ async fn authority_grant_uses_the_same_worker_identity_as_its_published_heartbea
     let mut heartbeats = client
         .subscribe(worker_heartbeat(ProviderKind::LocalDocker, &worker_id))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let cancel = CancellationToken::new();
     spawn_heartbeat_task(
         client.clone(),

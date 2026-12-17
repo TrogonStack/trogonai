@@ -98,7 +98,7 @@ async fn publishes_arrive_with_their_headers() -> TestResult {
     let bus = NatsBus::new(server.client.clone());
     events_stream(&server).await?;
     let mut sub = server.client.subscribe("t.events").await?;
-    server.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&server.client).await?;
     bus.publish("t.events", Bytes::from_static(b"one")).await?;
     bus.publish_with_msg_id("t.events", "id-1", Bytes::from_static(b"two"))
         .await?;

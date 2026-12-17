@@ -27,7 +27,7 @@ async fn started() -> Result<(CoreTestServer, Client), Box<dyn std::error::Error
 /// header it saw in a second reply header.
 async fn spawn_echo(client: Client, subject: &'static str) -> TestResult {
     let mut requests = client.subscribe(subject).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     tokio::spawn(async move {
         while let Some(message) = requests.next().await {
             let Some(reply) = message.reply.clone() else {
@@ -78,7 +78,7 @@ async fn headers_travel_with_the_request() -> TestResult {
 async fn a_silent_responder_is_a_timeout_not_an_error() -> TestResult {
     let (_server, client) = started().await?;
     let mut silent = client.subscribe("silent.plain").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     tokio::spawn(async move { while silent.next().await.is_some() {} });
     let bus = NatsBus::new(client);
     let reply = tokio::time::timeout(
@@ -113,7 +113,7 @@ async fn a_subscription_streams_published_messages() -> TestResult {
     let (_server, client) = started().await?;
     let bus = NatsBus::new(client.clone());
     let mut stream = bus.subscribe("events.one").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     client.publish("events.one", Bytes::from("a")).await?;
     client.publish("events.one", Bytes::from("b")).await?;
     let first = tokio::time::timeout(STEP, stream.next()).await?.ok_or("no first")?;
@@ -144,7 +144,7 @@ async fn an_invalid_subscription_subject_is_a_bus_error() -> TestResult {
 /// Serves `subject` through the chunked transfer protocol, echoing the request body.
 async fn spawn_transfer_echo(client: Client, subject: &'static str) -> TestResult {
     let mut requests = client.subscribe(subject).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     tokio::spawn(async move {
         while let Some(message) = requests.next().await {
             let Some(reply) = message.reply.clone() else {
@@ -183,7 +183,7 @@ async fn file_subjects_use_the_chunked_transfer() -> TestResult {
 async fn a_silent_file_responder_is_a_timeout_not_an_error() -> TestResult {
     let (_server, client) = started().await?;
     let mut silent = client.subscribe("sandbox.lease.file_op.silent").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     tokio::spawn(async move { while silent.next().await.is_some() {} });
     let bus = NatsBus::new(client);
     let reply = tokio::time::timeout(
@@ -247,7 +247,7 @@ async fn connect_fails_for_an_unreachable_server() -> TestResult {
 async fn a_client_over_nats_sends_its_key_and_decodes_the_reply() -> TestResult {
     let (_server, client) = started().await?;
     let mut requests = client.subscribe("sandbox.lease.terminal.lease-1").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let responder = client.clone();
     tokio::spawn(async move {
         while let Some(message) = requests.next().await {

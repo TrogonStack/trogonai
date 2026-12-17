@@ -66,7 +66,7 @@ async fn start(
     let mut beats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::KubeVirt))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(client).await?;
     let child = Command::new(env!("CARGO_BIN_EXE_trogon-sandbox-kubevirt-worker"))
         .env("KUBECONFIG", state.join("kubeconfig"))
         .env("SANDBOX_DISPATCH_VERIFY", "require")

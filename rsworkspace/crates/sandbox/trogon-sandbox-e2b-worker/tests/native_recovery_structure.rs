@@ -124,7 +124,7 @@ async fn recovery_refusal(fault: Fault) -> Result<(), Boxed> {
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = worker_process_support::worker_with_epoch_mode(
         &nats.url,
         &facade.url,
@@ -213,7 +213,7 @@ async fn recovery_refusal(fault: Fault) -> Result<(), Boxed> {
         facade.set_fault(Some(fault));
         drop(heartbeats);
         heartbeats = nats.client.subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b)).await?;
-        nats.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
         worker = worker_process_support::worker_with_epoch_mode(&nats.url, &facade.url, &native.url, &ledger, &signer, 10, EpochMode::Require)?;
         let failed_pid = worker.id();
         observe_refusal(&mut worker, &mut heartbeats).await?;
@@ -227,7 +227,7 @@ async fn recovery_refusal(fault: Fault) -> Result<(), Boxed> {
         facade.set_fault(None);
         drop(heartbeats);
         heartbeats = nats.client.subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b)).await?;
-        nats.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
         worker = worker_process_support::worker_with_epoch_mode(&nats.url, &facade.url, &native.url, &ledger, &signer, 10, EpochMode::Require)?;
         let restored = tokio::time::timeout(Duration::from_secs(15), heartbeats.next())
             .await?
