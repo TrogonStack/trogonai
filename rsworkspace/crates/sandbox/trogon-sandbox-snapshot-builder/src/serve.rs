@@ -27,6 +27,6 @@ pub async fn serve(
     let health = args.observability.health();
     health.started_with_nats(builder.nats());
     health.shutdown_when(cancel.clone().cancelled_owned());
-    info!(nats_url = %args.nats_url, "snapshot builder starting");
+    info!(nats_url = %trogon_sandbox_protocol::nats_connect::redact_server_userinfo(&args.nats_url), "snapshot builder starting");
     Ok(builder.run(cancel).await?)
 }

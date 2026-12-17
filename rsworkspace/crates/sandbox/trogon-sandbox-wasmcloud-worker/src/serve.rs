@@ -4,10 +4,9 @@ use std::time::Duration;
 use async_nats::jetstream;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
-use trogon_nats::NatsSettings;
 use trogon_sandbox_contract::{ProviderKind, WorkerId};
 use trogon_sandbox_oci::{ArtifactPullLimits, OciClient, OciClientConfig};
-use trogon_sandbox_protocol::AttemptLedger;
+use trogon_sandbox_protocol::{AttemptLedger, nats_connect};
 use trogon_std::env::SystemEnv;
 
 use crate::constants::{
@@ -22,7 +21,7 @@ use crate::{
 /// Connects to NATS and serves leases until `cancel` fires, as the worker the ledger names.
 pub async fn serve(args: &WorkerArgs, cancel: CancellationToken) -> Result<(), ServeError> {
     args.validate()?;
-    let nats = trogon_nats::connect(&nats_config(&args.nats_url, &SystemEnv), Duration::from_secs(5)).await?;
+    let nats = connect(&args.nats_url, args.nats_creds_file.as_deref()).await?;
     let preferred = args.worker_id.as_deref().map(WorkerId::new).transpose()?;
     let ledger = Arc::new(AttemptLedger::open(
         &args.dispatch_ledger_file,
@@ -38,7 +37,7 @@ pub async fn serve(args: &WorkerArgs, cancel: CancellationToken) -> Result<(), S
             let host_nats = if url == &args.nats_url {
                 nats.clone()
             } else {
-                trogon_nats::connect(&nats_config(url, &SystemEnv), Duration::from_secs(5)).await?
+                connect(url, args.nats_creds_file.as_deref()).await?
             };
             let freshness = Duration::from_secs(args.host_freshness_secs);
             let control = match (&args.host_id, &args.host_group) {
@@ -111,13 +110,11 @@ pub async fn serve(args: &WorkerArgs, cancel: CancellationToken) -> Result<(), S
     Ok(run_worker(nats, provider, args.max_concurrent_leases, cancel).await?)
 }
 
-fn nats_config(url: &str, env: &impl trogon_std::env::ReadEnv) -> trogon_nats::NatsConfig {
-    let settings = NatsSettings {
-        url: Some(url.to_owned()),
-        ..NatsSettings::from_env(env)
-    };
-    settings.resolve(env)
+async fn connect(url: &str, creds_file: Option<&std::path::Path>) -> Result<async_nats::Client, ServeError> {
+    nats_connect::connect_persistent(url, creds_file)
+        .await
+        .map_err(|source| ServeError::Connect {
+            url: nats_connect::redact_server_userinfo(url),
+            source,
+        })
 }
-
-#[cfg(test)]
-mod tests;

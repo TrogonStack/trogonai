@@ -139,6 +139,15 @@ struct Args {
     )]
     credential_broker_nats_url: Option<String>,
 
+    /// NATS user credentials file for the credential broker connection, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--credential-broker-nats-url` carries.
+    #[arg(
+        long,
+        env = "SANDBOX_FIRECRACKER_CREDENTIAL_BROKER_NATS_CREDS_FILE",
+        requires = "credential_broker_nats_url"
+    )]
+    credential_broker_nats_creds_file: Option<PathBuf>,
+
     /// Lets leases forward matching requests to another service under their OIDC identity
     /// (policy `Forward` rules). The egress proxy on the host signs the tokens with this
     /// PKCS#8 PEM EC key, which never reaches the guest; a receiver trusts its public half.
@@ -347,6 +356,7 @@ pub async fn main() -> anyhow::Result<()> {
         .host_links
         .map(|host_links| trogon_sandbox_firecracker_worker::network::NetworkConfig { host_links });
     config.credential_broker_nats_url = args.credential_broker_nats_url;
+    config.credential_broker_nats_creds_file = args.credential_broker_nats_creds_file;
     config.oidc_signing_key_pem_file = args.oidc_signing_key_pem_file;
     if let Some(path) = &config.oidc_signing_key_pem_file {
         let pem = std::fs::read_to_string(path).context("reading --oidc-signing-key-pem-file")?;

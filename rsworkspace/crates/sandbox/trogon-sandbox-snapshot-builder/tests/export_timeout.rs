@@ -65,6 +65,7 @@ async fn a_timed_out_export_does_not_block_tenant_deletions() -> TestResult {
 
     let config = BuilderConfig {
         nats_url: format!("nats://{}", server.address()),
+        nats_creds_file: None,
         default_registry: "127.0.0.1:1".to_string(),
         max_concurrent: NonZeroUsize::MIN,
         cosign_kms_uri: None,
