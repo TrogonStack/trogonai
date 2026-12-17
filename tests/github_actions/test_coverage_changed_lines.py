@@ -53,6 +53,20 @@ class ChangedLinesTest(unittest.TestCase):
         ])
         self.assertEqual(gate.changed_lines(diff), {'rsworkspace/a.rs': {3, 11, 12}})
 
+    def test_decodes_spaced_and_quoted_file_names(self):
+        diff = '\n'.join([
+            '--- a/rsworkspace/a b.rs\t',
+            '+++ b/rsworkspace/a b.rs\t',
+            '@@ -0,0 +1 @@',
+            '+fn a() {}',
+            '--- /dev/null',
+            '+++ "b/rsworkspace/caf\\303\\251\\t.rs"',
+            '@@ -0,0 +2 @@',
+            '+fn b() {}',
+        ])
+        self.assertEqual(gate.changed_lines(diff),
+                         {'rsworkspace/a b.rs': {1}, 'rsworkspace/caf\u00e9\t.rs': {2}})
+
     def test_counts_only_changed_statements(self):
         changed = {'rsworkspace/a.rs': {1, 2, 3}, 'rsworkspace/unmeasured.rs': {1}, 'README.md': {1}}
         measured = {'rsworkspace/a.rs': {1: 4, 3: 0, 9: 0}, 'rsworkspace/other.rs': {5: 0}}

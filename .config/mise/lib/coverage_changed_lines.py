@@ -22,6 +22,15 @@ from xml.etree import ElementTree as ET
 HUNK = re.compile(r'^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
 
 
+def header_path(text):
+    """Decode a diff header path: git ends a name holding a space with a TAB
+    and C-quotes one holding special or non-ASCII characters."""
+    text = text.removesuffix('\t')
+    if text.startswith('"') and text.endswith('"'):
+        text = text[1:-1].encode('latin-1').decode('unicode_escape').encode('latin-1').decode('utf-8')
+    return text
+
+
 def changed_lines(diff):
     """Map each file to the line numbers a zero-context unified diff adds in it."""
     changed = {}
@@ -33,7 +42,7 @@ def changed_lines(diff):
         if body:
             body -= 1
         elif line.startswith('+++ '):
-            target = line[4:]
+            target = header_path(line[4:])
             path = None if target == '/dev/null' else target.removeprefix('b/')
         elif match := HUNK.match(line):
             old, start, new = (int(group) if group else 1 for group in (match.group(1), match.group(2), match.group(3)))
