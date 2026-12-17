@@ -865,26 +865,33 @@ async fn durable_quota_targeted_refusal_of_a_reused_reservation_fails_and_releas
     Ok(())
 }
 
-#[tokio::test]
-async fn durable_quota_reused_reservation_left_by_a_stale_broker_is_released_on_redrive() -> TestResult {
-    let operation = "quota-unsent-targeted-stale";
+/// A targeted attempt on the saved receipt that a broker which lost its
+/// claim while preparing it tore down, leaving the receipt to the operation.
+async fn stale_broker_teardown(
+    operation: &str,
+) -> anyhow::Result<(Arc<BrokerCore>, Arc<LaunchBus>, Arc<dyn OperationStore>, TenantId)> {
     let (first, bus, store, tenant, fault) = reserved_but_unsent_cut(operation, ProviderKind::E2b, 2).await?;
     let second = targeted_restart(&first, bus.clone(), store.clone(), "unsent/b").await?;
     let driving = second.clone();
     interrupt_quota_drive(&fault.entered, async move { driving.recover_operations().await }).await?;
-    // A broker that lost its claim while preparing the attempt tears it down
-    // and leaves the reused receipt to the operation.
     let Some(OperationRequest::Create { request, .. }) = store_record(&store, &tenant, operation).await?.request
     else {
-        return Err("the create intent is gone".into());
+        anyhow::bail!("the create intent is gone");
     };
     let journal = second
         .idempotency
         .get_attempt(&tenant, &request.idempotency_key)
         .await?
-        .ok_or("the attempt is journaled")?;
+        .ok_or_else(|| anyhow::anyhow!("the attempt is journaled"))?;
     second.discard_unstarted(&journal, true).await?;
     assert_eq!(durable_quota_values(&second, &tenant).await?, (60, 300, 1));
+    Ok((second, bus, store, tenant))
+}
+
+#[tokio::test]
+async fn durable_quota_reused_reservation_left_by_a_stale_broker_is_released_on_redrive() -> TestResult {
+    let operation = "quota-unsent-targeted-stale";
+    let (second, bus, store, tenant) = stale_broker_teardown(operation).await?;
     let third = targeted_restart(&second, bus.clone(), store.clone(), "unsent/c").await?;
     third.recover_operations().await;
     let done = store_record(&store, &tenant, operation).await?;
@@ -893,6 +900,25 @@ async fn durable_quota_reused_reservation_left_by_a_stale_broker_is_released_on_
         "the redrive reports the ended attempt: {:?}",
         done.progress
     );
+    assert_eq!(bus.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(durable_quota_values(&third, &tenant).await?, (0, 0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn durable_quota_cancel_after_a_stale_broker_teardown_releases_the_reused_reservation() -> TestResult {
+    let operation = "quota-unsent-targeted-stale-cancel";
+    let (second, bus, store, tenant) = stale_broker_teardown(operation).await?;
+    let third = targeted_restart(&second, bus.clone(), store.clone(), "unsent/c").await?;
+    third
+        .operations
+        .as_ref()
+        .ok_or("durable operations are on")?
+        .request_cancel(&tenant, &op_id(operation)?, SystemTime::now())
+        .await?;
+    third.recover_operations().await;
+    let done = store_record(&store, &tenant, operation).await?;
+    assert!(done.state.is_terminal(), "the cancel settles: {:?}", done.state);
     assert_eq!(bus.calls.load(Ordering::SeqCst), 0);
     assert_eq!(durable_quota_values(&third, &tenant).await?, (0, 0, 0));
     Ok(())

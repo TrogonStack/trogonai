@@ -117,6 +117,13 @@ impl BrokerCore {
             {
                 return Outcome::Unsettled(backend(format!("exact create cleanup remains pending: {error}")));
             }
+            let saved = match quota {
+                Some(CreateQuotaStep::Reserved { reservation, .. }) => reservation.as_ref(),
+                _ => None,
+            };
+            if let Err(error) = self.release_taken_over(&journal, saved).await {
+                return Outcome::Unsettled(backend(format!("create quota release remains pending: {error}")));
+            }
             return Outcome::Done(Err(canceled));
         }
         let active = match self.active_leases.get(lease_id).await {
@@ -659,13 +666,10 @@ impl BrokerCore {
                     Err(error) => Some(Outcome::Unsettled(backend(error.to_string()))),
                 },
             },
-            LeaseStatus::Released
-                if let Some(saved) = saved
-                    && Self::attempt_reservation(&journal).ok().as_ref() == Some(saved) =>
-            {
-                // The attempt took over the saved receipt and ended; a broker
-                // that lost its claim while preparing it left the receipt held.
-                if let Err(error) = self.quota.release_attempt(saved, &self.quota_limits()).await {
+            LeaseStatus::Released if Self::took_over(&journal, saved) => {
+                // A broker that lost its claim while preparing the attempt
+                // tore it down and left the receipt to this step.
+                if let Err(error) = self.release_taken_over(&journal, saved).await {
                     return Some(Outcome::Unsettled(backend(error.to_string())));
                 }
                 Some(Outcome::Done(Err(backend(format!(
@@ -679,6 +683,25 @@ impl BrokerCore {
                 journal.status
             ))))),
         }
+    }
+
+    /// Whether the journaled attempt took over the operation's saved receipt.
+    fn took_over(journal: &LeaseRecord, saved: Option<&trogon_sandbox_contract::AttemptQuotaReservation>) -> bool {
+        saved.is_some() && Self::attempt_reservation(journal).ok().as_ref() == saved
+    }
+
+    /// An attempt that took over the saved receipt does not release it in its
+    /// pre-launch teardown, so whoever ends the operation does. Releasing an
+    /// already released receipt is a no-op.
+    async fn release_taken_over(
+        &self,
+        journal: &LeaseRecord,
+        saved: Option<&trogon_sandbox_contract::AttemptQuotaReservation>,
+    ) -> Result<(), crate::quota::QuotaStoreError> {
+        if let Some(saved) = saved.filter(|_| Self::took_over(journal, saved)) {
+            self.quota.release_attempt(saved, &self.quota_limits()).await?;
+        }
+        Ok(())
     }
 
     /// The crash came before the payload was stored, so no worker saw this
