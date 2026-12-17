@@ -18,6 +18,14 @@ board:
   oidc:
     issuer: ""
     audience: ""
+  # Browser sign-in turns on when publicUrl, clientId and clientSecret.existingSecret are all set.
+  signIn:
+    publicUrl: ""
+    clientId: ""
+    clientSecret:
+      existingSecret: ""
+      key: client-secret
+    sessionLifetimeSeconds: 28800
   spicedb:
     endpoint: ""
     tokenSecret:

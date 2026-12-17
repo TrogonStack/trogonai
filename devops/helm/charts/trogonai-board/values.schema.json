@@ -127,6 +127,45 @@
             "audience"
           ]
         },
+        "signIn": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "publicUrl": {
+              "type": "string",
+              "pattern": "^$|^https://([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\])(:[0-9]{1,5})?/?$"
+            },
+            "clientId": {
+              "type": "string",
+              "pattern": "^[^\\s]*$"
+            },
+            "clientSecret": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingSecret": {
+                  "type": "string",
+                  "maxLength": 253,
+                  "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+                },
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$"
+                }
+              },
+              "required": [
+                "existingSecret",
+                "key"
+              ]
+            },
+            "sessionLifetimeSeconds": {
+              "type": "integer",
+              "minimum": 300,
+              "maximum": 604800
+            }
+          }
+        },
         "spicedb": {
           "type": "object",
           "additionalProperties": false,

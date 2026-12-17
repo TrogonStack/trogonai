@@ -103,6 +103,11 @@ spec:
               mountPath: /var/run/board/spicedb
               readOnly: true
             {{- end }}
+            {{- if eq (include "trogonai-board.signIn" .) "enabled" }}
+            - name: oidc-client
+              mountPath: /var/run/board/oidc-client
+              readOnly: true
+            {{- end }}
             - name: temporary
               mountPath: /tmp
             {{- with .Values.extraVolumeMounts }}
@@ -138,6 +143,15 @@ spec:
               - key: {{ required "board.spicedb.caSecret.key is required" .key | quote }}
                 path: ca.crt
         {{- end }}
+        {{- end }}
+        {{- if eq (include "trogonai-board.signIn" .) "enabled" }}
+        - name: oidc-client
+          secret:
+            secretName: {{ .Values.board.signIn.clientSecret.existingSecret | quote }}
+            defaultMode: 288
+            items:
+              - key: {{ .Values.board.signIn.clientSecret.key | quote }}
+                path: client-secret
         {{- end }}
         - name: temporary
           emptyDir:
