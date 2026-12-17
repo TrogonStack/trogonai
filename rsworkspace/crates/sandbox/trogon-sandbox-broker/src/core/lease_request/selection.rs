@@ -36,36 +36,15 @@ impl BrokerCore {
             return Err(LeaseResponse::Denied(LeaseError::NoProviderAvailable));
         }
 
-        let mut provider_pref: Vec<trogon_sandbox_contract::ProviderKind> = match req.isolation_tier {
-            Some(tier) => {
-                let allowed = tier.providers_supporting();
-                let filtered: Vec<_> = req
-                    .provider_pref
-                    .iter()
-                    .copied()
-                    .filter(|provider| {
-                        allowed.contains(provider)
-                            || (*provider == ProviderKind::Celesto
-                                && req.provider_pref.as_slice() == [ProviderKind::Celesto]
-                                && provider.isolation_tiers().contains(&tier))
-                    })
-                    .collect();
-                if filtered.is_empty() {
-                    self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
-                        .await;
-                    warn!(tenant = %tenant, ?tier, "lease request denied: no preferred provider supports isolation tier");
-                    return Err(LeaseResponse::Denied(LeaseError::NoProviderAvailable));
-                }
-                filtered
+        let mut provider_pref = req.provider_pref.clone();
+        provider_pref.retain(|provider| match provider {
+            ProviderKind::Celesto | ProviderKind::Virtax => {
+                req.provider_pref.len() == 1 && req.isolation_tier.is_none_or(|tier| provider.supports_tier(tier))
             }
-            None => req.provider_pref.clone(),
-        };
-        if req.provider_pref.as_slice() != [ProviderKind::Celesto] {
-            // Celesto is operator-metered capacity. It never serves as an
-            // alternate in a multi-provider request; the worker only accepts
-            // a sole Celesto preference.
-            provider_pref.retain(|provider| *provider != ProviderKind::Celesto);
-        }
+            _ => req
+                .isolation_tier
+                .is_none_or(|tier| tier.providers_supporting().contains(provider)),
+        });
         provider_pref.retain(|provider| {
             drive_records.values().all(|record| {
                 record

@@ -4,7 +4,7 @@ import { guestTargetSchema, providerKindSchema, leaseId, Sandbox, type UnixSigna
 import { Command, Option } from 'commander';
 
 import { connectClient, requireTenant, type GlobalOptions } from '../context.js';
-import { parseImageReference, parseKeyValueFlags, validateTagCount } from '../parsing.js';
+import { parseImageReference, parseKeyValueFlags, validateTagCount, virtaxLeaseOptions } from '../parsing.js';
 import { parsePorts } from '../ports.js';
 import { execStdio, stdioTimeout } from './exec-stdio.js';
 
@@ -157,6 +157,7 @@ export function registerRunCommand(program: Command, remoteArgv: string[]): void
             });
       const ports = parsePorts(opts.port);
       const providers = opts.provider.map((value) => providerKindSchema.parse(value));
+      const virtax = virtaxLeaseOptions(providers, opts.networkPolicy);
       const resource = (value: string | undefined, name: string, fallback: number): number => {
         const parsed = value === undefined ? fallback : Number(value);
         if (!Number.isSafeInteger(parsed) || parsed <= 0) throw new Error(`--${name} requires a positive integer`);
@@ -194,6 +195,7 @@ export function registerRunCommand(program: Command, remoteArgv: string[]): void
           env: spec === undefined && Object.keys(env).length > 0 ? env : undefined,
           timeoutMs: opts.timeout !== undefined ? Number(opts.timeout) : undefined,
           networkPolicy: opts.networkPolicy,
+          ...virtax,
         });
 
         let exitCode = 1;
@@ -203,10 +205,11 @@ export function registerRunCommand(program: Command, remoteArgv: string[]): void
           process.stderr.write(result.stderr());
           exitCode = result.exitCode;
         } finally {
+          const release = virtax ? 'delete' : 'stop';
           try {
-            await sandbox.stop();
+            await sandbox[release]();
           } catch (err) {
-            process.stderr.write(`warning: failed to stop lease ${sandbox.sandboxId}: ${errorMessage(err)}\n`);
+            process.stderr.write(`warning: failed to ${release} lease ${sandbox.sandboxId}: ${errorMessage(err)}\n`);
           }
         }
         process.exitCode = exitCode;
