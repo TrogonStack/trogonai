@@ -24,9 +24,9 @@ mod constants;
 
 use constants::MAX_PROBE_AGE;
 
-/// The registered trusted executor for Linear's release-reviewed identity
+/// The registered trusted executor for a release-reviewed identity
 /// probe. It has no ordinary runtime-use route.
-pub struct LinearIdentityProbeExecutor<A, U, R, P, C, Q> {
+pub struct IdentityProbeExecutor<A, U, R, P, C, Q> {
     worker: IdentityProbeWorker,
     authority: A,
     audit: U,
@@ -37,7 +37,7 @@ pub struct LinearIdentityProbeExecutor<A, U, R, P, C, Q> {
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
 }
 
-impl<A, U, R, P, C, Q> LinearIdentityProbeExecutor<A, U, R, P, C, Q>
+impl<A, U, R, P, C, Q> IdentityProbeExecutor<A, U, R, P, C, Q>
 where
     A: IdentityProbeAuthority,
     U: IdentityProbeAudit,
@@ -277,7 +277,7 @@ where
     }
 }
 
-impl<A, U, R, P, C, Q> AccountIdentity for LinearIdentityProbeExecutor<A, U, R, P, C, Q>
+impl<A, U, R, P, C, Q> AccountIdentity for IdentityProbeExecutor<A, U, R, P, C, Q>
 where
     A: IdentityProbeAuthority,
     U: IdentityProbeAudit,
@@ -335,7 +335,7 @@ where
     }
 }
 
-impl<A, U, R, P, C, Q> LinearIdentityProbeExecutor<A, U, R, P, C, Q>
+impl<A, U, R, P, C, Q> IdentityProbeExecutor<A, U, R, P, C, Q>
 where
     P: IdentityProviderTransport,
     Q: IdentityReceiptReader,

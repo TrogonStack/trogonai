@@ -14,7 +14,7 @@ use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
 use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
-use super::executor::LinearIdentityProbeExecutor;
+use super::executor::IdentityProbeExecutor;
 use super::ports::{
     AuditAcceptanceState, AuthorizedIdentityProbe, IdentityCustody, IdentityProbeAudit, IdentityProbeAuditAcceptance,
     IdentityProbeAuditRequest, IdentityProbeAuthority, IdentityProviderTransport, IdentityReceiptReader,
@@ -533,8 +533,7 @@ impl IdentityReceiptReader for FakeCustody {
 }
 
 struct Harness {
-    executor:
-        LinearIdentityProbeExecutor<FakeAuthority, FakeAudit, FakeResolver, FakeProvider, FakeCustody, FakeCustody>,
+    executor: IdentityProbeExecutor<FakeAuthority, FakeAudit, FakeResolver, FakeProvider, FakeCustody, FakeCustody>,
     request: IdentityProbeRequest,
     authority: FakeAuthority,
     audit: FakeAudit,
@@ -568,7 +567,7 @@ fn harness() -> Harness {
         PinnedCustodyXkey::from_public_key(&resolve_service.public_key()).expect("resolve service pin"),
         PinnedCustodyXkey::from_public_key(&identity_custody.public_key()).expect("identity custody pin"),
     );
-    let executor = LinearIdentityProbeExecutor::new(
+    let executor = IdentityProbeExecutor::new(
         worker,
         authority.clone(),
         audit.clone(),

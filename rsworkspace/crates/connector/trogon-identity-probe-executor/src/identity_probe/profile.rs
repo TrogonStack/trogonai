@@ -15,9 +15,11 @@ pub use constants::{
 };
 use constants::{LINEAR_AUTHORIZATION_URL, LINEAR_EXCHANGE_URL, LINEAR_REVOCATION_URL};
 
+pub use IdentityQuery as LinearIdentityQuery;
+
 /// The only provider request this executor may issue.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LinearIdentityQuery {
+pub struct IdentityQuery {
     pub host: &'static str,
     pub port: u16,
     pub path: &'static str,
