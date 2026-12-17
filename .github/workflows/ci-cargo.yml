@@ -121,6 +121,7 @@ jobs:
         with:
           prefix-key: v1-cargo
           key: component-tests
+          add-job-id-key: false
           workspaces: rsworkspace -> target
           save-if: ${{ steps.cache-writer.outputs.save }}
 
@@ -226,8 +227,10 @@ jobs:
           prefix-key: v1-cargo
           # Restores what component-tests saved and saves nothing: the demo and
           # the tests share most dependencies, and one copy keeps the
-          # repository's cache budget.
+          # repository's cache budget. rust-cache adds the job id to the key
+          # unless told not to, so both jobs turn that off.
           key: component-tests
+          add-job-id-key: false
           workspaces: rsworkspace -> target
           save-if: false
 
