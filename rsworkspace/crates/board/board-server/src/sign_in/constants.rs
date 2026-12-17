@@ -32,6 +32,10 @@ pub(crate) const OUTBOUND_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const ENTROPY_BYTES: usize = 32;
 /// Bytes of the state digest that name its transaction cookie.
 pub(crate) const COOKIE_TAG_BYTES: usize = 8;
+/// Bytes of the session digest a page echoes back to say which session it acts for.
+pub(crate) const SESSION_TAG_BYTES: usize = 8;
+/// The request header carrying that echo.
+pub(crate) const SESSION_TAG_HEADER: &str = "board-session";
 
 /// Domain separation for the keyed digest of the transaction cookie.
 pub(crate) const BINDING_CONTEXT: &[u8] = b"trogonai board sign-in browser binding v1\0";

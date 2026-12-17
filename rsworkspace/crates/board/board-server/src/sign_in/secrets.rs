@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use super::config::ClientSecret;
-use super::constants::{BINDING_CONTEXT, COOKIE_TAG_BYTES, ENTROPY_BYTES};
+use super::constants::{BINDING_CONTEXT, COOKIE_TAG_BYTES, ENTROPY_BYTES, SESSION_TAG_BYTES};
 
 /// 256 random bits, base64url encoded without padding.
 #[derive(Clone, PartialEq, Eq)]
@@ -101,6 +101,12 @@ impl SessionId {
 
     pub(crate) fn storage_key(&self) -> String {
         self.0.storage_key()
+    }
+
+    /// A short non-secret tag of the session. A page shows one identity, so it echoes this tag to make the
+    /// gateway refuse its requests once another tab has signed the browser in as someone else.
+    pub fn tag(&self) -> String {
+        hex::encode(&Sha256::digest(self.expose().as_bytes())[..SESSION_TAG_BYTES])
     }
 }
 

@@ -63,7 +63,17 @@ impl Gateway {
                 .filter(|(scheme, value)| scheme.eq_ignore_ascii_case("bearer") && !value.is_empty())
                 .map(|(_, value)| value)
                 .ok_or_else(required)?),
-            None => Ok(sign_in::session_id(ctx.headers()).ok_or_else(required)?),
+            None => {
+                let session = sign_in::session_id(ctx.headers()).ok_or_else(required)?;
+                // The cookie is shared by every tab; refuse a page still acting for the identity it showed.
+                if !sign_in::session_tag_matches(ctx.headers(), &session) {
+                    return Err(ConnectError::new(
+                        ErrorCode::Aborted,
+                        "browser session changed in another tab; reload the page",
+                    ));
+                }
+                Ok(session)
+            }
         };
         if !board_id.is_empty() {
             board_runtime::board_id(board_id).map_err(rpc::service_error)?;
@@ -111,6 +121,13 @@ impl Gateway {
         permissions: board_domain::board::Permissions,
         ttl_seconds: u32,
     ) -> Result<(String, u64), ConnectError> {
+        // ADR 0018: a browser session never becomes a bearer that page script could read and carry elsewhere.
+        if !ctx.headers().contains_key(http::header::AUTHORIZATION) {
+            return Err(ConnectError::new(
+                ErrorCode::PermissionDenied,
+                "handles require a bearer credential",
+            ));
+        }
         let caller = self.caller(ctx, board).await?;
         if !auth::valid_profile(profile) || ttl_seconds > MAX_TTL_SECONDS {
             return Err(ConnectError::new(

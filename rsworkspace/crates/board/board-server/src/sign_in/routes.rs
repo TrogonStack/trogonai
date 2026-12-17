@@ -114,6 +114,7 @@ struct SessionView {
     subject: String,
     display_name: Option<String>,
     expires_at_ms: u64,
+    session_tag: String,
 }
 
 #[derive(Deserialize)]
@@ -221,6 +222,7 @@ async fn session(State(sign_in): State<Arc<BrowserSignIn>>, headers: HeaderMap) 
     match sign_in.sessions.resolve(&id).await {
         Ok(Some(identity)) => no_store(
             Json(SessionView {
+                session_tag: id.tag(),
                 issuer: identity.issuer,
                 subject: identity.subject,
                 display_name: identity.display_name,

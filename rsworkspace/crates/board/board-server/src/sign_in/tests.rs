@@ -657,6 +657,7 @@ async fn sign_in_establishes_a_session_that_logout_ends() {
     assert!(view.get("idToken").is_none() && view.get("accessToken").is_none());
 
     let id = SessionId::parse(cookie.split_once('=').unwrap().1).unwrap();
+    assert_eq!(view["sessionTag"], id.tag());
     let identity = harness.sessions.resolve(&id).await.unwrap().unwrap();
     let tenant = AudienceAccount::try_new(TENANT).unwrap();
     let bearers =
