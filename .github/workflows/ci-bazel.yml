@@ -269,14 +269,24 @@ jobs:
           COVERAGE_TOOLS: .coverage-tools/actions/coverage-report
           GH_TOKEN: ${{ github.token }}
 
-      - name: Coverage report and gate
+      # The pull request gate: every Rust statement the pull request adds or
+      # rewrites must run under some test. The whole-workspace comparison
+      # below cannot gate, because consecutive main runs already disagree by a
+      # few missed lines in files no commit between them touched (#3025).
+      # The rust:coverage-baseline-reset label turns failures into warnings.
+      - name: Gate changed lines
+        if: ${{ github.event_name == 'pull_request' }}
+        run: mise run --skip-tools github:workflows:ci-bazel:coverage-changed-lines
+        env:
+          COVERAGE_WAIVE: ${{ contains(github.event.pull_request.labels.*.name, 'rust:coverage-baseline-reset') }}
+
+      - name: Coverage report
         uses: TrogonStack/github-actions/actions/coverage-report@ff564582a7aace69d2a6a6dea0cb91e2da158b28
         with:
           path: rsworkspace/coverage-bazel.xml
           source-root: rsworkspace
           # 95% is the target, not a gate yet: the full Bazel run measures far
           # more of the workspace than the old baseline did and sits below it.
-          # The diff checks below still stop pull requests from lowering it.
           threshold: 95
           fail: false
           # The per-file report for the whole workspace exceeds the size Actions
@@ -287,12 +297,11 @@ jobs:
           skip-diff-storage: ${{ steps.baseline.outputs.ready != 'true' }}
           diff-branch: main
           diff-storage: _xml_coverage_reports_bazel
-          # Pull requests are the gate. main only records its baseline, which the
-          # action stores only after the gate passes, so failing here once would
-          # keep main red until coverage returned to the stale baseline.
-          uncovered-statements-increase-failure: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'rust:coverage-baseline-reset') }}
-          new-uncovered-statements-failure: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'rust:coverage-baseline-reset') }}
-          coverage-rate-reduction-failure: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'rust:coverage-baseline-reset') }}
+          # The diff against main is shown, not enforced: its per-file rules
+          # fail on run-to-run noise, and the step above gates the changed lines.
+          uncovered-statements-increase-failure: false
+          new-uncovered-statements-failure: false
+          coverage-rate-reduction-failure: false
           togglable-report: true
           report-low-coverage-only: true
 

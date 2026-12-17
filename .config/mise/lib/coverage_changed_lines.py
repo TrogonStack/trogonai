@@ -1,0 +1,126 @@
+"""Gate a pull request on the coverage of the lines it changes.
+
+The whole-workspace comparison against main's stored report cannot gate a pull
+request: consecutive main runs report newly missed lines in files no commit
+between them touched, so run-to-run noise alone trips any rule about missed
+lines growing. The lines a pull request adds or rewrites are its own, so they
+are the lines it must cover.
+
+A changed line counts when the Cobertura report lists it as a statement. Lines
+the report leaves out (comments, declarations, test modules, files the coverage
+build does not compile) are not statements and do not count.
+"""
+
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from xml.etree import ElementTree as ET
+
+HUNK = re.compile(r'^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@')
+
+
+def changed_lines(diff):
+    """Map each file to the line numbers a zero-context unified diff adds in it."""
+    changed = {}
+    path = None
+    for line in diff.splitlines():
+        if line.startswith('+++ '):
+            target = line[4:]
+            path = None if target == '/dev/null' else target.removeprefix('b/')
+        elif path is not None and (match := HUNK.match(line)):
+            start, count = int(match.group(1)), int(match.group(2) or 1)
+            if count:
+                changed.setdefault(path, set()).update(range(start, start + count))
+    return changed
+
+
+def statements(report, source_root, wanted):
+    """Map each wanted repository path in a Cobertura report to its per-line hit counts.
+
+    The workspace report is tens of megabytes, so it is streamed and only the
+    files in `wanted` are kept. Hits add up when a file appears in more than one
+    class, as it does when several test targets measure it.
+    """
+    prefix = source_root.strip('/') + '/'
+    measured = {}
+    for _, node in ET.iterparse(report):
+        if node.tag != 'class':
+            continue
+        name = node.get('filename')
+        path = name if name.startswith(prefix) else prefix + name
+        if path in wanted:
+            hits = measured.setdefault(path, {})
+            for line in node.iterfind('lines/line'):
+                number = int(line.get('number'))
+                hits[number] = hits.get(number, 0) + int(line.get('hits'))
+        node.clear()
+    return measured
+
+
+def evaluate(changed, measured):
+    """Return the changed statement count and the changed statements no test ran."""
+    total = 0
+    uncovered = []
+    for path in sorted(changed):
+        hits = measured.get(path, {})
+        for number in sorted(changed[path] & hits.keys()):
+            total += 1
+            if hits[number] == 0:
+                uncovered.append((path, number))
+    return total, uncovered
+
+
+def git_diff(base, head):
+    return subprocess.run(
+        ['git', 'diff', '--no-color', '--no-ext-diff', '--unified=0', '--find-renames', base, head, '--', '*.rs'],
+        check=True, capture_output=True, text=True,
+    ).stdout
+
+
+def summary(total, uncovered, waived):
+    covered = total - len(uncovered)
+    lines = ['### Coverage of changed lines', '']
+    if not total:
+        lines.append('No changed line is a measured statement.')
+    else:
+        lines.append(f'{covered} of {total} changed statements are covered.')
+    if uncovered:
+        lines += ['', 'Not covered by any test:', '']
+        lines += [f'- `{path}:{number}`' for path, number in uncovered]
+        if waived:
+            lines += ['', 'The `rust:coverage-baseline-reset` label waives this gate.']
+    return '\n'.join(lines) + '\n'
+
+
+def main(argv=None):
+    # The defaults fit the pull request checkout: GitHub's merge commit, whose
+    # first parent is the base branch, so HEAD^1..HEAD is exactly the change.
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--report', default='rsworkspace/coverage-bazel.xml',
+                        help='Cobertura report of the measured tree')
+    parser.add_argument('--source-root', default='rsworkspace', help='repository directory report paths are relative to')
+    parser.add_argument('--base', default='HEAD^1', help='commit the pull request is compared with')
+    parser.add_argument('--head', default='HEAD', help='measured commit')
+    parser.add_argument('--waive', action='store_true', default=os.environ.get('COVERAGE_WAIVE') == 'true',
+                        help='report uncovered changed lines without failing')
+    args = parser.parse_args(argv)
+
+    changed = changed_lines(git_diff(args.base, args.head))
+    total, uncovered = evaluate(changed, statements(args.report, args.source_root, changed.keys()))
+    text = summary(total, uncovered, args.waive)
+    print(text, end='')
+    if step_summary := os.environ.get('GITHUB_STEP_SUMMARY'):
+        with Path(step_summary).open('a') as handle:
+            handle.write(text)
+    if os.environ.get('GITHUB_ACTIONS') == 'true':
+        level = 'warning' if args.waive else 'error'
+        for path, number in uncovered:
+            print(f'::{level} file={path},line={number}::No test covers this changed line')
+    return 0 if args.waive or not uncovered else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
