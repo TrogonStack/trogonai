@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+use std::os::unix::ffi::OsStrExt as _;
 use std::{ffi::OsStr, process::Command};
 
 use anyhow::{Context, Result};
@@ -124,8 +126,6 @@ async fn the_metrics_certificate_takes_precedence_over_the_shared_one() -> Resul
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_bundle_path_that_is_not_utf8_is_still_read() -> Result<()> {
-    use std::os::unix::ffi::OsStrExt as _;
-
     let mut collector = private_collector().await?;
     let directory = tempfile::tempdir()?;
     let bundle_path = directory.path().join(OsStr::from_bytes(b"otlp-ca-\xff.pem"));
