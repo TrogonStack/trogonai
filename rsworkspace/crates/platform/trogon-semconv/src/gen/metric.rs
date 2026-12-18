@@ -558,6 +558,143 @@ pub fn build_gateway_credential_store_write_failures(
         .build()
 }
 
+/// Duration of an inference through the end of its stream
+///
+/// Instrument: `histogram`. Unit: `s`.
+pub const GEN_AI_CLIENT_INFERENCE_DURATION: &str = "gen_ai.client.inference.duration";
+
+/// Duration of an inference through the end of its stream
+///
+/// Instrument: `histogram`. Unit: `s`.
+pub fn build_gen_ai_client_inference_duration(
+    meter: &opentelemetry::metrics::Meter,
+) -> opentelemetry::metrics::Histogram<f64> {
+    meter
+        .f64_histogram(GEN_AI_CLIENT_INFERENCE_DURATION)
+        .with_description("Duration of an inference through the end of its stream.")
+        .with_unit("s")
+        .with_boundaries(vec![
+            0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92,
+        ])
+        .build()
+}
+
+/// Time between consecutive output chunks of a streaming inference
+///
+/// Instrument: `histogram`. Unit: `s`.
+pub const GEN_AI_CLIENT_INFERENCE_TIME_PER_OUTPUT_CHUNK: &str = "gen_ai.client.inference.time_per_output_chunk";
+
+/// Time between consecutive output chunks of a streaming inference
+///
+/// Instrument: `histogram`. Unit: `s`.
+pub fn build_gen_ai_client_inference_time_per_output_chunk(
+    meter: &opentelemetry::metrics::Meter,
+) -> opentelemetry::metrics::Histogram<f64> {
+    meter
+        .f64_histogram(GEN_AI_CLIENT_INFERENCE_TIME_PER_OUTPUT_CHUNK)
+        .with_description("Time between consecutive output chunks of a streaming inference.")
+        .with_unit("s")
+        .with_boundaries(vec![
+            0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92,
+        ])
+        .build()
+}
+
+/// Time to first decoded output of a streaming inference
+///
+/// Instrument: `histogram`. Unit: `s`.
+pub const GEN_AI_CLIENT_INFERENCE_TIME_TO_FIRST_CHUNK: &str = "gen_ai.client.inference.time_to_first_chunk";
+
+/// Time to first decoded output of a streaming inference
+///
+/// Instrument: `histogram`. Unit: `s`.
+pub fn build_gen_ai_client_inference_time_to_first_chunk(
+    meter: &opentelemetry::metrics::Meter,
+) -> opentelemetry::metrics::Histogram<f64> {
+    meter
+        .f64_histogram(GEN_AI_CLIENT_INFERENCE_TIME_TO_FIRST_CHUNK)
+        .with_description("Time to first decoded output of a streaming inference.")
+        .with_unit("s")
+        .with_boundaries(vec![
+            0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92,
+        ])
+        .build()
+}
+
+/// Input tokens served from the provider cache
+///
+/// Instrument: `counter`. Unit: `{token}`.
+pub const GEN_AI_CLIENT_INFERENCE_USAGE_CACHE_READ_INPUT_TOKENS: &str =
+    "gen_ai.client.inference.usage.cache_read.input_tokens";
+
+/// Input tokens served from the provider cache
+///
+/// Instrument: `counter`. Unit: `{token}`.
+pub fn build_gen_ai_client_inference_usage_cache_read_input_tokens(
+    meter: &opentelemetry::metrics::Meter,
+) -> opentelemetry::metrics::Counter<u64> {
+    meter
+        .u64_counter(GEN_AI_CLIENT_INFERENCE_USAGE_CACHE_READ_INPUT_TOKENS)
+        .with_description("Input tokens served from the provider cache.")
+        .with_unit("{token}")
+        .build()
+}
+
+/// Total input tokens reported by the provider
+///
+/// Instrument: `counter`. Unit: `{token}`.
+pub const GEN_AI_CLIENT_INFERENCE_USAGE_INPUT_TOKENS: &str = "gen_ai.client.inference.usage.input_tokens";
+
+/// Total input tokens reported by the provider
+///
+/// Instrument: `counter`. Unit: `{token}`.
+pub fn build_gen_ai_client_inference_usage_input_tokens(
+    meter: &opentelemetry::metrics::Meter,
+) -> opentelemetry::metrics::Counter<u64> {
+    meter
+        .u64_counter(GEN_AI_CLIENT_INFERENCE_USAGE_INPUT_TOKENS)
+        .with_description("Total input tokens reported by the provider.")
+        .with_unit("{token}")
+        .build()
+}
+
+/// Total output tokens reported by the provider
+///
+/// Instrument: `counter`. Unit: `{token}`.
+pub const GEN_AI_CLIENT_INFERENCE_USAGE_OUTPUT_TOKENS: &str = "gen_ai.client.inference.usage.output_tokens";
+
+/// Total output tokens reported by the provider
+///
+/// Instrument: `counter`. Unit: `{token}`.
+pub fn build_gen_ai_client_inference_usage_output_tokens(
+    meter: &opentelemetry::metrics::Meter,
+) -> opentelemetry::metrics::Counter<u64> {
+    meter
+        .u64_counter(GEN_AI_CLIENT_INFERENCE_USAGE_OUTPUT_TOKENS)
+        .with_description("Total output tokens reported by the provider.")
+        .with_unit("{token}")
+        .build()
+}
+
+/// Output tokens used for reasoning
+///
+/// Instrument: `counter`. Unit: `{token}`.
+pub const GEN_AI_CLIENT_INFERENCE_USAGE_REASONING_OUTPUT_TOKENS: &str =
+    "gen_ai.client.inference.usage.reasoning.output_tokens";
+
+/// Output tokens used for reasoning
+///
+/// Instrument: `counter`. Unit: `{token}`.
+pub fn build_gen_ai_client_inference_usage_reasoning_output_tokens(
+    meter: &opentelemetry::metrics::Meter,
+) -> opentelemetry::metrics::Counter<u64> {
+    meter
+        .u64_counter(GEN_AI_CLIENT_INFERENCE_USAGE_REASONING_OUTPUT_TOKENS)
+        .with_description("Output tokens used for reasoning.")
+        .with_unit("{token}")
+        .build()
+}
+
 /// Duration of HTTP server requests
 ///
 /// Instrument: `histogram`. Unit: `s`.

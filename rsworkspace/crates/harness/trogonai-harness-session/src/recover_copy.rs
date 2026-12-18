@@ -23,7 +23,9 @@ use trogonai_harness_images::SnapshotUnavailableError;
 use trogonai_harness_types::chat::ImageAttachment;
 use trogonai_harness_types::history::HistoryTurn;
 use trogonai_harness_types::id::SessionId;
-use trogonai_harness_types::{ArtifactHandle, CommandOutputReplay, CommandOutputReplayDescriptor, ContentHash};
+use trogonai_harness_types::{
+    ArtifactHandle, CommandOutputReplay, CommandOutputReplayDescriptor, ContentHash, UnixMillis,
+};
 
 use crate::authority::{
     AuthorityClassification, AuthorityError, classify_authority, manifest_schema_version, read_optional_session_file,
@@ -337,6 +339,7 @@ impl SessionStore {
         let source_id = recovered.id.clone();
         let recovered_id = generate_session_id(host.clock.as_ref(), host.entropy);
         recovered.id = recovered_id.clone();
+        recovered.updated_at = recovered_updated_at(recovered.updated_at, host.clock.now());
         let initial = recovery_initial_state(&recovered);
 
         let staging_lock = self
@@ -576,6 +579,18 @@ async fn discard_staged(staging: &RecoveryStaging, target: WritableSession, host
             "event=session_recovery_staged_target_cleanup disposition={disposition}"
         );
     }
+}
+
+/// When a recovered session says it was last written.
+///
+/// It is the moment the recovery runs, and never earlier than a millisecond after the session it
+/// was read from. The copy is then always the later of the two, so walking the directories for the
+/// project's last session lands on it whether or not the latest pointer was ever written: a run
+/// stopped before the pointer, or a pointer lost afterwards, no longer leaves the choice to how two
+/// random names happen to sort.
+pub(crate) fn recovered_updated_at(source: UnixMillis, now: std::time::SystemTime) -> UnixMillis {
+    let after_source = UnixMillis::new(source.as_millis().saturating_add(1));
+    UnixMillis::from_system_time(now).map_or(after_source, |now| now.max(after_source))
 }
 
 /// The session a recovery starts from before it writes anything into it.

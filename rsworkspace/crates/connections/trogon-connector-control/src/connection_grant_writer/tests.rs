@@ -1859,6 +1859,31 @@ fn model_workload() -> (WorkloadGrantFacts, WorkloadCaller, WorkloadGrantRequest
 }
 
 #[test]
+fn responses_workload_requires_a_distinct_exact_permit_and_release() {
+    let (mut facts, caller, request) = model_workload();
+    let decide =
+        |facts: &WorkloadGrantFacts| workload::decide_workload_grant(facts, &caller, &request, &timestamp(NOW));
+    let ceiling = facts.permit.as_mut().unwrap().ceiling.as_mut().unwrap();
+    let restrictions = ceiling.http_requests.as_option_mut().unwrap();
+    restrictions.rules[0].path_prefix = "/v1/responses".into();
+    assert!(!workload::valid_model_permit_ceiling(Some(ceiling)));
+    let restrictions = ceiling.http_requests.as_option_mut().unwrap();
+    restrictions.rules.truncate(1);
+    let approved = restrictions.clone();
+    assert_eq!(decide(&facts), Err(WorkloadGrantError::ReleaseRuleInvalid));
+    facts.release.model.as_mut().unwrap().restrictions = approved;
+    let terms = decide(&facts).unwrap();
+    assert!(workload::valid_model_grant_terms(&terms));
+    assert_eq!(
+        terms.authority_ceiling.http_requests.rules[0].path_prefix,
+        "/v1/responses"
+    );
+    let ceiling = facts.permit.as_mut().unwrap().ceiling.as_mut().unwrap();
+    ceiling.http_requests.as_option_mut().unwrap().rules[0].path_prefix = "/v1/responses/extra".into();
+    assert!(!workload::valid_model_permit_ceiling(Some(ceiling)));
+}
+
+#[test]
 fn inference_requires_exact_live_owner_authority_oauth_bearer_and_release_paths() {
     let (facts, caller, request) = model_workload();
     let decide =

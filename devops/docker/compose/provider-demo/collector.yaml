@@ -1,0 +1,217 @@
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+        max_request_body_size: 1048576
+
+processors:
+  # Keep the demo's private files content-free even if another SDK exports here.
+  filter:
+    error_mode: propagate
+    trace_conditions:
+      - 'resource.attributes["service.name"] != "trogonai-console" and resource.attributes["service.name"] != "trogonai-llm-gateway"'
+      - >-
+        not IsMatch(span.name, "^(POST /v1/responses|GET /v1/models|POST /auth/chatgpt/test|POST /auth/chatgpt/models|POST /v1/messages|POST /v1/messages/count_tokens|POST|GET|chat|chat (gpt-6|gpt-6[.]3-astra|gpt-6[.]2-astra|gpt-5[.]5|gpt-5[.]4|gpt-5[.]3-codex|gpt-5[.]2-codex|gpt-4[.]1|gpt-4[.]1-2025-04-14)|generate response|list models|authenticate request|authorize request|acquire credential|dispatch request|authorize connection|check grant|authorize ChatGPT)$")
+      - 'Len(span.links) > 0'
+      - 'spanevent.name != nil'
+    metric_conditions:
+      - 'resource.attributes["service.name"] != "trogonai-llm-gateway"'
+      - 'metric.type != METRIC_DATA_TYPE_SUM and metric.type != METRIC_DATA_TYPE_HISTOGRAM'
+      - 'metric.aggregation_temporality != AGGREGATION_TEMPORALITY_CUMULATIVE'
+      - >-
+        metric.type == METRIC_DATA_TYPE_HISTOGRAM and
+        (metric.unit != "s" or not IsMatch(metric.name, "^(http[.]server[.]request[.]duration|gen_ai[.]client[.]inference[.](duration|time_to_first_chunk|time_per_output_chunk))$"))
+      - >-
+        metric.type == METRIC_DATA_TYPE_SUM and
+        (metric.is_monotonic == false or metric.unit != "{token}" or
+        not IsMatch(metric.name, "^(gen_ai[.]client[.]inference[.]usage[.]input_tokens|gen_ai[.]client[.]inference[.]usage[.]output_tokens|gen_ai[.]client[.]inference[.]usage[.]cache_read[.]input_tokens|gen_ai[.]client[.]inference[.]usage[.]reasoning[.]output_tokens)$"))
+    log_conditions:
+      - 'resource.attributes["service.name"] != "trogonai-llm-gateway"'
+      - 'not IsString(log.body) or log.body != "gateway request finished"'
+      - >-
+        not IsString(log.attributes["trogonai.stream.outcome"]) or
+        not IsMatch(log.attributes["trogonai.stream.outcome"], "^(completed|incomplete|quota|usage_limit|rate_limited|unauthorized|payment_required|provider_error|denied|unavailable|cancelled|interrupted|rejected|invalid|duplicate|failed|succeeded|reconnect)$")
+
+  transform:
+    error_mode: propagate
+    trace_statements:
+      - &resource_schema 'set(resource.schema_url, "")'
+      - 'set(span.cache["service.name"], resource.attributes["service.name"])'
+      - &clear_resource 'keep_keys(resource.attributes, [])'
+      - 'set(resource.attributes["service.name"], span.cache["service.name"])'
+      - 'delete_key(span.cache, "service.name")'
+      - &scope_schema 'set(scope.schema_url, "")'
+      - &scope_name 'set(scope.name, "") where scope.name != "trogonai.llm.gateway" and scope.name != "trogonai.console.chatgpt"'
+      - &scope_version 'set(scope.version, "")'
+      - &clear_scope 'keep_keys(scope.attributes, [])'
+      - 'set(span.trace_state, "")'
+      - 'set(span.status.message, "")'
+      - >-
+        set(span.cache["http.request.method"], span.attributes["http.request.method"])
+        where IsString(span.attributes["http.request.method"]) and IsMatch(span.attributes["http.request.method"], "^(GET|POST)$")
+      - >-
+        set(span.cache["http.route"], span.attributes["http.route"])
+        where IsString(span.attributes["http.route"]) and IsMatch(span.attributes["http.route"], "^(/v1/responses|/v1/models|/auth/chatgpt/test|/auth/chatgpt/models|/v1/messages|/v1/messages/count_tokens)$")
+      - >-
+        set(span.cache["url.scheme"], span.attributes["url.scheme"])
+        where IsString(span.attributes["url.scheme"]) and IsMatch(span.attributes["url.scheme"], "^(http|https)$")
+      - >-
+        set(span.cache["network.protocol.version"], span.attributes["network.protocol.version"])
+        where IsString(span.attributes["network.protocol.version"]) and IsMatch(span.attributes["network.protocol.version"], "^(1[.]0|1[.]1|2|3)$")
+      - >-
+        set(span.cache["http.response.status_code"], span.attributes["http.response.status_code"])
+        where IsInt(span.attributes["http.response.status_code"]) and span.attributes["http.response.status_code"] >= 100 and span.attributes["http.response.status_code"] <= 599
+      - 'set(span.cache["gen_ai.provider.name"], "openai") where span.attributes["gen_ai.provider.name"] == "openai"'
+      - >-
+        set(span.cache["gen_ai.operation.name"], span.attributes["gen_ai.operation.name"])
+        where IsString(span.attributes["gen_ai.operation.name"]) and IsMatch(span.attributes["gen_ai.operation.name"], "^(chat|responses|list_models|models)$")
+      - >-
+        set(span.cache["gen_ai.request.model"], span.attributes["gen_ai.request.model"])
+        where IsString(span.attributes["gen_ai.request.model"]) and IsMatch(span.attributes["gen_ai.request.model"], "^(gpt-6|gpt-6[.]3-astra|gpt-6[.]2-astra|gpt-5[.]5|gpt-5[.]4|gpt-5[.]3-codex|gpt-5[.]2-codex|gpt-4[.]1|gpt-4[.]1-2025-04-14)$")
+      - >-
+        set(span.cache["gen_ai.response.model"], span.attributes["gen_ai.response.model"])
+        where IsString(span.attributes["gen_ai.response.model"]) and IsMatch(span.attributes["gen_ai.response.model"], "^(gpt-6|gpt-6[.]3-astra|gpt-6[.]2-astra|gpt-5[.]5|gpt-5[.]4|gpt-5[.]3-codex|gpt-5[.]2-codex|gpt-4[.]1|gpt-4[.]1-2025-04-14)$")
+      - >-
+        set(span.cache["gen_ai.request.stream"], span.attributes["gen_ai.request.stream"])
+        where IsBool(span.attributes["gen_ai.request.stream"]) and span.attributes["gen_ai.request.stream"] == true
+      - 'set(span.cache["openai.api.type"], "responses") where span.attributes["openai.api.type"] == "responses"'
+      - >-
+        set(span.cache["error.type"], span.attributes["error.type"])
+        where IsString(span.attributes["error.type"]) and IsMatch(span.attributes["error.type"], "^([45][0-9]{2}|incomplete|quota|usage_limit|usage-limit|rate_limited|rate-limit|unauthorized|payment_required|payment-required|provider_error|denied|unavailable|cancelled|interrupted|rejected|invalid|duplicate|failed|reconnect|auth-recovered|auth-unavailable|auth-rejected|workspace|timeout|changed|expired|scope|registration|mismatch|busy)$")
+      - >-
+        set(span.cache["trogonai.stream.outcome"], span.attributes["trogonai.stream.outcome"])
+        where IsString(span.attributes["trogonai.stream.outcome"]) and IsMatch(span.attributes["trogonai.stream.outcome"], "^(completed|incomplete|quota|usage_limit|rate_limited|unauthorized|payment_required|provider_error|denied|unavailable|cancelled|interrupted|rejected|invalid|duplicate|failed|succeeded|reconnect)$")
+      - 'set(span.cache["trogonai.gateway"], "llm-gateway") where span.attributes["trogonai.gateway"] == "llm-gateway"'
+      - 'set(span.cache["trogonai.client.name"], "codex") where span.attributes["trogonai.client.name"] == "codex"'
+      - >-
+        set(span.cache["trogonai.caller"], span.attributes["trogonai.caller"])
+        where IsString(span.attributes["trogonai.caller"]) and IsMatch(span.attributes["trogonai.caller"], "^(console|worker|standalone)$")
+      - >-
+        set(span.cache["trogonai.relay.invocation"], span.attributes["trogonai.relay.invocation"])
+        where IsString(span.attributes["trogonai.relay.invocation"]) and IsMatch(span.attributes["trogonai.relay.invocation"], "^([a-f0-9]{16})$")
+      - >-
+        set(span.cache["trogonai.stream.output_kind"], span.attributes["trogonai.stream.output_kind"])
+        where IsString(span.attributes["trogonai.stream.output_kind"]) and IsMatch(span.attributes["trogonai.stream.output_kind"], "^(text|non_text|empty)$")
+      - >-
+        set(span.cache["trogonai.stream.failure_reason"], span.attributes["trogonai.stream.failure_reason"])
+        where IsString(span.attributes["trogonai.stream.failure_reason"]) and IsMatch(span.attributes["trogonai.stream.failure_reason"], "^(provider|relay|format|media-type|missing-type|unsupported-type|json|event|output|too-large|encoding|truncated|timeout|mismatch)$")
+      - >-
+        set(span.cache["gen_ai.response.time_to_first_chunk"], span.attributes["gen_ai.response.time_to_first_chunk"])
+        where IsDouble(span.attributes["gen_ai.response.time_to_first_chunk"]) and span.attributes["gen_ai.response.time_to_first_chunk"] >= 0.0 and span.attributes["gen_ai.response.time_to_first_chunk"] <= 86400.0
+      - >-
+        set(span.cache["gen_ai.usage.input_tokens"], span.attributes["gen_ai.usage.input_tokens"])
+        where IsInt(span.attributes["gen_ai.usage.input_tokens"]) and span.attributes["gen_ai.usage.input_tokens"] >= 0 and span.attributes["gen_ai.usage.input_tokens"] <= 9007199254740991
+      - >-
+        set(span.cache["gen_ai.usage.output_tokens"], span.attributes["gen_ai.usage.output_tokens"])
+        where IsInt(span.attributes["gen_ai.usage.output_tokens"]) and span.attributes["gen_ai.usage.output_tokens"] >= 0 and span.attributes["gen_ai.usage.output_tokens"] <= 9007199254740991
+      - >-
+        set(span.cache["gen_ai.usage.cache_read.input_tokens"], span.attributes["gen_ai.usage.cache_read.input_tokens"])
+        where IsInt(span.attributes["gen_ai.usage.cache_read.input_tokens"]) and span.attributes["gen_ai.usage.cache_read.input_tokens"] >= 0 and span.attributes["gen_ai.usage.cache_read.input_tokens"] <= 9007199254740991
+      - >-
+        set(span.cache["gen_ai.usage.reasoning.output_tokens"], span.attributes["gen_ai.usage.reasoning.output_tokens"])
+        where IsInt(span.attributes["gen_ai.usage.reasoning.output_tokens"]) and span.attributes["gen_ai.usage.reasoning.output_tokens"] >= 0 and span.attributes["gen_ai.usage.reasoning.output_tokens"] <= 9007199254740991
+      - 'keep_keys(span.attributes, [])'
+      - 'merge_maps(span.attributes, span.cache, "insert")'
+    metric_statements:
+      - context: exemplar
+        statements:
+          - 'keep_keys(exemplar.filtered_attributes, [])'
+      - context: metric
+        statements:
+          - *resource_schema
+          - *clear_resource
+          - &gateway 'set(resource.attributes["service.name"], "trogonai-llm-gateway")'
+          - *scope_schema
+          - *scope_name
+          - *scope_version
+          - *clear_scope
+          - 'set(metric.description, "")'
+          - 'keep_keys(metric.metadata, [])'
+      - context: datapoint
+        statements:
+          - >-
+            set(datapoint.cache["http.request.method"], datapoint.attributes["http.request.method"])
+            where IsString(datapoint.attributes["http.request.method"]) and IsMatch(datapoint.attributes["http.request.method"], "^(GET|POST)$")
+          - >-
+            set(datapoint.cache["http.route"], datapoint.attributes["http.route"])
+            where IsString(datapoint.attributes["http.route"]) and IsMatch(datapoint.attributes["http.route"], "^(/v1/responses|/v1/models|/auth/chatgpt/test|/auth/chatgpt/models|/v1/messages|/v1/messages/count_tokens)$")
+          - >-
+            set(datapoint.cache["url.scheme"], datapoint.attributes["url.scheme"])
+            where IsString(datapoint.attributes["url.scheme"]) and IsMatch(datapoint.attributes["url.scheme"], "^(http|https)$")
+          - >-
+            set(datapoint.cache["network.protocol.version"], datapoint.attributes["network.protocol.version"])
+            where IsString(datapoint.attributes["network.protocol.version"]) and IsMatch(datapoint.attributes["network.protocol.version"], "^(1[.]0|1[.]1|2|3)$")
+          - >-
+            set(datapoint.cache["http.response.status_code"], datapoint.attributes["http.response.status_code"])
+            where IsInt(datapoint.attributes["http.response.status_code"]) and datapoint.attributes["http.response.status_code"] >= 100 and datapoint.attributes["http.response.status_code"] <= 599
+          - 'set(datapoint.cache["gen_ai.provider.name"], "openai") where datapoint.attributes["gen_ai.provider.name"] == "openai"'
+          - 'set(datapoint.cache["gen_ai.operation.name"], "chat") where datapoint.attributes["gen_ai.operation.name"] == "chat"'
+          - >-
+            set(datapoint.cache["gen_ai.request.model"], datapoint.attributes["gen_ai.request.model"])
+            where IsString(datapoint.attributes["gen_ai.request.model"]) and IsMatch(datapoint.attributes["gen_ai.request.model"], "^(gpt-6|gpt-6[.]3-astra|gpt-6[.]2-astra|gpt-5[.]5|gpt-5[.]4|gpt-5[.]3-codex|gpt-5[.]2-codex|gpt-4[.]1|gpt-4[.]1-2025-04-14)$")
+          - >-
+            set(datapoint.cache["gen_ai.response.model"], datapoint.attributes["gen_ai.response.model"])
+            where IsString(datapoint.attributes["gen_ai.response.model"]) and IsMatch(datapoint.attributes["gen_ai.response.model"], "^(gpt-6|gpt-6[.]3-astra|gpt-6[.]2-astra|gpt-5[.]5|gpt-5[.]4|gpt-5[.]3-codex|gpt-5[.]2-codex|gpt-4[.]1|gpt-4[.]1-2025-04-14)$")
+          - >-
+            set(datapoint.cache["gen_ai.request.stream"], datapoint.attributes["gen_ai.request.stream"])
+            where IsBool(datapoint.attributes["gen_ai.request.stream"]) and datapoint.attributes["gen_ai.request.stream"] == true
+          - 'set(datapoint.cache["openai.api.type"], "responses") where datapoint.attributes["openai.api.type"] == "responses"'
+          - >-
+            set(datapoint.cache["error.type"], datapoint.attributes["error.type"])
+            where IsString(datapoint.attributes["error.type"]) and IsMatch(datapoint.attributes["error.type"], "^([45][0-9]{2}|incomplete|quota|usage_limit|usage-limit|rate_limited|rate-limit|unauthorized|payment_required|payment-required|provider_error|denied|unavailable|cancelled|interrupted|rejected|invalid|duplicate|failed|reconnect|auth-recovered|auth-unavailable|auth-rejected|workspace|timeout|changed|expired|scope|registration|mismatch|busy)$")
+          - >-
+            set(datapoint.cache["trogonai.stream.outcome"], datapoint.attributes["trogonai.stream.outcome"])
+            where IsString(datapoint.attributes["trogonai.stream.outcome"]) and IsMatch(datapoint.attributes["trogonai.stream.outcome"], "^(completed|incomplete|quota|usage_limit|rate_limited|unauthorized|payment_required|provider_error|denied|unavailable|cancelled|interrupted|rejected|invalid|duplicate|failed|succeeded|reconnect)$")
+          - 'keep_keys(datapoint.attributes, [])'
+          - 'merge_maps(datapoint.attributes, datapoint.cache, "insert")'
+    log_statements:
+      - *resource_schema
+      - *clear_resource
+      - *gateway
+      - *scope_schema
+      - *scope_name
+      - *scope_version
+      - *clear_scope
+      - 'set(log.event_name, "")'
+      - 'set(log.severity_text, "")'
+      - 'set(log.cache["trogonai.stream.outcome"], log.attributes["trogonai.stream.outcome"])'
+      - 'keep_keys(log.attributes, [])'
+      - 'merge_maps(log.attributes, log.cache, "insert")'
+
+  # Rebuild resources to drop entity references outside the OTTL attribute map.
+  groupbyattrs: {}
+
+exporters:
+  file:
+    path: /traces/spans.jsonl
+    rotation: &rotation
+      max_megabytes: 4
+      max_backups: 3
+      max_days: 7
+  file/metrics:
+    path: /traces/metrics.jsonl
+    rotation: *rotation
+  file/logs:
+    path: /traces/logs.jsonl
+    rotation: *rotation
+
+service:
+  telemetry:
+    logs:
+      level: error
+    metrics:
+      level: none
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [filter, transform, groupbyattrs]
+      exporters: [file]
+    metrics:
+      receivers: [otlp]
+      processors: [filter, transform, groupbyattrs]
+      exporters: [file/metrics]
+    logs:
+      receivers: [otlp]
+      processors: [filter, transform, groupbyattrs]
+      exporters: [file/logs]

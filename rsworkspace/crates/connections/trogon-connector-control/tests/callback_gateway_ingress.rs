@@ -180,7 +180,11 @@ impl CallbackExchangeRoutes for FixedRoutes {
     async fn exchange_origin(
         &self,
         _attempt: &AuthorizationAttempt,
+        response_client_id: Option<&str>,
     ) -> Result<Option<attempts_v1::ExchangeOrigin>, Self::Error> {
+        if response_client_id.is_some_and(|id| id != "registered") {
+            return Ok(None);
+        }
         Ok(Some(attempts_v1::ExchangeOrigin {
             host: "issuer.example.invalid".to_owned(),
             port: 443,
@@ -564,4 +568,44 @@ async fn revoked_state_keys_are_neutral_at_the_ingress() {
 
     assert_eq!(reply, CallbackIngressReply::Neutral);
     assert!(fixture.calls.lock().expect("calls").is_empty());
+}
+
+#[tokio::test]
+async fn returned_client_id_is_checked_before_consuming_the_callback() {
+    let fixture = fixture().await;
+    fixture.begin(ATTEMPT_ID).await;
+    let state = fixture.state(ATTEMPT_ID).await;
+    let ingress = ingress(&fixture);
+    let delivery = |suffix: &str| {
+        GatewayCallbackRequest::new(
+            format!("{}&client_id={suffix}", fixture.query(&state)),
+            Some(fixture.cookie_header()),
+            Some(VerifiedGatewaySession::from_verified_session(TENANT, PRINCIPAL).expect("session")),
+        )
+    };
+    for invalid in [
+        "",
+        "other",
+        "registered&client%5fid=registered",
+        "registered%00",
+        "dynamic_agent_client",
+    ] {
+        assert_eq!(
+            ingress.handle(delivery(invalid)).await.expect("callback"),
+            CallbackIngressReply::Neutral
+        );
+    }
+    assert!(fixture.calls.lock().expect("calls").is_empty());
+    assert_eq!(
+        fixture.store.load(ATTEMPT_ID).await.expect("load").0.phase(),
+        Some(attempts_v1::AuthorizationAttemptPhase::AwaitingConsent)
+    );
+    let accepted = ingress.handle(delivery("registered")).await.expect("registered");
+    assert!(matches!(accepted, CallbackIngressReply::Claimed(_)));
+    assert_eq!(fixture.calls.lock().expect("calls").len(), 1);
+    assert_eq!(
+        ingress.handle(delivery("registered")).await.expect("replay"),
+        CallbackIngressReply::Neutral
+    );
+    assert_eq!(fixture.calls.lock().expect("calls").len(), 1);
 }

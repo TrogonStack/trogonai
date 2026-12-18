@@ -18,7 +18,8 @@ use durable_nats_sdk::recorded::FLUSH_FUNCTION;
 use durable_nats_sdk::wire::{DurablePromise, Value};
 use durable_nats_sdk::worker::{process_task, Registry};
 use durable_nats_wasm_worker::{
-    Batch, BatchEntry, FunctionName, HostValue, JsonArgs, PromiseId, WasmWorker,
+    Batch, BatchEntry, ByteLimit, Capture, FunctionName, HostValue, HttpPolicy, JsonArgs, Outcome,
+    PromiseId, WasmWorker,
 };
 use serde_json::json;
 
@@ -327,6 +328,41 @@ async fn rpc_args_that_are_not_a_json_array_end_the_attempt_before_any_child() {
 
     assert!(matches!(error, ClientError::Terminal(_)), "{error:?}");
     assert!(!h.exists("rpc-6/0").await);
+}
+
+#[tokio::test]
+async fn recorded_request_limit_rejects_child_arguments_before_any_effect() {
+    let h = Harness::new();
+    let guest = rpc_guest("double", "[12345678901]", false);
+    let worker = h
+        .worker(&guest)
+        .http_policy(HttpPolicy::default().request_cap(ByteLimit::new(12)));
+    let registry = h.start(&worker, "small").await;
+    h.run_task(&registry, "small").await;
+    let root = h.root("small").await;
+    assert!(root.is_rejected());
+    assert!(
+        root.value
+            .data
+            .as_ref()
+            .unwrap()
+            .contains("over the cap of 12"),
+        "{root:?}"
+    );
+    assert!(!h.exists("small/0").await);
+    let data = json!({
+        "version":1, "origin":"test", "revision":1,
+        "root":root, "children":[], "references":[]
+    });
+    let capture = Capture::parse(&serde_json::to_vec(&data).unwrap()).unwrap();
+    let report = capture.replay(&wat::parse_str(&guest).unwrap(), None).await;
+    assert_eq!(
+        report.original.outcome,
+        Outcome::ReproducedFailure,
+        "{report}"
+    );
+    assert_eq!(report.original.denied_writes, 0);
+    assert_eq!(h.doubled.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

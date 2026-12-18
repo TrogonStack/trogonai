@@ -3,6 +3,8 @@
 
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::Write as _;
@@ -83,7 +85,7 @@ finally:
 "#;
 
 fn tools_available() -> Result<bool, Box<dyn Error>> {
-    if which::which("bwrap").is_err() || which::which("python3").is_err() {
+    if support::bwrap().is_none() || which::which("python3").is_err() {
         return Ok(false);
     }
     bwrap_can_sandbox()

@@ -110,6 +110,17 @@ async fn logout(State(app): State<Arc<Console>>, headers: HeaderMap) -> Response
         .into_response()
 }
 
+async fn provider_ready(State(app): State<Arc<Console>>, headers: HeaderMap) -> StatusCode {
+    if !same_origin(&headers, &app.origin) || headers.contains_key(header::COOKIE) {
+        return StatusCode::FORBIDDEN;
+    }
+    if app.oauth.is_some() {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    }
+}
+
 async fn private_response(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
@@ -121,11 +132,13 @@ async fn private_response(request: Request, next: Next) -> Response {
 fn router(app: Console, relay: Relay) -> Router {
     let rpc = relay.service(app.origin.clone(), app.sessions.clone());
     Router::new()
+        .route("/internal/provider-ready", post(provider_ready))
         .route("/auth/login", post(login))
         .route("/auth/callback", get(callback))
         .route("/auth/logout", post(logout))
         .route("/auth/provider/status", post(oauth::status))
         .route("/auth/provider/connect", post(oauth::connect))
+        .route("/auth/provider/test", post(oauth::test_prompt))
         .route("/auth/provider/reconnect", post(oauth::reconnect))
         .route("/auth/provider/disconnect", post(oauth::disconnect))
         .route(

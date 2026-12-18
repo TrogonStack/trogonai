@@ -1,7 +1,8 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { z } from 'zod';
 
-import { invalidConnectionToken, sessionFetch, validRevision } from './directory';
+import { parsePlanAnswer } from './chatgpt-plan';
+import { invalidConnectionToken, sessionFetch, validPrompt, validRevision } from './directory';
 
 const description = z
   .string()
@@ -58,6 +59,14 @@ const scope = {
   project: description,
   slot: slot.default(defaultSlot),
   accounts: profiles.optional(),
+  authorizationOrigin: z
+    .string()
+    .refine((value) => {
+      if (!URL.canParse(value)) return false;
+      const url = new URL(value);
+      return url.protocol === 'https:' && url.origin === value;
+    })
+    .optional(),
 };
 const connectionId = description.refine((id) => !invalidConnectionToken(id));
 const revision = z
@@ -65,12 +74,20 @@ const revision = z
   .regex(/^[1-9][0-9]{0,19}$/)
   .transform(BigInt)
   .refine(validRevision);
-const boundAccount = z.strictObject({
-  ...scope,
-  state: z.enum(['active', 'reconnect']),
-  connectionId,
-  revision,
-});
+const binding = { ...scope, connectionId, revision };
+const boundAccount = z.discriminatedUnion('state', [
+  z.strictObject({
+    ...binding,
+    state: z.literal('active'),
+    gatewayModel: z
+      .string()
+      .min(1)
+      .max(256)
+      .regex(/^[!-~]+$/)
+      .optional(),
+  }),
+  z.strictObject({ ...binding, state: z.literal('reconnect') }),
+]);
 const account = z.union([
   boundAccount,
   z.strictObject({
@@ -81,30 +98,53 @@ const account = z.union([
   }),
 ]);
 
-export type PersonalAccount = z.infer<typeof account>;
+const localAccount = account.or(
+  z.strictObject({
+    ...scope,
+    state: z.literal('available'),
+    localError: z.enum(['denied', 'expired', 'failed']),
+  }),
+);
+
+export type PersonalAccount = z.infer<typeof localAccount>;
 export type BoundAccount = z.infer<typeof boundAccount>;
 
 async function post(path: string, signal: AbortSignal, body?: URLSearchParams | string) {
   const response = await sessionFetch(path, {
     method: 'POST',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-    headers: typeof body === 'string' ? { 'Content-Type': 'text/plain' } : undefined,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(path === '/auth/provider/test' ? 90_000 : 15_000)]),
+    headers:
+      path === '/auth/provider/status' || path === '/auth/provider/test'
+        ? { Accept: 'application/json' }
+        : typeof body === 'string'
+          ? { 'Content-Type': 'text/plain' }
+          : undefined,
     body,
   });
   if (response.status === 401) throw new ConnectError('Sign in required', Code.Unauthenticated);
   return response;
 }
 
+function slotBody(selected: AccountSlot) {
+  return selected === defaultSlot ? undefined : new URLSearchParams({ slot: selected });
+}
+
+export async function cancelLocalSignIn(selected: AccountSlot, signal: AbortSignal) {
+  const response = await post('/auth/provider/cancel', signal, slotBody(selected));
+  if (response.status !== 204) throw new Error('Could not cancel sign-in.');
+}
+
 export async function readPersonalAccount(
   selected: AccountSlot,
   signal: AbortSignal,
+  local: boolean,
 ): Promise<PersonalAccount | undefined> {
-  const body = selected === defaultSlot ? undefined : new URLSearchParams({ slot: selected });
-  const response = await post('/auth/provider/status', signal, body);
+  const response = await post('/auth/provider/status', signal, slotBody(selected));
   if (response.status === 404 || response.status === 204) return undefined;
   if (response.status !== 200) throw new Error('Could not check the personal account.');
-  const checked = account.parse(await response.json());
+  const checked = (local ? localAccount : account).parse(await response.json());
   if (
+    (local && checked.state === 'active' && checked.gatewayModel !== undefined) ||
     checked.slot !== selected ||
     (checked.accounts
       ? !checked.accounts.some((entry) => entry.slot === selected && entry.label === checked.label)
@@ -113,6 +153,40 @@ export async function readPersonalAccount(
     throw new Error('The selected account could not be verified.');
   }
   return checked;
+}
+
+export function validGatewayPrompt(prompt: string) {
+  return prompt.length <= 2000 && validPrompt(prompt);
+}
+
+export async function testGatewayAccount(
+  account: Extract<BoundAccount, { state: 'active' }>,
+  prompt: string,
+  signal: AbortSignal,
+) {
+  if (!account.gatewayModel || !validGatewayPrompt(prompt)) throw new Error('Invalid gateway request.');
+  const response = await post(
+    '/auth/provider/test',
+    signal,
+    new URLSearchParams({
+      slot: account.slot,
+      connectionId: account.connectionId,
+      revision: account.revision.toString(),
+      expectedModel: account.gatewayModel,
+      prompt,
+    }),
+  );
+  if (response.status === 409) throw new ConnectError('Account changed', Code.Aborted);
+  const result = await parsePlanAnswer(response);
+  if (
+    ('model' in result && result.model !== account.gatewayModel) ||
+    result.trace?.operation !== 'responses' ||
+    result.trace.model !== account.gatewayModel ||
+    result.trace.error !== ('error' in result ? result.error : undefined)
+  ) {
+    throw new Error('Could not verify the gateway response.');
+  }
+  return result;
 }
 
 export async function disconnectPersonalAccount(account: BoundAccount, signal: AbortSignal) {

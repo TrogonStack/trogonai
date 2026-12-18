@@ -14,7 +14,8 @@ pub struct DockerWorkerProvider {
     pub(crate) terminals: Arc<crate::terminal::DockerTerminals>,
     pub inner: LocalDockerProvider,
     pub default_image: String,
-    pub(super) live_checkpoint: CapabilitySupport,
+    /// Whether the live checkpoint probe has passed. The probe runs after the worker starts serving.
+    pub(super) live_checkpoint: AtomicBool,
     pub(super) checkpoint_images: crate::checkpoint::images::ImageLoads,
     pub(super) checkpoint_keys: Arc<crate::checkpoint::encryption::CheckpointKeys>,
     pub(super) browser_support: Option<crate::browser::BrowserSupport>,
@@ -121,7 +122,7 @@ impl DockerWorkerProvider {
             default_image,
             browser_support: None,
             profile: crate::profile::PROFILE.clone(),
-            live_checkpoint: CapabilitySupport::Unsupported,
+            live_checkpoint: AtomicBool::new(false),
             checkpoint_images: Default::default(),
             checkpoint_keys: Default::default(),
             js,

@@ -137,6 +137,10 @@ fn assert_inline_view_restored(output: &[u8], screen: &Screen, how: &str) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn ctrl_o_opens_the_full_transcript_and_escape_or_ctrl_o_closes_it() {
     const TEST: &str = "ctrl_o_opens_the_full_transcript_and_escape_or_ctrl_o_closes_it";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -166,6 +170,10 @@ fn ctrl_o_opens_the_full_transcript_and_escape_or_ctrl_o_closes_it() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn resizing_the_open_full_transcript_repaints_it_at_the_new_size() {
     const TEST: &str = "resizing_the_open_full_transcript_repaints_it_at_the_new_size";
     const COLS: u16 = 50;
@@ -235,6 +243,10 @@ fn resizing_the_open_full_transcript_repaints_it_at_the_new_size() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn an_approval_arriving_while_the_full_transcript_is_open_takes_the_terminal() {
     const TEST: &str = "an_approval_arriving_while_the_full_transcript_is_open_takes_the_terminal";
     const QUESTION: &str = "Would you like to run the following command?";
@@ -456,6 +468,10 @@ fn inline_view_after_resizing(test: &str, open_while_resizing: bool) -> String {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn closing_a_transcript_resized_while_open_leaves_what_an_inline_resize_leaves() {
     const TEST: &str = "closing_a_transcript_resized_while_open_leaves_what_an_inline_resize_leaves";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -474,6 +490,10 @@ fn closing_a_transcript_resized_while_open_leaves_what_an_inline_resize_leaves()
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_reply_that_streamed_while_resized_and_open_is_shown_once_after_close() {
     const TEST: &str = "a_reply_that_streamed_while_resized_and_open_is_shown_once_after_close";
     const STREAMED: &str = "STREAMED_WHILE_OPEN with words enough to wrap at fifty columns";
@@ -528,6 +548,10 @@ fn a_reply_that_streamed_while_resized_and_open_is_shown_once_after_close() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_question_arriving_while_the_full_transcript_is_open_takes_the_terminal() {
     const TEST: &str = "a_question_arriving_while_the_full_transcript_is_open_takes_the_terminal";
     const QUESTION: &str = "Which handoff answer?";
@@ -591,6 +615,10 @@ fn a_question_arriving_while_the_full_transcript_is_open_takes_the_terminal() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_question_that_closes_a_resized_transcript_survives_another_resize() {
     const TEST: &str = "a_question_that_closes_a_resized_transcript_survives_another_resize";
     const QUESTION: &str = "Which resize answer?";

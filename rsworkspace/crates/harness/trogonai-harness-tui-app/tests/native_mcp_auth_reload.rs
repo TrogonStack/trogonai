@@ -142,6 +142,10 @@ fn tools_menu(pty: &pty_harness::AcceptancePty) -> Vec<u8> {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn delayed_native_authentication_cannot_replace_a_changed_endpoint() {
     const TEST: &str = "delayed_native_authentication_cannot_replace_a_changed_endpoint";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -204,6 +208,10 @@ fn delayed_native_authentication_cannot_replace_a_changed_endpoint() {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn native_authentication_survives_a_different_servers_endpoint_reload() {
     const TEST: &str = "native_authentication_survives_a_different_servers_endpoint_reload";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -264,6 +272,10 @@ fn native_authentication_survives_a_different_servers_endpoint_reload() {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn native_exit_closes_the_concrete_session_owned_by_a_pending_sign_in() {
     const TEST: &str = "native_exit_closes_the_concrete_session_owned_by_a_pending_sign_in";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -295,6 +307,10 @@ fn native_exit_closes_the_concrete_session_owned_by_a_pending_sign_in() {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn native_authentication_without_reload_keeps_its_completion() {
     const TEST: &str = "native_authentication_without_reload_keeps_its_completion";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -367,6 +383,10 @@ fn native_authentication_without_reload_keeps_its_completion() {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn native_authentication_preserves_the_manual_link_when_the_browser_fails() {
     const TEST: &str = "native_authentication_preserves_the_manual_link_when_the_browser_fails";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -739,6 +759,10 @@ fn menu_sign_in_roundtrip(test: &str, opener_fails: bool) {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn native_menu_sign_in_retains_its_link_and_one_attempt_through_completion() {
     const TEST: &str = "native_menu_sign_in_retains_its_link_and_one_attempt_through_completion";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -749,6 +773,10 @@ fn native_menu_sign_in_retains_its_link_and_one_attempt_through_completion() {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn native_menu_sign_in_keeps_manual_recovery_after_opener_failure() {
     const TEST: &str = "native_menu_sign_in_keeps_manual_recovery_after_opener_failure";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -759,6 +787,10 @@ fn native_menu_sign_in_keeps_manual_recovery_after_opener_failure() {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn adding_a_native_http_server_starts_one_owned_sign_in_when_challenged() {
     const TEST: &str = "adding_a_native_http_server_starts_one_owned_sign_in_when_challenged";
     if pty_harness::acceptance_child_or_skip(TEST) {
