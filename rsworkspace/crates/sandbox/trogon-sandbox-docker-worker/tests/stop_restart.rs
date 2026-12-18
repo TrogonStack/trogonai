@@ -26,6 +26,12 @@ const SLEEP_300: &str = "^sleep 300 *$";
 /// How long a started command may take to show up in the container on a busy engine.
 const RUNNING_LIMIT: Duration = Duration::from_secs(30);
 
+/// How long a readiness wait may take to report `Ready` or `Failed`. The wait's clock starts before the engine has
+/// created the process: on a loaded rootless Podman engine, creating an exec alone took up to 12 s and an exec's
+/// first output arrived up to 44 s after creation (#3123), so a 10 s wait could end before the process existed. A
+/// passing wait returns as soon as the probe passes.
+const READY_LIMIT: Duration = Duration::from_secs(60);
+
 async fn start(
     provider: &DockerWorkerProvider,
     lease_id: &LeaseId,
@@ -164,9 +170,7 @@ async fn restart_reruns_a_named_process_under_a_new_execution_id() -> TestResult
     };
     let first = start(&provider, &lease_id, "echo server-is-up; sleep 300", Some(spec)).await?;
     assert_eq!(
-        provider
-            .wait_ready_for_lease(&lease_id, &first, Duration::from_secs(10))
-            .await,
+        provider.wait_ready_for_lease(&lease_id, &first, READY_LIMIT).await,
         WaitReadyResponse::Ready
     );
 
@@ -180,9 +184,7 @@ async fn restart_reruns_a_named_process_under_a_new_execution_id() -> TestResult
 
     // The new execution is probed again, from its own output.
     assert_eq!(
-        provider
-            .wait_ready_for_lease(&lease_id, &second, Duration::from_secs(10))
-            .await,
+        provider.wait_ready_for_lease(&lease_id, &second, READY_LIMIT).await,
         WaitReadyResponse::Ready
     );
     let ListProcessesResponse::Processes { processes } = provider.list_processes_for_lease(&lease_id).await else {
