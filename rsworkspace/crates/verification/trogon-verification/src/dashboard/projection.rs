@@ -90,6 +90,8 @@ struct ReportInput {
 
 #[derive(Deserialize, Serialize)]
 struct Comparison {
+    #[serde(default)]
+    routed: bool,
     schedule_id: String,
     artifact: String,
     deployment: String,
@@ -285,6 +287,7 @@ async fn read(app: &App) -> Result<Response> {
         missing_reports,
         mode,
         product_mode: match &app.options.mode {
+            Some(Mode::Operate(config)) if !config.rehearsal => "Atlas · Board · local Harness · signed reviews",
             Some(Mode::Operate(config)) if config.products.is_some() => "Local products · scripted Harness",
             Some(_) => "Simulated product references",
             None => "Journal readback",

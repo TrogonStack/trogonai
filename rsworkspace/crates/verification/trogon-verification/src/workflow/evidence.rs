@@ -127,7 +127,17 @@ impl Run<'_> {
             let dir = self.options.evidence.clone();
             let key = producer.receipt.clone();
             let name = producer.producer.clone();
-            let inspected = tokio::task::spawn_blocking(move || Evidence::inspect(&dir, &key, &name)).await??;
+            let inspected = if !design && !self.options.rehearsal {
+                let opts = self.options.clone();
+                let project = self.project.to_owned();
+                let reviewer = self.reviewer.to_owned();
+                tokio::task::spawn_blocking(move || Inputs::load(&opts, &project, &reviewer))
+                    .await??
+                    .source
+                    .context("missing reviewed proof")?
+            } else {
+                tokio::task::spawn_blocking(move || Evidence::inspect(&dir, &key, &name)).await??
+            };
             ensure!(inspected.report == evidence.report, "evidence changed after submission");
         }
         let result = proof(Proof::RecordSupport(RecordSupport {

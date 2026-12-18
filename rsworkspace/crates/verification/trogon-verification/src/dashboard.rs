@@ -150,6 +150,7 @@ pub(super) async fn serve(
         .route("/api/project", get(projection::snapshot))
         .route("/api/evidence", get(diagnostics::read))
         .route("/api/rehearsal/decide", post(schedule::decide))
+        .route("/api/scheduler/route", post(schedule::route))
         .route("/api/action", post(action))
         .layer(DefaultBodyLimit::max(2048))
         .layer(middleware::from_fn(move |req, next| protect(port, req, next)))

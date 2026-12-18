@@ -55,7 +55,28 @@ nats-server -js -a 127.0.0.1 -p "$nats_port" --name "verification-live-$app" --s
 pids+=("$!")
 sleep 1
 kill -0 "${pids[0]}"
-"$bin/t3code-scheduler" >"$state/scheduler.log" 2>&1 &
+scheduler_args=()
+route_file=""
+if [[ -v REPORT_ROUTE_PORT || -v REPORT_TARGET_ROOT ]]; then
+  [[ "$REPORT_ROUTE_PORT" =~ ^[1-9][0-9]{0,4}$ && "$REPORT_ROUTE_PORT" -le 65535 ]]
+  [[ -z "${REPORT_REHEARSAL_PORT:-}" && -n "$REPORT_PROJECT" && -n "$REPORT_INCARNATION" ]]
+  [[ -n "$REPORT_TARGET_ROOT" && -d "$REPORT_TARGET_ROOT/scheduler" ]]
+  target_root="$(cd "$REPORT_TARGET_ROOT" && pwd -P)"
+  route_file="$state/route.json"
+  curl -q --noproxy '*' -fsS --max-time 10 "http://127.0.0.1:$REPORT_ROUTE_PORT/api/project" |
+    jq -e --arg project "$REPORT_PROJECT" --arg incarnation "$REPORT_INCARNATION" \
+      --arg root "$target_root" --argjson port "$REPORT_ROUTE_PORT" '
+      select(.mode == "operator" and .project == $project and .incarnation == $incarnation
+          and .progress.stage == "complete" and .progress.position == .position and .busy == false
+          and .target.phase == "routed" and .route_expired == false and .target_unavailable == false)
+      | {port: $port, root: $root, pin: {project, incarnation, position, generation: .target.generation,
+          artifact: .target.artifact_ref, deployment: .target.deployment_ref, expires_at: .target.expires_at}}' >"$route_file"
+  scheduler_args=(--verified-route "$route_file")
+elif [[ -z "${REPORT_REHEARSAL_PORT:-}" && ( -v REPORT_PROJECT || -v REPORT_INCARNATION ) ]]; then
+  echo 'Missing route for the selected project' >&2
+  exit 2
+fi
+"$bin/t3code-scheduler" "${scheduler_args[@]}" >"$state/scheduler.log" 2>&1 &
 pids+=("$!")
 # shellcheck source=.config/mise/lib/sandbox-dispatch-keys.sh
 source "$root/.config/mise/lib/sandbox-dispatch-keys.sh"
@@ -67,7 +88,7 @@ run_report() {
   local provider="$1" digest="$2" request="$state/$1-request.json" receipt="$state/$1.json"
   for pid in "${pids[@]}"; do kill -0 "$pid"; done
   (cd tsworkspace/packages/proto && node "$root/projects/verification-platform/integrations/schedule-report.mjs" \
-    "$app" "$provider" "$digest" "$registry_port" "$state/$provider-comparison.json") >"$request"
+    "$app" "$provider" "$digest" "$registry_port" "$state/$provider-comparison.json" "$route_file") >"$request"
   test -s "$request"
   "$bin/trogon-verification" --project "$app" report-live "$request" >"$receipt"
   jq '{schedule_id, occurrence_sequence, state: .view.state, profile: .view.spec.profile, result: .view.result_ref, cleanup: .view.cleanup_receipt, diagnostic: .view.diagnostic}' "$receipt"
@@ -75,7 +96,7 @@ run_report() {
   "$bin/trogon-verification" --project "$app" report-live "$request" | cmp - "$receipt"
   if [[ -n "${REPORT_ARCHIVE_DIR:-}" ]]; then
     mkdir -p "$REPORT_ARCHIVE_DIR"
-    if [[ -n "${REPORT_REHEARSAL_PORT:-}" ]]; then
+    if [[ -n "${REPORT_REHEARSAL_PORT:-}" || -n "$route_file" ]]; then
       (set -o noclobber; jq --slurpfile route "$state/$provider-comparison.json" '. + {comparison: $route[0]}' "$receipt" >"$REPORT_ARCHIVE_DIR/$provider.json")
     else
       (set -o noclobber; cat "$receipt" >"$REPORT_ARCHIVE_DIR/$provider.json")

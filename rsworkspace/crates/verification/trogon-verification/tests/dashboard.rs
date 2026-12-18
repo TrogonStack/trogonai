@@ -54,11 +54,11 @@ impl Dashboard {
                 "observer",
                 "--root",
                 ".",
-                "--component",
+                "--release-dir",
                 "missing",
                 "--design",
                 "missing",
-                "--source",
+                "--checkout",
                 "missing",
                 "--products",
                 "missing",
@@ -159,8 +159,40 @@ async fn dashboard_observes_new_decisions_and_exposes_only_public_report_fields(
             .status(),
         StatusCode::FORBIDDEN
     );
+    let route = json!({
+        "project":"demo", "incarnation":store.incarnation(), "position":1,
+        "artifact":"a".repeat(64), "deployment":"b".repeat(64), "generation":1, "expires_at":1
+    });
+    let pin_route = |app: &Dashboard| {
+        app.http
+            .post(format!("{}/api/scheduler/route", app.url))
+            .header(header::ORIGIN, &app.url)
+            .header("x-verification-action", "review")
+            .json(&route)
+    };
+    assert_eq!(pin_route(&app).send().await?.status(), StatusCode::CONFLICT);
     app.process.kill().await?;
     let mut operator = Dashboard::start(&server, &store, &archive, true).await?;
+    assert_eq!(pin_route(&operator).send().await?.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        operator
+            .http
+            .get(format!("{}/api/scheduler/route", operator.url))
+            .send()
+            .await?
+            .status(),
+        StatusCode::METHOD_NOT_ALLOWED
+    );
+    assert_eq!(
+        operator
+            .http
+            .post(format!("{}/api/scheduler/route", operator.url))
+            .json(&route)
+            .send()
+            .await?
+            .status(),
+        StatusCode::FORBIDDEN
+    );
     let foreign = operator
         .http
         .get(&operator.url)

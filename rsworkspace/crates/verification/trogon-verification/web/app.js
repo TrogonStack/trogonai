@@ -51,7 +51,7 @@ const pages = {
   findings: "Findings",
   journal: "Event journal",
 };
-const modes = { observe: "Read only", rehearsal: "Local rehearsal", operator: "Local operator" };
+const modes = { observe: "Read only", rehearsal: "Local rehearsal", operator: "Signed release" };
 const page = () =>
   Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : "overview";
 const empty = (message) => `<div class="empty">${escape(message)}</div>`;
@@ -135,7 +135,7 @@ function actions() {
       : "";
   if (step?.role && view.mode === "rehearsal")
     return `<button class="primary" data-action="approve">Review ${escape(human(step.stage).toLowerCase())} ${icon("arrow")}</button>`;
-  return `<div class="actions">${step?.command ? `<button class="outline" data-download>${icon("download")} Review command</button>` : ""}
+  return `<div class="actions">${step?.review || step?.build ? `<button class="outline" data-download>${icon("download")} ${step.review ? "Review request" : "Build request"}</button>` : ""}
     <button class="primary" data-action="resume">${view.position ? "Resume workflow" : "Start workflow"} ${icon("arrow")}</button></div>`;
 }
 
@@ -264,7 +264,9 @@ function pipeline() {
     runtime("wasmCloud", 53, provider(/wasm/i)),
     runtime("Kubernetes", 167, provider(/kube|kind/i)),
   ];
-  const matched = [provider(/wasm/i), provider(/kube|kind/i)].map(matchesRoute);
+  const saved = [provider(/wasm/i), provider(/kube|kind/i)];
+  const matched = saved.map(matchesRoute);
+  const routed = saved.every((report) => report?.comparison?.routed);
   const links = [
     [0, 1],
     [0, 2],
@@ -306,7 +308,7 @@ function pipeline() {
   return `<section class="flow"><div class="section-heading"><h2>Scheduler · Verification flow</h2><code>${escape(modes[view.mode])}</code></div>
     <div class="canvas"><svg viewBox="0 0 1004 222" role="group" aria-label="Recorded Scheduler decisions and separate provider runs">${links}${boxes}</svg></div>
     <div class="legend"><span><i class="dot"></i>Recorded</span><span><i class="dot wait"></i>Pending</span>
-      <span><i class="dot held"></i>Held</span><span>${matched.every(Boolean) ? "Matched · saved native and Wasm events" : "Dashed · no matching route receipt"}</span><code>Position ${view.position}</code></div></section>`;
+      <span><i class="dot held"></i>Held</span><span>${matched.every(Boolean) ? (routed ? "Recorded · Wasm command execution" : "Matched · saved native and Wasm events") : "Dashed · no matching route receipt"}</span><code>Position ${view.position}</code></div></section>`;
 }
 
 function activity(items) {
@@ -360,6 +362,10 @@ function nextDecision() {
     `<div class="body"><h3>${escape(human(step?.stage || (view.position ? "Recorded history" : "Ready to start")))}</h3>
     <p>${escape(message)}</p>${fields([
       ["Reviewer", step?.reviewer],
+      ["Implementation request", step?.request_ref],
+      ["Candidate commit", step?.build?.commit],
+      ["Source proof", step?.build?.source],
+      ["Plan", step?.build?.plan_ref],
       ["Grant", step?.role],
       ["Scope", modes[view.mode]],
       ["Inputs", view.product_mode],
@@ -648,7 +654,9 @@ function rowDetail(id) {
         [
           "Event comparison",
           matchesRoute(r)
-            ? "Saved native and Wasm events matched this deployment"
+            ? r.comparison?.routed
+              ? "Saved Wasm execution matched this deployment on Create and Resume"
+              : "Saved native and Wasm events matched this deployment"
             : "No match to current route",
         ],
         ["Generation", r.comparison?.generation],
@@ -816,12 +824,13 @@ document.addEventListener("click", (event) => {
   if ("row" in data) rowDetail(data.row);
   if ("event" in data) eventDetail(events.find((e) => String(e.position) === data.event));
   if (data.action && online) confirmAction(data.action);
-  if ("download" in data && online && pending()?.command) {
+  const packet = pending();
+  if ("download" in data && online && (packet?.review || packet?.build)) {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(
-      new Blob([JSON.stringify(pending().command, null, 2)], { type: "application/json" }),
+      new Blob([packet.review || JSON.stringify(packet.build)], { type: "application/json" }),
     );
-    a.download = "review-" + pending().stage + ".json";
+    a.download = packet.review ? "review-" + packet.stage + ".json" : "build-request.json";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }

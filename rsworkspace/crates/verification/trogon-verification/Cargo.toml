@@ -8,7 +8,7 @@ publish = false
 workspace = true
 
 [features]
-scheduler-target = ["dep:trogon-decider-test"]
+scheduler-target = ["dep:trogon-decider-test", "dep:ssh-key"]
 
 [dependencies]
 axum.workspace = true
@@ -28,6 +28,7 @@ hex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+ssh-key = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "time", "macros", "rt-multi-thread", "sync", "net", "signal", "process", "fs"] }
 trogon-nats.workspace = true
