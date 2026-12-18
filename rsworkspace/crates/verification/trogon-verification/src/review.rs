@@ -370,5 +370,6 @@ mod tests {
         assert!(confirmed.refusal.is_empty(), "{}", confirmed.refusal);
         assert_eq!(confirmed, accept(&store, principal, key.public_key(), &signed).await?);
         assert_eq!(store.read(project).await?.len(), 3);
+        Ok(())
     }
 }
