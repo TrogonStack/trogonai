@@ -4,11 +4,12 @@
 //! session and what is wrong with it, and the caller that can write is the one
 //! that repairs.
 
-use crate::constants::CANONICAL_LOG_LARGE_BYTES;
+use crate::constants::{CANONICAL_LOG_LARGE_BYTES, STAGED_SESSION_PREFIX};
 use std::sync::Arc;
+use std::time::Duration;
 
-use trogonai_harness_host::private_state::PrivateStore;
-use trogonai_harness_host::{FileKind, PrivateDirHandle};
+use trogonai_harness_host::private_state::{HostFailureError, PrivateFileLock, PrivateStore};
+use trogonai_harness_host::{FileKind, LeafName, PrivateDirHandle};
 use trogonai_harness_types::SessionId;
 
 use crate::authority::{
@@ -22,7 +23,9 @@ use crate::discovery::{cleanup_candidate_diagnostic, compaction_growth_diagnosti
 use crate::latest_pointer::LATEST_SESSIONS_DIR;
 use crate::layout;
 use crate::loaded_writable::open_conversation_writable_session;
-use crate::log::{LockKind, MarkerError, Options, SessionOpenError, inspect_commit_watermark};
+use crate::log::{
+    LockKind, MarkerError, Options, SessionLockError, SessionOpenError, inspect_commit_watermark, session_lock_name,
+};
 use crate::log_markers::{
     CleanupMode, CleanupReport, CommitWatermarkInspection, CommitWatermarkStatus, EVENTS_FILE, MANIFEST_FILE, OpenMode,
     PUBLICATION_INTENT_FILE,
@@ -108,6 +111,89 @@ pub async fn cleanup_for_doctor(
     Ok(session.cleanup_orphans(CleanupMode::Delete, host).await?)
 }
 
+/// Why a leftover staging directory could not be removed.
+#[derive(Debug, thiserror::Error)]
+pub enum StagedLeftoverError {
+    /// The store cannot be written to.
+    #[error(transparent)]
+    Open(#[from] SessionOpenError),
+    /// The directory's lock could not be tried.
+    #[error(transparent)]
+    Lock(#[from] SessionLockError),
+    /// The directory would not be removed.
+    #[error("the staging directory could not be removed: {0}")]
+    Remove(#[from] HostFailureError),
+}
+
+/// Whether a staging directory is one no live start holds.
+///
+/// A start holds the staging directory's session lock from before it builds anything until it
+/// publishes or gives up, and the operating system releases that lock when the run dies, so a
+/// lock that can be taken is the proof that the run which made the directory is gone. Age alone
+/// would remove a slow live start. A directory with no lock file yet is a start that has not
+/// reached its lock, so it is never reported: the lock file is not created here, which keeps
+/// this check from taking anything from a start that is just beginning.
+async fn staging_is_unheld(sessions: &Arc<dyn PrivateDirHandle>, name: &LeafName, host: &SessionHost<'_>) -> bool {
+    let Ok(Some(dir)) = sessions.open_child_dir(name).await else {
+        return false;
+    };
+    matches!(try_hold_staging(dir, host).await, Ok(Some(_)))
+}
+
+/// Takes the lock of a staging directory without waiting. `None` means no lock file exists or a
+/// live run holds it.
+async fn try_hold_staging(
+    dir: Arc<dyn PrivateDirHandle>,
+    host: &SessionHost<'_>,
+) -> Result<Option<PrivateFileLock>, SessionLockError> {
+    match PrivateStore::new(dir)
+        .lock_existing(
+            &session_lock_name(),
+            Duration::ZERO,
+            host.clock.as_ref(),
+            host.timer,
+            host.cancel,
+        )
+        .await
+        .map_err(SessionLockError::from)
+    {
+        Err(SessionLockError::Busy) => Ok(None),
+        other => other,
+    }
+}
+
+/// Removes one staging directory the report named, if no live start holds it.
+///
+/// Returns whether it was removed. A directory a live run holds, one that is gone, or a name that
+/// is not a staging name is left alone and answers `false`: the run that holds it may still
+/// publish it.
+///
+/// # Errors
+///
+/// See [`StagedLeftoverError`].
+pub async fn remove_staged_leftover(
+    root: &SessionsRoot,
+    name: &LeafName,
+    host: &SessionHost<'_>,
+) -> Result<bool, StagedLeftoverError> {
+    if !name.as_str().starts_with(STAGED_SESSION_PREFIX) {
+        return Ok(false);
+    }
+    let sessions = root.require_writable()?;
+    let Some(dir) = sessions.handle().open_child_dir(name).await? else {
+        return Ok(false);
+    };
+    let Some(held) = try_hold_staging(dir, host).await? else {
+        return Ok(false);
+    };
+    sessions.handle().remove_child_tree(name).await?;
+    drop(held);
+    // A failed sync leaves the removal possibly undone after a power cut; the next doctor run
+    // finds the directory again and removes it again, so there is nothing to report.
+    let _ = sessions.sync().await;
+    Ok(true)
+}
+
 /// Every session in the store, and what is wrong with each.
 ///
 /// `limit` stops the walk after that many session directories and says so, which
@@ -141,6 +227,11 @@ pub async fn inspect(
             continue;
         }
         let Ok(session_id) = SessionId::new(name.as_str()) else {
+            if name.as_str().starts_with(STAGED_SESSION_PREFIX)
+                && staging_is_unheld(handle, &name, inspection.host).await
+            {
+                result.staged_leftovers.push(name);
+            }
             continue;
         };
         if let Some(limit) = limit

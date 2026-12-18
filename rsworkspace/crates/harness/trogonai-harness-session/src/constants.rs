@@ -810,3 +810,8 @@ pub(crate) const MODE: DiscoveryMode = DiscoveryMode::WorkspaceWritableLast;
 /// When history trimming has to cut, it cuts this share of the budget more than
 /// it must, so the next turns fit without another cut.
 pub(crate) const HISTORY_TRIM_HEADROOM_DIVISOR: usize = 4;
+
+/// What every staging directory's name starts with. A published session id can never start with
+/// it, because `+` is not a byte a `SessionId` allows, so the sessions directory never confuses
+/// the two; `doctor` sweeps what a start that died left under it.
+pub(crate) const STAGED_SESSION_PREFIX: &str = "creating+";

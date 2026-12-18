@@ -516,6 +516,9 @@ impl DoctorDiagnostic {
 pub struct DoctorInspectionResult {
     /// What was found.
     pub diagnostics: Vec<DoctorDiagnostic>,
+    /// Staging directories of session starts that died before publishing, which no live run
+    /// holds. They are not sessions and have no id, so they are named by directory.
+    pub staged_leftovers: Vec<trogonai_harness_host::LeafName>,
     /// How many sessions were looked at.
     pub inspected_count: usize,
     /// Whether the inspection stopped before running out of sessions.

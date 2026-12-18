@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use futures_executor::block_on;
+use trogonai_harness_host::LeafName;
 use trogonai_harness_host::memory::{FixedClock, FixedTimer};
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::Tracer;
@@ -11,7 +12,7 @@ use trogonai_harness_types::{ModelId, Profile, UnixMillis};
 use crate::durable_state::{DurableSessionPreferences, DurableSessionState};
 use crate::latest_publish::HeldCommitWait;
 use crate::layout::WorkspaceRoot;
-use crate::log::{AuthorityResolutionError, Options};
+use crate::log::{AuthorityResolutionError, Boundary, CrashPoints, InterruptedError, Options};
 use crate::log_markers::AUTHORITY_INTENT_FILE;
 use crate::migration::MigrationSettings;
 use crate::root::SessionsRoot;
@@ -411,4 +412,133 @@ fn a_conversation_log_that_does_not_read_back_is_reported() {
     dir.put_file(EVENTS_FILE, b"garbage\n".to_vec(), FileMode::PRIVATE_FILE);
 
     assert_eq!(findings(&store, &harness), [DoctorIssueKind::CanonicalStateInvalid]);
+}
+
+/// Something watching that stops a run at one named point.
+struct StopsAt(Boundary);
+
+impl CrashPoints for StopsAt {
+    fn at(&self, point: Boundary) -> Result<(), InterruptedError> {
+        if point == self.0 {
+            return Err(InterruptedError(point));
+        }
+        Ok(())
+    }
+}
+
+/// Starts a session and stops it just before it would be published, which is what a run that
+/// died there leaves behind.
+fn start_that_dies_before_publishing(store: &SessionStore, harness: &Harness) {
+    let options = Options {
+        crash_points: Arc::new(StopsAt(Boundary::BeforeStagedSessionPublish)),
+        ..Options::default()
+    };
+    let started = block_on(
+        store
+            .root()
+            .start_writable_session(state("s1"), &options, &harness.host()),
+    );
+    assert!(matches!(
+        started,
+        Err(crate::writable::SessionStartError::Interrupted(InterruptedError(
+            Boundary::BeforeStagedSessionPublish
+        )))
+    ));
+}
+
+fn staging_names(sessions: &Arc<MemoryPrivateDir>) -> Vec<String> {
+    block_on(sessions.children())
+        .expect("the sessions directory lists")
+        .into_iter()
+        .map(|name| name.as_str().to_owned())
+        .filter(|name| name.starts_with(STAGED_SESSION_PREFIX))
+        .collect()
+}
+
+#[test]
+fn a_start_that_died_before_publishing_is_found_and_removed() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    start_that_dies_before_publishing(&store, &harness);
+    assert_eq!(
+        staging_names(&sessions).len(),
+        1,
+        "setup: the dead start left its staging directory"
+    );
+
+    let report = report_of(&store, &harness, None);
+    assert_eq!(report.staged_leftovers.len(), 1);
+    assert!(report.diagnostics.is_empty(), "a staging directory is not a session");
+
+    let removed = block_on(remove_staged_leftover(
+        store.root(),
+        &report.staged_leftovers[0],
+        &harness.host(),
+    ))
+    .expect("the leftover is removed");
+
+    assert!(removed);
+    assert!(staging_names(&sessions).is_empty());
+    assert!(report_of(&store, &harness, None).staged_leftovers.is_empty());
+}
+
+#[test]
+fn a_staging_directory_a_live_start_holds_is_left_alone() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    start_that_dies_before_publishing(&store, &harness);
+    let leaf = block_on(sessions.children())
+        .expect("the sessions directory lists")
+        .into_iter()
+        .find(|name| name.as_str().starts_with(STAGED_SESSION_PREFIX))
+        .expect("the staging directory");
+    let host = harness.host();
+    let held = {
+        let dir = block_on(sessions.open_child_dir(&leaf))
+            .expect("the directory answers")
+            .expect("the staging directory is there");
+        block_on(PrivateStore::new(dir).lock(
+            &session_lock_name(),
+            Duration::ZERO,
+            host.clock.as_ref(),
+            host.timer,
+            host.cancel,
+        ))
+        .expect("the dead start's lock is free to take, as a live one's would not be")
+    };
+
+    assert!(
+        report_of(&store, &harness, None).staged_leftovers.is_empty(),
+        "a directory a live run holds is not a leftover"
+    );
+    assert!(!block_on(remove_staged_leftover(store.root(), &leaf, &host)).expect("the attempt answers"));
+    assert_eq!(
+        staging_names(&sessions).len(),
+        1,
+        "a held staging directory is not removed"
+    );
+
+    drop(held);
+    assert_eq!(
+        report_of(&store, &harness, None).staged_leftovers,
+        vec![leaf.clone()],
+        "once the holder is gone the directory is a leftover"
+    );
+    assert!(block_on(remove_staged_leftover(store.root(), &leaf, &host)).expect("the leftover is removed"));
+}
+
+#[test]
+fn only_a_staging_name_is_swept_as_a_leftover() {
+    let (home, _sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started(&store, &harness, "s1");
+    let leaf = LeafName::new("s1").expect("a plain name");
+
+    let removed = block_on(remove_staged_leftover(store.root(), &leaf, &harness.host())).expect("the attempt answers");
+
+    assert!(!removed, "a published session is never a staging leftover");
+    assert_eq!(findings(&store, &harness), Vec::new());
 }

@@ -1,6 +1,6 @@
 //! Starting a session, and the handle a run writes one through.
 
-use crate::constants::WRITABLE_TRACE_SCOPE as TRACE_SCOPE;
+use crate::constants::{STAGED_SESSION_PREFIX, WRITABLE_TRACE_SCOPE as TRACE_SCOPE};
 use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::Arc;
@@ -619,7 +619,8 @@ where
     }
 
     let suffix = EventIdentifier::generate(host.entropy);
-    let staging_leaf = LeafName::new(format!("creating+{suffix}")).map_err(|_| SessionStartError::Failed)?;
+    let staging_leaf =
+        LeafName::new(format!("{STAGED_SESSION_PREFIX}{suffix}")).map_err(|_| SessionStartError::Failed)?;
 
     let opened = dir
         .open_or_create_child_dir(&staging_leaf, Mode::PRIVATE_DIR)
