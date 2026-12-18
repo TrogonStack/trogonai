@@ -176,6 +176,7 @@ fn bounded_worker_holds_real_session_persistence_until_original_join() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
     let release_worker = || {
         let (lock, cv) = &*release_turn;

@@ -29,7 +29,7 @@ use trogonai_harness_session::ResumeTarget;
 use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_skills::roots::ROOT_POLICY;
 use trogonai_harness_types::SessionId;
-use trogonai_harness_types::{ModelId, NoticeTone, SemanticNotice};
+use trogonai_harness_types::{ModelId, SemanticNotice};
 use trogonai_harness_workspace::record_tape::{TapeStartupDestination, TapeStartupInput, tape_startup_policy};
 
 use super::{INTERACTIVE_ELICITATION, NativeAppRuntimeComposition, StartupCredentialOutcome};
@@ -463,16 +463,16 @@ impl BootstrapApplication<Option<McpRuntime>> for NativeBootstrapApplication<'_,
             // The project has never had a session: nothing to paint, and nothing to report.
             Ok(None) => return ResumeViewStage::None,
             Err(error) => {
-                // No view is ordinary and the resume rebuilds one; a refusal or a read
-                // failure is not, and the person is told here rather than left to find a
-                // blank screen. The resume that follows reports its own outcome.
+                // No view is ordinary and the resume rebuilds one. A refusal or a read failure
+                // is not, so it is kept for that resume to return: it reports the outcome once,
+                // and admission is not asked a second time, where the answer could differ.
                 let failure = SessionResumeError::from(error);
                 if !failure.is_nothing_saved() {
-                    let _ = self.write_startup_notice(SemanticNotice::new(
-                        "resume",
-                        NoticeTone::Error,
-                        format!("Could not read the saved session: {failure}."),
-                    ));
+                    *self
+                        .runtime
+                        .resume_view_refusal
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(failure);
                 }
                 return ResumeViewStage::None;
             }

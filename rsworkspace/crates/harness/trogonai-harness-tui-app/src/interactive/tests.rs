@@ -2653,6 +2653,7 @@ fn native_runtime_composition_owns_a_worker_and_forwards_queued_prompts() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
     assert!(AppRuntimeComposition::native_clear_probe_eligible(&runtime, b'x'));
     AppRuntimeComposition::submit_direct_terminal(&runtime, "printf 'queued direct'")
@@ -3971,6 +3972,7 @@ fn with_native_writable_tool_result_runtime_and_home(
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     // Before any session is open, the field's fallback is what production
@@ -4442,6 +4444,7 @@ fn with_freshly_bootstrapped_native_runtime_resolving_to(
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(Some(credential_task)),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     let mode = trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode;
@@ -5766,6 +5769,7 @@ fn exercise_blocking_worker_fixture(unwind: bool) {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
     let release_worker = || {
         let (lock, cv) = &*release_turn;
@@ -6006,6 +6010,7 @@ fn configure_frame_geometry_records_a_resize_render_event_only_on_a_real_change(
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     // The default `TranscriptRuntime::layout` is already 24x80 (see
@@ -6230,6 +6235,7 @@ fn a_real_resize_names_itself_in_the_rendered_trace_report_not_just_the_recorded
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     let render_report = |runtime: &NativeAppRuntimeComposition<'_>| -> String {
@@ -6731,6 +6737,7 @@ fn the_session_menu_opens_moves_chooses_and_closes_through_a_real_app() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     let mode = trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode;
@@ -7058,6 +7065,7 @@ fn a_session_resumed_without_a_cached_view_shows_each_saved_turn_once() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     assert!(
@@ -8221,6 +8229,7 @@ fn the_settings_menu_opens_moves_and_closes_through_a_real_app() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     let mode = trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode;
@@ -8452,6 +8461,7 @@ fn the_statusline_menu_opens_moves_and_closes_through_a_real_app() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     let mode = trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode;
@@ -8682,6 +8692,7 @@ fn a_bare_statusline_command_opens_the_menu_through_a_real_app() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     let mode = trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode;
@@ -8935,6 +8946,7 @@ fn a_composer_typed_login_command_signs_in_through_the_footer_picker() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     let mode = trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode;
@@ -9447,6 +9459,7 @@ fn a_composer_typed_trace_command_writes_the_report_through_the_real_router() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     // Seeds one failed tool call and one failed network call into the
@@ -9943,6 +9956,7 @@ fn a_bare_usage_command_opens_the_menu_through_a_real_app() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     let mode = trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode;
@@ -10186,6 +10200,7 @@ fn an_open_usage_menu_redraws_when_the_minute_turns() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     let mode = trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode;
@@ -10412,6 +10427,7 @@ fn a_bare_workspace_command_opens_the_menu_through_a_real_app() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     let mode = trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode;
@@ -10641,6 +10657,7 @@ fn opening_usage_then_a_bare_statusline_command_closes_it() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     let mode = trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode;
@@ -10867,6 +10884,7 @@ fn the_workspace_menu_opens_moves_and_closes_through_a_real_app() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     let mode = trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode;
@@ -11099,6 +11117,7 @@ fn the_help_menu_opens_moves_and_closes_through_a_real_app() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     let mode = trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode;
@@ -11420,6 +11439,7 @@ fn the_mcp_menu_opens_moves_and_closes_through_a_real_app() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
 
     let mode = trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode;
@@ -12158,6 +12178,7 @@ fn in_session_mcp_auth_reaches_the_live_runtime_instead_of_reporting_unavailable
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
     let _ = (&skills_commands, &credits, &notifications, &agent_stream, &context);
 
@@ -12607,6 +12628,7 @@ fn exercise_native_authentication(scenario: NativeAuthScenario) {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
     let _ = (&skills_commands, &credits, &notifications, &agent_stream, &context);
 
@@ -13190,6 +13212,7 @@ fn the_skills_menu_opens_moves_and_closes_through_a_real_app() {
             pending_skills: Mutex::new(None),
             pending_credential: Mutex::new(None),
             resume_view_admission: std::sync::Mutex::new(None),
+            resume_view_refusal: std::sync::Mutex::new(None),
         };
 
         let mode = trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode;

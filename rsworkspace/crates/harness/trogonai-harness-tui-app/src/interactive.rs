@@ -910,6 +910,10 @@ struct NativeAppRuntimeComposition<'host> {
     /// instead of installing it.
     pending_credential: Mutex<Option<native_bootstrap::PendingCredential>>,
     resume_view_admission: std::sync::Mutex<Option<trogonai_harness_session::writable::ResumeViewAdmission>>,
+    /// Why the launch's resume view was refused at startup, until the resume that follows
+    /// returns it. Admission is not asked a second time: the answer could differ, and the
+    /// person would be told twice.
+    resume_view_refusal: std::sync::Mutex<Option<SessionResumeError>>,
 }
 
 /// Answers the questions [`SessionCommandHost`] asks of a live native session.
@@ -8044,6 +8048,14 @@ impl NativeAppRuntimeComposition<'_> {
             }
             Some(LaunchResumeTarget::Pick) | None => return Ok(false),
         };
+        let refusal = self
+            .resume_view_refusal
+            .lock()
+            .map_err(|_| "resume view refusal lock poisoned".to_owned())?
+            .take();
+        if let Some(refusal) = refusal {
+            return Err(refusal);
+        }
         let admission = self
             .resume_view_admission
             .lock()
@@ -12422,6 +12434,7 @@ fn run_native_interactive(
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(Some(startup_credential_task)),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
     let bootstrap_config = BootstrapConfig {
         footer_rows: FOOTER_ROWS,
