@@ -26,12 +26,15 @@ pub(super) struct Registry {
 impl Registry {
     fn load(json: &'static str) -> Result<Self, ResponsePolicyError> {
         let entries: Vec<Entry> = serde_json::from_str(json).map_err(|_| ResponsePolicyError::InvalidPolicyDocument)?;
+        Self::new(entries)
+    }
+
+    fn new(entries: Vec<Entry>) -> Result<Self, ResponsePolicyError> {
         if entries.is_empty() {
             return Err(ResponsePolicyError::InvalidPolicyDocument);
         }
         for (index, entry) in entries.iter().enumerate() {
-            if entry.required_host.is_empty()
-                || entry.required_host.ends_with('.')
+            if super::super::http_transport::validate_dns_name(entry.required_host).is_err()
                 || entry.policy_id.is_empty()
                 || !entry.request_path.starts_with('/')
                 || entry.request_path.contains(['?', '#'])
