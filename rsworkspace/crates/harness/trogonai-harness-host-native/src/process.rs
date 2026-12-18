@@ -526,6 +526,8 @@ impl NativeProcessSpawn {
                         completeness = drain.completeness(reason);
                         break;
                     }
+                    #[cfg(test)]
+                    outlet.drain_went_on();
                     let waited = Instant::now();
                     thread::sleep(poll_interval);
                     let now_read = outlet.read();
@@ -633,6 +635,9 @@ struct Outlet {
 struct OutletState {
     sender: Mutex<Option<Sender<Result<PipelineEvent, ProcessError>>>>,
     read: AtomicUsize,
+    /// Tests only: called each time the drain polls and decides to go on.
+    #[cfg(test)]
+    drain_went_on: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Outlet {
@@ -641,7 +646,32 @@ impl Outlet {
             shared: Arc::new(OutletState {
                 sender: Mutex::new(Some(sender)),
                 read: AtomicUsize::new(0),
+                #[cfg(test)]
+                drain_went_on: None,
             }),
+        }
+    }
+
+    /// An outlet that calls `went_on` each time the drain polls and goes on,
+    /// so a test can act between the supervisor's polls without sleeping.
+    #[cfg(test)]
+    fn watched(
+        sender: Sender<Result<PipelineEvent, ProcessError>>,
+        went_on: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            shared: Arc::new(OutletState {
+                sender: Mutex::new(Some(sender)),
+                read: AtomicUsize::new(0),
+                drain_went_on: Some(Box::new(went_on)),
+            }),
+        }
+    }
+
+    #[cfg(test)]
+    fn drain_went_on(&self) {
+        if let Some(went_on) = &self.shared.drain_went_on {
+            went_on();
         }
     }
 
