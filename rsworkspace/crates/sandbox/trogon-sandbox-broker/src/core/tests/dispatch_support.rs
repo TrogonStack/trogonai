@@ -1,5 +1,8 @@
 use super::*;
 
+/// What a worker's verified subscription answers, in place of the verb's reply, to a request it cannot verify.
+pub(super) const DISPATCH_AUTH_REFUSAL: &str = r#"{"error":"dispatch_auth","message":"request is not signed"}"#;
+
 pub(super) struct MockBus {
     pub(super) provider_response: Bytes,
 }

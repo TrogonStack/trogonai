@@ -7,6 +7,7 @@
 use crate::constants::CANONICAL_LOG_LARGE_BYTES;
 use std::sync::Arc;
 
+use trogonai_harness_host::private_state::PrivateStore;
 use trogonai_harness_host::{FileKind, PrivateDirHandle};
 use trogonai_harness_types::SessionId;
 
@@ -15,16 +16,20 @@ use crate::authority::{
     manifest_schema_version, open_session_file, read_optional_session_file,
 };
 use crate::child_store::{ManagedChildKind, Mode, SessionChildCapability};
+use crate::conversation_recovery::classify_conversation_recovery;
+use crate::conversation_storage::{has_conversation_metadata, legacy_import_recovery_needed};
 use crate::discovery::{cleanup_candidate_diagnostic, compaction_growth_diagnostic};
 use crate::latest_pointer::LATEST_SESSIONS_DIR;
 use crate::layout;
-use crate::log::{MarkerError, Options, SessionOpenError, inspect_commit_watermark};
+use crate::loaded_writable::open_conversation_writable_session;
+use crate::log::{LockKind, MarkerError, Options, SessionOpenError, inspect_commit_watermark};
 use crate::log_markers::{
     CleanupMode, CleanupReport, CommitWatermarkInspection, CommitWatermarkStatus, EVENTS_FILE, MANIFEST_FILE, OpenMode,
     PUBLICATION_INTENT_FILE,
 };
 use crate::projection::{MANIFEST_MAX_BYTES, Manifest, decode_manifest, is_manifest_stale};
 use crate::read_boundary::ReadBoundaryError;
+use crate::resume::now;
 use crate::root::SessionsRoot;
 use crate::store::{ReadError, SessionStore};
 use crate::store_types::{
@@ -32,7 +37,7 @@ use crate::store_types::{
     ResumeOptions,
 };
 use crate::writable::commit::CommitError;
-use crate::writable::{SessionHost, SessionResumeError, cleanup::has_validated_compaction_temp};
+use crate::writable::{SessionHost, SessionResumeError, cleanup::has_validated_compaction_temp, open_writable_session};
 
 /// What one `doctor` run reads with, and what it reads through.
 ///
@@ -77,7 +82,29 @@ pub async fn cleanup_for_doctor(
         resolve_authority_intent: false,
         ..Options::default()
     };
-    let mut session = root.resume_for_write(session_id, &options, host).await?;
+    options.crash_points.locking(LockKind::Session);
+    let writable = root
+        .open_writable_session_dir(session_id, options.session_lock_deadline, host)
+        .await?;
+    if has_conversation_metadata(writable.store())
+        .await
+        .map_err(SessionResumeError::Conversation)?
+    {
+        // What needed settling is read while the session is held, so the
+        // count is of this sweep's own work rather than of what another run
+        // may have done since the report was taken.
+        let settled = needs_conversation_settling(writable.store()).await;
+        drop(
+            open_conversation_writable_session(writable, now(host).as_millis(), host.entropy, host.tracer)
+                .await
+                .map_err(SessionResumeError::Conversation)?,
+        );
+        return Ok(CleanupReport {
+            removed: usize::from(settled),
+            ..CleanupReport::default()
+        });
+    }
+    let mut session = open_writable_session(writable, &options, host).await?;
     Ok(session.cleanup_orphans(CleanupMode::Delete, host).await?)
 }
 
@@ -174,6 +201,15 @@ pub async fn inspect_session(
         Ok(None) => {}
     }
 
+    // A conversation-format session keeps no authority marker, so it is
+    // recognised by its metadata before the marker is asked for. One whose
+    // metadata will not read falls through to the checks below, which report it.
+    let conversation = PrivateStore::new(Arc::clone(session_dir));
+    if matches!(has_conversation_metadata(&conversation).await, Ok(true)) {
+        inspect_conversation_session(store, &conversation, session_id, inspection, diagnostics).await;
+        return;
+    }
+
     let marker = match load_authority_marker(session_dir.as_ref()).await {
         Ok(marker) => marker,
         Err(error) => {
@@ -195,6 +231,66 @@ pub async fn inspect_session(
     }
 
     inspect_schema_v3_session(store, session_dir, session_id, inspection, diagnostics).await;
+}
+
+/// What is wrong with a session written in the conversation format.
+///
+/// The log is the session, so the questions are whether it can be read back
+/// and whether it ends where a writer left it. A log that ends in a torn frame
+/// or a turn nobody closed, or an import that stopped part way, is what the
+/// next writable open settles, so it is reported as something to sweep.
+async fn inspect_conversation_session(
+    store: &SessionStore,
+    conversation: &PrivateStore,
+    session_id: &SessionId,
+    inspection: &Inspection<'_>,
+    diagnostics: &mut Vec<DoctorDiagnostic>,
+) {
+    let session_dir = conversation.handle();
+    let event_stat = match event_file_stat(session_dir.as_ref(), EVENTS_FILE).await {
+        Ok(stat) => stat,
+        Err(error) => {
+            report(
+                diagnostics,
+                session_id,
+                unsafe_path_or(&error, DoctorIssueKind::CanonicalStateInvalid),
+            );
+            return;
+        }
+    };
+    if event_stat.size >= CANONICAL_LOG_LARGE_BYTES {
+        diagnostics.push(
+            DoctorDiagnostic::new(session_id.clone(), DoctorIssueKind::CanonicalLogLarge).with_bytes(event_stat.size),
+        );
+        return;
+    }
+
+    inspect_managed_children(store, session_dir, session_id, diagnostics).await;
+
+    if needs_conversation_settling(conversation).await {
+        report(diagnostics, session_id, DoctorIssueKind::CleanupCandidate);
+        return;
+    }
+
+    if let Err(error) = store
+        .load_read_only(session_id, &ResumeOptions::default(), inspection.host)
+        .await
+    {
+        report(diagnostics, session_id, read_back_issue(&error, false));
+    }
+}
+
+/// Whether the next writable open of a conversation session has something to
+/// settle: an import that stopped part way, or a log that does not end on a
+/// closed boundary.
+///
+/// A log whose damage leaves no boundary to cut back to is not settled by an
+/// open, so it is left to the read-back to report.
+async fn needs_conversation_settling(conversation: &PrivateStore) -> bool {
+    if matches!(legacy_import_recovery_needed(conversation).await, Ok(true)) {
+        return true;
+    }
+    classify_conversation_recovery(conversation).await.is_ok()
 }
 
 /// What is wrong with a session directory that names no owner.

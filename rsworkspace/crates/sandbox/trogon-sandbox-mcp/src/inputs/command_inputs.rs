@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -144,13 +146,53 @@ pub(crate) struct WriteStdinInput {
     pub eof: bool,
 }
 
+/// What a finished command wrote, per stream. A stream that is valid UTF-8 comes back as decoded text in `stdout` /
+/// `stderr`; any other stream (binary, or text in another encoding) comes back only as `stdout_base64` /
+/// `stderr_base64`, so the exact bytes are never altered or replaced with U+FFFD. Exactly one of the two fields is
+/// set per stream, and decoding the base64 form of a valid-text stream is never needed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct CommandStreams {
+    /// Decoded standard output; absent when the output is not valid UTF-8 (see `stdout_base64`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout: Option<String>,
+    /// Standard output as base64; present only when the output is not valid UTF-8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout_base64: Option<String>,
+    /// Decoded standard error; absent when the output is not valid UTF-8 (see `stderr_base64`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr: Option<String>,
+    /// Standard error as base64; present only when the output is not valid UTF-8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr_base64: Option<String>,
+}
+
+impl CommandStreams {
+    pub(crate) fn from_bytes(stdout: &[u8], stderr: &[u8]) -> Self {
+        let (stdout, stdout_base64) = text_or_base64(stdout);
+        let (stderr, stderr_base64) = text_or_base64(stderr);
+        Self {
+            stdout,
+            stdout_base64,
+            stderr,
+            stderr_base64,
+        }
+    }
+}
+
+fn text_or_base64(bytes: &[u8]) -> (Option<String>, Option<String>) {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => (Some(text.to_owned()), None),
+        Err(_) => (None, Some(STANDARD.encode(bytes))),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "outcome")]
 pub(crate) enum RunCommandOutput {
     Completed {
         exit_code: i32,
-        stdout_base64: String,
-        stderr_base64: String,
+        #[serde(flatten)]
+        output: CommandStreams,
     },
     Started {
         execution_id: String,
@@ -169,8 +211,8 @@ pub(crate) enum PollCommandOutput {
     Running,
     Completed {
         exit_code: i32,
-        stdout_base64: String,
-        stderr_base64: String,
+        #[serde(flatten)]
+        output: CommandStreams,
     },
     NotFound,
 }

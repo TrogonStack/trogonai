@@ -3,6 +3,7 @@ use std::time::SystemTime;
 
 use async_nats::Client;
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::{
     CapabilitySupport, ProviderCapabilityProfile, ProviderKind, WorkerCapabilities, WorkerCapacity, WorkerHeartbeat,
@@ -34,7 +35,8 @@ pub fn build_heartbeat(
     }
 }
 
-/// Tells the broker this worker exists and which capabilities it advertises.
+/// Tells the broker this worker exists and which capabilities it advertises. The handle finishes once `cancel` has
+/// fired and the heartbeat has stopped.
 pub fn spawn_heartbeat_task(
     client: Client,
     worker_id: WorkerId,
@@ -42,7 +44,7 @@ pub fn spawn_heartbeat_task(
     current_leases: Arc<dyn Fn() -> u32 + Send + Sync>,
     profile: ProviderCapabilityProfile,
     cancel: CancellationToken,
-) {
+) -> JoinHandle<()> {
     let id = worker_id.clone();
     spawn_heartbeat_loop(
         client,
@@ -54,11 +56,12 @@ pub fn spawn_heartbeat_task(
             let heartbeat = build_heartbeat(&id, max_concurrent_leases, current_leases(), &profile);
             async move { heartbeat }
         },
-    );
+    )
 }
 
 /// Starts [`spawn_heartbeat_task`] once `intake_ready` fires, so the broker only hears this worker after it can
-/// receive work. A dropped sender (intake failed to open) means no heartbeat at all.
+/// receive work. A dropped sender (intake failed to open) means no heartbeat at all. The handle finishes once the
+/// heartbeat has stopped, or at once if it never started.
 pub fn spawn_heartbeat_after_intake(
     intake_ready: oneshot::Receiver<()>,
     client: Client,
@@ -67,21 +70,22 @@ pub fn spawn_heartbeat_after_intake(
     current_leases: Arc<dyn Fn() -> u32 + Send + Sync>,
     profile: ProviderCapabilityProfile,
     cancel: CancellationToken,
-) {
+) -> JoinHandle<()> {
     tokio::spawn(async move {
         let _intake = intake_is_open(intake_ready, cancel.clone());
         if !_intake.await {
             return;
         }
-        spawn_heartbeat_task(
+        let _ = spawn_heartbeat_task(
             client,
             worker_id,
             max_concurrent_leases,
             current_leases,
             profile,
             cancel,
-        );
-    });
+        )
+        .await;
+    })
 }
 
 /// Whether intake opened before the worker was cancelled or gave up opening it.

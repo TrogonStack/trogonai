@@ -11,11 +11,11 @@ export function inbox(request, openIssue) {
   const list = panel.querySelector("#inboxItems");
   const summary = panel.querySelector("#inboxSummary");
   const badge = document.querySelector("#attentionCount");
-  let token, board, generation = 0, latestRead = 0;
+  let board, generation = 0, latestRead = 0;
 
   async function api(path, method = "GET", data) {
     const active = generation;
-    const result = await request("/v1/boards/" + encodeURIComponent(board) + path, token, method, data);
+    const result = await request("/v1/boards/" + encodeURIComponent(board) + path, method, data);
     if (active !== generation) throw new DOMException("Inbox closed", "AbortError");
     return result;
   }
@@ -49,7 +49,7 @@ export function inbox(request, openIssue) {
       const row = document.createElement("li");
       row.className = "inbox-item";
       const title = button(item.title, async () => {
-        await openIssue(board, item.issueId, token, item.commentId);
+        await openIssue(board, item.issueId, item.commentId);
         panel.close();
       }, "issue-link");
       title.setAttribute("aria-label", "Open " + item.title);
@@ -112,11 +112,10 @@ export function inbox(request, openIssue) {
   return {
     reset() {
       generation++;
-      token = board = undefined;
+      board = undefined;
       clearItems();
     },
-    async open(credential, boardId) {
-      token = credential;
+    async open(boardId) {
       board = boardId;
       generation++;
       panel.showModal();

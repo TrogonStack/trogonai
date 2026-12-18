@@ -20,12 +20,14 @@ wasmtime = { version = "47.0.3", default-features = false, features = ["runtime"
 
 [dev-dependencies]
 tempfile = "3"
-testcontainers = "0.20"
+testcontainers = "0.27"
 tokio = { version = "1", features = ["full"] }
 wat = "1"
+# Ties every test container to the test process, so it goes however the process ends (abort, SIGKILL).
+trogon-nats = { path = "../../../../rsworkspace/crates/platform/trogon-nats", features = ["test-support"] }
 
 # Removes test containers when a test run is interrupted or times out; Unix-only (signal-hook).
 [target.'cfg(unix)'.dev-dependencies]
-testcontainers = { version = "0.20", features = ["watchdog"] }
+testcontainers = { version = "0.27", features = ["watchdog"] }
 
 [workspace]

@@ -18,7 +18,7 @@ mod snapshot;
 mod targeted_process_support;
 mod targeted_warm_support;
 
-use targeted_process_support::{Native, Nats, fresh_id};
+use targeted_process_support::{Native, Nats, Observed, fresh_id};
 use targeted_warm_support::{BirthPin, Worker};
 
 fn request(
@@ -51,7 +51,8 @@ async fn begin_pool_phase(
     nats.client.publish(inbox, marker.clone().into()).await?;
     nats.client.flush().await?;
     let reply = tokio::time::timeout(Duration::from_secs(5), barrier.next())
-        .await?
+        .await
+        .context("the warm phase NATS ordering barrier did not return within 5s")?
         .context("warm phase NATS ordering barrier ended")?;
     ensure!(
         reply.payload.as_ref() == marker.as_bytes(),
@@ -127,18 +128,19 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
     let signer = targeted_process_support::signer()?;
     let owner = format!("docker-initial-warm-{}", fresh_id());
     let mut native = Native::new(owner.clone()).await?;
-    let docker = bollard::Docker::connect_with_defaults()?.with_timeout(Duration::from_secs(20));
+    let docker = bollard::Docker::connect_with_defaults()?.with_timeout(targeted_process_support::ENGINE_CALL_LIMIT);
     let mut effects = snapshot::NativeEffects::start(&docker, owner.clone());
     let mut snapshot: Option<snapshot::SnapshotFixture> = None;
     let mut worker: Option<Worker> = None;
     let mut assigned_for_cleanup: Vec<ProviderDispatchPayload> = vec![];
+    let mut observed_errors = Observed::default();
     let observed = std::panic::AssertUnwindSafe(async {
         snapshot = Some(snapshot::SnapshotFixture::prepare(&docker, &mut native, &owner).await?);
         let snapshot = snapshot.as_mut().context("fixture state not prepared")?;
         let mut heartbeats = nats.client.subscribe(trogon_sandbox_protocol::subjects::worker_heartbeat_filter(ProviderKind::LocalDocker)).await?;
         trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
         worker = Some(Worker::start(&nats, &directory.path().join("state"), &owner, &signer, &snapshot.reference.registry)?);
-        let message = tokio::time::timeout(Duration::from_secs(15), heartbeats.next()).await?.context("actual warm worker heartbeat absent")?;
+        let message = targeted_process_support::first_heartbeat(&mut heartbeats, "the actual warm worker").await?;
         let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
         ensure!(worker.as_mut().context("fixture state not prepared")?.alive()? && heartbeat.provider == ProviderKind::LocalDocker
             && heartbeat.dispatch_protocol == WorkerDispatchProtocol::TargetedV1 && heartbeat.supports_lease_epoch.is_supported(),
@@ -216,12 +218,12 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
         };
         let provenance_refusal = matches!(&reply, ProviderDispatchReply::LaunchFailed { provider_error } if provider_error.contains("does not match its running owned native lease"));
         let outcome = match &reply { ProviderDispatchReply::Granted(_) => "granted", ProviderDispatchReply::LaunchFailed { .. } => "launch_failed", ProviderDispatchReply::DispatchRejected { .. } => "dispatch_rejected", ProviderDispatchReply::NativeRejected { .. } => "native_rejected", ProviderDispatchReply::Unavailable { .. } => "unavailable" };
-        let exact_native_pin = birth_pin.verify(&docker, &native).await.is_ok();
+        let exact_native_pin = observed_errors.ok("warm birth pin after the assigned dispatch", birth_pin.verify(&docker, &native).await);
         let allocations_unchanged = native.owned().await?.into_iter().collect::<BTreeSet<_>>() == before;
         let replay = targeted_warm_support::dispatch(&nats, &signer, &assigned_subject, &assigned).await?;
         let exact_replay = matches!((&reply, &replay), (ProviderDispatchReply::Granted(first), ProviderDispatchReply::Granted(second)) if first == second);
         let ordinary_current = if exact_grant {
-            targeted_warm_support::command(&nats, &signer, &assigned, "process.stdout.write('assigned-warm-control')", b"assigned-warm-control").await.is_ok()
+            observed_errors.ok("ordinary command on the assigned warm lease", targeted_warm_support::command(&nats, &signer, &assigned, "process.stdout.write('assigned-warm-control')", b"assigned-warm-control").await)
         } else { false };
         let current_handle = if exact_grant {
             matches!(targeted_warm_support::native_handle(&nats, &signer, &assigned).await?, NativeHandleResponse::Available(handle)
@@ -246,12 +248,12 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
                 targeted_warm_support::legacy_release(&nats, &signer, prior).await?;
                 let old_outcome = targeted_warm_support::old_command_probe(&nats, &signer, prior, &forbidden).await?;
                 old_reply_outcomes.push(old_outcome.label());
-                let current_proof = targeted_warm_support::command(&nats, &signer, &assigned,
+                let current_proof = observed_errors.ok("current owner proof after a late old command", targeted_warm_support::command(&nats, &signer, &assigned,
                     &format!("const fs=require('fs');if(fs.readFileSync({current_marker:?},'utf8')!=={marker_nonce:?}||fs.existsSync({forbidden:?}))process.exit(9);process.stdout.write('late-old-effects-absent')"),
-                    b"late-old-effects-absent").await.is_ok();
+                    b"late-old-effects-absent").await);
                 late_old_effects_preserved &= old_outcome.did_not_acknowledge_execution() && current_proof
-                    && birth_pin.verify(&docker, &native).await.is_ok()
-                    && sentinel_pin.verify(&docker, &native).await.is_ok();
+                    && observed_errors.ok("warm birth pin after a late old command", birth_pin.verify(&docker, &native).await)
+                    && observed_errors.ok("sentinel pin after a late old command", sentinel_pin.verify(&docker, &native).await);
             }
             let after_old = targeted_warm_support::dispatch(&nats, &signer, &assigned_subject, &assigned).await?;
             late_old_effects_preserved &= matches!((&reply, &after_old),
@@ -261,14 +263,14 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
         }
         event_barrier(&nats, &signer, &sentinel, &sentinel_pin, &effects).await?;
         let no_native_replacement = effects.checkpoint()? == before_events;
-        let sentinel_preserved = sentinel_pin.verify(&docker, &native).await.is_ok();
+        let sentinel_preserved = observed_errors.ok("sentinel pin before cleanup", sentinel_pin.verify(&docker, &native).await);
         let cleanup = targeted_warm_support::cleanup(&nats, &signer, &assigned, &worker_id).await?;
         let exact_cleanup = targeted_warm_support::exact_cleanup(&cleanup, &assigned);
-        let exact_native_absent = native.wait_absent(&birth_pin.id).await.is_ok();
+        let exact_native_absent = observed_errors.ok("pooled native absence after targeted cleanup", native.wait_absent(&birth_pin.id).await);
         let cleanup_replay = targeted_warm_support::cleanup(&nats, &signer, &assigned, &worker_id).await?;
         let exact_cleanup_replay = cleanup_replay == cleanup && targeted_warm_support::exact_cleanup(&cleanup_replay, &assigned);
         let post_cleanup_refused = !matches!(targeted_warm_support::dispatch(&nats, &signer, &assigned_subject, &assigned).await?, ProviderDispatchReply::Granted(_));
-        let sentinel_after_cleanup = sentinel_pin.verify(&docker, &native).await.is_ok();
+        let sentinel_after_cleanup = observed_errors.ok("sentinel pin after cleanup", sentinel_pin.verify(&docker, &native).await);
         let only_sentinel = native.owned().await?.into_iter().collect::<BTreeSet<_>>() == BTreeSet::from([sentinel_pin.id.clone()]);
         event_barrier(&nats, &signer, &sentinel, &sentinel_pin, &effects).await?;
         let mut expected_events = before_events;
@@ -325,7 +327,8 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
     );
     ensure!(
         accepted,
-        "initial signed assigned snapshot must adopt the exact proven warm CID and preserve current assignment, replay and cleanup custody"
+        "initial signed assigned snapshot must adopt the exact proven warm CID and preserve current assignment, replay and cleanup custody; errors behind the false verdicts: {}",
+        observed_errors.report()
     );
     ensure!(
         !fallback,

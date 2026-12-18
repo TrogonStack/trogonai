@@ -12,7 +12,7 @@ pub use configured_fixture::{ConfiguredFixtureError, ConfiguredFixtureOwnership}
 pub use configured_fixture_startup_error::ConfiguredFixtureStartupError;
 pub use configured_fixture_startup_stage_error::ConfiguredFixtureStartupStageError;
 
-pub use lifeline::process_lifeline;
+pub use lifeline::{StartTied, process_lifeline};
 pub use subscription_barrier::{ConfirmSubscribedError, confirm_subscribed};
 pub use tls_cluster::TlsJetStreamCluster;
 
@@ -41,6 +41,7 @@ use crate::tls::NatsTls;
 const NATS_IMAGE_TAG: &str = "2.14.2-alpine";
 const ATOMIC_BATCH_NATS_IMAGE_TAG: &str = "2.14.2";
 const NATS_CLIENT_PORT: u16 = 4222;
+const NATS_MONITORING_PORT: u16 = 8222;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const START_ATTEMPTS: u32 = 3;
@@ -71,6 +72,7 @@ struct TestServer {
 }
 
 impl TestServer {
+    #[cfg(test)]
     async fn start(request: ContainerRequest<Nats>) -> Self {
         let request = std::sync::Mutex::new(Some(request));
         Self::start_attempting(1, true, || {
@@ -115,7 +117,7 @@ impl TestServer {
             let diagnostics = FixtureDiagnostics::for_request(&request);
             // A fixture that keeps failure evidence reads it from the container after it exits, so Docker
             // must not remove that one on its own.
-            let request = lifeline::tie_to_process(request, remove_on_exit && diagnostics.is_none()).await;
+            let request = lifeline::tie(request, remove_on_exit && diagnostics.is_none()).await;
             let evidence = diagnostics.as_ref();
             let started = failed_start::start_or_remove(request, |request| async move {
                 match evidence {
@@ -144,9 +146,7 @@ impl TestServer {
     }
 
     async fn reachable(container: ContainerAsync<Nats>, diagnostics: Option<FixtureDiagnostics>) -> Self {
-        let host = container.get_host().await.expect("get NATS testcontainer host");
-        let port = published_port(&container, NATS_CLIENT_PORT).await;
-        let address = format!("{host}:{port}");
+        let address = published_address(&container, NATS_CLIENT_PORT).await;
         wait_until_greeted(&address).await;
 
         Self {
@@ -193,6 +193,13 @@ pub(crate) async fn first_start_gate<T, E>(start: impl std::future::Future<Outpu
 /// Docker reports the published port from its inspect data, which a loaded daemon can still be filling in
 /// when `start` returns, so a lookup right after start can fail with `PortNotExposed`. Retry within the
 /// readiness budget and report the last error.
+/// The `host:port` the host reaches `container_port` of the container on.
+async fn published_address<I: Image>(container: &ContainerAsync<I>, container_port: u16) -> String {
+    let host = container.get_host().await.expect("get NATS testcontainer host");
+    let port = published_port(container, container_port).await;
+    format!("{host}:{port}")
+}
+
 async fn published_port<I: Image>(container: &ContainerAsync<I>, container_port: u16) -> u16 {
     let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
     loop {
@@ -383,6 +390,11 @@ impl ConfigFileTestServer {
     pub fn address(&self) -> &str {
         &self.0.address
     }
+
+    /// The `host:port` of the HTTP monitoring endpoint, for a configuration that sets `http: 8222`.
+    pub async fn monitoring_address(&self) -> String {
+        published_address(&self.0.container, NATS_MONITORING_PORT).await
+    }
 }
 
 /// A NATS server that a test can stop and start again, to see what its
@@ -567,6 +579,17 @@ impl TlsTestServer {
     }
 
     async fn start_configured(clients: ClientCertificates, extra_flags: &[&str], configuration: Option<&str>) -> Self {
+        Self::start_shaped(clients, extra_flags, configuration, |request| request).await
+    }
+
+    /// [`Self::start_configured`] with `shape` applied to the request of every attempt, which is how a test makes
+    /// an attempt fail.
+    async fn start_shaped(
+        clients: ClientCertificates,
+        extra_flags: &[&str],
+        configuration: Option<&str>,
+        shape: impl Fn(ContainerRequest<Nats>) -> ContainerRequest<Nats>,
+    ) -> Self {
         let certificates = TestCertificates::generate();
         let files = tempfile::tempdir().expect("create a directory for TLS test files");
         for (name, pem) in [
@@ -580,24 +603,28 @@ impl TlsTestServer {
         let mut command = vec!["--tlscert", SERVER_CERT, "--tlskey", SERVER_KEY];
         command.extend(clients.server_flags());
         command.extend(extra_flags.iter().copied());
-        let request = match configuration {
-            None => image(command),
-            Some(configuration) => {
-                let configuration =
-                    format!("{configuration}\ntls {{cert_file: \"{SERVER_CERT}\", key_file: \"{SERVER_KEY}\"}}\n");
-                Nats::default()
-                    .with_tag(ATOMIC_BATCH_NATS_IMAGE_TAG)
-                    .with_cmd(["--config", "/tls/server.conf"])
-                    .with_copy_to("/tls/server.conf", configuration.into_bytes())
-            }
+        // Every attempt builds its own request, as `start_retrying` takes a closure, so the certificate bytes it
+        // copies in are cloned for each one.
+        let build = || {
+            let request = match configuration {
+                None => image(command.clone()),
+                Some(configuration) => {
+                    let configuration =
+                        format!("{configuration}\ntls {{cert_file: \"{SERVER_CERT}\", key_file: \"{SERVER_KEY}\"}}\n");
+                    Nats::default()
+                        .with_tag(ATOMIC_BATCH_NATS_IMAGE_TAG)
+                        .with_cmd(["--config", "/tls/server.conf"])
+                        .with_copy_to("/tls/server.conf", configuration.into_bytes())
+                }
+            };
+            shape(request)
+                .with_copy_to(SERVER_CERT, certificates.server.cert.clone().into_bytes())
+                .with_copy_to(SERVER_KEY, certificates.server.key.clone().into_bytes())
+                .with_copy_to(SERVER_CLIENT_CA, certificates.ca.clone().into_bytes())
         };
-        let request = request
-            .with_copy_to(SERVER_CERT, certificates.server.cert.into_bytes())
-            .with_copy_to(SERVER_KEY, certificates.server.key.into_bytes())
-            .with_copy_to(SERVER_CLIENT_CA, certificates.ca.into_bytes());
 
         Self {
-            server: TestServer::start(request).await,
+            server: TestServer::start_retrying(build).await,
             files,
         }
     }

@@ -152,10 +152,12 @@ fn tools_and_boards(default_board: Option<&str>) -> Result<(Vec<Tool>, BTreeSet<
 fn instructions(default_board: Option<&str>) -> String {
     let board = match default_board {
         Some(board) => format!(
-            "The default board is `{board}`: leave boardId out and every board tool uses it, except the dashboard view tools, where leaving it out means your own dashboard."
+            "The default board is `{board}`: leave boardId out and every board tool uses it, except the dashboard view tools, where leaving it out means your own dashboard. \
+             board_list_boards lists the other boards you can read."
         ),
         None => format!(
-            "This server has no default board, so pass boardId ({BOARD_ID_FORMAT}) on every call; \
+            "This server has no default board, so pass boardId ({BOARD_ID_FORMAT}) on every call. \
+             Call board_list_boards to find the boards you can use and their IDs; \
              the operator can set BOARD_ID to make one the default."
         ),
     };

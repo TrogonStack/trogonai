@@ -23,7 +23,9 @@ fn matches_allocation(record: &LeaseRecord, allocation: &OperationAllocation) ->
         && target(record) == allocation.target
 }
 
-fn reservation(record: &LeaseRecord) -> Option<trogon_sandbox_contract::AttemptQuotaReservation> {
+/// The quota receipt a lease record holds: its attempt's for a targeted
+/// dispatch, the stored one for a legacy dispatch.
+pub(super) fn reservation(record: &LeaseRecord) -> Option<trogon_sandbox_contract::AttemptQuotaReservation> {
     if record.dispatch_attempt.is_some() {
         BrokerCore::attempt_reservation(record).ok()
     } else {

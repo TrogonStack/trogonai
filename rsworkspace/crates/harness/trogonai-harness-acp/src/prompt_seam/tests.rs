@@ -4,6 +4,7 @@ use super::*;
 
 fn request() -> PromptRequest {
     PromptRequest {
+        input: Default::default(),
         id: Some(RequestId::Integer(7)),
         params: None,
         mode: ModeId::new("inspect").expect("valid mode id"),

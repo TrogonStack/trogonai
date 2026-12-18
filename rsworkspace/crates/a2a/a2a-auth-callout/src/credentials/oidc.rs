@@ -190,6 +190,13 @@ impl JwksOidcVerifier {
         }
     }
 
+    /// Fetches the key set once and discards it, so a caller can learn whether `jwks_uri` serves a usable key set
+    /// before it relies on this verifier. Verification still fetches the keys on every call, so key rotation keeps
+    /// working.
+    pub async fn check_keys(&self) -> Result<(), AuthCalloutError> {
+        self.fetch_jwks().await.map(|_| ())
+    }
+
     fn decoding_key_for_jwk(jwk: &jsonwebtoken::jwk::Jwk) -> Result<DecodingKey, AuthCalloutError> {
         match &jwk.algorithm {
             AlgorithmParameters::RSA(rsa) => DecodingKey::from_rsa_components(&rsa.n, &rsa.e).map_err(|e| {

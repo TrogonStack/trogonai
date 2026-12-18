@@ -27,7 +27,7 @@ The profile is the source of truth. Each worker builds one for its provider and 
 | `IsolationCapability` | `default_tier`, `supported_tiers`, `egress_enforcement`, `egress`, and many `supports_*` flags such as `supports_privileged`, `supports_sandbox_users`, `supports_interactive_stdin`, `supports_terminal`, `supports_output_redaction`, `supports_hardening_overrides` |
 | `LifecycleCapability` | `supports_warm_pool`, `max_warm_pool_size`, `supports_prewarm_per_tenant`, `supports_named_tags`, `supports_pause_resume`, `supports_native_auto_stop`, `max_lease_lifetime_seconds`, `dormancy` |
 | `PerformanceProfile` | `max_concurrent_sandboxes` |
-| `ResourceCapability` | `vcpu_millis`, `disk_mib`, `reports_usage_gauges` |
+| `ResourceCapability` | `vcpu_millis`, `memory_mib`, `disk_mib`, `reports_usage_gauges` |
 | `PlacementCapability` | `regions`, `supports_native_passthrough`, `env_digest` |
 
 Inspect a provider's profile with the admin tool:
@@ -64,6 +64,8 @@ The broker gate is the first line, not the only one. A worker that is reached di
 - Subprocess, `none` backend: the backend spawns a plain host process with the host network. Its profile declares no egress enforcement, so the broker does not route a `DenyAll` or `UserDefined` lease to it, and the worker refuses those policies itself.
 - Modal: Modal has one switch, `block_network`. The worker refuses `UserDefined` rather than launching it with the switch off.
 - Daytona: the profile is `BestEffort` because the provider firewall cannot be confirmed from the worker. A lease that requires `Mandatory` enforcement is refused by the capability gate.
+
+Machine size follows the same rule through one shared check, `trogon_sandbox_protocol::reject_unsupported_resources`. A lease whose `vcpu_millis`, `disk_mib` or `memory_mib` falls outside the range the worker advertises in `ResourceCapability`, or names a size the worker advertises no range for, is refused with `ResourceUnsupportedError` before anything launches. Every spec carries `memory_mib`, so memory is checked only when the worker advertises a memory range. The Docker, subprocess, Celesto, wasmCloud, Firecracker, Modal, Fly and Docker Sandboxes workers call it against the profile they heartbeat, so none keeps its own size comparison; the Docker worker builds that profile once at startup, so a host whose engine cannot enforce CPU limits advertises no vCPU range and refuses sized leases without asking the engine again.
 
 The egress check applies whether or not `enforce_worker_registry` is on. With the registry off, the broker still consults heartbeating workers, but only for the egress fields (`needs_domain_allowlist`, `needs_cidr_allowlist`, `min_egress_enforcement`). Every other requirement stays advisory. A `DenyAll` or `UserDefined` lease therefore needs at least one worker heartbeating a qualifying profile even in that mode, because with no profile to read the broker cannot show the policy will be honored and fails closed. Leases without a restricting policy are unaffected.
 

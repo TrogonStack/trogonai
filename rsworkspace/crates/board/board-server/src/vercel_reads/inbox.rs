@@ -16,7 +16,7 @@ use board_runtime::{
     pull_watchers::{InboxAck, InboxDisposition, InboxError, InboxEvent, InboxMatch, InboxPushInput, PullWatcherError},
 };
 use chrono::{DateTime, SecondsFormat};
-use http::{HeaderMap, StatusCode};
+use http::{HeaderMap, StatusCode, header::AUTHORIZATION};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -87,6 +87,10 @@ struct InboxHistoryResponse {
 }
 
 async fn own(reads: &Reads, headers: HeaderMap, key: &str) -> Result<Caller, ReadError> {
+    // Claiming inbox work changes state on a GET, so it never rides on a browser session cookie.
+    if !headers.contains_key(AUTHORIZATION) && crate::sign_in::has_session(&headers) {
+        return Err(FORBIDDEN);
+    }
     let (caller, scope) = authenticate_scoped(reads, headers).await?;
     if scope.is_some()
         || caller.access.delegated_cap.is_some()

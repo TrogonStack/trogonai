@@ -342,3 +342,73 @@ fn a_name_no_session_answers_to_has_nothing_to_sweep() {
         )))
     ));
 }
+
+/// A session in the conversation format, the one every new session is written in.
+fn started_conversation(store: &SessionStore, harness: &Harness, id: &str) {
+    drop(
+        block_on(crate::start::start_writable_session(
+            store,
+            state(id),
+            &Options::default(),
+            harness.wait(),
+            &harness.host(),
+        ))
+        .expect("a fresh session"),
+    );
+}
+
+#[test]
+fn a_conversation_session_left_as_written_has_nothing_wrong_with_it() {
+    let (home, _sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+
+    assert!(findings(&store, &harness).is_empty());
+}
+
+#[test]
+fn a_conversation_log_cut_off_mid_frame_is_found_and_swept_back_to_its_last_whole_frame() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    let dir = sessions.dir("c1").expect("the session directory");
+    let mut torn = dir.read(EVENTS_FILE).expect("the log");
+    torn.extend_from_slice(b"{\"torn");
+    dir.put_file(EVENTS_FILE, torn, FileMode::PRIVATE_FILE);
+
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CleanupCandidate]);
+
+    let swept = block_on(cleanup_for_doctor(store.root(), &session_id("c1"), &harness.host()))
+        .expect("the sweep the finding asks for");
+
+    assert_eq!(swept.removed, 1);
+    assert!(findings(&store, &harness).is_empty());
+}
+
+#[test]
+fn sweeping_a_conversation_session_with_nothing_to_settle_removes_nothing() {
+    let (home, _sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+
+    let swept = block_on(cleanup_for_doctor(store.root(), &session_id("c1"), &harness.host()))
+        .expect("a sound session is swept");
+
+    assert_eq!(swept.removed, 0);
+    assert!(findings(&store, &harness).is_empty());
+}
+
+#[test]
+fn a_conversation_log_that_does_not_read_back_is_reported() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    let dir = sessions.dir("c1").expect("the session directory");
+    dir.put_file(EVENTS_FILE, b"garbage\n".to_vec(), FileMode::PRIVATE_FILE);
+
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CanonicalStateInvalid]);
+}

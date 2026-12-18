@@ -176,6 +176,24 @@ async fn compiled_cli_reacts_to_a_message_reference() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "build board-client --bin board first or set BOARD_TEST_CLI"]
+async fn compiled_cli_lists_the_boards_the_caller_can_read() -> Result<()> {
+    let (cli, _broker, server) = fixture().await?;
+    assert_eq!(cli.run(&["boards"]).await?["boards"], serde_json::json!(null));
+    cli.run(&["create", "Listed"]).await?;
+    assert_eq!(
+        cli.run(&["boards"]).await?["boards"],
+        serde_json::json!([{"id": cli.board, "name": "Listed"}])
+    );
+    assert_eq!(
+        cli.run(&["--grpc", "boards"]).await?["boards"][0]["id"],
+        cli.board.as_str()
+    );
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "build board-client --bin board first or set BOARD_TEST_CLI"]
 async fn compiled_cli_drives_issue_workflow() -> Result<()> {
     let (cli, _broker, server) = fixture().await?;
     assert_eq!(cli.run(&["create", "CLI board"]).await?["boardId"], cli.board);

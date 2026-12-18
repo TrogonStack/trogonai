@@ -84,6 +84,7 @@ pub async fn serve() -> anyhow::Result<()> {
     let worker_id = trogon_sandbox_contract::WorkerId::new(uuid::Uuid::now_v7().simple().to_string())
         .map_err(|error| anyhow::anyhow!("invalid worker id: {error}"))?;
     let (intake_ready, intake_open) = tokio::sync::oneshot::channel();
+    // The broker routes to any worker it has heard from, so the heartbeat waits for intake to open.
     spawn_heartbeat_after_intake(
         intake_open,
         nats.clone(),
@@ -107,13 +108,15 @@ pub async fn serve() -> anyhow::Result<()> {
         nats,
         js,
         provider,
-        worker::Registries {
-            workspaces,
-            port_forwards,
+        trogon_sandbox_subprocess_worker::startup::Startup {
+            registries: trogon_sandbox_subprocess_worker::startup::Registries {
+                workspaces,
+                port_forwards,
+            },
+            intake_ready,
         },
         cancel.clone(),
         Some(worker_id),
-        intake_ready,
     )
     .await;
     cancel.cancel();

@@ -2,7 +2,7 @@
 //! swap limits, process privileges, the proxy's allow and deny behaviour for the workload, and that nothing but TCP
 //! through the proxy leaves the sandbox (no DNS, no other UDP, no ICMP, no IPv6).
 //!
-//! Needs the `sandbox-egress-proxyd:dev` image (built from the `trogon-sandbox-egress-proxy` crate; override with
+//! Needs the `trogon-sandbox-egress-proxy:dev` image (built from the `trogon-sandbox-egress-proxy` crate; override with
 //! `SANDBOX_EGRESS_PROXY_IMAGE`) and the cached `busybox:1.36.1` stub image.
 //!
 //! ```text
@@ -32,7 +32,7 @@ use trogon_sandbox_providers::{ContainerHardening, LocalDockerProvider};
 use trogon_sandbox_volumes::VolumeRegion;
 
 const STUB_IMAGE: &str = "busybox:1.36.1";
-const DEFAULT_EGRESS_IMAGE: &str = "sandbox-egress-proxyd:dev";
+const DEFAULT_EGRESS_IMAGE: &str = "trogon-sandbox-egress-proxy:dev";
 const ALLOWED_PORT: u16 = 18081;
 const DENIED_PORT: u16 = 18082;
 /// UDP port the stub server records datagrams on, so a datagram that left the sandbox is visible on the stub.
@@ -249,7 +249,7 @@ fn proc_status_field(status: &str, key: &str) -> TestResult<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires a Docker daemon, the sandbox-egress-proxyd:dev image and the cached busybox:1.36.1 image; run with --ignored"]
+#[ignore = "requires a Docker daemon, the trogon-sandbox-egress-proxy:dev image and the cached busybox:1.36.1 image; run with --ignored"]
 async fn the_egress_sidecar_is_hardened_and_enforces_the_policy() -> TestResult {
     let image = egress_image();
     if !image_present(&image) {
@@ -386,7 +386,7 @@ async fn assertions(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires a Docker daemon, internet access, the sandbox-egress-proxyd:dev image and the cached busybox:1.36.1 image; run with --ignored"]
+#[ignore = "requires a Docker daemon, internet access, the trogon-sandbox-egress-proxy:dev image and the cached busybox:1.36.1 image; run with --ignored"]
 async fn only_proxied_tcp_leaves_the_sandbox() -> TestResult {
     let image = egress_image();
     if !image_present(&image) {

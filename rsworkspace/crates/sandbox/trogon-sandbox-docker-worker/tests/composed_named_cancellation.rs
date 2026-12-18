@@ -508,7 +508,7 @@ async fn remove_container(docker: &Docker, id: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires SANDBOX_DOCKER_COMPOSED_NAMED=1, SANDBOX_DOCKER_COMMAND_SUPERVISOR, actual Docker, cached node:22, SpiceDB and egress proxy images, grpcurl, nats-server and a built trogon-sandbox-broker; run with --ignored"]
+#[ignore = "requires SANDBOX_DOCKER_COMPOSED_NAMED=1, SANDBOX_DOCKER_COMMAND_SUPERVISOR, actual Docker, cached node:22, SpiceDB and egress proxy images, grpcurl and a built trogon-sandbox-broker; run with --ignored"]
 async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -> anyhow::Result<()> {
     ensure!(
         ReadEnv::var(&SystemEnv, "SANDBOX_DOCKER_COMPOSED_NAMED").as_deref() == Ok("1"),
@@ -525,7 +525,7 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
     let directory = tempfile::tempdir()?;
     let docker = Docker::connect_with_defaults()?.with_timeout(Duration::from_secs(20));
     let owner = format!("secure-docker-{}", fresh_id());
-    let mut children = Vec::new();
+    let (mut children, mut nats_server) = (Vec::new(), None);
     let mut spice_id = None;
     let mut native = None;
     let mut native_observer: Option<(Arc<SdkNativeObserver>, trusted_observer_support::Rpc)> = None;
@@ -685,7 +685,7 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
             "actual SpiceDB must permit the exact tenant and principal"
         );
 
-        let (client, nats_url) = nats(&mut children, directory.path()).await?;
+        let (client, nats_url) = nats(&mut nats_server).await?;
         let js = async_nats::jetstream::new(client.clone());
         let keys = js
             .create_or_update_key_value(async_nats::jetstream::kv::Config {

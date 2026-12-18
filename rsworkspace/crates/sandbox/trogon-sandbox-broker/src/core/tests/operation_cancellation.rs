@@ -14,6 +14,8 @@ struct CancelableLaunchBus {
     cleaned: std::sync::Mutex<Vec<trogon_sandbox_contract::LeaseAttemptIdentity>>,
     owned_cleaned: std::sync::Mutex<Vec<trogon_sandbox_contract::CancelOwnedLeaseRequest>>,
     cleanup_fails: AtomicBool,
+    /// Answers owned cleanup with a `dispatch_auth` refusal in place of its response.
+    cleanup_refuses: AtomicBool,
 }
 
 impl CancelableLaunchBus {
@@ -26,6 +28,7 @@ impl CancelableLaunchBus {
             cleaned: Default::default(),
             owned_cleaned: Default::default(),
             cleanup_fails: AtomicBool::new(false),
+            cleanup_refuses: AtomicBool::new(false),
         })
     }
 }
@@ -49,6 +52,9 @@ impl crate::bus::BrokerBus for CancelableLaunchBus {
                 !self.cleanup_fails.load(Ordering::SeqCst),
                 "owned cleanup acknowledgement was lost"
             );
+            if self.cleanup_refuses.load(Ordering::SeqCst) {
+                return Ok(Bytes::from_static(DISPATCH_AUTH_REFUSAL.as_bytes()));
+            }
             return Ok(
                 serde_json::to_vec(&trogon_sandbox_contract::CancelOwnedLeaseResponse::Cleaned {
                     tenant: cleanup.tenant,
@@ -425,6 +431,50 @@ async fn operation_cancel_legacy_lost_owned_cleanup_ack_survives_broker_reopen()
     assert!(cleaned.len() >= 2);
     assert!(cleaned.iter().all(|identity| identity == &cleaned[0]));
     assert_eq!(bus.inner.launches()?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn operation_cancel_refused_owned_cleanup_keeps_the_workers_reason_and_stays_pending() -> TestResult {
+    let bus = CancelableLaunchBus::new();
+    bus.cleanup_refuses.store(true, Ordering::SeqCst);
+    let store = op_store();
+    let core = Arc::new(durable_core(bus.clone(), store.clone(), "broker-a/1")?);
+    let request = create_with(ProviderKind::E2b, "refused-owned-cleanup")?;
+    let tenant = request.tenant.clone();
+    let running = core.clone();
+    let create = tokio::spawn(async move { running.handle_lease_request(request).await });
+    tokio::time::timeout(Duration::from_secs(3), bus.entered.notified()).await?;
+    assert_eq!(
+        core.handle_cancel_operation(cancel(&tenant, "refused-owned-cleanup")?)
+            .await,
+        CancelOperationResponse::Pending
+    );
+    bus.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(3), bus.cleanup_entered.notified())
+        .await
+        .map_err(|_| "cancellation must reach the owned request-reply seam")?;
+    create.abort();
+    let _ = create.await;
+
+    let record = store_record(&store, &tenant, "refused-owned-cleanup").await?;
+    assert!(
+        !record.state.is_terminal(),
+        "a refused cleanup proves nothing was cleaned"
+    );
+    let operations = core.operations.clone().context("durable operations")?;
+    let allocation = record.allocation.clone().context("retained allocation")?;
+    let retried = core
+        .cleanup_operation_allocation(&operations, &record, &allocation)
+        .await;
+    assert!(
+        matches!(
+            &retried,
+            Err(super::super::operation_cleanup_error::OperationCleanupError::WorkerRefused { code, message })
+                if code == "dispatch_auth" && message == "request is not signed"
+        ),
+        "{retried:?}"
+    );
     Ok(())
 }
 

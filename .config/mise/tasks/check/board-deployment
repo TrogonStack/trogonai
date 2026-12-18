@@ -53,6 +53,16 @@ assert_manifest '
     (.valueFrom.secretKeyRef.name == "existing-board-spicedb" and
     .valueFrom.secretKeyRef.key == "service-token")))
 ' "${work}/default.yaml"
+# The pasted-token browser path is local development only (ADR 0018). An explicit empty entry overrides the same name
+# from envFrom, so neither the chart ConfigMap nor an extraEnvFrom source can turn it on.
+assert_browser_token_entry_off() {
+  assert_manifest '
+    select(.kind == "Deployment") | .spec.template.spec.containers[0] | (
+    ([.env[] | select(.name == "BOARD_BROWSER_TOKEN_ENTRY")] | length) == 1 and
+    (.env[] | select(.name == "BOARD_BROWSER_TOKEN_ENTRY") | (.value == "" and has("valueFrom") == false)))
+  ' "$1"
+}
+assert_browser_token_entry_off "${work}/default.yaml"
 
 assert_manifest '
   select(.kind == "ConfigMap") | .data | (
@@ -151,11 +161,51 @@ assert_manifest '
   (.spec.containers[0].volumeMounts[] | select(.name == "proxy-config") | .mountPath == "/etc/board-proxy") and
   .spec.containers[1].name == "egress-proxy")
 ' "${work}/extras-rendered.yaml"
+assert_browser_token_entry_off "${work}/extras-rendered.yaml"
 
 helm template ci "${chart}" -f "${values}" --set board.telemetry=null > "${work}/without-telemetry.yaml"
 assert_manifest '
   select(.kind == "ConfigMap") | .data | has("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") == false
 ' "${work}/without-telemetry.yaml"
+
+assert_manifest '
+  select(.kind == "ConfigMap") | .data |
+  (has("BOARD_PUBLIC_URL") or has("BOARD_OIDC_CLIENT_ID") or has("BOARD_OIDC_CLIENT_SECRET_FILE") or
+  has("BOARD_SESSION_LIFETIME_SECS") or has("BOARD_OIDC_TOKEN_AUTH_METHOD")) == false
+' "${work}/default.yaml"
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec | ([.volumes[] | select(.name == "oidc-client")] | length) == 0
+' "${work}/default.yaml"
+helm template ci "${chart}" -f "${values}" --set board.signIn=null > "${work}/without-sign-in.yaml"
+assert_manifest 'select(.kind == "ConfigMap") | .data | has("BOARD_PUBLIC_URL") == false' "${work}/without-sign-in.yaml"
+
+helm template ci "${chart}" -f "${values}" \
+  --set-string board.signIn.publicUrl=https://board.example.invalid \
+  --set-string board.signIn.clientId=board-web \
+  --set-string board.signIn.clientSecret.existingSecret=existing-board-oidc-client \
+  --set-string board.signIn.clientSecret.key=secret \
+  --set board.signIn.sessionLifetimeSeconds=3600 \
+  --set-string board.signIn.tokenAuthMethod=client_secret_post \
+  > "${work}/sign-in.yaml"
+kubeconform -strict -summary "${work}/sign-in.yaml"
+assert_manifest '
+  select(.kind == "ConfigMap") | .data | (
+  .BOARD_PUBLIC_URL == "https://board.example.invalid" and
+  .BOARD_OIDC_CLIENT_ID == "board-web" and
+  .BOARD_OIDC_CLIENT_SECRET_FILE == "/var/run/board/oidc-client/client-secret" and
+  .BOARD_SESSION_LIFETIME_SECS == "3600" and
+  .BOARD_OIDC_TOKEN_AUTH_METHOD == "client_secret_post" and
+  has("BOARD_OIDC_CLIENT_SECRET") == false)
+' "${work}/sign-in.yaml"
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec | (
+  (.volumes[] | select(.name == "oidc-client") |
+    (.secret.secretName == "existing-board-oidc-client" and .secret.defaultMode == 288 and
+    .secret.items[0].key == "secret" and .secret.items[0].path == "client-secret")) and
+  (.containers[0].volumeMounts[] | select(.name == "oidc-client") |
+    (.mountPath == "/var/run/board/oidc-client" and .readOnly == true)) and
+  ([.containers[0].env[] | select(.name | test("CLIENT_SECRET"))] | length) == 0)
+' "${work}/sign-in.yaml"
 
 assert_manifest 'select(.kind == "Service") | (.spec.type == "ClusterIP" and .spec.ports[0].targetPort == "http")' "${work}/default.yaml"
 assert_manifest 'select(.kind == "ServiceAccount") | .automountServiceAccountToken == false' "${work}/default.yaml"
@@ -223,11 +273,23 @@ reject_values --set-string board.nats.credentialsSecret.name= --set-string natsT
 reject_values --set-string board.spicedb.caSecret.name=existing-board-spicedb-ca --set-string board.spicedb.caSecret.key=
 reject_values --set podLabels.count=1
 reject_values --set extraEnv=inline
+# The pasted-token browser path is local development only (ADR 0018), so the chart refuses to turn it on.
+reject_values --set 'extraEnv[0].name=BOARD_BROWSER_TOKEN_ENTRY' --set-string 'extraEnv[0].value=local-development'
 reject_values --set-string board.spicedb.tokenSecret.name=
 reject_values --set-string board.spicedb.token=inline-value
 reject_values --set-string board.telemetry.otlpMetricsEndpoint=grpc://otel-collector:4317/v1/metrics
 reject_values --set-string board.telemetry.otlpMetricsEndpoint=https:///v1/metrics
 reject_values --set-string board.telemetry.otlpMetricsEndpoint=https://user@otel-collector/v1/metrics
+reject_values --set-string board.signIn.publicUrl=https://board.example.invalid
+reject_values --set-string board.signIn.clientId=board-web \
+  --set-string board.signIn.clientSecret.existingSecret=existing-board-oidc-client
+reject_values --set-string board.signIn.publicUrl=http://board.example.invalid --set-string board.signIn.clientId=board-web \
+  --set-string board.signIn.clientSecret.existingSecret=existing-board-oidc-client
+reject_values --set-string board.signIn.publicUrl=https://board.example.invalid/board \
+  --set-string board.signIn.clientId=board-web --set-string board.signIn.clientSecret.existingSecret=existing-board-oidc-client
+reject_values --set board.signIn.sessionLifetimeSeconds=60
+reject_values --set-string board.signIn.tokenAuthMethod=private_key_jwt
+reject_values --set-string board.signIn.clientSecret.value=inline-value
 reject_values --set replicaCount=2
 reject_values --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=board.example.invalid
 reject_values --set serviceAccount.create=false

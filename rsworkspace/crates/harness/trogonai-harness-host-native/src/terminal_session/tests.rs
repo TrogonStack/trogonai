@@ -807,8 +807,13 @@ fn descendant_output_after_root_exit_reaches_the_session() {
     let launch = TerminalLaunch::bare(
         trogonai_harness_host::Command::new("/bin/sh")
             .arg("-c")
+            // The root leads the terminal's session, so its exit hangs up the
+            // foreground process group this subshell shares, as a terminal
+            // emulator's would. The root ignores hangups before it forks, so
+            // the subshell inherits that and, like a `nohup` program, keeps
+            // writing after the root is gone.
             .arg(
-                "( attempts=0; while [ ! -f \"$1\" ]; do \
+                "trap '' HUP; ( attempts=0; while [ ! -f \"$1\" ]; do \
                  attempts=$((attempts + 1)); \
                  if [ \"$attempts\" -ge 500 ]; then \
                  printf DESCENDANT_RELEASE_EXPIRED; exit 72; fi; \

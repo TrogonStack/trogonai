@@ -154,6 +154,14 @@ async fn stdio_discovery_and_authorized_tools_use_real_gateway_and_jetstream() -
     let params = json!({"name":"board_get_board","arguments":{"boardId":board}});
     let read = authorized.request(4, "tools/call", params.clone()).await?;
     assert_eq!(read["structuredContent"]["name"], "MCP board");
+    let boards = authorized
+        .request(90, "tools/call", json!({"name":"board_list_boards","arguments":{}}))
+        .await?;
+    assert_eq!(
+        boards["structuredContent"]["boards"],
+        json!([{"id": board, "name": "MCP board"}]),
+        "{boards}"
+    );
     for name in [
         "board_create_issue",
         "board_change_message_reaction",

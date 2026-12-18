@@ -82,7 +82,10 @@ impl NativePin {
         lease: &LeaseId,
     ) -> anyhow::Result<Self> {
         native.running(grant.sandbox_id.as_str(), lease.as_str()).await?;
-        let found = docker.inspect_container(grant.sandbox_id.as_str(), None).await?;
+        let found = docker
+            .inspect_container(grant.sandbox_id.as_str(), None)
+            .await
+            .with_context(|| format!("inspect native {} to seal its pin", grant.sandbox_id.as_str()))?;
         let state = found.state.context("positive native init state is absent")?;
         Ok(Self {
             id: grant.sandbox_id.as_str().to_owned(),
@@ -105,7 +108,10 @@ impl NativePin {
         lease: &LeaseId,
     ) -> anyhow::Result<()> {
         native.running(&self.id, lease.as_str()).await?;
-        let found = docker.inspect_container(&self.id, None).await?;
+        let found = docker
+            .inspect_container(&self.id, None)
+            .await
+            .with_context(|| format!("inspect native {} to verify its pin", self.id))?;
         let state = found.state.context("retained native init state is absent")?;
         ensure!(
             found.image.as_deref() == Some(self.image.as_str())
@@ -168,13 +174,12 @@ pub(super) async fn ordinary_cleanup_control(
         trogon_sandbox_protocol::subjects::provider_run_command(ProviderKind::LocalDocker, &assigned.lease_id);
     let bytes = serde_json::to_vec(&request)?;
     let message = nats
-        .client
-        .send_request(
+        .request(
+            &format!("ordinary command on lease {}", assigned.lease_id),
             subject.clone(),
-            async_nats::Request::new()
-                .headers(headers(signer, &subject, &bytes, assigned)?)
-                .payload(bytes.into())
-                .timeout(Some(Duration::from_secs(10))),
+            Some(headers(signer, &subject, &bytes, assigned)?),
+            bytes,
+            Duration::from_secs(10),
         )
         .await?;
     let response: trogon_sandbox_contract::RunCommandResponse = serde_json::from_slice(&message.payload)?;
@@ -182,7 +187,7 @@ pub(super) async fn ordinary_cleanup_control(
         matches!(response, trogon_sandbox_contract::RunCommandResponse::Completed(ref output)
         if output.exit_code == 0 && output.stdout == b"lease-cleanup-control" && output.stderr.is_empty()
             && output.timed_out.is_within_deadline() && output.truncated.is_complete()),
-        "healthy assigned ordinary native control failed"
+        "healthy assigned ordinary native control failed: {response:?}"
     );
     Ok(())
 }
@@ -196,13 +201,12 @@ pub(super) async fn rollback_rpc<T: serde::Serialize, R: serde::de::DeserializeO
 ) -> anyhow::Result<R> {
     let bytes = serde_json::to_vec(request)?;
     let message = nats
-        .client
-        .send_request(
+        .request(
+            &format!("signed request for lease {}", assigned.lease_id),
             subject.clone(),
-            async_nats::Request::new()
-                .headers(headers(signer, &subject, &bytes, assigned)?)
-                .payload(bytes.into())
-                .timeout(Some(Duration::from_secs(30))),
+            Some(headers(signer, &subject, &bytes, assigned)?),
+            bytes,
+            Duration::from_secs(30),
         )
         .await?;
     Ok(serde_json::from_slice(&message.payload)?)
@@ -260,7 +264,7 @@ pub(super) async fn snapshot_command_control(
         matches!(response, trogon_sandbox_contract::RunCommandResponse::Completed(ref output)
         if output.exit_code == 0 && output.stdout == b"valid-snapshot-control" && output.stderr.is_empty()
             && output.timed_out.is_within_deadline() && output.truncated.is_complete()),
-        "valid snapshot ordinary native command control failed"
+        "valid snapshot ordinary native command control failed: {response:?}"
     );
     Ok(())
 }
@@ -291,7 +295,7 @@ pub(super) async fn rollback_effect_barrier(
         matches!(response, trogon_sandbox_contract::RunCommandResponse::Completed(ref output)
         if output.exit_code == 0 && output.stdout == marker.as_bytes() && output.stderr.is_empty()
             && output.timed_out.is_within_deadline() && output.truncated.is_complete()),
-        "owned effect barrier ordinary command failed"
+        "owned effect barrier ordinary command failed: {response:?}"
     );
     effects.wait_for_barrier(&marker).await
 }

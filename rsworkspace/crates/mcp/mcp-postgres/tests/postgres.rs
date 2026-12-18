@@ -25,13 +25,13 @@ use testcontainers_modules::postgres::Postgres;
 use testcontainers_modules::testcontainers::{
     ContainerAsync, GenericImage, ImageExt,
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
 };
 use tokio::sync::Notify;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
+use trogon_nats::test_support::StartTied;
 
 #[derive(Default)]
 struct Permissions {
@@ -66,7 +66,7 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        let container = Postgres::default().with_tag("18.3-alpine").start().await.unwrap();
+        let container = Postgres::default().with_tag("18.3-alpine").start_tied().await.unwrap();
         let host = container.get_host().await.unwrap();
         let port = container.get_host_port_ipv4(5432).await.unwrap();
         let admin = PgPool::connect(&format!("postgres://postgres:postgres@{host}:{port}/postgres"))
@@ -802,7 +802,7 @@ async fn mcp_spicedb_and_postgres_enforce_hard_column_denial_together() {
             "--grpc-preshared-key",
             "test-only-token",
         ])
-        .start()
+        .start_tied()
         .await
         .unwrap();
     let endpoint = format!(

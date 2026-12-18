@@ -66,7 +66,7 @@ impl BrokerCore {
             }
             Ok(Some(attempt)) => {
                 let response = self.attempt_response(attempt).await;
-                return self.with_provider_capabilities(response).await;
+                return self.with_provider_capabilities(response, None).await;
             }
             Ok(None) => (),
             Err(error) => {
@@ -78,8 +78,9 @@ impl BrokerCore {
         if let Ok(Some(cached)) = self.idempotency.get(&req.tenant, &req.idempotency_key).await
             && !crate::worker_registry::requires_targeted_dispatch(cached.provider)
         {
-            let response = self.replay_cached_grant(cached).await;
-            return self.with_provider_capabilities(response).await;
+            let mut replayed = None;
+            let response = self.replay_cached_grant(cached, &mut replayed).await;
+            return self.with_provider_capabilities(response, replayed).await;
         }
 
         let checkpoint = match self.checkpoint_running_source(&record).await {

@@ -1196,3 +1196,113 @@ fn the_script_tool_is_unavailable_without_an_mcp_runtime() {
         result.model_output
     );
 }
+
+/// Runs one program that makes an MCP call, as turn `turn`, and returns the key its server saw.
+fn script_mcp_key_in_turn(turn: u64) -> String {
+    let mut fixtures = scripting(vec![call_mcp("mcp__docs__list"), ScriptedAction::ReturnAnswers]).listing();
+    let keys = Arc::new(KeyRecording::default());
+    fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
+    let call = call("mcp_run_script", r#"{"code":"return 1"}"#);
+    let mut request = ToolExecutionRequest::new(
+        call.clone(),
+        ToolExecutionAuthority::Ordinary,
+        &NOTHING_GRANTED,
+        &[],
+        8_000,
+    );
+    request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(turn), call.id));
+    block_on(execute_authorized(&fixtures.machine(), request)).expect("a result");
+    let keys = keys.0.lock().expect("not poisoned");
+    assert_eq!(keys.len(), 1, "the program's one MCP call reached the server");
+    keys[0].clone()
+}
+
+#[test]
+fn a_programs_mcp_call_in_a_later_turn_gets_another_idempotency_key() {
+    // The program's calls are named after the call that runs it, which a provider that numbers ids
+    // per response reuses every turn.
+    let first = script_mcp_key_in_turn(1);
+    assert_eq!(first, script_mcp_key_in_turn(1), "a rerun keeps its key");
+    assert_ne!(first, script_mcp_key_in_turn(2));
+}
+
+/// The key the server sees for the program's one MCP call, run in turn 1 with or without a journal.
+fn script_mcp_key_with_journal(journaled: bool) -> String {
+    let mut fixtures = scripting(vec![call_mcp("mcp__docs__list"), ScriptedAction::ReturnAnswers]).listing();
+    let keys = Arc::new(KeyRecording::default());
+    fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
+    let call = call("mcp_run_script", r#"{"code":"return 1"}"#);
+    let mut request = ToolExecutionRequest::new(
+        call.clone(),
+        ToolExecutionAuthority::Ordinary,
+        &NOTHING_GRANTED,
+        &[],
+        8_000,
+    );
+    request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(1), call.id));
+    let recorder = Recorder::default();
+    let mut machine = fixtures.machine();
+    if journaled {
+        machine.script_replay = Some(&recorder);
+    }
+    block_on(execute_authorized(&machine, request)).expect("a result");
+    let keys = keys.0.lock().expect("not poisoned");
+    assert_eq!(keys.len(), 1, "the program's one MCP call reached the server");
+    keys[0].clone()
+}
+
+#[test]
+fn a_programs_mcp_key_names_the_run_only_when_no_journal_keeps_its_turns() {
+    // Without a journal the turn number starts over after a restart, so the run is in the key; a
+    // journaled session keeps its turn and call ids, and its recovery has to keep its key.
+    let without = script_mcp_key_with_journal(false);
+    let with = script_mcp_key_with_journal(true);
+    assert_ne!(without, with, "the unjournaled key carries the run");
+    assert_eq!(
+        with,
+        script_mcp_key_with_journal(true),
+        "a journaled rerun keeps its key"
+    );
+    assert_eq!(
+        without,
+        script_mcp_key_with_journal(false),
+        "within one run a call keeps its key"
+    );
+}
+
+#[test]
+fn a_plain_mcp_calls_key_names_the_run_only_when_no_journal_keeps_its_turns() {
+    let mut fixtures = Fixtures::new();
+    let keys = Arc::new(KeyRecording::default());
+    fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
+    let advertised = ["mcp_fs_read".to_owned()];
+    let recorder = Recorder::default();
+    let key_of = |journaled: bool| {
+        let call = call("mcp_fs_read", "{}");
+        let mut request = ToolExecutionRequest::new(
+            call.clone(),
+            ToolExecutionAuthority::Ordinary,
+            &NOTHING_GRANTED,
+            &advertised,
+            8_000,
+        );
+        request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(1), call.id));
+        let mut machine = fixtures.machine();
+        if journaled {
+            machine.script_replay = Some(&recorder);
+        }
+        block_on(execute_authorized(&machine, request)).expect("a result");
+        keys.0
+            .lock()
+            .expect("not poisoned")
+            .last()
+            .expect("reached the server")
+            .clone()
+    };
+
+    let without = key_of(false);
+    let with = key_of(true);
+
+    assert_ne!(without, with, "the unjournaled key carries the run");
+    assert_eq!(with, key_of(true), "a journaled rerun keeps its key");
+}

@@ -10,9 +10,9 @@ use durable_nats::store::{load_state_direct, save_state_bounded, OriginState, Pa
 use serde_json::Value;
 use testcontainers::{
     core::{IntoContainerPort, Mount, WaitFor},
-    runners::AsyncRunner,
     GenericImage, ImageExt,
 };
+use trogon_nats::test_support::StartTied;
 
 async fn broker_for_capacity(
     origin_len: usize,
@@ -39,7 +39,7 @@ async fn broker_for_capacity(
             "/nats.conf",
         ))
         .with_cmd(["-c", "/nats.conf"])
-        .start()
+        .start_tied()
         .await?;
     let port = container.get_host_port_ipv4(4222).await?;
     let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;

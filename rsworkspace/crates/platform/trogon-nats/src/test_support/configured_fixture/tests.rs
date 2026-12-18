@@ -61,3 +61,19 @@ fn password_environment_value_redacts_raw_and_encoded_startup_logs() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn requested_image_accepts_docker_and_podman_references_only() {
+    for recorded in ["nats:2.14.2-alpine", "docker.io/library/nats:2.14.2-alpine"] {
+        assert!(super::is_requested_image(recorded, "nats:2.14.2-alpine"), "{recorded}");
+    }
+    for recorded in [
+        "nats:2.14.2",
+        "docker.io/nats:2.14.2-alpine",
+        "example.com/library/nats:2.14.2-alpine",
+        "docker.io/library/docker.io/library/nats:2.14.2-alpine",
+        "",
+    ] {
+        assert!(!super::is_requested_image(recorded, "nats:2.14.2-alpine"), "{recorded}");
+    }
+}

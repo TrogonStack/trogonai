@@ -7,7 +7,7 @@ export function dashboard(request, openIssue) {
   const more = panel.querySelector(".inbox-more");
   const duplicate = panel.querySelector(".inbox-duplicate");
   const remove = panel.querySelector(".inbox-remove");
-  let token, current, next, version = 0, session = 0;
+  let current, next, version = 0, session = 0;
   function action(label, run) {
     const button = document.createElement("button");
     button.type = "button"; button.textContent = label;
@@ -22,7 +22,7 @@ export function dashboard(request, openIssue) {
   }
   async function api(path, method, data) {
     const activeSession = session;
-    const result = await request("/v1" + path, token, method, data);
+    const result = await request("/v1" + path, method, data);
     if (session !== activeSession) throw new DOMException("Dashboard closed","AbortError");
     return result;
   }
@@ -35,7 +35,7 @@ export function dashboard(request, openIssue) {
     for (const record of page.issues || []) {
       const issue = record.issue;
       const link = action(record.boardName + " #" + issue.number + " · " + issue.title, async () => {
-        await openIssue(record.boardId, issue.id, token);
+        await openIssue(record.boardId, issue.id);
         panel.close();
       });
       const item = document.createElement("li");
@@ -102,10 +102,10 @@ export function dashboard(request, openIssue) {
   });
   const clear = panel.querySelector(".inbox-new");
   clear.onclick = () => perform(clear, async () => { reset(); await load(); });
-  panel.onclose = () => { token = undefined; session++; version++; saved.replaceChildren(); results.replaceChildren(); reset(); };
-  return async credential => {
+  panel.onclose = () => { session++; version++; saved.replaceChildren(); results.replaceChildren(); reset(); };
+  return async () => {
     const activeSession = ++session;
-    token = credential; reset(); feedback.textContent = "";
+    reset(); feedback.textContent = "";
     panel.showModal();
     try { await views(); await load(); }
     catch (error) { if (session === activeSession) feedback.textContent = error.message; }

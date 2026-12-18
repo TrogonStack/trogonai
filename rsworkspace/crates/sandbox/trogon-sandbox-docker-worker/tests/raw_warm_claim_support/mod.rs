@@ -1,4 +1,4 @@
-use crate::targeted_process_support::fresh_id;
+use crate::targeted_process_support::{fresh_id, kill_then_remove};
 use std::collections::HashMap;
 use std::io::Read;
 use std::time::Duration;
@@ -6,9 +6,7 @@ use std::time::Duration;
 use anyhow::{Context, ensure};
 use bollard::Docker;
 use bollard::models::{ContainerCreateBody, HostConfig};
-use bollard::query_parameters::{
-    CreateContainerOptionsBuilder, DownloadFromContainerOptionsBuilder, RemoveContainerOptionsBuilder,
-};
+use bollard::query_parameters::{CreateContainerOptionsBuilder, DownloadFromContainerOptionsBuilder};
 use futures::StreamExt;
 use trogon_sandbox_providers::is_missing_container;
 
@@ -110,12 +108,7 @@ impl KnownNative {
                             && labels.get(LEASE).is_some_and(|value| value == lease)),
                 "failed native setup refuses changed fixture ownership"
             );
-            docker
-                .remove_container(
-                    &created.id,
-                    Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-                )
-                .await?;
+            kill_then_remove(docker, &created.id).await?;
         }
         initial
     }
@@ -165,12 +158,7 @@ impl KnownNative {
                 "planned fixture teardown refuses changed native ownership"
             ),
         }
-        docker
-            .remove_container(
-                &self.id,
-                Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-            )
-            .await?;
+        kill_then_remove(docker, &self.id).await?;
         ensure!(
             matches!(
                 docker.inspect_container(&self.id, None).await,

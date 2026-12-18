@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde_json::json;
 use trogon_sandbox_contract::{CancelIntent, LeaseEpoch, ProviderDispatchPayload, RunCommandRequest, TenantId};
+use trogon_sandbox_protocol::SizedResource;
 use wiremock::matchers::{body_json, header, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -761,5 +762,31 @@ async fn close_placement_fences_new_and_inflight_allocations() -> anyhow::Result
         .and_then(|state| state.receipt.as_ref())
         .ok_or_else(|| anyhow::anyhow!("in-flight create did not persist its receipt"))?;
     assert_eq!(receipt.sandbox_id.as_str(), "cmp_celesto");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_sized_unlike_the_configured_size_is_refused() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let state = tempfile::tempdir()?;
+    let provider = provider(&server, state.path())?;
+    let mut dispatch = dispatch(&provider)?;
+    dispatch.request.spec = serde_json::from_value(json!({
+        "image": { "kind": "registry", "reference": { "registry": "", "repository": "scratch" } },
+        "workspace": {"empty": {}},
+        "env": {},
+        "cpu_seconds": 60,
+        "memory_mib": 2048
+    }))?;
+
+    let refused = provider.validate(&dispatch);
+
+    assert!(
+        matches!(
+            &refused,
+            Err(ProviderError::ResourceUnsupported(error)) if error.resource() == SizedResource::MemoryMib
+        ),
+        "{refused:?}"
+    );
     Ok(())
 }

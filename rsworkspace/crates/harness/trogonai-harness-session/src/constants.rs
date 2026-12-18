@@ -586,6 +586,10 @@ pub(crate) const RESUME_VIEW_MAGIC: &[u8] = b"TROGONAIRV";
 
 pub(crate) const RESUME_VIEW_SCHEMA_VERSION: u8 = 2;
 
+/// What fills the back half of the run a conversation log's cached screen is
+/// keyed to, so it never reads as an event log's random run identifier.
+pub(crate) const RESUME_VIEW_CONVERSATION_TAG: &[u8; 8] = b"conv-log";
+
 pub(crate) const FIXED_HEADER_BYTES: usize = RESUME_VIEW_MAGIC.len() + 1 + 2 + 2 + 2 + 1 + 16 + 8 + 8 + 4;
 
 pub(crate) const RESUME_VIEW_MAX_SIDECAR_BYTES: usize = FIXED_HEADER_BYTES + 255 + MAX_TEXT_BYTES;

@@ -15,10 +15,10 @@ use serde::Serialize;
 use serde_json::value::RawValue;
 use testcontainers::{
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
     GenericImage, ImageExt,
 };
 use tokio::sync::watch;
+use trogon_nats::test_support::StartTied;
 
 // ---- Wire types (mirrors server_smoke.rs) ---- //
 
@@ -78,7 +78,7 @@ async fn nats_write_connect_read() -> anyhow::Result<()> {
             length: Duration::from_secs(3),
         })
         .with_cmd(["-js"])
-        .start()
+        .start_tied()
         .await
         .map_err(|e| anyhow::anyhow!("start NATS container: {e}"))?;
 

@@ -132,6 +132,20 @@ pub struct ToolMachine<'a> {
     pub subagent: Option<NonZeroU64>,
 }
 
+impl ToolMachine<'_> {
+    /// What keeps an MCP call's idempotency key from repeating after a restart, when this
+    /// session has no journal to keep its turn ids stable.
+    ///
+    /// A session with a journal keeps its turn and call ids across a restart, so a recovery's
+    /// rerun must keep its key and gets none. Without one the turn id comes from a
+    /// per-process counter that starts over, and the run goes into the key.
+    pub(crate) fn restart_nonce(&self) -> Option<trogonai_harness_tooling::mcp_registry::RestartNonce> {
+        self.script_replay
+            .is_none()
+            .then(|| trogonai_harness_tooling::mcp_registry::RestartNonce::of_process(self.clock))
+    }
+}
+
 /// What the model is told about a call that names something registered here.
 ///
 /// A dynamic MCP tool the model selected is checked against `machine.admission`, the same
@@ -374,6 +388,8 @@ async fn execute_resolved_call(
     access: Access<'_>,
     scoped_tool: Option<&dyn trogonai_harness_contracts::Tool>,
 ) -> ToolExecutionResult {
+    // The turn goes into the MCP idempotency key: the call id alone repeats across turns.
+    let turn = invocation.map(|invocation| invocation.turn_id);
     match resolve_dispatch_prelude(machine, advertised_dynamic_tool_names, call, classification_complete) {
         DispatchPrelude::Completed(result) => *result,
         DispatchPrelude::RegisteredStatic => match command_authority {
@@ -396,7 +412,8 @@ async fn execute_resolved_call(
                 if call.name.as_str() == trogonai_harness_tools::mcp_run_script::MCP_RUN_SCRIPT
                     && let Some(registered) = machine.dispatcher.registry().get(&call.name)
                 {
-                    let script = crate::script_run::ScriptRunTool::new(registered.as_ref(), machine, access);
+                    let script =
+                        crate::script_run::ScriptRunTool::new(registered.as_ref(), machine, access).in_turn(turn);
                     let mut result = execution_result_from_dispatch(
                         machine
                             .dispatcher
@@ -418,6 +435,7 @@ async fn execute_resolved_call(
             }
         },
         DispatchPrelude::RegisteredDynamic(tool) => {
+            let tool = tool.in_turn(turn).across_restarts(machine.restart_nonce());
             match dispatch_dynamic(machine.dispatcher, call, machine.context, tool, access, invocation).await {
                 Some(outcome) => execution_result_from_dispatch(outcome),
                 None => ToolExecutionResult::failure(unsupported_tool_message(call.name.as_str())),

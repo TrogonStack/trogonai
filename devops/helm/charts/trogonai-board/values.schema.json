@@ -127,6 +127,53 @@
             "audience"
           ]
         },
+        "signIn": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "publicUrl": {
+              "type": "string",
+              "pattern": "^$|^https://([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\])(:[0-9]{1,5})?/?$"
+            },
+            "clientId": {
+              "type": "string",
+              "pattern": "^[^\\s]*$"
+            },
+            "clientSecret": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingSecret": {
+                  "type": "string",
+                  "maxLength": 253,
+                  "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+                },
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$"
+                }
+              },
+              "required": [
+                "existingSecret",
+                "key"
+              ]
+            },
+            "sessionLifetimeSeconds": {
+              "type": "integer",
+              "minimum": 300,
+              "maximum": 604800
+            },
+            "tokenAuthMethod": {
+              "type": "string",
+              "enum": [
+                "",
+                "client_secret_basic",
+                "client_secret_post"
+              ]
+            }
+          }
+        },
         "spicedb": {
           "type": "object",
           "additionalProperties": false,
@@ -257,7 +304,16 @@
     "extraEnv": {
       "type": "array",
       "items": {
-        "type": "object"
+        "type": "object",
+        "$comment": "The pasted-token browser path is for local development only (ADR 0018); a deployment cannot turn it on.",
+        "not": {
+          "required": ["name"],
+          "properties": {
+            "name": {
+              "const": "BOARD_BROWSER_TOKEN_ENTRY"
+            }
+          }
+        }
       }
     },
     "extraEnvFrom": {

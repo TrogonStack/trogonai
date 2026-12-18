@@ -50,3 +50,15 @@ pub const CREDENTIAL_PATHS: &[&str] = &[
 
 /// The Seatbelt profiler on macOS.
 pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+/// Settings only a production gateway has. When one is set, this process is
+/// probably running with a deployment's environment.
+pub const PRODUCTION_SETTINGS: &[&str] = &[
+    "BOARD_TENANT",
+    "BOARD_OIDC_ISSUER",
+    "BOARD_SPICEDB_ENDPOINT",
+    "BOARD_NATS_CREDS",
+];
+
+/// The shortest static token `board-dev` accepts.
+pub const MIN_TOKEN_LEN: usize = 16;
