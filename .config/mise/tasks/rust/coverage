@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-#MISE description="Run rsworkspace coverage on pinned nightly and write rsworkspace/coverage.xml"
+#MISE description="Run rsworkspace coverage on pinned nightly and write rsworkspace/coverage.xml; `-- -p <crate>` measures only those packages"
 #MISE depends=["artifacts:wasm-components"]
+#
+# Without arguments the whole workspace is built and measured. `mise run rust:coverage -- -p <crate>`
+# (repeatable) builds and tests only those packages and their dependencies. The changed-lines gate then
+# sees only their files and lists changed files outside them as missing from the report, a warning.
 #
 # The decider tests load target/wasm32-unknown-unknown/release/trogon_schedules_decider.wasm,
 # so the wasm components are built before the coverage run.
@@ -13,4 +17,12 @@ cd "$ROOT/rsworkspace"
 # llvm-tools-preview component, which a fresh nightly does not have. Adding it is a no-op once present.
 rustup toolchain install nightly-2026-04-16 --profile minimal --component llvm-tools-preview --no-self-update
 
-rustup run nightly-2026-04-16 cargo cov nextest --cobertura --output-path coverage.xml "$@"
+scope=(--workspace)
+for arg in "$@"; do
+  case "$arg" in
+    -p* | --package | --package=* | --workspace | --all) scope=() ;;
+    --) break ;;
+  esac
+done
+
+rustup run nightly-2026-04-16 cargo cov nextest ${scope[@]+"${scope[@]}"} --cobertura --output-path coverage.xml "$@"
