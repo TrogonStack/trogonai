@@ -1,12 +1,9 @@
-//! The digest-pinned Linear GraphQL response policy.
+//! Digest-pinned JSON response policies for bounded GraphQL requests.
 //!
-//! This is the runtime half of the declarative policy in
-//! `linear-response-policy-v1.json`. Admission accepts only the exact policy
-//! id, version, and SHA-256 digest of those reviewed bytes; an unknown id,
-//! missing policy, or digest mismatch refuses rather than falling back to
-//! generic status/body inference. Provider responses are validated as bounded
-//! strict JSON objects and are released with their original status, headers,
-//! and body bytes.
+//! Both a reviewed registry entry and matching deployment bytes are required.
+//! All providers share the same credential, parsing and retry safeguards.
+
+mod registry;
 
 // Preserve the original public names for existing relay clients.
 pub use ProviderObservation as LinearProviderObservation;
@@ -19,7 +16,7 @@ use std::collections::BTreeSet;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64_STANDARD, URL_SAFE_NO_PAD as BASE64_URL_SAFE_NO_PAD};
 use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
-use sha2::{Digest as _, Sha256};
+
 use trogonai_proto::connections::catalog::v1alpha1::ResponsePolicyRef;
 use trogonai_proto::connections::types::v1alpha1::ProxyBinding;
 use zeroize::Zeroizing;
@@ -98,21 +95,21 @@ pub enum ResponsePolicyError {
     UnknownPolicyId,
     #[error("the response policy digest is malformed")]
     InvalidPolicyDigest,
-    #[error("the response policy digest does not match the pinned Linear policy")]
+    #[error("the response policy digest does not match the pinned response policy")]
     DigestMismatch,
     #[error("the registered response policy is not valid strict bounded JSON")]
     InvalidPolicyDocument,
     #[error("the registered response policy version is not supported")]
     UnsupportedPolicyVersion,
-    #[error("the request method is not permitted by the pinned Linear policy")]
+    #[error("the request method is not permitted by the pinned response policy")]
     RequestMethod,
-    #[error("the request path is not permitted by the pinned Linear policy")]
+    #[error("the request path is not permitted by the pinned response policy")]
     RequestPath,
-    #[error("the request media type is not permitted by the pinned Linear policy")]
+    #[error("the request media type is not permitted by the pinned response policy")]
     RequestMediaType,
-    #[error("the response media type is not permitted by the pinned Linear policy")]
+    #[error("the response media type is not permitted by the pinned response policy")]
     ResponseMediaType,
-    #[error("the response content coding is not permitted by the pinned Linear policy")]
+    #[error("the response content coding is not permitted by the pinned response policy")]
     ResponseContentEncoding,
     #[error("the provider response is not valid JSON")]
     InvalidJson,
@@ -165,9 +162,11 @@ impl ResponsePolicyError {
     }
 }
 
-/// The only supported Linear response policy, bound to its reviewed bytes.
+/// An immutable policy whose constraints come from the reviewed registry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ResponsePolicy {
+    policy_id: &'static str,
+    digest: [u8; 32],
     request_media_type: &'static str,
     request_method: &'static str,
     request_path: &'static str,
@@ -179,6 +178,8 @@ pub struct ResponsePolicy {
 
 impl ResponsePolicy {
     const PINNED: Self = Self {
+        policy_id: LINEAR_RESPONSE_POLICY_ID,
+        digest: LINEAR_RESPONSE_POLICY_SHA256,
         request_media_type: LINEAR_REQUEST_MEDIA_TYPE,
         request_method: LINEAR_REQUEST_METHOD,
         request_path: LINEAR_REQUEST_PATH,
@@ -196,17 +197,17 @@ impl ResponsePolicy {
 
     #[must_use]
     pub const fn policy_id(&self) -> &'static str {
-        LINEAR_RESPONSE_POLICY_ID
+        self.policy_id
     }
 
     #[must_use]
     pub const fn version(&self) -> u32 {
-        LINEAR_RESPONSE_POLICY_VERSION
+        registry::VERSION
     }
 
     #[must_use]
     pub const fn digest_sha256(&self) -> [u8; 32] {
-        LINEAR_RESPONSE_POLICY_SHA256
+        self.digest
     }
 
     #[must_use]
@@ -276,7 +277,8 @@ impl ResponsePolicy {
         true
     }
 
-    /// Resolves a profile's response policy reference for admission.
+    /// Compatibility constructor for the bundled Linear document. Other policies
+    /// need explicit deployment bytes through `from_registration`.
     pub fn resolve(reference: Option<&ResponsePolicyRef>) -> Result<Self, ResponsePolicyError> {
         let reference = reference.ok_or(ResponsePolicyError::MissingPolicy)?;
         Self::PINNED.admit(reference)?;
@@ -290,17 +292,17 @@ impl ResponsePolicy {
             .as_option()
             .map(|id| id.value.as_str())
             .ok_or(ResponsePolicyError::UnknownPolicyId)?;
-        if policy_id != LINEAR_RESPONSE_POLICY_ID {
+        if policy_id != self.policy_id {
             return Err(ResponsePolicyError::UnknownPolicyId);
         }
         let digest = reference
             .policy_digest
             .as_option()
             .ok_or(ResponsePolicyError::InvalidPolicyDigest)?;
-        if digest.algorithm != "sha256" || digest.value.len() != LINEAR_RESPONSE_POLICY_SHA256.len() {
+        if digest.algorithm != "sha256" || digest.value.len() != self.digest.len() {
             return Err(ResponsePolicyError::InvalidPolicyDigest);
         }
-        if digest.value.as_slice() != LINEAR_RESPONSE_POLICY_SHA256 {
+        if digest.value.as_slice() != self.digest {
             return Err(ResponsePolicyError::DigestMismatch);
         }
         Ok(())
@@ -310,19 +312,20 @@ impl ResponsePolicy {
     /// their typed constraints. The original bytes are digest-checked before
     /// parsing and are never re-serialized as the policy version.
     pub fn from_registered_bytes(bytes: &[u8]) -> Result<Self, ResponsePolicyError> {
-        if Sha256::digest(bytes).as_slice() != LINEAR_RESPONSE_POLICY_SHA256 {
-            return Err(ResponsePolicyError::DigestMismatch);
-        }
-        validate_json(bytes, LINEAR_MAX_JSON_DEPTH, &[]).map_err(|_| ResponsePolicyError::InvalidPolicyDocument)?;
-        let document: PolicyDocument =
-            serde_json::from_slice(bytes).map_err(|_| ResponsePolicyError::InvalidPolicyDocument)?;
-        document.into_policy()
+        registry::reviewed()?.registered(None, bytes)
     }
 
     /// Admission and runtime registration must both succeed.
     pub fn from_registration(reference: &ResponsePolicyRef, bytes: &[u8]) -> Result<Self, ResponsePolicyError> {
-        Self::PINNED.admit(reference)?;
-        Self::from_registered_bytes(bytes)
+        registry::reviewed()?.registered(Some(reference), bytes)
+    }
+
+    fn validate_document(self, bytes: &[u8]) -> Result<Self, ResponsePolicyError> {
+        validate_json(bytes, registry::MAX_JSON_DEPTH, &[]).map_err(|_| ResponsePolicyError::InvalidPolicyDocument)?;
+        let document: PolicyDocument =
+            serde_json::from_slice(bytes).map_err(|_| ResponsePolicyError::InvalidPolicyDocument)?;
+        document.validate(&self)?;
+        Ok(self)
     }
 
     /// Enforces the finite request method, exact path component, and media
@@ -935,27 +938,27 @@ struct AdmissionDocument {
 }
 
 impl PolicyDocument {
-    fn into_policy(self) -> Result<ResponsePolicy, ResponsePolicyError> {
-        if self.policy_id != LINEAR_RESPONSE_POLICY_ID {
+    fn validate(&self, policy: &ResponsePolicy) -> Result<(), ResponsePolicyError> {
+        if self.policy_id != policy.policy_id {
             return Err(ResponsePolicyError::UnknownPolicyId);
         }
-        if self.version != LINEAR_RESPONSE_POLICY_VERSION {
+        if self.version != registry::VERSION {
             return Err(ResponsePolicyError::UnsupportedPolicyVersion);
         }
-        let request_ok = self.request.media_type == LINEAR_REQUEST_MEDIA_TYPE
+        let request_ok = self.request.media_type == policy.request_media_type
             && self.request.methods.len() == 1
-            && self.request.methods[0] == LINEAR_REQUEST_METHOD
-            && self.request.path == LINEAR_REQUEST_PATH
+            && self.request.methods[0] == policy.request_method
+            && self.request.path == policy.request_path
             && !self.request.body_sensitive_authorization;
-        let response_ok = self.response.media_types.len() == LINEAR_RESPONSE_MEDIA_TYPES.len()
+        let response_ok = self.response.media_types.len() == policy.response_media_types.len()
             && self
                 .response
                 .media_types
                 .iter()
                 .map(String::as_str)
-                .eq(LINEAR_RESPONSE_MEDIA_TYPES.iter().copied())
+                .eq(policy.response_media_types.iter().copied())
             && self.response.root == "object"
-            && self.response.max_json_depth == LINEAR_MAX_JSON_DEPTH
+            && self.response.max_json_depth == policy.max_json_depth
             && self.response.reject_duplicate_members
             && self.response.body_bytes_preserved
             && self.response.content_encoding == "absent"
@@ -980,7 +983,7 @@ impl PolicyDocument {
         if !(request_ok && response_ok && observations_ok && admission_ok) {
             return Err(ResponsePolicyError::InvalidPolicyDocument);
         }
-        Ok(ResponsePolicy::PINNED)
+        Ok(())
     }
 }
 
