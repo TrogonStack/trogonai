@@ -14,6 +14,36 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// How to get the real tmux these tests drive.
+const INSTALL_SHELLS: &str = "run `mise run github:workflows:ci-cargo:install-test-shells` and put its bin directory (rsworkspace/target/test-shells/bin, or $TROGONAI_TEST_SHELLS_DIR/bin when that is set) on PATH";
+
+/// Set where the test shells are installed first (CI runs `INSTALL_SHELLS`), so
+/// a missing tmux fails the test instead of skipping it.
+const REQUIRE_SHELLS: &str = "TROGONAI_REQUIRE_TEST_SHELLS";
+
+/// Whether tmux runs here. A machine without it skips the test with the reason
+/// on stderr (libtest cannot report a test as skipped from inside it), unless
+/// `REQUIRE_SHELLS` is set: there a missing tmux fails.
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        std_env_access,
+        reason = "This test crate has no injected `Environment`; `TROGONAI_REQUIRE_TEST_SHELLS` is set by the person or CI run that installed the shells, and the read is not rerouted."
+    )
+)]
+fn tmux_runs() -> bool {
+    match Command::new("tmux").arg("-V").output() {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && std::env::var_os(REQUIRE_SHELLS).is_none() => {
+            eprintln!(
+                "skipping: tmux is not installed here ({error}); {INSTALL_SHELLS}, or set {REQUIRE_SHELLS}=1 to fail instead"
+            );
+            false
+        }
+        Err(error) => panic!("tmux is required for native effort acceptance: {error}; {INSTALL_SHELLS}"),
+    }
+}
+
 const WAIT: Duration = Duration::from_secs(15);
 
 const PICKER_SETTLE: Duration = Duration::from_millis(400);
@@ -307,11 +337,6 @@ impl TmuxTrogonai {
     }
 
     fn start_with_model(label: &str, gateway: &ScriptedGateway, model: &str) -> Self {
-        if Command::new("tmux").arg("-V").output().is_err() {
-            panic!(
-                "tmux is required for native effort acceptance: run `mise run github:workflows:ci-cargo:install-test-shells` and put its bin directory (rsworkspace/target/test-shells/bin, or $TROGONAI_TEST_SHELLS_DIR/bin when that is set) on PATH"
-            );
-        }
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("the clock is after 1970")
@@ -611,6 +636,9 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 
 #[test]
 fn public_model_selection_reaches_next_request_and_preserves_held_request() {
+    if !tmux_runs() {
+        return;
+    }
     let gateway = ScriptedGateway::new(|_| CatalogReply::Models(vec!["acme/original-model"]));
     let trogonai = TmuxTrogonai::start("model-effort", &gateway);
     trogonai.ready();
@@ -692,6 +720,9 @@ fn shell_argument(value: &str) -> String {
 
 #[test]
 fn a_failed_effort_pane_retains_startup_stderr_scrollback_and_profile() {
+    if !tmux_runs() {
+        return;
+    }
     let gateway = ScriptedGateway::new(|_| CatalogReply::Models(vec!["acme/original-model"]));
     let retained_home = Mutex::new(None);
     let observed_refusal = AtomicBool::new(false);
@@ -784,6 +815,9 @@ fn a_failed_effort_pane_retains_startup_stderr_scrollback_and_profile() {
 
 #[test]
 fn effort_changes_only_depth_persists_and_reloads_through_the_native_profile() {
+    if !tmux_runs() {
+        return;
+    }
     let gateway = ScriptedGateway::new(|_| CatalogReply::Models(vec!["acme/original-model"]));
     let trogonai = TmuxTrogonai::start("effort-profile", &gateway);
     trogonai.ready();
@@ -836,6 +870,9 @@ fn effort_changes_only_depth_persists_and_reloads_through_the_native_profile() {
 
 #[test]
 fn effort_completion_filters_current_model_wraps_and_commits_with_tab_and_enter() {
+    if !tmux_runs() {
+        return;
+    }
     let gateway = ScriptedGateway::new(|_| CatalogReply::Models(vec!["acme/original-model"]));
     let trogonai = TmuxTrogonai::start("effort-tab", &gateway);
     trogonai.ready();
@@ -877,6 +914,9 @@ fn effort_completion_filters_current_model_wraps_and_commits_with_tab_and_enter(
 
 #[test]
 fn filtered_effort_enter_and_tab_follow_the_visible_highlight_instead_of_the_exact_query() {
+    if !tmux_runs() {
+        return;
+    }
     let gateway = ScriptedGateway::new(|_| CatalogReply::Models(vec!["acme/overlap"]));
     let trogonai = TmuxTrogonai::start_with_model("effort-overlap", &gateway, "acme/overlap");
     trogonai.ready();
@@ -962,6 +1002,9 @@ fn filtered_effort_enter_and_tab_follow_the_visible_highlight_instead_of_the_exa
 
 #[test]
 fn inline_effort_relinquishes_removed_empty_and_altered_command_drafts() {
+    if !tmux_runs() {
+        return;
+    }
     let gateway = ScriptedGateway::new(|_| CatalogReply::Models(vec!["acme/original-model"]));
     let trogonai = TmuxTrogonai::start("effort-prefix", &gateway);
     trogonai.ready();
@@ -1022,6 +1065,9 @@ fn inline_effort_relinquishes_removed_empty_and_altered_command_drafts() {
 
 #[test]
 fn busy_effort_changes_apply_next_turn_and_escape_closes_only_the_picker() {
+    if !tmux_runs() {
+        return;
+    }
     let gateway = ScriptedGateway::new(|_| CatalogReply::Models(vec!["acme/original-model"]));
     let trogonai = TmuxTrogonai::start("effort-busy", &gateway);
     trogonai.ready();
@@ -1050,6 +1096,9 @@ fn busy_effort_changes_apply_next_turn_and_escape_closes_only_the_picker() {
 
 #[test]
 fn effort_menu_resizes_keeps_the_transcript_tail_and_printable_edits_dismiss_it() {
+    if !tmux_runs() {
+        return;
+    }
     let gateway = ScriptedGateway::new(|_| CatalogReply::Models(vec!["acme/original-model"]));
     let trogonai = TmuxTrogonai::start("effort-resize", &gateway);
     trogonai.ready();
@@ -1090,6 +1139,9 @@ fn effort_menu_resizes_keeps_the_transcript_tail_and_printable_edits_dismiss_it(
 
 #[test]
 fn loading_unavailable_and_no_levels_never_change_effort_or_open_a_menu() {
+    if !tmux_runs() {
+        return;
+    }
     for (label, reply, expected) in [
         ("loading", CatalogReply::Hold, "still loading"),
         ("unavailable", CatalogReply::Unavailable, "unavailable"),
@@ -1120,6 +1172,9 @@ fn loading_unavailable_and_no_levels_never_change_effort_or_open_a_menu() {
 
 #[test]
 fn native_questions_and_approvals_keep_input_ownership_over_an_open_effort_menu() {
+    if !tmux_runs() {
+        return;
+    }
     for (label, tool, modal) in [
         ("question-owner", ToolReply::Question, "Keep current effort?"),
         ("approval-owner", ToolReply::Approval, "Enter confirms"),
