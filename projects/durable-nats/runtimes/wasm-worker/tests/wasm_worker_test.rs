@@ -818,7 +818,8 @@ async fn http_runs_as_a_journaled_child_and_replay_does_not_call_the_client_agai
         body: Body::default(),
     };
     assert_eq!(client.seen.lock().unwrap()[0], request);
-    let digest = ArgsDigest::of(&[codec::encode(&request).unwrap()]).unwrap();
+    let sorted = serde_json::json!({"body":"", "method":"GET", "url":"http://example.test/hello"});
+    let digest = ArgsDigest::of(&[codec::encode(&sorted).unwrap()]).unwrap();
     assert_eq!(ArgsDigest::stored(&child), Some(digest));
     let outcome: HttpOutcome = codec::decode(&child.value).unwrap().unwrap();
     assert!(matches!(outcome, HttpOutcome::Response(r) if r.status.get() == 200));
@@ -930,7 +931,12 @@ async fn an_http_child_left_open_by_a_dead_attempt_is_interrupted_not_sent_again
         url: HttpUrl::new(url),
         body: Body::default(),
     };
-    let encoded = codec::encode(&request).unwrap();
+    // Simulate an old preserve_order worker even in a sorted-map build.
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let encoded = Value {
+        headers: None,
+        data: Some(STANDARD.encode(serde_json::to_vec(&request).unwrap())),
+    };
     DurableEngine::new(h.transport.clone())
         .create_child_promise(
             "run-20/0",

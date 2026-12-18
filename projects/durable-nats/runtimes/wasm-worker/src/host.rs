@@ -991,7 +991,28 @@ async fn http_effect(state: &mut HostState, request: &HttpRequest) -> Result<Htt
         }
         .into());
     }
-    let args = vec![codec::encode(request)?];
+    // The SDK hashes the encoded bytes. Cargo feature unification can turn
+    // on serde_json/preserve_order, so choose the wire order explicitly.
+    let mut sorted = serde_json::to_value(request)?;
+    sorted.sort_all_objects();
+    let mut args = vec![codec::encode(&sorted)?];
+    if let Some(stored) = state.ctx.peek_next().await.stored {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use durable_nats_sdk::durable::ArgsDigest;
+        // Legacy preserve_order builds serialized method, url, body. Derive
+        // those bytes from the current request, never from stored input.
+        if let Some(digest) = ArgsDigest::stored(&stored) {
+            if digest != ArgsDigest::of(&args)? {
+                let legacy = Value {
+                    headers: None,
+                    data: Some(STANDARD.encode(serde_json::to_vec(request)?)),
+                };
+                if digest == ArgsDigest::of(std::slice::from_ref(&legacy))? {
+                    args[0] = legacy;
+                }
+            }
+        }
+    }
     let (_, outcome) = coarse(
         state,
         ChildIdentity::Function(HTTP_FUNCTION.to_owned()),

@@ -1,4 +1,6 @@
 mod common;
+#[path = "common/compare.rs"]
+mod compare;
 
 use std::env;
 use std::net::SocketAddr;
@@ -226,7 +228,9 @@ async fn recover(server: &LiveServer, path: Path, origin: &str, wasm: &[u8], rec
         codec::decode::<HttpOutcome>(&get.value).unwrap(),
         Some(HttpOutcome::Response(response))
     );
-    let capture = Capture::parse(&server.capture(origin, "run").await).unwrap();
+    let bytes = server.capture(origin, "run").await;
+    compare::compare(&bytes, wasm).await;
+    let capture = Capture::parse(&bytes).unwrap();
     let replay = capture.replay(wasm, None).await.original;
     assert_eq!(replay.outcome, Outcome::Match);
     assert_eq!((replay.denied_writes, replay.denied_subscriptions), (0, 0));
