@@ -97,3 +97,17 @@ fn matching_constraints_still_require_every_platform_protection() {
         );
     }
 }
+
+#[test]
+fn required_host_accepts_only_its_own_reviewed_policy() {
+    let policy = EXAMPLES.registered(Some(&example_reference()), EXAMPLE).unwrap();
+    for host in ["api.example.invalid", "API.EXAMPLE.INVALID."] {
+        assert!(EXAMPLES.validate_host(host, Some(&policy)).is_ok());
+        assert_eq!(EXAMPLES.validate_host(host, None), Err(Error::MissingPolicy));
+        assert_eq!(
+            EXAMPLES.validate_host(host, Some(&ResponsePolicy::pinned())),
+            Err(Error::MissingPolicy)
+        );
+    }
+    assert!(EXAMPLES.validate_host("unlisted.example.invalid", None).is_ok());
+}
