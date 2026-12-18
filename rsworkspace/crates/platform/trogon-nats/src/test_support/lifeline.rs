@@ -37,6 +37,7 @@ use signal_hook::iterator::Signals;
 #[cfg(unix)]
 use signal_hook::low_level::emulate_default_handler;
 use std::collections::{HashMap, HashSet};
+use std::io::Write;
 
 use futures::StreamExt;
 use testcontainers_modules::testcontainers::bollard::{
@@ -53,6 +54,7 @@ use testcontainers_modules::testcontainers::{
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::sync::OnceCell;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 use super::{
     NATS_IMAGE_TAG, START_ATTEMPTS, START_RETRY_PAUSE, failed_start, is_transient_docker_failure, published_port,
@@ -220,7 +222,7 @@ async fn reclaim_when_due() {
 /// The locked marker of the last finished reclaim, when one is due. The lock goes with the process, however it ends.
 fn claim_reclaim() -> Option<std::fs::File> {
     // One marker per user: another user's marker in a shared temp directory is not writable.
-    let user = std::env::var("USER").unwrap_or_default();
+    let user = SystemEnv.var("USER").unwrap_or_default();
     let path = std::env::temp_dir().join(format!("trogonai-test-lifeline-reclaim-{user}"));
     let marker = std::fs::OpenOptions::new()
         .create(true)
@@ -240,7 +242,6 @@ fn claim_reclaim() -> Option<std::fs::File> {
     if !due {
         return None;
     }
-    use std::io::Write;
     (&marker).write_all(b"r").ok()?;
     Some(marker)
 }
