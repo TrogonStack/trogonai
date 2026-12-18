@@ -28,31 +28,30 @@ use trogonai_proto::connections::types::v1alpha1::{
 };
 use zeroize::Zeroizing;
 
-#[path = "local_gateway/authority.rs"]
 mod authority;
-#[path = "local_gateway/claim.rs"]
-mod claim;
-#[path = "local_gateway/delegation.rs"]
+mod claim_tests;
 mod delegation;
-#[path = "local_gateway/egress.rs"]
 mod egress;
-#[path = "local_gateway/enrollment.rs"]
 mod enrollment;
-#[path = "local_gateway/inference.rs"]
 mod inference;
-#[path = "local_gateway/issuance.rs"]
 mod issuance;
-#[path = "local_gateway/managed.rs"]
-mod managed;
-#[path = "local_gateway/recovery.rs"]
-mod recovery;
-#[path = "local_gateway/relay.rs"]
+mod managed_tests;
+mod observation_tests;
+mod recovery_tests;
 mod relay;
-#[path = "local_gateway/release.rs"]
 mod release;
 
 #[allow(unused_imports)]
-pub(crate) use managed::{Managed, Provider, disconnect_legacy, legacy};
+pub(crate) use managed_tests::{Managed, Provider, disconnect_legacy, legacy};
+
+pub(super) fn now() -> Result<i64, ()> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| ())?
+        .as_secs()
+        .try_into()
+        .map_err(|_| ())
+}
 
 use super::managed_broker::{NativeBrokerFixture, durable_secret_ref};
 use crate::test_gateway_history::persist;
@@ -67,7 +66,7 @@ pub(crate) trait GatewayIdentity: Send + Sync {
 struct ManagedRoute {
     identity: Arc<dyn GatewayIdentity>,
     until: i64,
-    boot: Option<managed::Boot>,
+    boot: Option<managed_tests::Boot>,
 }
 
 pub(super) enum Upstream {
@@ -238,7 +237,7 @@ async fn setup(
         };
         let (connection, grant, claim) = Box::pin(spec.enroll(js, &runtime, broker, create && !additional))
             .await
-            .map_err(|_| eprintln!("Gateway validation failed for the provider enrollment."))?;
+            .map_err(|_| tracing::warn!(check = "provider enrollment", "Gateway validation failed"))?;
         let owner = connection.owner.as_option().cloned().ok_or(())?;
         egress::verify(
             js,
@@ -246,7 +245,7 @@ async fn setup(
             create && !additional,
         )
         .await
-        .map_err(|_| eprintln!("Gateway validation failed for the destination policy."))?;
+        .map_err(|_| tracing::warn!(check = "destination policy", "Gateway validation failed"))?;
         let permissions = Box::pin(delegation::open(
             js,
             tenant,
@@ -404,7 +403,7 @@ impl Ready {
         if method != HttpMethod::Get || self.endpoint != endpoint || self.grant.grant_id.is_unset() {
             return Err(RequestError::Unavailable);
         }
-        let now = managed::now()?;
+        let now = now()?;
         let mut request = RelayFetch::get(
             self.reference(),
             self.binding.clone(),

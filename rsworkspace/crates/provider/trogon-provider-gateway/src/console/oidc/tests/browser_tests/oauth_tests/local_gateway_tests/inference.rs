@@ -25,7 +25,7 @@ use trogon_secrets_client::TenantAccount;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::{Endpoint, Ready, RequestError, managed::now};
+use super::{Endpoint, Ready, RequestError, now};
 
 pub(super) struct Inference {
     pub(super) route: Ready,

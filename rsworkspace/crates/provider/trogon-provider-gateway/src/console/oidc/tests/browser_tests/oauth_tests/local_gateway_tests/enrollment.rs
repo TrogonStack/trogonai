@@ -21,7 +21,7 @@ use trogonai_proto::connections::{
 use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
 use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 
-use super::{Endpoint, GatewayIdentity, NativeBrokerFixture, claim::Claim, durable_secret_ref};
+use super::{Endpoint, GatewayIdentity, NativeBrokerFixture, claim_tests::Claim, durable_secret_ref};
 
 pub(super) struct Route<'a> {
     pub person: &'a SubjectPrincipal,
@@ -323,7 +323,10 @@ pub(super) async fn durable_connection(
         .await
         .map_err(|_| ())?;
     if state.present() != Some(expected) {
-        eprintln!("Stored enrollment disagrees with the current provider binding.");
+        tracing::warn!(
+            check = "provider binding",
+            "Stored enrollment disagrees with the current binding"
+        );
         return Err(());
     }
     Ok(())

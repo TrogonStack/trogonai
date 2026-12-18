@@ -1,5 +1,6 @@
 //! The only simulated OAuth authority in the automated provider check.
 use super::*;
+use axum::http::StatusCode;
 use axum::{
     Form, Json,
     extract::{Query, State},
@@ -138,7 +139,6 @@ async fn token(State(p): State<Arc<Provider>>, Form(form): Form<Fields>) -> Resp
         p.refresh_attempts.fetch_add(1, Ordering::SeqCst);
         assert!(form["refresh_token"] == refresh.current);
         if let Some(error) = refresh.failure.take() {
-            use axum::http::StatusCode;
             return match error {
                 RefreshError::RateLimited => (
                     StatusCode::TOO_MANY_REQUESTS,

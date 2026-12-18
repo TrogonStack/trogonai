@@ -27,9 +27,6 @@ use trogonai_proto::{
     projects::projects::v1alpha1::ProjectId,
 };
 
-const PREFIX: &str = "policy.connection_permissions";
-const DENIED: Code = Code::FORBIDDEN;
-
 pub struct Permissions {
     js: jetstream::Context,
     events: jetstream::stream::Stream,
@@ -113,11 +110,11 @@ fn policy(id: &str, models: bool, responses: bool) -> v1::ConnectionPermissionPo
 
 fn exact_target(current: &v1::ConnectionPermissionPolicy) -> Result<&str, Code> {
     let [permit] = current.permitted.as_slice() else {
-        return Err(DENIED);
+        return Err(constants::DENIED);
     };
     match &permit.target.target {
         Some(v1::connection_target::Target::ConnectionId(id)) if !id.value.is_empty() => Ok(&id.value),
-        _ => Err(DENIED),
+        _ => Err(constants::DENIED),
     }
 }
 
@@ -156,7 +153,7 @@ impl Admin<'_> {
                 Err(error) if trogon_nats::jetstream::is_get_stream_not_found(&error) => continue,
                 Err(_) => return Err(()),
             };
-            let runtime = local_gateway::connections(&js).await?;
+            let runtime = local_gateway_tests::connections(&js).await?;
             let (state, _) = runtime.load_connection(&project(), id).await.map_err(|_| ())?;
             let Some(c) = state.present() else { continue };
             let expected = authority(self.host);
@@ -248,7 +245,7 @@ impl ConnectionScopeAdministration for Admin<'_> {
 
 impl Permissions {
     pub async fn open(js: jetstream::Context) -> Result<Self, ()> {
-        let subjects = vec![format!("{PREFIX}.>")];
+        let subjects = vec![format!("{}.>", constants::PREFIX)];
         let events = ensure_stream(
             &js,
             jetstream::stream::Config {
@@ -280,8 +277,8 @@ impl Permissions {
         )
         .await
         .map_err(|_| ())?;
-        let reader =
-            ConnectionPermissionReader::new(js.clone(), events.clone(), snapshots.clone(), PREFIX).map_err(|_| ())?;
+        let reader = ConnectionPermissionReader::new(js.clone(), events.clone(), snapshots.clone(), constants::PREFIX)
+            .map_err(|_| ())?;
         Ok(Self {
             js,
             events,
@@ -291,12 +288,12 @@ impl Permissions {
     }
 
     async fn load(&self, name: &str) -> Result<ConnectionPermissionRead, Code> {
-        self.reader.load(&subject(name)).await.map_err(|_| DOWN)
+        self.reader.load(&subject(name)).await.map_err(|_| constants::DOWN)
     }
 
     pub async fn target(&self, caller: &identity::Caller) -> Result<String, Code> {
         let current = self.load(caller.agent()).await?;
-        Ok(exact_target(current.policy().ok_or(DENIED)?)?.to_owned())
+        Ok(exact_target(current.policy().ok_or(constants::DENIED)?)?.to_owned())
     }
 
     pub async fn authorize(
@@ -308,21 +305,25 @@ impl Permissions {
         deployment: &Binding,
         request: &Operation,
     ) -> Result<(), Code> {
-        let storage = host.storage.as_ref().ok_or(DOWN)?;
+        let storage = host.storage.as_ref().ok_or(constants::DOWN)?;
         let current = self.load(caller.agent()).await?;
-        if !admits(current.policy().ok_or(DENIED)?, id, request) {
-            return Err(DENIED);
+        if !admits(current.policy().ok_or(constants::DENIED)?, id, request) {
+            return Err(constants::DENIED);
         }
         if let Operation::Responses { model, .. } = request
-            && !storage.models.admits(caller.agent(), model).await.map_err(|_| DOWN)?
+            && !storage
+                .models
+                .admits(caller.agent(), model)
+                .await
+                .map_err(|_| constants::DOWN)?
         {
-            return Err(DENIED);
+            return Err(constants::DENIED);
         }
         (Admin { host, storage })
             .facts(id, Some((index, deployment)))
             .await
-            .map_err(|_| DOWN)?
-            .ok_or(DENIED)?;
+            .map_err(|_| constants::DOWN)?
+            .ok_or(constants::DENIED)?;
         caller.require_live()?;
         storage
             .audit
@@ -337,11 +338,11 @@ impl Permissions {
         agent: &str,
         selection: Option<(usize, String, Binding, Access)>,
     ) -> Result<(), Code> {
-        let storage = host.storage.as_ref().ok_or(DOWN)?;
+        let storage = host.storage.as_ref().ok_or(constants::DOWN)?;
         if !storage.identities.registered(&host.tenant, agent) {
-            return Err(BAD);
+            return Err(constants::BAD);
         }
-        storage.identities.verify_gateway().await.map_err(|_| DOWN)?;
+        storage.identities.verify_gateway().await.map_err(|_| constants::DOWN)?;
         let admin = Admin { host, storage };
         let actor = admin.actor();
         let subject = subject(agent);
@@ -352,10 +353,10 @@ impl Permissions {
             self.js.clone(),
             self.events.clone(),
             self.snapshots.clone(),
-            PREFIX,
+            constants::PREFIX,
             ConnectionPermissionAuthorities::new(admin, admin, admin, admin),
         )
-        .map_err(|_| DOWN)?;
+        .map_err(|_| constants::DOWN)?;
         let current = self.load(agent).await?;
         let mut revision = current.stream_revision;
         let command_id = || CommandId::new(uuid::Uuid::new_v4());
@@ -363,8 +364,8 @@ impl Permissions {
             admin
                 .facts(&id, Some((index, &deployment)))
                 .await
-                .map_err(|_| DOWN)?
-                .ok_or(DENIED)?;
+                .map_err(|_| constants::DOWN)?
+                .ok_or(constants::DENIED)?;
             let ceiling = match &access {
                 Access::Models => None,
                 Access::Responses(m) | Access::Both(m) => Some(m.clone()),
@@ -379,7 +380,7 @@ impl Permissions {
         if let Some((policy, ceiling)) = &next
             && current.policy() == Some(policy)
             && match ceiling {
-                Some(model) => storage.models.admits(agent, model).await.map_err(|_| DOWN)?,
+                Some(model) => storage.models.admits(agent, model).await.map_err(|_| constants::DOWN)?,
                 None => true,
             }
         {
@@ -398,11 +399,11 @@ impl Permissions {
                 },
             ))
             .await
-            .map_err(|_| DOWN)?;
+            .map_err(|_| constants::DOWN)?;
         }
         let Some((policy, model)) = next else { return Ok(()) };
         if let Some(model) = model {
-            storage.models.set(agent, &model).await.map_err(|_| DOWN)?;
+            storage.models.set(agent, &model).await.map_err(|_| constants::DOWN)?;
         }
         let command = v1::SetConnectionPermission {
             subject: subject.into(),
@@ -412,11 +413,11 @@ impl Permissions {
         if current.initialized().is_none() {
             Box::pin(writer.delegate_personal_http(&actor, command_id(), command))
                 .await
-                .map_err(|_| DOWN)?;
+                .map_err(|_| constants::DOWN)?;
         } else {
             Box::pin(writer.set(&actor, command_id(), revision, command))
                 .await
-                .map_err(|_| DOWN)?;
+                .map_err(|_| constants::DOWN)?;
         }
         Ok(())
     }

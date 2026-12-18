@@ -1,6 +1,7 @@
 use super::*;
 use auth::Authorization;
 use host::conflict;
+use local_gateway_tests::{Recovery, RequestError};
 
 pub(super) struct Connection {
     pub id: String,
@@ -140,7 +141,8 @@ impl Slot {
     }
     pub async fn status(&mut self, host: &Host, index: usize, plan: bool, pending: bool) -> Reply {
         if let Some(c) = &self.active
-            && (!c.service.active().await.map_err(|_| DOWN)? || !plan && !c.verify().await.map_err(|_| DOWN)?)
+            && (!c.service.active().await.map_err(|_| constants::DOWN)?
+                || !plan && !c.verify().await.map_err(|_| constants::DOWN)?)
         {
             if c.link.as_ref().is_some_and(durable::Link::browser_expired) {
                 return Ok(conflict("reconnect"));
@@ -148,41 +150,51 @@ impl Slot {
             self.expire().await;
         }
         let mut status = if let Some(c) = &self.active {
-            json!({"state":"active","connectionId":c.id})
+            serde_json::to_value(wire::State {
+                state: "active",
+                connection_id: Some(&c.id),
+                ..Default::default()
+            })
+            .map_err(|_| constants::DOWN)?
         } else if pending {
-            json!({"state":"pending"})
+            serde_json::to_value(wire::State {
+                state: "pending",
+                ..Default::default()
+            })
+            .map_err(|_| constants::DOWN)?
         } else {
             self.approval = None;
-            let mut state = json!({"state":"available"});
+            let mut state = serde_json::to_value(wire::State {
+                state: "available",
+                ..Default::default()
+            })
+            .map_err(|_| constants::DOWN)?;
             if plan {
                 match host.intent(index).await {
-                    Ok(intent) => state["intent"] = json!(intent),
-                    Err(()) => state["error"] = json!("registration"),
+                    Ok(intent) => state["intent"] = Value::from(intent),
+                    Err(()) => state["error"] = Value::from("registration"),
                 }
             }
             if let Some(error) = self.error
                 && state.get("error").is_none()
             {
-                state[if plan { "error" } else { "localError" }] = json!(error);
+                state[if plan { "error" } else { "localError" }] = Value::from(error);
             }
             state
         };
         if !plan {
             Self::router_metadata(&mut status, index);
             if let Some(c) = &self.active {
-                status["revision"] = json!(c.service.revision().await.map_err(|_| DOWN)?.to_string());
+                status["revision"] = Value::from(c.service.revision().await.map_err(|_| constants::DOWN)?.to_string());
             }
         }
         Ok(Json(status).into_response())
     }
 
     pub fn router_metadata(status: &mut Value, index: usize) {
-        status["project"] = json!("Local test");
-        status["authorizationOrigin"] = json!("https://openrouter.ai");
-        status["accounts"] = json!([
-            {"label":"Personal","slot":"default","provider":"OpenRouter"},
-            {"label":"Work","slot":"work","provider":"OpenRouter"}
-        ]);
+        status["project"] = Value::from("Local test");
+        status["authorizationOrigin"] = Value::from("https://openrouter.ai");
+        status["accounts"] = Value::from_iter(constants::ACCOUNTS.iter().map(wire::Account::to_value));
         status["label"] = status["accounts"][index]["label"].clone();
         status["slot"] = status["accounts"][index]["slot"].clone();
     }
@@ -204,26 +216,35 @@ impl Slot {
                 Box::pin(c.ledger.read(&c.id, form.get("cursor"))),
             )
             .await
-            .map_err(|_| DOWN)?;
+            .map_err(|_| constants::DOWN)?;
         }
         if op == "disconnect" {
             if plan {
                 form.only(&["slot", "connectionId"])?;
             } else {
                 form.only(&["slot", "connectionId", "revision"])?;
-                if form.get("revision") != Some(c.service.revision().await.map_err(|_| DOWN)?.to_string().as_str()) {
+                if form.get("revision")
+                    != Some(
+                        c.service
+                            .revision()
+                            .await
+                            .map_err(|_| constants::DOWN)?
+                            .to_string()
+                            .as_str(),
+                    )
+                {
                     return Ok(conflict("reconnect"));
                 }
             }
-            c.service.disconnect().await.map_err(|_| DOWN)?;
-            Box::pin(self.active.take().ok_or(DOWN)?.close())
+            c.service.disconnect().await.map_err(|_| constants::DOWN)?;
+            Box::pin(self.active.take().ok_or(constants::DOWN)?.close())
                 .await
-                .map_err(|_| DOWN)?;
+                .map_err(|_| constants::DOWN)?;
             self.error = None;
             return Ok(Code::NO_CONTENT.into_response());
         }
         if !plan {
-            return Err(BAD);
+            return Err(constants::BAD);
         }
         let reply = match op {
             "models" => {
@@ -233,27 +254,29 @@ impl Slot {
             "test" => {
                 form.only(&["slot", "connectionId", "model", "prompt"])?;
                 c.service
-                    .responses(form.get("model").ok_or(BAD)?, form.get("prompt").ok_or(BAD)?)
+                    .responses(
+                        form.get("model").ok_or(constants::BAD)?,
+                        form.get("prompt").ok_or(constants::BAD)?,
+                    )
                     .await
             }
-            _ => return Err(BAD),
+            _ => return Err(constants::BAD),
         };
         self.forward(reply, op == "test").await
     }
 
     pub async fn forward(
         &mut self,
-        reply: Result<reqwest::Response, local_gateway::RequestError>,
+        reply: Result<reqwest::Response, local_gateway_tests::RequestError>,
         inference: bool,
     ) -> Reply {
         let reply = match reply {
             Ok(reply) => reply,
-            Err(local_gateway::RequestError::Unavailable) => return Err(DOWN),
+            Err(local_gateway_tests::RequestError::Unavailable) => return Err(constants::DOWN),
             Err(
-                error @ (local_gateway::RequestError::UpstreamUnauthorized(_)
-                | local_gateway::RequestError::ReconnectRequired),
+                error @ (local_gateway_tests::RequestError::UpstreamUnauthorized(_)
+                | local_gateway_tests::RequestError::ReconnectRequired),
             ) => {
-                use local_gateway::{Recovery, RequestError};
                 let mut reply = Response::builder().status(Code::UNAUTHORIZED);
                 let recovery = if let RequestError::UpstreamUnauthorized(outcome) = error {
                     if inference {
@@ -275,9 +298,9 @@ impl Slot {
                 return reply
                     .header("x-trogonai-recovery", label)
                     .body(axum::body::Body::empty())
-                    .map_err(|_| DOWN);
+                    .map_err(|_| constants::DOWN);
             }
-            Err(local_gateway::RequestError::Rejected(status)) => {
+            Err(local_gateway_tests::RequestError::Rejected(status)) => {
                 return Ok((
                     Code::BAD_GATEWAY,
                     [("trogon-relay-rejected-status", status.as_str().to_owned())],
@@ -297,6 +320,6 @@ impl Slot {
         }
         response
             .body(axum::body::Body::from_stream(reply.bytes_stream()))
-            .map_err(|_| DOWN)
+            .map_err(|_| constants::DOWN)
     }
 }

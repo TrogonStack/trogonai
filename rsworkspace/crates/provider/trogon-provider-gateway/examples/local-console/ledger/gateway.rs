@@ -1,5 +1,6 @@
 //! Project stored gateway events into fixed labels. Never serialize a raw event,
 //! subject, provider identifier, free-form result or rejection reason to the UI.
+use ConnectionUseResult as R;
 use async_nats::jetstream::message::StreamMessage;
 use buffa::Message;
 use trogon_connection_audit::{
@@ -191,7 +192,6 @@ fn valid_status(code: &u16) -> bool {
 }
 
 fn result(value: Option<ConnectionUseResult>) -> &'static str {
-    use ConnectionUseResult as R;
     match value.unwrap_or(R::Unspecified) {
         R::Unspecified => "unknown",
         R::Completed => "completed",

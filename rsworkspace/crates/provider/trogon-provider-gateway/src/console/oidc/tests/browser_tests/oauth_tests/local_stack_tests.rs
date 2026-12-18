@@ -11,13 +11,14 @@ use trogon_connector_control::{
     },
     runtime::KvAdminRequests,
 };
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 use trogonai_proto::connections::control::v1alpha1 as rpc;
 use trogonai_proto::connections::types::v1alpha1::{ProjectResourceParent, connection_owner::Owner};
 
-mod enroll;
+mod enroll_tests;
 mod issuer;
-mod live;
-use local_gateway::bus;
+mod live_tests;
+use local_gateway_tests::bus;
 use managed_broker::NativeBrokerFixture;
 use trogon_secrets_service::chatgpt::ChatGpt;
 
@@ -61,7 +62,7 @@ struct Web {
 
 impl Web {
     async fn start(relay: u16, https: u16) -> Self {
-        let app = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        let app = std::path::PathBuf::from(SystemEnv.var_os("CARGO_MANIFEST_DIR").unwrap())
             .join("../../../../tsworkspace/apps/console");
         let mut process = Command::new("node")
             .current_dir(app)
@@ -190,13 +191,13 @@ async fn managed_openrouter_checks_only_its_own_key() {
     let id = uuid::Uuid::new_v4().to_string();
     let key = trogon_std::SecretString::new(rotated_access()).unwrap();
     let broker = Box::pin(NativeBrokerFixture::start_openrouter(stack.tenant.as_str(), &id, key)).await;
-    let managed = Box::pin(local_gateway::Managed::start(
+    let managed = Box::pin(local_gateway_tests::Managed::start(
         stack.js.clone(),
         &stack.tenant,
         stack.person,
         &id,
         &broker,
-        local_gateway::Provider::OpenRouter,
+        local_gateway_tests::Provider::OpenRouter,
         true,
     ))
     .await
@@ -221,7 +222,7 @@ async fn managed_openrouter_checks_only_its_own_key() {
 #[tokio::test]
 #[ignore = "explicit live ChatGPT consent, GET models only"]
 async fn live_chatgpt_console_discovery() {
-    assert_eq!(std::env::var("TROGONAI_LIVE_CHATGPT").as_deref(), Ok("discovery"));
+    assert_eq!(SystemEnv.var("TROGONAI_LIVE_CHATGPT").as_deref(), Ok("discovery"));
     tokio::time::timeout(Duration::from_secs(330), Box::pin(exercise(true)))
         .await
         .unwrap();
@@ -334,13 +335,13 @@ async fn assert_journal(js: &jetstream::Context, routes: u64, invocations: u64) 
 async fn check_managed_relay(tenant: &TenantAccount, person: SubjectPrincipal, id: &str, broker: &NativeBrokerFixture) {
     let (_discovery, _, discovery_client) = bus().await;
     let js = jetstream::new(discovery_client);
-    let managed = Box::pin(local_gateway::Managed::start(
+    let managed = Box::pin(local_gateway_tests::Managed::start(
         js.clone(),
         tenant,
         person,
         id,
         broker,
-        local_gateway::Provider::ChatGpt,
+        local_gateway_tests::Provider::ChatGpt,
         true,
     ))
     .await
@@ -371,15 +372,15 @@ async fn check_managed_relay(tenant: &TenantAccount, person: SubjectPrincipal, i
         r#"{"error":{"code":"insufficient_quota","message":"private provider detail"}}"#
     );
     let rejected = managed.responses("gpt-6", "fixture-unsupported").await;
-    assert!(matches!(rejected, Err(local_gateway::RequestError::Rejected(status)) if status == StatusCode::OK));
+    assert!(matches!(rejected, Err(local_gateway_tests::RequestError::Rejected(status)) if status == StatusCode::OK));
     assert!(managed.active().await.unwrap());
     assert_journal(&js, 2, 5).await;
     managed.queue_model_status(503);
     let interrupted = managed.responses("gpt-6", "fixture-unauthorized").await;
     assert!(matches!(
         interrupted,
-        Err(local_gateway::RequestError::UpstreamUnauthorized(
-            local_gateway::Recovery::Unavailable
+        Err(local_gateway_tests::RequestError::UpstreamUnauthorized(
+            local_gateway_tests::Recovery::Unavailable
         ))
     ));
     assert!(managed.active().await.unwrap());
@@ -405,7 +406,7 @@ async fn exercise(live: bool) {
         Some((_, provider, _)) => provider.clone(),
         None => ChatGpt::production().unwrap(),
     };
-    let (grant, slot) = Box::pin(enroll::authorize(
+    let (grant, slot) = Box::pin(enroll_tests::authorize(
         &stack,
         provider.clone(),
         simulated.as_ref().map(|s| s.0.as_ref()),
@@ -415,13 +416,13 @@ async fn exercise(live: bool) {
     let mut broker = Box::pin(NativeBrokerFixture::start(tenant.as_str(), &id, grant, provider)).await;
     assert_eq!(broker.generation().await, 1);
     let Some((fixture, _, provider_task)) = simulated else {
-        let status = Box::pin(local_gateway::probe_models(
+        let status = Box::pin(local_gateway_tests::probe_models(
             js,
             &tenant,
             person,
             &id,
             &broker,
-            local_gateway::Upstream::ChatGpt,
+            local_gateway_tests::Upstream::ChatGpt,
         ))
         .await;
         broker.stop().await;
@@ -438,7 +439,7 @@ async fn exercise(live: bool) {
         })
         .await
         .unwrap();
-    let mut gateway = Box::pin(local_gateway::start(
+    let mut gateway = Box::pin(local_gateway_tests::start(
         js,
         &tenant,
         person.clone(),

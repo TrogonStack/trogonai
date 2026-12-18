@@ -164,7 +164,7 @@ fn assert_calls(events: &[Value], expected: &[(&str, u16)], rotations: usize) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Docker, OpenBao and Node"]
 async fn native_responses_checks_the_model_and_key_before_access_and_never_replays_a_rejected_post() {
-    use local_gateway::{Recovery, RequestError};
+    use local_gateway_tests::{Recovery, RequestError};
     use trogon_model_access::provider_connection::validation::session::responses_invocation_id;
     use uuid::Uuid;
 

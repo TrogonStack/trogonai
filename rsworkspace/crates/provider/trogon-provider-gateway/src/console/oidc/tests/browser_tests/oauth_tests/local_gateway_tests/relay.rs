@@ -1,6 +1,8 @@
+use futures_util::{StreamExt, stream};
 use std::num::{NonZeroU16, NonZeroUsize};
 use std::sync::Arc;
 use std::time::Duration;
+use trogon_connector_relay::{RelayInvocationKey, RelayJournal, TerminalOutcome};
 
 use async_nats::jetstream;
 use axum::{
@@ -35,7 +37,7 @@ use trogonai_proto::connections::{
 };
 use zeroize::Zeroizing;
 
-use super::super::{gateway_tests::STREAM, local_stack::rotated_access};
+use super::super::{gateway_tests::STREAM, local_stack_tests::rotated_access};
 use super::{
     Endpoint, NativeBrokerFixture, Upstream,
     authority::{Connections, Permit},
@@ -108,7 +110,7 @@ impl Journal {
 type ModelStatuses = Arc<std::sync::Mutex<std::collections::VecDeque<u16>>>;
 
 pub(super) struct Relay {
-    pub(super) observations: super::recovery::Observations,
+    pub(super) observations: super::observation_tests::Observations,
     #[cfg(test)]
     pub(super) model_statuses: ModelStatuses,
     journal: Arc<Journal>,
@@ -137,7 +139,6 @@ impl Relay {
         grant: &super::ConnectionGrantRef,
         invocation: uuid::Uuid,
     ) -> Option<(String, reqwest::StatusCode)> {
-        use trogon_connector_relay::{RelayInvocationKey, RelayJournal, TerminalOutcome};
         let key = RelayInvocationKey::new(
             "tenant",
             &grant.resource_parent.project_id.value,
@@ -190,7 +191,6 @@ async fn simulated_provider(statuses: ModelStatuses) -> (EgressPolicy, Option<Jo
                 assert_eq!(input["store"], false);
                 let (status, kind, body) = match input["input"][0]["content"][0]["text"].as_str() {
                     Some("fixture-cancel") => {
-                        use futures_util::{StreamExt, stream};
                         let (initial, terminal) = STREAM.split_at(STREAM.rfind("data: ").unwrap());
                         let frames = stream::once(async move { Ok::<_, std::io::Error>(initial) })
                             .chain(stream::once(async move {
@@ -375,11 +375,11 @@ impl Setup<'_> {
                 (EgressPolicy::reviewed(), None)
             }
         };
-        let observations = super::recovery::Observations::default();
+        let observations = super::observation_tests::Observations::default();
         let factory = RelayIngressFactory::for_fixture(
             "tenant".into(),
             self.journal.store.clone(),
-            super::recovery::ObservedBroker {
+            super::observation_tests::ObservedBroker {
                 client: BrokerAcquisitionClient::new(self.broker.executor(), config),
                 pins: self.broker.relay_pins(),
                 observations: observations.clone(),

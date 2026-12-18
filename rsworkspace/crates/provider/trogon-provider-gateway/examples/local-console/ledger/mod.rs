@@ -1,5 +1,6 @@
 //! Read the append-only histories in the selected local connection's two NATS
 //! accounts. KV snapshots and the Console's recent traces are not event streams.
+use super::constants::{BAD, DOWN};
 use super::*;
 use aws_lc_rs::hmac;
 use jetstream::{Context, message::StreamMessage, stream::Stream};
@@ -8,25 +9,9 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use trogon_decider::{EventData, EventDecode, EventType};
 use trogon_nats::jetstream::is_get_stream_not_found;
 
-#[path = "ledger/broker.rs"]
 mod broker;
-#[path = "ledger/gateway.rs"]
+mod constants;
 mod gateway;
-
-// The order is persisted at enrollment. Append new sources to retain old positions.
-const SOURCES: [Source; 11] = [
-    Source::Gateway("ACCOUNTS"),
-    Source::Gateway("GRANTS"),
-    Source::Gateway("CONNECTOR_RELAY_JOURNAL"),
-    Source::Gateway("CONNECTION_AUDIT"),
-    Source::Broker("BROKER_TEST_EXECUTORS"),
-    Source::Broker("SECRETS_CREDENTIAL_HISTORY"),
-    Source::Broker("SECRETS_BROKER_ACQUISITION"),
-    Source::Broker("SECRETS_BROKER_CUSTODY"),
-    Source::Gateway("MODEL_PERMISSIONS"),
-    Source::Gateway("PROVIDER_CLAIMS"),
-    Source::Gateway("MODEL_EGRESS"),
-];
 
 #[derive(Clone, Copy)]
 enum Source {
@@ -42,8 +27,7 @@ impl Source {
     }
 }
 
-const PAGE_SIZE: usize = 25;
-pub(super) type Positions = [u64; SOURCES.len()];
+pub(super) type Positions = [u64; constants::SOURCES.len()];
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -157,7 +141,7 @@ impl Ledger {
     }
 
     pub(super) async fn begin(&mut self) -> Result<Positions, ()> {
-        for (i, source) in SOURCES.into_iter().enumerate() {
+        for (i, source) in constants::SOURCES.into_iter().enumerate() {
             self.start[i] = match self.context(source).get_stream(source.name()).await {
                 Ok(stream) => stream.cached_info().state.last_sequence,
                 Err(e) if is_get_stream_not_found(&e) => 0,
@@ -175,7 +159,7 @@ impl Ledger {
     }
 
     pub(super) async fn read(&self, id: &str, before: Option<&str>) -> Reply {
-        self.page(id, before, &SOURCES).await
+        self.page(id, before, &constants::SOURCES).await
     }
 
     // Only for a connection verified against the old immutable release.
@@ -183,12 +167,12 @@ impl Ledger {
         if self.start[8..].iter().any(|n| *n != 0) {
             return Err(DOWN);
         }
-        self.page(id, before, &SOURCES[..8]).await
+        self.page(id, before, &constants::SOURCES[..8]).await
     }
 
     async fn page(&self, id: &str, before: Option<&str>, sources: &[Source]) -> Reply {
         let cursor = before.map(|s| Cursor::decode(s, &self.key)).transpose()?;
-        let mut streams = Vec::with_capacity(SOURCES.len());
+        let mut streams = Vec::with_capacity(constants::SOURCES.len());
         let mut head = Positions::default();
         let mut total: u64 = 0;
         let start = self.start;
@@ -222,7 +206,7 @@ impl Ledger {
             streams.push(stream);
         }
         let mut cursor = cursor.unwrap_or(Cursor { total, head });
-        let mut heads = Vec::with_capacity(SOURCES.len());
+        let mut heads = Vec::with_capacity(constants::SOURCES.len());
         for (i, stream) in streams.iter().enumerate() {
             if !(start[i]..=head[i]).contains(&cursor.head[i]) {
                 return Err(DOWN);
@@ -231,8 +215,8 @@ impl Ledger {
         }
         // Merge by recorded time with a stable source tie-break. A page reads
         // at most one buffered message per stream plus the rows returned.
-        let mut events = Vec::with_capacity(PAGE_SIZE);
-        while events.len() < PAGE_SIZE {
+        let mut events = Vec::with_capacity(constants::PAGE_SIZE);
+        while events.len() < constants::PAGE_SIZE {
             let Some((i, item)) = heads
                 .iter_mut()
                 .enumerate()
@@ -242,7 +226,7 @@ impl Ledger {
                 break;
             };
             let message = item.take().ok_or(DOWN)?;
-            let source = SOURCES[i];
+            let source = constants::SOURCES[i];
             let recorded: std::time::SystemTime = message.time.into();
             events.push(Row {
                 source: source.name(),
@@ -254,7 +238,7 @@ impl Ledger {
                 },
             });
             cursor.head[i] -= 1;
-            if events.len() < PAGE_SIZE {
+            if events.len() < constants::PAGE_SIZE {
                 *item = next(&streams[i], start[i], cursor.head[i]).await?;
             }
         }
@@ -285,7 +269,7 @@ mod tests {
         let key = hmac::Key::new(hmac::HMAC_SHA256, random().as_bytes());
         let other = hmac::Key::new(hmac::HMAC_SHA256, random().as_bytes());
         let page = Cursor {
-            head: [u64::MAX; SOURCES.len()],
+            head: [u64::MAX; constants::SOURCES.len()],
             total: u64::MAX,
         };
         let encoded = page.encode(&key).unwrap();

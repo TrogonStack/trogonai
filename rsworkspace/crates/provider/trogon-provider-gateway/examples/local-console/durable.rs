@@ -6,8 +6,6 @@ use managed_broker::DurableAuth;
 use std::time::{SystemTime, UNIX_EPOCH};
 use storage::Storage;
 
-const PLAN_LEASE: i64 = 8 * 3600;
-
 #[derive(serde::Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved {
@@ -139,7 +137,7 @@ pub async fn slot_for(storage: &Storage, id: &str) -> Result<usize, Code> {
     for index in 0..2 {
         if read(storage, index)
             .await
-            .map_err(|_| DOWN)?
+            .map_err(|_| constants::DOWN)?
             .is_some_and(|(_, saved)| saved.id == id)
             && found.replace(index).is_some()
         {
@@ -203,7 +201,7 @@ impl Saved {
     }
 
     async fn legacy_revision(&self, host: &Host, storage: &Storage) -> Result<Option<u64>, ()> {
-        local_gateway::legacy(
+        local_gateway_tests::legacy(
             &storage.gateway(self.slot).await?,
             &self.id,
             &host.person,
@@ -245,7 +243,7 @@ impl Saved {
         }
         let gateway = self.gateway(host, storage).await?;
         let (js, inputs) = storage.clients(self.slot).await?;
-        Box::pin(local_gateway::disconnect_legacy(
+        Box::pin(local_gateway_tests::disconnect_legacy(
             &js,
             &host.tenant,
             host.person.clone(),
@@ -284,40 +282,50 @@ pub async fn legacy_router(
     view: &mut Slot,
 ) -> Result<Option<Response>, Code> {
     let slot = slot_number(index, false);
-    let Some((link, saved)) = read(storage, slot).await.map_err(|_| DOWN)? else {
+    let Some((link, saved)) = read(storage, slot).await.map_err(|_| constants::DOWN)? else {
         return Ok(None);
     };
-    if saved.browser != browser || scope(host, slot, None).map_err(|_| DOWN)? != saved.deployment {
+    if saved.browser != browser || scope(host, slot, None).map_err(|_| constants::DOWN)? != saved.deployment {
         return Ok(None);
     }
-    let Some(revision) = saved.legacy_revision(host, storage).await.map_err(|_| DOWN)? else {
+    let Some(revision) = saved
+        .legacy_revision(host, storage)
+        .await
+        .map_err(|_| constants::DOWN)?
+    else {
         return Ok(None);
     };
-    if saved.until <= now().map_err(|_| DOWN)? {
+    if saved.until <= now().map_err(|_| constants::DOWN)? {
         return Ok(Some(host::conflict("reconnect")));
     }
     if op == "status" {
         form.only(&["slot"])?;
-        let mut state = json!({"state":"reconnect", "connectionId":saved.id,"revision":revision.to_string()});
+        let mut state = serde_json::to_value(wire::State {
+            state: "reconnect",
+            connection_id: Some(&saved.id),
+            revision: Some(revision.to_string()),
+            ..Default::default()
+        })
+        .map_err(|_| constants::DOWN)?;
         Slot::router_metadata(&mut state, index);
         return Ok(Some(Json(state).into_response()));
     }
     if op == "ledger" && form.get("connectionId") == Some(saved.id.as_str()) {
         form.only(&["slot", "connectionId", "cursor"])?;
         if !view.legacy_ledger.as_ref().is_some_and(|(id, _)| id == &saved.id) {
-            let (gateway, inputs) = storage.clients(slot).await.map_err(|_| DOWN)?;
+            let (gateway, inputs) = storage.clients(slot).await.map_err(|_| constants::DOWN)?;
             view.legacy_ledger = Some((
                 saved.id.clone(),
                 ledger::Ledger::new(gateway, jetstream::new(inputs.broker), saved.ledger_start),
             ));
         }
-        let (_, ledger) = view.legacy_ledger.as_ref().ok_or(DOWN)?;
+        let (_, ledger) = view.legacy_ledger.as_ref().ok_or(constants::DOWN)?;
         return tokio::time::timeout(
             Duration::from_secs(10),
             Box::pin(ledger.legacy(&saved.id, form.get("cursor"))),
         )
         .await
-        .map_err(|_| DOWN)?
+        .map_err(|_| constants::DOWN)?
         .map(Some);
     }
     if op != "disconnect"
@@ -329,7 +337,7 @@ pub async fn legacy_router(
     form.only(&["slot", "connectionId", "revision"])?;
     Box::pin(saved.remove_legacy(host, storage, link))
         .await
-        .map_err(|_| DOWN)?;
+        .map_err(|_| constants::DOWN)?;
     view.legacy_ledger = None;
     Ok(Some(Code::NO_CONTENT.into_response()))
 }
@@ -378,7 +386,7 @@ pub async fn create(
         session_until,
         ledger_start: ledger::Positions::default(),
     };
-    let executor_until = if plan { start + PLAN_LEASE } else { until };
+    let executor_until = if plan { start + constants::PLAN_LEASE } else { until };
     let mut c = Box::pin(activate(host, storage, &mut saved, authority, false, executor_until)).await?;
     let bytes = serde_json::to_vec(&saved).map_err(|_| ())?;
     let key = format!("account.{slot}");

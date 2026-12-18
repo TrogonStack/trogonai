@@ -72,7 +72,7 @@ pub fn slot(form: &Form) -> Result<usize, Code> {
     match form.get("slot") {
         Some("personal") => Ok(0),
         Some("work") => Ok(1),
-        _ => Err(BAD),
+        _ => Err(constants::BAD),
     }
 }
 
@@ -80,9 +80,9 @@ async fn unlock(State(host): State<Arc<Host>>, body: axum::body::Bytes) -> Resul
     let form = Form::parse(&body)?;
     form.only(&["slot", "requestId"])?;
     let index = slot(&form)?;
-    let id = form.get("requestId").ok_or(BAD)?;
+    let id = form.get("requestId").ok_or(constants::BAD)?;
     if id.len() != 24 || !id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
-        return Err(BAD);
+        return Err(constants::BAD);
     }
     host.reap(false).await;
     for (binding, entry) in host.entries().await {
@@ -112,18 +112,18 @@ async fn verify_audit(State(host): State<Arc<Host>>) -> Result<Code, Code> {
     if !host.simulated {
         return Err(Code::FORBIDDEN);
     }
-    let storage = host.storage.as_ref().ok_or(DOWN)?;
-    let stream = storage.audit_stream().await.map_err(|_| DOWN)?;
+    let storage = host.storage.as_ref().ok_or(constants::DOWN)?;
+    let stream = storage.audit_stream().await.map_err(|_| constants::DOWN)?;
     let mut anonymous = false;
     let mut allowed = false;
     let mut denied = false;
     let total = stream.cached_info().state.last_sequence;
     if !(1..=128).contains(&total) {
-        return Err(DOWN);
+        return Err(constants::DOWN);
     }
     for sequence in 1..=total {
-        let message = stream.get_raw_message(sequence).await.map_err(|_| DOWN)?;
-        let record = AuditRecord::decode_from_slice(&message.payload).map_err(|_| DOWN)?;
+        let message = stream.get_raw_message(sequence).await.map_err(|_| constants::DOWN)?;
+        let record = AuditRecord::decode_from_slice(&message.payload).map_err(|_| constants::DOWN)?;
         if matches!(record.detail, Some(Detail::WriterLifecycle(_))) {
             continue;
         }
@@ -131,7 +131,7 @@ async fn verify_audit(State(host): State<Arc<Host>>) -> Result<Code, Code> {
             || record.project.value != "project"
             || !matches!(record.detail, Some(Detail::GatewayDecision(_)))
         {
-            return Err(DOWN);
+            return Err(constants::DOWN);
         }
         let attribution = record.attribution;
         match (record.actor.kind.as_ref(), attribution.decision.as_known()) {
@@ -145,14 +145,16 @@ async fn verify_audit(State(host): State<Arc<Host>>) -> Result<Code, Code> {
                     || attribution.projection_revision.is_none_or(|n| n == 0)
                     || attribution.rule_ids.len() != 1
                 {
-                    return Err(DOWN);
+                    return Err(constants::DOWN);
                 }
                 allowed = true;
             }
-            _ => return Err(DOWN),
+            _ => return Err(constants::DOWN),
         }
     }
-    (anonymous && allowed && denied).then_some(Code::NO_CONTENT).ok_or(DOWN)
+    (anonymous && allowed && denied)
+        .then_some(Code::NO_CONTENT)
+        .ok_or(constants::DOWN)
 }
 
 #[cfg(test)]
@@ -174,7 +176,7 @@ async fn expire(State(host): State<Arc<Host>>, body: axum::body::Bytes) -> Resul
     let form = Form::parse(&body)?;
     form.only(&["slot"])?;
     let index = slot(&form)?;
-    let storage = host.storage.as_ref().ok_or(DOWN)?;
+    let storage = host.storage.as_ref().ok_or(constants::DOWN)?;
     let binding = host.plans[index]
         .lock()
         .await
