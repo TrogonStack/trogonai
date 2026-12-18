@@ -1,4 +1,8 @@
-# Wrapper scripts are experimental in nextest (0.9.98 and later).
+# The engine-slot wrapper script needs 0.9.98 (wrapper scripts) and 0.9.99 (`relative-to`). An older nextest
+# exits with a version error. The tested version is pinned in .config/mise/config.toml.
+nextest-version = { required = "0.9.99" }
+
+# Wrapper scripts are experimental in nextest.
 experimental = ["wrapper-scripts"]
 
 # CI logs show only failures; a passing test prints nothing.
