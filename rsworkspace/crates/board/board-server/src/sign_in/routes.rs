@@ -14,21 +14,18 @@ use axum::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use http::{
     HeaderMap, HeaderValue, Method, StatusCode,
-    header::{ALLOW, AUTHORIZATION, CONTENT_TYPE, LOCATION, REFERRER_POLICY, RETRY_AFTER, SET_COOKIE},
+    header::{ALLOW, AUTHORIZATION, CONTENT_TYPE, LOCATION, REFERRER_POLICY, SET_COOKIE},
 };
 use serde::{Deserialize, Serialize};
 
 use super::config::{ClientId, ClientSecret, PublicUrl, SessionLifetime, TokenEntry};
-use super::constants::{
-    CALLBACK_PATH, LOGIN_PATH, LOGOUT_PATH, SESSION_COOKIE, SESSION_PATH, TRANSACTION_LIFETIME,
-    UNAVAILABLE_RETRY_AFTER_SECS,
-};
+use super::constants::{CALLBACK_PATH, LOGIN_PATH, LOGOUT_PATH, SESSION_COOKIE, SESSION_PATH, TRANSACTION_LIFETIME};
 use super::cookies;
 use super::provider::ProviderMetadata;
 use super::return_to::ReturnTo;
 use super::secrets::{BindingKey, BrowserBinding, CodeVerifier, Nonce, OAuthState};
 use super::store::{self, BrowserSessions, PendingSignIn, Replacement, SessionIdentity, Transactions};
-use super::web::{no_store, same_origin, session_response};
+use super::web::{no_store, same_origin, session_response, unavailable};
 
 /// Everything the sign-in routes need, already discovered and parsed.
 pub struct SignInSetup {
@@ -148,14 +145,6 @@ fn without_sign_in(token_entry: TokenEntry) -> Response {
         token_entry: token_entry == TokenEntry::LocalDevelopment,
     };
     no_store((StatusCode::NOT_FOUND, Json(body)).into_response())
-}
-
-fn unavailable() -> Response {
-    let mut response = no_store(StatusCode::SERVICE_UNAVAILABLE.into_response());
-    response
-        .headers_mut()
-        .insert(RETRY_AFTER, HeaderValue::from_static(UNAVAILABLE_RETRY_AFTER_SECS));
-    response
 }
 
 /// The ready sign-in a route needs; a route asked while sign-in is pending answers 503 before it reads anything.

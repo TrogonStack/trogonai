@@ -144,26 +144,46 @@ impl PreparedSignIn {
 
 /// Calls `connect` until it succeeds, then makes `readiness` ready. A permanent failure ends the attempts and leaves
 /// sign-in pending rather than stopping Board: the bearer API has nothing to do with the IdP's browser metadata.
-pub async fn until_ready<F, Fut>(readiness: &SignInReadiness, backoff: Backoff, mut connect: F)
+pub async fn until_ready<F, Fut>(readiness: &SignInReadiness, backoff: Backoff, connect: F)
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<BrowserSignIn, SetupError>>,
 {
+    if let Some((sign_in, attempt)) = connect_with_retry(backoff, connect).await {
+        tracing::info!(redirect_uri = %sign_in.redirect_uri(), attempt, "browser sign-in enabled");
+        readiness.set(Arc::new(sign_in));
+    }
+}
+
+#[cfg(unix)]
+impl super::TailscaleSignIn {
+    pub async fn run(self: Arc<Self>, js: async_nats::jetstream::Context) {
+        if let Some(((), attempt)) = connect_with_retry(Backoff::default(), || async {
+            self.connect(&js).await.map_err(SetupError::Transient)
+        })
+        .await
+        {
+            tracing::info!(attempt, "Tailscale browser sign-in enabled");
+        }
+    }
+}
+
+async fn connect_with_retry<T, F, Fut>(backoff: Backoff, mut connect: F) -> Option<(T, u32)>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, SetupError>>,
+{
     let mut attempt: u32 = 0;
     loop {
         match connect().await {
-            Ok(sign_in) => {
-                tracing::info!(redirect_uri = %sign_in.redirect_uri(), attempt, "browser sign-in enabled");
-                readiness.set(Arc::new(sign_in));
-                return;
-            }
+            Ok(value) => return Some((value, attempt)),
             Err(SetupError::Permanent(error)) => {
                 tracing::error!(
                     error = format!("{error:#}"),
                     "browser sign-in configuration is unusable; sign-in stays unavailable until it is fixed and \
                      Board restarts"
                 );
-                return;
+                return None;
             }
             Err(SetupError::Transient(error)) => {
                 let delay = backoff.delay(attempt);

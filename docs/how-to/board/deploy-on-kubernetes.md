@@ -253,10 +253,11 @@ The listener starts after bearer OIDC discovery and NATS initialization.
 The default probes request `/board`. OIDC browser sign-in initializes in
 the background and returns `503` on `/auth/` routes until ready.
 
-Tailscale Serve mode opens the session bucket before it starts the listener.
-Use `/healthz` for probes in this mode. A successful probe only confirms
-that Board serves HTTP. Verify identity and SpiceDB with an authenticated
-operation.
+In Tailscale Serve mode, Board retries session bucket setup in the
+background. Bearer requests still work while `/auth/session` and requests
+that rely on a cookie return `503` with `Retry-After`. Use `/healthz` for
+probes in this mode. A successful probe only confirms that Board serves
+HTTP. Verify identity and SpiceDB with an authenticated operation.
 
 Use the [authenticated client verification](/how-to/board/run-for-a-tenant#verify-with-an-authenticated-client)
 against the HTTPS address that clients use. Create a disposable board, post and read a

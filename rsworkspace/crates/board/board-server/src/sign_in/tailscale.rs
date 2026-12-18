@@ -1,7 +1,7 @@
 use std::{
     net::{IpAddr, SocketAddr},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
@@ -22,8 +22,7 @@ use serde::Deserialize;
 use super::{
     BrowserSessions, PublicUrl, SessionIdentity, SessionLifetime,
     constants::{DEFAULT_RETURN_TO, SESSION_COOKIE, SESSION_PATH},
-    cookies, store,
-    web::{same_origin, session_response},
+    cookies, store, web,
 };
 
 #[cfg(test)]
@@ -34,7 +33,7 @@ pub struct TailscaleSignIn {
     local_api: reqwest::Client,
     issuer: OidcIssuerUrl,
     tenant: AudienceAccount,
-    sessions: BrowserSessions,
+    sessions: OnceLock<BrowserSessions>,
     lifetime: Duration,
 }
 
@@ -76,8 +75,7 @@ fn tailnet(origin: &str) -> Option<&str> {
 }
 
 impl TailscaleSignIn {
-    pub async fn open(
-        jetstream: &async_nats::jetstream::Context,
+    pub fn prepare(
         public_url: PublicUrl,
         socket: PathBuf,
         session_lifetime: SessionLifetime,
@@ -98,20 +96,25 @@ impl TailscaleSignIn {
             .timeout(Duration::from_secs(3))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
-        // A proxy session must never be accepted by a gateway serving ordinary OIDC cookies.
-        let sessions = BrowserSessions::open(jetstream, public_url.origin(), tenant).await?;
         Ok(Self {
             public_url,
             local_api,
             issuer,
             tenant: AudienceAccount::try_new(tenant)?,
-            sessions,
+            sessions: OnceLock::new(),
             lifetime: session_lifetime.as_duration(),
         })
     }
 
-    pub fn sessions(&self) -> &BrowserSessions {
-        &self.sessions
+    pub(super) async fn connect(&self, jetstream: &async_nats::jetstream::Context) -> anyhow::Result<()> {
+        // Use a distinct issuer so an OIDC gateway never accepts a proxy session.
+        let sessions = BrowserSessions::open(jetstream, self.public_url.origin(), self.tenant.as_str()).await?;
+        let _ = self.sessions.set(sessions);
+        Ok(())
+    }
+
+    pub(crate) fn sessions(&self) -> Option<&BrowserSessions> {
+        self.sessions.get()
     }
 
     pub(super) fn mount(self: Arc<Self>, router: Router) -> Router {
@@ -174,7 +177,8 @@ impl TailscaleSignIn {
             return Ok(None);
         };
         let current = self
-            .sessions
+            .sessions()
+            .ok_or(StatusCode::SERVICE_UNAVAILABLE)?
             .resolve(&id)
             .await
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
@@ -206,11 +210,14 @@ async fn enforce_tailnet(
         return Ok(next.run(request).await);
     }
     if !matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS)
-        && !same_origin(headers, &sign_in.public_url)
+        && !web::same_origin(headers, &sign_in.public_url)
     {
         return Err(StatusCode::FORBIDDEN);
     }
     let identity = sign_in.identity(headers).await?;
+    if sign_in.sessions().is_none() && (request.uri().path() == SESSION_PATH || cookies::has_session(headers)) {
+        return Ok(web::unavailable());
+    }
     if request.uri().path() == SESSION_PATH {
         request.extensions_mut().insert(identity);
     } else if request.uri().path() == "/" && request.method() == Method::GET {
@@ -234,15 +241,16 @@ async fn session(
             expires_at_ms,
             ..identity
         };
-        return Ok(session_response(&id, session, true));
+        return Ok(web::session_response(&id, session, true));
     }
     let id = sign_in
-        .sessions
+        .sessions()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?
         .create(&identity)
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let cookie = cookies::set(SESSION_COOKIE, id.as_str(), sign_in.lifetime).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    let mut response = session_response(&id, identity, true);
+    let mut response = web::session_response(&id, identity, true);
     response.headers_mut().insert(SET_COOKIE, cookie);
     Ok(response)
 }

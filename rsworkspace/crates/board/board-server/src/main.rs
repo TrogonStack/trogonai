@@ -147,18 +147,17 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
             socket,
             session_lifetime,
         } => {
-            let sign_in = board_server::sign_in::TailscaleSignIn::open(
-                &async_nats::jetstream::new(nc.clone()),
+            let sign_in = Arc::new(board_server::sign_in::TailscaleSignIn::prepare(
                 public_url,
                 socket,
                 session_lifetime,
                 &issuer,
                 &required(&env, "BOARD_TENANT")?,
-            )
-            .await?;
+            )?);
+            tokio::spawn(sign_in.clone().run(async_nats::jetstream::new(nc.clone())));
             (
-                authority.with_browser_sessions(sign_in.sessions().clone()),
-                BrowserRoutes::Tailscale(Arc::new(sign_in)),
+                authority.with_tailscale_sign_in(sign_in.clone()),
+                BrowserRoutes::Tailscale(sign_in),
             )
         }
         BrowserAccess::SignIn(config) => {

@@ -150,8 +150,9 @@ at `http://127.0.0.1:8080`. Keep Funnel off and remove other ingress paths.
 Do not share this namespace with untrusted processes. Only the local proxy
 may assert the client address and login.
 
-1. Set `BOARD_PUBLIC_URL` to the node's exact HTTPS origin under `.ts.net`.
-   Use a stable node name and persist the daemon's state privately.
+1. Configure Serve for HTTPS on port 443. Set `BOARD_PUBLIC_URL` to the
+   exact origin, such as `https://board.example.ts.net`. Board rejects
+   other ports. Use a stable node name and persist the daemon's state privately.
 2. Set `BOARD_TAILSCALE_SOCKET` to the absolute path of the Unix socket
    for that daemon. Give Board read access to LocalAPI. On Linux run Board
    as a different non-root user from the daemon. Share only the socket
@@ -172,7 +173,10 @@ SpiceDB still controls access. A same-origin request to `/auth/session`
 obtains an HttpOnly cookie tied to that user. Tailscale controls sign-in
 and sign-out. The session cookie alone cannot authorize a request.
 
-Bearer clients also use the private URL. An explicit bearer credential
+Board opens the `board-browser-sessions` bucket in the background and
+retries with backoff. Until the bucket is ready, `/auth/session` and
+requests that rely on a session cookie return `503` with `Retry-After`.
+Bearer clients can still use the private URL. An explicit bearer credential
 takes precedence over any browser cookie. Clients outside the tailnet
 cannot connect directly.
 

@@ -540,6 +540,13 @@ fn mint(keys: &Keys, claims: Value) -> String {
     mint_without(keys, claims, &[])
 }
 
+#[cfg(unix)]
+pub(super) fn signed_bearer(issuer: &str, subject: &str) -> (JwkSet, String) {
+    let keys = keys();
+    let bearer = mint(&keys, json!({"iss": issuer, "sub": subject, "aud": BEARER_AUDIENCE}));
+    (keys.jwks, bearer)
+}
+
 /// A token signed as usual but with the named claims left out, as a lax IdP might issue it.
 fn mint_without(keys: &Keys, claims: Value, omitted: &[&str]) -> String {
     let mut header = Header::new(Algorithm::RS256);

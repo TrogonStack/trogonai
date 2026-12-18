@@ -3,12 +3,12 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use http::{
-    HeaderMap, HeaderValue,
-    header::{CACHE_CONTROL, ORIGIN},
+    HeaderMap, HeaderValue, StatusCode,
+    header::{CACHE_CONTROL, ORIGIN, RETRY_AFTER},
 };
 use serde::Serialize;
 
-use super::{PublicUrl, SessionId, SessionIdentity};
+use super::{PublicUrl, SessionId, SessionIdentity, constants::UNAVAILABLE_RETRY_AFTER_SECS};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +34,14 @@ pub(super) fn session_response(id: &SessionId, identity: SessionIdentity, manage
         })
         .into_response(),
     )
+}
+
+pub(super) fn unavailable() -> Response {
+    let mut response = no_store(StatusCode::SERVICE_UNAVAILABLE.into_response());
+    response
+        .headers_mut()
+        .insert(RETRY_AFTER, HeaderValue::from_static(UNAVAILABLE_RETRY_AFTER_SECS));
+    response
 }
 
 pub(super) fn no_store(mut response: Response) -> Response {

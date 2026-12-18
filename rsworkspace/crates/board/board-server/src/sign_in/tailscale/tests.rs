@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     Gateway,
     auth::TenantAuthority,
-    sign_in::{BrowserAccess, SignInConfigError, constants::*},
+    sign_in::{BrowserAccess, SignInConfigError, constants::*, tests::signed_bearer},
 };
 use a2a_auth_callout::credentials::oidc::JwksOidcVerifier;
 use axum::{Json, extract::Query, routing::post};
@@ -10,10 +10,15 @@ use axum_server::tls_rustls::RustlsConfig;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use board_runtime::{Store, test_support::Server};
 use http::{HeaderValue, header};
+use jsonwebtoken::jwk::JwkSet;
 use rcgen::PublicKeyData as _;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use tokio::net::{TcpListener, UnixListener};
+use tokio::{
+    net::{TcpListener, UnixListener},
+    task::JoinHandle,
+    time::timeout,
+};
 use trogon_std::env::InMemoryEnv;
 
 const HOST: &str = "board.example.ts.net";
@@ -29,6 +34,7 @@ fn tailscale_requires_explicit_exclusive_configuration() {
     for origin in [
         "http://localhost",
         "https://example.org",
+        "https://board.example.ts.net:8443",
         "https://example.ts.net/board",
     ] {
         env.set(PUBLIC_URL, origin);
@@ -104,7 +110,12 @@ struct Fixture {
 }
 
 async fn start() -> Fixture {
-    let nats = Server::start().await;
+    let (fixture, pending) = start_with(Server::start().await, JwkSet { keys: vec![] }).await;
+    timeout(Duration::from_secs(10), pending).await.unwrap().unwrap();
+    fixture
+}
+
+async fn start_with(nats: Server, jwks: JwkSet) -> (Fixture, JoinHandle<()>) {
     let jetstream = nats.jetstream().await;
     let directory = tempfile::tempdir().unwrap();
     let socket = directory.path().join("tailscaled.sock");
@@ -114,9 +125,8 @@ async fn start() -> Fixture {
     let graph = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", graph.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(graph, Router::new().fallback(post(permissions))).await });
-    let open = |issuer: &'static str| {
-        TailscaleSignIn::open(
-            &jetstream,
+    let prepare = |issuer: &str| {
+        TailscaleSignIn::prepare(
             PublicUrl::parse(ORIGIN).unwrap(),
             socket.clone(),
             SessionLifetime::default(),
@@ -129,17 +139,15 @@ async fn start() -> Fixture {
         "https://issuer.different.ts.net",
         "https://localhost/issuer.example.ts.net",
     ] {
-        assert!(open(issuer).await.is_err());
+        assert!(prepare(issuer).is_err());
     }
-    let sign_in = Arc::new(open(ISSUER).await.unwrap());
-    let verifier = JwksOidcVerifier::with_static_jwks(
-        OidcIssuerUrl::parse(ISSUER).unwrap(),
-        vec!["board".into()],
-        jsonwebtoken::jwk::JwkSet { keys: vec![] },
-    );
+    let sign_in = Arc::new(prepare(ISSUER).unwrap());
+    let pending = tokio::spawn(sign_in.clone().run(jetstream.clone()));
+    let verifier =
+        JwksOidcVerifier::with_static_jwks(OidcIssuerUrl::parse(ISSUER).unwrap(), vec!["board".into()], jwks);
     let auth = TenantAuthority::with_verifier(Arc::new(verifier), TENANT, &endpoint, String::from("fixture"))
         .unwrap()
-        .with_browser_sessions(sign_in.sessions().clone());
+        .with_tailscale_sign_in(sign_in.clone());
     let gateway = Gateway {
         store: Store::open(jetstream).await.unwrap().with_tenant_id(TENANT),
         auth: Arc::new(auth),
@@ -178,13 +186,72 @@ async fn start() -> Fixture {
     let base = format!("http://{}", listener.local_addr().unwrap());
     let service = app.clone().into_make_service_with_connect_info::<SocketAddr>();
     tokio::spawn(async move { axum::serve(listener, service).await });
-    Fixture {
-        _server: nats,
-        _directory: directory,
-        daemon: daemon.abort_handle(),
-        base,
-        app,
+    (
+        Fixture {
+            _server: nats,
+            _directory: directory,
+            daemon: daemon.abort_handle(),
+            base,
+            app,
+        },
+        pending,
+    )
+}
+
+#[tokio::test]
+async fn tailscale_keeps_bearer_access_while_browser_sessions_recover() {
+    let nats = Server::start().await;
+    let jetstream = nats.jetstream().await;
+    jetstream
+        .create_key_value(async_nats::jetstream::kv::Config {
+            bucket: SESSIONS_BUCKET.into(),
+            history: 1,
+            max_age: Duration::from_secs(60),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(BrowserSessions::open(&jetstream, ORIGIN, TENANT).await.is_err());
+    let (jwks, bearer) = signed_bearer(ISSUER, "userid:42");
+    let (fixture, pending) = start_with(nats, jwks).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let get = |path: &str| client.get(format!("{}{path}", fixture.base));
+    let session = || get(SESSION_PATH).headers(forwarded("100.64.0.1", "alice"));
+    let read = || {
+        get("/v1/boards")
+            .headers(forwarded("100.64.0.1", "alice"))
+            .header(COOKIE, format!("{SESSION_COOKIE}=old"))
+    };
+    assert_eq!(get("/healthz").send().await.unwrap().status(), StatusCode::OK);
+    let tagged = get(SESSION_PATH)
+        .headers(forwarded("100.64.0.3", "alice"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(tagged.status(), StatusCode::FORBIDDEN);
+    for response in [session().send().await.unwrap(), read().send().await.unwrap()] {
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response.headers().get(header::RETRY_AFTER),
+            Some(&HeaderValue::from_static("5"))
+        );
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert!(!response.headers().contains_key(SET_COOKIE));
     }
+    assert_eq!(
+        read().bearer_auth(&bearer).send().await.unwrap().status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        read().bearer_auth("invalid").send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(!pending.is_finished());
+    jetstream.delete_key_value(SESSIONS_BUCKET).await.unwrap();
+    timeout(Duration::from_secs(10), pending).await.unwrap().unwrap();
+    let recovered = session().send().await.unwrap();
+    assert_eq!(recovered.status(), StatusCode::OK);
+    assert!(recovered.headers().contains_key(SET_COOKIE));
 }
 
 #[tokio::test]

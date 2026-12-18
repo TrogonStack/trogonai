@@ -113,6 +113,8 @@ pub struct TenantAuthority {
 enum SessionSource {
     Ready(Box<BrowserSessions>),
     SignIn(SignInReadiness),
+    #[cfg(unix)]
+    Tailscale(Arc<crate::sign_in::TailscaleSignIn>),
 }
 
 #[derive(Deserialize)]
@@ -175,6 +177,14 @@ impl TenantAuthority {
     pub fn with_browser_sign_in(self, sign_in: SignInReadiness) -> Self {
         Self {
             sessions: Some(SessionSource::SignIn(sign_in)),
+            ..self
+        }
+    }
+
+    #[cfg(unix)]
+    pub fn with_tailscale_sign_in(self, sign_in: Arc<crate::sign_in::TailscaleSignIn>) -> Self {
+        Self {
+            sessions: Some(SessionSource::Tailscale(sign_in)),
             ..self
         }
     }
@@ -313,11 +323,12 @@ impl Authority for TenantAuthority {
         let unauthenticated = || ConnectError::new(ErrorCode::Unauthenticated, "browser session expired or unknown");
         let sessions = match &self.sessions {
             None => return Err(unauthenticated()),
-            Some(SessionSource::Ready(sessions)) => sessions,
-            Some(SessionSource::SignIn(sign_in)) => sign_in
-                .sessions()
-                .ok_or_else(|| ConnectError::new(ErrorCode::Unavailable, "browser sign-in unavailable"))?,
-        };
+            Some(SessionSource::Ready(sessions)) => Some(sessions.as_ref()),
+            Some(SessionSource::SignIn(sign_in)) => sign_in.sessions(),
+            #[cfg(unix)]
+            Some(SessionSource::Tailscale(sign_in)) => sign_in.sessions(),
+        }
+        .ok_or_else(|| ConnectError::new(ErrorCode::Unavailable, "browser sign-in unavailable"))?;
         let identity = sessions
             .resolve(session)
             .await
