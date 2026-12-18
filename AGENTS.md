@@ -24,8 +24,11 @@ tests as ignored; the pull request job sets `TROGONAI_REQUIRE_TOOL_COMPONENTS=1`
 which fails the build instead.
 
 The real-bubblewrap tests in `trogon-sandbox-subprocess-worker` skip with a message
-when `bwrap` is not on `PATH`. Set `TROGONAI_REQUIRE_BWRAP=1` to make that a
-failure, so a run meant to exercise the sandbox cannot pass without doing so.
+when `bwrap`, `python3` or (in the guest) `curl` is missing. Set `TROGONAI_REQUIRE_BWRAP=1`
+to make that a failure, so a run meant to exercise the sandbox cannot pass without
+doing so. CI sets it in the "Real-bubblewrap tests" job of `ci-sandbox-conformance.yml`
+(`ci:full` on a pull request). The shared bench box's builder image has no bubblewrap:
+run these tests there with `--host-native`, not in the builder container.
 
 When an experiment or benchmark compares conditions, follow the
 [run controlled experiments](.agents/skills/run-controlled-experiments/SKILL.md)
