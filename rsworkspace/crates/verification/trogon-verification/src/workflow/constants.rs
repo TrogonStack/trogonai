@@ -1,0 +1,9 @@
+pub(super) const CHANGE: &str = "scheduler-change";
+pub(super) const TARGET: &str = "scheduler";
+pub(super) const RELEASE: &str = "scheduler-release";
+pub(super) const RESUME: &str = "rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/resume_schedule.rs";
+pub(super) const BOARD: &str = "scheduler-board";
+pub(super) const BUILD: &str = "scheduler-build";
+pub(super) const INSTALL: &str = "scheduler-install";
+pub(super) const ROUTE: &str = "scheduler-route";
+pub(super) const HALT: &str = "scheduler-halt";

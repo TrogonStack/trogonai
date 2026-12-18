@@ -25,6 +25,8 @@ pub enum OutputFormat {
     Human,
     /// Test Anything Protocol, for a CI collector.
     Tap,
+    /// Reserve stdout for a caller’s structured result. Failures still go to stderr.
+    Quiet,
 }
 
 impl FromStr for OutputFormat {
@@ -120,7 +122,7 @@ pub fn run_suite(wasm_bytes: &[u8], suite: &Suite, format: OutputFormat, strictn
             Ok(()) => {
                 if matches!(format, OutputFormat::Tap) {
                     println!("ok {} - {}", suite.suite, scenario.name);
-                } else {
+                } else if matches!(format, OutputFormat::Human) {
                     println!("PASS {}", scenario.name);
                 }
             }
