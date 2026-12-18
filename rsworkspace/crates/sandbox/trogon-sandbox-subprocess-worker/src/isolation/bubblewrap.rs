@@ -646,12 +646,17 @@ impl BubblewrapBackend {
         };
 
         let init = self.guest_init.as_deref().map(InitWiring::open).transpose()?;
-        // The host view shows the host's own `/etc`, records included.
+        // The host view shows the host's own `/etc`, records included. Otherwise
+        // the policy decides which records are readable.
         let accounts = match &self.host_view {
             Some(_) => None,
             None => {
                 let (uid, gid) = sandbox_identity(spec)?;
-                Some(AccountFiles::open(uid, gid, &spec.workspace_sandbox_path)?)
+                let accounts = AccountFiles::open(uid, gid, &spec.workspace_sandbox_path)?;
+                Some(match &fs_policy {
+                    Some(policy) => accounts.readable_under(policy),
+                    None => accounts,
+                })
             }
         };
         let mut observer = None;
