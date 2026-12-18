@@ -798,8 +798,8 @@ fn a_version_two_prompt_refused_before_acceptance_leaves_its_key_free_to_run_aga
     );
     let admission = block_on(policy.admit(&operation.id, operation.fingerprint)).expect("the policy answers");
     assert!(
-        matches!(admission, trogonai_harness_contracts::ExecutionAdmission::Resume),
-        "nothing was recorded, so the same prompt runs again: {admission:?}"
+        matches!(admission, trogonai_harness_contracts::ExecutionAdmission::Execute),
+        "the refusal never admitted the key, so the same prompt runs as a first attempt: {admission:?}"
     );
 }
 
@@ -1277,4 +1277,178 @@ fn a_new_prompt_keeps_the_turn_a_crash_left_behind_and_the_call_it_was_running()
         matches!(&turns[0], HistoryTurn::Interrupted(turn) if turn.user.text == "what was interrupted"),
         "{turns:#?}"
     );
+}
+
+/// [`connection`], with a journal attached to the session it opens.
+fn journaled_connection(
+    version: ProtocolVersion,
+    provider: Arc<dyn StreamProvider>,
+) -> (
+    ServerState<OfflineTransport>,
+    Collected,
+    Rc<dyn SessionBackend<OfflineTransport>>,
+) {
+    let sink = Collected::default();
+    let mut host = fixture::server_host();
+    host.home = Some(home());
+    host.entropy = fixture::distinct_entropy();
+    let store = Arc::new(trogonai_harness_host::memory::MemoryJournalStore::with_clock(
+        host.clock.clone(),
+    ));
+    let config = fixture::launch_config()
+        .with_stream_provider(provider)
+        .with_allow_native_tools(true);
+    let mut state = ServerState::new(config, Box::new(sink.clone()), host);
+    {
+        let mut connection = state.connection.borrow_mut();
+        connection.initialized = true;
+        connection.protocol_version = version;
+        connection.workspace_root = Some(WorkspaceRoot::new("/work/project").expect("valid workspace root"));
+        connection.api_key = Some(Credential::new("rust-fixture-key").expect("valid credential"));
+        connection.selected_model = Some(ModelId::new("gpt-4").expect("valid model id"));
+        connection.configured_model = Some(ModelId::new("gpt-4").expect("valid model id"));
+    }
+    let backend: Rc<dyn SessionBackend<OfflineTransport>> = Rc::new(backend().with_journal(store));
+    send(&mut state, &backend, &request(1, "session/new", json!({})));
+    assert!(
+        state
+            .active_session
+            .as_ref()
+            .expect("a session is open")
+            .journal
+            .is_attached(),
+        "the session keeps a journal"
+    );
+    (state, sink, backend)
+}
+
+/// How many inputs the active session's journal has recorded.
+fn journaled_inputs(state: &ServerState<OfflineTransport>) -> usize {
+    let journal = &state.active_session.as_ref().expect("a session is open").journal;
+    block_on(journal.state()).expect("the journal is open").inputs().len()
+}
+
+fn oversized_image() -> Value {
+    let bytes = vec![0_u8; trogonai_harness_images::badge::MAX_IMAGE_BYTES + 1];
+    json!({"type": "image", "data": trogonai_harness_text::base64::encode(&bytes), "mimeType": "image/png"})
+}
+
+#[test]
+fn a_refused_prompt_on_a_journaled_session_leaves_no_input_and_no_operation() {
+    let refusals = [
+        (ProtocolVersion::V1, "no block", json!([])),
+        (ProtocolVersion::V2, "no block", json!([])),
+        (
+            ProtocolVersion::V1,
+            "only whitespace",
+            json!([{"type": "text", "text": "  \n "}]),
+        ),
+        (
+            ProtocolVersion::V2,
+            "only whitespace",
+            json!([{"type": "text", "text": "  "}]),
+        ),
+        (
+            ProtocolVersion::V1,
+            "an image that is not base64",
+            json!([{"type": "image", "data": "not-base64", "mimeType": "image/png"}]),
+        ),
+        (
+            ProtocolVersion::V2,
+            "an image with no data",
+            json!([{"type": "image", "data": "", "mimeType": "image/png"}]),
+        ),
+        (ProtocolVersion::V1, "an oversized image", json!([oversized_image()])),
+        (
+            ProtocolVersion::V2,
+            "a block the agent did not advertise",
+            json!([{"type": "audio", "data": "AAAA", "mimeType": "audio/wav"}]),
+        ),
+    ];
+    for (version, what, blocks) in refusals {
+        let provider = Arc::new(CountsRequests::default());
+        let (mut state, sink, backend) = journaled_connection(version, provider.clone());
+        let meta = json!({"trogonai": {"operationId": "op-1"}});
+
+        let frames = prompt_with(&mut state, &sink, &backend, blocks, meta.clone());
+
+        let answers = answers_to_prompt(&frames);
+        assert_eq!(answers.len(), 1, "{version:?} {what}: {frames:#?}");
+        assert_eq!(
+            answers[0]["error"]["code"],
+            error_code::INVALID_PARAMS,
+            "{version:?} {what}: {frames:#?}"
+        );
+        assert_eq!(journaled_inputs(&state), 0, "{version:?} {what}: nothing was journaled");
+        assert_eq!(provider.requests.load(Ordering::SeqCst), 0, "{version:?} {what}");
+
+        // Had the refusal admitted the operation, a different prompt under
+        // the same id would be told the id was already used.
+        let frames = prompt_with(
+            &mut state,
+            &sink,
+            &backend,
+            json!([{"type": "text", "text": "hello"}]),
+            meta,
+        );
+        let answers = answers_to_prompt(&frames);
+        assert!(answers[0]["error"].is_null(), "{version:?} {what}: {frames:#?}");
+        assert_eq!(
+            journaled_inputs(&state),
+            1,
+            "{version:?} {what}: the next prompt is journaled"
+        );
+        assert_eq!(provider.requests.load(Ordering::SeqCst), 1, "{version:?} {what}");
+    }
+}
+
+#[test]
+fn an_image_a_journaled_session_cannot_snapshot_is_refused_before_it_is_journaled_or_admitted() {
+    let provider = Arc::new(CountsRequests::default());
+    let (mut state, sink, backend) = journaled_connection(ProtocolVersion::V1, provider.clone());
+    let meta = json!({"trogonai": {"operationId": "op-1"}});
+    let read_only = trogonai_harness_session::store::SessionStore::new(
+        trogonai_harness_session::root::SessionsRoot::over(
+            trogonai_harness_host::private_state::PrivateStore::new(
+                trogonai_harness_host::private_state::memory::MemoryPrivateDir::with_mode(
+                    trogonai_harness_host::Mode::PRIVATE_DIR,
+                ),
+            ),
+            "/profile/sessions",
+            trogonai_harness_session::log_markers::OpenMode::ReadOnly,
+        ),
+        trogonai_harness_session::WorkspaceRoot::new("/work/project").expect("a session workspace root"),
+        Arc::new(Settings),
+    );
+    let session = state.active_session.as_mut().expect("a session is open");
+    let writable = session.store.replace(Rc::new(read_only));
+
+    let frames = prompt_with(
+        &mut state,
+        &sink,
+        &backend,
+        json!([{"type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png"}]),
+        meta.clone(),
+    );
+
+    let answers = answers_to_prompt(&frames);
+    assert_eq!(answers.len(), 1, "{frames:#?}");
+    assert_eq!(answers[0]["error"]["code"], error_code::INVALID_PARAMS, "{frames:#?}");
+    assert_eq!(
+        answers[0]["error"]["message"],
+        "Image prompt blocks are not supported in this runtime"
+    );
+    assert_eq!(journaled_inputs(&state), 0, "nothing was journaled");
+    assert_eq!(provider.requests.load(Ordering::SeqCst), 0);
+
+    state.active_session.as_mut().expect("a session is open").store = writable;
+    let frames = prompt_with(
+        &mut state,
+        &sink,
+        &backend,
+        json!([{"type": "text", "text": "hello"}]),
+        meta,
+    );
+    assert!(answers_to_prompt(&frames)[0]["error"].is_null(), "{frames:#?}");
+    assert_eq!(journaled_inputs(&state), 1);
 }
