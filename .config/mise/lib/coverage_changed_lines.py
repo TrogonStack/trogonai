@@ -88,24 +88,30 @@ def evaluate(changed, measured):
     return total, uncovered
 
 
-def git_diff(base, head):
+def git_diff(base, head, cwd=None):
     return subprocess.run(
         # header_path decodes only fully escaped names, so the setting is pinned.
-        ['git', '-c', 'core.quotePath=true', 'diff', '--no-color', '--no-ext-diff', '--unified=0', '--find-renames', base, head, '--', '*.rs'],
-        check=True, capture_output=True, text=True,
+        # No external diff or textconv driver runs, so the diff is plain data.
+        ['git', '-c', 'core.quotePath=true', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=0', '--find-renames',
+         base, head, '--', '*.rs'],
+        cwd=cwd, check=True, capture_output=True, text=True, timeout=120,
     ).stdout
 
 
-def summary(total, uncovered, waived):
-    covered = total - len(uncovered)
+def summary(total, uncovered, waived, missed=None, item=lambda path, number: f'`{path}:{number}`'):
+    """Describe the result in Markdown. `uncovered` may be a bounded prefix of
+    `missed` lines; `item` renders one line, so a caller can escape it."""
+    missed = len(uncovered) if missed is None else missed
     lines = ['### Coverage of changed lines', '']
     if not total:
         lines.append('No changed line is a measured statement.')
     else:
-        lines.append(f'{covered} of {total} changed statements are covered.')
-    if uncovered:
+        lines.append(f'{total - missed} of {total} changed statements are covered.')
+    if missed:
         lines += ['', 'Not covered by any test:', '']
-        lines += [f'- `{path}:{number}`' for path, number in uncovered]
+        lines += [f'- {item(path, number)}' for path, number in uncovered]
+        if missed > len(uncovered):
+            lines.append(f'- and {missed - len(uncovered)} more')
         if waived:
             lines += ['', 'The `rust:coverage-baseline-reset` label waives this gate.']
     return '\n'.join(lines) + '\n'
