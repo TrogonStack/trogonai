@@ -156,7 +156,7 @@ class SignedRelease(unittest.TestCase):
         self.post("/api/scheduler/route", pin, 204)
         self.post("/api/scheduler/route", dict(pin, generation=2), 409)
         if self.providers:
-            view = self.wait(lambda v: len(v["reports"]) == 2, 1200)
+            view = self.wait(lambda v: len(v["reports"]) == 2 and (self.session / "reports/finished").is_file(), 1200)
             self.assertEqual({r["provider"] for r in view["reports"]}, {"wasmcloud", "kubernetes"})
             for report in view["reports"]:
                 self.assertTrue(report["cleaned"] and report["result"] and report["comparison"]["routed"])

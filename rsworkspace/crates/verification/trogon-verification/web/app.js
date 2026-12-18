@@ -479,11 +479,22 @@ function runtime() {
 }
 let evidence,
   readingEvidence = false;
+function pinnedEvidence() {
+  return Object.entries(view.proof.claims)
+    .filter(([id]) => view.claims[id])
+    .map(([id, claim]) =>
+      panel(
+        "Pinned evidence · " + escape(id),
+        `<div class="body">${requirement(id)}</div>`,
+        badge(claim.reusable ? "reusable" : claim.status),
+      ),
+    )
+    .join("");
+}
+
 async function loadEvidence() {
   if (view.mode === "observe") {
-    $("content").innerHTML = empty(
-      "Open a claim for pinned evidence. No local producer directory configured.",
-    );
+    $("content").innerHTML = pinnedEvidence() || empty("No claim has requested evidence yet.");
     return;
   }
   if (readingEvidence) return;
@@ -503,15 +514,17 @@ async function loadEvidence() {
         r.status,
       ]);
       $("content").innerHTML =
+        pinnedEvidence() +
         panel("Local producer receipts", rows(entries), badge("Advisory", "")) +
-        "<p>Current means the recorded direct inputs match. Check each producer’s scope before relying on a result.</p>" +
+        "<p>Local receipts describe this checkout. Each claim above retains the evidence selected for that release.</p>" +
         (evidence.truncated
           ? '<p class="bad">Inspection limit reached. Some data is unavailable.</p>'
           : "");
     }
   } catch {
     if (page() === "evidence")
-      $("content").innerHTML = empty("Could not inspect local evidence. Refresh to retry.");
+      $("content").innerHTML =
+        pinnedEvidence() + empty("Could not inspect local evidence. Refresh to retry.");
   } finally {
     readingEvidence = false;
   }

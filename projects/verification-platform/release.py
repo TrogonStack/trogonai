@@ -47,7 +47,8 @@ def signed_review(session, progress, env, verify):
     content = progress["review"].encode()
     document = json.loads(content)
     name = document["command"]["id"]
-    require(re.fullmatch("wf-[a-z-]+", name), "Unexpected review ID")
+    require(re.fullmatch("wf-[a-z-]+", name) and type(document["head"]) is int and document["head"] > 0
+            and document["role"] == role and document["actor"] == progress["reviewer"], "Unexpected review request")
     path = session / "reviews" / f"{name}-{document['head']}.json"
     if not path.exists():
         record(path, content)
@@ -96,7 +97,8 @@ def available(view, project, incarnation):
         return False
     step = view.get("progress") or {}
     return (view["incarnation"] == incarnation and not view["busy"] and not view["withdrawn"]
-            and step.get("position") == view["position"] and not any(r["held"] for r in view["lifecycle"]))
+            and step.get("position") == view["position"] and not any(r["held"] for r in view["lifecycle"])
+            and bool(view["receipts"]) and not view["receipts"][-1]["refusal"])
 
 
 def operate(args, env, verify, incarnation, children):
@@ -144,6 +146,7 @@ def operate(args, env, verify, incarnation, children):
                             REPORT_TARGET_ROOT=str(session / "target"), REPORT_ROUTE_PORT=str(args.port),
                             REPORT_ARCHIVE_DIR=str(reports))
             run(["bash", ADAPTER / "report-live.sh", "both"], env=provider)
+            record(reports / "finished", b"completed")
             print("Provider receipts saved", flush=True)
             continue
         else:
