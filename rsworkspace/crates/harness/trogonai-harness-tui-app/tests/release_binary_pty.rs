@@ -536,6 +536,17 @@ fn read_master_until_with_prefix(
     collected
 }
 
+/// Waits for the event a test asserts about. The "MCP reloaded." notice cannot stand in for it: the TUI
+/// repaints earlier notices, so the text can match output from a previous reload while the next one is
+/// still connecting.
+fn wait_for_count(what: &str, expected: usize, read: impl Fn() -> usize) {
+    let deadline = Instant::now() + CHILD_TIMEOUT;
+    while read() < expected && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(read(), expected, "{what}");
+}
+
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len().max(1)).any(|window| window == needle)
 }
@@ -2197,30 +2208,30 @@ fn native_workspace_mcp_reload_preserves_profile_sessions_and_saved_trust() {
     std::fs::write(&workspace_path, workspace_configuration.to_string()).unwrap();
     terminal.submit("/mcp reload");
     terminal.until("MCP reloaded.");
+    wait_for_count("the reload retires the replaced workspace connection", 1, || {
+        workspace.deletes()
+    });
+    wait_for_count("the reload connects the replacement", 1, || {
+        replacement.initializations()
+    });
     assert_eq!(primary.initializations(), 1);
     assert_eq!(primary.deletes(), 0);
-    assert_eq!(workspace.deletes(), 1);
-    assert_eq!(replacement.initializations(), 1);
     settings["workspaces"][&workspace_key]["enabledMcpjsonServers"] = serde_json::json!([]);
     std::fs::write(&settings_path, settings.to_string()).unwrap();
     terminal.submit("/mcp reload");
     terminal.until("MCP reloaded.");
-    assert_eq!(
-        replacement.deletes(),
-        1,
-        "saved trust withdrawal retires the approved connection"
-    );
+    wait_for_count("saved trust withdrawal retires the approved connection", 1, || {
+        replacement.deletes()
+    });
     assert_eq!(replacement.initializations(), 1, "pending authority cannot reconnect");
     assert_eq!(primary.initializations(), 1);
     settings["workspaces"][&workspace_key]["enabledMcpjsonServers"] = serde_json::json!(["workspace"]);
     std::fs::write(&settings_path, settings.to_string()).unwrap();
     terminal.submit("/mcp reload");
     terminal.until("MCP reloaded.");
-    assert_eq!(
-        replacement.initializations(),
-        2,
-        "explicit reapproval grants a fresh connection"
-    );
+    wait_for_count("explicit reapproval grants a fresh connection", 2, || {
+        replacement.initializations()
+    });
     assert_eq!(primary.initializations(), 1);
     assert_eq!(workspace.initializations(), 1, "unapproved siblings never initialized");
     terminal.finish();
