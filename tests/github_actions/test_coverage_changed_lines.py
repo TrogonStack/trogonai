@@ -93,11 +93,28 @@ class BlindSpotTest(unittest.TestCase):
         self.assertEqual(gate.unmeasured(changed, {'rsworkspace/a/src/lib.rs': {1: 0}}, 'rsworkspace'),
                          ['rsworkspace/a/src/tests/unit.rs', 'rsworkspace/a/src/windows_serve.rs', 'rsworkspace/new/src/lib.rs'])
 
-    def test_compares_only_files_unchanged_in_crates_main_left_alone(self):
+    def test_compares_only_files_in_crates_main_left_alone(self):
         paths = ['rsworkspace/a/src/lib.rs', 'rsworkspace/a/src/edited.rs', 'rsworkspace/b/src/lib.rs', 'rsworkspace/c/src/lib.rs']
-        changed = ['rsworkspace/a/src/edited.rs', 'rsworkspace/Cargo.lock', 'rsworkspace/b/tests/it.rs']
         drift = ['rsworkspace/Cargo.lock', 'rsworkspace/b/tests/it.rs']
-        self.assertEqual(gate.comparable(paths, changed, drift), {'rsworkspace/a/src/lib.rs', 'rsworkspace/c/src/lib.rs'})
+        self.assertEqual(gate.comparable(paths, drift),
+                         {'rsworkspace/a/src/lib.rs', 'rsworkspace/a/src/edited.rs', 'rsworkspace/c/src/lib.rs'})
+
+    def test_maps_old_lines_through_the_edits_around_them(self):
+        diff = ('diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n'
+                '@@ -0,0 +1,2 @@\n+new\n+new\n'          # two lines inserted at the top
+                '@@ -3 +5 @@\n--- old\n++++ new\n'       # line 3 rewritten, bodies that look like headers
+                '@@ -6,2 +7,0 @@\n-gone\n-gone\n'        # lines 6 and 7 deleted
+                'diff --git a/y.rs b/y.rs\n--- a/y.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-y\n'
+                'diff --git a/z.rs b/z.rs\n--- /dev/null\n+++ b/z.rs\n@@ -0,0 +1 @@\n+z\n')
+        moves = gate.moved_lines(diff)
+        self.assertEqual(moves.keys(), {'x.rs'})
+        self.assertEqual([moves['x.rs'](n) for n in range(1, 10)], [3, 4, None, 6, 7, None, None, 8, 9])
+
+    def test_compares_untouched_lines_of_an_edited_file_at_their_new_numbers(self):
+        move = gate.moved_lines('--- a/a.rs\n+++ b/a.rs\n@@ -1 +1,3 @@\n-x\n+x\n+y\n+z\n')
+        baseline = {'a.rs': {1: 1, 2: 1, 3: 1}}
+        current = {'a.rs': {1: 0, 2: 0, 3: 0, 4: 1, 5: 0}}
+        self.assertEqual(gate.coverage_drops(baseline, current, {'a.rs'}, move), [('a.rs', 1)])
 
     def test_counts_lines_main_covered_that_are_now_uncovered(self):
         baseline = {'a.rs': {1: 2, 2: 1, 3: 0}, 'gone.rs': {1: 1, 2: 1, 3: 1}, 'same.rs': {1: 1}}
@@ -205,10 +222,12 @@ class TaskTest(unittest.TestCase):
         self.assertIn('not in the coverage report', result.stdout)
         self.assertIn('- `rsworkspace/crates/a/src/windows_serve.rs`', result.stdout)
 
-    def drop_fixture(self, drift=False):
-        """Commit main with a tested 40-statement file, then a change that deletes its tests."""
+    def drop_fixture(self, drift=False, edit=None):
+        """Commit main with a tested 40-statement file, then a change that deletes its
+        tests; `edit` rewrites the file's text in that same change."""
         big = self.repo / 'rsworkspace/crates/a/src/big.rs'
-        big.write_text(''.join(f'fn f{i}() {{}}\n' for i in range(40)))
+        body = ''.join(f'fn f{i}() {{}}\n' for i in range(40))
+        big.write_text(body)
         (self.repo / 'rsworkspace/crates/a/src/big_tests.rs').write_text('#[test]\nfn t() {}\n')
         git(self.repo, 'add', '.')
         git(self.repo, 'commit', '--quiet', '-m', 'main')
@@ -222,6 +241,9 @@ class TaskTest(unittest.TestCase):
             git(self.repo, 'commit', '--quiet', '-m', 'later main')
         base = git(self.repo, 'rev-parse', 'HEAD')
         git(self.repo, 'rm', '--quiet', 'rsworkspace/crates/a/src/big_tests.rs')
+        if edit:
+            big.write_text(edit(body))
+            git(self.repo, 'add', '.')
         git(self.repo, 'commit', '--quiet', '-m', 'delete tests')
         report = Path(self.temporary.name) / 'main.xml'
         report.write_text(cobertura({'crates/a/src/big.rs': {n: 1 for n in range(1, 41)}}))
@@ -247,7 +269,47 @@ class TaskTest(unittest.TestCase):
         base, baseline = self.drop_fixture()
         result = self.run_task(self.big_report(25), *baseline, base=base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('No unchanged file lost more than 25 covered lines against main (at most 25 in one file).', result.stdout)
+        self.assertIn('No file lost more than 25 covered lines against main, nor all files more than 50 (at most 25 in one file, 25 in all).', result.stdout)
+
+    def test_fails_when_an_edited_file_loses_coverage_on_lines_the_edit_left_alone(self):
+        # The change rewrites f0 and deletes the tests that covered the rest of the file.
+        base, baseline = self.drop_fixture(edit=lambda body: body.replace('fn f0() {}', 'fn f0() { changed(); }'))
+        result = self.run_task(self.big_report(40), *baseline, base=base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('- `rsworkspace/crates/a/src/big.rs`: 39 lines', result.stdout)
+
+    def test_an_edited_file_is_compared_at_its_lines_new_numbers(self):
+        # 30 new lines on top move main's 40 covered lines to 31..70, where they stay covered.
+        base, baseline = self.drop_fixture(edit=lambda body: '// new\n' * 30 + body)
+        result = self.run_task({'crates/a/src/big.rs': {n: 1 for n in range(31, 71)}}, *baseline, base=base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('No file lost more than 25 covered lines', result.stdout)
+
+    def test_an_edited_file_deleted_by_the_change_is_not_compared(self):
+        base, baseline = self.drop_fixture(edit=lambda body: '')
+        git(self.repo, 'rm', '--quiet', 'rsworkspace/crates/a/src/big.rs')
+        git(self.repo, 'commit', '--quiet', '-m', 'delete big.rs')
+        result = self.run_task({'crates/a/src/lib.rs': {2: 1}}, *baseline, base=base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_fails_when_losses_spread_over_files_add_up_beyond_noise(self):
+        base, baseline = self.drop_fixture()
+        report = Path(baseline[1])
+        files = {f'crates/a/src/f{n}.rs': {n: 1 for n in range(1, 21)} for n in range(3)}
+        report.write_text(cobertura({'crates/a/src/big.rs': {n: 1 for n in range(1, 41)}, **files}))
+        manifest = json.loads(Path(baseline[3]).read_text())
+        manifest['sources'].update({f'rsworkspace/{name}': {} for name in files})
+        Path(baseline[3]).write_text(json.dumps(manifest))
+        # 17 lines lost in each of three files: none beyond 25, 51 in all.
+        current = {name: {n: int(n > 17) for n in range(1, 21)} for name in files}
+        result = self.run_task({**self.big_report(0), **current}, *baseline, base=base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('51 lines main covered, on lines this change leaves alone, are no longer covered', result.stdout)
+        self.assertIn('- `rsworkspace/crates/a/src/f0.rs`: 17 lines', result.stdout)
+        result = self.run_task({**self.big_report(0), **current, 'crates/a/src/f2.rs': {n: 1 for n in range(1, 21)}},
+                               *baseline, base=base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('(at most 17 in one file, 34 in all)', result.stdout)
 
     def test_a_file_dropped_from_the_report_lost_all_its_coverage(self):
         base, baseline = self.drop_fixture()
@@ -259,7 +321,7 @@ class TaskTest(unittest.TestCase):
         base, baseline = self.drop_fixture(drift=True)
         result = self.run_task(self.big_report(40), *baseline, base=base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('No unchanged file lost more than 25', result.stdout)
+        self.assertIn('No file lost more than 25', result.stdout)
 
     def test_an_unreadable_baseline_skips_the_check(self):
         base, baseline = self.drop_fixture()

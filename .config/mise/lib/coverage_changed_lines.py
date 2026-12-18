@@ -15,10 +15,12 @@ them at all.
 Changed lines miss one regression: a pull request that deletes or weakens tests
 loses coverage on lines it never touches. Given main's stored report, the gate
 also counts, per file, the lines main covered that the pull request's run no
-longer covers. Only files whose content is the same in both runs and whose
-crate main did not change since its report are compared. Consecutive main runs
-lose at most 14 covered lines in such a file (the median is 0), so a file
-losing more than DROP_LIMIT lines fails.
+longer covers. Only files whose crate main did not change since its report
+are compared, and in a file the pull request edits only the lines it leaves
+alone, mapped through the diff to their new numbers: tests deleted from a file
+the pull request also edits still count. Consecutive main runs lose at most 14
+covered lines in such a file (the median is 0), so a file losing more than
+DROP_LIMIT lines fails, and so do more than TOTAL_DROP_LIMIT lost in all.
 """
 
 import argparse
@@ -36,10 +38,17 @@ from xml.etree import ElementTree as ET
 # The three larger losses (25, 29, 46) came from the run that restructured the
 # coverage build itself, which changed 15,671 files.
 DROP_LIMIT = 25
+# Losses spread thinly over many files pass the per-file limit. Over 90
+# consecutive main report pairs a day or less apart (1 to 935 files changed),
+# the compared files lost at most 14 covered lines in all and 3 in one edited
+# file. The three pairs 5 to 11 days apart, one of them the coverage build
+# restructure, lost hundreds; a change that large takes the reset label.
+TOTAL_DROP_LIMIT = 50
+SHOWN_DROPS = 20
 # Integration tests, benchmarks, examples and build scripts never reach the
 # coverage report, so a change to one is not a blind spot.
 NOT_MEASURED_DIRS = frozenset({'tests', 'benches', 'examples'})
-HUNK = re.compile(r'^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
+HUNK = re.compile(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
 
 
 def header_path(text):
@@ -65,11 +74,55 @@ def changed_lines(diff):
             target = header_path(line[4:])
             path = None if target == '/dev/null' else target.removeprefix('b/')
         elif match := HUNK.match(line):
-            old, start, new = (int(group) if group else 1 for group in (match.group(1), match.group(2), match.group(3)))
+            _, old, start, new = hunk_counts(match)
             body = old + new
             if path is not None and new:
                 changed.setdefault(path, set()).update(range(start, start + new))
     return changed
+
+
+def hunk_counts(match):
+    """(old start, old count, new start, new count) of a hunk header; a count git omits is 1."""
+    return tuple(int(group) if group is not None else 1 for group in match.groups())
+
+
+def moved_lines(diff):
+    """Map each file a zero-context unified diff edits to a function from its old
+    line numbers to its new ones, None for a line the diff deletes or rewrites.
+
+    A file the diff deletes is left out: it has no new lines to compare.
+    """
+    hunks = {}
+    old_path = path = None
+    body = 0
+    for line in diff.splitlines():
+        if body:
+            body -= 1
+        elif line.startswith('--- '):
+            old_path = header_path(line[4:]).removeprefix('a/')
+        elif line.startswith('+++ '):
+            target = header_path(line[4:])
+            path = None if target == '/dev/null' or old_path != target.removeprefix('b/') else old_path
+            if path is not None:
+                hunks[path] = []
+        elif match := HUNK.match(line):
+            old_start, old, _, new = hunk_counts(match)
+            body = old + new
+            if path is not None:
+                hunks[path].append((old_start, old, new))
+    return {path: mover(edits) for path, edits in hunks.items()}
+
+
+def mover(hunks):
+    def move(number):
+        shift = 0
+        for start, old, new in hunks:
+            # A pure insertion (old == 0) goes after line `start`.
+            if number < start + max(old, 1):
+                return None if old and number >= start else number + shift
+            shift += new - old
+        return number + shift
+    return move
 
 
 def statements(report, source_root, wanted=None):
@@ -133,36 +186,47 @@ def crate_dir(path):
     return head if separator else path.rsplit('/', 1)[0]
 
 
-def comparable(paths, changed, drift):
-    """Files whose lines mean the same in the baseline and the measured run.
-
-    A file in `paths` qualifies when it is not in `changed` (it differs between
-    the baseline and the measured commit) and no path in `drift` (what main
-    changed between its report and the pull request's base) lies in the file's
-    crate: main's own test changes there would show up as the pull request's loss.
-    """
+def comparable(paths, drift):
+    """Files in `paths` whose crate holds no path in `drift`, what main changed
+    between its report and the pull request's base: main's own test changes
+    there would show up as the pull request's loss."""
     dirty = set()
     for name in drift:
         parts = name.split('/')
         dirty.update('/'.join(parts[:end]) for end in range(1, len(parts)))
-    changed = set(changed)
-    return {path for path in paths if path not in changed and crate_dir(path) not in dirty}
+    return {path for path in paths if crate_dir(path) not in dirty}
 
 
 def failing_drops(drops):
-    """The drops beyond run-to-run noise."""
+    """The per-file drops beyond run-to-run noise."""
     return [row for row in drops or () if row[1] > DROP_LIMIT]
 
 
-def coverage_drops(baseline, current, paths):
+def drops_fail(drops, lost=None):
+    """Whether the drops fail the gate: one file beyond DROP_LIMIT, or `lost`
+    (every file's loss, when `drops` is a prefix of them) beyond TOTAL_DROP_LIMIT."""
+    return bool(failing_drops(drops)) or drop_total(drops, lost) > TOTAL_DROP_LIMIT
+
+
+def drop_total(drops, lost=None):
+    return sum(row[1] for row in drops or ()) if lost is None else lost
+
+
+def coverage_drops(baseline, current, paths, moves=None):
     """Return (path, lost) for each file in `paths` whose lines main covered went uncovered, most first.
 
-    A file missing from the current report lost every line main covered in it.
+    `moves` maps a file the pull request edits to its line mapping (see
+    moved_lines); only the lines it leaves alone are compared, at their new
+    numbers. A file missing from the current report lost every line main
+    covered in it.
     """
+    moves = moves or {}
     drops = []
     for path in paths:
         now = current.get(path, {})
-        lost = sum(1 for number, hits in baseline.get(path, {}).items() if hits and not now.get(number))
+        move = moves.get(path, lambda number: number)
+        lost = sum(1 for number, hits in baseline.get(path, {}).items()
+                   if hits and (moved := move(number)) is not None and not now.get(moved))
         if lost:
             drops.append((path, lost))
     return sorted(drops, key=lambda row: (-row[1], row[0]))
@@ -185,8 +249,14 @@ def baseline_drops(baseline_report, manifest, current, base, head, source_root, 
     commit = manifest.get('commit')
     if not isinstance(commit, str) or not re.fullmatch('[0-9a-f]{40}', commit):
         raise ValueError('baseline manifest has no commit')
-    paths = comparable(manifest['sources'], diff_paths(commit, head, cwd), diff_paths(commit, base, cwd))
-    return coverage_drops(statements(baseline_report, source_root, paths), current, paths)
+    paths = comparable(manifest['sources'], diff_paths(commit, base, cwd))
+    edited = paths & set(diff_paths(commit, head, cwd))
+    # An edited file is compared on the lines the edit leaves alone, so tests
+    # deleted alongside other changes to their file still count. A deleted,
+    # renamed or non-Rust file has no such lines and is skipped.
+    moves = moved_lines(git_diff(commit, head, cwd=cwd, paths=sorted(edited))) if edited else {}
+    paths -= edited - moves.keys()
+    return coverage_drops(statements(baseline_report, source_root, paths), current, paths, moves)
 
 
 def fetch_baseline(repository, storage, directory):
@@ -210,13 +280,13 @@ def fetch_baseline(repository, storage, directory):
     return files
 
 
-def git_diff(base, head, cwd=None):
-    """Diff `base` against `head`, or against the working tree when `head` is None."""
+def git_diff(base, head, cwd=None, paths=('*.rs',)):
+    """Diff the Rust files (or `paths`) of `base` against `head`, or against the working tree when `head` is None."""
     return subprocess.run(
         # header_path decodes only fully escaped names, so the setting is pinned.
         # No external diff or textconv driver runs, so the diff is plain data.
         ['git', '-c', 'core.quotePath=true', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=0', '--find-renames',
-         base, *([head] if head else []), '--', '*.rs'],
+         base, *([head] if head else []), '--', *paths],
         cwd=cwd, check=True, capture_output=True, text=True, timeout=120,
     ).stdout
 
@@ -232,13 +302,16 @@ def untracked_lines(cwd=None):
 
 
 def summary(total, uncovered, waived, missed=None, item=lambda path, number: f'`{path}:{number}`',
-            missing=(), drops=None, name=lambda path: f'`{path}`', drop_note=None):
+            missing=(), drops=None, name=lambda path: f'`{path}`', drop_note=None, lost=None):
     """Describe the result in Markdown. `uncovered` may be a bounded prefix of
     `missed` lines; `item` renders one line and `name` one path, so a caller
     can escape them. `drops` is None when no baseline was compared, and then
-    `drop_note` says why."""
+    `drop_note` says why. `lost` is the total of every drop when `drops` is a
+    bounded prefix of them."""
     missed = len(uncovered) if missed is None else missed
     failing = failing_drops(drops)
+    total_lost = drop_total(drops, lost)
+    over_total = total_lost > TOTAL_DROP_LIMIT
     lines = ['### Coverage of changed lines', '']
     if not total:
         lines.append('No changed line is a measured statement.')
@@ -253,17 +326,22 @@ def summary(total, uncovered, waived, missed=None, item=lambda path, number: f'`
         lines += ['', 'Warning: these changed Rust files are not in the coverage report, so no rule above checked them '
                   '(the coverage build does not compile them, or they hold no statements):', '']
         lines += [f'- {name(path)}' for path in missing]
-    lines += ['', '### Coverage lost in unchanged files', '']
+    lines += ['', '### Coverage lost on unchanged lines', '']
     if drops is None:
         lines.append(drop_note or 'Not checked: no main baseline to compare with.')
-    elif failing:
-        lines += [f'Lines main covered that no test covers now, in files this change does not touch '
-                  f'(more than {DROP_LIMIT} in one file fails; deleted or weakened tests do this):', '']
-        lines += [f'- {name(path)}: {lost} lines' for path, lost in failing]
+    elif failing or over_total:
+        lines += [f'{total_lost} lines main covered, on lines this change leaves alone, are no longer covered '
+                  f'(more than {DROP_LIMIT} in one file or {TOTAL_DROP_LIMIT} in all fails; '
+                  'deleted or weakened tests do this):', '']
+        shown = (failing or drops)[:SHOWN_DROPS]
+        lines += [f'- {name(path)}: {count} lines' for path, count in shown]
+        if rest := total_lost - sum(row[1] for row in shown):
+            lines.append(f'- and {rest} lines in other files')
     else:
-        worst = f' (at most {drops[0][1]} in one file)' if drops else ''
-        lines.append(f'No unchanged file lost more than {DROP_LIMIT} covered lines against main{worst}.')
-    if waived and (missed or failing):
+        worst = f' (at most {drops[0][1]} in one file, {total_lost} in all)' if drops else ''
+        lines.append(f'No file lost more than {DROP_LIMIT} covered lines against main, '
+                     f'nor all files more than {TOTAL_DROP_LIMIT}{worst}.')
+    if waived and (missed or failing or over_total):
         lines += ['', 'The `rust:coverage-baseline-reset` label waives this gate.']
     return '\n'.join(lines) + '\n'
 
@@ -286,7 +364,7 @@ def main(argv=None):
                         help='measure the working tree instead of --head, uncommitted and untracked files included')
     parser.add_argument('--waive', action='store_true', default=os.environ.get('COVERAGE_WAIVE') == 'true',
                         help='report uncovered changed lines without failing')
-    parser.add_argument('--baseline-report', help="main's Cobertura report, to find coverage lost in unchanged files")
+    parser.add_argument('--baseline-report', help="main's Cobertura report, to find coverage lost on unchanged lines")
     parser.add_argument('--baseline-sources', help="main's sources.json manifest, which names the commit it measured")
     parser.add_argument('--baseline-storage', help='storage branch to fetch the baseline report and manifest from')
     parser.add_argument('--baseline-repository',
@@ -312,6 +390,7 @@ def main(argv=None):
         with Path(step_summary).open('a') as handle:
             handle.write(text)
     failing = failing_drops(drops)
+    dropped = drops_fail(drops)
     if os.environ.get('GITHUB_ACTIONS') == 'true':
         level = 'warning' if args.waive else 'error'
         for path, number in uncovered:
@@ -320,7 +399,9 @@ def main(argv=None):
             print(f'::warning file={annotation(path)}::The coverage report does not contain this changed file')
         for path, lost in failing:
             print(f'::{level} file={annotation(path)}::{lost} lines main covered are no longer covered')
-    return 0 if args.waive or not (uncovered or failing) else 1
+        if dropped and not failing:
+            print(f'::{level}::{drop_total(drops)} lines main covered are no longer covered, across files')
+    return 0 if args.waive or not (uncovered or dropped) else 1
 
 
 def compare_baseline(args, measured):

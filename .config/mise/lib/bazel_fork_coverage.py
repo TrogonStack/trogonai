@@ -261,29 +261,32 @@ def path_counts(rows):
 
 def policy(changed, reset):
     """Pass when every changed Rust statement ran under some test and no
-    unchanged file lost more than the run-to-run noise of covered lines
+    file lost more than the run-to-run noise of covered lines on unchanged lines
     against main, or the reset label waives it.
 
     The whole-workspace percentage is shown, never enforced: consecutive main
     runs already disagree by a few missed lines in files no commit touched, so
     any rule about missed lines growing fails on noise (#3025, #3028). The
-    per-file loss limit sits above that noise (#3029).
+    per-file and total loss limits sit above that noise (#3029, #3085).
     """
-    require(isinstance(changed, dict) and set(changed) == {'statements', 'uncovered', 'lines', 'unmeasured', 'drops'} and type(reset) is bool)
+    require(isinstance(changed, dict) and set(changed) == {'statements', 'uncovered', 'lines', 'unmeasured', 'drops', 'lost'} and type(reset) is bool)
     total, missed, lines = changed['statements'], changed['uncovered'], changed['lines']
     require(type(total) is int and type(missed) is int and 0 <= missed <= total < 2**53)
     require(len(path_counts(lines)) == min(missed, MAX_LINES))
     require(isinstance(changed['unmeasured'], list) and len(changed['unmeasured']) <= MAX_LINES)
     for path in changed['unmeasured']:
         source_path(path)
-    drops = path_counts(changed['drops'])
+    drops, lost = path_counts(changed['drops']), changed['lost']
     require([row[1] for row in drops] == sorted((row[1] for row in drops), reverse=True))
-    return reset or (missed == 0 and not coverage_changed_lines.failing_drops(drops))
+    # `drops` lists the worst MAX_LINES files; `lost` counts every file.
+    shown = sum(row[1] for row in drops)
+    require(type(lost) is int and shown <= lost < 2**53 and (lost == shown or len(drops) == MAX_LINES))
+    return reset or (missed == 0 and not coverage_changed_lines.drops_fail(drops, lost))
 
 
 def changed_coverage(root, binding, report, baseline, manifest):
     """Measure the changed lines of the merge, whose first parent is the base,
-    and the coverage unchanged files lost against main's `baseline` report.
+    and the coverage unchanged lines lost against main's `baseline` report.
 
     The diff reads Git objects only; nothing from the measured tree is checked
     out or run. Call it after both reports passed the shared helper's validation.
@@ -294,7 +297,8 @@ def changed_coverage(root, binding, report, baseline, manifest):
     missing = coverage_changed_lines.unmeasured(lines, measured, 'rsworkspace')
     drops = coverage_changed_lines.baseline_drops(baseline, manifest, measured, binding.base_sha, binding.measured_sha, 'rsworkspace', cwd=root)
     return {'statements': total, 'uncovered': len(uncovered), 'lines': [[path, number] for path, number in uncovered[:MAX_LINES]],
-            'unmeasured': missing[:MAX_LINES], 'drops': [[path, lost] for path, lost in drops[:MAX_LINES]]}
+            'unmeasured': missing[:MAX_LINES], 'drops': [[path, lost] for path, lost in drops[:MAX_LINES]],
+            'lost': sum(lost for _, lost in drops)}
 
 
 def compare_reports(github, binding, directory):
@@ -349,7 +353,7 @@ def compare(github):
     with tempfile.TemporaryDirectory(prefix='bazel-fork-coverage-') as temporary:
         directory = Path(temporary)
         report_artifact(github, binding, directory)
-        comparison = {'version': 3, 'binding': asdict(binding), **compare_reports(github, binding, directory)}
+        comparison = {'version': 4, 'binding': asdict(binding), **compare_reports(github, binding, directory)}
         require(bind(github) == binding)
         encoded = json.dumps(comparison, ensure_ascii=True, separators=(',', ':'))
         require(len(encoded) <= MAX_RESULT)
@@ -408,7 +412,7 @@ def changed_text(changed, reset):
     # File names come from the fork, so they are escaped inside HTML code tags.
     return coverage_changed_lines.summary(changed['statements'], changed['lines'], reset, missed=changed['uncovered'],
                                           item=lambda path, number: f'<code>{escape(path)}:{number}</code>',
-                                          missing=changed['unmeasured'], drops=changed['drops'],
+                                          missing=changed['unmeasured'], drops=changed['drops'], lost=changed['lost'],
                                           name=lambda path: f'<code>{escape(path)}</code>')
 
 
@@ -437,7 +441,7 @@ def publish(github):
     require(len(encoded) <= MAX_RESULT)
     comparison = unique_json(encoded)
     require(set(comparison) == {'version', 'binding', 'baseline_storage_sha', 'baseline_source_sha', 'current', 'baseline', 'diff_status', 'changed', 'policy_passed', 'detail'})
-    require(type(comparison['version']) is int and comparison['version'] == 3)
+    require(type(comparison['version']) is int and comparison['version'] == 4)
     binding = bind(github)
     require(isinstance(comparison['binding'], dict))
     for name in ('repository_id', 'consumer_run', 'consumer_attempt', 'run_id', 'run_attempt', 'run_number', 'workflow_id', 'pr', 'pr_id', 'head_repository_id'):
