@@ -611,6 +611,37 @@ fn response_policy_registration_is_required_and_digest_pinned() {
 }
 
 #[test]
+fn startup_requires_response_policy_for_reviewed_host_even_when_profile_omits_it() {
+    let pki = pki("relay.example.invalid");
+    let mut bindings = proxy_bindings(&fixture(), 443);
+    bindings[0].upstream = EgressHost {
+        host: "api.linear.app".into(),
+        port: 443,
+    }
+    .into();
+    let mut release = profile(443);
+    release.api_destinations[0].upstream = bindings[0].upstream.clone();
+    release.restrictions = None.into();
+    let listener = HttpsListenerConfig::new(
+        TrustedHttpsOrigin::parse(RELAY_ORIGIN).unwrap(),
+        OwnerFence::new(7).unwrap(),
+        IngressLimits::default(),
+    );
+    let config = RelayStartupConfig::new(
+        "127.0.0.1:0".parse().unwrap(),
+        pki.files.clone(),
+        listener,
+        TENANT,
+        bindings,
+        release,
+    );
+    assert!(matches!(
+        config.validate(),
+        Err(RelayStartupError::ResponsePolicyRequired)
+    ));
+}
+
+#[test]
 fn startup_keeps_response_policy_with_its_pinned_binding() {
     let pki = pki("relay.example.invalid");
     let artifact = fixture();
