@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#MISE description="Stream a native Responses JSON request from stdin through an authorized local worker"
+#USAGE arg "<worker>" help="Worker authorized for the requested model (worker-a, worker-b or worker-c)"
+#USAGE arg "[uuid]" help="Lowercase idempotency key. Defaults to a new UUID for each invocation."
+set -euo pipefail
+
+if [[ $# == 0 && -n "${usage_worker:-}" ]]; then
+  set -- "$usage_worker" ${usage_uuid:+"$usage_uuid"}
+fi
+if [[ $# -lt 1 || $# -gt 3 || ( $# == 3 && "$3" != --codex ) || ! "$1" =~ ^worker-[abc]$ ]]; then
+  echo 'Usage: mise run provider-demo:responses <worker-a|worker-b|worker-c> [uuid] < request.json' >&2
+  exit 2
+fi
+
+service="$1"
+if [[ "$service" == worker-a ]]; then service=worker; fi
+shift
+
+demo="$MISE_PROJECT_ROOT/devops/docker/compose/provider-demo"
+exec docker compose -f "$demo/compose.yaml" run --rm --no-deps -T \
+  --entrypoint node --volume "$demo/responses.mjs:/app/responses.mjs:ro" \
+  "$service" /app/responses.mjs "$@"

@@ -41,6 +41,7 @@ fn projection<'a>(
         window_start: 0,
         query: "",
         selection_failure: None,
+        resuming: false,
     }
 }
 
@@ -166,6 +167,21 @@ fn resume_menu_keeps_selected_title_and_retry_feedback_in_compact_layouts() {
 }
 
 #[test]
+fn resume_menu_shows_an_opening_row_while_the_selected_session_resumes() {
+    let theme = RenderTheme::default();
+    let summaries = [summary("one", None, "Selected session", 1, 1)];
+    let mut projection = ready_projection(&summaries, 0);
+    projection.resuming = true;
+
+    let feedback = compose_session_menu_row(&theme, projection, 1, 100, 4);
+    assert!(feedback.contains("Opening this session"));
+    let compact = compose_session_menu_row(&theme, projection, 1, 100, 2);
+    assert!(compact.contains("Selected session"));
+    assert!(compact.contains("opening"));
+    assert!(!compact.contains("retry"));
+}
+
+#[test]
 fn resume_menu_keeps_long_titles_on_one_narrow_row_without_a_workspace_spill_row() {
     let theme = RenderTheme::default();
     let summaries = [summary(
@@ -246,6 +262,7 @@ fn resume_menu_renders_a_navigable_load_more_action() {
         query: "",
         now_ms: 0,
         selection_failure: None,
+        resuming: false,
     };
 
     assert_eq!(projection.navigation_item_count(), 2);

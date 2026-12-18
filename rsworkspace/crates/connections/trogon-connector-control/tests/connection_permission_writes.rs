@@ -877,3 +877,111 @@ async fn inference_permit_requires_the_owner_and_explicit_messages_routes() {
     assert_eq!(read.stream_revision, revision);
     assert_eq!(read.policy(), Some(&permit));
 }
+
+#[tokio::test]
+async fn first_personal_http_delegation_is_exclusive_and_requires_the_exact_owner_and_agent() {
+    let (_server, js, events, snapshots) = fixture().await;
+    let writer = writer(
+        js.clone(),
+        events.clone(),
+        snapshots.clone(),
+        AuthorityDecision::Authorized,
+        vec![
+            owner_facts("account", "project", person_owner("owner")),
+            owner_facts("company", "project", project_owner("project")),
+        ],
+        AuthorityDecision::Authorized,
+        AuthorityDecision::Authorized,
+    );
+    let subject = agent_subject("worker-a");
+    let owner = actor(&subject_token("owner"));
+    let id = || CommandId::new(uuid::Uuid::new_v4());
+    let narrow = |target| {
+        let mut permit = policy(target);
+        permit.permitted[0].modes = vec![ConnectionUseMode::HttpProxy.into()];
+        permit.permitted[0].ceiling = MessageField::some(v1::ConnectionCeiling {
+            connector_id: MessageField::some(types::ConnectorId {
+                value: "provider".into(),
+            }),
+            http_requests: MessageField::some(types::HttpRequestRestrictions {
+                rules: vec![types::HttpRequestRule {
+                    host: MessageField::some(EgressHost {
+                        host: "models.example.test".into(),
+                        port: 443,
+                    }),
+                    methods: vec![types::HttpMethod::Post.into()],
+                    path_prefix: "/v1/responses".into(),
+                }],
+            }),
+            ..Default::default()
+        });
+        permit
+    };
+    let permit = narrow(exact_target("account"));
+    let command = set(&subject, permit.clone());
+    assert!(
+        writer
+            .initialize(&owner, id(), initialize(&subject, permit.clone()))
+            .await
+            .is_err()
+    );
+    assert!(
+        writer
+            .delegate_personal_http(&actor("admin"), id(), command.clone())
+            .await
+            .is_err()
+    );
+    let mut token = permit.clone();
+    token.permitted[0].modes = vec![ConnectionUseMode::TokenIssuance.into()];
+    let mut broad = permit.clone();
+    broad.permitted[0]
+        .ceiling
+        .get_or_insert_default()
+        .http_requests
+        .get_or_insert_default()
+        .rules[0]
+        .path_prefix = "/".into();
+    let mut empty = permit.clone();
+    empty.permitted[0]
+        .ceiling
+        .get_or_insert_default()
+        .http_requests
+        .get_or_insert_default()
+        .rules[0]
+        .methods
+        .clear();
+    for invalid in [
+        set(&subject, broad),
+        set(&subject, empty),
+        set(&node_subject("node"), permit.clone()),
+        set(&subject, narrow(under_target("project"))),
+        set(&subject, narrow(exact_target("company"))),
+        set(&subject, token),
+        set(&subject, policy(exact_target("account"))),
+    ] {
+        assert!(writer.delegate_personal_http(&owner, id(), invalid).await.is_err());
+    }
+    let cmd = id();
+    let revision = writer
+        .delegate_personal_http(&owner, cmd, command.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        writer
+            .delegate_personal_http(&owner, cmd, command.clone())
+            .await
+            .unwrap(),
+        revision
+    );
+    assert!(
+        writer
+            .delegate_personal_http(&actor("admin"), cmd, command.clone())
+            .await
+            .is_err()
+    );
+    assert!(writer.delegate_personal_http(&owner, id(), command).await.is_err());
+    let reader = ConnectionPermissionReader::new(js, events, snapshots, PREFIX).unwrap();
+    assert_eq!(reader.load(&subject).await.unwrap().policy(), Some(&permit));
+    writer.clear(&owner, id(), revision, clear(&subject)).await.unwrap();
+    assert!(reader.load(&subject).await.unwrap().policy().is_none());
+}

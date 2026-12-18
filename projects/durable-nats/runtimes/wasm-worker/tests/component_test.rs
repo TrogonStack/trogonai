@@ -7,8 +7,8 @@ use durable_nats_sdk::promises::PromiseClient;
 use durable_nats_sdk::wire::DurablePromise;
 use durable_nats_sdk::worker::process_task;
 use durable_nats_wasm_worker::{
-    Batch, BatchEntry, Capture, Fuel, Limits, ModuleHash, Outcome, WasmWorker, JOURNAL_HEADER,
-    MODULE_TAG,
+    Batch, BatchEntry, Capture, EngineFailure, Fuel, HostInterface, Limits, ModuleHash, Outcome,
+    WasmWorker, JOURNAL_HEADER, MODULE_TAG,
 };
 use serde_json::json;
 
@@ -94,6 +94,12 @@ async fn component_replay_uses_the_pinned_binary_and_exact_recorded_values() {
     let reordered = component("(drop (call $random)) (call $now)");
     let report = recorded.replay(&binary, Some(&reordered)).await;
     assert_eq!(report.original.outcome, Outcome::Match);
+    let runtime = report.recorded_runtime.as_ref().unwrap();
+    assert_eq!(runtime.wasmtime, wasmtime_environ::VERSION);
+    assert_eq!(runtime.host, HostInterface::Component);
+    assert_eq!(report.original.runtime.as_ref(), Some(runtime));
+    assert_eq!(report.engine_changed, Some(false));
+    assert!(report.original.fuel_used.unwrap() > 0);
     assert_eq!(report.original.unused_values, 0);
     assert_eq!(report.original.denied_writes, 0);
     assert!(
@@ -203,5 +209,44 @@ async fn component_memory_uses_the_worker_limit() {
     };
     let (root, _) = run(&binary, limits).await;
     assert!(root.is_rejected());
-    assert!(root.value.data.unwrap().contains("memory cap"));
+    assert!(root.value.data.as_ref().unwrap().contains("memory cap"));
+    let report = capture(&root, &[]).replay(&binary, None).await;
+    assert_eq!(report.original.outcome, Outcome::ReproducedFailure);
+    assert_eq!(
+        report.original.engine_failure,
+        Some(EngineFailure::MemoryLimit)
+    );
+}
+
+#[tokio::test]
+async fn replay_reproduces_a_rejection_under_the_recorded_fuel_budget() {
+    // The same finite computation completes under the debugger defaults.
+    let binary = component(
+        "(loop $count
+        (local.set $input (i64.add (local.get $input) (i64.const 1)))
+        (br_if $count (i64.ne (local.get $input) (i64.const 0))))
+        (local.get $input)",
+    );
+    let limits = Limits {
+        fuel: Fuel::new(32),
+        ..Limits::default()
+    };
+    let (root, _) = run(&binary, limits).await;
+    assert!(root.is_rejected());
+    assert!(root
+        .value
+        .data
+        .as_deref()
+        .unwrap()
+        .contains("fuel budget of 32"));
+    let report = capture(&root, &[]).replay(&binary, Some(&binary)).await;
+    assert_eq!(report.original.outcome, Outcome::ReproducedFailure);
+    assert_eq!(
+        report.original.engine_failure,
+        Some(EngineFailure::FuelExhausted)
+    );
+    let patch = report.patch.unwrap();
+    assert_eq!(patch.outcome, Outcome::ReproducedFailure);
+    assert_eq!(patch.engine_failure, Some(EngineFailure::FuelExhausted));
+    assert_eq!(patch.runtime.unwrap().fuel, 32);
 }
