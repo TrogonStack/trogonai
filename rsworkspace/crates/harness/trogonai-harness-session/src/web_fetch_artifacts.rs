@@ -339,8 +339,15 @@ pub enum StoreError {
 /// every name in it is checked to be one this store hands out, and the leavings
 /// of writes that were interrupted are swept. A directory holding anything else
 /// is [`StoreError::Corrupt`] rather than a directory the runtime writes more into.
+///
+/// Opening the store makes nothing: a session that never fetches anything has no
+/// `artifacts/` directory. The first write makes the directories and syncs each
+/// into its parent before the file that depends on them is written.
 pub struct Store {
-    dir: PrivateStore,
+    session_dir: PrivateStore,
+    dir: Option<PrivateStore>,
+    /// A directory creation that did not finish, so its names may not be durable yet.
+    creation_interrupted: bool,
     display_dir: String,
     quota: Quota,
 }
@@ -372,14 +379,51 @@ impl Store {
         session_path: &str,
         limits: Limits,
     ) -> Result<Self, StoreError> {
-        let artifacts = session_dir.child(&crate::own_names::fixed_leaf("artifacts")).await?;
         let mut store = Self {
-            dir: artifacts.child(&crate::own_names::fixed_leaf("web-fetch")).await?,
+            session_dir: session_dir.clone(),
+            dir: Self::existing_dir(session_dir).await?,
+            creation_interrupted: false,
             display_dir: format!("{}/{RELATIVE_DIR}", session_path.trim_end_matches('/')),
             quota: Quota::new(limits),
         };
         store.reconcile().await?;
         Ok(store)
+    }
+
+    /// The directory fetched bytes go into, when an earlier fetch made it.
+    async fn existing_dir(session_dir: &PrivateStore) -> Result<Option<PrivateStore>, StoreError> {
+        let Some(artifacts) = session_dir
+            .existing_child(&crate::own_names::fixed_leaf("artifacts"))
+            .await?
+        else {
+            return Ok(None);
+        };
+        Ok(artifacts
+            .existing_child(&crate::own_names::fixed_leaf("web-fetch"))
+            .await?)
+    }
+
+    /// The directory a write is about to land in, made and synced into its parent if it is not there yet.
+    ///
+    /// A creation that failed part way left a directory whose name may not have reached storage, and
+    /// asking for it again finds the directory there and does not sync it. So the retry syncs both
+    /// parents itself: a write is never acknowledged on top of a directory nobody confirmed.
+    async fn writable_dir(&mut self) -> Result<&PrivateStore, StoreError> {
+        if let Some(dir) = self.dir.take() {
+            return Ok(self.dir.insert(dir));
+        }
+        let retrying = std::mem::replace(&mut self.creation_interrupted, true);
+        let artifacts = self
+            .session_dir
+            .child(&crate::own_names::fixed_leaf("artifacts"))
+            .await?;
+        let dir = artifacts.child(&crate::own_names::fixed_leaf("web-fetch")).await?;
+        if retrying {
+            self.session_dir.sync().await?;
+            artifacts.sync().await?;
+        }
+        self.creation_interrupted = false;
+        Ok(self.dir.insert(dir))
     }
 
     /// What this store is called where two stores have to be told apart.
@@ -437,9 +481,13 @@ impl Store {
         bytes: &[u8],
     ) -> Result<Artifact, StoreError> {
         self.quota.reserve(bytes.len())?;
-        if let Err(error) = self.dir.replace(&handle.leaf(), bytes).await {
+        let written = match self.writable_dir().await {
+            Ok(dir) => dir.replace(&handle.leaf(), bytes).await.map_err(StoreError::Durable),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = written {
             self.quota.rollback(bytes.len());
-            return Err(StoreError::Durable(error));
+            return Err(error);
         }
         Ok(Artifact {
             display_path: self.path_for(&handle),
@@ -462,7 +510,10 @@ impl Store {
         if !self.contains(handle).await? {
             return Err(StoreError::NotFound);
         }
-        let Some(file) = self.dir.handle().open_child_file(&handle.leaf()).await? else {
+        let Some(file) = self.dir.as_ref().map(PrivateStore::handle) else {
+            return Err(StoreError::NotFound);
+        };
+        let Some(file) = file.open_child_file(&handle.leaf()).await? else {
             return Err(StoreError::NotFound);
         };
         Ok(file.read_all(max_bytes).await?)
@@ -475,7 +526,10 @@ impl Store {
     /// [`StoreError::Corrupt`] when the name is taken by something other than a
     /// regular file, which is somebody else's doing rather than the store's.
     pub async fn contains(&self, handle: &ArtifactHandle) -> Result<bool, StoreError> {
-        let Some(stat) = self.dir.handle().stat_child(&handle.leaf()).await? else {
+        let Some(dir) = self.dir.as_ref() else {
+            return Ok(false);
+        };
+        let Some(stat) = dir.handle().stat_child(&handle.leaf()).await? else {
             return Ok(false);
         };
         if !matches!(stat.kind, FileKind::File) {
@@ -486,7 +540,9 @@ impl Store {
 
     /// Counts what the directory already holds, sweeping interrupted writes.
     async fn reconcile(&mut self) -> Result<(), StoreError> {
-        let dir = self.dir.handle();
+        let Some(dir) = self.dir.as_ref().map(PrivateStore::handle) else {
+            return Ok(());
+        };
         let mut counted = Quota::new(self.quota.limits());
 
         for name in dir.children().await? {
