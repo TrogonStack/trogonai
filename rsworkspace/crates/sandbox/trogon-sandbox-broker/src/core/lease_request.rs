@@ -352,7 +352,11 @@ impl BrokerCore {
         );
         let tenant = req.tenant.clone();
         let prewarm = req.prewarm;
+        // Every way worker selection can pick a targeted worker: the targeted
+        // attempt reserves its own receipt, so quota is reserved here only
+        // when the pick cannot be targeted.
         let potentially_targeted = req.spec.platform().guest.is_some()
+            || strict_cpu_requirement(&req).is_some()
             || req.provider_pref.iter().copied().any(|provider| {
                 crate::worker_registry::requires_targeted_dispatch(provider)
                     || crate::worker_registry::prefers_targeted_dispatch(provider)
