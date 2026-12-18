@@ -414,6 +414,22 @@ fn a_conversation_log_that_does_not_read_back_is_reported() {
     assert_eq!(findings(&store, &harness), [DoctorIssueKind::CanonicalStateInvalid]);
 }
 
+#[test]
+fn session_metadata_that_reads_as_no_format_is_reported_as_unreadable_not_as_ownerless() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    let dir = sessions.dir("c1").expect("the session directory");
+    dir.put_file(MANIFEST_FILE, b"not json".to_vec(), FileMode::PRIVATE_FILE);
+
+    assert!(
+        block_on(store.load_read_only(&session_id("c1"), &ResumeOptions::default(), &harness.host())).is_err(),
+        "reading the session refuses it"
+    );
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CanonicalStateInvalid]);
+}
+
 /// Something watching that stops a run at one named point.
 struct StopsAt(Boundary);
 

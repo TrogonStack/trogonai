@@ -14,7 +14,7 @@ use trogonai_harness_types::id::SessionId;
 use crate::authority::{AuthorityClassification, AuthorityError, classify_authority, require_authority_fence_absent};
 use crate::conversation_history::ConversationHistoryError;
 use crate::conversation_storage::{
-    ConversationStorageError, has_conversation_metadata_with_source_length, load_conversation_archive_detail_state,
+    ConversationStorageError, has_conversation_metadata, load_conversation_archive_detail_state,
     load_conversation_archive_state_if_present,
 };
 use crate::discovery::summary_from_state;
@@ -23,7 +23,7 @@ use crate::latest_pointer::{LatestError, LatestPointer, read_latest_pointer, rea
 use crate::layout::{self, WorkspaceRoot};
 use crate::log::{SessionOpenError, open_session_dir};
 use crate::log_markers::{MANIFEST_FILE, OpenMode};
-use crate::migration::{MigrationPreferenceSource, MigrationSettings, SourceLength, legacy_to_durable_state};
+use crate::migration::{MigrationPreferenceSource, MigrationSettings, legacy_to_durable_state};
 use crate::read_boundary::ReadBoundaryError;
 use crate::root::{SessionsRoot, SubagentChildIdentityError};
 use crate::store_types::{AUTOMATIC_LEGACY_MAX_BYTES, ReadOnlyDetail, ResumeOptions, StateSummary, StorageFormat};
@@ -226,16 +226,7 @@ impl SessionStore {
     ) -> Result<ReadOnlyDetail, ReadError> {
         let dir = self.open_session_dir(session_id).await?;
         let store = PrivateStore::new(Arc::clone(&dir));
-        if has_conversation_metadata_with_source_length(
-            &store,
-            if options.allow_large_legacy {
-                SourceLength::AskedForByName
-            } else {
-                SourceLength::OpenedOnItsOwn
-            },
-        )
-        .await?
-        {
+        if has_conversation_metadata(&store).await? {
             let mut state = if classify_history_errors {
                 load_conversation_archive_detail_state(&store, session_id, host.tracer).await?
             } else {
