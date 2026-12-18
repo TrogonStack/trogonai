@@ -158,7 +158,7 @@ impl BrokerCore {
     ) -> LeaseResponse {
         // A stopped attempt answers that its key is spent before any check on
         // the request, so every retry of an ended lease gets the same answer.
-        if lease_stopped(&record) {
+        if record.is_stopped() {
             return key_lease_ended(record.lease_id);
         }
         if let Err(denied) = self.check_existing_guest(req, &record).await {

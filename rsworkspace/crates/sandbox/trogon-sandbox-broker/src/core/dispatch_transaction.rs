@@ -175,7 +175,7 @@ impl BrokerCore {
         }
         // An ended attempt is never put back in the index: a repeat of its
         // request learns that its key is spent.
-        if lease_stopped(&record) {
+        if record.is_stopped() {
             return key_lease_ended(record.lease_id);
         }
         let current = async {
@@ -218,7 +218,7 @@ impl BrokerCore {
         }
         let live = |record: &LeaseRecord| {
             record.status == LeaseStatus::Running
-                && !lease_stopped(record)
+                && !record.is_stopped()
                 && record
                     .dispatch_attempt
                     .as_ref()

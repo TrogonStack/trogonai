@@ -21,3 +21,14 @@ pub enum LeaseStatus {
     Released,
     Failed,
 }
+
+impl LeaseStatus {
+    /// Whether the status is one a lease only reaches by stopping: its release started or finished, or its
+    /// launch failed. Exhaustive, so a new status has to be placed here.
+    pub const fn is_stopped(self) -> bool {
+        match self {
+            Self::Cancelling | Self::Released | Self::Failed => true,
+            Self::Pending | Self::Running | Self::Paused | Self::Suspending | Self::Suspended | Self::Waking => false,
+        }
+    }
+}

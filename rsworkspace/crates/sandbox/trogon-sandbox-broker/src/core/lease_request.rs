@@ -35,7 +35,7 @@ fn has_cpu_admission(record: &LeaseRecord) -> bool {
         && record.dispatch_attempt.as_ref().is_some_and(|attempt| {
             attempt.required_cpu_time_limit.is_required()
                 && attempt.epoch == record.epoch
-                && !attempt_cleanup_started(attempt)
+                && !attempt.cleanup_started()
                 && !attempt.sandbox_lost
         })
 }
@@ -270,7 +270,7 @@ impl BrokerCore {
                 Some(record) if record.tenant != *tenant || record.lease_id != holder => {
                     return Err(backend("named lease index ownership mismatch".into()));
                 }
-                Some(record) if lease_stopped(&record) || self.purge_pending(&holder).await => {}
+                Some(record) if record.is_stopped() || self.purge_pending(&holder).await => {}
                 Some(record) => match record.status {
                     LeaseStatus::Pending => return Err(LeaseError::NameConflict { name: name.clone() }),
                     LeaseStatus::Running => return Ok(NameClaimOutcome::Running(Box::new(record))),

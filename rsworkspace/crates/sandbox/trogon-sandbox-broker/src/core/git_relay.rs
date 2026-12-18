@@ -10,7 +10,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::credential_references;
 use trogon_sandbox_workspace_slots::ReservationId;
 
-use super::{BrokerCore, attempt_cleanup_started};
+use super::BrokerCore;
 use crate::git_relay_config::GitRelayAuthorization;
 use crate::git_relay_service::GitRelayService;
 
@@ -43,7 +43,7 @@ impl BrokerCore {
         if dispatch.epoch.is_none()
             || dispatch.accounting != LeaseAccounting::Tenant
             || record.epoch != dispatch.epoch
-            || attempt_cleanup_started(dispatch)
+            || dispatch.cleanup_started()
             || dispatch.sandbox_lost
         {
             return Err(denied());

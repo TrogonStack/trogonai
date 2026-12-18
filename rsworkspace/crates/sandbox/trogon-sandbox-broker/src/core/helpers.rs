@@ -49,37 +49,11 @@ pub(super) fn launching(lease_id: LeaseId) -> LeaseResponse {
     })
 }
 
-/// Whether `record`'s lease has stopped: its release started or finished,
-/// or its launch failed. It ignores the deadline, which a dispatch journal
-/// may hold stale after an extension.
-pub(super) fn lease_stopped(record: &LeaseRecord) -> bool {
-    status_stopped(record.status) || record.dispatch_attempt.as_ref().is_some_and(attempt_cleanup_started)
-}
-
-/// Whether `status` is one a lease only reaches by stopping. Exhaustive, so a
-/// new status has to be placed here.
-pub(super) fn status_stopped(status: LeaseStatus) -> bool {
-    match status {
-        LeaseStatus::Cancelling | LeaseStatus::Released | LeaseStatus::Failed => true,
-        LeaseStatus::Pending
-        | LeaseStatus::Running
-        | LeaseStatus::Paused
-        | LeaseStatus::Suspending
-        | LeaseStatus::Suspended
-        | LeaseStatus::Waking => false,
-    }
-}
-
-/// Whether `attempt` has begun cleanup, which a stopped lease's attempt records.
-pub(super) fn attempt_cleanup_started(attempt: &trogon_sandbox_contract::LeaseDispatchAttempt) -> bool {
-    attempt.cleanup_reason.is_some() || attempt.cleanup_started_at.is_some()
-}
-
 /// Whether `record`'s lease has ended: it stopped, or it is running past its
 /// deadline. A paused or suspended lease keeps its reap time in `deadline`
 /// and can still resume, so its deadline does not end it here.
 pub(super) fn lease_ended(record: &LeaseRecord, now: SystemTime) -> bool {
-    lease_stopped(record) || (record.status == LeaseStatus::Running && record.deadline <= now)
+    record.is_stopped() || (record.status == LeaseStatus::Running && record.deadline <= now)
 }
 
 /// The answer to a repeated request whose idempotency key already created
