@@ -1,15 +1,12 @@
 // Private, single-machine demo only. OpenBao owns all provider material.
 // This helper passes bootstrap authority only to the backend's private pipe.
 const { createCipheriv, createDecipheriv, randomBytes } = require('node:crypto');
-const { readFileSync, writeFileSync, existsSync } = require('node:fs');
+const { open, readFile } = require('node:fs/promises');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const address = 'http://127.0.0.1:8200/v1/';
-const envelope = '/var/lib/provider-demo/bootstrap';
-const wrapping = '/var/lib/provider-seal/wrapping';
-const exclusive = { flag: 'wx', mode: 0o600, flush: true };
 
-async function request(path, body, token, method = 'PUT') {
+async function requestOpenBao(path, body, token, method = 'PUT') {
   const reply = await fetch(address + path, {
     method: body ? method : 'GET',
     redirect: 'error',
@@ -21,30 +18,35 @@ async function request(path, body, token, method = 'PUT') {
   return reply.status === 204 ? undefined : reply.json();
 }
 
-async function bootstrap() {
-  process.umask(0o077);
-  if (process.stdout.isTTY) throw new Error();
-  const provision = process.argv[2] === 'provision';
+async function bootstrap({ provision, envelope, wrapping, request = requestOpenBao }) {
   const { initialized } = await request('sys/init');
   if (!initialized) {
-    if (!provision || existsSync(envelope) || existsSync(wrapping)) throw new Error();
+    if (!provision) throw new Error();
+    // OpenBao returns the initial authority only once. Reserve both destinations first.
+    await using envelopeFile = await open(envelope, 'wx', 0o600);
+    await using wrappingFile = await open(wrapping, 'wx', 0o600);
     const key = randomBytes(32);
-    writeFileSync(wrapping, key, exclusive);
-    const { keys, root_token } = await request('sys/init', { secret_shares: 1, secret_threshold: 1 });
-    const nonce = randomBytes(12);
-    const seal = createCipheriv('aes-256-gcm', key, nonce);
-    const data = seal.update(
-      JSON.stringify({ unseal: keys[0], admin: root_token, seed: randomBytes(32).toString('hex') }),
-    );
-    writeFileSync(envelope, Buffer.concat([nonce, data, seal.final(), seal.getAuthTag()]), exclusive);
-    key.fill(0);
+    try {
+      await wrappingFile.writeFile(key);
+      await wrappingFile.sync();
+      const { keys, root_token } = await request('sys/init', { secret_shares: 1, secret_threshold: 1 });
+      const nonce = randomBytes(12);
+      const seal = createCipheriv('aes-256-gcm', key, nonce);
+      const data = seal.update(
+        JSON.stringify({ unseal: keys[0], admin: root_token, seed: randomBytes(32).toString('hex') }),
+      );
+      await envelopeFile.writeFile(Buffer.concat([nonce, data, seal.final(), seal.getAuthTag()]));
+      await envelopeFile.sync();
+    } finally {
+      key.fill(0);
+    }
   }
-  const sealed = readFileSync(envelope);
-  const key = readFileSync(wrapping);
-  const open = createDecipheriv('aes-256-gcm', key, sealed.subarray(0, 12));
+  const sealed = await readFile(envelope);
+  const key = await readFile(wrapping);
+  const decipher = createDecipheriv('aes-256-gcm', key, sealed.subarray(0, 12));
   key.fill(0);
-  open.setAuthTag(sealed.subarray(-16));
-  const state = JSON.parse(Buffer.concat([open.update(sealed.subarray(12, -16)), open.final()]));
+  decipher.setAuthTag(sealed.subarray(-16));
+  const state = JSON.parse(Buffer.concat([decipher.update(sealed.subarray(12, -16)), decipher.final()]));
   if ((await request('sys/seal-status')).sealed) await request('sys/unseal', { key: state.unseal });
   for (let n = 0; n < 60; n++) {
     try {
@@ -61,10 +63,25 @@ async function bootstrap() {
   } else if (mounts['secret/']?.type !== 'kv' || mounts['secret/'].options?.version !== '2') {
     throw new Error();
   }
-  process.stdout.write(JSON.stringify({ admin: state.admin, seed: state.seed }));
+  return { admin: state.admin, seed: state.seed };
 }
 
-bootstrap().catch(() => {
-  console.error('Unable to open the demo custody volumes. Restore the matching set before starting.');
-  process.exitCode = 1;
-});
+async function main() {
+  process.umask(0o077);
+  if (process.stdout.isTTY) throw new Error();
+  const authority = await bootstrap({
+    provision: process.argv[2] === 'provision',
+    envelope: '/var/lib/provider-demo/bootstrap',
+    wrapping: '/var/lib/provider-seal/wrapping',
+  });
+  process.stdout.write(JSON.stringify(authority));
+}
+
+module.exports = { bootstrap };
+
+if (require.main === module) {
+  main().catch(() => {
+    console.error('Unable to open the demo custody volumes. Restore the matching set before starting.');
+    process.exitCode = 1;
+  });
+}

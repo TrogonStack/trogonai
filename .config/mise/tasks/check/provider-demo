@@ -8,7 +8,7 @@ compose=(docker compose -f "$demo/compose.yaml" -f "$demo/check.yaml")
 COMPOSE_PROJECT_NAME="trogonai-provider-demo-check-$(node -p 'crypto.randomUUID().replaceAll("-", "")')"
 export COMPOSE_PROJECT_NAME
 unset TROGONAI_CONSOLE_CONFIG_FILE TROGONAI_DEMO_OTLP_TRACES_ENDPOINT
-node --test "$demo/trace-reader.test.mjs" "$demo/responses.test.mjs" "$demo/codex-bridge.test.mjs"
+node --test "$demo"/*.test.mjs
 read -r TROGONAI_LOCAL_CONSOLE_PORT PROVIDER_PERSONAL_CALLBACK_PORT PROVIDER_WORK_CALLBACK_PORT < <(
   node --input-type=module <<'JS'
 import {once} from 'node:events';

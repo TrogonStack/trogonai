@@ -1,6 +1,8 @@
 // A private, ephemeral SPIRE installation for this Compose project only.
 import { execFileSync, spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { mkdtempDisposableSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const nodeId = 'spiffe://provider.test/node/local';
@@ -48,17 +50,21 @@ async function bootstrap() {
   process.on('SIGTERM', () => stop(0));
   process.on('SIGINT', () => stop(0));
   launch('spire-server', []);
+  let bundle;
   for (let attempt = 0; ; attempt++) {
     if (stopping) return;
     try {
-      const bundle = server('bundle', 'show');
-      writeFileSync('/tmp/bundle.pem', bundle);
+      bundle = server('bundle', 'show');
       break;
     } catch {
       if (attempt === 100) throw new Error();
       await delay(100);
     }
   }
+  const trust = mkdtempDisposableSync(join(tmpdir(), 'spire-trust-'));
+  process.once('exit', () => trust.remove());
+  const bundlePath = join(trust.path, 'bundle.pem');
+  writeFileSync(bundlePath, bundle, { flag: 'wx', mode: 0o600 });
   for (const [uid, path, gid = '1000'] of entries) {
     server(
       'entry',
@@ -78,7 +84,11 @@ async function bootstrap() {
   }
   const { value } = JSON.parse(server('token', 'generate', '-spiffeID', nodeId, '-output', 'json'));
   if (!value) throw new Error();
-  launch('spire-agent', ['-expandEnv'], { PATH: process.env.PATH, SPIRE_JOIN_TOKEN: value });
+  launch('spire-agent', ['-expandEnv'], {
+    PATH: process.env.PATH,
+    SPIRE_JOIN_TOKEN: value,
+    SPIRE_TRUST_BUNDLE: bundlePath,
+  });
 }
 
 bootstrap().catch(() => {
