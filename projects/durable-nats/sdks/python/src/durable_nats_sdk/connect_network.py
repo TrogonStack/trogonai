@@ -820,12 +820,14 @@ class ConnectNetwork(Network):
 
         if response.status_code >= 400:
             try:
-                err = response.json()
-                code = err.get("code", "")
-                message = err.get("message", response.text)
-            except Exception:
+                parsed = response.json()
+            except ValueError:
+                parsed = None
+            err = parsed if isinstance(parsed, dict) else {}
+            code = err.get("code", "")
+            if not isinstance(code, str):
                 code = ""
-                message = response.text
+            message = err.get("message", response.text)
             body_limit_error = payload_too_large_from_http_body_reply(
                 kind, response.status_code, code, message
             )

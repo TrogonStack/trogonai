@@ -590,6 +590,19 @@ async def test_connect_prefers_signal_debug_data_over_message() -> None:
     assert signal_error_code(error) == "inbox_full"
 
 
+@pytest.mark.parametrize(
+    "body", ["<html>Bad Gateway</html>", "null", "[]", '{"code": [], "message": "bad"}']
+)
+async def test_malformed_signal_error_is_ambiguous(body: str) -> None:
+    signals, _ = _connect_signals(httpx.Response(502, text=body))
+
+    with pytest.raises(UnknownReplyError) as caught:
+        await signals.send(inbox="i", signal="s", message_id="m")
+
+    assert caught.value.status == 502
+    assert is_ambiguous_reply(caught.value)
+
+
 async def test_connect_rejects_signal_detail_with_an_unrelated_status() -> None:
     signals, _ = _connect_signals(
         _http_response(

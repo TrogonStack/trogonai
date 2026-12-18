@@ -2,6 +2,8 @@
 //! engine. The broker is a repository-owned testcontainer, and every signal
 //! goes to the child process spawned by the test.
 
+#![cfg(unix)]
+
 use std::process::Stdio;
 use std::time::Duration;
 
