@@ -16,6 +16,12 @@
 
 use std::time::Duration;
 
+#[cfg(unix)]
+use signal_hook::consts::{SIGINT, SIGQUIT, SIGTERM};
+#[cfg(unix)]
+use signal_hook::iterator::Signals;
+#[cfg(unix)]
+use signal_hook::low_level::emulate_default_handler;
 use testcontainers_modules::testcontainers::{
     ContainerAsync, ContainerRequest, GenericImage, Image, ImageExt, TestcontainersError, core::IntoContainerPort,
     runners::AsyncRunner,
@@ -172,10 +178,6 @@ async fn connect(address: &str) -> Option<std::net::TcpStream> {
 /// Goes with testcontainers 0.29, whose watchdog ends the process itself (#3094).
 #[cfg(unix)]
 fn end_on_termination_signal() {
-    use signal_hook::consts::{SIGINT, SIGQUIT, SIGTERM};
-    use signal_hook::iterator::Signals;
-    use signal_hook::low_level::emulate_default_handler;
-
     let Ok(mut signals) = Signals::new([SIGINT, SIGTERM, SIGQUIT]).inspect_err(|error| {
         eprintln!("a termination signal may not end this test process: {error}");
     }) else {
