@@ -65,7 +65,8 @@ def git(*args, cwd=ROOT):
     return run(["git", *args], cwd=cwd).decode().strip()
 
 
-def prove(session, packet, evidence):
+def prove(session, packet):
+    evidence = session / "candidate-evidence"
     checkout = session / "candidate"
     revision = packet["revision"]
     require(git("rev-parse", "HEAD") == revision, "Trusted revision changed")
@@ -77,7 +78,7 @@ def prove(session, packet, evidence):
     require(hashlib.sha256(candidate).hexdigest() == packet["candidate_digest"], "Submitted bytes changed")
     (checkout / RESUME).write_bytes(candidate)
     git("add", "--", RESUME, cwd=checkout)
-    git("commit", "-s", "-m", "feat(scheduler): compare retries by schedule identity", cwd=checkout)
+    git("-c", "core.hooksPath=/dev/null", "commit", "--no-gpg-sign", "-s", "-m", "feat(scheduler): compare retries by schedule identity", cwd=checkout)
     require(git("diff", "--name-only", revision, "HEAD", cwd=checkout) == RESUME,
             "Candidate includes other edits")
     print("Checking the committed candidate with the Scheduler proof and mutation controls", flush=True)
@@ -125,7 +126,7 @@ def operate(args, env, verify, incarnation, children):
             require(available(current, args.project, incarnation) and current["position"] == view["position"],
                     "Review the changed project before proving this candidate")
             if not (session / "source.receipt").exists():
-                prove(session, packet, args.evidence)
+                prove(session, packet)
         elif stage == "build":
             request = session / "request.json"
             if not request.exists():
@@ -138,7 +139,7 @@ def operate(args, env, verify, incarnation, children):
             require(view["receipts"][-1]["event"] == "DeploymentCompleted" and not view["route_expired"]
                     and (view["target"] or {}).get("phase") == "routed", "Missing release authority")
             reports.mkdir(mode=0o700)
-            provider = {k: v for k, v in os.environ.items() if not k.startswith("REPORT_")}
+            provider = {k: v for k, v in os.environ.items() if not k.startswith(("REPORT_", "NATS_", "SSH_"))}
             provider.update(REPORT_PROJECT=args.project, REPORT_INCARNATION=incarnation,
                             REPORT_TARGET_ROOT=str(session / "target"), REPORT_ROUTE_PORT=str(args.port),
                             REPORT_ARCHIVE_DIR=str(reports))
@@ -147,8 +148,23 @@ def operate(args, env, verify, incarnation, children):
             continue
         else:
             continue
-        rehearsal.request(args.port, view)
+        require(rehearsal.request(args.port, view), "Workflow stopped. Inspect the inputs and journal before resuming.")
     raise SystemExit("One of the release services stopped. Inspect before resuming.")
+
+
+def validate_trust(session):
+    expected = (session / "issuer.sha256").read_text().strip()
+    der = run(["openssl", "pkey", "-pubin", "-in", session / "issuer.pem", "-outform", "DER"])
+    require(hashlib.sha256(der).hexdigest() == expected, "Atlas issuer differs from the approved fingerprint")
+    identities = set()
+    for role in ("reviewer", "verifier", "builder"):
+        path = session / f"{role}.pub"
+        require(0 < path.stat().st_size <= 8192
+                and re.fullmatch(rb"ssh-ed25519 [A-Za-z0-9+/=]+(?: [^\r\n]*)?\n?", path.read_bytes()),
+                f"Expected one Ed25519 public key for {role}")
+        identity = run(["ssh-keygen", "-lf", path]).split()[1]
+        require(identity not in identities, "Reviewer, verifier and builder need separate identities")
+        identities.add(identity)
 
 
 def launch(args):
@@ -220,6 +236,9 @@ def main():
     args = parser.parse_args()
     require(re.fullmatch("[a-z][a-z0-9-]{0,62}", args.project) and not args.project.startswith("rehearsal-")
             and 1024 <= args.port <= 65535, "Use a release project and an unprivileged port")
+    require(re.fullmatch("[a-z0-9_][a-z0-9_-]{0,95}", args.reviewer)
+            and args.reviewer != "operator" and not args.reviewer.startswith(("workflow-", "rehearsal-")),
+            "Use the independent reviewer's account name")
     os.umask(0o077)
     session = args.release_dir.absolute()
     args.release_dir = session
@@ -229,6 +248,7 @@ def main():
             "Use a private release directory without links")
     for name in ("atlas.json", "issuer.pem", "issuer.sha256", "reviewer.pub", "verifier.pub", "builder.pub"):
         require((session / name).is_file(), f"Missing trusted release input {name}")
+    validate_trust(session)
     with (session / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         launch(args)

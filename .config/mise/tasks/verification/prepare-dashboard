@@ -5,7 +5,16 @@ umask 077
 cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
 atlas="${1:?Supply the local Atlas checkout}"
 [[ -d "$atlas/rsworkspace" ]]
-case "${2:-}" in ""|--providers) ;; *) exit 2 ;; esac
+shift
+providers=false
+signed=false
+for option in "$@"; do
+  case "$option" in
+    --providers) providers=true ;;
+    --signed) signed=true ;;
+    *) exit 2 ;;
+  esac
+done
 
 (
   cd "$atlas/rsworkspace"
@@ -13,8 +22,10 @@ case "${2:-}" in ""|--providers) ;; *) exit 2 ;; esac
 )
 mise run --skip-tools harness:file-tool-components
 mise run --skip-tools harness:component-contract-checker
-mise run --skip-tools artifacts:wasm-components
-if [[ "${2:-}" == --providers ]]; then
+if ! "$signed"; then
+  mise run --skip-tools artifacts:wasm-components
+fi
+if "$providers"; then
   mise run --skip-tools sandbox:wasmcloud-runner
   (cd rsworkspace && mise exec -- cargo build --locked -p t3code-scheduler -p trogon-sandbox-broker \
     -p trogon-sandbox-wasmcloud-worker -p trogon-sandbox-k8s-worker)
@@ -25,8 +36,12 @@ fi
   mise exec -- cargo test --locked -p trogon-scheduler-domain --lib resume_schedule::tests
   mise exec -- cargo build --locked -p trogon-verification --features scheduler-target
 )
-mise run verification:scheduler-proof
-for producer in scheduler-journal scheduler-proof; do
+producers=(scheduler-journal)
+if ! "$signed"; then
+  mise run verification:scheduler-proof
+  producers+=(scheduler-proof)
+fi
+for producer in "${producers[@]}"; do
   python3 -B projects/verification-platform/evidence.py run "$producer" --timeout 1800 \
     | python3 -c 'import json,sys; record=json.load(sys.stdin);print(record["producer"], record["receipt"])'
 done

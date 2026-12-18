@@ -48,6 +48,15 @@ impl Request {
     }
 }
 
+// The proof covers the edited checkout. Keep baseline diagnostics scoped to the operator tree.
+pub(super) fn candidate_store(opts: &Options) -> Result<PathBuf> {
+    Ok(opts
+        .release_dir
+        .as_ref()
+        .context("missing release directory")?
+        .join("candidate-evidence"))
+}
+
 pub(super) fn adapter(opts: &Options, action: &str) -> Result<Command> {
     let mut command = Command::new("python3");
     command
@@ -59,7 +68,7 @@ pub(super) fn adapter(opts: &Options, action: &str) -> Result<Command> {
         .arg("--products")
         .arg(opts.products.as_ref().context("missing product state")?)
         .arg("--evidence")
-        .arg(&opts.evidence);
+        .arg(candidate_store(opts)?);
     Ok(command)
 }
 

@@ -57,6 +57,8 @@ def request(port, action=None):
                 },
             )
         response = conn.getresponse()
+        if action is not None:
+            return response.status == 204
         if response.status == 200:
             return json.load(response)
         return None

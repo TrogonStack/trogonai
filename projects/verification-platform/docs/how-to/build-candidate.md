@@ -2,17 +2,19 @@
 
 Use this procedure for a [reviewed Scheduler release](workflow.md) with an actual [Board and Harness submission](connect-products.md). It covers a change to the existing ResumeSchedule source file. A change to another file needs its own reviewed scope and proof inputs.
 
+The [release launcher](../../release.py) prepares the candidate checkout and stores its proof receipt. When the dashboard shows **Build request**, the launcher saves the approved request in the release directory. For that path, set `CHECKOUT` to `$RELEASE/candidate`, `PRODUCTS` to `$RELEASE/products` and `EVIDENCE` to `$RELEASE/candidate-evidence`. Keep the original files and [continue with the builder](#compile-and-sign-the-requested-build).
+
 ## Verify the committed source
 
 Keep the operator's trusted checkout at the full Git revision recorded by the product adapter. Use a separate clean candidate checkout that descends from that revision. Its only change must be the committed contents of `candidate.rs` at `rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/resume_schedule.rs`. Review the patch before running any candidate code. Run the proof on an isolated development host with the [pinned proof tools](../../../scheduler-proof/SETUP.md).
 
-Set these variables to absolute paths.
+For a manual workflow, set these variables to absolute paths.
 
 | Variable | Contents |
 | --- | --- |
 | `CHECKOUT` | The candidate repository root |
 | `PRODUCTS` | The completed product adapter directory |
-| `EVIDENCE` | Private content-addressed store used by the release workflow |
+| `EVIDENCE` | `$RELEASE/candidate-evidence`, separate from the trusted checkout’s baseline receipts |
 | `RELEASE` | The operator's private release directory with the pinned public keys and Atlas issuer |
 | `PROGRESS` | The latest workflow progress JSON file |
 
@@ -56,13 +58,15 @@ The inspector uses the trusted checkout's validators. It checks the candidate co
 
 ## Compile and sign the requested build
 
-Wait for the operator's workflow to record the build request and return the `build` stage. Export the request exactly once from the progress file. The builder must receive the request through the approved release channel and check the project, journal incarnation, plan, commit, source receipt and builder public key against the reviewed release.
+Wait for the operator's workflow to record the build request and return the `build` stage. For a manual workflow only, export the request exactly once from the progress file.
 
 ```sh
 (set -C; jq -e 'select(.stage == "build") | .build' "$PROGRESS" > "$RELEASE/request.json")
 ```
 
-Use the trusted repository root on a dedicated builder. Preinstall the repository toolchain, the `wasm32-unknown-unknown` Rust target, cargo-component, OpenSSH with SSH signature support and the locked Cargo dependencies. The build uses Python with the tar extraction data filter. Use the repository's Python version. The builder needs its own Ed25519 signing identity in an isolated SSH agent. The agent must correspond to the public key file pinned at registration. Never give that agent to the operator, reviewer or candidate workspace.
+Send the request through the approved release channel. The builder must check the project, journal incarnation, plan, commit, source receipt and builder public key against the reviewed release.
+
+Use the trusted repository root on a dedicated builder. Preinstall the repository toolchain, the `wasm32-unknown-unknown` Rust target, cargo-component, OpenSSH with SSH signature support and the locked Cargo dependencies. Use the repository's Python version for the tar extraction data filter. The builder needs its own Ed25519 signing identity in an isolated SSH agent. The agent must correspond to the public key file pinned at registration. Never give that agent to the operator, reviewer or candidate workspace.
 
 ```sh
 python3 -B projects/verification-platform/integrations/build.py compile \

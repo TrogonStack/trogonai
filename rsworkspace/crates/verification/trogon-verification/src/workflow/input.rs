@@ -414,7 +414,12 @@ impl Evidence {
             output.status.success(),
             "candidate proof did not match committed source"
         );
-        let evidence = Self::from_report(&options.evidence, receipt, "scheduler-proof", output.stdout)?;
+        let evidence = Self::from_report(
+            &super::build::candidate_store(options)?,
+            receipt,
+            "scheduler-proof",
+            output.stdout,
+        )?;
         ensure!(
             evidence.checked.commit.is_some() && evidence.checked.inputs.get(RESUME).is_some_and(|d| d == candidate),
             "source receipt omits candidate bytes"
