@@ -1,5 +1,4 @@
-//! Browser sign-in: an OIDC authorization code flow with PKCE in which Board is the confidential client and
-//! the browser only ever holds an opaque, HttpOnly session cookie (ADR 0018).
+//! Browser sign-in keeps credentials behind an opaque, HttpOnly session cookie (ADR 0018).
 
 mod config;
 mod constants;
@@ -10,6 +9,11 @@ mod routes;
 mod secrets;
 mod startup;
 mod store;
+#[cfg(unix)]
+mod tailscale;
+
+#[cfg(unix)]
+pub use tailscale::TailscaleSignIn;
 
 #[cfg(test)]
 mod tests;

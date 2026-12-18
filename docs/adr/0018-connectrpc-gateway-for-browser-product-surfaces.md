@@ -78,7 +78,7 @@ not weaken this default.
 
 ### 2. The gateway is the credential boundary
 
-The human operator authenticates to the gateway with an OAuth 2.0
+By default, the human operator authenticates to the gateway with an OAuth 2.0
 Authorization Code + PKCE flow. The gateway completes the code exchange, holds
 the resulting tokens server-side, and issues an HttpOnly, SameSite session
 cookie to the browser. The browser never receives an AAuth token, a signing
@@ -139,9 +139,19 @@ a developer exercise the product surface before an issuer is registered.
   attack surface, which is exactly where an injected script reading a token
   from page memory does the most harm.
 
-Outside this exception, the OIDC flow and the HttpOnly session cookie above
-are the only supported browser credential path. The exception changes nothing
-for non-browser clients, which keep sending bearer tokens as before.
+#### Proposed amendment for private Board deployments
+
+Board may use a colocated Tailscale Serve proxy for browser sign-in when the
+tailnet is the only application entrance. The gateway accepts only the local
+proxy and checks its login and client address against Tailscale WhoIs on
+each browser request. It rejects tagged devices and Funnel traffic.
+The stable Tailscale user ID maps to the same tenant principal as tsidp.
+SpiceDB still decides access.
+
+This mode replaces the browser code exchange. It keeps the opaque HttpOnly
+cookie, server-side session, origin checks and prohibition on credentials
+in page code. A cookie alone cannot identify a tailnet user. Non-browser
+clients keep their bearer credentials and must reach the private endpoint.
 
 ### 3. The bridge is mechanical and holds no business logic
 

@@ -117,6 +117,8 @@ impl SignInReadiness {
 
 /// The browser routes a gateway mounts, settled at startup.
 pub enum BrowserRoutes {
+    #[cfg(unix)]
+    Tailscale(Arc<super::TailscaleSignIn>),
     SignIn(SignInReadiness),
     WithoutSignIn(TokenEntry),
 }
@@ -124,6 +126,8 @@ pub enum BrowserRoutes {
 impl BrowserRoutes {
     pub fn mount(self, router: Router) -> Router {
         match self {
+            #[cfg(unix)]
+            Self::Tailscale(sign_in) => sign_in.mount(router),
             Self::SignIn(sign_in) => sign_in.mount(router),
             Self::WithoutSignIn(token_entry) => {
                 router.route(SESSION_PATH, get(move || async move { without_sign_in(token_entry) }))
@@ -264,7 +268,7 @@ struct IdTokenClaims {
     name: Option<String>,
 }
 
-fn no_store(mut response: Response) -> Response {
+pub(super) fn no_store(mut response: Response) -> Response {
     response
         .headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -287,7 +291,7 @@ fn see_other(location: &str) -> Response {
     no_store(response)
 }
 
-fn same_origin(headers: &HeaderMap, public_url: &PublicUrl) -> bool {
+pub(super) fn same_origin(headers: &HeaderMap, public_url: &PublicUrl) -> bool {
     let mut origins = headers.get_all(ORIGIN).iter();
     matches!((origins.next(), origins.next()), (Some(origin), None) if origin.as_bytes() == public_url.origin().as_bytes())
 }

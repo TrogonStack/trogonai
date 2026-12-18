@@ -141,6 +141,26 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         Err(error) => return Err(error.into()),
     };
     let (authority, browser_routes) = match browser_access {
+        #[cfg(unix)]
+        BrowserAccess::Tailscale {
+            public_url,
+            socket,
+            session_lifetime,
+        } => {
+            let sign_in = board_server::sign_in::TailscaleSignIn::open(
+                &async_nats::jetstream::new(nc.clone()),
+                public_url,
+                socket,
+                session_lifetime,
+                &issuer,
+                &required(&env, "BOARD_TENANT")?,
+            )
+            .await?;
+            (
+                authority.with_browser_sessions(sign_in.sessions().clone()),
+                BrowserRoutes::Tailscale(Arc::new(sign_in)),
+            )
+        }
         BrowserAccess::SignIn(config) => {
             // Bad settings or an unreadable secret stop startup here. Reaching the IdP and the session buckets does
             // not: that runs in the background, and the bearer API serves while sign-in is pending.
@@ -257,6 +277,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
     let router = browser_routes.mount(router);
     let addr = env.var("BOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let listener = tokio::net::TcpListener::bind(addr).await?;
+    let service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
     let worker = async {
         let mut clock = tokio::time::interval(Duration::from_secs(1));
         clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -305,7 +326,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         std::future::pending::<()>().await
     };
     tokio::select! {
-        result=axum::serve(listener,router).with_graceful_shutdown(trogon_std::signal::shutdown_signal())=>result?,
+        result=axum::serve(listener,service).with_graceful_shutdown(trogon_std::signal::shutdown_signal())=>result?,
         ()=worker=>{},
         ()=transfer_worker=>{},
         ()=claim_retention_worker=>{},

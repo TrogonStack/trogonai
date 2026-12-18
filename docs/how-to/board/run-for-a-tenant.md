@@ -41,7 +41,8 @@ Set these variables using the service environment or credential manager.
 | `BOARD_NATS_CA` | Optional path to a PEM bundle that verifies the NATS server in addition to the system CA bundle |
 | `BOARD_STORE_PEERS` | Optional JSON array mapping board IDs to independent stores in the same tenant |
 | `BOARD_OIDC_ISSUER`, `BOARD_OIDC_AUDIENCE` | Trusted OIDC issuer and audience |
-| `BOARD_PUBLIC_URL` | Origin browsers use to reach the gateway, such as `https://board.example.com`; enables browser sign-in together with the client settings |
+| `BOARD_PUBLIC_URL` | HTTPS origin browsers use to reach the gateway |
+| `BOARD_TAILSCALE_SOCKET` | Absolute path to the local Tailscale daemon socket for [Tailscale Serve](#sign-in-through-tailscale-serve) on Unix |
 | `BOARD_OIDC_CLIENT_ID` | OIDC client ID the gateway signs browsers in with |
 | `BOARD_OIDC_CLIENT_SECRET_FILE` | Path to a file holding that client's secret |
 | `BOARD_OIDC_TOKEN_AUTH_METHOD` | Optional `client_secret_basic` or `client_secret_post`, to match how the client is registered. The gateway checks it against the issuer during background sign-in discovery: when the issuer does not advertise it, the gateway logs an error and browser sign-in stays unavailable (`503`) until the setting is fixed and the gateway restarts, while bearer requests keep being served. Unset uses `client_secret_basic` when the issuer advertises it, otherwise `client_secret_post` |
@@ -60,12 +61,14 @@ Set these variables using the service environment or credential manager.
 
 ### Sign in from a browser
 
+For a private tailnet, use [Tailscale Serve](#sign-in-through-tailscale-serve).
+For an OIDC authorization code flow, follow the steps below.
+
 The issue UI and inspector sign people in through the gateway. The gateway
 runs the OIDC authorization code flow with PKCE as a confidential client, then
 keeps an opaque session for the browser in an HttpOnly cookie. Tokens never
-reach page scripts. Browser sign-in is off until `BOARD_PUBLIC_URL`,
-`BOARD_OIDC_CLIENT_ID`, and `BOARD_OIDC_CLIENT_SECRET_FILE` are all set; the
-gateway refuses to start with only some of them.
+reach page scripts. OIDC browser sign-in requires `BOARD_PUBLIC_URL`,
+`BOARD_OIDC_CLIENT_ID` and `BOARD_OIDC_CLIENT_SECRET_FILE` together.
 
 1. Register a confidential client at the issuer named by `BOARD_OIDC_ISSUER`.
    Set its redirect URI to `BOARD_PUBLIC_URL` with any trailing slash removed,
@@ -121,7 +124,7 @@ For local development only, set `BOARD_BROWSER_TOKEN_ENTRY=local-development`
 on a gateway without browser sign-in. The pages then show an access token
 field labeled "Local development only" and send what you paste as a bearer
 token. The page keeps it in memory only, so a reload asks for it again. Any
-other non-empty value stops the gateway at startup. When browser sign-in is
+other non-empty value stops the gateway at startup. When OIDC browser sign-in is
 configured, sign-in wins: the field never appears, the gateway logs that the
 setting is ignored, and the browser never sends an `Authorization` header.
 [ADR#0018](../../adr/0018-connectrpc-gateway-for-browser-product-surfaces.md)
@@ -130,7 +133,7 @@ bounds this exception; do not set it on a deployed gateway.
 Inbox routes for connector workloads accept only bearer tokens, never the
 session cookie, because claiming inbox work changes state on a `GET`.
 
-The gateway serves these routes:
+The gateway serves these routes for OIDC browser sign-in.
 
 | Route | Purpose |
 | --- | --- |
@@ -138,6 +141,42 @@ The gateway serves these routes:
 | `GET /auth/callback` | Redirect URI the issuer returns to |
 | `GET /auth/session` | Signed-in identity, or `401` without a session. Without browser sign-in, `404` with `{"tokenEntry": true}` or `false` |
 | `POST /auth/logout` | Ends the session |
+
+### Sign in through Tailscale Serve
+
+Run Board and Tailscale Serve in a dedicated network namespace. Permit
+HTTPS to the node only from the tailnet groups that use Board. Point Serve
+at `http://127.0.0.1:8080`. Keep Funnel off and remove other ingress paths.
+Do not share this namespace with untrusted processes. Only the local proxy
+may assert the client address and login.
+
+1. Set `BOARD_PUBLIC_URL` to the node's exact HTTPS origin under `.ts.net`.
+   Use a stable node name and persist the daemon's state privately.
+2. Set `BOARD_TAILSCALE_SOCKET` to the absolute path of the Unix socket
+   for that daemon. Give Board read access to LocalAPI. On Linux run Board
+   as a different non-root user from the daemon. Share only the socket
+   directory with Board. Keep the daemon state and enrollment key private.
+3. Keep `BOARD_OIDC_ISSUER` pointed at tsidp on the same tailnet. Keep the
+   tenant and bearer audience unchanged. Leave the browser client ID, secret
+   file, token authentication method and local token entry unset.
+4. Use `/healthz` for internal startup and health probes. Open `/board` on a
+   personal device that can resolve the node name. Check the displayed login
+   and read a board you have permission to view. Confirm that a separate
+   account without membership cannot read it.
+
+Board checks the connection against Tailscale WhoIs on each browser request.
+The login must match the untagged device's user. Only ASCII logins are
+supported. Encoded logins fail closed. Board derives the existing
+caller ID from the tsidp issuer, the `userid:<number>` subject and tenant.
+SpiceDB still controls access. A same-origin request to `/auth/session`
+obtains an HttpOnly cookie tied to that user. Tailscale controls sign-in
+and sign-out. The session cookie alone cannot authorize a request.
+
+Bearer clients also use the private URL. An explicit bearer credential
+takes precedence over any browser cookie. Clients outside the tailnet
+cannot connect directly.
+
+### Build and configure gateway integrations
 
 From the repository root, build and run with the managed Rust toolchain and
 `buf`. To use a prebuilt Board protobuf descriptor instead, set

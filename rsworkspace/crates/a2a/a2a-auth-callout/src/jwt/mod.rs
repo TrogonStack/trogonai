@@ -102,6 +102,15 @@ impl ExternalSubject {
 pub struct CallerId(String);
 
 impl CallerId {
+    /// Derive the same scoped identity for a verified subject regardless of the sign-in transport.
+    pub fn for_oidc_subject(
+        issuer: &OidcIssuerUrl,
+        subject: &ExternalSubject,
+        tenant: &AudienceAccount,
+    ) -> Result<Self, JwtError> {
+        derive_caller_id(CallerNamespace::Oidc { issuer }, subject.as_str(), tenant)
+    }
+
     pub fn new(segment: impl Into<String>) -> Result<Self, JwtError> {
         let s = segment.into();
         validate_caller_segment(&s).map(|()| Self(s))

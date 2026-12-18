@@ -45,10 +45,11 @@ workspace_crate(
         "sdk": {
             "compile_data": ["tests/sdk/*.mjs"],
             "data": ["tests/sdk/**"],
-            "rustc_env": {"CARGO_MANIFEST_DIR": "{package}"},
             "tags": ["requires-network"],
         },
     },
+    rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
+    unit_test_data = ["tests/sdk/tailscale-browser.cjs"],
     # The unit tests start NATS in a container through Docker.
     unit_test_tags = ["requires-network"],
 )

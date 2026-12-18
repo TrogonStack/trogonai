@@ -5,6 +5,7 @@ const signInPath = "/auth/login";
 const signInRequired = "Browser access requires sign-in";
 // Unknown until /auth/session answers; a 404 there means this gateway has browser sign-in turned off.
 let signInEnabled = true;
+let managedByProxy = false;
 // Set only when that 404 says the gateway allows the local development token field.
 let tokenEntry = false;
 let token;
@@ -54,6 +55,7 @@ export function adoptToken() {
 }
 
 export function showSignIn() {
+  if (managedByProxy) { showUnavailable("Your network session changed. Reload to continue."); return; }
   const {identity, signIn, signOut} = controls();
   identity.hidden = true; signOut.hidden = true;
   if (!signInEnabled) { signIn.hidden = true; return; }
@@ -68,10 +70,11 @@ function showUnavailable(message) {
 
 function showIdentity(session) {
   sessionTag = session.sessionTag;
+  managedByProxy = session.managedByProxy === true;
   const {identity, signIn, signOut} = controls();
   identity.textContent = session.displayName || session.subject;
   identity.title = session.issuer;
-  identity.hidden = false; signOut.hidden = false; signIn.hidden = true;
+  identity.hidden = false; signOut.hidden = managedByProxy; signIn.hidden = true;
 }
 
 function showSessionChanged() {
@@ -98,6 +101,7 @@ function signedOutResponse(message = "Sign in to continue.") {
 async function lookup() {
   const response = await fetch("/auth/session", {credentials: "same-origin", cache: "no-store", redirect: "error"});
   if (response.ok) showIdentity(await response.json());
+  else if (response.status === 403) disableBrowserAccess();
   else if (response.status === 401) showSignIn();
   else if (response.status === 404) {
     // Anything but an explicit offer keeps the field hidden.

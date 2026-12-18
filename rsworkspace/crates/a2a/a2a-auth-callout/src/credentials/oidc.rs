@@ -6,8 +6,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use crate::constants::OIDC_ALLOWED_ALGORITHMS;
 use crate::error::{AuthCalloutError, CredentialError};
 use crate::jwt::{
-    AudienceAccount, CallerNamespace, ExternalSubject, UserJwtClaims, derive_caller_id,
-    spicedb_principal_from_oidc_claims,
+    AudienceAccount, CallerId, CallerNamespace, ExternalSubject, UserJwtClaims, spicedb_principal_from_oidc_claims,
 };
 use crate::permissions::IssuedPermissions;
 use crate::{CredentialExpiry, CredentialExpiryError, VerifiedCredential};
@@ -282,7 +281,7 @@ impl JwksOidcVerifier {
             .map_err(|e| CredentialError::InvalidCredentials(format!("invalid external subject in OIDC token: {e}")))?;
         let data = spicedb_principal_from_oidc_claims(&token_data.claims);
         let namespace = CallerNamespace::Oidc { issuer: &self.issuer };
-        let caller_id = derive_caller_id(namespace, sub_str, account)
+        let caller_id = CallerId::for_oidc_subject(&self.issuer, &sub, account)
             .map_err(|e| CredentialError::InvalidCredentials(format!("caller_id derivation failed: {e}")))?;
         Ok(VerifiedCredential::new(
             UserJwtClaims {

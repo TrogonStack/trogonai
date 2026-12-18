@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+pub(crate) const TAILSCALE_SOCKET: &str = "BOARD_TAILSCALE_SOCKET";
 pub(crate) const PUBLIC_URL: &str = "BOARD_PUBLIC_URL";
 pub(crate) const CLIENT_ID: &str = "BOARD_OIDC_CLIENT_ID";
 pub(crate) const CLIENT_SECRET_FILE: &str = "BOARD_OIDC_CLIENT_SECRET_FILE";

@@ -5,11 +5,15 @@ use trogon_std::env::{ReadEnv, non_blank_var};
 use super::constants::{
     BROWSER_TOKEN_ENTRY, CALLBACK_PATH, CLIENT_ID, CLIENT_SECRET_BASIC, CLIENT_SECRET_FILE, CLIENT_SECRET_POST,
     DEFAULT_SESSION_LIFETIME, LOCAL_DEVELOPMENT, MAX_SESSION_LIFETIME, MIN_SESSION_LIFETIME, PUBLIC_URL,
-    SESSION_LIFETIME_SECS, TOKEN_AUTH_METHOD,
+    SESSION_LIFETIME_SECS, TAILSCALE_SOCKET, TOKEN_AUTH_METHOD,
 };
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum SignInConfigError {
+    #[error(
+        "Tailscale sign-in requires an absolute {TAILSCALE_SOCKET} path on Unix, a private HTTPS {PUBLIC_URL}, and no other browser sign-in method"
+    )]
+    Tailscale,
     #[error("browser sign-in needs {PUBLIC_URL}, {CLIENT_ID} and {CLIENT_SECRET_FILE} together; missing {0}")]
     Partial(String),
     #[error("{PUBLIC_URL} must be an https origin (http only for loopback) without path, query or credentials")]
@@ -151,6 +155,13 @@ impl Default for SessionLifetime {
 }
 
 impl SessionLifetime {
+    fn from_env(env: &impl ReadEnv) -> Result<Self, SignInConfigError> {
+        non_blank_var(env, SESSION_LIFETIME_SECS)
+            .map(|raw| Self::parse(&raw))
+            .transpose()
+            .map(Option::unwrap_or_default)
+    }
+
     pub fn parse(raw: &str) -> Result<Self, SignInConfigError> {
         let seconds: u64 = raw.trim().parse().map_err(|_| SignInConfigError::SessionLifetime)?;
         let lifetime = Duration::from_secs(seconds);
@@ -198,10 +209,7 @@ impl SignInConfig {
                 return Err(SignInConfigError::Partial(missing));
             }
         };
-        let session_lifetime = non_blank_var(env, SESSION_LIFETIME_SECS)
-            .map(|raw| SessionLifetime::parse(&raw))
-            .transpose()?
-            .unwrap_or_default();
+        let session_lifetime = SessionLifetime::from_env(env)?;
         let token_auth_method = non_blank_var(env, TOKEN_AUTH_METHOD)
             .map(|raw| ClientAuthentication::parse(&raw))
             .transpose()?;
@@ -240,6 +248,12 @@ impl TokenEntry {
 /// How a browser gets a credential for Board.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BrowserAccess {
+    #[cfg(unix)]
+    Tailscale {
+        public_url: PublicUrl,
+        socket: PathBuf,
+        session_lifetime: SessionLifetime,
+    },
     /// OIDC sign-in; the browser holds only the HttpOnly session cookie.
     SignIn(SignInConfig),
     /// No sign-in. Pages offer the pasted-token field only when token entry is on.
@@ -252,6 +266,28 @@ impl BrowserAccess {
     /// either way, so a bad one stops startup.
     pub fn from_env(env: &impl ReadEnv) -> Result<Self, SignInConfigError> {
         let token_entry = TokenEntry::from_env(env)?;
+        match env.var(TAILSCALE_SOCKET) {
+            Err(VarError::NotPresent) => {}
+            #[cfg(unix)]
+            Ok(socket)
+                if std::path::Path::new(&socket).is_absolute()
+                    && token_entry == TokenEntry::Off
+                    && [CLIENT_ID, CLIENT_SECRET_FILE, TOKEN_AUTH_METHOD]
+                        .iter()
+                        .all(|name| non_blank_var(env, name).is_none()) =>
+            {
+                let public_url = PublicUrl::parse(&env.var(PUBLIC_URL).map_err(|_| SignInConfigError::Tailscale)?)?;
+                if !public_url.origin().starts_with("https://") || !public_url.origin().ends_with(".ts.net") {
+                    return Err(SignInConfigError::Tailscale);
+                }
+                return Ok(Self::Tailscale {
+                    public_url,
+                    socket: socket.into(),
+                    session_lifetime: SessionLifetime::from_env(env)?,
+                });
+            }
+            _ => return Err(SignInConfigError::Tailscale),
+        }
         Ok(match SignInConfig::from_env(env)? {
             Some(config) => {
                 if token_entry == TokenEntry::LocalDevelopment {

@@ -25,7 +25,7 @@ your secret manager before installing the chart:
 | `board-nats-tls` | `ca.crt`, `tls.crt`, `tls.key` | NATS CA bundle, client certificate and key, when NATS authenticates with mutual TLS |
 | `board-spicedb-ca` | `ca.crt` | PEM bundle for a SpiceDB certificate from a private CA, when needed |
 | `board-spicedb-token` | `token` | SpiceDB service credential |
-| `board-oidc-client` | `client-secret` | OIDC client secret, when browser sign-in is enabled |
+| `board-oidc-client` | `client-secret` | OIDC client secret for OIDC browser sign-in only |
 | `board-tls` | `tls.crt`, `tls.key` | Ingress certificate and key, when ingress is enabled |
 
 The names and keys are configurable. The chart references Secrets and does not
@@ -140,6 +140,12 @@ board:
 
 ### Enable browser sign-in
 
+For private access through [Tailscale Serve](/how-to/board/run-for-a-tenant#sign-in-through-tailscale-serve),
+keep `ingress.enabled` off. Supply `BOARD_PUBLIC_URL` and `BOARD_TAILSCALE_SOCKET`
+through `extraEnv`. Mount the socket directory with `extraVolumeMounts`.
+Set the HTTP probe paths to `/healthz` in the deployment overlay. Keep
+`board.signIn` empty. The settings below apply to OIDC browser sign-in.
+
 To let people sign in to the issue UI and inspector from a browser, register
 a confidential client at the issuer as described in
 [Sign in from a browser](/how-to/board/run-for-a-tenant#sign-in-from-a-browser).
@@ -160,7 +166,7 @@ board:
 
 The chart mounts the secret as a file and passes only its path to the
 gateway. Set `publicUrl`, `clientId` and `clientSecret.existingSecret`
-together, or leave all of them empty to keep browser sign-in off; the chart
+together, or leave all of them empty to keep OIDC browser sign-in off; the chart
 refuses to render with only some of them. `sessionLifetimeSeconds` accepts
 300 to 604800. Set `tokenAuthMethod` to `client_secret_basic` or
 `client_secret_post` when the client is registered for only one of them.
@@ -243,16 +249,17 @@ Exported metrics always use `service.name=trogonai-board` and default to
 
 ## Verify access
 
-The chart's startup, liveness and readiness probes request `/board`. The
-listener starts after bearer OIDC discovery and NATS initialization. Browser
-sign-in does not hold it back: the gateway reaches the issuer for sign-in in the
-background and answers `503` on `/auth/` routes until it can. A successful
-probe confirms that the gateway serves HTTP; it does not continuously verify
-NATS, SpiceDB or the identity provider. SpiceDB is exercised by authenticated
-operations, rather than by the probe.
+The listener starts after bearer OIDC discovery and NATS initialization.
+The default probes request `/board`. OIDC browser sign-in initializes in
+the background and returns `503` on `/auth/` routes until ready.
+
+Tailscale Serve mode opens the session bucket before it starts the listener.
+Use `/healthz` for probes in this mode. A successful probe only confirms
+that Board serves HTTP. Verify identity and SpiceDB with an authenticated
+operation.
 
 Use the [authenticated client verification](/how-to/board/run-for-a-tenant#verify-with-an-authenticated-client)
-against the HTTPS ingress endpoint. Create a disposable board, post and read a
+against the HTTPS address that clients use. Create a disposable board, post and read a
 message, and inspect effective access. Confirm an identity without the grant
 is denied. With browser sign-in enabled, open `/board/inspect`, sign in as the
 authorized identity, and connect with the board ID to check the same data.
