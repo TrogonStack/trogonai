@@ -5,6 +5,29 @@ use tokio::sync::mpsc::{Receiver, channel};
 const BODY: &[u8] = br#"{"model":"m","messages":[{"role":"user","content":"hello"}],"stream":true}"#;
 const ACCEPT: &[(&str, &str)] = &[("accept", "text/event-stream"), ("anthropic-version", "2023-06-01")];
 
+struct SendProbe(mpsc::Sender<Option<u16>>);
+
+impl HttpSendObserver for SendProbe {
+    fn start(
+        &self,
+        grant: &ConnectionGrantRef,
+        invocation: &InvocationId,
+        method: &str,
+    ) -> Option<Box<dyn FnOnce(Option<u16>) + Send>> {
+        assert_eq!(grant, &grant_ref());
+        assert_eq!(invocation.value, "invocation");
+        assert_eq!(method, "POST");
+        let sender = self.0.clone();
+        Some(Box::new(move |status| sender.send(status).unwrap()))
+    }
+}
+
+fn invocation() -> InvocationId {
+    InvocationId {
+        value: "invocation".to_owned(),
+    }
+}
+
 fn streaming_binding(port: u16) -> AdmittedHttpBinding {
     let mut proxy = binding(port).binding().clone();
     proxy.transport_profile = HttpTransportProfile::ModelSseHttpsV1.into();
@@ -173,6 +196,305 @@ async fn streams_before_upstream_eof_and_keeps_a_split_echo_private() {
             .await
             .unwrap();
     }
+}
+
+#[tokio::test]
+async fn native_responses_streams_generic_events_before_eof() {
+    let first = b"\xef\xbb\xbf: ping\r\n\r\nevent: response.created\r\ndata: {\"type\":\"response.created\"}\r\n\r\n";
+    let last = b"data: {\"type\":\"response.completed\"}\n\n";
+    for (header, echo) in [
+        ("Content-Type: application/octet-stream\r\n", false),
+        ("", false),
+        ("Content-Type: text/plain\r\n", false),
+        ("Content-Type: application/octet-stream\r\n", true),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (observer, statuses) = mpsc::channel();
+        let mut effect = streaming_effect(port, TransportLimits::platform()).with_send_observer(SendProbe(observer));
+        effect.enable_native_responses();
+        let binding = streaming_binding(port);
+        let headers = signed_headers(BODY, &ACCEPT[..1]);
+        let (sender, mut receiver) = channel(1);
+        let req = request("POST", "/v1/responses", &headers, BODY).with_stream_sender(&sender);
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(
+            token.as_bytes().to_vec(),
+        )));
+        let serve = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut data = Vec::new();
+            while !data.ends_with(BODY) {
+                assert!(socket.read_buf(&mut data).await.unwrap() > 0);
+            }
+            let head = format!("HTTP/1.1 200 OK\r\n{header}Transfer-Encoding: chunked\r\n\r\n");
+            socket.write_all(head.as_bytes()).await.unwrap();
+            for bytes in first.chunks(7) {
+                write_chunk(&mut socket, bytes).await;
+            }
+            let received = tokio::time::timeout(Duration::from_secs(3), expect_event(&mut receiver, first)).await;
+            assert!(received.is_ok(), "generic Responses event was buffered until EOF");
+            assert!(
+                statuses.try_recv().is_err(),
+                "provider span ended before the final event"
+            );
+            if echo {
+                write_chunk(&mut socket, &token.as_bytes()[..8]).await;
+                write_chunk(&mut socket, &token.as_bytes()[8..]).await;
+            } else {
+                write_chunk(&mut socket, last).await;
+            }
+            socket.write_all(b"0\r\n\r\n").await.unwrap();
+        };
+        let id = invocation();
+        let (_, result) = tokio::join!(serve, effect.dispatch_authorized(&binding, req, &credential, &id));
+        assert_eq!(statuses.try_recv().unwrap(), Some(200));
+        assert!(statuses.try_recv().is_err());
+        if echo {
+            assert!(matches!(
+                result,
+                Err(HttpEffectError::ProviderResponse {
+                    source: TransportError::CredentialEcho,
+                    ..
+                })
+            ));
+        } else {
+            assert_eq!(result.unwrap().streamed_bytes, Some((first.len() + last.len()) as u64));
+            expect_event(&mut receiver, last).await;
+        }
+        assert!(receiver.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn native_responses_preserves_provider_status_type_and_uninterpreted_bytes() {
+    let event = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n";
+    let quota = r#"{"error":{"type":"usage_limit_reached","message":"provider detail"}}"#;
+    for (status, header, payload, expected_type) in [
+        (200, "Content-Type: application/json", quota, "application/json"),
+        (
+            200,
+            "Content-Type: application/json",
+            r#"{"new_field": 1}"#,
+            "application/json",
+        ),
+        (
+            200,
+            "Content-Type: text/plain; charset=utf-8",
+            "provider text",
+            "text/plain",
+        ),
+        (
+            200,
+            "Content-Type: application/octet-stream",
+            "data: {\"type\":\"other\"}\n\n",
+            "application/octet-stream",
+        ),
+        (200, "X-No-Type: yes", "data: invalid\n\n", "application/octet-stream"),
+        (
+            200,
+            "Content-Type: text/plain",
+            "data: {\"type\":\"response.created\"}\n",
+            "text/plain",
+        ),
+        (200, "Content-Type: application/json", event, "application/json"),
+        (
+            429,
+            "Content-Type: application/octet-stream",
+            event,
+            "application/octet-stream",
+        ),
+        (
+            403,
+            "Content-Type: Application/Problem+JSON; charset=\"UTF-8\"",
+            quota,
+            "application/problem+json",
+        ),
+        (500, "Content-Type: text/plain", "retry later", "text/plain"),
+    ] {
+        let raw = format!(
+            "HTTP/1.1 {status} Provider\r\n{header}\r\nContent-Length: {}\r\n\r\n{payload}",
+            payload.len()
+        );
+        let (port, _captured, server) = serve_capture(raw.into_bytes());
+        let mut effect = streaming_effect(port, TransportLimits::platform());
+        effect.enable_native_responses();
+        let (sender, receiver) = channel(1);
+        let headers = signed_headers(BODY, &ACCEPT[..1]);
+        let req = request("POST", "/v1/responses", &headers, BODY).with_stream_sender(&sender);
+        let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(
+            uuid::Uuid::new_v4().simple().to_string().into_bytes(),
+        )));
+        let result = effect.dispatch(&streaming_binding(port), req, &credential).await;
+        server.join().unwrap();
+        assert!(receiver.is_empty());
+        let response = result.expect("bounded native Responses reply");
+        assert_eq!(response.status(), status);
+        assert_eq!(response.body(), payload.as_bytes());
+        assert!(
+            response
+                .headers()
+                .iter()
+                .any(|(name, value)| name == "content-type" && value == expected_type.as_bytes())
+        );
+    }
+}
+
+#[tokio::test]
+async fn native_responses_keeps_the_strict_boundary_for_unapproved_or_unsafe_replies() {
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    let echo = format!(r#"{{"error":{{"message":"{token}","code":"insufficient_quota"}}}}"#);
+    let quota = r#"{"error":{"code":"insufficient_quota"}}"#;
+    let oversized = "x".repeat(16 * 1024 + 1);
+    for (enabled, path, status, header, payload) in [
+        (true, "/v1/responses", 429, "application/json", oversized.as_str()),
+        (false, "/v1/responses", 200, "application/json", quota),
+        (true, "/v1/messages", 200, "application/json", quota),
+        (true, "/v1/responses", 200, "application/json", echo.as_str()),
+        (true, "/v1/responses", 429, "text/plain", echo.as_str()),
+        (true, "/v1/responses", 200, "text/html", quota),
+        (true, "/v1/responses", 302, "application/json", quota),
+        (true, "/v1/responses", 200, "application/+json", quota),
+        (true, "/v1/responses", 200, "application/foo/bar+json", quota),
+        (
+            true,
+            "/v1/responses",
+            200,
+            "text/plain\r\nContent-Type: application/json",
+            quota,
+        ),
+        (
+            true,
+            "/v1/responses",
+            200,
+            "application/json\r\nContent-Encoding: gzip",
+            quota,
+        ),
+        (true, "/v1/responses", 200, "text/plain; charset=ascii", quota),
+    ] {
+        let raw = format!(
+            "HTTP/1.1 {status} Provider\r\nContent-Type: {header}\r\nContent-Length: {}\r\n\r\n{payload}",
+            payload.len()
+        );
+        let (port, _captured, server) = serve_capture(raw.into_bytes());
+        let (observer, statuses) = mpsc::channel();
+        let mut effect = streaming_effect(port, TransportLimits::platform()).with_send_observer(SendProbe(observer));
+        if enabled {
+            effect.enable_native_responses();
+        }
+        let (sender, receiver) = channel(1);
+        let headers = signed_headers(BODY, if path == "/v1/messages" { ACCEPT } else { &ACCEPT[..1] });
+        let req = request("POST", path, &headers, BODY).with_stream_sender(&sender);
+        let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(
+            token.as_bytes().to_vec(),
+        )));
+        let result = effect
+            .dispatch_authorized(&streaming_binding(port), req, &credential, &invocation())
+            .await;
+        server.join().unwrap();
+        assert!(receiver.is_empty());
+        assert!(matches!(result, Err(HttpEffectError::ProviderResponse { .. })));
+        assert_eq!(statuses.try_recv().unwrap(), Some(status));
+    }
+}
+
+#[tokio::test]
+async fn only_dispatched_requests_report_a_transport_error() {
+    let (port, _captured, server) = serve_capture(Vec::new());
+    let (observer, statuses) = mpsc::channel();
+    let effect = streaming_effect(port, TransportLimits::platform()).with_send_observer(SendProbe(observer));
+    let binding = streaming_binding(port);
+    let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(
+        uuid::Uuid::new_v4().simple().to_string().into_bytes(),
+    )));
+    let headers = signed_headers(BODY, &ACCEPT[..1]);
+    let req = request("POST", "/v1/responses", &headers, BODY);
+    assert!(
+        effect
+            .dispatch_authorized(&binding, req, &credential, &invocation())
+            .await
+            .is_err()
+    );
+    assert!(statuses.try_recv().is_err());
+    let (sender, _receiver) = channel(1);
+    let req = req.with_stream_sender(&sender);
+    assert!(
+        effect
+            .dispatch_authorized(&binding, req, &credential, &invocation())
+            .await
+            .is_err()
+    );
+    server.join().unwrap();
+    assert_eq!(statuses.try_recv(), Ok(None));
+}
+
+#[tokio::test]
+async fn native_responses_forwards_quota_body_without_private_headers() {
+    let refusal = r#"{"error":{"code":"insufficient_quota","message":"private provider detail","param":"account"}}"#;
+    let raw = format!(
+        "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nX-Provider-Detail: private\r\nContent-Length: {}\r\n\r\n{refusal}",
+        refusal.len()
+    );
+    let (port, _captured, server) = serve_capture(raw.into_bytes());
+    let mut effect = streaming_effect(port, TransportLimits::platform());
+    effect.enable_native_responses();
+    let body = br#"{"model":"m","input":"hello","stream":true}"#;
+    let headers = signed_headers(body, &ACCEPT[..1]);
+    let (sender, receiver) = channel(1);
+    let req = request("POST", "/v1/responses", &headers, body).with_stream_sender(&sender);
+    let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(
+        uuid::Uuid::new_v4().simple().to_string().into_bytes(),
+    )));
+
+    let result = effect.dispatch(&streaming_binding(port), req, &credential).await;
+    server.join().unwrap();
+    assert!(receiver.is_empty());
+    let response = result.expect("expected a finite provider refusal before any stream bytes");
+    assert_eq!(response.status(), 429);
+    assert_eq!(response.streamed_bytes, None);
+    assert_eq!(response.provider_bytes_read, None);
+    let headers = response.headers();
+    assert!(
+        headers
+            .iter()
+            .any(|(name, value)| name == "trogon-connection-response" && value == b"upstream")
+    );
+    assert!(
+        headers
+            .iter()
+            .any(|(name, value)| name == "content-type" && value == b"application/json")
+    );
+    assert!(
+        !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("x-provider-detail"))
+    );
+    assert_eq!(response.body(), refusal.as_bytes());
+}
+
+#[tokio::test]
+async fn native_responses_streams_quoted_utf8_sse() {
+    let event = "event: future\ndata: unknown\n\n";
+    let raw = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=\"UTF-8\"\r\nContent-Length: {}\r\n\r\n{event}",
+        event.len()
+    );
+    let (port, _captured, server) = serve_capture(raw.into_bytes());
+    let mut effect = streaming_effect(port, TransportLimits::platform());
+    effect.enable_native_responses();
+    let (sender, mut receiver) = channel(1);
+    let headers = signed_headers(BODY, &ACCEPT[..1]);
+    let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(
+        uuid::Uuid::new_v4().simple().to_string().into_bytes(),
+    )));
+    let binding = streaming_binding(port);
+    let dispatch = async move {
+        let req = request("POST", "/v1/responses", &headers, BODY).with_stream_sender(&sender);
+        effect.dispatch(&binding, req, &credential).await
+    };
+    let (result, ()) = tokio::join!(dispatch, expect_event(&mut receiver, event.as_bytes()));
+    server.join().unwrap();
+    assert_eq!(result.unwrap().streamed_bytes, Some(event.len() as u64));
 }
 
 #[tokio::test]

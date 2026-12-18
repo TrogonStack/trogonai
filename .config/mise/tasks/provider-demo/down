@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Stop the provider demo and keep its named volumes"
+set -euo pipefail
+
+exec docker compose -f "$MISE_PROJECT_ROOT/devops/docker/compose/provider-demo/compose.yaml" --profile worker down

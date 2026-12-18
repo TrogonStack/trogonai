@@ -85,7 +85,7 @@ with open("/workspace/probe.txt", "w") as f:
 "#;
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && support::guest_visible_python().is_some()
+    support::bwrap().is_some() && support::guest_visible_python().is_some()
 }
 
 async fn upstream() -> Result<u16, Box<dyn std::error::Error>> {

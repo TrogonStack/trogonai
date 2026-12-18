@@ -32,6 +32,8 @@ struct TokenSetJson {
     token_type: String,
     access_expiry: AccessExpiryJson,
     refresh_token_expires_at: Option<TimestampJson>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    earliest_refresh_at: Option<TimestampJson>,
     granted_scope: Option<Vec<String>>,
     issuer: String,
     resource: Option<String>,
@@ -100,6 +102,7 @@ pub(crate) fn encode_plaintext(plaintext: &TokenSetPlaintext) -> Result<Zeroizin
             .refresh_token_expires_at
             .map(system_time_to_json)
             .transpose()?,
+        earliest_refresh_at: plaintext.earliest_refresh_at.map(system_time_to_json).transpose()?,
         granted_scope: plaintext.granted_scope.clone(),
         issuer: plaintext.issuer.clone(),
         resource: plaintext.resource.clone(),
@@ -141,6 +144,7 @@ pub(crate) fn decode_plaintext(bytes: &[u8], binding: &TokenSetSealBinding) -> R
         refresh_token,
         access_expiry: expiry_from_json(json.access_expiry)?,
         refresh_token_expires_at: json.refresh_token_expires_at.map(system_time_from_json).transpose()?,
+        earliest_refresh_at: json.earliest_refresh_at.map(system_time_from_json).transpose()?,
         granted_scope: json.granted_scope,
         bundle_generation: json.bundle_generation,
         operation_id: json.operation_id,

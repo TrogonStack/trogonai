@@ -309,3 +309,86 @@ async fn wait_is_not_a_capacity_flush_and_legacy_wait_history_is_insufficient() 
     assert_eq!(report.original.outcome, Outcome::InsufficientHistory);
     assert!(report.patch.is_none());
 }
+
+fn runtime() -> Value {
+    json!({
+        "wasmtime":"1.2.3", "host":"durable@1", "fuel":1_000,
+        "memory_bytes":65536, "batch_entries":8, "request_bytes":12
+    })
+}
+
+#[tokio::test]
+async fn reports_the_local_engine_separately_from_the_declared_start_runtime() {
+    let mut data = snapshot(IDENTITY);
+    let legacy = capture(&data).replay(IDENTITY.as_bytes(), None).await;
+    assert_eq!(legacy.original.outcome, Outcome::Match);
+    assert_eq!(legacy.recorded_runtime, None);
+    assert_eq!(legacy.engine_changed, None);
+    assert!(legacy.to_string().contains("using local defaults"));
+
+    data["root"]["tags"]["workflow:wasm-runtime"] = json!(runtime().to_string());
+    let trap = IDENTITY.replace("local.get 0", "unreachable");
+    let report = capture(&data)
+        .replay(IDENTITY.as_bytes(), Some(trap.as_bytes()))
+        .await;
+    assert_eq!(report.original.outcome, Outcome::Match);
+    assert_eq!(report.engine_changed, Some(true));
+    assert!(report.to_string().contains("Wasmtime version changed"));
+    let output = json!(report);
+    assert_eq!(output["recorded_runtime"], runtime());
+    let mut expected = runtime();
+    expected["wasmtime"] = json!(wasmtime_environ::VERSION);
+    assert_eq!(output["original"]["runtime"], expected);
+    assert_eq!(output["patch"]["runtime"], expected);
+    assert_eq!(output["patch"]["engine_failure"], "trap");
+    assert_eq!(output["patch"]["outcome"]["type"], "debugger_error");
+}
+
+#[tokio::test]
+async fn a_capture_cannot_raise_the_debugger_budget_or_change_the_original_host() {
+    for key in [
+        "fuel",
+        "memory_bytes",
+        "batch_entries",
+        "request_bytes",
+        "host",
+    ] {
+        let mut data = snapshot(IDENTITY);
+        let mut metadata = runtime();
+        let outcome = if key == "host" {
+            metadata[key] = json!("durable:nats/workflow@1.0.0");
+            Outcome::Corrupt
+        } else {
+            metadata[key] = json!(u32::MAX);
+            Outcome::LimitsExceeded
+        };
+        data["root"]["tags"]["workflow:wasm-runtime"] = json!(metadata.to_string());
+        let report = capture(&data)
+            .replay(IDENTITY.as_bytes(), Some(IDENTITY.as_bytes()))
+            .await;
+        assert_eq!(report.original.outcome, outcome, "{key}");
+        assert_eq!(report.original.local_reads, 0);
+        assert!(report.patch.is_none());
+    }
+}
+
+#[test]
+fn malformed_runtime_metadata_never_falls_back_to_defaults() {
+    for (key, value) in [
+        ("wasmtime", json!("1.2.3\nprivate")),
+        ("host", json!("unknown")),
+        ("batch_entries", json!(0)),
+        ("extra", json!("private")),
+        ("memory_bytes", json!(-1)),
+    ] {
+        let mut data = snapshot(IDENTITY);
+        let mut metadata = runtime();
+        metadata[key] = value;
+        data["root"]["tags"]["workflow:wasm-runtime"] = json!(metadata.to_string());
+        assert_eq!(
+            Capture::parse(&serde_json::to_vec(&data).unwrap()).unwrap_err(),
+            durable_nats_wasm_worker::CaptureError::Corrupt,
+            "{key}"
+        );
+    }
+}

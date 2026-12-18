@@ -72,6 +72,36 @@ impl ErrorType {
     }
 }
 
+/// Operation performed by the GenAI client
+pub const GEN_AI_OPERATION_NAME: &str = "gen_ai.operation.name";
+
+/// Provider identified by the client
+pub const GEN_AI_PROVIDER_NAME: &str = "gen_ai.provider.name";
+
+/// Requested public model name
+pub const GEN_AI_REQUEST_MODEL: &str = "gen_ai.request.model";
+
+/// Whether the request asks for streaming output
+pub const GEN_AI_REQUEST_STREAM: &str = "gen_ai.request.stream";
+
+/// Public model name reported by the provider
+pub const GEN_AI_RESPONSE_MODEL: &str = "gen_ai.response.model";
+
+/// Seconds until the first decoded event with output
+pub const GEN_AI_RESPONSE_TIME_TO_FIRST_CHUNK: &str = "gen_ai.response.time_to_first_chunk";
+
+/// Input tokens served from the provider cache
+pub const GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS: &str = "gen_ai.usage.cache_read.input_tokens";
+
+/// Total input tokens reported by the provider
+pub const GEN_AI_USAGE_INPUT_TOKENS: &str = "gen_ai.usage.input_tokens";
+
+/// Total output tokens reported by the provider
+pub const GEN_AI_USAGE_OUTPUT_TOKENS: &str = "gen_ai.usage.output_tokens";
+
+/// Output tokens used for reasoning
+pub const GEN_AI_USAGE_REASONING_OUTPUT_TOKENS: &str = "gen_ai.usage.reasoning.output_tokens";
+
 /// Standard OTel http.request.method. Emitted by http.server.request
 pub const HTTP_REQUEST_METHOD: &str = "http.request.method";
 
@@ -188,6 +218,9 @@ pub const NATS_SUBJECT: &str = "nats.subject";
 
 /// Standard OTel network.protocol.version. Emitted by http.server.request
 pub const NETWORK_PROTOCOL_VERSION: &str = "network.protocol.version";
+
+/// OpenAI API used for this request
+pub const OPENAI_API_TYPE: &str = "openai.api.type";
 
 /// Action carried by the webhook (Sentry, Linear)
 pub const ACTION: &str = "action";
@@ -719,6 +752,24 @@ pub const TROGON_CLAIM_CHECK_THRESHOLD_BYTES: &str = "trogon.claim_check.thresho
 
 /// Whether the claim-check pattern was applied (debug log field)
 pub const TROGON_CLAIM_CHECK_USED: &str = "trogon.claim_check.used";
+
+/// Gateway ingress class
+pub const TROGONAI_CALLER: &str = "trogonai.caller";
+
+/// Advisory client label with no authorization meaning
+pub const TROGONAI_CLIENT_NAME: &str = "trogonai.client.name";
+
+/// Gateway that reached a provider
+pub const TROGONAI_GATEWAY: &str = "trogonai.gateway";
+
+/// Short reference used to join the relay ledger
+pub const TROGONAI_RELAY_INVOCATION: &str = "trogonai.relay.invocation";
+
+/// Result of the request or stage
+pub const TROGONAI_STREAM_OUTCOME: &str = "trogonai.stream.outcome";
+
+/// Category of the emitted output
+pub const TROGONAI_STREAM_OUTPUT_KIND: &str = "trogonai.stream.output_kind";
 
 /// Standard OTel url.path. Emitted by http.server.request
 pub const URL_PATH: &str = "url.path";
