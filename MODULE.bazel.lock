@@ -329,8 +329,8 @@
     },
     "@@mise-bazel+//mise:extensions.bzl%mise": {
       "general": {
-        "bzlTransitiveDigest": "qSVZcBvG0ZYgoccmbvBb+ogrKeq+6oNTY0kZQS8dtS8=",
-        "usagesDigest": "1AcrtpoRH7mGowDU3/rHQs5dx/6kJ3H2PKUM7d+GESo=",
+        "bzlTransitiveDigest": "WB1QgSuI8LYhrWq6vuTn5EiHAVMc3rVCn3AUG2I3Rec=",
+        "usagesDigest": "Xyp9wm3ZhueudUryLAAYOx7/uSoE3fyi56QX5dNAaXc=",
         "recordedInputs": [
           "REPO_MAPPING:mise-bazel+,toml.bzl toml.bzl+",
           "FILE:@@//.config/mise/config.toml 17c8c6ce0a4ae82dcc9b00fcf94608037f94722dd58375c3a8e1a036853d5ced"
@@ -643,7 +643,9 @@
             "attributes": {
               "tool": "rust",
               "version": "nightly-2026-04-16",
-              "targets": [],
+              "targets": [
+                "wasm32-unknown-unknown"
+              ],
               "channel": "nightly"
             }
           },
@@ -651,7 +653,10 @@
             "repoRuleId": "@@mise-bazel+//mise:repositories.bzl%mise_rust_toolchains",
             "attributes": {
               "rust": "mise_rust_nightly",
-              "channel": "nightly"
+              "channel": "nightly",
+              "targets": [
+                "wasm32-unknown-unknown"
+              ]
             }
           }
         }

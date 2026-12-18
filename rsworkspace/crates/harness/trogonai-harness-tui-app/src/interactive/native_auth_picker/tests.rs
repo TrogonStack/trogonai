@@ -35,3 +35,29 @@ fn a_sign_in_whose_worker_vanishes_reports_a_failure_instead_of_hanging() {
     };
     assert!(matches!(events.as_slice(), [LoginEvent::Finished(_)]));
 }
+
+#[test]
+fn an_inventory_check_stays_pending_until_its_worker_finishes() {
+    let (release, proceed) = channel();
+    let (started, observed_start) = channel();
+    let pending = PendingInventory::spawn(move || {
+        started.send(()).expect("the test awaits the worker");
+        proceed
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the test releases the inventory check");
+        Err("the inventory source is unavailable".to_owned())
+    })
+    .expect("worker starts");
+    observed_start
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the inventory check is running");
+
+    assert!(pending.take().is_none(), "in-flight work has no result yet");
+
+    release.send(()).expect("the inventory check is still running");
+    pending.await_outcome();
+    assert_eq!(
+        pending.take(),
+        Some(Err("the inventory source is unavailable".to_owned()))
+    );
+}
