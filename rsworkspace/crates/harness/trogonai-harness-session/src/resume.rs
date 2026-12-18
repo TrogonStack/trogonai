@@ -1185,7 +1185,7 @@ impl SessionStore {
 }
 
 /// The moment the host's clock says it is.
-fn now(host: &SessionHost<'_>) -> trogonai_harness_types::UnixMillis {
+pub(crate) fn now(host: &SessionHost<'_>) -> trogonai_harness_types::UnixMillis {
     trogonai_harness_types::UnixMillis::from_system_time(host.clock.now())
         .unwrap_or_else(|| trogonai_harness_types::UnixMillis::new(0))
 }
