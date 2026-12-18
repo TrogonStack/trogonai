@@ -8,6 +8,11 @@
 //! strict JSON objects and are released with their original status, headers,
 //! and body bytes.
 
+// Preserve the original public names for existing relay clients.
+pub use ProviderObservation as LinearProviderObservation;
+pub use ResponsePolicy as LinearResponsePolicy;
+pub use ResponsePolicyError as LinearResponsePolicyError;
+
 use std::cell::Cell;
 use std::collections::BTreeSet;
 
@@ -19,7 +24,7 @@ use trogonai_proto::connections::catalog::v1alpha1::ResponsePolicyRef;
 use trogonai_proto::connections::types::v1alpha1::ProxyBinding;
 use zeroize::Zeroizing;
 
-pub(super) fn requires_linear_policy(binding: &ProxyBinding) -> bool {
+pub(super) fn requires_response_policy(binding: &ProxyBinding) -> bool {
     binding.upstream.as_option().is_some_and(|upstream| {
         upstream
             .host
@@ -64,7 +69,7 @@ impl CredentialScanForm {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LinearProviderObservation {
+pub enum ProviderObservation {
     AuthenticationObservationOnly,
     AuthorizationObservationOnly,
     RateLimited,
@@ -72,7 +77,7 @@ pub enum LinearProviderObservation {
     ReconnectRequired,
 }
 
-impl LinearProviderObservation {
+impl ProviderObservation {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -86,7 +91,7 @@ impl LinearProviderObservation {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum LinearResponsePolicyError {
+pub enum ResponsePolicyError {
     #[error("the connector profile does not register a response policy")]
     MissingPolicy,
     #[error("the response policy id is not supported by this runtime")]
@@ -121,7 +126,7 @@ pub enum LinearResponsePolicyError {
     CredentialEcho,
 }
 
-impl LinearResponsePolicyError {
+impl ResponsePolicyError {
     #[must_use]
     pub const fn is_admission_refusal(&self) -> bool {
         matches!(
@@ -162,7 +167,7 @@ impl LinearResponsePolicyError {
 
 /// The only supported Linear response policy, bound to its reviewed bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LinearResponsePolicy {
+pub struct ResponsePolicy {
     request_media_type: &'static str,
     request_method: &'static str,
     request_path: &'static str,
@@ -172,7 +177,7 @@ pub struct LinearResponsePolicy {
     credential_scan: &'static [CredentialScanForm],
 }
 
-impl LinearResponsePolicy {
+impl ResponsePolicy {
     const PINNED: Self = Self {
         request_media_type: LINEAR_REQUEST_MEDIA_TYPE,
         request_method: LINEAR_REQUEST_METHOD,
@@ -272,31 +277,31 @@ impl LinearResponsePolicy {
     }
 
     /// Resolves a profile's response policy reference for admission.
-    pub fn resolve(reference: Option<&ResponsePolicyRef>) -> Result<Self, LinearResponsePolicyError> {
-        let reference = reference.ok_or(LinearResponsePolicyError::MissingPolicy)?;
+    pub fn resolve(reference: Option<&ResponsePolicyRef>) -> Result<Self, ResponsePolicyError> {
+        let reference = reference.ok_or(ResponsePolicyError::MissingPolicy)?;
         Self::PINNED.admit(reference)?;
         Self::from_registered_bytes(LINEAR_RESPONSE_POLICY_BYTES)
     }
 
     /// Verifies the immutable id and digest pin on a profile reference.
-    pub fn admit(&self, reference: &ResponsePolicyRef) -> Result<(), LinearResponsePolicyError> {
+    pub fn admit(&self, reference: &ResponsePolicyRef) -> Result<(), ResponsePolicyError> {
         let policy_id = reference
             .policy_id
             .as_option()
             .map(|id| id.value.as_str())
-            .ok_or(LinearResponsePolicyError::UnknownPolicyId)?;
+            .ok_or(ResponsePolicyError::UnknownPolicyId)?;
         if policy_id != LINEAR_RESPONSE_POLICY_ID {
-            return Err(LinearResponsePolicyError::UnknownPolicyId);
+            return Err(ResponsePolicyError::UnknownPolicyId);
         }
         let digest = reference
             .policy_digest
             .as_option()
-            .ok_or(LinearResponsePolicyError::InvalidPolicyDigest)?;
+            .ok_or(ResponsePolicyError::InvalidPolicyDigest)?;
         if digest.algorithm != "sha256" || digest.value.len() != LINEAR_RESPONSE_POLICY_SHA256.len() {
-            return Err(LinearResponsePolicyError::InvalidPolicyDigest);
+            return Err(ResponsePolicyError::InvalidPolicyDigest);
         }
         if digest.value.as_slice() != LINEAR_RESPONSE_POLICY_SHA256 {
-            return Err(LinearResponsePolicyError::DigestMismatch);
+            return Err(ResponsePolicyError::DigestMismatch);
         }
         Ok(())
     }
@@ -304,19 +309,18 @@ impl LinearResponsePolicy {
     /// Verifies deployment-registered policy bytes against the pin and parses
     /// their typed constraints. The original bytes are digest-checked before
     /// parsing and are never re-serialized as the policy version.
-    pub fn from_registered_bytes(bytes: &[u8]) -> Result<Self, LinearResponsePolicyError> {
+    pub fn from_registered_bytes(bytes: &[u8]) -> Result<Self, ResponsePolicyError> {
         if Sha256::digest(bytes).as_slice() != LINEAR_RESPONSE_POLICY_SHA256 {
-            return Err(LinearResponsePolicyError::DigestMismatch);
+            return Err(ResponsePolicyError::DigestMismatch);
         }
-        validate_json(bytes, LINEAR_MAX_JSON_DEPTH, &[])
-            .map_err(|_| LinearResponsePolicyError::InvalidPolicyDocument)?;
+        validate_json(bytes, LINEAR_MAX_JSON_DEPTH, &[]).map_err(|_| ResponsePolicyError::InvalidPolicyDocument)?;
         let document: PolicyDocument =
-            serde_json::from_slice(bytes).map_err(|_| LinearResponsePolicyError::InvalidPolicyDocument)?;
+            serde_json::from_slice(bytes).map_err(|_| ResponsePolicyError::InvalidPolicyDocument)?;
         document.into_policy()
     }
 
     /// Admission and runtime registration must both succeed.
-    pub fn from_registration(reference: &ResponsePolicyRef, bytes: &[u8]) -> Result<Self, LinearResponsePolicyError> {
+    pub fn from_registration(reference: &ResponsePolicyRef, bytes: &[u8]) -> Result<Self, ResponsePolicyError> {
         Self::PINNED.admit(reference)?;
         Self::from_registered_bytes(bytes)
     }
@@ -328,12 +332,12 @@ impl LinearResponsePolicy {
         method: &str,
         path: &str,
         headers: &[(String, String)],
-    ) -> Result<(), LinearResponsePolicyError> {
+    ) -> Result<(), ResponsePolicyError> {
         if method != self.request_method {
-            return Err(LinearResponsePolicyError::RequestMethod);
+            return Err(ResponsePolicyError::RequestMethod);
         }
         if path != self.request_path {
-            return Err(LinearResponsePolicyError::RequestPath);
+            return Err(ResponsePolicyError::RequestPath);
         }
         let mut content_types = headers
             .iter()
@@ -341,13 +345,13 @@ impl LinearResponsePolicy {
         let value = content_types
             .next()
             .map(|(_, value)| value.as_bytes())
-            .ok_or(LinearResponsePolicyError::RequestMediaType)?;
+            .ok_or(ResponsePolicyError::RequestMediaType)?;
         if content_types.next().is_some() {
-            return Err(LinearResponsePolicyError::RequestMediaType);
+            return Err(ResponsePolicyError::RequestMediaType);
         }
-        let media_type = parse_media_type(value).ok_or(LinearResponsePolicyError::RequestMediaType)?;
+        let media_type = parse_media_type(value).ok_or(ResponsePolicyError::RequestMediaType)?;
         if !media_type.eq_ignore_ascii_case(self.request_media_type.as_bytes()) {
-            return Err(LinearResponsePolicyError::RequestMediaType);
+            return Err(ResponsePolicyError::RequestMediaType);
         }
         Ok(())
     }
@@ -359,19 +363,19 @@ impl LinearResponsePolicy {
         headers: &[(String, Vec<u8>)],
         body: &[u8],
         secrets: &[&[u8]],
-    ) -> Result<(), LinearResponsePolicyError> {
+    ) -> Result<(), ResponsePolicyError> {
         let _ = status;
         let forms = CredentialForms::from_secrets(secrets);
         for (_, value) in headers {
             if forms.contains(value) {
-                return Err(LinearResponsePolicyError::CredentialEcho);
+                return Err(ResponsePolicyError::CredentialEcho);
             }
         }
         if headers
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case("content-encoding"))
         {
-            return Err(LinearResponsePolicyError::ResponseContentEncoding);
+            return Err(ResponsePolicyError::ResponseContentEncoding);
         }
         let mut content_types = headers
             .iter()
@@ -379,17 +383,17 @@ impl LinearResponsePolicy {
         let value = content_types
             .next()
             .map(|(_, value)| value.as_slice())
-            .ok_or(LinearResponsePolicyError::ResponseMediaType)?;
+            .ok_or(ResponsePolicyError::ResponseMediaType)?;
         if content_types.next().is_some() {
-            return Err(LinearResponsePolicyError::ResponseMediaType);
+            return Err(ResponsePolicyError::ResponseMediaType);
         }
-        let media_type = parse_media_type(value).ok_or(LinearResponsePolicyError::ResponseMediaType)?;
+        let media_type = parse_media_type(value).ok_or(ResponsePolicyError::ResponseMediaType)?;
         if !self
             .response_media_types
             .iter()
             .any(|allowed| media_type.eq_ignore_ascii_case(allowed.as_bytes()))
         {
-            return Err(LinearResponsePolicyError::ResponseMediaType);
+            return Err(ResponsePolicyError::ResponseMediaType);
         }
         validate_json(body, self.max_json_depth, forms.needles())
     }
@@ -401,36 +405,36 @@ impl LinearResponsePolicy {
         headers: Vec<(String, Vec<u8>)>,
         body: Vec<u8>,
         secrets: &[&[u8]],
-    ) -> Result<PolicyCheckedResponse, LinearResponsePolicyError> {
+    ) -> Result<PolicyCheckedResponse, ResponsePolicyError> {
         self.check_response(status, &headers, &body, secrets)?;
         Ok(PolicyCheckedResponse { status, headers, body })
     }
 
     /// Observations describe provider evidence; they never change authority.
     #[must_use]
-    pub const fn observe_http_status(&self, status: u16) -> Option<LinearProviderObservation> {
+    pub const fn observe_http_status(&self, status: u16) -> Option<ProviderObservation> {
         match status {
-            401 => Some(LinearProviderObservation::AuthenticationObservationOnly),
-            403 => Some(LinearProviderObservation::AuthorizationObservationOnly),
-            429 => Some(LinearProviderObservation::RateLimited),
+            401 => Some(ProviderObservation::AuthenticationObservationOnly),
+            403 => Some(ProviderObservation::AuthorizationObservationOnly),
+            429 => Some(ProviderObservation::RateLimited),
             _ => None,
         }
     }
 
     /// Only the documented RATELIMITED code is recognized.
     #[must_use]
-    pub fn observe_graphql_error_code(&self, code: &str) -> LinearProviderObservation {
+    pub fn observe_graphql_error_code(&self, code: &str) -> ProviderObservation {
         if code == "RATELIMITED" {
-            LinearProviderObservation::RateLimited
+            ProviderObservation::RateLimited
         } else {
-            LinearProviderObservation::PreserveWithoutAuthorityInference
+            ProviderObservation::PreserveWithoutAuthorityInference
         }
     }
 
     /// Refresh invalid_grant belongs to custody reconnect, not an API retry.
     #[must_use]
-    pub fn observe_refresh_error(&self, error: &str) -> Option<LinearProviderObservation> {
-        (error == "invalid_grant").then_some(LinearProviderObservation::ReconnectRequired)
+    pub fn observe_refresh_error(&self, error: &str) -> Option<ProviderObservation> {
+        (error == "invalid_grant").then_some(ProviderObservation::ReconnectRequired)
     }
 }
 
@@ -619,11 +623,7 @@ const fn is_token(byte: u8) -> bool {
         )
 }
 
-fn validate_json(
-    bytes: &[u8],
-    max_depth: usize,
-    needles: &[Zeroizing<Vec<u8>>],
-) -> Result<(), LinearResponsePolicyError> {
+fn validate_json(bytes: &[u8], max_depth: usize, needles: &[Zeroizing<Vec<u8>>]) -> Result<(), ResponsePolicyError> {
     let state = JsonWalkState {
         needles,
         credential_found: Cell::new(false),
@@ -636,17 +636,17 @@ fn validate_json(
     };
     if seed.deserialize(&mut deserializer).is_err() {
         return Err(match state.violation.get() {
-            Some(JsonViolation::DuplicateMember) => LinearResponsePolicyError::DuplicateMember,
-            Some(JsonViolation::DepthExceeded) => LinearResponsePolicyError::DepthExceeded,
-            Some(JsonViolation::RootNotObject) => LinearResponsePolicyError::RootNotObject,
-            None => LinearResponsePolicyError::InvalidJson,
+            Some(JsonViolation::DuplicateMember) => ResponsePolicyError::DuplicateMember,
+            Some(JsonViolation::DepthExceeded) => ResponsePolicyError::DepthExceeded,
+            Some(JsonViolation::RootNotObject) => ResponsePolicyError::RootNotObject,
+            None => ResponsePolicyError::InvalidJson,
         });
     }
     if deserializer.end().is_err() {
-        return Err(LinearResponsePolicyError::InvalidJson);
+        return Err(ResponsePolicyError::InvalidJson);
     }
     if state.credential_found.get() {
-        return Err(LinearResponsePolicyError::CredentialEcho);
+        return Err(ResponsePolicyError::CredentialEcho);
     }
     Ok(())
 }
@@ -935,12 +935,12 @@ struct AdmissionDocument {
 }
 
 impl PolicyDocument {
-    fn into_policy(self) -> Result<LinearResponsePolicy, LinearResponsePolicyError> {
+    fn into_policy(self) -> Result<ResponsePolicy, ResponsePolicyError> {
         if self.policy_id != LINEAR_RESPONSE_POLICY_ID {
-            return Err(LinearResponsePolicyError::UnknownPolicyId);
+            return Err(ResponsePolicyError::UnknownPolicyId);
         }
         if self.version != LINEAR_RESPONSE_POLICY_VERSION {
-            return Err(LinearResponsePolicyError::UnsupportedPolicyVersion);
+            return Err(ResponsePolicyError::UnsupportedPolicyVersion);
         }
         let request_ok = self.request.media_type == LINEAR_REQUEST_MEDIA_TYPE
             && self.request.methods.len() == 1
@@ -978,9 +978,9 @@ impl PolicyDocument {
             && self.admission.digest_mismatch == "REFUSE"
             && self.admission.live_provider_proof_required;
         if !(request_ok && response_ok && observations_ok && admission_ok) {
-            return Err(LinearResponsePolicyError::InvalidPolicyDocument);
+            return Err(ResponsePolicyError::InvalidPolicyDocument);
         }
-        Ok(LinearResponsePolicy::PINNED)
+        Ok(ResponsePolicy::PINNED)
     }
 }
 
