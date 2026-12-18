@@ -35,6 +35,7 @@ inputs:
       - proto/trogonai/secrets/v1alpha1
       - proto/trogonai/session
       - proto/trogonai/usage
+      - proto/trogonai/verification # Built in the verification crate.
       - proto/trogonai/workflows
 plugins:
   - local: [.config/mise/lib/proto-plugin, protoc-gen-buffa]

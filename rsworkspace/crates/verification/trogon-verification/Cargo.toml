@@ -8,6 +8,7 @@ publish = false
 workspace = true
 
 [dependencies]
+prost.workspace = true
 anyhow.workspace = true
 async-nats = { workspace = true, features = ["jetstream", "object-store", "server_2_10", "server_2_11", "server_2_12"] }
 bytes.workspace = true
@@ -26,3 +27,6 @@ trogon-nats = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 testcontainers-modules = { workspace = true, features = ["watchdog"] }
+
+[build-dependencies]
+prost-build.workspace = true
