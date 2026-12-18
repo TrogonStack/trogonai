@@ -1479,8 +1479,14 @@ fn an_image_a_journaled_session_cannot_snapshot_is_refused_before_it_is_journale
 }
 
 #[test]
-fn an_image_whose_snapshot_cannot_be_written_leaves_no_input_and_no_claimed_operation() {
-    for version in [ProtocolVersion::V1, ProtocolVersion::V2] {
+fn an_image_whose_snapshot_cannot_be_written_is_refused_before_it_is_journaled_and_a_retry_runs() {
+    // The retry is sent under the refused request's own id, then under a new one.
+    for (version, retry_id) in [
+        (ProtocolVersion::V1, 9),
+        (ProtocolVersion::V1, 10),
+        (ProtocolVersion::V2, 9),
+        (ProtocolVersion::V2, 10),
+    ] {
         let provider = Arc::new(CountsRequests::default());
         let dir = empty_home_dir();
         let (mut state, sink, backend) = journaled_connection_over(version, provider.clone(), home_over(dir.clone()));
@@ -1499,22 +1505,21 @@ fn an_image_whose_snapshot_cannot_be_written_leaves_no_input_and_no_claimed_oper
             "{version:?}: {frames:#?}"
         );
         assert_eq!(
-            block_on(state.active_session.as_ref().expect("a session").journal.state())
-                .expect("the journal is open")
-                .pending_inputs()
-                .count(),
+            journaled_inputs(&state),
             0,
-            "{version:?}: the refused prompt is not left pending"
+            "{version:?}: the refused prompt was never journaled, so nothing is pending or withdrawn"
         );
         assert_eq!(provider.requests.load(Ordering::SeqCst), 0, "{version:?}");
 
         // Had the refusal kept the operation claimed, the retry would be told
-        // the operation is active.
+        // the operation is active; had it journaled the input, a retry under
+        // the same request id would be refused by the journal.
         dir.faults().heal();
-        let frames = prompt_with_id(&mut state, &sink, &backend, 10, image, meta);
-        let retried: Vec<_> = frames.iter().filter(|frame| frame["id"] == 10).collect();
-        assert_eq!(retried.len(), 1, "{version:?}: {frames:#?}");
-        assert!(retried[0]["error"].is_null(), "{version:?}: {frames:#?}");
-        assert_eq!(provider.requests.load(Ordering::SeqCst), 1, "{version:?}");
+        let frames = prompt_with_id(&mut state, &sink, &backend, retry_id, image, meta);
+        let retried: Vec<_> = frames.iter().filter(|frame| frame["id"] == retry_id).collect();
+        assert_eq!(retried.len(), 1, "{version:?} id {retry_id}: {frames:#?}");
+        assert!(retried[0]["error"].is_null(), "{version:?} id {retry_id}: {frames:#?}");
+        assert_eq!(journaled_inputs(&state), 1, "{version:?} id {retry_id}");
+        assert_eq!(provider.requests.load(Ordering::SeqCst), 1, "{version:?} id {retry_id}");
     }
 }

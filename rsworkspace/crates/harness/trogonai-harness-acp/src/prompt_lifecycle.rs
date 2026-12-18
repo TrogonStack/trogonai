@@ -41,9 +41,6 @@ struct LifecycleState {
     person_waits: u32,
     /// The operation this prompt names.
     operation: Option<TurnOperation>,
-    /// Set when the prompt was refused after it was admitted and journaled
-    /// but before its turn did anything.
-    refused: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -62,17 +59,6 @@ impl PromptLifecycle {
             .accepted
             .as_ref()
             .map(|accepted| accepted.message_id.clone())
-    }
-
-    /// Marks the prompt as refused before its turn started, so whoever
-    /// answers the request releases what admitting it recorded.
-    pub(crate) fn refuse(&self) {
-        self.0.borrow_mut().refused = true;
-    }
-
-    /// Whether the prompt was refused before its turn started.
-    pub(crate) fn is_refused(&self) -> bool {
-        self.0.borrow().refused
     }
 
     /// Names the operation this prompt is, for the turn to keep.
