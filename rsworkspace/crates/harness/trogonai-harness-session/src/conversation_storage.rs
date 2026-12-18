@@ -1446,10 +1446,20 @@ async fn read_conversation_state(
     let event_text = String::from_utf8(event_bytes).map_err(|_| ConversationStorageError::InvalidMetadata)?;
     if unsettled == Unsettled::Report
         && !metadata.needs_logical_reader()
-        && crate::conversation_recovery::scan_conversation_recovery(&event_text, stat.size)
-            .is_ok_and(|scan| !scan.complete)
+        && let Ok(scan) = crate::conversation_recovery::scan_conversation_recovery(&event_text, stat.size)
     {
-        return Ok(ConversationRead::Unsettled);
+        if let Some(last_seq) = scan.open_turn_at_end {
+            // The open settles a turn the log leaves open only when no
+            // resume checkpoint stands for it.
+            let canonical = crate::canonical_checkpoint::Scan::text(&event_text)
+                .map_err(|_| ConversationStorageError::InvalidMetadata)?;
+            let checkpoint = select_recovery_checkpoint(store, last_seq, &canonical).await?;
+            if crate::conversation_recovery::OpenTurnFate::of(checkpoint.as_ref()).settles() {
+                return Ok(ConversationRead::Unsettled);
+            }
+        } else if !scan.complete {
+            return Ok(ConversationRead::Unsettled);
+        }
     }
     if metadata.read_projection.is_none()
         && crate::logical_read::contains_projection(&event_text, length)
