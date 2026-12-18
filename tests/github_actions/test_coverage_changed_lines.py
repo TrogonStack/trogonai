@@ -1,5 +1,6 @@
 """Gate pull requests on their changed lines, not on noise elsewhere in the workspace."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -83,6 +84,45 @@ class ChangedLinesTest(unittest.TestCase):
                              {'rsworkspace/crates/a.rs': {1: 1}, 'rsworkspace/crates/b.rs': {2: 0}})
 
 
+class BlindSpotTest(unittest.TestCase):
+    def test_lists_changed_files_the_report_does_not_contain(self):
+        changed = {'rsworkspace/a/src/lib.rs': {1}, 'rsworkspace/new/src/lib.rs': {1},
+                   'rsworkspace/a/src/windows_serve.rs': {4}, 'rsworkspace/a/tests/it.rs': {1},
+                   'rsworkspace/a/src/tests/unit.rs': {1},
+                   'rsworkspace/a/benches/b.rs': {1}, 'rsworkspace/a/build.rs': {1}, 'other/x.rs': {1}}
+        self.assertEqual(gate.unmeasured(changed, {'rsworkspace/a/src/lib.rs': {1: 0}}, 'rsworkspace'),
+                         ['rsworkspace/a/src/tests/unit.rs', 'rsworkspace/a/src/windows_serve.rs', 'rsworkspace/new/src/lib.rs'])
+
+    def test_compares_only_files_unchanged_in_crates_main_left_alone(self):
+        paths = ['rsworkspace/a/src/lib.rs', 'rsworkspace/a/src/edited.rs', 'rsworkspace/b/src/lib.rs', 'rsworkspace/c/src/lib.rs']
+        changed = ['rsworkspace/a/src/edited.rs', 'rsworkspace/Cargo.lock', 'rsworkspace/b/tests/it.rs']
+        drift = ['rsworkspace/Cargo.lock', 'rsworkspace/b/tests/it.rs']
+        self.assertEqual(gate.comparable(paths, changed, drift), {'rsworkspace/a/src/lib.rs', 'rsworkspace/c/src/lib.rs'})
+
+    def test_counts_lines_main_covered_that_are_now_uncovered(self):
+        baseline = {'a.rs': {1: 2, 2: 1, 3: 0}, 'gone.rs': {1: 1, 2: 1, 3: 1}, 'same.rs': {1: 1}}
+        current = {'a.rs': {1: 0, 2: 1, 3: 0}, 'same.rs': {1: 5}}
+        self.assertEqual(gate.coverage_drops(baseline, current, {'a.rs', 'gone.rs', 'same.rs'}),
+                         [('gone.rs', 3), ('a.rs', 1)])
+
+    def test_fetches_only_main_files_from_the_storage_branch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = Path(temporary) / 'store'
+            git(temporary, 'init', '--quiet', str(store))
+            git(store, 'config', 'uploadpack.allowFilter', 'true')
+            for name, text in (('data/main/coverage.xml', '<coverage/>'), ('data/main/sources.json', '{}'),
+                               ('data/other/coverage.xml', 'other')):
+                (store / name).parent.mkdir(parents=True, exist_ok=True)
+                (store / name).write_text(text)
+            git(store, 'add', '.')
+            git(store, '-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '--quiet', '-m', 'store')
+            git(store, 'branch', 'reports')
+            out = Path(temporary) / 'out'
+            out.mkdir()
+            report, sources = gate.fetch_baseline(store.as_uri(), 'reports', out)
+            self.assertEqual((report.read_text(), sources.read_text()), ('<coverage/>', '{}'))
+
+
 class TaskTest(unittest.TestCase):
     """Run the task against a real repository, as the workflow does."""
 
@@ -102,15 +142,15 @@ class TaskTest(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def run_task(self, report, *extra):
+    def run_task(self, report, *extra, base=None):
         path = self.repo / 'rsworkspace/coverage-bazel.xml'
         path.write_text(cobertura(report))
         env = {**os.environ, 'MISE_PROJECT_ROOT': str(ROOT)}
-        for name in ('GITHUB_STEP_SUMMARY', 'GITHUB_ACTIONS', 'COVERAGE_WAIVE'):
+        for name in ('GITHUB_STEP_SUMMARY', 'GITHUB_ACTIONS', 'COVERAGE_WAIVE', 'GITHUB_REPOSITORY'):
             env.pop(name, None)
         return subprocess.run(
             [sys.executable, str(TASK), '--report', str(path), '--source-root', 'rsworkspace',
-             '--base', self.base, '--head', 'HEAD', *extra],
+             '--base', base or self.base, '--head', 'HEAD', *extra],
             cwd=self.repo, env=env, capture_output=True, text=True,
         )
 
@@ -125,6 +165,7 @@ class TaskTest(unittest.TestCase):
         result = self.run_task({'crates/a/src/lib.rs': {2: 0, 5: 0}})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('No changed line is a measured statement.', result.stdout)
+        self.assertIn('Not checked: no repository to fetch the main baseline from.', result.stdout)
 
     def test_passes_when_the_changed_line_is_covered(self):
         self.commit('fn a() {\n    one_renamed();\n}\nfn b() {\n    two();\n}\n')
@@ -153,6 +194,79 @@ class TaskTest(unittest.TestCase):
         result = self.run_task({name: {2: 0}})
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(f'`rsworkspace/{name}:2`', result.stdout)
+
+    def test_warns_about_changed_files_the_report_does_not_contain(self):
+        gated = self.repo / 'rsworkspace/crates/a/src/windows_serve.rs'
+        gated.write_text('fn serve() {\n    run();\n}\n')
+        git(self.repo, 'add', '.')
+        git(self.repo, 'commit', '--quiet', '-m', 'platform gated')
+        result = self.run_task({'crates/a/src/lib.rs': {2: 1}})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('not in the coverage report', result.stdout)
+        self.assertIn('- `rsworkspace/crates/a/src/windows_serve.rs`', result.stdout)
+
+    def drop_fixture(self, drift=False):
+        """Commit main with a tested 40-statement file, then a change that deletes its tests."""
+        big = self.repo / 'rsworkspace/crates/a/src/big.rs'
+        big.write_text(''.join(f'fn f{i}() {{}}\n' for i in range(40)))
+        (self.repo / 'rsworkspace/crates/a/src/big_tests.rs').write_text('#[test]\nfn t() {}\n')
+        git(self.repo, 'add', '.')
+        git(self.repo, 'commit', '--quiet', '-m', 'main')
+        measured = git(self.repo, 'rev-parse', 'HEAD')
+        sources = {'commit': measured, 'sources': {'rsworkspace/crates/a/src/big.rs': {
+            'blob': git(self.repo, 'rev-parse', 'HEAD:rsworkspace/crates/a/src/big.rs')}}}
+        if drift:
+            # main changes the crate after storing its report
+            (self.repo / 'rsworkspace/crates/a/src/extra.rs').write_text('fn e() {}\n')
+            git(self.repo, 'add', '.')
+            git(self.repo, 'commit', '--quiet', '-m', 'later main')
+        base = git(self.repo, 'rev-parse', 'HEAD')
+        git(self.repo, 'rm', '--quiet', 'rsworkspace/crates/a/src/big_tests.rs')
+        git(self.repo, 'commit', '--quiet', '-m', 'delete tests')
+        report = Path(self.temporary.name) / 'main.xml'
+        report.write_text(cobertura({'crates/a/src/big.rs': {n: 1 for n in range(1, 41)}}))
+        manifest = Path(self.temporary.name) / 'sources.json'
+        manifest.write_text(json.dumps(sources))
+        return base, ('--baseline-report', str(report), '--baseline-sources', str(manifest))
+
+    @staticmethod
+    def big_report(lost):
+        """big.rs with its first `lost` lines uncovered."""
+        return {'crates/a/src/big.rs': {n: int(n > lost) for n in range(1, 41)}}
+
+    def test_fails_when_an_unchanged_file_loses_coverage_beyond_noise(self):
+        base, baseline = self.drop_fixture()
+        result = self.run_task(self.big_report(26), *baseline, base=base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('- `rsworkspace/crates/a/src/big.rs`: 26 lines', result.stdout)
+        waived = self.run_task(self.big_report(26), *baseline, '--waive', base=base)
+        self.assertEqual(waived.returncode, 0, waived.stdout + waived.stderr)
+        self.assertIn('label waives this gate', waived.stdout)
+
+    def test_a_loss_within_run_to_run_noise_passes(self):
+        base, baseline = self.drop_fixture()
+        result = self.run_task(self.big_report(25), *baseline, base=base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('No unchanged file lost more than 25 covered lines against main (at most 25 in one file).', result.stdout)
+
+    def test_a_file_dropped_from_the_report_lost_all_its_coverage(self):
+        base, baseline = self.drop_fixture()
+        result = self.run_task({'crates/a/src/lib.rs': {2: 1}}, *baseline, base=base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('- `rsworkspace/crates/a/src/big.rs`: 40 lines', result.stdout)
+
+    def test_ignores_crates_main_changed_after_its_report(self):
+        base, baseline = self.drop_fixture(drift=True)
+        result = self.run_task(self.big_report(40), *baseline, base=base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('No unchanged file lost more than 25', result.stdout)
+
+    def test_an_unreadable_baseline_skips_the_check(self):
+        base, baseline = self.drop_fixture()
+        Path(baseline[3]).write_text(json.dumps({'commit': '1' * 40, 'sources': {}}))
+        result = self.run_task(self.big_report(40), *baseline, base=base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Not checked: the main baseline could not be read', result.stdout)
 
     def test_waiver_reports_without_failing(self):
         self.commit('fn a() {\n    one_renamed();\n}\nfn b() {\n    two();\n}\n')

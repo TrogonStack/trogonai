@@ -176,7 +176,8 @@ else:
         self.assertFalse(result.comparison['policy_passed'])
         self.assertEqual(result.comparison['current'], {'statements': 100, 'misses': 4})
         self.assertEqual(result.comparison['changed'], {'statements': 100, 'uncovered': 4,
-                                                        'lines': [['rsworkspace/src/lib.rs', n] for n in range(1, 5)]})
+                                                        'lines': [['rsworkspace/src/lib.rs', n] for n in range(1, 5)],
+                                                        'unmeasured': [], 'drops': []})
         self.no_writes(result)
         published = self.invoke('publish', comparison=result.comparison)
         self.assertEqual(published.returncode, 0, published.stderr)
@@ -208,12 +209,44 @@ else:
         self.assertTrue(result.comparison['policy_passed'])
         self.assertEqual(result.comparison['diff_status'], 2)
         self.assertEqual(result.comparison['current'], {'statements': 200, 'misses': 30})
-        self.assertEqual(result.comparison['changed'], {'statements': 100, 'uncovered': 0, 'lines': []})
+        # 20 lines lost in the untouched file stay within run-to-run noise.
+        self.assertEqual(result.comparison['changed'], {'statements': 100, 'uncovered': 0, 'lines': [], 'unmeasured': [],
+                                                        'drops': [['rsworkspace/src/other.rs', 20]]})
         published = self.invoke('publish', comparison=result.comparison)
         self.assertEqual(published.returncode, 0, published.stderr)
         body = json.loads((self.root / 'request.json').read_text())['body']
         self.assertIn('PASS', body)
         self.assertIn('85.00000000%', body)
+
+    def test_coverage_lost_in_an_unchanged_file_beyond_noise_fails(self):
+        # Deleted tests leave other.rs unchanged but uncovered (#3029).
+        self.baseline(self.aggregate_xml(0, 0))
+        self.archive(files={'coverage-bazel.xml': self.aggregate_xml(0, 26), 'coverage-context.json': json.dumps(self.context)})
+        result = self.invoke()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertFalse(result.comparison['policy_passed'])
+        self.assertEqual(result.comparison['changed']['uncovered'], 0)
+        self.assertEqual(result.comparison['changed']['drops'], [['rsworkspace/src/other.rs', 26]])
+        published = self.invoke('publish', comparison=result.comparison)
+        self.assertEqual(published.returncode, 0, published.stderr)
+        body = json.loads((self.root / 'request.json').read_text())['body']
+        self.assertIn('<code>rsworkspace/src/other.rs</code>: 26 lines', body)
+        self.assertIn('FAIL', body)
+        self.pr['labels'] = [{'name': 'rust:coverage-baseline-reset'}]
+        self.assertEqual(self.invoke().returncode, 0)
+
+    def test_changed_file_missing_from_the_report_is_listed_escaped(self):
+        self.archive(files={'coverage-bazel.xml': self.xml(filename='src/other.rs'), 'coverage-context.json': json.dumps(self.context)})
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.comparison['changed']['unmeasured'], ['rsworkspace/src/lib.rs'])
+        result.comparison['changed']['unmeasured'] = ['rsworkspace/<img src=x>@team.rs']
+        published = self.invoke('publish', comparison=result.comparison)
+        self.assertEqual(published.returncode, 0, published.stderr)
+        body = json.loads((self.root / 'request.json').read_text())['body']
+        self.assertIn('not in the coverage report', body)
+        self.assertIn('<code>rsworkspace/&lt;img src=x&gt;&#64;team.rs</code>', body)
+        self.assertNotIn('<img', body)
 
     def test_covered_change_passes_without_remote_writes(self):
         self.archive(misses=0)
@@ -271,7 +304,8 @@ else:
         result = self.invoke()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.comparison['diff_status'], 0)
-        self.assertEqual(result.comparison['changed'], {'statements': 0, 'uncovered': 0, 'lines': []})
+        self.assertEqual(result.comparison['changed'], {'statements': 0, 'uncovered': 0, 'lines': [], 'unmeasured': [],
+                                                        'drops': [['rsworkspace/src/lib.rs', 1]]})
         self.assertTrue(result.comparison['policy_passed'])
 
     def test_aggregate_improvement_does_not_hide_a_per_file_regression(self):
@@ -400,7 +434,11 @@ else:
                         {**comparison, 'changed': {'statements': 100, 'uncovered': 0, 'lines': lines}},
                         {**comparison, 'changed': {'statements': 3, 'uncovered': 4, 'lines': lines}},
                         {**comparison, 'changed': {**comparison['changed'], 'lines': [['outside/x.rs', 1]] + lines[1:]}},
-                        {**comparison, 'changed': {**comparison['changed'], 'lines': [['rsworkspace/a\n# b.rs', 1]] + lines[1:]}}]:
+                        {**comparison, 'changed': {**comparison['changed'], 'lines': [['rsworkspace/a\n# b.rs', 1]] + lines[1:]}},
+                        {**comparison, 'changed': {**comparison['changed'], 'unmeasured': ['outside/x.rs']}},
+                        {**comparison, 'changed': {**comparison['changed'], 'drops': [['rsworkspace/a.rs', 1], ['rsworkspace/b.rs', 30]]}},
+                        {**comparison, 'changed': {**comparison['changed'], 'uncovered': 0, 'lines': [], 'drops': [['rsworkspace/b.rs', 30]]},
+                         'policy_passed': True}]:
             published = self.invoke('publish', comparison=changed)
             self.assertNotEqual(published.returncode, 0)
             self.no_writes(published)
