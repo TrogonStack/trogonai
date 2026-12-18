@@ -276,7 +276,8 @@ fn map_conversation_migration_error(error: ConversationStorageError) -> Migratio
         }
         ConversationStorageError::MigrationIncomplete
         | ConversationStorageError::ManifestRead(_)
-        | ConversationStorageError::InvalidMetadata => MigrationError::Failed,
+        | ConversationStorageError::InvalidMetadata
+        | ConversationStorageError::ControlRecordAheadOfLog { .. } => MigrationError::Failed,
         ConversationStorageError::Durable(DurableError::Indeterminate(_)) => MigrationError::Indeterminate,
         ConversationStorageError::Durable(_) => MigrationError::Failed,
         ConversationStorageError::Writer(_)

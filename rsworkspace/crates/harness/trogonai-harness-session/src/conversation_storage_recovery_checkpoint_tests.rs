@@ -18,6 +18,10 @@ use trogonai_harness_types::{
 };
 
 use crate::authority::read_optional_session_file;
+use crate::conversation_event::{
+    ConversationAssistant, ConversationEnvelope, ConversationEvent, ConversationTurnCompleted, ConversationUser,
+    encode_conversation_frame,
+};
 use crate::durable::DurableBytes;
 use crate::durable_state::{
     DurableSessionPreferences, DurableSessionState, ProviderAttempts, RecoveryCheckpoint,
@@ -1056,4 +1060,135 @@ fn context_requirement_preserves_canonical_checkpoint_reader_requirement() {
     .unwrap()
     .unwrap();
     assert!(String::from_utf8(events).unwrap().contains("context_state"));
+}
+
+/// A log another session (or a restore from backup) could have left: whole
+/// turns, no component publication, so it carries no instance evidence.
+fn unpublished_log(turns: u64) -> String {
+    let mut text = String::new();
+    let mut seq = 0;
+    for index in 0..turns {
+        for event in [
+            ConversationEvent::User(ConversationUser {
+                text: format!("seeded turn {index}"),
+                images: Vec::new(),
+                work_id: None,
+                message_id: None,
+                operations: Vec::new(),
+            }),
+            ConversationEvent::Assistant(ConversationAssistant {
+                text: format!("seeded answer {index}"),
+                provider_replay: None,
+                standalone_response: false,
+            }),
+            ConversationEvent::TurnCompleted(ConversationTurnCompleted {
+                definition: None,
+                files: Vec::new(),
+                turn_summary: None,
+            }),
+        ] {
+            seq += 1;
+            text.push_str(
+                &encode_conversation_frame(&ConversationEnvelope {
+                    compatibility_usage_totals: None,
+                    schema_version: crate::constants::CONVERSATION_SCHEMA_VERSION,
+                    seq,
+                    timestamp_ms: 1,
+                    event,
+                })
+                .expect("a seeded frame encodes"),
+            );
+        }
+    }
+    text
+}
+
+/// A session with one committed turn, closed cleanly.
+fn session_with_one_turn(home: &Arc<MemoryPrivateDir>, harness: &Harness, id: &str) -> SessionId {
+    let store = store_over(home, OpenMode::Writable);
+    let mut session = started(&store, harness, state(id));
+    block_on(session.append_event(
+        SessionUpdate::HistoryTurnCommitted(HistoryTurnCommitted {
+            conversation_language: ConversationLanguage::default(),
+            total_input_tokens: 1,
+            total_output_tokens: 1,
+            work_id: None,
+            turn: HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+                UserTurn::new("saved request"),
+                "saved answer",
+            ))),
+        }),
+        110,
+        &harness.tracer,
+    ))
+    .expect("the turn commits");
+    session.log().session_id().clone()
+}
+
+#[test]
+fn a_matching_recovery_record_resumes_the_session_as_before() {
+    let home = home();
+    let harness = Harness::new();
+    let id = session_with_one_turn(&home, &harness, "recovery-matches-log");
+    let store = store_over(&home, OpenMode::Writable);
+    let resumed = block_on(
+        store
+            .root()
+            .resume_conversation_for_write(&id, &Options::default(), &harness.host()),
+    )
+    .expect("a record that belongs to its log resumes");
+    assert_eq!(resumed.state().history.turns().len(), 1);
+    assert!(resumed.state().recovery_checkpoint.is_none());
+}
+
+#[test]
+fn a_recovery_record_from_a_newer_log_refuses_the_resume_and_changes_nothing() {
+    let home = home();
+    let harness = Harness::new();
+    let id = session_with_one_turn(&home, &harness, "recovery-from-newer-log");
+    // The record names publication instance 1; the log put in its place has
+    // never had one (a restore from an older copy, or a hand-copied log).
+    assert!(find_file_bytes(&home, RECOVERY_CHECKPOINT_FILE).contains("\"component_generation\":\"instance-"));
+    let foreign = unpublished_log(4);
+    assert!(replace_memory_file(&home, "events.jsonl", foreign.as_bytes()));
+    let record_before = find_file_bytes(&home, RECOVERY_CHECKPOINT_FILE);
+
+    let store = store_over(&home, OpenMode::Writable);
+    let error = block_on(
+        store
+            .root()
+            .resume_conversation_for_write(&id, &Options::default(), &harness.host()),
+    )
+    .expect_err("the stale record is not skipped over");
+    assert!(
+        matches!(
+            error,
+            crate::writable::SessionResumeError::Conversation(ConversationStorageError::ControlRecordAheadOfLog {
+                file: RECOVERY_CHECKPOINT_FILE
+            })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(
+        find_file_bytes(&home, RECOVERY_CHECKPOINT_FILE),
+        record_before,
+        "the record is left as found"
+    );
+    assert_eq!(
+        find_file_bytes(&home, "events.jsonl"),
+        foreign,
+        "the log is left as found"
+    );
+}
+
+fn find_file_bytes(dir: &Arc<MemoryPrivateDir>, name: &str) -> String {
+    fn walk(dir: &MemoryPrivateDir, name: &str) -> Option<String> {
+        if let Some(bytes) = dir.read(name) {
+            return String::from_utf8(bytes).ok();
+        }
+        dir.names()
+            .into_iter()
+            .find_map(|child| dir.dir(&child).and_then(|child| walk(child.as_ref(), name)))
+    }
+    walk(dir.as_ref(), name).unwrap_or_else(|| panic!("{name} is somewhere under the home"))
 }
