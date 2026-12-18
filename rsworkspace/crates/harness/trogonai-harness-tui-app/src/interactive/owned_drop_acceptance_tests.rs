@@ -186,6 +186,7 @@ fn detached_worker_keeps_real_owners_and_refuses_late_callbacks() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
     let state = Arc::downgrade(&runtime.session_persistence);
     let provider = Arc::downgrade(&runtime.run_queued_prompt);

@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use trogonai_harness_core::app::LaunchResumeTarget;
+use trogonai_harness_core::app::{AppRuntimeComposition as _, LaunchResumeTarget};
 use trogonai_harness_core::app_bootstrap_runtime::{BootstrapApplication, CapabilityProviders};
 use trogonai_harness_core::app_session_runtime::ResumeViewSurface;
 use trogonai_harness_host::memory::{FixedClock, FixedEntropy, FixedTimer};
@@ -136,7 +136,7 @@ fn required_servers_keep_the_startup_failure_barrier() {
 }
 
 #[test]
-fn a_refused_resume_view_admission_is_reported_at_startup_not_taken_for_a_missing_view() {
+fn a_refused_resume_view_admission_is_reported_once_by_the_resume_that_follows() {
     super::super::tests::with_native_writable_tool_result_runtime(|runtime| {
         drop(runtime.writable.lock().unwrap().take());
         runtime.launch.lock().unwrap().requested_resume = Some(LaunchResumeTarget::Id("no-such-session".to_owned()));
@@ -149,9 +149,22 @@ fn a_refused_resume_view_admission_is_reported_at_startup_not_taken_for_a_missin
             "a refused session has no view to stage"
         );
         assert!(runtime.resume_view_admission.lock().unwrap().is_none());
-        let reported = runtime.transcript.lock().unwrap().entries().iter().any(|entry| {
-            matches!(entry, TranscriptEntry::SemanticNotice { body, .. } if body.contains("Could not read the saved session"))
-        });
-        assert!(reported, "the admission refusal must be visible, not dropped");
+
+        runtime.start_resumed_session_warmup();
+
+        let reports = runtime
+            .transcript
+            .lock()
+            .unwrap()
+            .entries()
+            .iter()
+            .filter(
+                |entry| matches!(entry, TranscriptEntry::SemanticNotice { body, .. } if body.contains("saved session")),
+            )
+            .count();
+        assert_eq!(
+            reports, 1,
+            "one refusal is one report, not one at startup and one at the resume"
+        );
     });
 }
