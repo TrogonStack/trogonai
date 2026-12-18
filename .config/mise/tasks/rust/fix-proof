@@ -19,6 +19,13 @@ The check runs the tests that match <test-filter> with the fix, then
 comments out the given lines and runs them again. It always restores the
 files, and checks that they match the originals byte for byte.
 
+The workspace denies warnings, so a reverted fix can stop compiling only
+because its imports, constants or functions are now unused. The reverted
+build therefore runs with lints capped to warnings, for the workspace
+crates only (a rustc wrapper adds --cap-lints=warn), so dependencies keep
+their cached builds. The build with the fix stays as strict as CI. A real
+compile error still ends in INCONCLUSIVE.
+
 With --base <rev>, it does not comment the lines out. It undoes every
 change since <rev> that touches them, putting back what the lines were
 before (git apply -R on those hunks of `git diff <rev>`). Use it when the
@@ -33,7 +40,8 @@ Exit codes:
     0  PROVEN        the tests pass with the fix and fail without it
     1  NOT PROVEN    the tests still pass without the fix
     2  usage error, the tests fail even with the fix, or the task itself fails
-    3  INCONCLUSIVE  without the fix the crate does not compile, the tests
+    3  INCONCLUSIVE  without the fix the crate does not compile (an error, not
+                     a lint: lints are capped to warnings there), the tests
                      time out or do not run, or the run fails with no test
                      failing, so the failure says nothing about the
                      behaviour the fix changes
@@ -48,8 +56,10 @@ import argparse
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -136,8 +146,20 @@ def usage(message: str) -> int:
     return USAGE
 
 
-def cargo(args: list[str], timeout: float | None = None) -> Run:
+def capped_wrapper(directory: str) -> str:
+    """A rustc wrapper that caps lints to warnings. Cargo runs it for workspace crates only."""
+    path = Path(directory) / "cap-lints-rustc"
+    path.write_text('#!/bin/sh\nexec "$@" --cap-lints=warn\n')
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return str(path)
+
+
+def cargo(args: list[str], timeout: float | None = None, capped: str | None = None) -> Run:
+    """Run cargo; `capped` is a capped_wrapper, which turns lint errors in workspace crates into warnings."""
     _, workspace = roots()
+    env = {**os.environ, "CARGO_TERM_COLOR": "never"}
+    if capped:
+        env["RUSTC_WORKSPACE_WRAPPER"] = capped
     process = subprocess.Popen(
         ["cargo", *args],
         cwd=workspace,
@@ -146,7 +168,7 @@ def cargo(args: list[str], timeout: float | None = None) -> Run:
         text=True,
         encoding="utf-8",
         errors="replace",
-        env={**os.environ, "CARGO_TERM_COLOR": "never"},
+        env=env,
         start_new_session=True,
     )
     STOPPING["process"] = process
@@ -185,17 +207,18 @@ def kill_group(process: subprocess.Popen) -> None:
         pass
 
 
-def build(crate: str, selection: list[str]) -> Run:
-    return cargo(["test", "-p", crate, "--all-features", *selection, "--no-run"])
+def build(crate: str, selection: list[str], capped: str | None = None) -> Run:
+    return cargo(["test", "-p", crate, "--all-features", *selection, "--no-run"], capped=capped)
 
 
-def test(crate: str, selection: list[str], test_filter: str, timeout: float, ignored: bool) -> Run:
+def test(crate: str, selection: list[str], test_filter: str, timeout: float, ignored: bool, capped: str | None = None) -> Run:
     # --no-fail-fast keeps running later test binaries after one fails, so a
     # test that did not run is told apart from one that was never reached.
     harness = ["--ignored"] if ignored else []
     return cargo(
         ["test", "-p", crate, "--all-features", *selection, "--no-fail-fast", "--", *harness, test_filter],
         timeout,
+        capped,
     )
 
 
@@ -339,6 +362,8 @@ def prove(
     print(f"fix-proof: {len(passed)} test(s) pass with the fix")
 
     originals = {target.path: target.path.read_bytes() for target in targets}
+    wrapper_dir = tempfile.TemporaryDirectory()
+    capped = capped_wrapper(wrapper_dir.name)
     try:
         for change in undos:
             undo(change)
@@ -347,14 +372,15 @@ def prove(
             comment_out(target)
             print(f"fix-proof: commented out {target.path}:{target.start}-{target.end}")
         stop_if_asked()
-        print(f"fix-proof: building {crate} without the fix")
-        built = build(crate, selection)
+        print(f"fix-proof: building {crate} without the fix, with workspace lints capped to warnings")
+        built = build(crate, selection, capped)
         stop_if_asked()
         if built.code == 0:
             print(f"fix-proof: running tests matching '{test_filter}' without the fix")
-            without_fix = test(crate, selection, test_filter, timeout, ignored)
+            without_fix = test(crate, selection, test_filter, timeout, ignored, capped)
             stop_if_asked()
     finally:
+        wrapper_dir.cleanup()
         for path, original in originals.items():
             path.write_bytes(original)
         restored = all(path.read_bytes() == original for path, original in originals.items())
