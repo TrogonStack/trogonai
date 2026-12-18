@@ -157,6 +157,7 @@ fn opened() -> OpenedTokenSet {
         refresh_token: Some(trogon_std::SecretString::new("refresh-1").unwrap()),
         access_expiry: unknown_expiry(),
         refresh_token_expires_at: None,
+        earliest_refresh_at: None,
         granted_scope: Some(vec!["read".to_owned()]),
         bundle_generation: 1,
         operation_id: "custody-op".to_owned(),
@@ -746,6 +747,17 @@ fn coordinator_with_profile(
 ) -> TestCoordinator {
     let mut token_set = opened();
     token_set.refresh_token_expires_at = Some(UNIX_EPOCH + Duration::from_secs(NOW + 600));
+    coordinator_with_material(http, journal, rotations, sealer, profile, token_set)
+}
+
+fn coordinator_with_material(
+    http: FakeProviderHttp,
+    journal: FakeJournal,
+    rotations: FakeRotations,
+    sealer: FakeTokenSetSealer,
+    profile: RefreshProfile,
+    token_set: OpenedTokenSet,
+) -> TestCoordinator {
     RefreshCoordinator::new(
         FakeBindings { selected: selected() },
         FakeStore::new(SecretMaterial::Plaintext(
@@ -769,6 +781,49 @@ fn refresh_request() -> RefreshRequest {
     RefreshRequest {
         material: request(recipient(&key.public_key())),
         trigger: RefreshTrigger::OnDemand,
+    }
+}
+
+#[tokio::test]
+async fn earliest_refresh_at_guards_provider_dispatch_and_is_replaced_on_rotation() {
+    for delay in [1, 0] {
+        let mut current = opened();
+        current.earliest_refresh_at = Some(UNIX_EPOCH + Duration::from_secs(NOW + delay));
+        let mut reviewed = profile();
+        reviewed.response.read_earliest_refresh_at = true;
+        let http = FakeProviderHttp::new(provider_response(
+            200,
+            r#"{"access_token":"new-access","token_type":"Bearer","expires_in":3600,"refresh_token":"new-refresh","earliest_refresh_at":4200}"#,
+        ));
+        let journal = FakeJournal::default();
+        let sealer = FakeTokenSetSealer::default();
+        let coordinator = coordinator_with_material(
+            http.clone(),
+            journal.clone(),
+            FakeRotations::default(),
+            sealer.clone(),
+            reviewed,
+            current,
+        );
+        let settlement = coordinator.refresh(refresh_request()).await.expect("settlement");
+        if delay > 0 {
+            assert!(matches!(
+                settlement,
+                RefreshSettlement::NotDispatched {
+                    reason: PreDispatchRefusal::Unavailable
+                }
+            ));
+            assert!(journal.entries().is_empty());
+            assert_eq!(http.requests(), 0);
+        } else {
+            assert!(matches!(settlement, RefreshSettlement::Committed { .. }));
+            assert_eq!(http.requests(), 1);
+            let rotated = sealer.plaintext.lock().unwrap().clone().expect("rotation");
+            assert_eq!(
+                rotated.earliest_refresh_at,
+                Some(UNIX_EPOCH + Duration::from_secs(4200))
+            );
+        }
     }
 }
 
@@ -1187,6 +1242,54 @@ impl ReplySealer for FakeReplySealer {
         Ok(SealedCredentialReply {
             xkey_sealed_reply: plaintext.to_vec(),
         })
+    }
+}
+
+#[tokio::test]
+async fn rejected_access_uses_a_newer_generation_without_refresh_and_never_releases_the_old_one() {
+    use trogonai_proto::secrets::broker::v1alpha1::ReplaceRejectedAccess;
+    let key = recipient_key();
+    let mut access = request(recipient(&key.public_key()));
+    access.credential_generation = 2;
+    let current = SelectedCredential {
+        bundle_generation: 2,
+        seal_binding: seal_binding(2),
+        ..selected()
+    };
+    let store = FakeStore::new(SecretMaterial::Plaintext(
+        trogon_std::SecretString::new("c2VhbGVk").unwrap(),
+    ));
+    let sealer = FakeReplySealer::default();
+    let material = StoredOAuthMaterial::new(
+        FakeBindings { selected: current },
+        store.clone(),
+        FakeKeyPolicy::new(Vec::new()),
+        FakeOpener::new(OpenedTokenSet {
+            bundle_generation: 2,
+            ..opened()
+        }),
+        FakeRecipients::new(&key),
+        sealer.clone(),
+        FixedEpochClock::from_secs(NOW),
+        validity(),
+    );
+    for rejected in [2, 1] {
+        access.acceptance.purpose.get_or_insert_default().purpose = Some(acquisition_purpose::Purpose::Replacement(
+            Box::new(ReplaceRejectedAccess {
+                original_acquisition_ref: access.operation.acquisition_ref.clone(),
+                rejected_credential_generation: rejected,
+            }),
+        ));
+        let result = material.acquire(access.clone()).await;
+        if rejected == 2 {
+            assert_eq!(result.unwrap_err(), BrokerMaterialError::RefreshRequired);
+            assert_eq!(sealer.calls(), 0);
+            assert!(store.token_sets().is_empty());
+        } else {
+            assert_eq!(result.unwrap().access_metadata.credential_generation, 2);
+            assert_eq!(sealer.calls(), 1);
+            assert_eq!(store.token_sets(), vec![store_ref(3)]);
+        }
     }
 }
 

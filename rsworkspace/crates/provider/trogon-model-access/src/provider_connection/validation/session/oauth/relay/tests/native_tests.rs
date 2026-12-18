@@ -24,6 +24,7 @@ fn native(count: bool, streaming: bool) -> NativeRequest {
         body.push(b'}');
     }
     NativeRequest {
+        protocol: PersonalProtocol::Messages,
         model: CLAUDE.into(),
         body,
         stream: streaming,
@@ -48,9 +49,15 @@ async fn signs_original_bytes_beta_and_target_for_native_calls() {
         let body = request.body.clone();
         let streaming = request.stream;
         match relay.native(id, request).await.unwrap() {
-            NativeReply::Json(bytes) => {
+            NativeReply::Finite {
+                status,
+                content_type,
+                body,
+            } => {
                 assert!(!streaming);
-                assert_eq!(bytes, output);
+                assert_eq!(status, 200);
+                assert_eq!(content_type, "application/json");
+                assert_eq!(body, output);
             }
             NativeReply::Stream(mut bytes) => {
                 assert!(streaming);

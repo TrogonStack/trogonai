@@ -61,6 +61,13 @@ pub(in crate::provider_connection::validation::session) trait StreamTransport:
 {
     fn open_stream(&self, request: SignedRelayRequest)
     -> impl Future<Output = Result<ResponseBody, RelayError>> + Send;
+
+    fn open_responses(
+        &self,
+        request: SignedRelayRequest,
+    ) -> impl Future<Output = Result<NativeReply, RelayError>> + Send {
+        async move { self.open_stream(request).await.map(NativeReply::Stream) }
+    }
 }
 
 struct Client<T> {
@@ -72,6 +79,7 @@ struct Client<T> {
 trait Fetch: Send + Sync {
     async fn fetch_once(&self, request: RelayFetch) -> Result<RelayFetchResponse, RelayError>;
     async fn stream_once(&self, request: RelayFetch) -> Result<ResponseBody, RelayError>;
+    async fn responses_once(&self, request: RelayFetch) -> Result<NativeReply, RelayError>;
 }
 
 #[async_trait]
@@ -83,6 +91,11 @@ impl<T: StreamTransport> Fetch for Client<T> {
     async fn stream_once(&self, request: RelayFetch) -> Result<ResponseBody, RelayError> {
         let signed = self.signer.sign(&request).map_err(|_| RelayError::Request)?;
         self.transport.open_stream(signed).await
+    }
+
+    async fn responses_once(&self, request: RelayFetch) -> Result<NativeReply, RelayError> {
+        let signed = self.signer.sign(&request).map_err(|_| RelayError::Request)?;
+        self.transport.open_responses(signed).await
     }
 }
 
@@ -275,7 +288,9 @@ impl OAuthRelay {
         request: NativeRequest,
     ) -> Result<NativeReply, RelayError> {
         if id.is_nil()
-            || !PersonalProtocol::Messages.valid_model(&request.model)
+            || !request.protocol.valid_native_model(&request.model)
+            || (request.protocol == PersonalProtocol::Responses
+                && (!request.stream || request.count || request.beta_query || request.beta.is_some()))
             || request.body.is_empty()
             || request.body.len() > trogon_connector_relay::TransportLimits::platform().max_request_content
             || (request.count && request.stream)
@@ -286,7 +301,7 @@ impl OAuthRelay {
             Operation::CountTokens
         } else {
             Operation::Generate {
-                protocol: PersonalProtocol::Messages,
+                protocol: request.protocol,
                 streaming: request.stream,
             }
         };
@@ -299,14 +314,22 @@ impl OAuthRelay {
         }
         if !request.stream {
             let reply = self.finite(fetch, deadline).await?;
-            return response::native_json(reply).map(NativeReply::Json);
+            return response::native_json(reply).map(NativeReply::json);
         }
-        let body = tokio::time::timeout_at(deadline, self.client.stream_once(fetch))
-            .await
-            .map_err(|_| RelayError::OutcomeUnknown)??;
+        let reply = tokio::time::timeout_at(deadline, async {
+            if request.protocol == PersonalProtocol::Responses {
+                return self.client.responses_once(fetch).await;
+            }
+            self.client.stream_once(fetch).await.map(NativeReply::Stream)
+        })
+        .await
+        .map_err(|_| RelayError::OutcomeUnknown)??;
         if Instant::now() >= deadline || SystemTime::now() >= self.expires_at {
             return Err(RelayError::OutcomeUnknown);
         }
+        let NativeReply::Stream(body) = reply else {
+            return Ok(reply);
+        };
         Ok(NativeReply::Stream(transport::native_stream(
             body,
             deadline,

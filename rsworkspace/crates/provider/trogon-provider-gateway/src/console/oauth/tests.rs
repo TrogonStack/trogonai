@@ -13,7 +13,7 @@ fn selection_is_explicit_and_bounded_to_configured_profiles() {
     let profiles = test_profiles();
     let first = selection(&profiles, &Action::Connect, b"").unwrap();
     assert_eq!(first.profile.slot(), "default");
-    for action in [Action::Connect, Action::Status] {
+    for action in [Action::Connect, Action::Status, Action::StatusWithOrigin] {
         let work = selection(&profiles, &action, b"slot=work").unwrap();
         assert_eq!(work.profile.label, "Work");
         assert_eq!(
@@ -135,7 +135,7 @@ fn only_active_connections_can_run() {
 }
 
 mod handoff;
-pub(in crate::console) use handoff::fixture;
+pub(in crate::console) use handoff::{fixture, reload_with_gateway};
 
 #[test]
 fn named_providers_have_distinct_slots_and_local_account_labels() {
@@ -171,3 +171,5 @@ fn shared_redirect_requires_an_unambiguous_response_issuer() {
         assert!(!callback_issuer_present(raw));
     }
 }
+
+pub(in crate::console) use control::tests::pin_verified_link;

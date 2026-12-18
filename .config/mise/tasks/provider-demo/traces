@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Show local provider spans, --logs or --metrics as the Docker owner"
+set -euo pipefail
+
+exec docker compose -f "$MISE_PROJECT_ROOT/devops/docker/compose/provider-demo/compose.yaml" \
+  run --rm --no-deps -T trace-reader "$@"

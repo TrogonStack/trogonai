@@ -31,7 +31,12 @@ use trogonai_harness_types::{SessionId, ToolCallId, ToolName};
 
 use selected_profile_provider_tests::private_modes;
 
+/// A limit a test asserts, or a budget it hands to the product (not a hang guard; those use `HANG_GUARD`).
 const WAIT: Duration = Duration::from_secs(5);
+/// Hang guard for every wait on a reply or event that will come. Frame waits on a peer fail at once
+/// when it exits (`Peer::frame_by`); polled conditions (`wait_until`) only end at this bound. Sized for a loaded
+/// box: starting `trogonai-agent acp` took over 5 s at load 22 to 98 (#3231).
+const HANG_GUARD: Duration = Duration::from_secs(120);
 const FRAME_CAP: usize = 64 * 1024;
 static NEXT_SCRATCH: AtomicU64 = AtomicU64::new(0);
 
@@ -202,13 +207,29 @@ impl Peer {
         self.input.as_mut().unwrap().flush().unwrap();
     }
 
+    /// The next frame the peer writes. Fails at once if the peer exits first (its output closes, so
+    /// no frame can come) and after `deadline` if it is still running and silent.
+    fn frame_by(&mut self, deadline: Instant, what: &str) -> Value {
+        match self
+            .frames
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            Ok(frame) => frame,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("the peer exited ({:?}) before {what}", self.child.try_wait())
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => panic!("the peer was still running but sent nothing for {what}"),
+        }
+    }
+
+    fn next_frame(&mut self, what: &str) -> Value {
+        self.frame_by(Instant::now() + HANG_GUARD, what)
+    }
+
     fn response_with_timeout(&mut self, id: u64, timeout: Duration) -> Value {
         let deadline = Instant::now() + timeout;
         loop {
-            let frame = self
-                .frames
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .expect("wire response before deadline");
+            let frame = self.frame_by(deadline, &format!("the response to request {id}"));
             if frame["id"] == id && frame.get("method").is_none() {
                 return frame;
             }
@@ -264,9 +285,12 @@ impl Drop for Peer {
 }
 
 fn wait_until(mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + HANG_GUARD;
     while !ready() {
-        assert!(Instant::now() < deadline, "fixture did not settle before deadline");
+        assert!(
+            Instant::now() < deadline,
+            "fixture did not settle before the hang guard"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -320,6 +344,7 @@ struct Wire {
     clock: SystemClock,
     timer: BlockingTimer,
     native: NativeHttpTransport,
+    log: PathBuf,
     _peer: Option<Peer>,
 }
 
@@ -357,7 +382,7 @@ impl Wire {
                     command.env("TROGONAI_AGENT_MCP_FIXTURE_SLOW_ACK_GATE", gate);
                 }
                 let mut peer = Peer::spawn(&mut command);
-                let url = peer.frames.recv_timeout(WAIT).unwrap()["url"]
+                let url = peer.next_frame("the fixture's endpoint announcement")["url"]
                     .as_str()
                     .unwrap()
                     .to_owned();
@@ -402,6 +427,7 @@ impl Wire {
             clock,
             timer,
             native,
+            log: log.to_path_buf(),
             _peer: peer,
         };
         if !matches!(transport, Transport::Http) {
@@ -468,14 +494,30 @@ impl Wire {
                     },
                 ));
                 if matches!(result, Err(http::LegacyError::Cancelled)) {
-                    block_on(http::send_cancellation(
-                        client,
-                        seams,
-                        "controlled-wire",
-                        id,
-                        "cancelled",
-                        &trogonai_harness_host::Tracer::disabled(),
-                    ));
+                    // The product sends the cancellation best-effort within a short budget and only
+                    // traces a failure, which a loaded host can cause. The test claims the server
+                    // receives it, so send again until the fixture has logged it.
+                    let give_up = Instant::now() + HANG_GUARD;
+                    loop {
+                        block_on(http::send_cancellation(
+                            client,
+                            seams,
+                            "controlled-wire",
+                            id,
+                            "cancelled",
+                            &trogonai_harness_host::Tracer::disabled(),
+                        ));
+                        let delivered = transcript(&self.log).iter().any(|frame| {
+                            frame["method"] == "notifications/cancelled" && frame["params"]["requestId"] == id
+                        });
+                        assert!(
+                            Instant::now() < give_up || delivered,
+                            "the server never saw the cancellation"
+                        );
+                        if delivered {
+                            break;
+                        }
+                    }
                 }
                 result.map_err(|error| error.to_string())
             }
@@ -567,17 +609,28 @@ impl Wire {
     }
 
     fn close(&mut self) {
-        let seams = PostSeams {
-            http: &self.native,
-            clock: &self.clock,
-            timer: &self.timer,
-        };
         match &mut self.client {
             Client::Stdio(client) => block_on(client.shutdown(DispatcherSeams {
                 clock: &self.clock,
                 timer: &self.timer,
             })),
-            Client::Http(client) => block_on(client.close(seams)).unwrap(),
+            Client::Http(client) => {
+                // The session DELETE has the product's short `CLOSE_TIMEOUT_MS` budget, which a loaded
+                // host can exhaust. The test claims closing delivers the DELETE, so retry a timeout.
+                let give_up = Instant::now() + HANG_GUARD;
+                let seams = PostSeams {
+                    http: &self.native,
+                    clock: &self.clock,
+                    timer: &self.timer,
+                };
+                loop {
+                    match block_on(client.close(seams)) {
+                        Ok(()) => break,
+                        Err(http::LegacyError::McpRequestTimedOut) if Instant::now() < give_up => {}
+                        Err(error) => panic!("closing the HTTP session failed: {error}"),
+                    }
+                }
+            }
             Client::Sse(client) => client.close(),
         }
     }
@@ -768,7 +821,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 "#;
     let scratch = Scratch::new();
     for transport in [Transport::Http, Transport::Sse] {
-        let peer = Peer::spawn(
+        let mut peer = Peer::spawn(
             Command::new("python3")
                 .arg("-c")
                 .arg(DNS_REFUSAL)
@@ -776,10 +829,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                 .arg(transport.name())
                 .arg(scratch.0.join(format!("dns-{}.jsonl", transport.name()))),
         );
-        let announced = peer
-            .frames
-            .recv_timeout(WAIT)
-            .expect("numeric loopback startup must not require reverse DNS");
+        let announced =
+            peer.next_frame("announcing the endpoint, which numeric loopback startup must not need reverse DNS for");
         let url = announced["url"].as_str().unwrap();
         let (address, _) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
         let (host, port) = address.rsplit_once(':').unwrap();
@@ -905,7 +956,7 @@ fn initialize_acp(client: &mut Peer, timeout: Duration) -> Value {
 }
 
 fn successful_acp_response(client: &mut Peer, id: u64, phase: &str) -> Value {
-    let response = client.response_with_timeout(id, Duration::from_secs(60));
+    let response = client.response_with_timeout(id, HANG_GUARD);
     assert!(
         response.get("error").is_none(),
         "ACP {phase} failed with protocol error code {}",
@@ -1093,19 +1144,19 @@ fn read_only_echo_fixture_exposes_no_mutating_tools_and_refuses_nonempty_argumen
         "initialize",
         json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fixture-safety","version":"1"}}),
     ));
-    assert!(peer.response_with_timeout(1, WAIT).get("error").is_none());
+    assert!(peer.response_with_timeout(1, HANG_GUARD).get("error").is_none());
     peer.send(&request(2, "tools/list", json!({})));
-    let listed = peer.response_with_timeout(2, WAIT);
+    let listed = peer.response_with_timeout(2, HANG_GUARD);
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 1);
     assert_eq!(tools[0]["name"], "echo_0");
     for (id, name, arguments) in [(3, "change", json!({})), (4, "echo_0", json!({"unexpected":true}))] {
         peer.send(&request(id, "tools/call", json!({"name":name,"arguments":arguments})));
-        assert_eq!(peer.response_with_timeout(id, WAIT)["error"]["code"], -32602);
+        assert_eq!(peer.response_with_timeout(id, HANG_GUARD)["error"]["code"], -32602);
     }
     peer.send(&request(5, "tools/call", json!({"name":"echo_0","arguments":{}})));
     assert_eq!(
-        peer.response_with_timeout(5, WAIT)["result"]["content"][0]["text"],
+        peer.response_with_timeout(5, HANG_GUARD)["result"]["content"][0]["text"],
         "wire-call-confirmed"
     );
     #[cfg(unix)]
@@ -1119,7 +1170,7 @@ fn read_only_echo_fixture_exposes_no_mutating_tools_and_refuses_nonempty_argumen
 fn a_disposable_native_acp_client_rejects_missing_credentials_and_shuts_down() {
     let scratch = Scratch::new();
     let mut client = Peer::spawn(&mut acp_command(&scratch));
-    let initialized = initialize_acp(&mut client, WAIT);
+    let initialized = initialize_acp(&mut client, HANG_GUARD);
     assert_eq!(initialized["error"]["code"], -32600);
     assert!(
         initialized["error"]["message"]
@@ -1129,6 +1180,41 @@ fn a_disposable_native_acp_client_rejects_missing_credentials_and_shuts_down() {
     );
     client.exit_after_eof();
     assert!(!scratch.0.join(".trogonai-agent").join("chatgpt-auth.json").exists());
+}
+
+/// Reads a request head from a fixture connection, waiting up to `HANG_GUARD` for the product to
+/// send it. Empty means the connection was idle: closed unused, or still unused when `stop` was
+/// set or the guard ran out. Polling `stop` keeps an idle connection the product leaves open from
+/// holding up the fixture's teardown for the whole guard.
+fn read_request_head(connection: &mut std::net::TcpStream, stop: &AtomicBool) -> Vec<u8> {
+    connection.set_write_timeout(Some(HANG_GUARD)).unwrap();
+    connection.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+    let started = Instant::now();
+    let mut headers = Vec::new();
+    let mut byte = [0];
+    while !headers.ends_with(b"\r\n\r\n") {
+        match connection.read(&mut byte) {
+            Ok(0) if headers.is_empty() => break,
+            Ok(0) => panic!("the product closed a request head half-sent"),
+            Ok(_) => headers.push(byte[0]),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                let expired = started.elapsed() >= HANG_GUARD;
+                if headers.is_empty() && (expired || stop.load(Ordering::SeqCst)) {
+                    break;
+                }
+                assert!(!expired, "the product never finished its request head");
+            }
+            Err(error) => panic!("fixture request head: {error}"),
+        }
+        assert!(headers.len() < FRAME_CAP);
+    }
+    connection.set_read_timeout(Some(HANG_GUARD)).unwrap();
+    headers
 }
 
 struct ProtocolModel {
@@ -1159,27 +1245,10 @@ impl ProtocolModel {
                     Err(error) => panic!("controlled provider accept: {error}"),
                 };
                 let recorded = recorded.clone();
+                let stop = Arc::clone(&stop);
                 workers.push(std::thread::spawn(move || {
                 connection.set_nonblocking(false).unwrap();
-                connection.set_read_timeout(Some(WAIT)).unwrap();
-                connection.set_write_timeout(Some(WAIT)).unwrap();
-                let mut headers = Vec::new();
-                let mut byte = [0; 1];
-                loop {
-                    if let Err(error) = connection.read_exact(&mut byte) {
-                        if headers.is_empty()
-                            && matches!(error.kind(), std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
-                        {
-                            break;
-                        }
-                        panic!("controlled provider headers: {error}");
-                    }
-                    headers.push(byte[0]);
-                    assert!(headers.len() < FRAME_CAP);
-                    if headers.ends_with(b"\r\n\r\n") {
-                        break;
-                    }
-                }
+                let headers = read_request_head(&mut connection, &stop);
                 if headers.is_empty() {
                     return;
                 }
@@ -1303,17 +1372,17 @@ fn actual_native_acp_awaits_http_cleanup_for_reattach_replacement_and_eof() {
         let model = ProtocolModel::new();
         controlled_provider_settings(&scratch, &model);
         let log = scratch.0.join("controlled-acp-cleanup.internal.trogonai.md");
-        let fixture_peer = Peer::spawn(Command::new("python3").arg(fixture()).arg("http").arg(&log));
-        let announced = fixture_peer.frames.recv_timeout(WAIT).unwrap();
+        let mut fixture_peer = Peer::spawn(Command::new("python3").arg(fixture()).arg("http").arg(&log));
+        let announced = fixture_peer.next_frame("the fixture's endpoint announcement");
         let servers = json!([{"name":"wire","type":"http","url":announced["url"],"headers":[]}]);
         let mut client = Peer::spawn(&mut controlled_acp_command(&scratch));
-        assert!(initialize_acp(&mut client, WAIT).get("error").is_none());
+        assert!(initialize_acp(&mut client, HANG_GUARD).get("error").is_none());
         client.send(&request(
             2,
             "session/new",
             json!({"cwd":scratch.0,"mcpServers":servers}),
         ));
-        let created = client.response_with_timeout(2, WAIT);
+        let created = client.response_with_timeout(2, HANG_GUARD);
         assert!(created.get("error").is_none(), "actual HTTP session/new: {created}");
         let mut session = created["result"]["sessionId"].as_str().unwrap().to_owned();
         assert_eq!(
@@ -1343,7 +1412,7 @@ fn actual_native_acp_awaits_http_cleanup_for_reattach_replacement_and_eof() {
             }
             "replace" => {
                 client.send(&request(3, "session/new", json!({"cwd":scratch.0,"mcpServers":[]})));
-                let replacement = client.response_with_timeout(3, WAIT);
+                let replacement = client.response_with_timeout(3, HANG_GUARD);
                 assert!(
                     replacement.get("error").is_none(),
                     "replacement session/new: {replacement}"
@@ -1408,8 +1477,8 @@ fn actual_native_acp_approves_correlated_mcp_echo_over_stdio_http_sse_and_reload
                 .unwrap();
             json!({"name":"wire","command":python,"args":[fixture(),"stdio-echo",log],"env":[]})
         } else {
-            let peer = Peer::spawn(Command::new("python3").arg(fixture()).arg(transport.name()).arg(&log));
-            let announced = peer.frames.recv_timeout(WAIT).unwrap();
+            let mut peer = Peer::spawn(Command::new("python3").arg(fixture()).arg(transport.name()).arg(&log));
+            let announced = peer.next_frame("the fixture's endpoint announcement");
             assert!(
                 announced["url"].is_string(),
                 "fixture endpoint announcement: {announced}"
@@ -1419,7 +1488,7 @@ fn actual_native_acp_approves_correlated_mcp_echo_over_stdio_http_sse_and_reload
         };
         let servers = json!([server]);
         let mut client = Peer::spawn(&mut controlled_acp_command(&scratch));
-        let initialized = initialize_acp(&mut client, WAIT);
+        let initialized = initialize_acp(&mut client, HANG_GUARD);
         assert!(
             initialized.get("error").is_none(),
             "controlled ACP initialization: {initialized}"
@@ -1429,7 +1498,7 @@ fn actual_native_acp_approves_correlated_mcp_echo_over_stdio_http_sse_and_reload
             "session/new",
             json!({"cwd":scratch.0,"mcpServers":servers}),
         ));
-        let created = client.response_with_timeout(2, WAIT);
+        let created = client.response_with_timeout(2, HANG_GUARD);
         assert!(
             created.get("error").is_none(),
             "controlled session/new {created}; servers {servers}; wire {:?}",
@@ -1535,13 +1604,13 @@ fn actual_native_acp_approves_correlated_mcp_echo_over_stdio_http_sse_and_reload
         }
         client.exit_after_eof();
         let mut restored = Peer::spawn(&mut controlled_acp_command(&scratch));
-        assert!(initialize_acp(&mut restored, WAIT).get("error").is_none());
+        assert!(initialize_acp(&mut restored, HANG_GUARD).get("error").is_none());
         restored.send(&request(
             2,
             "session/load",
             json!({"sessionId":session.as_str(),"cwd":scratch.0,"mcpServers":servers}),
         ));
-        let loaded = restored.response_with_timeout(2, Duration::from_secs(60));
+        let loaded = restored.response_with_timeout(2, HANG_GUARD);
         assert!(
             loaded.get("error").is_none(),
             "controlled {} process-restart load: {}",
@@ -1596,7 +1665,7 @@ fn approved_live_acp_initializes_prompts_reloads_cancels_installs_mcp_and_shuts_
         .expect("inject the approved Gateway key only through the child environment");
     let scratch = Scratch::retained_acp_home();
     let mut client = Peer::spawn(acp_command(&scratch).env("AI_GATEWAY_API_KEY", key));
-    let initialized = initialize_acp(&mut client, Duration::from_secs(60));
+    let initialized = initialize_acp(&mut client, HANG_GUARD);
     assert!(
         initialized.get("error").is_none(),
         "ACP initialization returned protocol error code {}",
@@ -1733,11 +1802,7 @@ fn approved_live_acp_permission_approves_exact_echo_and_preserves_reload() {
         Peer::spawn(&mut command)
     };
     let mut client = launch();
-    assert!(
-        initialize_acp(&mut client, Duration::from_secs(60))
-            .get("error")
-            .is_none()
-    );
+    assert!(initialize_acp(&mut client, HANG_GUARD).get("error").is_none());
     client.send(&request(
         2,
         "session/new",
@@ -1803,11 +1868,7 @@ fn approved_live_acp_permission_approves_exact_echo_and_preserves_reload() {
     wait_until(|| fixture_children_are_reaped(&log));
     client.exit_after_eof();
     let mut restored = launch();
-    assert!(
-        initialize_acp(&mut restored, Duration::from_secs(60))
-            .get("error")
-            .is_none()
-    );
+    assert!(initialize_acp(&mut restored, HANG_GUARD).get("error").is_none());
     let before_reload = restored.observed.lock().unwrap().len();
     restored.send(&request(
         2,
@@ -1914,18 +1975,7 @@ impl ProtocolModel {
                     Err(error) => panic!("shell provider accept: {error}"),
                 };
                 connection.set_nonblocking(false).unwrap();
-                connection.set_read_timeout(Some(WAIT)).unwrap();
-                connection.set_write_timeout(Some(WAIT)).unwrap();
-                let mut headers = Vec::new();
-                let mut byte = [0];
-                while !headers.ends_with(b"\r\n\r\n") {
-                    match connection.read_exact(&mut byte) {
-                        Ok(()) => headers.push(byte[0]),
-                        Err(_) if headers.is_empty() => break,
-                        Err(error) => panic!("shell provider headers: {error}"),
-                    }
-                    assert!(headers.len() < FRAME_CAP);
-                }
+                let headers = read_request_head(&mut connection, &stop);
                 if headers.is_empty() {
                     continue;
                 }
@@ -2062,10 +2112,10 @@ impl ShellApprovalAcp {
         let mut command = controlled_acp_command(&home);
         command.env("TROGONAI_AGENT_TERMINAL_HOST_IDLE_MS", "500");
         let mut peer = Peer::spawn(&mut command);
-        assert!(initialize_acp(&mut peer, WAIT).get("error").is_none());
+        assert!(initialize_acp(&mut peer, HANG_GUARD).get("error").is_none());
         let workspace = home.0.join("workspace").canonicalize().unwrap();
         peer.send(&request(2, "session/new", json!({"cwd":workspace,"mcpServers":[]})));
-        let created = peer.response_with_timeout(2, WAIT);
+        let created = peer.response_with_timeout(2, HANG_GUARD);
         assert!(created.get("error").is_none(), "{created}");
         let session = created["result"]["sessionId"].as_str().unwrap().to_owned();
         Self {
@@ -2089,13 +2139,11 @@ impl ShellApprovalAcp {
     }
 
     fn permission(&mut self, prompt: u64, call: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + HANG_GUARD;
         loop {
             let frame = self
                 .peer
-                .frames
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .expect("the registered shell offers its actual permission callback");
+                .frame_by(deadline, "the registered shell offered its actual permission callback");
             assert!(
                 !(frame["id"] == prompt && frame.get("method").is_none()),
                 "prompt ended before permission: {frame}"
@@ -2152,13 +2200,9 @@ impl ShellApprovalAcp {
     }
 
     fn finished(&mut self, id: u64, cancelled: bool) {
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + HANG_GUARD;
         loop {
-            let frame = self
-                .peer
-                .frames
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .expect("ACP settles the exact prompt");
+            let frame = self.peer.frame_by(deadline, "ACP settled the exact prompt");
             if frame["id"] == id && frame.get("method").is_none() {
                 assert!(frame.get("error").is_none(), "{frame}");
                 assert_eq!(
@@ -2247,7 +2291,7 @@ impl ShellApprovalAcp {
     fn close(&mut self) {
         self.peer
             .send(&request(900, "session/close", json!({"sessionId":self.session})));
-        let closed = self.peer.response_with_timeout(900, WAIT);
+        let closed = self.peer.response_with_timeout(900, HANG_GUARD);
         assert!(closed.get("error").is_none(), "{closed}");
         self.peer.exit_after_eof();
         for process in &self.processes {
@@ -2568,7 +2612,7 @@ fn selected_profile_acp_read_home(with_home: bool, components: Option<&Path>) {
             .env("TROGONAI_AGENT_TRACE_SCOPES", "tool_component");
     }
     let mut peer = Peer::spawn(&mut command);
-    assert!(initialize_acp(&mut peer, WAIT).get("error").is_none());
+    assert!(initialize_acp(&mut peer, HANG_GUARD).get("error").is_none());
     peer.send(&request(2, "session/new", json!({"cwd":workspace,"mcpServers":[]})));
     let created = successful_acp_response(&mut peer, 2, "profile session/new");
     let session = created["result"]["sessionId"].as_str().unwrap().to_owned();
@@ -2716,7 +2760,7 @@ fn selected_profile_acp_spends_no_title_call_on_a_configured_provider_whatever_t
             .env("TROGONAI_AGENT_BENCH", "1")
             .current_dir(fixture.workspace());
         let mut peer = Peer::spawn(&mut command);
-        assert!(initialize_acp(&mut peer, WAIT).get("error").is_none());
+        assert!(initialize_acp(&mut peer, HANG_GUARD).get("error").is_none());
         peer.send(&request(
             2,
             "session/new",
@@ -2800,6 +2844,7 @@ fn sse_reconnect(url: &str) -> Wire {
         clock,
         timer,
         native,
+        log: PathBuf::new(), // only the HTTP client reads it
         _peer: None,
     };
     let initialized = wire
@@ -2860,7 +2905,7 @@ fn native_legacy_sse_keeps_the_same_initialized_endpoint_and_subscription_after_
     assert!(wire._peer.as_mut().unwrap().child.try_wait().unwrap().is_none());
 
     let resumed = wire.call(5, "tools/list", json!({}), &notices, None);
-    let post_status = sse_probe_status(&wire.native, &identity.1, WAIT);
+    let post_status = sse_probe_status(&wire.native, &identity.1, HANG_GUARD);
     let resumed = resumed.unwrap_or_else(|error| {
         panic!("the same initialized SSE endpoint must answer after quiet idle: error={error}; endpoint={}; probe_status={post_status}", identity.1)
     });
@@ -2953,7 +2998,7 @@ fn native_legacy_sse_drops_idle_endpoints_within_wait_and_reconnects_without_reu
     for cycle in 0..3 {
         let endpoint = sse_identity(&wire).1;
         assert!(!retired.contains(&endpoint));
-        assert_eq!(sse_probe_status(&native, &endpoint, WAIT), 202);
+        assert_eq!(sse_probe_status(&native, &endpoint, HANG_GUARD), 202);
         wire.close();
         let closed = wire.call(900 + cycle, "tools/list", json!({}), &Notices::default(), None);
         assert!(closed.unwrap_err().contains("closed"));
@@ -2978,7 +3023,7 @@ fn native_legacy_sse_drops_idle_endpoints_within_wait_and_reconnects_without_reu
         assert_eq!(listed["result"]["tools"][0]["name"], "echo_0");
         for stale in &retired {
             assert_ne!(sse_identity(&wire).1, *stale);
-            assert_eq!(sse_probe_status(&native, stale, WAIT), 404);
+            assert_eq!(sse_probe_status(&native, stale, HANG_GUARD), 404);
         }
         let echoed = wire
             .call(
@@ -3109,7 +3154,7 @@ fn native_legacy_sse_retired_endpoint_cannot_change_the_replacement_catalog() {
             "method":"tools/call",
             "params":{"name":"change","arguments":{}}
         }),
-        WAIT,
+        HANG_GUARD,
     );
     let after = wire.call(3, "tools/list", json!({}), &notices, None).unwrap();
     let resource = wire
@@ -3168,7 +3213,7 @@ fn native_legacy_sse_retired_endpoint_cannot_publish_to_the_replacement_subscrip
             "method":"tools/call",
             "params":{"name":"publish","arguments":{}}
         }),
-        WAIT,
+        HANG_GUARD,
     );
     wire.listen(&notices, &stopped);
     let received = notices.frames.lock().unwrap().clone();

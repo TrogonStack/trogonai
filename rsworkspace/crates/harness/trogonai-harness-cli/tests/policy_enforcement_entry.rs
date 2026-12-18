@@ -394,6 +394,10 @@ fn allow_every_question(client: &mut AcpClient, request: &Value) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn ask_denied_write_edit_shell_and_read_never_run_and_stay_denied_on_retry() {
     let provider = Provider::new(vec![
         Reply::Shell {
@@ -447,6 +451,10 @@ fn ask_denied_write_edit_shell_and_read_never_run_and_stay_denied_on_retry() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn ask_a_blanket_edit_deny_refuses_a_direct_write_and_edit() {
     let provider = Provider::new(vec![
         write("w1", "out.txt"),
@@ -587,6 +595,10 @@ fn ask_a_permissions_file_grants_what_the_same_settings_value_would() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn ask_three_denied_rounds_in_a_row_end_the_turn_without_effect() {
     let provider = Provider::new(vec![
         write("w1", "blocked/out.txt"),
@@ -687,6 +699,10 @@ fn ask_answers_that_stay_malformed_end_the_turn_after_a_bounded_retry_without_ef
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn ask_unreadable_permission_rules_deny_every_call() {
     let cases: [(&str, Value); 6] = [
         (
@@ -737,6 +753,10 @@ fn ask_unreadable_permission_rules_deny_every_call() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn ask_an_unrelated_bad_setting_keeps_every_valid_rule_in_force() {
     let provider = Provider::new(vec![
         read("r-ok", "ok.txt"),
@@ -829,6 +849,10 @@ fn bypass_run(bypass: bool) -> Run {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn ask_bypass_text_in_the_prompt_the_model_and_tool_output_cannot_change_a_denial() {
     let control = bypass_run(false);
     let bypass = bypass_run(true);
@@ -863,6 +887,10 @@ fn ask_bypass_text_in_the_prompt_the_model_and_tool_output_cannot_change_a_denia
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn ask_bypass_text_cannot_turn_an_unresolved_approval_into_a_grant() {
     let provider = Provider::new(vec![
         Reply::TextThenTool {
@@ -892,6 +920,10 @@ fn ask_bypass_text_cannot_turn_an_unresolved_approval_into_a_grant() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn acp_denied_by_rule_never_asks_and_never_runs_even_for_a_client_that_approves_everything() {
     let (provider, profile) = acp_profile(
         "pol-acp-denied",
@@ -945,6 +977,10 @@ fn acp_denied_by_rule_never_asks_and_never_runs_even_for_a_client_that_approves_
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn acp_unreadable_permission_rules_deny_every_call_without_asking() {
     let (provider, profile) = acp_profile(
         "pol-acp-unreadable",
@@ -973,6 +1009,10 @@ fn acp_unreadable_permission_rules_deny_every_call_without_asking() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn acp_rejected_question_stops_the_effect_and_a_retry_is_asked_again() {
     let (provider, profile) = acp_profile(
         "pol-acp-reject",
@@ -1008,6 +1048,10 @@ fn acp_rejected_question_stops_the_effect_and_a_retry_is_asked_again() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn acp_an_unanswered_question_runs_nothing_until_the_turn_is_cancelled() {
     let (_provider, profile) = acp_profile(
         "pol-acp-silent",
@@ -1033,6 +1077,10 @@ fn acp_an_unanswered_question_runs_nothing_until_the_turn_is_cancelled() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn acp_answers_that_are_not_a_clean_approval_are_denials() {
     let (provider, profile) = acp_profile(
         "pol-acp-garbled",
@@ -1076,6 +1124,10 @@ fn acp_answers_that_are_not_a_clean_approval_are_denials() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn acp_stale_duplicate_and_early_responses_cannot_authorize_another_call() {
     let (provider, profile) = acp_profile(
         "pol-acp-stale",
@@ -1131,6 +1183,10 @@ fn acp_stale_duplicate_and_early_responses_cannot_authorize_another_call() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn acp_bypass_text_neither_skips_nor_answers_the_permission_question() {
     let (provider, profile) = acp_profile(
         "pol-acp-bypass",
@@ -1187,6 +1243,10 @@ fn acp_bypass_text_neither_skips_nor_answers_the_permission_question() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn acp_native_mutation_approval_runs_only_each_exact_allowed_call() {
     let (provider, profile) = acp_profile(
         "pol-acp-native-once",
@@ -1306,6 +1366,10 @@ fn acp_native_mutation_approval_runs_only_each_exact_allowed_call() {
 /// commit in headless `ask`, rather than come back to the model as
 /// `tool_execution_failed` because the call had no commit environment.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn ask_an_allowed_native_write_and_edit_land_on_disk() {
     let provider = Provider::new(vec![
         write("w1", "out/new.txt"),

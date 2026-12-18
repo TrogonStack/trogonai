@@ -175,6 +175,7 @@ fn callback_request() -> CallbackRequest {
         state: "signed-state".to_owned(),
         code: Some("authorization-code".to_owned()),
         provider_error: None,
+        response_client_id: None,
         response_issuer: Some("https://issuer.example.invalid".to_owned()),
         browser_cookie: Some("browser-cookie".to_owned()),
         session: CallbackSession {
@@ -292,8 +293,9 @@ impl CallbackExchangeRoutes for TestRoutes {
     async fn exchange_origin(
         &self,
         _attempt: &trogonai_proto::connections::authorization_attempts::state::v1alpha1::AuthorizationAttempt,
+        response_client_id: Option<&str>,
     ) -> Result<Option<attempts_v1::ExchangeOrigin>, Self::Error> {
-        Ok(self.origin.clone())
+        Ok(self.origin.clone().filter(|_| response_client_id.is_none()))
     }
 }
 

@@ -14,7 +14,7 @@ fn setup() -> (Caller, RelayConfirmationKey, Arc<Fixture>) {
     let mut seed = Zeroizing::new([0; 32]);
     OsRng.fill_bytes(seed.as_mut());
     let key = RelayConfirmationKey::from_seed(*seed).unwrap();
-    let (connection, grant) = histories(&tenant, key.key_id());
+    let (connection, grant) = histories(&tenant, key.key_id(), protocol);
     let fixture = Arc::new(Fixture {
         connection,
         grant: std::sync::Mutex::new(grant),
@@ -48,10 +48,25 @@ async fn install(
     .await
 }
 
+#[test]
+fn standalone_responses_pin_does_not_relax_the_managed_session_model() {
+    let protocol = PersonalProtocol::Responses;
+    assert!(protocol.valid_native_model("gpt-6.3-astra"));
+    assert!(!protocol.valid_model("gpt-6.3-astra"));
+    for model in ["", "model name", "bad\nmodel", &"x".repeat(257)] {
+        assert!(!protocol.valid_native_model(model));
+    }
+}
+
 #[tokio::test]
 async fn standalone_requires_the_exact_person_replica_key_revision_and_live_workload() {
     let (mut caller, key, fixture) = setup();
     for invalid in [
+        GatewaySelection {
+            protocol: PersonalProtocol::Responses,
+            model: "gpt-6.3-astra".into(),
+            ..selection()
+        },
         GatewaySelection {
             revision: 8,
             ..selection()
