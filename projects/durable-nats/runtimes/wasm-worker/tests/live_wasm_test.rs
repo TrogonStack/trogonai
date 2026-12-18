@@ -190,15 +190,18 @@ async fn run_all_scenarios(path: Path) {
         ttl: 30_000,
         ..WorkerConfig::default()
     };
+    let (delivery, cid) =
+        common::subscriptions::delivery(&server.nats_url, transport.origin()).await;
     let worker = Worker::new(
         config,
         registry,
         transport.clone(),
         Arc::new(DependencyMap::new()),
-    );
+    )
+    .with_delivery_network(delivery);
     let mut worker_loop = tokio::spawn(async move { worker.start().await });
     server
-        .wait_for_worker_tasks("wasm", [("wasm-live-pid", &mut worker_loop)])
+        .wait_for_worker_tasks("wasm", [("wasm-live-pid", cid, &mut worker_loop)])
         .await;
 
     batched_values_are_stored_on_the_call_child(&promises, &batched).await;

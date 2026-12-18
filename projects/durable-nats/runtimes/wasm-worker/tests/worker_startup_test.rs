@@ -47,8 +47,8 @@ async fn monitor(
 async fn startup_waits_for_both_subscriptions_after_a_temporary_monitor_failure() {
     let (url, served) = monitor(&[
         ("503 Unavailable", r#"{"subscriptions_list":[{},{}]}"#),
-        ("200 OK", r#"{"subscriptions_list":[{}]}"#),
-        ("200 OK", r#"{"subscriptions_list":[{},{}]}"#),
+        ("200 OK", r#"{"subscriptions_list":[{"subject":"workers.wasm","cid":7}]}"#),
+        ("200 OK", r#"{"subscriptions_list":[{"subject":"workers.wasm","cid":7},{"subject":"workers.wasm","cid":8}]}"#),
     ])
     .await;
     let mut guest = tokio::spawn(std::future::pending());
@@ -56,7 +56,7 @@ async fn startup_waits_for_both_subscriptions_after_a_temporary_monitor_failure(
     subscriptions::wait_for_tasks(
         &url,
         "wasm",
-        [("guest", &mut guest), ("service", &mut service)],
+        [("guest", 7, &mut guest), ("service", 8, &mut service)],
         BUDGET,
     )
     .await
@@ -83,7 +83,7 @@ async fn worker_exit_ends_the_wait_without_printing_connection_details() {
         subscriptions::wait_for_tasks(
             &url,
             "wasm",
-            [("guest", &mut guest), ("service", &mut service)],
+            [("guest", 7, &mut guest), ("service", 8, &mut service)],
             Duration::from_secs(120),
         ),
     )
@@ -103,7 +103,7 @@ async fn a_stalled_monitor_cannot_outlive_the_startup_deadline() {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let reason = timeout(
         BUDGET,
-        subscriptions::wait(&url, "wasm", 1, Duration::from_millis(100)),
+        subscriptions::wait(&url, "wasm", &[7], Duration::from_millis(100)),
     )
     .await
     .unwrap()
@@ -115,10 +115,10 @@ async fn a_stalled_monitor_cannot_outlive_the_startup_deadline() {
 async fn timeout_preserves_the_last_observation_without_exposing_the_response() {
     let (url, served) = monitor(&[(
         "200 OK",
-        r#"{"subscriptions_list":[{"subject":"private detail"}]}"#,
+        r#"{"subscriptions_list":[{"subject":"workers.wasm","cid":7,"detail":"private detail"}]}"#,
     )])
     .await;
-    let reason = subscriptions::wait(&url, "wasm", 2, Duration::from_secs(1))
+    let reason = subscriptions::wait(&url, "wasm", &[7, 8], Duration::from_secs(1))
         .await
         .unwrap_err();
     assert!(served.is_finished());
@@ -128,4 +128,21 @@ async fn timeout_preserves_the_last_observation_without_exposing_the_response() 
         "{reason}"
     );
     assert!(!reason.contains("private detail"));
+}
+
+#[tokio::test]
+async fn foreign_and_duplicate_subscriptions_cannot_replace_a_delayed_worker() {
+    let (url, served) = monitor(&[(
+        "200 OK",
+        r#"{"subscriptions_list":[
+        {"subject":"workers.wasm","cid":7},{"subject":"workers.wasm","cid":7},
+        {"subject":"workers.wasm","cid":99},{"subject":"workers.>","cid":8},
+        {"subject":"workers.>","cid":100}]}"#,
+    )])
+    .await;
+    let error = subscriptions::wait(&url, "wasm", &[7, 8], Duration::from_secs(1))
+        .await
+        .unwrap_err();
+    assert!(error.contains("observed subscription count: 1"), "{error}");
+    drop(served.await.unwrap());
 }

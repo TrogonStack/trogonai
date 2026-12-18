@@ -136,8 +136,8 @@ impl LiveServer {
         std::fs::read(file).unwrap()
     }
 
-    pub async fn wait_for_workers(&self, group: &str, count: usize) {
-        subscriptions::wait(&self.monitor_url, group, count, READY_TIMEOUT)
+    pub async fn wait_for_workers(&self, group: &str, ids: &[u64]) {
+        subscriptions::wait(&self.monitor_url, group, ids, READY_TIMEOUT)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
     }
@@ -145,7 +145,7 @@ impl LiveServer {
     pub async fn wait_for_worker_tasks<'a>(
         &self,
         group: &str,
-        workers: impl IntoIterator<Item = (&'a str, &'a mut subscriptions::WorkerTask)>,
+        workers: impl IntoIterator<Item = (&'a str, u64, &'a mut subscriptions::WorkerTask)>,
     ) {
         subscriptions::wait_for_tasks(&self.monitor_url, group, workers, READY_TIMEOUT)
             .await
