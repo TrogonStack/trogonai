@@ -1991,6 +1991,9 @@ impl MutationWalk {
                 let mut directory = target.base;
                 for name in target.remaining {
                     block_on(directory.create_child_dir(&name)).map_err(map_fs)?;
+                    if let Some(approval) = &self.approval {
+                        approval.note_directory_created();
+                    }
                     directory = match block_on(directory.open_child(&name)).map_err(map_fs)? {
                         Child::Directory(directory) => directory,
                         Child::SymLink => return Err(WorkspaceFileError::Conflict),
