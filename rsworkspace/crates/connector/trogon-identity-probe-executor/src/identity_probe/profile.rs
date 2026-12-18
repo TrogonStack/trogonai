@@ -28,6 +28,31 @@ pub struct IdentityQuery {
     pub document: &'static str,
 }
 
+/// An exact HTTPS GET destination. No query string or caller-provided headers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IdentityGet {
+    pub host: &'static str,
+    pub port: u16,
+    pub path: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case", bound(deserialize = "'de: 'static"))]
+pub(super) enum ReviewedRequest {
+    Graphql(IdentityQuery),
+    HttpGet(IdentityGet),
+}
+
+impl ReviewedRequest {
+    pub(super) fn url(&self) -> Result<reqwest::Url, IdentityError> {
+        match self {
+            Self::Graphql(query) => query.url(),
+            Self::HttpGet(destination) => destination.url(),
+        }
+    }
+}
+
 /// Independent of the caller and the release. A valid digest alone cannot
 /// authorize a new destination for a staged bearer credential.
 #[derive(serde::Deserialize)]
@@ -40,7 +65,7 @@ pub(super) struct ReviewedProfile {
     scope_separator: ScopeSeparator,
     required_scopes: Vec<&'static str>,
     authorization_parameters: Vec<(&'static str, &'static str)>,
-    pub query: IdentityQuery,
+    pub request: ReviewedRequest,
     pub account_pointer: &'static str,
     pub organization_pointer: &'static str,
 }
@@ -54,7 +79,18 @@ enum ScopeSeparator {
 
 impl IdentityQuery {
     pub(super) fn url(&self) -> Result<reqwest::Url, IdentityError> {
-        let invalid_url = || invalid("invalid reviewed GraphQL destination");
+        IdentityGet {
+            host: self.host,
+            port: self.port,
+            path: self.path,
+        }
+        .url()
+    }
+}
+
+impl IdentityGet {
+    pub(super) fn url(&self) -> Result<reqwest::Url, IdentityError> {
+        let invalid_url = || invalid("invalid reviewed identity destination");
         let url = reqwest::Url::parse(&format!("https://{}:{}{}", self.host, self.port, self.path))
             .map_err(|_| invalid_url())?;
         if url.domain() != Some(self.host)
@@ -128,17 +164,35 @@ pub(super) fn validate_release<'a>(
         .iter()
         .find(|profile| profile.matches_probe(expected_probe) && profile.matches_oauth(oauth, expected_issuer))
         .ok_or_else(|| invalid("release does not match a reviewed identity profile"))?;
-    reviewed.query.url()?;
+    reviewed.request.url()?;
     Ok(reviewed)
 }
 
 impl ReviewedProfile {
     fn matches_probe(&self, probe: &catalog_v1::IdentityProbe) -> bool {
-        let Some(catalog_v1::identity_probe::Request::GraphqlQuery(query)) = probe.request.as_ref() else {
-            return false;
+        let request_matches = match (&self.request, probe.request.as_ref()) {
+            (ReviewedRequest::Graphql(expected), Some(catalog_v1::identity_probe::Request::GraphqlQuery(query))) => {
+                self.account_pointer.starts_with("/data/")
+                    && self.organization_pointer.starts_with("/data/")
+                    && query
+                        .host
+                        .as_option()
+                        .is_some_and(|host| host.host == expected.host && host.port == u32::from(expected.port))
+                    && query.path == expected.path
+                    && query.document == expected.document
+            }
+            (ReviewedRequest::HttpGet(expected), Some(catalog_v1::identity_probe::Request::HttpGet(get))) => {
+                self.account_pointer.starts_with('/')
+                    && self.organization_pointer.starts_with('/')
+                    && get
+                        .host
+                        .as_option()
+                        .is_some_and(|host| host.host == expected.host && host.port == u32::from(expected.port))
+                    && get.path == expected.path
+            }
+            _ => false,
         };
-        self.account_pointer.starts_with("/data/")
-            && self.organization_pointer.starts_with("/data/")
+        request_matches
             && self.account_pointer != self.organization_pointer
             && probe.subject_kind.as_known() == Some(ProviderSubjectKind::App)
             && probe.fields.len() == 2
@@ -146,12 +200,6 @@ impl ReviewedProfile {
             && probe.fields[0].response_field == self.account_pointer
             && probe.fields[1].attribute.as_known() == Some(catalog_v1::ProviderAccountAttribute::OrganizationId)
             && probe.fields[1].response_field == self.organization_pointer
-            && query
-                .host
-                .as_option()
-                .is_some_and(|host| host.host == self.query.host && host.port == u32::from(self.query.port))
-            && query.path == self.query.path
-            && query.document == self.query.document
     }
 
     fn matches_oauth(&self, oauth: &catalog_v1::OAuthProfile, issuer: &Issuer) -> bool {
