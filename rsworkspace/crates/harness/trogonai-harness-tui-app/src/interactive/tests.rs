@@ -4103,19 +4103,19 @@ mod replay_hardness_tests;
 use trogonai_harness_core::app::AppRuntimeComposition;
 use trogonai_harness_core::app_bootstrap_runtime::BootstrapApplication;
 
-/// Blocks the first call any [`GatedFileSystem`] sharing it receives,
-/// until [`DiscoveryRelease::release`] lets it through.
+/// Blocks the first caller of [`Self::wait_once`] until
+/// [`GateRelease::release`] lets it through.
 ///
-/// A real skill discovery over an in-memory filesystem finishes near
-/// instantly, so whether it is still running the instant bootstrap
-/// returns is a race with the scheduler, not a real property of the
-/// test. This seam makes "still running" a fact the test controls
-/// instead of one it hopes for.
-struct DiscoveryGate {
+/// A real skill discovery over an in-memory filesystem, or a credential
+/// read with nothing to read, finishes near instantly, so whether it is
+/// still running the instant bootstrap returns is a race with the
+/// scheduler, not a real property of the test. This seam makes "still
+/// running" a fact the test controls instead of one it hopes for.
+struct StartupGate {
     hold: Mutex<Option<mpsc::Receiver<()>>>,
 }
 
-impl DiscoveryGate {
+impl StartupGate {
     fn wait_once(&self) {
         let receiver = self
             .hold
@@ -4123,20 +4123,26 @@ impl DiscoveryGate {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         if let Some(receiver) = receiver {
-            let _ = receiver.recv();
+            // A hang guard, not a time limit: every test releases its
+            // gates within milliseconds, so this only fires when something
+            // waits on a held startup task, such as bootstrap reading the
+            // credential inline, and then fails instead of hanging.
+            if let Err(mpsc::RecvTimeoutError::Timeout) = receiver.recv_timeout(Duration::from_secs(60)) {
+                panic!("a startup task waited on a gate the test never released");
+            }
         }
     }
 }
 
-/// Lets a [`DiscoveryGate`] through, exactly once.
+/// Lets a [`StartupGate`] through, exactly once.
 ///
 /// Dropping an unreleased handle releases it too, so a test that never
-/// calls [`Self::release`] does not leak the blocked discovery thread.
-struct DiscoveryRelease {
+/// calls [`Self::release`] does not leak the blocked thread.
+struct GateRelease {
     sender: Mutex<Option<mpsc::Sender<()>>>,
 }
 
-impl DiscoveryRelease {
+impl GateRelease {
     fn release(&self) {
         if let Some(sender) = self
             .sender
@@ -4149,26 +4155,26 @@ impl DiscoveryRelease {
     }
 }
 
-impl Drop for DiscoveryRelease {
+impl Drop for GateRelease {
     fn drop(&mut self) {
         self.release();
     }
 }
 
-fn discovery_gate() -> (Arc<DiscoveryGate>, DiscoveryRelease) {
+fn startup_gate() -> (Arc<StartupGate>, GateRelease) {
     let (sender, receiver) = mpsc::channel();
     (
-        Arc::new(DiscoveryGate {
+        Arc::new(StartupGate {
             hold: Mutex::new(Some(receiver)),
         }),
-        DiscoveryRelease {
+        GateRelease {
             sender: Mutex::new(Some(sender)),
         },
     )
 }
 
 /// A [`FileSystem`] that blocks the first call it receives on a shared
-/// [`DiscoveryGate`], then delegates every call, gated or not, to
+/// [`StartupGate`], then delegates every call, gated or not, to
 /// `inner`.
 ///
 /// Wraps only the filesystem handed to skill discovery: the rest of the
@@ -4176,7 +4182,7 @@ fn discovery_gate() -> (Arc<DiscoveryGate>, DiscoveryRelease) {
 /// nothing else in bootstrap or the assertions below waits on the gate.
 struct GatedFileSystem {
     inner: Arc<dyn FileSystem>,
-    gate: Arc<DiscoveryGate>,
+    gate: Arc<StartupGate>,
 }
 
 #[async_trait::async_trait]
@@ -4240,9 +4246,30 @@ impl FileSystem for GatedFileSystem {
     }
 }
 
+/// The two startup tasks [`with_freshly_bootstrapped_native_runtime`]
+/// holds open, each released on its own.
+///
+/// The fixture's last local, so it drops, and releases whatever is
+/// still held, before the runtime, the app and the bootstrap providers,
+/// any of which may join a startup task on drop: a held task joined
+/// first would hang the test, on a panic as much as on a normal return.
+struct StartupHolds {
+    discovery: GateRelease,
+    credential: GateRelease,
+}
+
+/// Whether the fixture's deferred stored-credential read resolves as
+/// soon as it starts, or only once the test releases
+/// [`StartupHolds::credential`].
+#[derive(Clone, Copy)]
+enum CredentialRead {
+    Immediate,
+    Held,
+}
+
 /// Builds a real native composition, pre-seeds `pending_credential` with
-/// a background task that sleeps for `credential_delay` before
-/// resolving, and then runs the actual production bootstrap
+/// a background task that resolves at once or only when released (see
+/// [`CredentialRead`]), and then runs the actual production bootstrap
 /// (`native_bootstrap::bootstrap_native_application`) over it.
 ///
 /// Only the stored-credential read is a double here: everything else,
@@ -4251,18 +4278,21 @@ impl FileSystem for GatedFileSystem {
 /// comes from, runs for real, so what the three tests below observe is
 /// what bootstrap itself does, not a mock of it.
 ///
-/// Skill discovery is held at a [`DiscoveryGate`] until `assertions`
+/// Skill discovery is held at a [`StartupGate`] until `assertions`
 /// releases it (or returns, which releases it too): the real discovery
 /// over an in-memory filesystem is fast enough to finish before
 /// bootstrap even returns, so without the gate, whether it is still
 /// pending by the time `assertions` runs would be a scheduling race
-/// rather than a fact the test controls.
+/// rather than a fact the test controls. The bootstrap environment names
+/// a `HOME` for the same reason: with none, discovery answers the empty
+/// catalog without asking the filesystem anything, so the gate would
+/// never engage.
 fn with_freshly_bootstrapped_native_runtime(
-    credential_delay: std::time::Duration,
-    assertions: impl FnOnce(&NativeAppRuntimeComposition<'_>, &DiscoveryRelease),
+    credential_read: CredentialRead,
+    assertions: impl FnOnce(&NativeAppRuntimeComposition<'_>, &StartupHolds),
 ) {
     with_freshly_bootstrapped_native_runtime_resolving_to(
-        credential_delay,
+        credential_read,
         StartupCredentialOutcome {
             credential: None,
             stored_key_status: StoredKeyReadStatus::NotFound,
@@ -4276,9 +4306,9 @@ fn with_freshly_bootstrapped_native_runtime(
 /// to a missing credential, so a test can observe what happens once a
 /// real credential lands after the first frame.
 fn with_freshly_bootstrapped_native_runtime_resolving_to(
-    credential_delay: std::time::Duration,
+    credential_read: CredentialRead,
     credential_outcome: StartupCredentialOutcome,
-    assertions: impl FnOnce(&NativeAppRuntimeComposition<'_>, &DiscoveryRelease),
+    assertions: impl FnOnce(&NativeAppRuntimeComposition<'_>, &StartupHolds),
 ) {
     let clock = Arc::new(FixedClock::new());
     let timer = Arc::new(FixedTimer::on((*clock).clone()));
@@ -4309,7 +4339,11 @@ fn with_freshly_bootstrapped_native_runtime_resolving_to(
         migration,
     );
     let interactive_files = MemoryFileSystem::new();
-    let (discovery_gate, discovery_release) = discovery_gate();
+    let (discovery_gate, discovery_release) = startup_gate();
+    let (credential_gate, credential_release) = startup_gate();
+    if matches!(credential_read, CredentialRead::Immediate) {
+        credential_release.release();
+    }
     let clipboard = RecordingClipboard::default();
     let url_opener = Arc::new(RecordingUrlOpener::new(trogonai_harness_host::LaunchOutcome::Opened));
     let mcp_commands = McpCommands::new(Arc::new(interactive_files.clone()));
@@ -4326,7 +4360,7 @@ fn with_freshly_bootstrapped_native_runtime_resolving_to(
         MaxAgentSteps::default(),
     ));
     let credential_task = native_bootstrap::PendingCredential::new(BackgroundTask::spawn(move || {
-        std::thread::sleep(credential_delay);
+        credential_gate.wait_once();
         credential_outcome
     }));
 
@@ -4462,7 +4496,6 @@ fn with_freshly_bootstrapped_native_runtime_resolving_to(
         resume_view_admission: std::sync::Mutex::new(None),
         resume_view_refusal: std::sync::Mutex::new(None),
     };
-
     let mode = trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode;
     let input = trogonai_harness_host::terminal_input::NoTerminalInput;
     let title = trogonai_harness_host::NoTerminalTitle;
@@ -4497,7 +4530,7 @@ fn with_freshly_bootstrapped_native_runtime_resolving_to(
 
     let mut bootstrap_providers = native_bootstrap::NativeBootstrapProviders::new(
         Arc::clone(&interactive_startup),
-        Arc::new(trogonai_harness_host::MapEnvironment::new()),
+        Arc::new(trogonai_harness_host::MapEnvironment::new().with("HOME", "/home/test")),
         Arc::new(GatedFileSystem {
             inner: Arc::new(interactive_files.clone()),
             gate: Arc::clone(&discovery_gate),
@@ -4530,7 +4563,11 @@ fn with_freshly_bootstrapped_native_runtime_resolving_to(
     native_bootstrap::bootstrap_native_application(&mut app, &runtime, &mut bootstrap_providers, bootstrap_config)
         .expect("bootstrap succeeds over a real in-memory host");
 
-    assertions(&runtime, &discovery_release);
+    let holds = StartupHolds {
+        discovery: discovery_release,
+        credential: credential_release,
+    };
+    assertions(&runtime, &holds);
 }
 
 /// Acceptance: the first frame renders while skill discovery and the
@@ -4564,7 +4601,7 @@ fn interrupted_hint_observation_is_nonblocking_publishes_once_and_cancels_on_tra
         }
     }
     for release in [true, false] {
-        with_freshly_bootstrapped_native_runtime(Duration::ZERO, |runtime, _| {
+        with_freshly_bootstrapped_native_runtime(CredentialRead::Immediate, |runtime, _| {
             assert!(
                 runtime
                     .transcript
@@ -4648,7 +4685,7 @@ fn interrupted_hint_observation_is_nonblocking_publishes_once_and_cancels_on_tra
 
 #[test]
 fn the_first_frame_renders_while_discovery_and_the_credential_read_are_still_pending() {
-    with_freshly_bootstrapped_native_runtime(std::time::Duration::from_millis(200), |runtime, _discovery_release| {
+    with_freshly_bootstrapped_native_runtime(CredentialRead::Held, |runtime, _holds| {
         assert!(
             runtime.pending_skills.lock().unwrap().is_some(),
             "skill discovery must still be pending right after bootstrap returns"
@@ -4677,7 +4714,9 @@ fn the_first_frame_renders_while_discovery_and_the_credential_read_are_still_pen
 /// and `poll_pending_credential` the real render tick loop calls.
 #[test]
 fn a_late_skill_and_credential_result_installs_on_a_later_tick() {
-    with_freshly_bootstrapped_native_runtime(std::time::Duration::from_millis(20), |runtime, discovery_release| {
+    with_freshly_bootstrapped_native_runtime(CredentialRead::Held, |runtime, holds| {
+        assert!(runtime.pending_credential.lock().unwrap().is_some());
+        holds.credential.release();
         while runtime.pending_credential.lock().unwrap().is_some() {
             runtime.poll_pending_credential();
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -4685,7 +4724,8 @@ fn a_late_skill_and_credential_result_installs_on_a_later_tick() {
         // Lets the gated discovery proceed so it can land "late", the
         // way this test's name promises, instead of leaving it blocked
         // forever on a gate nothing ever opens.
-        discovery_release.release();
+        assert!(runtime.pending_skills.lock().unwrap().is_some());
+        holds.discovery.release();
         while runtime.pending_skills.lock().unwrap().is_some() {
             runtime.poll_pending_skills();
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -4706,12 +4746,13 @@ fn a_late_skill_and_credential_result_installs_on_a_later_tick() {
 /// leaking the still-running threads.
 #[test]
 fn quitting_during_pending_discovery_and_credential_resolution_joins_cleanly() {
-    with_freshly_bootstrapped_native_runtime(std::time::Duration::from_millis(50), |runtime, discovery_release| {
+    with_freshly_bootstrapped_native_runtime(CredentialRead::Held, |runtime, holds| {
         assert!(runtime.pending_skills.lock().unwrap().is_some());
         assert!(runtime.pending_credential.lock().unwrap().is_some());
-        // `shutdown` joins the still-running discovery thread, so the
-        // gate must already be open before it blocks on that join.
-        discovery_release.release();
+        // `shutdown` joins both still-running threads, so their gates
+        // must already be open before it blocks on those joins.
+        holds.discovery.release();
+        holds.credential.release();
         runtime.shutdown(false);
         assert!(
             runtime.pending_skills.lock().unwrap().is_none(),
@@ -4722,52 +4763,6 @@ fn quitting_during_pending_discovery_and_credential_resolution_joins_cleanly() {
             "shutdown must join, not abandon, a still-running credential read"
         );
     });
-}
-
-/// Acceptance: the production bootstrap path's first-frame latency does
-/// not grow with a slow SecretStore read, because `startup_credential_task`
-/// defers it onto a `BackgroundTask` instead of blocking bootstrap.
-///
-/// "Cold" injects the same order-of-magnitude SecretStore delay used by
-/// `app_bootstrap_runtime.rs`'s `cold_startup_with_slow_skill_discovery_meets_the_first_frame_budget`
-/// (80ms); "warm" injects none. A stored-credential read run inline on the
-/// bootstrap path would make cold measure at least the injected delay;
-/// with the read deferred, both must clear a generous first-frame budget
-/// regardless of how slow the stored credential read is.
-///
-/// Elapsed time is measured *inside* the assertions closure, right after
-/// `bootstrap_native_application` returns: measuring around the whole
-/// fixture call would also catch `BackgroundTask`'s join-on-drop, which
-/// only runs once `runtime` itself is torn down, long after a real
-/// render tick loop would already have painted the first frame.
-#[test]
-fn production_bootstrap_first_frame_latency_does_not_grow_with_a_slow_secret_store() {
-    let budget = std::time::Duration::from_millis(50);
-
-    let warm_started = Instant::now();
-    let mut warm_elapsed = std::time::Duration::ZERO;
-    with_freshly_bootstrapped_native_runtime(std::time::Duration::ZERO, |_runtime, _discovery_release| {
-        warm_elapsed = warm_started.elapsed();
-    });
-
-    let cold_started = Instant::now();
-    let mut cold_elapsed = std::time::Duration::ZERO;
-    with_freshly_bootstrapped_native_runtime(std::time::Duration::from_millis(80), |_runtime, _discovery_release| {
-        cold_elapsed = cold_started.elapsed();
-    });
-
-    eprintln!(
-        "production_bootstrap_first_frame_latency_does_not_grow_with_a_slow_secret_store: warm={warm_elapsed:?} cold={cold_elapsed:?} (budget {budget:?})"
-    );
-    assert!(
-        warm_elapsed < budget,
-        "warm bootstrap (no injected delay) must clear the first-frame budget: {warm_elapsed:?}"
-    );
-    assert!(
-        cold_elapsed < budget,
-        "cold bootstrap must clear the first-frame budget despite an 80ms SecretStore read, \
-             because that read is deferred onto a BackgroundTask rather than blocking bootstrap: {cold_elapsed:?}"
-    );
 }
 
 /// Acceptance: once a deferred credential installs, the native web
@@ -4792,18 +4787,19 @@ fn a_credential_resolved_after_bootstrap_is_visible_to_the_native_search_provide
         CredentialSource::AiGatewayApiKey,
     );
     with_freshly_bootstrapped_native_runtime_resolving_to(
-        std::time::Duration::from_millis(20),
+        CredentialRead::Held,
         StartupCredentialOutcome {
             credential: Some(resolved),
             stored_key_status: StoredKeyReadStatus::NotAttempted,
         },
-        |runtime, _discovery_release| {
+        |runtime, holds| {
             let seam = native_web::LiveStartupCredentialSeam::new(Arc::clone(&runtime.startup));
             assert_eq!(
                 seam.credential(),
                 None,
                 "the credential has not resolved yet, so the seam must not invent one"
             );
+            holds.credential.release();
             while runtime.pending_credential.lock().unwrap().is_some() {
                 runtime.poll_pending_credential();
                 std::thread::sleep(std::time::Duration::from_millis(5));
@@ -4836,16 +4832,17 @@ fn a_credential_resolved_after_bootstrap_is_visible_to_the_automatic_reviewer() 
         CredentialSource::AiGatewayApiKey,
     );
     with_freshly_bootstrapped_native_runtime_resolving_to(
-        std::time::Duration::from_millis(20),
+        CredentialRead::Held,
         StartupCredentialOutcome {
             credential: Some(resolved),
             stored_key_status: StoredKeyReadStatus::NotAttempted,
         },
-        |runtime, _discovery_release| {
+        |runtime, holds| {
             assert!(
                 runtime.automatic_reviewer().is_none(),
                 "the credential has not resolved yet, so there is no authority to review with"
             );
+            holds.credential.release();
             while runtime.pending_credential.lock().unwrap().is_some() {
                 runtime.poll_pending_credential();
                 std::thread::sleep(std::time::Duration::from_millis(5));
