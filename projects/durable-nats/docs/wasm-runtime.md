@@ -211,7 +211,14 @@ The host registers the reserved function `wasm-worker:http` on the guest's behal
 
 ## Module identity
 
-Each run is pinned to the SHA-256 of the compiled module bytes, stored as the tag `workflow:module` on the root promise at start. Tags are part of the existing protocol, so the pin needs no server change.
+`WasmWorker::start` pins the exact input bytes, including whitespace for WAT,
+by storing their SHA-256 in the root tag `workflow:module`. The
+`workflow:wasm-runtime` tag records the resolved Wasmtime release, host
+interface (`durable@1` for core or `durable:nats/workflow@1.0.0` for WIT)
+and guest execution limits at creation. The existing protocol carries both
+tags. The digest gates live execution. The runtime tag provides
+[offline comparison evidence](how-to/replay-a-wasm-run.md#compare-runtimes)
+and does not constrain replacement workers.
 
 - Before instantiating, the worker reads the root and compares its tag with the hash of the module it holds. A mismatch is refused with a transient error: the task is released without consuming a retry, so a worker that holds the right module can pick it up, and the journal is untouched. A failure to read the root for the check is also transient, so a resumed run is released for retry and never reported as a divergence. This is proven by the prototype.
 - A root without the tag is accepted, so runs started by other means still work. Whether that should instead be refused is an open question.
@@ -250,7 +257,7 @@ Child runs (`child_runs_test`, in-process): for `rpc`, a first run that journals
 Against a real server, over both NATS and Connect-RPC, `live_child_runs_test` proves two workers in one group, where the guest worker does not register the called functions: a guest `rpc` delivered to the second worker, an `rpc` to a locally registered function that runs inline without a target, an `rpc` with several arguments, a detached start run by the second worker, a detached start of a locally registered function delivered and run, a detached handle awaited with no manual settle, and an external promise that a `PromiseClient` resolves and another that it rejects.
 
 The live tests use Docker by default and require a built server (`cargo build`
-in `durable-execution`, or `DURABLE_NATS_BIN` pointing at a binary). They are
+in `projects/durable-nats`, or `DURABLE_NATS_BIN` pointing at a binary). They are
 skipped by default. From `runtimes/wasm-worker`:
 
 ```sh
@@ -271,14 +278,21 @@ The limits run starts a server per probe and takes about eleven minutes.
 
 The SDK tests cover the header-bearing `step_with`, `sleep_with`, and `flush`, their replay and divergence, the transient error on a header mismatch, and `Terminal` rejecting without a retry.
 
-The live tests export real NATS and Connect-RPC runs and replay the captures after the server fixture is dropped. Concurrent attempts creating the same batch-bearing child remain covered only at the SDK header check.
+The live tests export real NATS and Connect-RPC runs and replay the captures after the server fixture is dropped.
+
+The [concurrent batch test](../runtimes/wasm-worker/tests/batch_race_test.rs)
+holds two creates for the same child until each guest has sampled its own
+clock and random values. The losing attempt sees the pending child first
+and stops before the effect. A fresh worker reuses the retained batch and
+result. This test controls SDK delivery in process. Broker redelivery and
+lease races require separate evidence.
 
 ## Open questions
 
 - Should a root without `workflow:module` be refused, and should the pin apply to child runs a guest starts?
 - Large HTTP bodies: responses over the cap are refused today. Should they instead go to an external store with the promise holding a reference?
 - Guest-visible resource errors: a guest cannot catch fuel or memory exhaustion today. Is a soft limit that lets the guest finish worth the nondeterminism risk?
-- Fuel calibration across Wasmtime upgrades: record the engine version beside the module hash so a changed instruction cost is visible before it changes an outcome.
+- How much fuel headroom do retained runs need across Wasmtime upgrades? Compare both debugger builds on the same histories, including runs close to exhaustion.
 - Module size and instantiation cost per resume: the compiled module is cached, but instantiate-and-replay time for long journals is not measured.
 - External promises are created with the longest timeout. Should a guest be able to give a deadline, or cancel a wait?
 - Children are addressed only to the task's own worker group. Targeting another group (`group/fn`) is not supported. Should the guest name a group, and how does the host validate it?
