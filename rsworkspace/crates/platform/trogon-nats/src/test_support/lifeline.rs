@@ -10,6 +10,9 @@
 //! listener then exits, and because it is the first process of the PID namespace every tied container joins, the
 //! kernel kills those containers' processes with it. Docker then removes every container started to be removed
 //! on exit, the lifeline included.
+//!
+//! The testcontainers 0.27 watchdog panics on a tied container, which Docker already removes, and so never ends
+//! the process on SIGTERM, SIGINT or SIGQUIT. The lifeline ends it `WATCHDOG_GRACE` after the signal instead.
 
 use std::time::Duration;
 
@@ -34,6 +37,10 @@ const READY: &[u8; 6] = b"ready\n";
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
 const RETRY_PAUSE: Duration = Duration::from_millis(50);
+/// How long the watchdog gets to stop the containers that are not tied before the lifeline ends the process;
+/// Docker's default stop timeout.
+#[cfg(unix)]
+const WATCHDOG_GRACE: Duration = Duration::from_secs(10);
 
 /// Held for the whole process and never dropped: the process exiting is what closes the connection.
 static LIFELINE: OnceCell<Lifeline> = OnceCell::const_new();
@@ -135,6 +142,8 @@ async fn start() -> Lifeline {
     })
     .await
     .expect("the lifeline container accepts the test process");
+    #[cfg(unix)]
+    end_on_termination_signal();
     Lifeline {
         id: container.id().to_owned(),
         _container: container,
@@ -157,4 +166,25 @@ async fn connect(address: &str) -> Option<std::net::TcpStream> {
     // Out of the runtime that made it: a `#[tokio::test]` runtime ends with its test, and the connection
     // has to outlive every one of them.
     stream.into_std().ok()
+}
+
+/// Ends the process the way a termination signal would have, once the watchdog had its time; see the module docs.
+/// Goes with testcontainers 0.29, whose watchdog ends the process itself (#3094).
+#[cfg(unix)]
+fn end_on_termination_signal() {
+    use signal_hook::consts::{SIGINT, SIGQUIT, SIGTERM};
+    use signal_hook::iterator::Signals;
+    use signal_hook::low_level::emulate_default_handler;
+
+    let Ok(mut signals) = Signals::new([SIGINT, SIGTERM, SIGQUIT]).inspect_err(|error| {
+        eprintln!("a termination signal may not end this test process: {error}");
+    }) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        for signal in signals.forever() {
+            std::thread::sleep(WATCHDOG_GRACE);
+            let _ = emulate_default_handler(signal);
+        }
+    });
 }

@@ -16,10 +16,10 @@ use futures::StreamExt;
 use serde_json::{json, Value};
 use testcontainers::{
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
     GenericImage, ImageExt,
 };
 use tokio::process::{Child, Command};
+use trogon_nats::test_support::StartTied;
 
 fn random_hex(n: usize) -> String {
     use rand::RngCore;
@@ -35,7 +35,7 @@ async fn connect_write_nats_read() -> anyhow::Result<()> {
         .with_exposed_port(4222.tcp())
         .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
         .with_cmd(["-js"])
-        .start()
+        .start_tied()
         .await
         .map_err(|e| anyhow::anyhow!("start NATS container: {e}"))?;
 
@@ -478,7 +478,7 @@ async fn unavailable_clock_defers_nats_and_rejects_connect_until_a_probe_arrives
         .with_exposed_port(4222.tcp())
         .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
         .with_cmd(["-js"])
-        .start()
+        .start_tied()
         .await?;
     let port = container.get_host_port_ipv4(4222).await?;
     let url = format!("nats://127.0.0.1:{port}");

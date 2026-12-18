@@ -7,9 +7,9 @@ use durable_nats::store::{load_state_direct, OriginState};
 use serde_json::{json, Value};
 use testcontainers::{
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
     GenericImage, ImageExt,
 };
+use trogon_nats::test_support::StartTied;
 
 #[tokio::test]
 #[ignore = "requires Docker"]
@@ -19,7 +19,7 @@ async fn corrupt_long_legacy_origin_tick_fails_without_disconnecting_or_writing(
         .with_exposed_port(4222.tcp())
         .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
         .with_cmd(["-js"])
-        .start()
+        .start_tied()
         .await?;
     let port = container.get_host_port_ipv4(4222).await?;
     let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;

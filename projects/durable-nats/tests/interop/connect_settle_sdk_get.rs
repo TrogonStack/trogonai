@@ -13,10 +13,11 @@ use std::time::Duration;
 
 use testcontainers::{
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
     GenericImage, ImageExt,
 };
+
 use tokio::sync::watch;
+use trogon_nats::test_support::StartTied;
 
 /// Path to the durable-nats server binary. Built by the parent project's
 /// `cargo build`.
@@ -46,7 +47,7 @@ async fn connect_settle_sdk_get() -> anyhow::Result<()> {
             length: Duration::from_secs(3),
         })
         .with_cmd(["-js"])
-        .start()
+        .start_tied()
         .await
         .map_err(|e| anyhow::anyhow!("start NATS container: {e}"))?;
 

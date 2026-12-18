@@ -437,7 +437,7 @@ fn transport_cases() -> Vec<Json> {
 }
 
 fn generate() -> Vec<u8> {
-    let fixture = json!({
+    let mut fixture = json!({
         "version": VERSION,
         "nowBase": NOW,
         "origin": ORIGIN,
@@ -446,6 +446,8 @@ fn generate() -> Vec<u8> {
         "recordVectors": record_vectors(),
         "versionTransportVectors": version_transport_vectors(),
     });
+    // Sorted explicitly: test builds get serde_json's preserve_order through trogon-nats.
+    fixture.sort_all_objects();
     let mut bytes = serde_json::to_vec_pretty(&fixture).unwrap();
     bytes.push(b'\n');
     bytes

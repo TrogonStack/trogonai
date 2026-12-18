@@ -18,10 +18,10 @@ use futures::StreamExt;
 use serde::Serialize;
 use serde_json::{json, Value};
 use testcontainers::core::{IntoContainerPort, WaitFor};
-use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 use tokio::sync::{watch, Semaphore};
 use tokio::task::JoinHandle;
+use trogon_nats::test_support::StartTied;
 
 pub const PARTITIONS: usize = 2;
 pub const ENGINE_COUNT: usize = 1;
@@ -68,7 +68,7 @@ impl TestBroker {
                 .with_exposed_port(4222.tcp())
                 .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
                 .with_cmd(["-js"])
-                .start()
+                .start_tied()
                 .await?;
             let port = container.get_host_port_ipv4(4222).await?;
             (format!("nats://127.0.0.1:{port}"), Some(container))
