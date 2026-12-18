@@ -986,6 +986,18 @@ fn component_not_applied(error: ToolError) -> ToolError {
     }
 }
 
+/// A component that created the approved directory chain before failing wrote
+/// no file, but the directories it made are still there: say so, so a retry or
+/// a person looking at the tree is not surprised by them.
+fn left_directory(failure: ToolError, approval: &ComponentMutationApproval) -> ToolError {
+    match (failure, approval.created_directory()) {
+        (ToolError::Failed(message), Some(directory)) if approval.directory_created() => ToolError::Failed(format!(
+            "{message}; the directory {directory} was created and still exists"
+        )),
+        (failure, _) => failure,
+    }
+}
+
 fn indeterminate(error: impl std::fmt::Display) -> ToolError {
     ToolError::Failed(format!(
         "file mutation outcome is indeterminate: {error}; inspect target before a new call"
@@ -1083,11 +1095,12 @@ impl RetainedFileMutation for StagedFileMutation {
         // failure, not an indeterminate outcome.
         let outcome = match outcome {
             Err(error) if !started.approval().write_staged() => {
-                return Err(if self.changed_since_preview(&started).await {
+                let failure = if self.changed_since_preview(&started).await {
                     not_applied(StagedMutationError::Stale)
                 } else {
                     component_not_applied(crate::tool_adapter::tool_error(error))
-                });
+                };
+                return Err(left_directory(failure, &started.approval()));
             }
             outcome => outcome,
         };

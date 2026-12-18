@@ -72,6 +72,7 @@ pub struct ApprovedMutation {
 pub struct ComponentMutationApproval {
     approved: ApprovedMutation,
     write_staged: std::sync::atomic::AtomicBool,
+    directory_created: std::sync::atomic::AtomicBool,
     refused_changed: std::sync::atomic::AtomicBool,
 }
 
@@ -82,6 +83,7 @@ impl ComponentMutationApproval {
         Self {
             approved,
             write_staged: std::sync::atomic::AtomicBool::new(false),
+            directory_created: std::sync::atomic::AtomicBool::new(false),
             refused_changed: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -178,6 +180,19 @@ impl ComponentMutationApproval {
     #[must_use]
     pub fn write_staged(&self) -> bool {
         self.write_staged.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Records that the component began creating the approved directory
+    /// chain, which stays on disk whatever happens to the write after it.
+    pub(crate) fn note_directory_created(&self) {
+        self.directory_created.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether the component created the approved directory chain, so a
+    /// failure before its write still left that directory behind.
+    #[must_use]
+    pub fn directory_created(&self) -> bool {
+        self.directory_created.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Records that a write was refused because the file is not the one
