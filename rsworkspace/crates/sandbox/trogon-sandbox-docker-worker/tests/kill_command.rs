@@ -6,7 +6,9 @@
 
 mod docker_support;
 
-use docker_support::{TestResult, build_provider, fresh_lease_id, lease_request, wait_completed};
+use docker_support::{
+    TestResult, build_provider, count_processes, fresh_lease_id, lease_request, wait_completed, wait_for_process_count,
+};
 use trogon_sandbox_protocol::Provider as _;
 
 use std::time::Duration;
@@ -15,6 +17,17 @@ use trogon_sandbox_contract::{
     BootMode, CommandDeadline, CommandEnv, ExecutionId, KillCommandResponse, LeaseId, LeaseRequest, OutputRetention,
     PollCommandResponse, StdinMode, StreamedOutput, UnixSignal,
 };
+
+/// How long a test waits for a process state it asserts (an exec started, a killed tree gone). Rootless Podman takes
+/// about half a second to start an exec and more when the box is busy; the wait ends as soon as the state appears.
+const PROCESS_STATE_LIMIT: Duration = Duration::from_secs(30);
+
+/// The deadline of the synchronous command whose timeout the test sees fire. The deadline runs from before the exec is
+/// created, and a kill finds the exec only once it has an id (`EXEC_ID_WAIT`, 2 s). At 1 s, an engine that needs
+/// about half a second to create an exec leaves no margin: under load the timeout fired before the exec existed and
+/// the kill reported "Docker exec identity is unconfirmed". The assertion is about the kill, not the duration, so the
+/// deadline sits well above the engine's exec latency.
+const SYNC_TIMEOUT_SECONDS: u32 = 5;
 
 fn bare_lease_request() -> TestResult<LeaseRequest> {
     lease_request("kill-command-test", BootMode::Bare)
@@ -45,8 +58,8 @@ async fn kill_command_signals_running_process_and_it_completes() -> TestResult {
         )
         .await?;
 
-    // Give the exec a moment to actually start before killing it.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Wait for the exec to actually be running before killing it: starting one takes as long as the engine takes.
+    wait_for_process_count(&provider, &lease_id, "^sleep 300 *$", 1, PROCESS_STATE_LIMIT).await?;
 
     let first_poll = provider
         .poll_command_for_lease(&lease_id, &execution_id)
@@ -156,29 +169,7 @@ async fn kill_command_also_kills_child_processes() -> TestResult {
         )
         .await?;
 
-    tokio::time::sleep(Duration::from_millis(700)).await;
-
-    let count_children = || async {
-        let output = provider
-            .run_command_for_lease(
-                &lease_id,
-                vec![
-                    "sh".to_string(),
-                    "-c".to_string(),
-                    "for c in /proc/[0-9]*/cmdline; do tr '\\0' ' ' < $c 2>/dev/null; echo; done | grep -c '^sleep 30[12] *$'; true".to_string(),
-                ],
-                None,
-                &CommandEnv::default(),
-                10,
-                None,
-                StreamedOutput::Disabled,
-                usize::MAX,
-            )
-            .await
-            ?;
-        Ok::<String, anyhow::Error>(String::from_utf8_lossy(&output.stdout).trim().to_string())
-    };
-    assert_eq!(count_children().await?, "2", "children should be running");
+    wait_for_process_count(&provider, &lease_id, "^sleep 30[12] *$", 2, PROCESS_STATE_LIMIT).await?;
 
     let kill_response = provider
         .kill_command_for_lease(&lease_id, &execution_id, UnixSignal::Kill)
@@ -190,7 +181,11 @@ async fn kill_command_also_kills_child_processes() -> TestResult {
 
     wait_completed(&provider, &lease_id, &execution_id, 10).await?;
 
-    assert_eq!(count_children().await?, "0", "children should be killed too");
+    assert_eq!(
+        count_processes(&provider, &lease_id, "^sleep 30[12] *$").await?,
+        0,
+        "children should be killed too"
+    );
 
     let second = provider
         .kill_command_for_lease(&lease_id, &execution_id, UnixSignal::Kill)
@@ -270,7 +265,7 @@ async fn synchronous_timeout_kills_the_exec_and_reports_timed_out() -> TestResul
             ],
             None,
             &CommandEnv::default(),
-            1,
+            SYNC_TIMEOUT_SECONDS,
             None,
             StreamedOutput::Disabled,
             usize::MAX,
@@ -279,29 +274,9 @@ async fn synchronous_timeout_kills_the_exec_and_reports_timed_out() -> TestResul
     assert_eq!(output.exit_code, -1);
     assert!(output.timed_out.is_timed_out(), "got {output:?}");
 
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let survivors = provider
-        .run_command_for_lease(
-            &lease_id,
-            vec![
-                "sh".to_string(),
-                "-c".to_string(),
-                "for c in /proc/[0-9]*/cmdline; do tr '\\0' ' ' < $c 2>/dev/null; echo; done | grep -c '^sleep 30[34] *$'; true".to_string(),
-            ],
-            None,
-            &CommandEnv::default(),
-            10,
-            None,
-            StreamedOutput::Disabled,
-            usize::MAX,
-        )
+    wait_for_process_count(&provider, &lease_id, "^sleep 30[34] *$", 0, PROCESS_STATE_LIMIT)
         .await
-        ?;
-    assert_eq!(
-        String::from_utf8_lossy(&survivors.stdout).trim(),
-        "0",
-        "the timed-out exec's process tree must be killed"
-    );
+        .map_err(|error| format!("the timed-out exec's process tree must be killed: {error}"))?;
 
     provider.cancel(&lease_id).await?;
     Ok(())
