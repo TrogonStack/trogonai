@@ -349,7 +349,13 @@ where
         opened: &OpenedStagedAccess,
         profile: &'static ReviewedProfile,
     ) -> Result<ProviderAccountIdentityInput, IdentityError> {
-        let response = match self.provider.post_graphql(&profile.query, opened.bearer()).await {
+        let outcome = match &profile.request {
+            profile::ReviewedRequest::Graphql(query) => self.provider.post_graphql(query, opened.bearer()).await,
+            profile::ReviewedRequest::HttpGet(destination) => {
+                self.provider.get_identity(destination, opened.bearer()).await
+            }
+        };
+        let response = match outcome {
             Ok(response) => response,
             Err(IdentityError::Unavailable(_)) => {
                 return Err(IdentityError::ProbeFailed(
