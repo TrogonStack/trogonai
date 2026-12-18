@@ -53,13 +53,13 @@ cargo_build_script(
             "TROGONAI_AGENT_EMBED_TOOL_COMPONENTS": "$(execpath {})".format(_RELEASE_COMPONENTS),
         },
         "//conditions:default": {},
-    }),
+    }) | {
+        "TROGONAI_HARNESS_COMPONENTS_DIR": "$(execpath {})".format(_RELEASE_COMPONENTS),
+        "TROGONAI_REQUIRE_TOOL_COMPONENTS": "1",
+    },
     crate_root = "build.rs",
-    data = select({
-        ":release_build": [
-            _RELEASE_COMPONENTS,
-            _RELEASE_PRECOMPILED,
-        ],
+    data = [_RELEASE_COMPONENTS] + select({
+        ":release_build": [_RELEASE_PRECOMPILED],
         "//conditions:default": [],
     }),
     edition = "2024",
@@ -187,4 +187,8 @@ workspace_crate(
     # The tests start the fixture servers through CARGO_MANIFEST_DIR, relative
     # to the runfiles root.
     rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
+    unit_test_data = [
+        "//rsworkspace:wit",
+        "//rsworkspace/crates/harness:components",
+    ],
 )

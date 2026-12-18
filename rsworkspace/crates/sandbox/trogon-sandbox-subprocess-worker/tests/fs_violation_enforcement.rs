@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -59,7 +61,7 @@ impl Collecting {
 }
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && which::which("sh").is_ok()
+    support::bwrap().is_some() && which::which("sh").is_ok()
 }
 
 fn backend() -> Result<BubblewrapBackend, Box<dyn std::error::Error>> {

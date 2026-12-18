@@ -103,6 +103,10 @@ fn a_resumed_ask_executes_a_remembered_mcp_tool_without_another_selection() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn native_turns_recover_an_mcp_definition_before_permissions_and_count_mcp_calls() {
     let name = "native_turns_recover_an_mcp_definition_before_permissions_and_count_mcp_calls";
     if pty_harness::acceptance_child_or_skip(name) {

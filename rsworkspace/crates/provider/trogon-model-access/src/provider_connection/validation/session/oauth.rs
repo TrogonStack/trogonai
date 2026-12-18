@@ -4,7 +4,7 @@
 mod grant;
 mod relay;
 mod workload;
-pub use workload::{GatewayAccount, GatewaySelection};
+pub use workload::{GatewayAccount, GatewaySelection, gateway_connection_sha256};
 
 pub(super) use relay::OAuthReply;
 #[cfg(test)]
@@ -71,6 +71,13 @@ impl PersonalRoute {
     }
 
     fn pin(&self, reader: &SubjectPrincipal, current: &Connection) -> Result<[u8; 32], SessionRouteError> {
+        if !self.protocol.valid_model(&self.model) {
+            return Err(SessionRouteError::Route);
+        }
+        self.connection_pin(reader, current)
+    }
+
+    fn connection_pin(&self, reader: &SubjectPrincipal, current: &Connection) -> Result<[u8; 32], SessionRouteError> {
         let owner = matches!(
             &current.owner.owner,
             Some(types::connection_owner::Owner::Person(person))
@@ -129,7 +136,6 @@ impl PersonalRoute {
                 binding.transport_profile.as_known(),
                 Some(types::HttpTransportProfile::FiniteBufferedHttpsV1 | types::HttpTransportProfile::ModelSseHttpsV1)
             )
-            || !self.protocol.valid_model(&self.model)
         {
             return Err(SessionRouteError::Route);
         }

@@ -170,6 +170,10 @@ fn assert_draft_intact(trogonai: &TmuxTrogonai, draft: &str) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_resize_in_copy_mode_keeps_the_pane_in_copy_mode_and_the_draft_intact() {
     let Some(trogonai) = TmuxTrogonai::start("copy") else {
         return;
@@ -191,6 +195,10 @@ fn a_resize_in_copy_mode_keeps_the_pane_in_copy_mode_and_the_draft_intact() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_chooser_zoom_keeps_the_chooser_open_and_the_draft_intact() {
     let Some(trogonai) = TmuxTrogonai::start("chooser") else {
         return;
@@ -213,6 +221,10 @@ fn a_chooser_zoom_keeps_the_chooser_open_and_the_draft_intact() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_resize_outside_any_mode_clears_the_pane_history_and_keeps_the_draft() {
     let Some(trogonai) = TmuxTrogonai::start("plain") else {
         return;

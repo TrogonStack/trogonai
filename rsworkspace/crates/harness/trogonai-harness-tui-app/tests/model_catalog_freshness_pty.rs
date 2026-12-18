@@ -445,6 +445,10 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_failed_catalog_retries_in_the_background_without_stalling_prompts() {
     let gateway = ScriptedGateway::new(|number| match number {
         1 => CatalogReply::Unavailable,
@@ -474,6 +478,10 @@ fn a_failed_catalog_retries_in_the_background_without_stalling_prompts() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn opening_the_picker_shows_a_model_released_mid_session_with_one_extra_request() {
     let released = Arc::new(AtomicBool::new(false));
     let published = Arc::clone(&released);
@@ -515,6 +523,10 @@ fn opening_the_picker_shows_a_model_released_mid_session_with_one_extra_request(
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_prompt_uses_a_failed_catalogs_retry_without_blocking_the_native_ui() {
     struct ReleaseCatalog(Arc<AtomicBool>);
     impl Drop for ReleaseCatalog {

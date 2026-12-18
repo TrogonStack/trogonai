@@ -1,0 +1,257 @@
+name: trogonai-provider-demo
+
+x-app: &app
+  image: trogonai-provider-demo-web:local
+  pull_policy: never
+  user: "1000:1000"
+  environment: &environment
+    HOME: /home/node
+    TROGONAI_COMPOSE_DEMO: "1"
+    TROGONAI_LOCAL_CONSOLE_PORT: "${TROGONAI_LOCAL_CONSOLE_PORT:-8444}"
+    TROGONAI_CONSOLE_CONFIG_FILE: /home/node/.local/share/trogonai/console/deployment.toml
+  volumes:
+    - console:/home/node
+  labels:
+    dev.orbstack.domains: ""
+    dev.orbstack.http-port: "0"
+
+x-telemetry-networks: &telemetry-networks
+  default:
+    gw_priority: 1
+  telemetry: {}
+
+services:
+  trace-storage:
+    image: node:24.23.0-bookworm-slim
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - trace-data:/traces
+    command: ["chown", "10001:10001", "/traces"]
+
+  traces:
+    image: otel/opentelemetry-collector-contrib:0.165.0
+    networks: [telemetry]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    labels:
+      dev.orbstack.domains: ""
+      dev.orbstack.http-port: "0"
+    depends_on:
+      trace-storage:
+        condition: service_completed_successfully
+    volumes:
+      - trace-data:/traces
+      - ./collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+
+  trace-reader:
+    image: node:24.23.0-bookworm-slim
+    profiles: [diagnostics]
+    network_mode: none
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - trace-data:/traces:ro
+      - ./trace-reader.mjs:/app/trace-reader.mjs:ro
+    entrypoint: ["node", "/app/trace-reader.mjs"]
+
+  setup:
+    <<: *app
+    profiles: [bootstrap]
+    network_mode: none
+    command: [node, /app/setup.mjs]
+    stdin_open: true
+
+  # The storage listeners share a network namespace and bind to its loopback.
+  # Only the browser callbacks can be reached from the host.
+  openbao:
+    networks: *telemetry-networks
+    image: openbao/openbao:2.6.2
+    command: ["server", "-config=/config/bao.hcl"]
+    volumes:
+      - openbao:/openbao/file
+      - ./bao.hcl:/config/bao.hcl:ro
+    ports:
+      - "127.0.0.1:${PROVIDER_PERSONAL_CALLBACK_PORT:-18445}:${PROVIDER_PERSONAL_CALLBACK_PORT:-18445}"
+      - "127.0.0.1:${PROVIDER_WORK_CALLBACK_PORT:-18446}:${PROVIDER_WORK_CALLBACK_PORT:-18446}"
+    healthcheck:
+      test: ["CMD-SHELL", "BAO_ADDR=http://127.0.0.1:8200 bao status >/dev/null 2>&1 || test $$? = 2"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+
+  provision:
+    <<: *app
+    image: trogonai-provider-demo-backend:local
+    entrypoint: ["local-console", "provision"]
+    network_mode: service:openbao
+    depends_on:
+      openbao:
+        condition: service_healthy
+    volumes:
+      - bootstrap:/var/lib/provider-demo
+      - seal:/var/lib/provider-seal
+      - bus-config:/var/lib/provider-bus
+
+  nats:
+    image: nats:2.14.2-alpine
+    network_mode: service:openbao
+    command: ["-c", "/config/nats.conf"]
+    depends_on:
+      provision:
+        condition: service_completed_successfully
+    volumes:
+      - bus-config:/config:ro
+      - jetstream:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+
+  restore:
+    image: nats:2.14.2-alpine
+    network_mode: service:openbao
+    command: ["-c", "/config/restore.conf"]
+    depends_on:
+      provision:
+        condition: service_completed_successfully
+    volumes:
+      - bus-config:/config:ro
+      - restore:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8223/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+
+  identity:
+    image: trogonai-provider-demo-identity:local
+    build:
+      context: .
+      dockerfile: Identity.Dockerfile
+    pull_policy: never
+    network_mode: none
+    init: true
+    user: "9999:9999"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:mode=0700,uid=9999,gid=9999
+    volumes:
+      - workload-api:/run/spire
+    healthcheck:
+      # Agent health alone turns green before the first registration sync.
+      test: ["CMD", "spire-agent", "api", "fetch", "x509", "-silent", "-socketPath", "/run/spire/agent.sock"]
+      interval: 2s
+      timeout: 4s
+      retries: 20
+
+  backend:
+    <<: *app
+    pid: service:identity
+    image: trogonai-provider-demo-backend:local
+    build:
+      context: ../../../..
+      dockerfile: devops/docker/compose/provider-demo/Backend.Dockerfile
+    network_mode: service:openbao
+    environment:
+      <<: *environment
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: &trace-endpoint "${TROGONAI_DEMO_OTLP_TRACES_ENDPOINT:-http://traces:4318/v1/traces}"
+      OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: http://traces:4318/v1/metrics
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://traces:4318/v1/logs
+      RUST_MIN_STACK: "67108864"
+      PROVIDER_PERSONAL_CALLBACK_PORT: "${PROVIDER_PERSONAL_CALLBACK_PORT:-18445}"
+      PROVIDER_WORK_CALLBACK_PORT: "${PROVIDER_WORK_CALLBACK_PORT:-18446}"
+    volumes:
+      - console:/home/node
+      - bootstrap:/var/lib/provider-demo:ro
+      - seal:/var/lib/provider-seal:ro
+      - service-socket:/run/trogonai-services
+      - workload-api:/run/spire:ro
+    depends_on:
+      traces:
+        condition: service_started
+      identity:
+        condition: service_healthy
+        # Restart the backend when Compose restarts its PID namespace.
+        restart: true
+      nats:
+        condition: service_healthy
+      restore:
+        condition: service_healthy
+    stop_grace_period: 35s
+    init: true
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').request({socketPath:process.env.HOME+'/.local/share/trogonai/console/backend-'+process.env.TROGONAI_LOCAL_CONSOLE_PORT+'.sock',method:'POST',path:'/ready'},r=>process.exit(r.statusCode===200?0:1)).end()"]
+      interval: 3s
+      timeout: 4s
+      retries: 35
+
+  worker: &worker
+    profiles: [worker]
+    pid: service:identity
+    image: trogonai-provider-demo-identity:local
+    pull_policy: never
+    network_mode: none
+    user: "10001:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    volumes:
+      - service-socket:/run/trogonai-services:ro
+      - workload-api:/run/spire:ro
+    entrypoint: ["node", "--input-type=module", "-"]
+
+  worker-b:
+    <<: *worker
+    user: "10002:1000"
+
+  worker-c:
+    <<: *worker
+    user: "10003:1000"
+
+  console:
+    <<: *app
+    networks: *telemetry-networks
+    init: true
+    environment:
+      <<: *environment
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: *trace-endpoint
+    build:
+      context: ../../../..
+      dockerfile: devops/docker/compose/provider-demo/Web.Dockerfile
+    ports:
+      - "127.0.0.1:${TROGONAI_LOCAL_CONSOLE_PORT:-8444}:${TROGONAI_LOCAL_CONSOLE_PORT:-8444}"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('https').get({hostname:'localhost',family:4,port:process.env.TROGONAI_LOCAL_CONSOLE_PORT,path:'/provider-settings',rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1))"]
+      interval: 3s
+      timeout: 4s
+      retries: 15
+
+networks:
+  telemetry:
+    internal: true
+
+volumes:
+  trace-data:
+  workload-api:
+  service-socket:
+  console:
+  bootstrap:
+  seal:
+  openbao:
+  bus-config:
+  jetstream:
+  restore:
