@@ -85,6 +85,27 @@ pub(super) fn reviewed() -> Result<&'static Registry, ResponsePolicyError> {
 }
 
 impl Registry {
+    // Unlisted hosts retain the existing optional policy behavior. Multiple
+    // reviewed releases may coexist for the same host during rollout.
+    pub(super) fn validate_host(&self, host: &str, policy: Option<&ResponsePolicy>) -> Result<(), ResponsePolicyError> {
+        let host = host.trim_end_matches('.');
+        let mut required = false;
+        for entry in self
+            .entries
+            .iter()
+            .filter(|entry| entry.required_host.eq_ignore_ascii_case(host))
+        {
+            required = true;
+            if policy.is_some_and(|policy| policy.policy_id == entry.policy_id && policy.digest == entry.sha256) {
+                return Ok(());
+            }
+        }
+        if required {
+            return Err(ResponsePolicyError::MissingPolicy);
+        }
+        Ok(())
+    }
+
     pub(super) fn registered(
         &'static self,
         reference: Option<&ResponsePolicyRef>,
