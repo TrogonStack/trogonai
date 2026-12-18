@@ -41,6 +41,11 @@ impl Guest for Component {
             .messages
             .iter()
             .any(|message| matches!(message, Message::User(user) if user.content == "content-then-wait"));
+        #[cfg(target_arch = "wasm32")]
+        let end_after_content = request
+            .messages
+            .iter()
+            .any(|message| matches!(message, Message::User(user) if user.content == "content-then-end"));
         let bypass = request
             .messages
             .iter()
@@ -97,6 +102,11 @@ impl Guest for Component {
             }
             if wait_after_content {
                 core::future::pending::<()>().await;
+            }
+            #[cfg(target_arch = "wasm32")]
+            if end_after_content {
+                drop(writer);
+                return core::future::pending().await;
             }
             let outcome = TurnOutcome {
                 content: Some(text),

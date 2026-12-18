@@ -137,7 +137,7 @@ fn host_answer(call: impl FnOnce() -> nix::libc::c_long) -> String {
 }
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && support::guest_visible_python().is_some()
+    support::bwrap().is_some() && support::guest_visible_python().is_some()
 }
 
 async fn run_probe(

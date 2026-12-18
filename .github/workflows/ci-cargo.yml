@@ -200,6 +200,9 @@ jobs:
           # The stack Bazel gives the harness CLI tests in their BUILD.bazel env;
           # the ones it skips drive the whole agent on one thread here too.
           RUST_MIN_STACK: '67108864'
+          # The step above installed the shells, so a missing one fails its tests
+          # instead of skipping them.
+          TROGONAI_REQUIRE_TEST_SHELLS: '1'
 
   # One Board task end to end through a sealed agent
   # (docs/get-started/board/autonomous-demo.md), on the components built above.

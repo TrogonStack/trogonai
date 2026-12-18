@@ -17,6 +17,10 @@ use terminal_acceptance::{Profile, Provider, Reply};
 use terminal_acceptance_tests as terminal_acceptance;
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn accepted_native_queue_survives_a_crash_and_requires_explicit_resume() {
     const TEST: &str = "accepted_native_queue_survives_a_crash_and_requires_explicit_resume";
     const QUEUED: &str = "DURABLE_PENDING_REQUEST";
@@ -154,6 +158,10 @@ fn accepted_native_queue_survives_a_crash_and_requires_explicit_resume() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_fresh_session_never_executes_the_previous_sessions_pending_input() {
     const TEST: &str = "a_fresh_session_never_executes_the_previous_sessions_pending_input";
     const QUEUED: &str = "OLD_SESSION_PENDING_MUST_NOT_RUN";

@@ -250,6 +250,78 @@ fn model_gateway_checks_exact_paths_before_credential_injection() {
     let messages = request("POST", "/v1/messages?beta=true", &headers, BODY).with_stream_sender(&sender);
     assert!(effect.prepare_request(&allowed("/v1/messages"), &messages).is_ok());
     assert!(effect.prepare_request(&allowed(PATH), &messages).is_err());
-    let responses = request("POST", "/v1/responses", &headers, BODY).with_stream_sender(&sender);
-    assert!(effect.prepare_request(&allowed("/v1/responses"), &responses).is_err());
+    let responses = allowed("/v1/responses");
+    let misplaced = request("POST", "/v1/responses", &headers, BODY).with_stream_sender(&sender);
+    let body = br#"{"model":"gpt-6","input":"hello","stream":true}"#;
+    let sse = signed_headers(body, &[("Accept", "text/event-stream")]);
+    let valid = request("POST", "/v1/responses", &sse, body).with_stream_sender(&sender);
+    assert!(effect.prepare_request(&allowed("/v1/messages"), &valid).is_err());
+    let prepared = effect.prepare_request(&responses, &valid).unwrap();
+    assert!(effect.inject_credential(&responses, &prepared, &access).is_ok());
+    assert!(matches!(
+        effect.prepare_request(&responses, &misplaced),
+        Err(HttpEffectError::Transport(TransportError::RestrictionDenied))
+    ));
+    for (name, value) in [
+        ("Anthropic-Version", "2023-06-01"),
+        ("anthropic-beta", "tools-2024-05-16"),
+        ("x-other", "extension"),
+    ] {
+        let headers = signed_headers(body, &[("accept", "text/event-stream"), (name, value)]);
+        let mixed = request("POST", "/v1/responses", &headers, body).with_stream_sender(&sender);
+        assert!(matches!(
+            effect.prepare_request(&responses, &mixed),
+            Err(HttpEffectError::Transport(TransportError::RestrictionDenied))
+        ));
+    }
+}
+
+#[test]
+fn discovery_requires_a_separate_exact_get_grant_and_no_body_query_or_stream() {
+    let effect = streaming_effect(9, TransportLimits::platform());
+    let binding = streaming_binding(9);
+    let grant = |method: HttpMethod, path: &str| {
+        binding
+            .clone()
+            .with_model_grant(1)
+            .with_restrictions(vec![HttpRequestRestrictions {
+                rules: vec![HttpRequestRule {
+                    host: binding.binding().upstream.clone(),
+                    methods: vec![method.into()],
+                    path_prefix: path.into(),
+                }],
+            }])
+    };
+    let json = &[("accept", "application/json")];
+    let headers = signed_headers(&[], json);
+    let discovery = grant(HttpMethod::Get, "/v1/models");
+    let inference = grant(HttpMethod::Post, "/v1/messages");
+    let get = request("GET", "/v1/models", &headers, &[]);
+    assert!(effect.prepare_request(&discovery, &get).is_ok());
+    assert!(effect.prepare_request(&inference, &get).is_err());
+    assert!(effect.prepare_request(&binding, &get).is_err());
+    let (sender, _receiver) = channel(1);
+    assert!(
+        effect
+            .prepare_request(&discovery, &get.with_stream_sender(&sender))
+            .is_err()
+    );
+    let post_headers = signed_headers(BODY, ACCEPT);
+    let post = request("POST", "/v1/messages", &post_headers, BODY).with_stream_sender(&sender);
+    assert!(effect.prepare_request(&inference, &post).is_ok());
+    assert!(effect.prepare_request(&discovery, &post).is_err());
+    for (method, path, body) in [
+        ("GET", "/v1/models?extra=true", &[][..]),
+        ("GET", "/v1/models/other", &[]),
+        ("GET", "/v1/models", BODY),
+        ("POST", "/v1/models", BODY),
+        ("HEAD", "/v1/models", &[]),
+    ] {
+        let headers = signed_headers(body, json);
+        assert!(
+            effect
+                .prepare_request(&discovery, &request(method, path, &headers, body))
+                .is_err()
+        );
+    }
 }

@@ -116,6 +116,7 @@ fn linear_response() -> OAuthResponseSpec {
                 encoding: ScopeEncoding::SpaceDelimitedString,
             }),
         }),
+        read_earliest_refresh_at: false,
         omitted_access_expiry: AccessExpiryPolicy::Reject,
         scope_normalization: ScopeNormalization::Exact,
         scope_separator: ScopeSeparator::Comma,

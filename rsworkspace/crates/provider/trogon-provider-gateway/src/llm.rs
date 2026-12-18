@@ -1,4 +1,4 @@
-//! Standalone native Messages. Operator policy selects a workload grant,
+//! Standalone native Messages or streaming Responses. Operator policy selects a workload grant,
 //! local identity and loopback port. The broker retains provider credentials.
 use std::net::Ipv4Addr;
 use std::num::NonZeroU16;
@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_nats::jetstream;
+use axum::body::Bytes;
 use serde::Deserialize;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
@@ -23,6 +24,9 @@ use zeroize::Zeroizing;
 
 use crate::operator::{connect_operator, load_policy};
 use trogon_model_access::provider_connection::settings_rpc::{Caller, SettingsError};
+
+#[path = "telemetry/inference.rs"]
+pub mod telemetry;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -163,6 +167,117 @@ async fn run(path: &Path) -> Result<(), SettingsError> {
     let endpoint = MessagesEndpoint::new(listener, caller, digest, expires)?;
     tracing::info!(port = address.1, "managed LLM gateway listening on loopback");
     endpoint
-        .serve_standalone(account, trogon_std::signal::shutdown_signal())
+        .serve_standalone_instrumented(account, trogon_std::signal::shutdown_signal(), |router| {
+            telemetry::Ingress::Standalone.instrument(router)
+        })
         .await
+}
+
+/// The embedded host observes the entire operation at its outer socket,
+/// including credential recovery and the final transfer to the caller.
+pub async fn serve_bound(
+    listener: TcpListener,
+    caller: Caller,
+    digest: [u8; 32],
+    expires: Instant,
+    account: GatewayAccount,
+    shutdown: impl Future<Output = ()>,
+) -> Result<(), SettingsError> {
+    let address = listener.local_addr().map_err(|_| SettingsError::Endpoint)?;
+    let endpoint = MessagesEndpoint::new(listener, caller, digest, expires)?;
+    tracing::info!(port = address.port(), "managed LLM gateway listening on loopback");
+    endpoint.serve_standalone(account, shutdown).await
+}
+
+/// Compose the Console's text prompt once, at the client boundary.
+pub fn test_prompt_body(model: &str, prompt: &str) -> Bytes {
+    serde_json::json!({
+        "model": model, "stream": true, "store": false,
+        "input": [{"role":"user", "content":[{"type":"input_text","text":prompt}]}]
+    })
+    .to_string()
+    .into()
+}
+
+pub async fn send_test_prompt(
+    port: NonZeroU16,
+    bearer: &str,
+    pin: &str,
+    id: uuid::Uuid,
+    model: &str,
+    prompt: &str,
+) -> Result<reqwest::Response, reqwest::Error> {
+    send_native_responses(port, bearer, pin, id, test_prompt_body(model, prompt)).await
+}
+
+/// Send one native Responses request unchanged to the pinned loopback listener.
+pub async fn send_native_responses(
+    port: NonZeroU16,
+    bearer: &str,
+    pin: &str,
+    id: uuid::Uuid,
+    body: Bytes,
+) -> Result<reqwest::Response, reqwest::Error> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(Duration::from_secs(70))
+        .build()?
+        .post(format!("http://127.0.0.1:{port}/v1/responses"))
+        .bearer_auth(bearer)
+        .header("x-trogonai-connection-sha256", pin)
+        .header("idempotency-key", id.to_string())
+        .header(reqwest::header::ACCEPT, "text/event-stream")
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .send()
+        .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Router, http::HeaderMap, routing::post};
+    use uuid::Uuid;
+
+    #[tokio::test]
+    async fn native_sender_preserves_wire_bytes_and_invocation_identity() {
+        trogon_std::tls::install_default_crypto_provider();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = NonZeroU16::new(listener.local_addr().unwrap().port()).unwrap();
+        let key = Uuid::new_v4();
+        let bearer = Uuid::new_v4().to_string();
+        let pin = "a".repeat(64);
+        let body =
+            Bytes::from_static(br#" { "model":"gpt-6", "stream":true, "input":"\u0061", "tools":[], "future":1.00 } "#);
+        let expected_pin = pin.clone();
+        let expected_auth = format!("Bearer {bearer}");
+        let app = Router::new().route(
+            "/v1/responses",
+            post(move |headers: HeaderMap, bytes: Bytes| async move {
+                let value = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+                if value("idempotency-key") != Some(key.to_string().as_str())
+                    || value("content-type") != Some("application/json")
+                    || value("accept") != Some("text/event-stream")
+                    || value("x-trogonai-connection-sha256") != Some(expected_pin.as_str())
+                    || value("authorization") != Some(expected_auth.as_str())
+                {
+                    return Err(axum::http::StatusCode::BAD_REQUEST);
+                }
+                Ok(bytes)
+            }),
+        );
+        tokio::select! {
+            result = axum::serve(listener, app) => panic!("unexpected listener termination: {result:?}"),
+            result = async {
+                let reply = send_native_responses(port, &bearer, &pin, key, body.clone()).await.unwrap();
+                (reply.status(), reply.bytes().await.unwrap())
+            } => {
+                assert_eq!(result.0, reqwest::StatusCode::OK);
+                assert_eq!(result.1, body);
+            }
+        }
+    }
 }

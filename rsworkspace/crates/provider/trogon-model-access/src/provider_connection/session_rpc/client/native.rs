@@ -1,6 +1,6 @@
 use super::*;
 use axum::body::{Body, Bytes};
-use axum::http::{HeaderMap, request::Parts};
+use axum::http::{HeaderMap, HeaderValue, request::Parts};
 use futures_util::{StreamExt, stream};
 use input::one;
 use trogon_connector_relay::TransportLimits;
@@ -18,7 +18,8 @@ fn invocation_id(headers: &HeaderMap) -> Result<Uuid, StatusCode> {
 }
 
 impl<W: Account, L: SessionAdmissionLease + 'static> Client<W, L> {
-    fn account(&self, headers: &HeaderMap) -> Result<(&Slot<W, L>, NativeTarget), StatusCode> {
+    fn account(&self, parts: &Parts) -> Result<(&Slot<W, L>, NativeTarget), StatusCode> {
+        let headers = &parts.headers;
         let invalid = StatusCode::BAD_REQUEST;
         let id = invocation_id(headers)?;
         let fields = ["x-trogon-project", "x-trogon-connection", "x-trogon-revision"];
@@ -52,13 +53,14 @@ impl<W: Account, L: SessionAdmissionLease + 'static> Client<W, L> {
                 connection: key.1,
                 revision,
                 id,
+                observe_responses: parts.extensions.get::<ObserveResponses>().map(|observer| observer.0),
             },
         ))
     }
 
     pub(super) async fn forward(&self, parts: Parts, body: Body) -> Result<HttpResponse, StatusCode> {
         let auth = &self.identity;
-        let (slot, target) = self.account(&parts.headers)?;
+        let (slot, target) = self.account(&parts)?;
         let permit = auth.readers.try_acquire().map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
         let limit = TransportLimits::platform().max_request_content;
         let bytes = timeout(READ_TIMEOUT, to_bytes(body, limit))
@@ -84,6 +86,7 @@ impl<W: Account, L: SessionAdmissionLease + 'static> Client<W, L> {
         if !worker.accepts(&request.model) {
             return Err(StatusCode::FORBIDDEN);
         }
+        let request_id = target.id;
         let reply = lifetime
             .run(worker.native(&auth.caller, target, request))
             .await?
@@ -92,19 +95,35 @@ impl<W: Account, L: SessionAdmissionLease + 'static> Client<W, L> {
                 TurnError::Invalid => StatusCode::BAD_REQUEST,
                 _ => StatusCode::BAD_GATEWAY,
             })?;
-        let (mime, body) = match reply {
-            NativeReply::Json(bytes) => ("application/json", Body::from(bytes)),
-            NativeReply::Stream(stream) => ("text/event-stream", forward_stream(stream, worker, lifetime)),
+        let (status, content_type, body) = match reply {
+            NativeReply::Finite {
+                status,
+                content_type,
+                body,
+            } => (status, content_type, Body::from(body)),
+            NativeReply::Stream(stream) => (
+                StatusCode::OK,
+                HeaderValue::from_static("text/event-stream"),
+                forward_stream(stream, worker, lifetime),
+            ),
         };
-        Ok((
-            [
-                ("cache-control", "no-store"),
-                ("x-should-retry", "false"),
-                ("content-type", mime),
-            ],
+        let mut response = (
+            status,
+            [("cache-control", "no-store"), ("x-should-retry", "false")],
+            [("content-type", content_type)],
             body,
         )
-            .into_response())
+            .into_response();
+        if matches!(auth.standalone, Some((PersonalProtocol::Responses, _))) {
+            let invocation = crate::provider_connection::validation::session::responses_invocation_id(request_id);
+            response
+                .extensions_mut()
+                .insert(InvocationReference::from_invocation(invocation));
+            response
+                .headers_mut()
+                .insert("x-trogonai-upstream", HeaderValue::from_static("1"));
+        }
+        Ok(response)
     }
 }
 

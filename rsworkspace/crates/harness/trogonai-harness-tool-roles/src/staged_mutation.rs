@@ -989,12 +989,19 @@ fn component_not_applied(error: ToolError) -> ToolError {
 /// A component that created the approved directory chain before failing wrote
 /// no file, but the directories it made are still there: say so, so a retry or
 /// a person looking at the tree is not surprised by them.
+///
+/// Every outcome that carries text for the model says it, a failure and a
+/// denial alike. A cancellation has no text to add to: the one who cancelled
+/// knows, and the model is only told that the call was cancelled.
 fn left_directory(failure: ToolError, approval: &ComponentMutationApproval) -> ToolError {
-    match (failure, approval.created_directory()) {
-        (ToolError::Failed(message), Some(directory)) if approval.directory_created() => ToolError::Failed(format!(
-            "{message}; the directory {directory} was created and still exists"
-        )),
-        (failure, _) => failure,
+    let Some(directory) = approval.created_directory().filter(|_| approval.directory_created()) else {
+        return failure;
+    };
+    let note = |message: String| format!("{message}; the directory {directory} was created and still exists");
+    match failure {
+        ToolError::Failed(message) => ToolError::Failed(note(message)),
+        ToolError::Denied(message) => ToolError::Denied(note(message)),
+        failure => failure,
     }
 }
 
@@ -1014,6 +1021,13 @@ impl StagedFileMutation {
     async fn changed_since_preview(&self, started: &StagedCommit) -> bool {
         if started.approval().refused_changed() {
             return true;
+        }
+        // The approval lets the component make the missing directory chain, so
+        // once it has, the walk no longer matches the preview by that alone.
+        // That is not a change by anyone else, and calling it one would hide
+        // the component's own denial or failure behind "the file changed".
+        if started.approval().directory_created() {
+            return false;
         }
         // Taken out for the walk, as `commit` does, so no borrow is held
         // across it. The change is consumed, so nothing else reads it here.
