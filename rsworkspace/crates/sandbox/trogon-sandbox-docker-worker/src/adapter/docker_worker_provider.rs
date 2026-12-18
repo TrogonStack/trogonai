@@ -18,6 +18,8 @@ pub struct DockerWorkerProvider {
     pub(super) checkpoint_images: crate::checkpoint::images::ImageLoads,
     pub(super) checkpoint_keys: Arc<crate::checkpoint::encryption::CheckpointKeys>,
     pub(super) browser_support: Option<crate::browser::BrowserSupport>,
+    /// What this worker advertises, with the machine sizes it found at startup. A lease is refused against it.
+    pub(super) profile: trogon_sandbox_contract::ProviderCapabilityProfile,
     pub js: jetstream::Context,
     pub nats_url: String,
     /// Credentials file the lease-time registry login authenticates to NATS with, if any.
@@ -115,6 +117,7 @@ impl DockerWorkerProvider {
             inner,
             default_image,
             browser_support: None,
+            profile: crate::profile::PROFILE.clone(),
             live_checkpoint: CapabilitySupport::Unsupported,
             checkpoint_images: Default::default(),
             checkpoint_keys: Default::default(),
@@ -194,6 +197,17 @@ impl DockerWorkerProvider {
     pub fn with_browser_support(mut self, support: Option<crate::browser::BrowserSupport>) -> Self {
         self.browser_support = support;
         self
+    }
+
+    /// Advertises `resources` and refuses any lease sized outside them.
+    pub fn with_resources(mut self, resources: trogon_sandbox_contract::ResourceCapability) -> Self {
+        self.profile = crate::profile::profile_with_resources(resources);
+        self
+    }
+
+    /// The machine sizes this worker advertises.
+    pub fn resources(&self) -> trogon_sandbox_contract::ResourceCapability {
+        self.profile.resources
     }
 
     pub fn with_command_runtime(mut self, runtime: command_runtime::CommandRuntime) -> Self {

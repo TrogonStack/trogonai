@@ -11,7 +11,6 @@ pub mod command_runtime;
 mod command_task;
 mod constants;
 mod controlled;
-mod cpu_limit_unsupported_error;
 mod deferred_removal;
 mod disposal_deadline;
 mod docker_worker_provider;
@@ -116,7 +115,6 @@ use provider_failure::into_provider_error;
 
 use active_docker_lease::ActiveDockerLease;
 use chunk_sequencer::ChunkSequencer;
-pub use cpu_limit_unsupported_error::CpuLimitUnsupportedError;
 pub use docker_worker_provider::DockerWorkerProvider;
 use exec_created_callback::ExecCreatedCallback;
 use exec_outcome::{SignalOutcome, TimeoutCleanup};
