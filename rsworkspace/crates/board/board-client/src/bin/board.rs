@@ -176,6 +176,8 @@ enum Command {
         name: String,
     },
     Channels,
+    /// List the boards in the tenant that you can read, with their IDs.
+    Boards,
     #[command(name = "create-channel")]
     CreateChannel {
         channel: String,
@@ -652,7 +654,8 @@ async fn main() -> Result<()> {
         None if matches!(cli.command, Command::Create { .. }) => new_id("brd"),
         None if matches!(
             cli.command,
-            Command::Schemas { .. }
+            Command::Boards
+                | Command::Schemas { .. }
                 | Command::Issues {
                     operation: issues::Operation::Discover { .. } | issues::Operation::Definitions { .. }
                 }
@@ -905,6 +908,10 @@ async fn main() -> Result<()> {
                 compact,
             )?;
         }
+        Command::Boards => print_response(
+            &rpc.list_boards(ListBoardsRequest::default()).await?.into_owned(),
+            compact,
+        )?,
         Command::Channels => print_response(
             &rpc.get_board(GetBoardRequest {
                 board_id: board,
