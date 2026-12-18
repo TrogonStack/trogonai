@@ -51,6 +51,35 @@ fn the_hook_sees_where_each_file_is_opened() {
 }
 
 #[test]
+fn every_child_described_by_name_is_listed_at_any_depth_until_reset() {
+    let root = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    root.put_dir("a", Mode::PRIVATE_DIR)
+        .put_file("b.json", Vec::new(), Mode::PRIVATE_FILE);
+    let counting = CountingPrivateDir::wrap(root);
+
+    let dir = block_on(counting.open_child_dir(&leaf("a")))
+        .expect("opens")
+        .expect("is there");
+    block_on(dir.stat_child(&leaf("b.json"))).expect("stats");
+    block_on(dir.stat_child(&leaf("b.json"))).expect("stats");
+    block_on(counting.stat_child(&leaf("a"))).expect("stats");
+
+    assert_eq!(
+        counting.named_stats(),
+        vec![
+            OpenedPath("a/b.json".to_owned()),
+            OpenedPath("a/b.json".to_owned()),
+            OpenedPath("a".to_owned()),
+        ]
+    );
+    assert_eq!(counting.tally(), ReadTally::default(), "a stat opens nothing");
+
+    counting.reset();
+
+    assert_eq!(counting.named_stats(), Vec::new());
+}
+
+#[test]
 fn a_hidden_device_reads_as_zero_everywhere() {
     let root = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
     root.put_file("b.json", Vec::new(), Mode::PRIVATE_FILE);

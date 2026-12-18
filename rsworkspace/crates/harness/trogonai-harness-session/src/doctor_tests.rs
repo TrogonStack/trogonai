@@ -6,6 +6,7 @@ use futures_executor::block_on;
 use trogonai_harness_host::LeafName;
 use trogonai_harness_host::memory::{FixedClock, FixedTimer};
 use trogonai_harness_host::private_state::PrivateStore;
+use trogonai_harness_host::private_state::counting::CountingPrivateDir;
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{CancelToken, Clock, Entropy, Mode as FileMode, Timer};
@@ -776,4 +777,188 @@ fn only_a_staging_name_is_swept_as_a_leftover() {
 
     assert!(!removed, "a published session is never a staging leftover");
     assert_eq!(findings(&store, &harness), Vec::new());
+}
+
+/// What the doctor pass over one conversation session looked at.
+///
+/// These are counts of what was asked of the directory and of the log's text,
+/// not timings, so they say the same thing on any machine.
+#[derive(Debug, PartialEq, Eq)]
+struct Looks {
+    /// Times `session.json` was opened.
+    manifest_reads: usize,
+    /// Times the interrupted-import evidence was looked for.
+    import_checks: usize,
+    /// Times `events.jsonl` was described by name.
+    log_stats: usize,
+    /// Times the log was opened.
+    log_opens: usize,
+    /// Times a line of the log was parsed, divided by the lines in it: how many
+    /// passes over the log's text there were.
+    log_passes: u64,
+}
+
+/// Runs `doctor` over `home` through a counting directory and says what it looked at.
+fn looks_while_inspecting(
+    home: &Arc<MemoryPrivateDir>,
+    sessions: &MemoryPrivateDir,
+    harness: &Harness,
+    id: &str,
+) -> (Vec<DoctorIssueKind>, Looks) {
+    let counting = CountingPrivateDir::wrap(home.clone());
+    let opened = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let sink = Arc::clone(&opened);
+    counting.on_open(move |path| sink.lock().expect("a lock").push(path.as_str().to_owned()));
+    let root = block_on(SessionsRoot::from_home(
+        counting.as_ref(),
+        "/home/ada",
+        OpenMode::Writable,
+    ))
+    .expect("a root under a fresh home");
+    let store = SessionStore::new(root, workspace(), Arc::new(Settings));
+    let lines = sessions
+        .dir(id)
+        .and_then(|dir| dir.read(EVENTS_FILE))
+        .map_or(0, |log| log.iter().filter(|byte| **byte == b'\n').count()) as u64;
+
+    let parsed_before = crate::canonical_checkpoint::frame_parses();
+    let kinds = findings(&store, harness);
+    let parsed = crate::canonical_checkpoint::frame_parses() - parsed_before;
+
+    let in_session = |path: &str, name: &str| path.ends_with(&format!("/{id}/{name}"));
+    let opened = opened.lock().expect("a lock");
+    let named = counting.named_stats();
+    let looks = Looks {
+        manifest_reads: opened.iter().filter(|path| in_session(path, MANIFEST_FILE)).count(),
+        import_checks: named
+            .iter()
+            .filter(|path| in_session(path.as_str(), crate::constants::INTENT))
+            .count(),
+        log_stats: named
+            .iter()
+            .filter(|path| in_session(path.as_str(), EVENTS_FILE))
+            .count(),
+        log_opens: opened.iter().filter(|path| in_session(path, EVENTS_FILE)).count(),
+        log_passes: if lines == 0 { 0 } else { parsed.div_ceil(lines) },
+    };
+    (kinds, looks)
+}
+
+#[test]
+fn doctor_asks_the_directory_no_question_of_a_conversation_session_twice_that_one_answer_serves() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_with_open_turn(&store, &sessions, &harness, ModelRecoveryCause::NetworkInterrupted);
+
+    let (kinds, looks) = looks_while_inspecting(&home, &sessions, &harness, "c1");
+
+    assert_eq!(kinds, Vec::new(), "the session is sound");
+    assert_eq!(
+        looks,
+        Looks {
+            // The format check's read, which the conversation read then uses, and
+            // the one `select_recovery_checkpoint` makes to compare the file's
+            // instance with the log's.
+            manifest_reads: 2,
+            import_checks: 1,
+            // The stat the size limit and the read both use, and the one after
+            // the read that proves the name still means the file that was read.
+            log_stats: 2,
+            log_opens: 1,
+            // What is left is separate consumers, each decoding the frames for its
+            // own purpose: the recovery scan, the replay, the archive, the usage
+            // totals. Fusing them is a change to the loaders, not to doctor.
+            log_passes: 15,
+        }
+    );
+}
+
+#[test]
+fn an_import_that_stopped_part_way_is_reported_as_something_to_sweep() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    let dir = sessions.dir("c1").expect("the session directory");
+    dir.put_file(crate::constants::INTENT, b"{}".to_vec(), FileMode::PRIVATE_FILE);
+
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CleanupCandidate]);
+}
+
+#[test]
+fn a_leftover_import_backup_is_reported_as_something_to_sweep() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    let dir = sessions.dir("c1").expect("the session directory");
+    dir.put_file(
+        crate::constants::CONVERSATION_MIGRATION_BACKUP_FILE,
+        Vec::new(),
+        FileMode::PRIVATE_FILE,
+    );
+
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CleanupCandidate]);
+}
+
+#[test]
+fn a_conversation_session_with_no_log_is_reported_as_unreadable() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    block_on(
+        sessions
+            .dir("c1")
+            .expect("the session directory")
+            .remove_child(&LeafName::new(EVENTS_FILE).expect("the log's name")),
+    )
+    .expect("the log is removed");
+
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CanonicalStateInvalid]);
+}
+
+#[test]
+fn metadata_that_names_another_session_is_reported_and_masks_a_torn_log() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    started_conversation(&store, &harness, "c2");
+    let other = sessions
+        .dir("c2")
+        .and_then(|dir| dir.read(MANIFEST_FILE))
+        .expect("another session's metadata");
+    let dir = sessions.dir("c1").expect("the session directory");
+    dir.put_file(MANIFEST_FILE, other, FileMode::PRIVATE_FILE);
+    let mut torn = dir.read(EVENTS_FILE).expect("the log");
+    torn.extend_from_slice(b"{\"torn");
+    dir.put_file(EVENTS_FILE, torn, FileMode::PRIVATE_FILE);
+
+    assert_eq!(
+        report_of(&store, &harness, None)
+            .diagnostics
+            .into_iter()
+            .filter(|diagnostic| diagnostic.session_id == session_id("c1"))
+            .map(|diagnostic| diagnostic.kind)
+            .collect::<Vec<_>>(),
+        [DoctorIssueKind::CanonicalStateInvalid],
+        "the metadata is refused before the log is asked about"
+    );
+}
+
+#[test]
+fn metadata_of_a_schema_nobody_reads_is_reported_as_unreadable() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    sessions.dir("c1").expect("the session directory").put_file(
+        MANIFEST_FILE,
+        br#"{"schema_version":999}"#.to_vec(),
+        FileMode::PRIVATE_FILE,
+    );
+
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CanonicalStateInvalid]);
 }

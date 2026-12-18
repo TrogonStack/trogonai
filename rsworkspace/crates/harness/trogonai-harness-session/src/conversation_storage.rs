@@ -312,11 +312,29 @@ pub enum SessionFormat {
 /// unread and handed to the older readers, which apply the caller's own size
 /// policy to it.
 pub async fn session_format(store: &PrivateStore) -> SessionFormat {
+    match admit_session_format(store).await {
+        AdmittedFormat::Conversation(_) => SessionFormat::Conversation,
+        AdmittedFormat::Legacy => SessionFormat::Legacy,
+        AdmittedFormat::Unreadable(error) => SessionFormat::Unreadable(error),
+    }
+}
+
+/// [`SessionFormat`], keeping the manifest text that settled it.
+///
+/// `doctor` goes on to read the conversation, which needs that same text, so
+/// it takes it from here instead of reading `session.json` a second time.
+pub(crate) enum AdmittedFormat {
+    Conversation(String),
+    Legacy,
+    Unreadable(ConversationStorageError),
+}
+
+pub(crate) async fn admit_session_format(store: &PrivateStore) -> AdmittedFormat {
     match read_manifest_admission(store, SourceLength::OpenedOnItsOwn).await {
-        Ok(ManifestAdmission::Conversation(_)) => SessionFormat::Conversation,
+        Ok(ManifestAdmission::Conversation(text)) => AdmittedFormat::Conversation(text),
         Ok(ManifestAdmission::Absent | ManifestAdmission::Older(_))
-        | Err(ConversationStorageError::ManifestTooLarge) => SessionFormat::Legacy,
-        Err(error) => SessionFormat::Unreadable(error),
+        | Err(ConversationStorageError::ManifestTooLarge) => AdmittedFormat::Legacy,
+        Err(error) => AdmittedFormat::Unreadable(error),
     }
 }
 
@@ -1351,12 +1369,34 @@ async fn load_conversation_state_core_with_history(
         archive,
         materialization,
         Unsettled::Replay,
+        AlreadyKnown::default(),
     )
     .await?;
     Ok(match read {
         ConversationRead::State(state) => Some(*state),
         ConversationRead::Absent | ConversationRead::Unsettled => None,
     })
+}
+
+/// What the open-turn check learns about a log that the read goes on to need.
+struct OpenTurnLook {
+    canonical: crate::canonical_checkpoint::Scan,
+    seq: u64,
+    checkpoint: Option<RecoveryCheckpoint>,
+}
+
+/// The checkpoint for `seq`: the one already chosen for it, or the one the
+/// directory names.
+async fn select_or_reuse(
+    store: &PrivateStore,
+    seq: u64,
+    scan: &crate::canonical_checkpoint::Scan,
+    chosen: Option<Option<RecoveryCheckpoint>>,
+) -> Result<Option<RecoveryCheckpoint>, ConversationStorageError> {
+    match chosen {
+        Some(checkpoint) => Ok(checkpoint),
+        None => select_recovery_checkpoint(store, seq, scan).await,
+    }
 }
 
 /// What `doctor` learns from a conversation session in one read of its log.
@@ -1388,6 +1428,7 @@ enum Unsettled {
 pub(crate) async fn inspect_conversation_state(
     store: &PrivateStore,
     expected_session_id: &SessionId,
+    known: AlreadyKnown,
 ) -> Result<ConversationRead, ConversationStorageError> {
     if legacy_import_recovery_needed(store).await? {
         return Ok(ConversationRead::Unsettled);
@@ -1401,8 +1442,37 @@ pub(crate) async fn inspect_conversation_state(
         true,
         RawMaterialization::Unbounded,
         Unsettled::Report,
+        AlreadyKnown {
+            imports_settled: true,
+            ..known
+        },
     )
     .await
+}
+
+/// What `doctor` has already learned about a conversation session, so the read
+/// that follows does not ask again.
+///
+/// Each field is the answer to a question the read would otherwise put to the
+/// directory itself. The loaders know nothing yet and pass the default.
+#[derive(Default)]
+pub(crate) struct AlreadyKnown {
+    /// The text of `session.json`, as admitted.
+    manifest: Option<String>,
+    /// What the filesystem said about the log before the read began.
+    log: Option<crate::projection::EventFileStat>,
+    /// No import is waiting to be settled.
+    imports_settled: bool,
+}
+
+impl AlreadyKnown {
+    pub(crate) fn of(manifest: String, log: crate::projection::EventFileStat) -> Self {
+        Self {
+            manifest: Some(manifest),
+            log: Some(log),
+            imports_settled: false,
+        }
+    }
 }
 
 #[expect(
@@ -1418,11 +1488,18 @@ async fn read_conversation_state(
     archive: bool,
     materialization: RawMaterialization,
     unsettled: Unsettled,
+    known: AlreadyKnown,
 ) -> Result<ConversationRead, ConversationStorageError> {
-    crate::conversation_import::require_settled(store).await?;
+    if !known.imports_settled {
+        crate::conversation_import::require_settled(store).await?;
+    }
     let dir = store.handle().as_ref();
-    let Some(metadata) = read_conversation_metadata(store).await? else {
-        return Ok(ConversationRead::Absent);
+    let metadata = match known.manifest {
+        Some(text) => decode_conversation_metadata(&text)?,
+        None => match read_conversation_metadata(store).await? {
+            Some(metadata) => metadata,
+            None => return Ok(ConversationRead::Absent),
+        },
     };
     if recovery.is_some() && (metadata.read_projection.is_some() || metadata.tool_memory.is_some()) {
         return Err(ConversationStorageError::InvalidMetadata);
@@ -1431,9 +1508,12 @@ async fn read_conversation_state(
         return Err(ConversationStorageError::InvalidMetadata);
     }
 
-    let stat = event_file_stat(dir, EVENTS_FILE)
-        .await
-        .map_err(|_| ConversationStorageError::InvalidMetadata)?;
+    let stat = match known.log {
+        Some(stat) => stat,
+        None => event_file_stat(dir, EVENTS_FILE)
+            .await
+            .map_err(|_| ConversationStorageError::InvalidMetadata)?,
+    };
     let file = open_session_file(dir, EVENTS_FILE, OpenMode::ReadOnly)
         .await
         .map_err(|_| ConversationStorageError::InvalidMetadata)?
@@ -1444,6 +1524,9 @@ async fn read_conversation_state(
         .await
         .map_err(|failure| ConversationStorageError::Durable(DurableError::Host(failure)))?;
     let event_text = String::from_utf8(event_bytes).map_err(|_| ConversationStorageError::InvalidMetadata)?;
+    // What the open-turn check below finds out about the whole log is what the
+    // read needs again, so it is kept rather than found a second time.
+    let mut open_turn_look = None;
     if unsettled == Unsettled::Report
         && !metadata.needs_logical_reader()
         && let Ok(scan) = crate::conversation_recovery::scan_conversation_recovery(&event_text, stat.size)
@@ -1457,27 +1540,25 @@ async fn read_conversation_state(
             if crate::conversation_recovery::OpenTurnFate::of(checkpoint.as_ref()).settles() {
                 return Ok(ConversationRead::Unsettled);
             }
+            open_turn_look = Some(OpenTurnLook {
+                canonical,
+                seq: last_seq,
+                checkpoint,
+            });
         } else if !scan.complete {
             return Ok(ConversationRead::Unsettled);
         }
     }
-    if metadata.read_projection.is_none()
-        && crate::logical_read::contains_projection(&event_text, length)
-            .map_err(|_| ConversationStorageError::InvalidMetadata)?
-    {
-        return Err(ConversationStorageError::InvalidMetadata);
-    }
-    if !metadata.read_projection.is_some_and(|reader| reader.supports_text())
-        && crate::logical_read::contains_text_projection(&event_text, length)
-            .map_err(|_| ConversationStorageError::InvalidMetadata)?
-    {
-        return Err(ConversationStorageError::InvalidMetadata);
-    }
-    if !metadata.read_projection.is_some_and(|reader| reader.supports_images())
-        && crate::logical_read::contains_image_projection(&event_text, length)
-            .map_err(|_| ConversationStorageError::InvalidMetadata)?
-    {
-        return Err(ConversationStorageError::InvalidMetadata);
+    let reads_any = metadata.read_projection.is_some();
+    let reads_text = metadata.read_projection.is_some_and(|reader| reader.supports_text());
+    let reads_images = metadata.read_projection.is_some_and(|reader| reader.supports_images());
+    if !(reads_any && reads_text && reads_images) {
+        // One pass over the log answers all three questions.
+        let frames = crate::logical_read::projection_frames(&event_text, length)
+            .map_err(|_| ConversationStorageError::InvalidMetadata)?;
+        if (!reads_any && frames.any) || (!reads_text && frames.text) || (!reads_images && frames.image) {
+            return Err(ConversationStorageError::InvalidMetadata);
+        }
     }
     let replayed = if matches!(materialization, RawMaterialization::Resume) {
         crate::conversation_replay::replay_projected_history_for_raw_resume(&event_text, length, replay_window)
@@ -1513,11 +1594,17 @@ async fn read_conversation_state(
         return Err(ConversationStorageError::InvalidMetadata);
     }
 
-    let publication = component_publication(
-        &event_text[..usize::try_from(length).map_err(|_| ConversationStorageError::InvalidMetadata)?],
-    )?;
+    let log_text = &event_text[..usize::try_from(length).map_err(|_| ConversationStorageError::InvalidMetadata)?];
+    // The check on open turns above may already have scanned this very text.
+    let (canonical, earlier_checkpoint) = match open_turn_look {
+        Some(look) if log_text.len() == event_text.len() => (look.canonical, Some((look.seq, look.checkpoint))),
+        _ => (
+            crate::canonical_checkpoint::Scan::text(log_text).map_err(|_| ConversationStorageError::InvalidMetadata)?,
+            None,
+        ),
+    };
+    let publication = canonical.publication.as_ref();
     let published_state = publication
-        .as_ref()
         .map(|value| {
             let encoded = value
                 .get("state")
@@ -1533,7 +1620,7 @@ async fn read_conversation_state(
     {
         return Err(ConversationStorageError::InvalidMetadata);
     }
-    let generation = publication.as_ref().map(publication_generation);
+    let generation = publication.map(publication_generation);
     let permission_current = match &generation {
         Some(generation) => {
             control_matches_generation(
@@ -1573,18 +1660,17 @@ async fn read_conversation_state(
             .permission_state
             .clone()
     };
-    let canonical = crate::canonical_checkpoint::Scan::text(
-        &event_text[..usize::try_from(length).map_err(|_| ConversationStorageError::InvalidMetadata)?],
-    )
-    .map_err(|_| ConversationStorageError::InvalidMetadata)?;
     validate_publication_counter(store, &canonical).await?;
+    // The checkpoint the open-turn check chose stands when it chose it for this seq.
+    let earlier_checkpoint = earlier_checkpoint
+        .filter(|(seq, _)| *seq == conversation_seq)
+        .map(|(_, checkpoint)| checkpoint);
     let mut recovery_checkpoint = if recovery.is_some() {
         None
     } else if canonical.canonical.is_some() {
-        select_recovery_checkpoint(store, conversation_seq, &canonical).await?
+        select_or_reuse(store, conversation_seq, &canonical, earlier_checkpoint).await?
     } else if !recovery_current {
-        let publication_seq = event_text
-            [..usize::try_from(length).map_err(|_| ConversationStorageError::InvalidMetadata)?]
+        let publication_seq = log_text
             .lines()
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
             .rfind(|value| value.get("component_publication").is_some())
@@ -1597,7 +1683,7 @@ async fn read_conversation_state(
             None
         }
     } else if recovery.is_none() {
-        select_recovery_checkpoint(store, conversation_seq, &canonical).await?
+        select_or_reuse(store, conversation_seq, &canonical, earlier_checkpoint).await?
     } else {
         None
     };
@@ -1747,9 +1833,7 @@ async fn read_conversation_state(
         subagent_child: metadata.subagent_child,
         recovery_checkpoint,
     };
-    if let Some(publication) = component_publication(
-        &event_text[..usize::try_from(length).map_err(|_| ConversationStorageError::InvalidMetadata)?],
-    )? {
+    if let Some(publication) = publication {
         state.component_images = serde_json::from_value(
             publication
                 .get("images")
@@ -1788,12 +1872,6 @@ fn latest_conversation_work_id_from_history(history: &[HistoryTurn]) -> Option<t
         .rev()
         .find_map(crate::turn::history_turn_work_id)
         .cloned()
-}
-
-pub(crate) fn component_publication(text: &str) -> Result<Option<Value>, ConversationStorageError> {
-    Ok(crate::canonical_checkpoint::Scan::text(text)
-        .map_err(|_| ConversationStorageError::InvalidMetadata)?
-        .publication)
 }
 
 pub(crate) async fn journal_publication(
