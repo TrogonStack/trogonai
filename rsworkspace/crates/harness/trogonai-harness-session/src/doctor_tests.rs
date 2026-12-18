@@ -6,6 +6,7 @@ use futures_executor::block_on;
 use trogonai_harness_host::LeafName;
 use trogonai_harness_host::memory::{FixedClock, FixedTimer};
 use trogonai_harness_host::private_state::PrivateStore;
+use trogonai_harness_host::private_state::counting::CountingPrivateDir;
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{CancelToken, Clock, Entropy, Mode as FileMode, Timer};
@@ -804,8 +805,6 @@ fn looks_while_inspecting(
     harness: &Harness,
     id: &str,
 ) -> (Vec<DoctorIssueKind>, Looks) {
-    use trogonai_harness_host::private_state::counting::CountingPrivateDir;
-
     let counting = CountingPrivateDir::wrap(home.clone());
     let opened = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let sink = Arc::clone(&opened);
