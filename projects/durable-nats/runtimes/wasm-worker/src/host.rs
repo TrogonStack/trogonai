@@ -26,8 +26,8 @@ use crate::http::{
 use crate::limits::{Fuel, Governor, Limits};
 use crate::module::{CompiledGuest, ModuleCache, ModuleHash, MODULE_TAG};
 use crate::policy::{ByteLimit, HttpPolicy};
-use crate::replay::Playback;
-use crate::WasmError;
+use crate::replay::{EngineFailure, Playback};
+use crate::{Runtime, WasmError, RUNTIME_TAG};
 
 const IMPORT_MODULE: &str = "durable";
 const FAILED: i32 = -1;
@@ -204,6 +204,7 @@ impl WasmWorker {
     }
 
     pub async fn start(&self, run_id: &str, function: &str, input: i64) -> Result<()> {
+        let runtime = Runtime::current(&self.module, self.limits, self.http_policy.request_limit());
         PromiseClient::new(self.transport.clone())
             .create(
                 CreateOptions::new(run_id, i64::MAX)
@@ -211,7 +212,8 @@ impl WasmWorker {
                     .tag("workflow:target", "nats://workers.wasm")
                     .tag("workflow:fn", function)
                     .tag(MODULE_TAG, self.hash.as_str())
-                    .tag(JOURNAL_TAG, "1"),
+                    .tag(JOURNAL_TAG, "1")
+                    .tag(RUNTIME_TAG, serde_json::to_string(&runtime)?),
             )
             .await?;
         Ok(())
@@ -619,21 +621,31 @@ fn classify(
     if let Some(failure) = store.data_mut().failure.take() {
         return failure;
     }
-    if error.downcast_ref::<Trap>() == Some(&Trap::OutOfFuel) {
-        return WasmError::FuelExhausted(limits.fuel.get()).into();
-    }
-    if let Some(desired) = store.data().governor.denied() {
-        return WasmError::MemoryLimit {
-            cap: limits.memory.get(),
-            desired,
-        }
-        .into();
-    }
-    if instantiating {
-        WasmError::Instantiate(error.to_string()).into()
+    let (failure, reason) = if error.downcast_ref::<Trap>() == Some(&Trap::OutOfFuel) {
+        (
+            EngineFailure::FuelExhausted,
+            WasmError::FuelExhausted(limits.fuel.get()),
+        )
+    } else if let Some(desired) = store.data().governor.denied() {
+        (
+            EngineFailure::MemoryLimit,
+            WasmError::MemoryLimit {
+                cap: limits.memory.get(),
+                desired,
+            },
+        )
+    } else if instantiating {
+        (
+            EngineFailure::Instantiation,
+            WasmError::Instantiate(error.to_string()),
+        )
     } else {
-        WasmError::Trap(error.to_string()).into()
+        (EngineFailure::Trap, WasmError::Trap(error.to_string()))
+    };
+    if let Some(playback) = &store.data().playback {
+        playback.engine_failure(failure);
     }
+    reason.into()
 }
 
 async fn fine(state: &mut HostState, kind: FineKind) -> Result<BatchEntry> {

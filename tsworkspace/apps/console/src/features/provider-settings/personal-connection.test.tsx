@@ -13,6 +13,11 @@ const active = { ...scope, ...binding, state: 'active' };
 const prompt = 'Why is the sky blue?';
 const button = (name: string) => screen.getByRole('button', { name });
 
+async function consentForm(name = 'Connect with OAuth') {
+  fireEvent.click(await screen.findByRole('button', { name }));
+  return (await screen.findByRole('button', { name: 'Open link' })).closest('form')!;
+}
+
 function answer(init: RequestInit, model = 'provider/model') {
   const { parentNodeId, connectionId, expectedRevision, turnId } = fromBinary(
     RunSessionTurnRequestSchema,
@@ -45,6 +50,7 @@ async function send({ user }: ReturnType<typeof setup>) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   window.history.replaceState(null, '', '/provider-settings');
@@ -69,11 +75,12 @@ describe('personal provider OAuth', () => {
       }),
     );
     expect(screen.queryByRole('textbox', { name: 'Project ID' })).not.toBeInTheDocument();
-    const form = (await screen.findByRole('button', { name: 'Connect with OAuth' })).closest('form')!;
+    const form = await consentForm();
     expect(form).toHaveAttribute('action', '/auth/provider/connect');
     expect(form).toHaveAttribute('method', 'post');
     expect(Array.from(new FormData(form))).toEqual([]);
     expect(request).toHaveBeenCalledTimes(1);
+    await user.click(button('Close'));
     await user.click(button('Back to project credentials'));
     expect(screen.getByRole('textbox', { name: 'Project ID' })).toHaveValue('');
   });
@@ -108,14 +115,14 @@ describe('personal provider OAuth', () => {
 
   it('offers only the checked binding for reconnect and keeps Session disabled', async () => {
     await openAccount(Response.json({ ...active, state: 'reconnect' }));
-    const form = (await screen.findByRole('button', { name: 'Reconnect with OAuth' })).closest('form')!;
+    const form = await consentForm('Reconnect with OAuth');
     expect(form).toHaveAttribute('method', 'post');
     expect(form).toHaveAttribute('action', '/auth/provider/reconnect');
     expect(Object.fromEntries(new FormData(form))).toEqual(binding);
     expect(screen.queryByRole('textbox', { name: 'Session prompt' })).not.toBeInTheDocument();
   });
 
-  it('waits for explicit recheck while authorization is pending', async () => {
+  it('allows explicit recheck while authorization is pending', async () => {
     const { user, request } = await openAccount(Response.json({ ...scope, state: 'pending' }));
     expect(await screen.findByText(/Authorization is pending/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /OAuth|Send prompt/ })).not.toBeInTheDocument();
@@ -265,7 +272,7 @@ describe('provider selection', () => {
     expect(await screen.findByRole('combobox', { name: 'Provider' })).toHaveValue('North');
     expect(request.mock.calls[0]![0]).toBe('/auth/provider/status');
     fireEvent.change(providerPicker(), { target: { value: 'South' } });
-    const form = (await screen.findByRole('button', { name: 'Connect with OAuth' })).closest('form')!;
+    const form = await consentForm();
     expect(form).toHaveAttribute('method', 'post');
     expect(form).toHaveAttribute('action', '/auth/provider/connect');
     expect(Object.fromEntries(new FormData(form))).toEqual({ slot: 'south' });
@@ -340,9 +347,10 @@ describe('provider selection', () => {
     expect(providerPicker()).toHaveValue('South');
     expect(picker()).toHaveValue('south');
     expect(Object.fromEntries(request.mock.calls[1]![1]!.body as URLSearchParams)).toEqual({ slot: 'south' });
-    expect(Object.fromEntries(new FormData(button('Connect with OAuth').closest('form')!))).toEqual({ slot: 'south' });
+    expect(Object.fromEntries(new FormData(await consentForm()))).toEqual({ slot: 'south' });
     expect(screen.queryByRole('button', { name: 'Send prompt' })).not.toBeInTheDocument();
 
+    await user.click(button('Close'));
     request.mockResolvedValueOnce(Response.json(groupedWork));
     await user.selectOptions(picker(), secondary.slot);
     request.mockImplementationOnce(async (_, init) => answer(init!));
@@ -415,32 +423,28 @@ describe('personal account selection', () => {
       revision: work.revision,
     });
     expect(picker()).toHaveValue(secondary.slot);
-    expect(Object.fromEntries(new FormData(button('Connect with OAuth').closest('form')!))).toEqual({
+    expect(Object.fromEntries(new FormData(await consentForm()))).toEqual({
       slot: secondary.slot,
     });
   });
 
-  it('restores the returned slot and offers both reconnect flows for the same account', async () => {
+  it('restores the returned slot and reconnects the same account in a new tab', async () => {
     window.history.replaceState(null, '', '/provider-settings?oauth=returned&slot=work');
     const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ ...work, state: 'reconnect' }));
     vi.stubGlobal('fetch', request);
     render(<ProviderSettings />);
-    const form = (await screen.findByRole('button', { name: 'Reconnect with OAuth' })).closest('form')!;
+    expect(await screen.findByRole('combobox', { name: 'Provider account' })).toHaveValue(secondary.slot);
     expect(Object.fromEntries(request.mock.calls[0]![1]!.body as URLSearchParams)).toEqual({ slot: secondary.slot });
-    expect(picker()).toHaveValue(secondary.slot);
-    fireEvent.click(screen.getByText('Finish sign-in from another browser'));
-    const remote = button('Open sign-in in a new tab').closest('form')!;
-    expect(remote).toHaveAttribute('target', '_blank');
-    expect(remote).toHaveAttribute('rel', 'noopener');
-    for (const consent of [form, remote]) {
-      expect(consent).toHaveAttribute('method', 'post');
-      expect(consent).toHaveAttribute('action', '/auth/provider/reconnect');
-      expect(Object.fromEntries(new FormData(consent))).toEqual({
-        slot: secondary.slot,
-        connectionId: work.connectionId,
-        revision: work.revision,
-      });
-    }
+    const form = await consentForm('Reconnect with OAuth');
+    expect(form).toHaveAttribute('target', '_blank');
+    expect(form).toHaveAttribute('rel', 'noopener');
+    expect(form).toHaveAttribute('method', 'post');
+    expect(form).toHaveAttribute('action', '/auth/provider/reconnect');
+    expect(Object.fromEntries(new FormData(form))).toEqual({
+      slot: secondary.slot,
+      connectionId: work.connectionId,
+      revision: work.revision,
+    });
   });
 
   it('requires explicit action to recover when the returned profile has disappeared', async () => {
@@ -500,7 +504,7 @@ describe('personal account selection', () => {
 describe('remote sign-in', () => {
   const callback = 'https://console.example/auth/provider/callback?code=fixture&state=example';
   function paste(value: string) {
-    fireEvent.click(screen.getByText('Finish sign-in from another browser'));
+    fireEvent.click(screen.getByRole('button', { name: /Finish sign-in|Connect with OAuth/ }));
     const field = screen.getByLabelText('Callback URL');
     expect(field).toHaveAttribute('type', 'password');
     expect(field).not.toHaveAttribute('name');
@@ -614,4 +618,61 @@ describe('remote sign-in', () => {
     expect(document.body.textContent).not.toContain(callback);
     expect(window.location.search).toBe('');
   });
+});
+
+describe('browser sign-in dialog', () => {
+  const available = { ...south, authorizationOrigin: 'https://identity.example.org' };
+
+  it('displays the approved origin and waits for a verified account even after closing the dialog', async () => {
+    const { request } = await openAccount(Response.json({ ...available, slot: 'default' }));
+    const form = await consentForm();
+    expect(screen.getByRole('dialog', { name: 'North OAuth' })).toBeVisible();
+    expect(screen.getByText(available.authorizationOrigin)).toBeVisible();
+    expect(request.mock.calls[0]![1]?.headers).toEqual({ Accept: 'application/json' });
+    expect(request).toHaveBeenCalledTimes(1);
+    request
+      .mockResolvedValueOnce(Response.json({ ...available, slot: 'default', state: 'pending' }))
+      .mockResolvedValueOnce(Response.json(groupedHome));
+    vi.useFakeTimers();
+    expect(fireEvent.submit(form)).toBe(true);
+    expect(form.isConnected).toBe(true);
+    expect(screen.getByText(/Waiting for authentication/)).toBeVisible();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    fireEvent(document, new Event('visibilitychange'));
+    hidden.mockReturnValue(false);
+    fireEvent(document, new Event('visibilitychange'));
+    fireEvent.click(button('Close'));
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.queryByRole('textbox', { name: 'Session prompt' })).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.getByRole('textbox', { name: 'Session prompt' })).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
+  it('aborts a pending poll on identity change', async () => {
+    const invalidate = mockSessionChange();
+    const { request } = await openAccount(Response.json({ ...scope, state: 'available' }));
+    const form = await consentForm();
+    const delayed = pending();
+    request.mockReturnValueOnce(delayed.response);
+    vi.useFakeTimers();
+    fireEvent.submit(form);
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(request).toHaveBeenCalledTimes(2);
+    act(invalidate);
+    expect(request.mock.calls[1]![1]!.signal?.aborted).toBe(true);
+    await act(async () => delayed.resolve(Response.json(active)));
+    expect(screen.queryByRole('textbox', { name: 'Session prompt' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Finish sign-in' })).not.toBeInTheDocument();
+  });
+
+  it.each(['http://example.org', 'https://identity.example.org/authorize?state=hidden', 'https://user@example.org'])(
+    'does not display untrusted sign-in metadata %#',
+    async (authorizationOrigin) => {
+      await openAccount(Response.json({ ...scope, state: 'available', authorizationOrigin }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(/Could not check/);
+      expect(screen.queryByText(authorizationOrigin)).not.toBeInTheDocument();
+    },
+  );
 });

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Open the provider demo with the existing Chrome profile"
+set -euo pipefail
+
+cd "$MISE_PROJECT_ROOT/tsworkspace/apps/console"
+export TROGONAI_LOCAL_CONSOLE_PORT="${TROGONAI_LOCAL_CONSOLE_PORT:-8444}"
+exec pnpm run open:oauth:local

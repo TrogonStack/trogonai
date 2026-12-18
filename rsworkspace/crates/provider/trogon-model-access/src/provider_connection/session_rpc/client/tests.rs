@@ -74,7 +74,7 @@ impl Account for Fake {
             });
             return Ok(NativeReply::Stream(Box::pin(events)));
         }
-        Ok(NativeReply::Json(request.body))
+        Ok(NativeReply::json(request.body))
     }
     async fn count(&self, _: &Caller, turn: TurnRequest<'_>) -> Result<u64, TurnError> {
         assert_eq!(turn.connection, self.account);

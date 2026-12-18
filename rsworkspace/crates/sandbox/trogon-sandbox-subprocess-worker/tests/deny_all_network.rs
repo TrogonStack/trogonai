@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use std::path::PathBuf;
 
 use trogon_sandbox_subprocess_worker::isolation::limits::ResourceLimits;
@@ -7,7 +9,7 @@ use trogon_sandbox_subprocess_worker::isolation::{BubblewrapBackend, IsolationBa
 use trogon_sandbox_subprocess_worker::{EgressPolicy, LaunchSpec};
 
 async fn run(script: &str) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    let Ok(bwrap) = which::which("bwrap") else {
+    let Some(bwrap) = support::bwrap() else {
         return Ok(None);
     };
     let scratch = tempfile::tempdir()?;

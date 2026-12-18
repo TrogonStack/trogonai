@@ -7,6 +7,7 @@ mod limits;
 mod module;
 mod policy;
 mod replay;
+mod runtime;
 
 pub use batch::{Batch, BatchEntry, JOURNAL_HEADER};
 pub use capture::{Capture, CaptureError};
@@ -19,7 +20,8 @@ pub use http::{
 pub use limits::{BatchCap, Fuel, Limits, MemoryCap};
 pub use module::{ModuleCache, ModuleHash, MODULE_TAG};
 pub use policy::{AddressScope, ByteLimit, HostRule, HostRuleError, HttpDenial, HttpPolicy};
-pub use replay::{Attempt, Outcome, Report};
+pub use replay::{Attempt, EngineFailure, Outcome, Report};
+pub use runtime::{HostInterface, Runtime, RUNTIME_TAG};
 
 use durable_nats_sdk::error::ClientError;
 

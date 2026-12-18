@@ -105,6 +105,7 @@ fn plaintext(generation: u64) -> TokenSetPlaintext {
             }))),
         },
         refresh_token_expires_at: Some(UNIX_EPOCH + Duration::from_secs(3_000)),
+        earliest_refresh_at: None,
         granted_scope: Some(vec!["read".to_owned(), "write".to_owned()]),
         issuer: "https://issuer.example".to_owned(),
         resource: Some("https://mcp.example".to_owned()),
@@ -154,7 +155,8 @@ async fn the_custody_reader_without_a_tenant_default_cannot_seal() {
 async fn round_trips_a_token_set_through_the_local_ksm_fixture() {
     let envelope = fixture();
     let binding = binding(TENANT, CredentialPurpose::Live, 1);
-    let plaintext = plaintext(1);
+    let mut plaintext = plaintext(1);
+    plaintext.earliest_refresh_at = Some(UNIX_EPOCH + Duration::from_secs(1_999));
     let sealed = envelope.seal(&plaintext, &binding, &correlation()).await.expect("seal");
     let opened = envelope.open(&sealed, &binding, &correlation()).await.expect("open");
     assert_eq!(opened.access_token.as_str(), "access-token");
@@ -163,6 +165,7 @@ async fn round_trips_a_token_set_through_the_local_ksm_fixture() {
         Some("refresh-token")
     );
     assert_eq!(opened.access_expiry, plaintext.access_expiry);
+    assert_eq!(opened.earliest_refresh_at, plaintext.earliest_refresh_at);
     assert_eq!(
         opened.refresh_token_expires_at,
         Some(UNIX_EPOCH + Duration::from_secs(3_000))

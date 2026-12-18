@@ -10,11 +10,13 @@ use crate::constants::METRIC_EXPORT_INTERVAL;
 pub(crate) static METER_PROVIDER: OnceLock<SdkMeterProvider> = OnceLock::new();
 
 pub(crate) fn init_provider(resource: &Resource) -> anyhow::Result<SdkMeterProvider> {
+    init_provider_with_interval(resource, METRIC_EXPORT_INTERVAL)
+}
+
+pub(super) fn init_provider_with_interval(resource: &Resource, interval: Duration) -> anyhow::Result<SdkMeterProvider> {
     let exporter = MetricExporter::builder().with_http().build()?;
 
-    let reader = PeriodicReader::builder(exporter)
-        .with_interval(METRIC_EXPORT_INTERVAL)
-        .build();
+    let reader = PeriodicReader::builder(exporter).with_interval(interval).build();
 
     let provider = SdkMeterProvider::builder()
         .with_reader(reader)

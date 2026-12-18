@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+#MISE description="Build and start the persistent provider demo without opening a browser"
+set -euo pipefail
+
+cd "$MISE_PROJECT_ROOT"
+demo=devops/docker/compose/provider-demo
+compose=(docker compose -f "$demo/compose.yaml")
+"${compose[@]}" build console identity
+"${compose[@]}" build backend
+node "$demo/prepare.mjs"
+"${compose[@]}" up -d --no-build --wait --wait-timeout 120
+port="${TROGONAI_LOCAL_CONSOLE_PORT:-8444}"
+curl --ipv4 --fail --silent --show-error --noproxy '*' --cacert "$(mkcert -CAROOT)/rootCA.pem" \
+  --max-time 8 -o /dev/null "https://localhost:$port/provider-settings?view=personal"
+printf 'Provider Settings at https://localhost:%s/provider-settings?view=personal\n' "$port"

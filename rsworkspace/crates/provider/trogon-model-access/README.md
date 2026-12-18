@@ -79,6 +79,35 @@ The local integration suite uses a loopback provider. Hosted acceptance needs
 the deployed Console, a signed-in person, approved custody and a Ready host
 that records a real Bedrock completion and denies an unauthorized caller.
 
+## Serve local Responses clients
+
+Configure the [standalone LLM Gateway](../trogon-provider-gateway/README.md#run-the-standalone-llm-gateway)
+with `protocol = "responses"` in `[account]` and pin the exact model ID.
+The release, owner permission and gateway grant must each allow
+`POST /v1/responses` on the selected destination with the model SSE profile.
+Use a separate grant for Messages. Omitting `protocol` selects Messages.
+
+Post to `http://127.0.0.1:<port>/v1/responses` with the local Bearer
+credential, `Content-Type: application/json` and `Accept: text/event-stream`.
+Set `stream` to `true` and `model` to the configured ID. The gateway signs
+the original JSON bytes. Omit query parameters, browser cookies and provider
+headers. Read the stream to clean EOF to confirm relay completion.
+
+The gateway sets `x-trogonai-upstream: 1` on verified provider replies to
+native Responses requests. When the relay enables
+[native finite replies](../../../../docs/reference/connector-http-transport.md#model-sse-profile),
+inspect the HTTP status and content type before reading the body. A provider
+can return a JSON error or a completed document even when you request a stream.
+Treat the body as private. Gateway authorization and transport errors have no
+upstream marker.
+
+The Console also sends `x-trogonai-connection-sha256` to verify the selected
+account before dispatch. The optional header contains the lowercase hex
+SHA-256 digest of the operator settings `tenant_account`, `person`, `project`,
+`connection`, decimal `revision` and `model`, in that order. Prefix each UTF-8 field with its
+byte length as a big-endian 32-bit unsigned integer. The gateway checks this
+header locally and excludes it from the signed upstream request.
+
 ## Serve local Messages clients
 
 For a managed personal account without an agent Session, use
