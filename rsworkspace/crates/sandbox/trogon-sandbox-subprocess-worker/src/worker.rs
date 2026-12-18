@@ -25,6 +25,7 @@ use trogon_sandbox_protocol::{
 };
 use trogon_sandbox_subprocess_worker::WorkspaceRegistry;
 use trogon_sandbox_subprocess_worker::port_forward::PortForwardRegistry;
+use trogon_sandbox_subprocess_worker::startup::{Registries, Startup};
 
 mod constants;
 
@@ -46,25 +47,18 @@ fn any_lease() -> LeaseId {
     LeaseId::new(">")
 }
 
-/// The registries the worker's verbs read and write.
-pub struct Registries {
-    pub workspaces: WorkspaceRegistry,
-    pub port_forwards: PortForwardRegistry,
-}
-
 pub async fn run(
     client: Client,
     js: jetstream::Context,
     provider: Arc<dyn Provider>,
-    registries: Registries,
+    startup: Startup,
     cancel: CancellationToken,
     legacy_worker: Option<WorkerId>,
-    _intake_ready: tokio::sync::oneshot::Sender<()>,
 ) -> anyhow::Result<()> {
     let Registries {
         workspaces,
         port_forwards,
-    } = registries;
+    } = startup.registries;
     let kind = ProviderKind::Subprocess;
     let any = any_lease();
     let (mut lease_sub, mut cancel_sub) = if legacy_worker.is_some() {
@@ -88,7 +82,7 @@ pub async fn run(
 
     // The server must have processed every subscription before anything advertises this worker.
     confirm_subscribed(&client).await?;
-    let _ = _intake_ready.send(());
+    let _ = startup.intake_ready.send(());
 
     info!("worker ready");
 
