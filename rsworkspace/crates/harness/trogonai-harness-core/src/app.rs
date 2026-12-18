@@ -4441,7 +4441,8 @@ impl<'host> App<'host> {
             return Ok(());
         }
         match futures_executor::block_on(self.resume_selected_session()) {
-            Ok(false) => Ok(()),
+            // Not a session: Enter on the "load more" row loads the next page instead.
+            Ok(false) => futures_executor::block_on(self.load_more_session_picker()).map(|_| ()),
             Ok(true) => {
                 self.close_session_menu();
                 self.input_editor.rewrite(self.tracer, "");

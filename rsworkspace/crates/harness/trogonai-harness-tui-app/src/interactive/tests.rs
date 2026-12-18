@@ -6550,18 +6550,249 @@ pub(super) fn visible_text(bytes: &[u8]) -> String {
 /// home, bypassing the writable-session-creation machinery so a footer
 /// menu test has something real to list.
 fn seed_resumable_session(home: &Arc<MemoryPrivateDir>, id: &str, workspace_root: &str) {
-    let turn = r#"{"kind":"assistant","user":{"text":"go","images":[]},"assistant":"ok"}"#;
+    seed_resumable_session_at(home, id, workspace_root, 500, "go");
+}
+
+/// [`seed_resumable_session`] with the time it was last used and the prompt it shows in the menu.
+fn seed_resumable_session_at(
+    home: &Arc<MemoryPrivateDir>,
+    id: &str,
+    workspace_root: &str,
+    updated_at_ms: u64,
+    prompt: &str,
+) {
+    let turn = format!(r#"{{"kind":"assistant","user":{{"text":"{prompt}","images":[]}},"assistant":"ok"}}"#);
     let manifest = format!(
-        r#"{{"schema_version":2,"id":"{id}","workspace_root":"{workspace_root}","created_at_ms":100,"updated_at_ms":500,"conversation_language":"en","history_len":1,"history":[{turn}],"total_input_tokens":0,"total_output_tokens":0}}"#
+        r#"{{"schema_version":2,"id":"{id}","workspace_root":"{workspace_root}","created_at_ms":100,"updated_at_ms":{updated_at_ms},"conversation_language":"en","history_len":1,"history":[{turn}],"total_input_tokens":0,"total_output_tokens":0}}"#
     );
-    home.put_dir(trogonai_harness_types::Profile::DIR_NAME, Mode::PRIVATE_DIR)
-        .put_dir(trogonai_harness_types::Profile::SESSIONS_DIR, Mode::PRIVATE_DIR)
-        .put_dir(id, Mode::PRIVATE_DIR)
-        .put_file(
-            trogonai_harness_session::log_markers::MANIFEST_FILE,
-            manifest.into_bytes(),
-            Mode::PRIVATE_FILE,
+    // `put_dir` replaces a directory that is there, which would drop the sessions seeded before.
+    let profile = home
+        .dir(trogonai_harness_types::Profile::DIR_NAME)
+        .unwrap_or_else(|| home.put_dir(trogonai_harness_types::Profile::DIR_NAME, Mode::PRIVATE_DIR));
+    let sessions = profile
+        .dir(trogonai_harness_types::Profile::SESSIONS_DIR)
+        .unwrap_or_else(|| profile.put_dir(trogonai_harness_types::Profile::SESSIONS_DIR, Mode::PRIVATE_DIR));
+    sessions.put_dir(id, Mode::PRIVATE_DIR).put_file(
+        trogonai_harness_session::log_markers::MANIFEST_FILE,
+        manifest.into_bytes(),
+        Mode::PRIVATE_FILE,
+    );
+}
+
+/// Builds a real [`InteractiveApp`] over an in-memory host with the footer session menu's
+/// seams wired, binding the names it is given: the capturing `$output`, the `$window` of
+/// `$rows` rows, the seeded private `$home_handle`, the native `$runtime` and the `$app`.
+/// `$seed` runs against `$home_handle` before the sessions root opens, and `$launch` is the
+/// applied launch the runtime starts with.
+macro_rules! session_menu_app {
+    ($output:ident, $window:ident, $home_handle:ident, $runtime:ident, $app:ident, rows: $rows:expr, launch: $launch:expr, seed: $seed:expr) => {
+        let clock = Arc::new(FixedClock::new());
+        let timer = Arc::new(FixedTimer::on((*clock).clone()));
+        let $output = trogonai_harness_host::terminal_output::CapturingTerminalOutput::new();
+        let $window = trogonai_harness_host::terminal_window::FixedTerminalWindow::new(
+            trogonai_harness_types::WindowSize::new($rows, 80).expect("valid terminal size"),
         );
+        let $home_handle = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+        $seed;
+        let home = PrivateStore::new($home_handle.clone());
+        let migration = Arc::new(WorkspaceMigrationSettings::new(
+            home.clone(),
+            PathBuf::from("/home/test"),
+            Arc::new(MemoryFileSystem::new()),
+            StoreHost::new(
+                clock.clone(),
+                timer.clone(),
+                Arc::new(trogonai_harness_host::memory::FixedEntropy::zeroed()),
+            ),
+        ));
+        let session_store = trogonai_harness_session::store::SessionStore::new(
+            block_on(SessionsRoot::from_home(
+                $home_handle.as_ref(),
+                Path::new("/home/test"),
+                SessionOpenMode::Writable,
+            ))
+            .expect("writable in-memory sessions root"),
+            SessionWorkspaceRoot::new("/workspace").expect("workspace root"),
+            migration,
+        );
+        let interactive_files = MemoryFileSystem::new();
+        let clipboard = RecordingClipboard::default();
+        let url_opener = Arc::new(RecordingUrlOpener::new(trogonai_harness_host::LaunchOutcome::Opened));
+        let mcp_commands = McpCommands::new(Arc::new(interactive_files.clone()));
+        let skills_commands = RecordingSkills::default();
+        let credits = RecordingCredits::default();
+        let notifications = NoopNotifications;
+        let agent_stream = StubStream;
+        let context = ContextRegistry::new(Arc::new(NoopContextProvider));
+        let snapshot_discarder = Arc::new(NativeSnapshotDiscarder::default());
+        let tool_registry = builtin_registry("/managed/skills");
+        let tracer = Tracer::disabled();
+        let $runtime = NativeAppRuntimeComposition {
+            program_status: Arc::new(Mutex::default()),
+            clock: clock.as_ref(),
+            output: &$output,
+            window: &$window,
+            clock_handle: clock.clone(),
+            model_cache: Arc::new(std::sync::Mutex::new(
+                trogonai_harness_agent::model_cache_runtime::ModelCacheRuntime::new(MODELS_PATH, clock.clone()),
+            )),
+            timer: timer.clone(),
+            entropy: Arc::new(trogonai_harness_host::memory::SequentialEntropy::new()),
+            cancel: CancelToken::new(),
+            session: Arc::new(Mutex::new(SessionRuntime::new(8))),
+            session_persistence: Arc::new({
+                let mut persistence = SessionPersistence::default();
+                persistence.install_store(session_store.clone());
+                Mutex::new(persistence)
+            }),
+            session_store,
+            session_catalog_warmup: Mutex::new(None),
+            interrupted_hint: Mutex::new(None),
+            writable: Arc::new(Mutex::new(None)),
+            image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+            transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
+            clipboard: &clipboard,
+            url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
+            #[allow(clippy::arc_with_non_send_sync)]
+            mcp: Arc::new(Mutex::new(None)),
+            mcp_commands: &mcp_commands,
+            skills_commands: None,
+            credits: None,
+            model_catalog: None,
+            model_catalog_warmup: None,
+            session_commands: std::sync::Mutex::new(NativeSessionCommandState {
+                model: SettingsModel::new(DEFAULT_MODEL).expect("the default model is a name"),
+                effort: ReasoningEffort::default(),
+                fast_mode: false,
+                permission_mode: PermissionMode::Ask,
+                prompt_history_enabled: true,
+            }),
+            settings_catalog: std::sync::Mutex::new(SettingsCatalogState::default()),
+            settings_menu: std::sync::Mutex::new(SettingsMenu::default()),
+            statusline_menu: std::sync::Mutex::new(trogonai_harness_config::menu::statusline_menu()),
+            workspace_menu: std::sync::Mutex::new(DirectoryMenu::closed()),
+            mcp_menu: std::sync::Mutex::new(trogonai_harness_mcp::menu_state::State::default()),
+            mcp_menu_view: std::sync::Mutex::new(native_mcp_menu::NativeMcpMenuView::default()),
+            help_menu: std::sync::Mutex::new(trogonai_harness_commands::HelpMenu::default()),
+            usage_menu: std::sync::Mutex::new(UsageMenu::default()),
+            fork_menu: std::sync::Mutex::default(),
+            info_panel: std::sync::Mutex::default(),
+            auth_picker: std::sync::Mutex::default(),
+            usage_dashboard: None,
+            skills: std::sync::Mutex::new(trogonai_harness_skills::runtime::SkillRuntime::new()),
+            settings_store: None,
+            snapshot_discarder: Arc::clone(&snapshot_discarder),
+            auth_home: None,
+            auth_secrets: Arc::new(NoSecretStore),
+            auth_transport: Arc::new(trogonai_harness_auth::NoOAuthTransport),
+            auth_loopback: Arc::new(trogonai_harness_host::memory::ScriptedLoopback::on_port(0)),
+            mcp_seams: Rc::new(trogonai_harness_cli::ask::mcp_seams::AskMcpSeams::new(
+                $home_handle.clone(),
+                Arc::new(trogonai_harness_host::memory::OfflineTransport),
+                Arc::new(NoSecretStore),
+                clock.clone(),
+                timer.clone(),
+                Arc::new(trogonai_harness_host::memory::FixedEntropy::zeroed()),
+                "test",
+            )),
+            load_mcp_runtime: Arc::new(|_| Ok(None)),
+            mcp_on_use: Mutex::default(),
+            mcp_reload_pending: Mutex::new(None),
+            mcp_authentication_pending: Mutex::new(None),
+            mcp_startup_notice: Mutex::new(McpStartupNotice::Settled),
+            mcp_availability: Arc::default(),
+            environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
+            host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
+            files: Arc::new(interactive_files),
+            tool_registry,
+            permission_rules: Mutex::new(PermissionRuleSet::default()),
+            review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
+            workspace_root: PathBuf::from("/workspace"),
+            workspace_access: std::sync::Mutex::new(WorkspaceAccess::empty(false)),
+            file_workspace: None,
+            login_shell: Some(PathBuf::from("/bin/sh")),
+            run_queued_prompt: Arc::new(|_, _, _| Ok(())),
+            resizes: Mutex::new(None),
+            lifecycle_view: Mutex::new(HookRuntimeView::empty()),
+            lifecycle_scope: Scope::interactive("."),
+            session_hooks: session_hooks::SessionHooks::default(),
+            pending_notification_preferences: Mutex::new(None),
+            attention_queued: std::sync::atomic::AtomicBool::new(false),
+            worker: Arc::new(Mutex::new(WorkerRuntime::new())),
+            diagnostics: SessionTraceJournal::new(SessionTraceDiagnostics::new()),
+            durable_queue: Arc::new(Mutex::new(native_turn_queue::NativeTurnQueue::default())),
+            worker_cv: Arc::new(Condvar::new()),
+            worker_shutdown: Arc::new(AtomicBool::new(false)),
+            worker_join: Mutex::new(None),
+            publication: Arc::new(Mutex::new(false)),
+            publication_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            pending_finished_prompt: Arc::new(Mutex::new(None)),
+            direct_commands: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            active_turn_cancel: Arc::new(Mutex::new(None)),
+            approval_prompt: Mutex::new(ApprovalPrompt::new()),
+            question_prompt: Mutex::new(QuestionPrompt::new()),
+            input_limit_rejection: Mutex::new(RejectionNotice::new()),
+            stream: Arc::new(Mutex::new(StreamState::default())),
+            submission: Arc::new(Mutex::new(SubmissionState::default())),
+            tracer: Arc::new(Tracer::disabled()),
+            worker_started: AtomicBool::new(false),
+            launch: Mutex::new($launch),
+            handoff: Mutex::new(None),
+            upgrade: native_upgrade::Runtime::default(),
+            lifecycle_events: Arc::new(Mutex::new(Vec::new())),
+            processed_prompts: Arc::new(Mutex::new(Vec::new())),
+            historical_session_labels: RefCell::new(
+                trogonai_harness_core::app_session_runtime::HistoricalSessionLabels::new("/workspace"),
+            ),
+            frame: Mutex::new(NativeFrameState::default()),
+            managed_executions: trogonai_harness_cli::ask::run::new_managed_executions(
+                None,
+                clock.clone(),
+                timer.clone(),
+            ),
+            gateway_pool: Arc::new(trogonai_harness_host_native::HttpPool::new()),
+            provider_selection: std::sync::Mutex::new(trogonai_harness_core::app_provider_runtime::Runtime::new()),
+            render_theme: Arc::new(std::sync::Mutex::new(RenderTheme::default())),
+            startup: Arc::new(Mutex::new(None)),
+            pending_skills: Mutex::new(None),
+            pending_credential: Mutex::new(None),
+            resume_view_admission: std::sync::Mutex::new(None),
+            resume_view_refusal: std::sync::Mutex::new(None),
+        };
+
+        let mode = trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode;
+        let input = trogonai_harness_host::terminal_input::NoTerminalInput;
+        let title = trogonai_harness_host::NoTerminalTitle;
+        #[allow(unused_mut)]
+        let mut $app = InteractiveApp::init(
+            &mode,
+            &input,
+            &$output,
+            &$window,
+            &title,
+            &tracer,
+            InteractiveProviders {
+                secrets: &NoSecretStore,
+                clipboard: &clipboard,
+                devbox: None,
+                context: &context,
+                workspace_host: None,
+                workspace_executor: None,
+                mcp_commands: &mcp_commands,
+                skills_commands: &skills_commands,
+                urls: url_opener.as_ref(),
+                credits: &credits,
+                agent_stream: &agent_stream,
+                title_model: None,
+                notifications: &notifications,
+                snapshot_discarder: snapshot_discarder.as_ref(),
+                environment: &ProcessEnvironment,
+                runtime: &$runtime,
+            },
+            env!("CARGO_PKG_VERSION"),
+        )
+        .expect("a real App initializes over an in-memory host");
+    };
 }
 
 /// The footer session-resume menu, reached through a real [`App`] rather
@@ -6570,207 +6801,16 @@ fn seed_resumable_session(home: &Arc<MemoryPrivateDir>, id: &str, workspace_root
 /// session another run holds names why, and choosing it once free resumes it.
 #[test]
 fn the_session_menu_opens_moves_chooses_and_closes_through_a_real_app() {
-    let clock = Arc::new(FixedClock::new());
-    let timer = Arc::new(FixedTimer::on((*clock).clone()));
-    let output = trogonai_harness_host::terminal_output::CapturingTerminalOutput::new();
-    let window = trogonai_harness_host::terminal_window::FixedTerminalWindow::new(
-        trogonai_harness_types::WindowSize::new(24, 80).expect("valid terminal size"),
+    session_menu_app!(
+        output,
+        window,
+        home_handle,
+        runtime,
+        app,
+        rows: 24,
+        launch: AppliedInteractiveLaunch::default(),
+        seed: seed_resumable_session(&home_handle, "seeded-session", "/workspace")
     );
-    let home_handle = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-    seed_resumable_session(&home_handle, "seeded-session", "/workspace");
-    let home = PrivateStore::new(home_handle.clone());
-    let migration = Arc::new(WorkspaceMigrationSettings::new(
-        home.clone(),
-        PathBuf::from("/home/test"),
-        Arc::new(MemoryFileSystem::new()),
-        StoreHost::new(
-            clock.clone(),
-            timer.clone(),
-            Arc::new(trogonai_harness_host::memory::FixedEntropy::zeroed()),
-        ),
-    ));
-    let session_store = trogonai_harness_session::store::SessionStore::new(
-        block_on(SessionsRoot::from_home(
-            home_handle.as_ref(),
-            Path::new("/home/test"),
-            SessionOpenMode::Writable,
-        ))
-        .expect("writable in-memory sessions root"),
-        SessionWorkspaceRoot::new("/workspace").expect("workspace root"),
-        migration,
-    );
-    let interactive_files = MemoryFileSystem::new();
-    let clipboard = RecordingClipboard::default();
-    let url_opener = Arc::new(RecordingUrlOpener::new(trogonai_harness_host::LaunchOutcome::Opened));
-    let mcp_commands = McpCommands::new(Arc::new(interactive_files.clone()));
-    let skills_commands = RecordingSkills::default();
-    let credits = RecordingCredits::default();
-    let notifications = NoopNotifications;
-    let agent_stream = StubStream;
-    let context = ContextRegistry::new(Arc::new(NoopContextProvider));
-    let snapshot_discarder = Arc::new(NativeSnapshotDiscarder::default());
-    let tool_registry = builtin_registry("/managed/skills");
-    let tracer = Tracer::disabled();
-    let runtime = NativeAppRuntimeComposition {
-        program_status: Arc::new(Mutex::default()),
-        clock: clock.as_ref(),
-        output: &output,
-        window: &window,
-        clock_handle: clock.clone(),
-        model_cache: Arc::new(std::sync::Mutex::new(
-            trogonai_harness_agent::model_cache_runtime::ModelCacheRuntime::new(MODELS_PATH, clock.clone()),
-        )),
-        timer: timer.clone(),
-        entropy: Arc::new(trogonai_harness_host::memory::SequentialEntropy::new()),
-        cancel: CancelToken::new(),
-        session: Arc::new(Mutex::new(SessionRuntime::new(8))),
-        session_persistence: Arc::new({
-            let mut persistence = SessionPersistence::default();
-            persistence.install_store(session_store.clone());
-            Mutex::new(persistence)
-        }),
-        session_store,
-        session_catalog_warmup: Mutex::new(None),
-        interrupted_hint: Mutex::new(None),
-        writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
-        transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
-        clipboard: &clipboard,
-        url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
-        #[allow(clippy::arc_with_non_send_sync)]
-        mcp: Arc::new(Mutex::new(None)),
-        mcp_commands: &mcp_commands,
-        skills_commands: None,
-        credits: None,
-        model_catalog: None,
-        model_catalog_warmup: None,
-        session_commands: std::sync::Mutex::new(NativeSessionCommandState {
-            model: SettingsModel::new(DEFAULT_MODEL).expect("the default model is a name"),
-            effort: ReasoningEffort::default(),
-            fast_mode: false,
-            permission_mode: PermissionMode::Ask,
-            prompt_history_enabled: true,
-        }),
-        settings_catalog: std::sync::Mutex::new(SettingsCatalogState::default()),
-        settings_menu: std::sync::Mutex::new(SettingsMenu::default()),
-        statusline_menu: std::sync::Mutex::new(trogonai_harness_config::menu::statusline_menu()),
-        workspace_menu: std::sync::Mutex::new(DirectoryMenu::closed()),
-        mcp_menu: std::sync::Mutex::new(trogonai_harness_mcp::menu_state::State::default()),
-        mcp_menu_view: std::sync::Mutex::new(native_mcp_menu::NativeMcpMenuView::default()),
-        help_menu: std::sync::Mutex::new(trogonai_harness_commands::HelpMenu::default()),
-        usage_menu: std::sync::Mutex::new(UsageMenu::default()),
-        fork_menu: std::sync::Mutex::default(),
-        info_panel: std::sync::Mutex::default(),
-        auth_picker: std::sync::Mutex::default(),
-        usage_dashboard: None,
-        skills: std::sync::Mutex::new(trogonai_harness_skills::runtime::SkillRuntime::new()),
-        settings_store: None,
-        snapshot_discarder: Arc::clone(&snapshot_discarder),
-        auth_home: None,
-        auth_secrets: Arc::new(NoSecretStore),
-        auth_transport: Arc::new(trogonai_harness_auth::NoOAuthTransport),
-        auth_loopback: Arc::new(trogonai_harness_host::memory::ScriptedLoopback::on_port(0)),
-        mcp_seams: Rc::new(trogonai_harness_cli::ask::mcp_seams::AskMcpSeams::new(
-            home_handle.clone(),
-            Arc::new(trogonai_harness_host::memory::OfflineTransport),
-            Arc::new(NoSecretStore),
-            clock.clone(),
-            timer.clone(),
-            Arc::new(trogonai_harness_host::memory::FixedEntropy::zeroed()),
-            "test",
-        )),
-        load_mcp_runtime: Arc::new(|_| Ok(None)),
-        mcp_on_use: Mutex::default(),
-        mcp_reload_pending: Mutex::new(None),
-        mcp_authentication_pending: Mutex::new(None),
-        mcp_startup_notice: Mutex::new(McpStartupNotice::Settled),
-        mcp_availability: Arc::default(),
-        environment: Arc::new(trogonai_harness_host::MapEnvironment::new()),
-        host: trogonai_harness_host::memory::memory_host(interactive_files.clone()),
-        files: Arc::new(interactive_files),
-        tool_registry,
-        permission_rules: Mutex::new(PermissionRuleSet::default()),
-        review_endpoint: trogonai_harness_gateway::GatewayEndpoint::default(),
-        workspace_root: PathBuf::from("/workspace"),
-        workspace_access: std::sync::Mutex::new(WorkspaceAccess::empty(false)),
-        file_workspace: None,
-        login_shell: Some(PathBuf::from("/bin/sh")),
-        run_queued_prompt: Arc::new(|_, _, _| Ok(())),
-        resizes: Mutex::new(None),
-        lifecycle_view: Mutex::new(HookRuntimeView::empty()),
-        lifecycle_scope: Scope::interactive("."),
-        session_hooks: session_hooks::SessionHooks::default(),
-        pending_notification_preferences: Mutex::new(None),
-        attention_queued: std::sync::atomic::AtomicBool::new(false),
-        worker: Arc::new(Mutex::new(WorkerRuntime::new())),
-        diagnostics: SessionTraceJournal::new(SessionTraceDiagnostics::new()),
-        durable_queue: Arc::new(Mutex::new(native_turn_queue::NativeTurnQueue::default())),
-        worker_cv: Arc::new(Condvar::new()),
-        worker_shutdown: Arc::new(AtomicBool::new(false)),
-        worker_join: Mutex::new(None),
-        publication: Arc::new(Mutex::new(false)),
-        publication_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-        pending_finished_prompt: Arc::new(Mutex::new(None)),
-        direct_commands: Arc::new(Mutex::new(std::collections::HashMap::new())),
-        active_turn_cancel: Arc::new(Mutex::new(None)),
-        approval_prompt: Mutex::new(ApprovalPrompt::new()),
-        question_prompt: Mutex::new(QuestionPrompt::new()),
-        input_limit_rejection: Mutex::new(RejectionNotice::new()),
-        stream: Arc::new(Mutex::new(StreamState::default())),
-        submission: Arc::new(Mutex::new(SubmissionState::default())),
-        tracer: Arc::new(Tracer::disabled()),
-        worker_started: AtomicBool::new(false),
-        launch: Mutex::new(AppliedInteractiveLaunch::default()),
-        handoff: Mutex::new(None),
-        upgrade: native_upgrade::Runtime::default(),
-        lifecycle_events: Arc::new(Mutex::new(Vec::new())),
-        processed_prompts: Arc::new(Mutex::new(Vec::new())),
-        historical_session_labels: RefCell::new(
-            trogonai_harness_core::app_session_runtime::HistoricalSessionLabels::new("/workspace"),
-        ),
-        frame: Mutex::new(NativeFrameState::default()),
-        managed_executions: trogonai_harness_cli::ask::run::new_managed_executions(None, clock.clone(), timer.clone()),
-        gateway_pool: Arc::new(trogonai_harness_host_native::HttpPool::new()),
-        provider_selection: std::sync::Mutex::new(trogonai_harness_core::app_provider_runtime::Runtime::new()),
-        render_theme: Arc::new(std::sync::Mutex::new(RenderTheme::default())),
-        startup: Arc::new(Mutex::new(None)),
-        pending_skills: Mutex::new(None),
-        pending_credential: Mutex::new(None),
-        resume_view_admission: std::sync::Mutex::new(None),
-        resume_view_refusal: std::sync::Mutex::new(None),
-    };
-
-    let mode = trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode;
-    let input = trogonai_harness_host::terminal_input::NoTerminalInput;
-    let title = trogonai_harness_host::NoTerminalTitle;
-    let mut app = InteractiveApp::init(
-        &mode,
-        &input,
-        &output,
-        &window,
-        &title,
-        &tracer,
-        InteractiveProviders {
-            secrets: &NoSecretStore,
-            clipboard: &clipboard,
-            devbox: None,
-            context: &context,
-            workspace_host: None,
-            workspace_executor: None,
-            mcp_commands: &mcp_commands,
-            skills_commands: &skills_commands,
-            urls: url_opener.as_ref(),
-            credits: &credits,
-            agent_stream: &agent_stream,
-            title_model: None,
-            notifications: &notifications,
-            snapshot_discarder: snapshot_discarder.as_ref(),
-            environment: &ProcessEnvironment,
-            runtime: &runtime,
-        },
-        env!("CARGO_PKG_VERSION"),
-    )
-    .expect("a real App initializes over an in-memory host");
 
     block_on(app.open_session_menu(SessionListScope::AllWorkspaces, "")).expect("opening the session menu succeeds");
     {
@@ -6893,6 +6933,165 @@ fn the_session_menu_opens_moves_chooses_and_closes_through_a_real_app() {
             .contains(&"resume_selected_session"),
         "the choice goes through the typed resume path"
     );
+}
+
+/// Seeds `count` resumable sessions of the current workspace, newest last-numbered, each with a
+/// prompt of its own, plus one of another workspace the current-workspace picker must not list.
+fn seed_numbered_sessions(home: &Arc<MemoryPrivateDir>, count: u64) {
+    for number in 0..count {
+        seed_resumable_session_at(
+            home,
+            &format!("session-{number:02}"),
+            "/workspace",
+            1000 + number,
+            &format!("note-{number:02}"),
+        );
+    }
+    seed_resumable_session_at(home, "elsewhere", "/other", 5000, "other-workspace");
+}
+
+/// A launch with `--pick` opens the footer session picker for the current workspace as soon as
+/// the app starts, instead of leaving a blank session with no way to choose.
+#[test]
+fn a_pick_launch_opens_the_session_picker_at_startup() {
+    session_menu_app!(
+        output,
+        window,
+        home_handle,
+        runtime,
+        app,
+        rows: 24,
+        launch: AppliedInteractiveLaunch {
+            requested_resume: Some(trogonai_harness_core::app::LaunchResumeTarget::Pick),
+            ..AppliedInteractiveLaunch::default()
+        },
+        seed: seed_numbered_sessions(&home_handle, 3)
+    );
+
+    app.start_resumed_session_warmup();
+    {
+        let persistence = runtime.session_persistence.lock().unwrap();
+        let picker = persistence.session_picker().picker();
+        assert!(picker.is_active(), "a --pick launch must open the picker");
+        assert_eq!(
+            picker.scope(),
+            trogonai_harness_interaction::app_session_runtime::SessionPickerScope::CurrentWorkspace
+        );
+        assert_eq!(picker.load_state(), trogonai_harness_session::catalog::LoadState::Ready);
+        assert_eq!(picker.summaries().len(), 3, "only this workspace's sessions are listed");
+    }
+    assert!(
+        runtime.writable.lock().unwrap().is_none(),
+        "nothing is resumed until a session is chosen"
+    );
+    app.flush_requested_frame().expect("the footer paints");
+    let painted = output.written_text().expect("the frame is text");
+    assert!(
+        painted.contains("note-02"),
+        "the painted footer lists the sessions: {painted:?}"
+    );
+    assert!(!painted.contains("other-workspace"), "{painted:?}");
+}
+
+/// Moving down a long list keeps the selection inside the rows the footer paints, which on a
+/// short terminal are fewer than the terminal's own row count.
+#[test]
+fn the_session_picker_selection_stays_inside_the_painted_rows() {
+    session_menu_app!(
+        output,
+        window,
+        home_handle,
+        runtime,
+        app,
+        rows: 12,
+        launch: AppliedInteractiveLaunch::default(),
+        seed: seed_numbered_sessions(&home_handle, 25)
+    );
+
+    block_on(app.open_session_menu(SessionListScope::CurrentWorkspace, "")).expect("opening the session menu succeeds");
+    let painted_sessions = {
+        let persistence = runtime.session_persistence.lock().unwrap();
+        let picker = persistence.session_picker().picker();
+        assert!(picker.has_more(), "the first page does not hold every session");
+        let painted = trogonai_harness_render::footer_resume_menu::visible_navigation_items_for_terminal_rows(
+            session_menu_projection(picker, 0),
+            12,
+        );
+        assert!(
+            painted < 12,
+            "a short terminal paints fewer rows than it has: {painted}"
+        );
+        usize::from(painted) - 1
+    };
+
+    for step in 1..=picker_page_len(&runtime) {
+        assert!(app.move_session_menu(trogonai_harness_types::MenuStep::Next));
+        let persistence = runtime.session_persistence.lock().unwrap();
+        let picker = persistence.session_picker().picker();
+        let selected = picker.selected();
+        if selected >= picker.summaries().len() {
+            break;
+        }
+        assert!(
+            (picker.window_start()..picker.window_start() + painted_sessions).contains(&selected),
+            "step {step}: selection {selected} left the painted window starting at {}",
+            picker.window_start()
+        );
+    }
+}
+
+/// The number of sessions the picker's first page holds.
+fn picker_page_len(runtime: &NativeAppRuntimeComposition<'_>) -> usize {
+    runtime
+        .session_persistence
+        .lock()
+        .unwrap()
+        .session_picker()
+        .picker()
+        .summaries()
+        .len()
+}
+
+/// Enter on the picker's "load more" row loads the next page and keeps the selection on the
+/// first session it brought in.
+#[test]
+fn enter_on_the_load_more_row_loads_the_next_page() {
+    session_menu_app!(
+        output,
+        window,
+        home_handle,
+        runtime,
+        app,
+        rows: 12,
+        launch: AppliedInteractiveLaunch::default(),
+        seed: seed_numbered_sessions(&home_handle, 25)
+    );
+
+    block_on(app.open_session_menu(SessionListScope::CurrentWorkspace, "")).expect("opening the session menu succeeds");
+    let first_page = picker_page_len(&runtime);
+    assert_eq!(first_page, 10);
+    for _ in 0..first_page {
+        assert!(app.move_session_menu(trogonai_harness_types::MenuStep::Next));
+    }
+    {
+        let persistence = runtime.session_persistence.lock().unwrap();
+        let picker = persistence.session_picker().picker();
+        assert_eq!(picker.selected(), first_page, "the selection is on the load-more row");
+        assert!(picker.selected_id().is_none());
+    }
+
+    app.handle_byte(b'\r')
+        .expect("Enter on the load-more row is not an error");
+    {
+        let persistence = runtime.session_persistence.lock().unwrap();
+        let picker = persistence.session_picker().picker();
+        assert!(picker.is_active(), "loading more keeps the menu open");
+        assert!(!picker.is_loading_more());
+        assert_eq!(picker.summaries().len(), 20, "the next page is loaded");
+        assert_eq!(picker.selected(), first_page, "the selection is the first new session");
+        assert!(picker.selected_id().is_some());
+    }
+    assert!(runtime.writable.lock().unwrap().is_none(), "no session was resumed");
 }
 
 /// Resuming a saved session by id, with no cached view painted first,
