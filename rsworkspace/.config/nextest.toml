@@ -1,3 +1,6 @@
+# Wrapper scripts are experimental in nextest (0.9.98 and later).
+experimental = ["wrapper-scripts"]
+
 # CI logs show only failures; a passing test prints nothing.
 [profile.ci]
 status-level = "fail"
@@ -16,10 +19,18 @@ test-group = "board-nats"
 
 # Most Docker worker tests drive a real container engine. Rootless Podman removes containers one at a time
 # (about 0.7 s each), so at 8 concurrent tests teardowns queue past the worker's disposal and test deadlines
-# (#2815); at 4 the full suite passes on the same engine.
+# (#2815); at 4 the full suite passes on the same engine. The group caps only its own run: the engine-slot
+# wrapper also caps overlapping runs of the same user together (#2909).
 [test-groups.docker-worker-engine]
 max-threads = 4
 
 [[profile.default.overrides]]
 filter = "package(trogon-sandbox-docker-worker)"
 test-group = "docker-worker-engine"
+
+[scripts.wrapper.engine-slot]
+command = { command-line = ".config/nextest-engine-slot.sh", relative-to = "workspace-root" }
+
+[[profile.default.scripts]]
+filter = "package(trogon-sandbox-docker-worker)"
+run-wrapper = "engine-slot"
