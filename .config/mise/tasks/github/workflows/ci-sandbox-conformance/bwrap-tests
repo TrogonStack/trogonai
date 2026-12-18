@@ -34,8 +34,11 @@ root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
 cd "$root/rsworkspace"
 
 log="$(mktemp)"
-# --no-fail-fast so one failing test binary does not hide the others.
-TROGONAI_REQUIRE_BWRAP=1 cargo test --locked --no-fail-fast -p trogon-sandbox-subprocess-worker -- --nocapture 2>&1 | tee "$log"
+# --no-fail-fast so one failing test binary does not hide the others. The
+# `a_host_without_*` tests check the helper by calling it with a tool made to
+# look missing, so they print the skip line on purpose and would be counted
+# below; the Bazel run of the crate covers them.
+TROGONAI_REQUIRE_BWRAP=1 cargo test --locked --no-fail-fast -p trogon-sandbox-subprocess-worker -- --nocapture --skip a_host_without 2>&1 | tee "$log"
 
 # A skipped test passes, so count them: none may be skipped for a missing
 # tool, and the run must have passed tests.
