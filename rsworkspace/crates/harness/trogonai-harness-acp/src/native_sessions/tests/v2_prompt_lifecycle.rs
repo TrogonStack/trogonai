@@ -1549,7 +1549,7 @@ fn a_terminal_retry_of_an_image_prompt_writes_no_snapshot() {
         let (mut state, sink, backend) = journaled_connection_over(version, provider.clone(), home_over(dir.clone()));
         let image = json!([{"type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png"}]);
         // Version 1 names an operation in `_meta`; version 2 sends a key.
-        let mut send_prompt = |state: &mut ServerState<OfflineTransport>| {
+        let send_prompt = |state: &mut ServerState<OfflineTransport>| {
             let session = session_id(state);
             let mut params = json!({"sessionId": session, "prompt": image});
             match version {
