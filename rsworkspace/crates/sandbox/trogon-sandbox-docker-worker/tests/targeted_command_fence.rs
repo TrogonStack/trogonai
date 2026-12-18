@@ -303,7 +303,7 @@ async fn cancel(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires actual Docker, cached node:22, nats-server and SANDBOX_DOCKER_COMMAND_SUPERVISOR; run with --ignored"]
+#[ignore = "requires actual Docker, cached node:22 and SANDBOX_DOCKER_COMMAND_SUPERVISOR; run with --ignored"]
 async fn replaced_fence_refuses_fresh_assigned_commands_and_restart_but_preserves_exact_old_cancellation()
 -> anyhow::Result<()> {
     let supervisor = trogon_std::env::ReadEnv::var_os(&trogon_std::env::SystemEnv, "SANDBOX_DOCKER_COMMAND_SUPERVISOR")

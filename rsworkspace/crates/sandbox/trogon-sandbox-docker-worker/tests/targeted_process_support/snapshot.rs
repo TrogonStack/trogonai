@@ -2,7 +2,7 @@
 #![allow(dead_code, reason = "shared test support; every binary uses a different subset")]
 
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -11,8 +11,7 @@ use anyhow::{Context, ensure};
 use bollard::Docker;
 use bollard::models::{ContainerCreateBody, HostConfig};
 use bollard::query_parameters::{
-    CreateContainerOptionsBuilder, DownloadFromContainerOptionsBuilder, EventsOptionsBuilder,
-    RemoveContainerOptionsBuilder, RemoveImageOptionsBuilder,
+    CreateContainerOptionsBuilder, DownloadFromContainerOptionsBuilder, EventsOptionsBuilder, RemoveImageOptionsBuilder,
 };
 use futures::StreamExt;
 use sha2::{Digest as _, Sha256};
@@ -20,9 +19,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::{ArtifactType, Digest, OciArtifactRef};
-use trogon_sandbox_docker_worker::snapshot::{ROOTFS_LAYER_MEDIA_TYPE, gzip_tar};
+use trogon_sandbox_docker_worker::snapshot::ROOTFS_LAYER_MEDIA_TYPE;
 
-use crate::targeted_process_support::{IMAGE, Native, bounded, fresh_id};
+use crate::targeted_process_support::{IMAGE, Native, bounded, fresh_id, kill_then_remove};
 
 const ROOTFS_BOUND: usize = 512 * 1024 * 1024;
 const COMPRESSED_BOUND: usize = 128 * 1024 * 1024;
@@ -217,6 +216,14 @@ pub struct SnapshotFixture {
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
+/// The worker only has to gunzip the layer, so the fixture skips the product's default level, which spends about 10 s
+/// on the ~230 MB Node rootfs.
+fn gzip_fast(raw_tar: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(raw_tar).context("gzip encode the snapshot rootfs")?;
+    encoder.finish().context("finish the snapshot rootfs gzip")
+}
+
 impl SnapshotFixture {
     pub async fn prepare(docker: &Docker, native: &mut Native, owner: &str) -> anyhow::Result<Self> {
         let base_id = crate::image_support::ensure_image(docker, IMAGE)
@@ -288,18 +295,14 @@ impl SnapshotFixture {
         .await
         .context("owned snapshot export deadline")??;
         native.running(&created.id, &lease).await?;
-        docker
-            .remove_container(
-                &created.id,
-                Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-            )
+        kill_then_remove(docker, &created.id)
             .await
             .context("remove the snapshot source container")?;
         ensure!(
             native.absent(&created.id).await?,
             "exact snapshot source native absence unconfirmed"
         );
-        let compressed = tokio::task::spawn_blocking(move || gzip_tar(&raw)).await??;
+        let compressed = tokio::task::spawn_blocking(move || gzip_fast(&raw)).await??;
         ensure!(
             compressed.len() <= COMPRESSED_BOUND,
             "snapshot compressed rootfs exceeds fixture bound"
