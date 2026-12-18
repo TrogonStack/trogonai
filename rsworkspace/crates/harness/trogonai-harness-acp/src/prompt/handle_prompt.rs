@@ -61,7 +61,7 @@ use crate::prompt::context::{AcpContext, CapturedTurnPolicy};
 use crate::prompt::gateway_tools::build_gateway_tool_projection;
 use crate::prompt::history_turn::give_up_kept_turn;
 use crate::prompt::image_capture::prompt_image_snapshot_directory;
-use crate::prompt::input::{ConversationImages, PromptImagesStopped};
+use crate::prompt::input::{ConversationImages, ParsedPromptInput, PromptImagesStopped};
 use crate::prompt::mcp_bridge::AcpLiveMcpCaller;
 use crate::prompt::project_context::refresh_project_context;
 use crate::prompt::prompt_failure::{PromptInputFailure, prompt_input_failure};
@@ -686,33 +686,46 @@ fn internal_error(message: impl Into<String>) -> TerminalOutcome {
 
 #[async_trait(?Send)]
 impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for AcpPromptHandler {
-    #[expect(
-        clippy::await_holding_refcell_ref,
-        reason = "Retained for the owning runtime integration."
-    )]
     async fn handle_prompt(
         &self,
         handles: PromptHandles<Transport>,
         mut request: PromptRequest,
     ) -> Result<TerminalOutcome, PromptError> {
         // `startPrompt` read the input and snapshotted its images before it
-        // admitted the operation and journaled the input; a turn that stops
-        // before it runs lets those snapshots go.
-        let mut parsed = std::mem::take(&mut request.input);
+        // admitted the operation and journaled the input. This is the one
+        // place they are let go: whichever way the turn ends, a snapshot the
+        // turn did not retain is discarded here, so no return of
+        // `run_prompt` has to remember to.
+        let parsed = Rc::new(RefCell::new(std::mem::take(&mut request.input)));
+        let outcome = self.run_prompt(handles, request, Rc::clone(&parsed)).await;
+        let mut leftover = std::mem::take(&mut *parsed.borrow_mut());
+        leftover.discard_unretained_snapshots().await;
+        outcome
+    }
+}
+
+impl AcpPromptHandler {
+    #[expect(
+        clippy::await_holding_refcell_ref,
+        reason = "Retained for the owning runtime integration."
+    )]
+    async fn run_prompt<Transport: HttpTransport + Clone + 'static>(
+        &self,
+        handles: PromptHandles<Transport>,
+        request: PromptRequest,
+        parsed: Rc<RefCell<ParsedPromptInput>>,
+    ) -> Result<TerminalOutcome, PromptError> {
         let recorded_read_readmission = handles.session.journal.recorded_read_readmission.borrow_mut().take();
         let Some(workspace_root) = handles.workspace_root.clone() else {
-            parsed.discard_unretained_snapshots().await;
             return Err(PromptError::Unsupported);
         };
 
         if let Err(error) = handles.session.journal.worker_check() {
-            parsed.discard_unretained_snapshots().await;
             return Ok(internal_error(error.to_string()));
         }
         if crate::prompt::context_compaction::is_compaction_prompt(request.params.as_ref()) {
             // `/compact` is a message too: version 2 accepts it before the
             // compaction it asks for runs. It shows the model no images.
-            parsed.discard_unretained_snapshots().await;
             if let Err(error) = handles.lifecycle.accept(&handles, request.id.as_ref(), "/compact") {
                 return Ok(internal_error(error));
             }
@@ -741,7 +754,6 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         let rerun_id = match rerun_id {
             Ok(id) => id,
             Err(_) => {
-                parsed.discard_unretained_snapshots().await;
                 return Ok(internal_error("invalid rerun call identity"));
             }
         };
@@ -769,14 +781,17 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         // The input is read and its images are held, so nothing left can
         // refuse the message itself: from here a failure is how the turn
         // ended, which version 2 reports as idle rather than as an error.
-        if let Err(error) = handles.lifecycle.accept(&handles, request.id.as_ref(), &parsed.text) {
+        if let Err(error) = handles
+            .lifecycle
+            .accept(&handles, request.id.as_ref(), &parsed.borrow().text)
+        {
             return Ok(internal_error(error));
         }
 
         if recovered.is_none() {
             // A journaled session keeps its open turn in the journal instead,
             // and names no operations in it.
-            let kept = if parsed.continue_recovery || !handles.session.journal.is_attached() {
+            let kept = if parsed.borrow().continue_recovery || !handles.session.journal.is_attached() {
                 kept_checkpoint(&handles.session, handles.session.log.lock().await.as_ref())
             } else {
                 None
@@ -786,7 +801,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             let retried = kept
                 .as_ref()
                 .is_some_and(|kept| handles.lifecycle.is_named_in(&kept.user.operations));
-            if parsed.continue_recovery || retried {
+            if parsed.borrow().continue_recovery || retried {
                 let Some(kept) = kept else {
                     return Ok(internal_error("there is no saved turn to continue"));
                 };
@@ -802,7 +817,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         let recorded_read = match (&recorded_read_readmission, &recovered) {
             (Some(grant), Some(checkpoint))
                 if rerun_id.is_none()
-                    && parsed.continue_recovery
+                    && parsed.borrow().continue_recovery
                     && grant.matches_request(&request)
                     && grant.validate(&handles, checkpoint).await.is_ok() =>
             {
@@ -870,10 +885,9 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
                     "the saved turn requires its captured provider, model, and credential authority",
                 ));
             }
-            parsed.text.clone_from(&checkpoint.user.text);
+            parsed.borrow_mut().text.clone_from(&checkpoint.user.text);
         }
-        let fresh_output = parsed.fresh_output;
-        let parsed = std::rc::Rc::new(std::cell::RefCell::new(parsed));
+        let fresh_output = parsed.borrow().fresh_output;
         let captured = CapturedTurnPolicy::captured_from(&request);
         let permission_mode = captured.permission_mode;
 
@@ -995,7 +1009,6 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             match crate::prompt::host_tools::ActiveToolSet::for_turn(&handles, Some(&handles.subagent_provider)) {
                 Ok(active_tools) => active_tools,
                 Err(error) => {
-                    parsed.borrow_mut().discard_unretained_snapshots().await;
                     return Ok(internal_error(format!("This turn's tools are unavailable: {error}")));
                 }
             };
@@ -1124,10 +1137,13 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         // Admitted before the job is built from the prompt's text, since an
         // image that cannot be fit is replaced by a note in that text.
         let image_limits = trogonai_harness_types::ModelProfile::for_model(&model).image_limits;
-        let earlier_snapshots = if history
-            .iter()
-            .filter_map(trogonai_harness_types::HistoryTurn::user)
-            .any(|user| !user.images.is_empty())
+        // The prompt's own capture already resolved the directory; only a
+        // prompt without images resolves it again, for the earlier turns.
+        let earlier_snapshots = if !parsed.borrow().holds_snapshot_directory()
+            && history
+                .iter()
+                .filter_map(trogonai_harness_types::HistoryTurn::user)
+                .any(|user| !user.images.is_empty())
         {
             prompt_image_snapshot_directory(&handles).await.ok()
         } else {
@@ -1149,7 +1165,6 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         let prompt_images = match admitted {
             Ok(images) => images,
             Err(stopped) => {
-                parsed.borrow_mut().discard_unretained_snapshots().await;
                 return Ok(match stopped {
                     PromptImagesStopped::Unreadable(failure) => {
                         prompt_input_failure(snapshot_failure_as_input(failure))
@@ -1164,7 +1179,6 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         let authorized_image_catalog = match handles.session.runtime.borrow().snapshot_image_catalog(&prompt_images) {
             Ok(catalog) => catalog,
             Err(error) => {
-                parsed.borrow_mut().discard_unretained_snapshots().await;
                 return Ok(internal_error(format!(
                     "the conversation's images could not be catalogued: {}",
                     error.label()
