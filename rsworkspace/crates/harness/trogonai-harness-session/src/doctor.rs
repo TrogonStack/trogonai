@@ -18,7 +18,8 @@ use crate::authority::{
 };
 use crate::child_store::{ManagedChildKind, Mode, SessionChildCapability};
 use crate::conversation_storage::{
-    ConversationRead, SessionFormat, has_conversation_metadata, inspect_conversation_state, session_format,
+    AdmittedFormat, AlreadyKnown, ConversationRead, admit_session_format, has_conversation_metadata,
+    inspect_conversation_state,
 };
 use crate::discovery::{cleanup_candidate_diagnostic, compaction_growth_diagnostic};
 use crate::latest_pointer::LATEST_SESSIONS_DIR;
@@ -319,16 +320,16 @@ pub async fn inspect_session(
     // recognised by its metadata before the marker is asked for. Metadata that
     // reads as neither format is what resume refuses too.
     let conversation = PrivateStore::new(Arc::clone(session_dir));
-    match session_format(&conversation).await {
-        SessionFormat::Conversation => {
-            inspect_conversation_session(store, &conversation, session_id, diagnostics).await;
+    match admit_session_format(&conversation).await {
+        AdmittedFormat::Conversation(manifest) => {
+            inspect_conversation_session(store, &conversation, manifest, session_id, diagnostics).await;
             return;
         }
-        SessionFormat::Unreadable(error) => {
+        AdmittedFormat::Unreadable(error) => {
             report(diagnostics, session_id, read_back_issue(&ReadError::from(error), false));
             return;
         }
-        SessionFormat::Legacy => {}
+        AdmittedFormat::Legacy => {}
     }
 
     let marker = match load_authority_marker(session_dir.as_ref()).await {
@@ -360,9 +361,14 @@ pub async fn inspect_session(
 /// and whether it ends where a writer left it. A log that ends in a torn frame
 /// or a turn nobody closed, or an import that stopped part way, is what the
 /// next writable open settles, so it is reported as something to sweep.
+///
+/// `manifest` is the `session.json` text that told the caller this is a
+/// conversation session. The read takes it, and the log's stat, from here
+/// instead of asking the directory a second time.
 async fn inspect_conversation_session(
     store: &SessionStore,
     conversation: &PrivateStore,
+    manifest: String,
     session_id: &SessionId,
     diagnostics: &mut Vec<DoctorDiagnostic>,
 ) {
@@ -387,7 +393,8 @@ async fn inspect_conversation_session(
 
     inspect_managed_children(store, session_dir, session_id, diagnostics).await;
 
-    let state = match inspect_conversation_state(conversation, session_id).await {
+    let state = match inspect_conversation_state(conversation, session_id, AlreadyKnown::of(manifest, event_stat)).await
+    {
         Ok(ConversationRead::Unsettled) => {
             report(diagnostics, session_id, DoctorIssueKind::CleanupCandidate);
             return;

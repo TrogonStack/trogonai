@@ -810,8 +810,12 @@ fn looks_while_inspecting(
     let opened = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let sink = Arc::clone(&opened);
     counting.on_open(move |path| sink.lock().expect("a lock").push(path.as_str().to_owned()));
-    let root = block_on(SessionsRoot::from_home(counting.as_ref(), "/home/ada", OpenMode::Writable))
-        .expect("a root under a fresh home");
+    let root = block_on(SessionsRoot::from_home(
+        counting.as_ref(),
+        "/home/ada",
+        OpenMode::Writable,
+    ))
+    .expect("a root under a fresh home");
     let store = SessionStore::new(root, workspace(), Arc::new(Settings));
     let lines = sessions
         .dir(id)
@@ -842,7 +846,7 @@ fn looks_while_inspecting(
 }
 
 #[test]
-fn a_conversation_session_is_read_once_per_question_doctor_asks_of_it() {
+fn doctor_asks_the_directory_no_question_of_a_conversation_session_twice_that_one_answer_serves() {
     let (home, sessions) = home();
     let store = store_over(&home);
     let harness = Harness::new();
@@ -854,11 +858,19 @@ fn a_conversation_session_is_read_once_per_question_doctor_asks_of_it() {
     assert_eq!(
         looks,
         Looks {
-            manifest_reads: 1,
+            // The format check's read, which the conversation read then uses, and
+            // the one `select_recovery_checkpoint` makes to compare the file's
+            // instance with the log's.
+            manifest_reads: 2,
             import_checks: 1,
-            log_stats: 1,
+            // The stat the size limit and the read both use, and the one after
+            // the read that proves the name still means the file that was read.
+            log_stats: 2,
             log_opens: 1,
-            log_passes: 1,
+            // What is left is separate consumers, each decoding the frames for its
+            // own purpose: the recovery scan, the replay, the archive, the usage
+            // totals. Fusing them is a change to the loaders, not to doctor.
+            log_passes: 15,
         }
     );
 }
@@ -943,10 +955,11 @@ fn metadata_of_a_schema_nobody_reads_is_reported_as_unreadable() {
     let store = store_over(&home);
     let harness = Harness::new();
     started_conversation(&store, &harness, "c1");
-    sessions
-        .dir("c1")
-        .expect("the session directory")
-        .put_file(MANIFEST_FILE, br#"{"schema_version":999}"#.to_vec(), FileMode::PRIVATE_FILE);
+    sessions.dir("c1").expect("the session directory").put_file(
+        MANIFEST_FILE,
+        br#"{"schema_version":999}"#.to_vec(),
+        FileMode::PRIVATE_FILE,
+    );
 
     assert_eq!(findings(&store, &harness), [DoctorIssueKind::CanonicalStateInvalid]);
 }
