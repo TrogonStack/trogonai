@@ -56,7 +56,7 @@ impl Outcome {
 }
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && support::guest_visible_python().is_some()
+    support::bwrap().is_some() && support::guest_visible_python().is_some()
 }
 
 fn cgroup_enforcer() -> Option<ResourceEnforcer> {

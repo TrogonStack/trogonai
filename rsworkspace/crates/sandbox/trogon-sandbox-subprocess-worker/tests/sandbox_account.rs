@@ -1,6 +1,8 @@
 #![cfg(target_os = "linux")]
 //! The sandbox can look up its own account, and only its own (#2762).
 
+mod support;
+
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
@@ -55,7 +57,7 @@ fn writable_workspace() -> Result<FsPolicy, Box<dyn Error>> {
 /// Runs `probe` in a sandbox and returns the scratch workspace it wrote into,
 /// or `None` when this host has no bubblewrap.
 async fn run_probe(probe: &str, fs_policy: Option<FsPolicy>) -> Result<Option<tempfile::TempDir>, Box<dyn Error>> {
-    let Ok(bwrap) = which::which("bwrap") else {
+    let Some(bwrap) = support::bwrap() else {
         return Ok(None);
     };
     let scratch = tempfile::tempdir()?;
