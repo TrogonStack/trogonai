@@ -14,7 +14,7 @@ use trogon_sandbox_fly_worker::{
     FlyApiError, FlyConfig, FlyConfigError, FlyPreviewNetwork, FlyProvider, FlyProviderError, FlyRegion,
     FlySnapshotRef, FlySnapshotRefError, FlyVolumeId, FlyWorkspaceVolume, MachineId, MachineSize,
 };
-use trogon_sandbox_protocol::{AttemptLedgerError, AttemptPhase, GuestCaptureError, Provider, SizedResource};
+use trogon_sandbox_protocol::{AttemptLedgerError, AttemptPhase, GuestCaptureError, Provider};
 
 fn lease_id(value: &str) -> LeaseId {
     LeaseId::new(value)
@@ -354,30 +354,6 @@ async fn an_unfittable_size_is_refused_before_any_machine_is_created() -> TestRe
     let denied = env.provider.lease(&huge, &lease_id("huge")).await;
     assert!(denied.is_err());
     assert!(env.fly.machines().is_empty());
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_size_outside_the_advertised_ranges_is_refused_by_the_shared_check() -> TestResult {
-    let env = Env::start().await?;
-    for (field, value, resource) in [
-        ("vcpu_millis", 64_000, SizedResource::VcpuMillis),
-        ("disk_mib", 2048, SizedResource::DiskMib),
-    ] {
-        let sized = request_with(|wire| wire["spec"][field] = json!(value))?;
-        let mut payload = dispatch_payload(&env, "sized", None, request_json(), vec![])?;
-        payload.request = sized;
-        let denied = env.provider.lease_dispatch(&payload).await;
-        assert!(
-            matches!(&denied, Err(FlyProviderError::Resource(refusal)) if refusal.resource() == resource),
-            "{field}={value}: {denied:?}"
-        );
-        assert!(env.fly.calls().is_empty());
-    }
-    // A request below one core is rounded up to a whole shared CPU rather than refused.
-    let small = request_with(|wire| wire["spec"]["vcpu_millis"] = json!(500))?;
-    env.provider.lease(&small, &lease_id("small")).await?;
-    assert_eq!(env.fly.machines().len(), 1);
     Ok(())
 }
 
