@@ -230,7 +230,25 @@ and does not constrain replacement workers.
 - Before instantiating, the worker reads the root and compares its tag with the hash of the module it holds. A mismatch is refused with a transient error: the task is released without consuming a retry, so a worker that holds the right module can pick it up, and the journal is untouched. A failure to read the root for the check is also transient, so a resumed run is released for retry and never reported as a divergence. This is proven by the prototype.
 - A root without the tag is accepted, so runs started by other means still work. Whether that should instead be refused is an open question.
 - Only the [offline debugger](how-to/replay-a-wasm-run.md) accepts a patch. The live worker has no pin override. The debugger checks the original hash, replays the original, and compares the patch only after a matching result, reproduced failure or pending wait.
-- Worker deployment needs a module store keyed by hash so that old runs can be served by the module they started with while new runs use a new one. A hash on the root also gives versioning a place to hang the policy: finish old runs on the old module, or migrate through `version` markers when the new module is replay-compatible.
+- The operator supplies the module store and selects the bytes for each worker. A version marker preserves a recorded branch choice within a guest. It cannot authorize a different digest for a pinned run.
+
+### Roll out and roll back a guest
+
+Keep the exact guest bytes for each release in a store keyed by SHA-256.
+Retain the compatible host and its configuration alongside each guest.
+Verify the digest after retrieval, before starting the worker. Keep both
+releases available while either has runs that can resume.
+
+When rolling back, direct new starts to the prior release. Runs started
+during the rollout still need the newer guest. If a worker releases a task
+because its digest differs, read `workflow:module` on the root and restore
+capacity for that digest. Repeated delivery to the wrong worker cannot
+make progress. Leave the original pin and journal intact.
+
+Before retiring an artifact, check for pending runs that reference it,
+including suspended runs. Keep a copy for as long as retained histories
+need offline replay. Use the [release rehearsal](release-gate.md#verify-opt-in-wasm-support)
+to check recovery in both directions.
 
 ## Host choice
 
@@ -270,6 +288,7 @@ skipped by default. From `runtimes/wasm-worker`:
 ```sh
 cargo test --test live_wasm_test -- --include-ignored
 cargo test --test live_child_runs_test -- --ignored --test-threads=1
+cargo test --test guest_rollback_test -- --ignored --test-threads=1
 cargo test --test batch_limits_test -- --ignored --nocapture --test-threads=1
 ```
 
@@ -285,7 +304,15 @@ The limits run starts a server per probe and takes about eleven minutes.
 
 The SDK tests cover the header-bearing `step_with`, `sleep_with`, and `flush`, their replay and divergence, the transient error on a header mismatch, and `Terminal` rejecting without a retry.
 
-The live tests export real NATS and Connect-RPC runs and replay the captures after the server fixture is dropped.
+`live_wasm_test` and `live_child_runs_test` export real NATS and Connect-RPC runs and replay the captures after the server fixture is dropped.
+
+The [guest rollback test](../runtimes/wasm-worker/tests/guest_rollback_test.rs)
+suspends two WIT components on the same external promise over each transport.
+It delivers each resumed task to the wrong guest first. The task returns to
+pending with a new version, no charged retry and an unchanged journal. Each
+pinned guest then returns its own result. Offline replay matches the original
+bytes and rejects the other digest. The test selects workers through the SDK,
+so deployment routing still needs a separate rehearsal.
 
 The [concurrent batch test](../runtimes/wasm-worker/tests/batch_race_test.rs)
 holds two creates for the same child until each guest has sampled its own
