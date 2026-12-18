@@ -16,7 +16,7 @@ Read across each table. A person or live processor sees a view, sends a command 
 | May we ship these bytes here? | Release per candidate build request and target | [Release](delivery.md#release) | [Release review](delivery.md#views-and-processor-tests) |
 | What actually runs here? | Deployment per canonical target with increasing generations | [Deployment](delivery.md#deployment) | [Rollout console and recovery queue](delivery.md#dispatch-and-interruption) |
 | Was the command legal? | Existing product history per schedule | [Scheduler](production.md#scheduler-runtime) | [Runtime timeline](production.md#runtime-views) |
-| Where did the report come from? | Proposed application-owned ReportRun per occurrence | [Report execution](production.md#report-execution) | [Report work](production.md#runtime-views) |
+| Where did the report come from? | Application-owned ReportRun per occurrence | [Report execution](production.md#report-execution) | [Report work](production.md#runtime-views) |
 | Did a command commit? | Project journal by command ID | [Decision records](journal.md#record-forms) | [Result and checkpoint](journal.md#read-models-and-live-processor-tests) |
 | May this external call be retried? | Delivery per operation | [Delivery](journal.md#delivery) | [External work](journal.md#read-models-and-live-processor-tests) |
 | Can an object generation be reclaimed? | Object per stored generation | [Object retirement](journal.md#object-retirement) | [Retention inventory](journal.md#read-models-and-live-processor-tests) |

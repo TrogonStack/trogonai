@@ -2,6 +2,8 @@
 
 Start at the repository root with the repository toolchain, Docker and its local socket available. The test suite starts its own NATS servers. It needs no access to a shared account.
 
+[Use the dashboard](dashboard.md) for a staged release with actual [local product adapters](connect-products.md), [review commands](workflow.md) and [scheduled reports](report-live.md). The tests below can also run independently with fixture observations.
+
 ## Follow a Scheduler release
 
 ```sh
@@ -58,7 +60,7 @@ verification --incarnation "$INCARNATION" inspect
 verification --incarnation "$INCARNATION" process --limit 32
 ```
 
-A new project has position one and no outstanding proof work. Inspection folds the retained history without issuing commands. Processing can commit work from current state. Repeat the scan as needed. This is a manual processor. If the guard probe fails or the journal identity changes, stop and reconcile the store before resuming. Do not initialize a replacement to clear the error.
+A new project has position one and no outstanding proof work. Inspection folds the retained history without issuing commands. Processing can commit work from current state. Repeat the scan as needed. This is a manual processor. New accounts use a file-backed guard stream with a 60-second probe lifetime. An earlier memory-backed probe requires an operator to provision the compatible probe stream while preserving the journal and its original incarnation. If the guard probe fails or the journal identity changes, stop and reconcile the store before resuming. Do not initialize a replacement to clear the error.
 
 ## Attach evidence and deliver work
 

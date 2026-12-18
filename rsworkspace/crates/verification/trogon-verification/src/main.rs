@@ -1,3 +1,6 @@
+#[cfg(feature = "scheduler-target")]
+mod dashboard;
+
 use anyhow::{Context as _, Result, ensure};
 use clap::{Parser, Subcommand};
 use serde::Serialize;
@@ -64,6 +67,9 @@ enum Operation {
     #[cfg(feature = "scheduler-target")]
     /// Advance the Scheduler release to the next review.
     Workflow(trogon_verification::workflow::Options),
+    #[cfg(feature = "scheduler-target")]
+    /// Serve the project dashboard on the loopback interface.
+    Dashboard(dashboard::Options),
     #[cfg(feature = "scheduler-target")]
     /// Deliver or reconcile a recorded Scheduler target operation.
     Target {
@@ -183,6 +189,8 @@ async fn main() -> Result<()> {
         }
         #[cfg(feature = "scheduler-target")]
         Operation::Workflow(args) => print(trogon_verification::workflow::run(&store, project, &args).await?),
+        #[cfg(feature = "scheduler-target")]
+        Operation::Dashboard(args) => dashboard::serve(client, store, project, options.replicas, args).await,
         #[cfg(feature = "scheduler-target")]
         Operation::Target {
             root,

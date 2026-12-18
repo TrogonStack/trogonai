@@ -67,7 +67,7 @@ run_report() {
   local provider="$1" digest="$2" request="$state/$1-request.json" receipt="$state/$1.json"
   for pid in "${pids[@]}"; do kill -0 "$pid"; done
   (cd tsworkspace/packages/proto && node "$root/projects/verification-platform/integrations/schedule-report.mjs" \
-    "$app" "$provider" "$digest" "$registry_port") >"$request"
+    "$app" "$provider" "$digest" "$registry_port" "$state/$provider-comparison.json") >"$request"
   test -s "$request"
   "$bin/trogon-verification" --project "$app" report-live "$request" >"$receipt"
   jq '{schedule_id, occurrence_sequence, state: .view.state, profile: .view.spec.profile, result: .view.result_ref, cleanup: .view.cleanup_receipt, diagnostic: .view.diagnostic}' "$receipt"
@@ -75,7 +75,11 @@ run_report() {
   "$bin/trogon-verification" --project "$app" report-live "$request" | cmp - "$receipt"
   if [[ -n "${REPORT_ARCHIVE_DIR:-}" ]]; then
     mkdir -p "$REPORT_ARCHIVE_DIR"
-    (set -o noclobber; cat "$receipt" >"$REPORT_ARCHIVE_DIR/$provider.json")
+    if [[ -n "${REPORT_REHEARSAL_PORT:-}" ]]; then
+      (set -o noclobber; jq --slurpfile route "$state/$provider-comparison.json" '. + {comparison: $route[0]}' "$receipt" >"$REPORT_ARCHIVE_DIR/$provider.json")
+    else
+      (set -o noclobber; cat "$receipt" >"$REPORT_ARCHIVE_DIR/$provider.json")
+    fi
   fi
 }
 if [[ "$mode" != kubernetes ]]; then
@@ -134,4 +138,9 @@ YAML
   sleep 12
   run_report kubernetes "$container_digest"
   kubectl wait --for=delete job --all --namespace "$app" --timeout=45s
+fi
+if [[ -n "${REPORT_DASHBOARD_PORT:-}" && "$mode" == both ]]; then
+  incarnation="$("$bin/trogon-verification" --project "$app" init | jq -er .incarnation)"
+  "$bin/trogon-verification" --project "$app" --incarnation "$incarnation" dashboard --port "$REPORT_DASHBOARD_PORT" \
+    --report-receipt "$state/wasmcloud.json" --report-receipt "$state/kubernetes.json"
 fi
