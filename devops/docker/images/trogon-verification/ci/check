@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Use a local image with neither credentials nor network access.
+image="${1:?supply the local verification image}"
+docker run --rm --pull=never --read-only --network none --cap-drop ALL \
+  --security-opt no-new-privileges --entrypoint /bin/sh "$image" -euc '
+  test "$(id -u)" = 65532
+  test -x /usr/bin/test
+  test -x /usr/bin/rm
+  test "$TROGON_SCHEDULER_REQUIRE_VERIFIED_ROUTE" = true
+  trogon-verification --project smoke --replicas 3 --incarnation smoke serve-route \
+    --port 9153 --directory /run/verified --trust /etc/verification/trust --target scheduler-east --help >/dev/null
+  trogon-verification --project smoke --replicas 3 --incarnation smoke dashboard \
+    --port 9154 --runtime-directory /run/verified --scheduler-ready /run/scheduler/ready --help >/dev/null
+  t3code-scheduler --verified-route /run/verified/route.json --help >/dev/null
+  if error="$(t3code-scheduler 2>&1)"; then
+    echo "Scheduler started without --verified-route" >&2
+    exit 1
+  fi
+  case "$error" in
+    *"requires --verified-route"*) ;;
+    *) echo "Scheduler failed before checking the mandatory route" >&2; exit 1 ;;
+  esac
+  if error="$(trogon-verification --project smoke --replicas 3 --incarnation smoke serve-route \
+    --port 9153 --directory /run/verified --trust /etc/verification/trust --target scheduler-east 2>&1)"; then
+    echo "Route started without authenticated NATS" >&2
+    exit 1
+  fi
+  case "$error" in
+    *"require a replicated, authenticated TLS account"*) ;;
+    *) echo "Verifier failed before checking NATS authentication" >&2; exit 1 ;;
+  esac
+'
+echo "Verification image CLI and refusal checks passed"

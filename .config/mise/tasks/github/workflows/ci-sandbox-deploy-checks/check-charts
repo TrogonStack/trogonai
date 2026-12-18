@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Validate Board, Gateway and Sandbox Helm charts and Sandbox alert rules"
+#MISE description="Validate Board, Gateway, Verification and Sandbox Helm charts and Sandbox alert rules"
 #MISE depends=["check:board-deployment", "check:gateway-deployment"]
 set -euo pipefail
 # Lints and renders the sandbox Helm charts, then checks and unit-tests the
@@ -13,6 +13,7 @@ yq --version
 promtool --version
 
 charts_dir="$(pwd)/devops/helm/charts"
+bash "${charts_dir}/trogon-verification/ci/check"
 chart="${charts_dir}/trogon-sandbox"
 pins="${chart}/ci/pinned-images-values.yaml"
 work="$(mktemp -d)"
@@ -42,7 +43,7 @@ for sub in "${charts_dir}"/*/; do
   # The pins file keys each service's values by chart name; hand the chart its own.
   name="$(basename "${sub}")"
   case "${name}" in
-    trogonai-board|trogonai-gateway) continue ;;
+    trogonai-board|trogonai-gateway|trogon-verification) continue ;;
   esac
   yq eval ".\"${name}\" // {}" "${pins}" > "${work}/pins-${name}.yaml"
   helm lint "${sub}" --values "${work}/global.yaml" --values "${work}/pins-${name}.yaml"
