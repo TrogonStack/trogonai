@@ -1062,7 +1062,10 @@ fn unused_reserved_gap_is_consumed_and_future_control_identity_refuses() {
     let mut recovery: serde_json::Value = serde_json::from_slice(&read(&fixture, "recovery.json")).unwrap();
     recovery["component_generation"] = "instance-11".into();
     put(&fixture, "recovery.json", &serde_json::to_vec(&recovery).unwrap());
-    assert_eq!(load_result(&fixture), Err(ConversationStorageError::InvalidMetadata));
+    assert_eq!(
+        load_result(&fixture),
+        Err(ConversationStorageError::ControlRecordAheadOfLog { file: "recovery.json" })
+    );
 }
 
 #[test]
