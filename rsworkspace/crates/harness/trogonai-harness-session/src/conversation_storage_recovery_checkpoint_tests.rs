@@ -1181,6 +1181,81 @@ fn a_recovery_record_from_a_newer_log_refuses_the_resume_and_changes_nothing() {
     );
 }
 
+/// Stamps a control record with the publication instance after the log's, as
+/// a restore of the record from a newer copy would. The log's own instance is
+/// the one its recovery record carries.
+fn push_control_record_ahead(home: &Arc<MemoryPrivateDir>, name: &str) -> String {
+    let recovery: serde_json::Value =
+        serde_json::from_str(&find_file_bytes(home, RECOVERY_CHECKPOINT_FILE)).expect("the recovery record is JSON");
+    let generation = recovery["component_generation"]
+        .as_str()
+        .expect("the recovery record carries the log's publication instance");
+    let instance: u64 = generation
+        .strip_prefix("instance-")
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or_else(|| panic!("a numeric instance: {generation}"));
+    let mut value: serde_json::Value =
+        serde_json::from_str(&find_file_bytes(home, name)).expect("a control record is JSON");
+    value["component_generation"] = serde_json::Value::String(format!("instance-{}", instance + 1));
+    let ahead = serde_json::to_string(&value).expect("a control record encodes");
+    assert!(replace_memory_file(home, name, ahead.as_bytes()));
+    ahead
+}
+
+fn canonical_control_record_ahead_of_log(file: &'static str) {
+    let home = home();
+    let harness = Harness::new();
+    let id = session_with_one_turn(&home, &harness, "canonical-record-ahead");
+    assert!(
+        find_file_bytes(&home, "events.jsonl").contains("\"kind\":\"descriptor\""),
+        "the seeded log is a canonical one"
+    );
+    let record_before = push_control_record_ahead(&home, file);
+    let log_before = find_file_bytes(&home, "events.jsonl");
+
+    let store = store_over(&home, OpenMode::Writable);
+    let error = block_on(
+        store
+            .root()
+            .resume_conversation_for_write(&id, &Options::default(), &harness.host()),
+    )
+    .expect_err("a record from a newer publication is not skipped over");
+    assert!(
+        matches!(
+            &error,
+            crate::writable::SessionResumeError::Conversation(ConversationStorageError::ControlRecordAheadOfLog {
+                file: refused
+            }) if *refused == file
+        ),
+        "{error:?}"
+    );
+    assert_eq!(
+        find_file_bytes(&home, file),
+        record_before,
+        "the record is left as found"
+    );
+    assert_eq!(
+        find_file_bytes(&home, "events.jsonl"),
+        log_before,
+        "the log is left as found"
+    );
+}
+
+#[test]
+fn a_canonical_log_refuses_a_recovery_record_from_a_newer_publication_and_names_it() {
+    canonical_control_record_ahead_of_log(RECOVERY_CHECKPOINT_FILE);
+}
+
+#[test]
+fn a_canonical_log_refuses_a_manifest_from_a_newer_publication_and_names_it() {
+    canonical_control_record_ahead_of_log(MANIFEST_FILE);
+}
+
+#[test]
+fn a_canonical_log_refuses_a_permission_state_from_a_newer_publication_and_names_it() {
+    canonical_control_record_ahead_of_log(PERMISSION_STATE_FILE);
+}
+
 fn find_file_bytes(dir: &Arc<MemoryPrivateDir>, name: &str) -> String {
     fn walk(dir: &MemoryPrivateDir, name: &str) -> Option<String> {
         if let Some(bytes) = dir.read(name) {

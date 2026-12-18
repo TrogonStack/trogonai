@@ -930,7 +930,7 @@ async fn select_recovery_checkpoint(
                 if recovery_control_instance(canonical, name, &bytes, &value)?
                     .is_some_and(|instance| instance > canonical.instance)
                 {
-                    return Err(ConversationStorageError::InvalidMetadata);
+                    return Err(ConversationStorageError::ControlRecordAheadOfLog { file: name });
                 }
             }
         }
@@ -982,7 +982,9 @@ async fn select_recovery_checkpoint(
                 parsed,
             )? {
                 if instance > canonical.instance || instance > counter {
-                    return Err(ConversationStorageError::InvalidMetadata);
+                    return Err(ConversationStorageError::ControlRecordAheadOfLog {
+                        file: RECOVERY_CHECKPOINT_FILE,
+                    });
                 }
                 current = instance == canonical.instance;
             }
