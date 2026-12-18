@@ -112,6 +112,22 @@ pub struct WorkspaceFacts {
     pub duplicate_skills: BTreeMap<PathBuf, DuplicateSkill>,
     /// Where listing the skill roots stopped at the walk budget, when it did.
     pub skill_catalog_cut: Option<SkillCatalogCut>,
+    /// Where the walk for guidance files stopped at the walk budget, when it did.
+    pub walk_cut: Option<WalkCut>,
+    /// Guidance files found by walking that resolve outside the workspace
+    /// through a link, so they were not read.
+    pub outside_workspace: BTreeSet<PathBuf>,
+}
+
+/// The walk for guidance files met more entries than one run looks at, so
+/// files past where it stopped were not checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalkCut {
+    /// The workspace-relative directory being listed when the budget ran out;
+    /// `.` for the workspace root.
+    pub at: PathBuf,
+    /// The budget, in directory entries.
+    pub limit: usize,
 }
 
 /// The skill roots held more entries than one run lists, so some checks
