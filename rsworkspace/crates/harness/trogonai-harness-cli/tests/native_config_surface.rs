@@ -206,6 +206,34 @@ fn safe_get_and_list_resolve_layers_without_exposing_unknown_values_or_mutating(
 /// How to get the real shells the completion tests run.
 const INSTALL_SHELLS: &str = "run `mise run github:workflows:ci-cargo:install-test-shells` and put its bin directory (rsworkspace/target/test-shells/bin, or $TROGONAI_TEST_SHELLS_DIR/bin when that is set) on PATH";
 
+/// Set where the shells are installed first (CI runs `INSTALL_SHELLS`), so a
+/// missing shell fails the test instead of skipping it.
+const REQUIRE_SHELLS: &str = "TROGONAI_REQUIRE_TEST_SHELLS";
+
+/// Whether the real `shell` runs here. A machine without it skips the test
+/// with the reason on stderr (libtest cannot report a test as skipped from
+/// inside it), unless `REQUIRE_SHELLS` is set: there a missing shell fails.
+/// A shell that is present but does not run always fails.
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        std_env_access,
+        reason = "this test crate has no injected `Environment`; it reads the real process environment to locate its scratch directory, pass the search path to the spawned binary, or receive a variable its parent set for a child re-execution, and the read is not rerouted"
+    )
+)]
+fn shell_runs(shell: &str) -> bool {
+    match Command::new(shell).arg("--version").output() {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && std::env::var_os(REQUIRE_SHELLS).is_none() => {
+            eprintln!(
+                "skipping {shell}: not installed here ({error}); {INSTALL_SHELLS}, or set {REQUIRE_SHELLS}=1 to fail instead"
+            );
+            false
+        }
+        Err(error) => panic!("{shell} is required: {error}; {INSTALL_SHELLS}"),
+    }
+}
+
 #[test]
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
@@ -218,6 +246,9 @@ fn generated_scripts_execute_in_their_real_shells_without_a_profile() {
     let home = Home::new();
     std::fs::remove_dir(home.0.join(".trogonai-agent")).unwrap();
     for shell in ["bash", "zsh", "fish"] {
+        if !shell_runs(shell) {
+            continue;
+        }
         let script = success(home.command(&["completion", shell])).stdout;
         let path = home.0.join(format!("completion.{shell}"));
         std::fs::write(&path, script).unwrap();
@@ -275,6 +306,9 @@ fn generated_scripts_execute_in_their_real_shells_without_a_profile() {
     )
 )]
 fn fish_completes_attached_and_separate_config_assignment_values() {
+    if !shell_runs("fish") {
+        return;
+    }
     let home = Home::new();
     let path = home.0.join("completion.fish");
     std::fs::write(&path, success(home.command(&["completion", "fish"])).stdout).unwrap();
