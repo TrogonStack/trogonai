@@ -2,16 +2,19 @@
 
 use std::sync::{Arc, Mutex};
 
-use trogonai_harness_core::app_bootstrap_runtime::CapabilityProviders;
+use trogonai_harness_core::app::LaunchResumeTarget;
+use trogonai_harness_core::app_bootstrap_runtime::{BootstrapApplication, CapabilityProviders};
 use trogonai_harness_core::app_session_runtime::ResumeViewSurface;
 use trogonai_harness_host::memory::{FixedClock, FixedEntropy, FixedTimer};
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::secrets::NoSecretStore;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{CancelToken, Mode};
+use trogonai_harness_interaction::app_session_runtime::ResumeViewStage;
 use trogonai_harness_mcp::elicitation::Capabilities as ElicitationCapabilities;
 use trogonai_harness_mcp::server_runtime::runtime::McpTransportRuntime as McpRuntime;
 use trogonai_harness_render::facade::RenderTheme;
+use trogonai_harness_render::transcript_blocks::TranscriptEntry;
 use trogonai_harness_render::transcript_runtime::TranscriptRuntime;
 
 use super::{NativeBootstrapProviders, TranscriptResumeSurface};
@@ -130,4 +133,25 @@ fn required_servers_keep_the_startup_failure_barrier() {
             );
         }
     }
+}
+
+#[test]
+fn a_refused_resume_view_admission_is_reported_at_startup_not_taken_for_a_missing_view() {
+    super::super::tests::with_native_writable_tool_result_runtime(|runtime| {
+        drop(runtime.writable.lock().unwrap().take());
+        runtime.launch.lock().unwrap().requested_resume = Some(LaunchResumeTarget::Id("no-such-session".to_owned()));
+        let mut app = super::NativeBootstrapApplication::for_pending_skills_poll(runtime, env!("CARGO_PKG_VERSION"));
+
+        let stage = futures_executor::block_on(app.stage_requested_resume_view());
+
+        assert!(
+            matches!(stage, ResumeViewStage::None),
+            "a refused session has no view to stage"
+        );
+        assert!(runtime.resume_view_admission.lock().unwrap().is_none());
+        let reported = runtime.transcript.lock().unwrap().entries().iter().any(|entry| {
+            matches!(entry, TranscriptEntry::SemanticNotice { body, .. } if body.contains("Could not read the saved session"))
+        });
+        assert!(reported, "the admission refusal must be visible, not dropped");
+    });
 }
