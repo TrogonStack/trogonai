@@ -981,7 +981,7 @@ async fn select_recovery_checkpoint(
                 bytes.as_deref().ok_or(ConversationStorageError::InvalidMetadata)?,
                 parsed,
             )? {
-                if instance > canonical.instance || instance > counter {
+                if instance > canonical.instance {
                     return Err(ConversationStorageError::ControlRecordAheadOfLog {
                         file: RECOVERY_CHECKPOINT_FILE,
                     });
