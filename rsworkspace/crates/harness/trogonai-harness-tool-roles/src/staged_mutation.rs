@@ -976,6 +976,16 @@ fn not_applied(error: StagedMutationError) -> ToolError {
     }
 }
 
+/// A component failed before it had a write accepted for staging, so it wrote
+/// nothing. Keeps its own error text; a denial or cancellation is already a
+/// definite answer and passes through.
+fn component_not_applied(error: ToolError) -> ToolError {
+    match error {
+        ToolError::Failed(message) => ToolError::Failed(format!("file mutation not applied: {message}")),
+        error => error,
+    }
+}
+
 fn indeterminate(error: impl std::fmt::Display) -> ToolError {
     ToolError::Failed(format!(
         "file mutation outcome is indeterminate: {error}; inspect target before a new call"
@@ -983,21 +993,14 @@ fn indeterminate(error: impl std::fmt::Display) -> ToolError {
 }
 
 impl StagedFileMutation {
-    /// Whether a component that failed did so because the file changed after
-    /// the commit started, before it staged any write.
+    /// Whether the file changed after the commit started, which is why a
+    /// component that never staged a write failed.
     ///
-    /// A component reaches the file only through a staged write, so one that
-    /// never had a write accepted wrote nothing, and the failure is a definite
-    /// refusal, not an indeterminate outcome. It is the file changing when the
-    /// component's staging was refused over it, or when the preview no longer
-    /// holds now (an edit whose `old_string` was removed fails in the component
-    /// before it stages anything).
-    async fn refused_before_writing(&self, started: &StagedCommit) -> bool {
-        let approval = started.approval();
-        if approval.write_staged() {
-            return false;
-        }
-        if approval.refused_changed() {
+    /// It is the file changing when the component's staging was refused over
+    /// it, or when the preview no longer holds now (an edit whose `old_string`
+    /// was removed fails in the component before it stages anything).
+    async fn changed_since_preview(&self, started: &StagedCommit) -> bool {
+        if started.approval().refused_changed() {
             return true;
         }
         // Taken out for the walk, as `commit` does, so no borrow is held
@@ -1075,9 +1078,19 @@ impl RetainedFileMutation for StagedFileMutation {
             futures_util::future::Either::Left((outcome, _)) => outcome,
             futures_util::future::Either::Right(((), _)) => return Err(ToolError::Cancelled),
         };
-        if outcome.is_err() && self.refused_before_writing(&started).await {
-            return Err(not_applied(StagedMutationError::Stale));
-        }
+        // A component reaches the file only through a write accepted for
+        // staging, so one that failed without any wrote nothing: a definite
+        // failure, not an indeterminate outcome.
+        let outcome = match outcome {
+            Err(error) if !started.approval().write_staged() => {
+                return Err(if self.changed_since_preview(&started).await {
+                    not_applied(StagedMutationError::Stale)
+                } else {
+                    component_not_applied(crate::tool_adapter::tool_error(error))
+                });
+            }
+            outcome => outcome,
+        };
         started.still_live(&self.authority).map_err(indeterminate)?;
         match outcome {
             Ok(outcome) => Ok(crate::tool_adapter::tool_outcome(outcome)),
