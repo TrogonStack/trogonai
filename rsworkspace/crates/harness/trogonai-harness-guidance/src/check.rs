@@ -62,6 +62,12 @@ pub enum Code {
     /// The skill roots hold more entries than one run lists, so some skills
     /// or duplicate names went unchecked.
     IncompleteSkillCheck,
+    /// The workspace holds more entries than one run walks, so guidance files
+    /// past where the walk stopped went unchecked.
+    IncompleteGuidanceCheck,
+    /// A guidance file found by walking that links out of the workspace, so
+    /// lint did not read it.
+    OutsideWorkspace,
 }
 
 impl Code {
@@ -81,6 +87,8 @@ impl Code {
             Self::UnreadSkill => "unread-skill",
             Self::DuplicateSkill => "duplicate-skill",
             Self::IncompleteSkillCheck => "incomplete-skill-check",
+            Self::IncompleteGuidanceCheck => "incomplete-guidance-check",
+            Self::OutsideWorkspace => "outside-workspace",
         }
     }
 
@@ -93,13 +101,15 @@ impl Code {
             | Self::MissingCargoPackage
             | Self::InstructionTruncated
             | Self::InvalidSkill
-            | Self::IncompleteSkillCheck => Severity::Error,
+            | Self::IncompleteSkillCheck
+            | Self::IncompleteGuidanceCheck => Severity::Error,
             Self::MissingPath
             | Self::LockfileConflict
             | Self::ConflictingInstructions
             | Self::UnreadInstructions
             | Self::UnreadSkill
-            | Self::DuplicateSkill => Severity::Warning,
+            | Self::DuplicateSkill
+            | Self::OutsideWorkspace => Severity::Warning,
         }
     }
 }
@@ -253,6 +263,8 @@ pub fn lint(documents: &[Document], facts: &WorkspaceFacts, options: Options) ->
 
     conflict_findings(&claims, &mut findings);
     catalog_cut_finding(facts, &mut findings);
+    walk_cut_finding(facts, &mut findings);
+    outside_findings(facts, &mut findings);
     findings.sort();
     findings.dedup();
     summaries.sort_by(|a, b| a.path.cmp(&b.path));
@@ -442,6 +454,41 @@ fn catalog_cut_finding(facts: &WorkspaceFacts, findings: &mut Vec<Finding>) {
         ),
         hint: Some(hint.to_owned()),
     });
+}
+
+/// A run whose walk stopped early cannot pass as if it had checked every file.
+fn walk_cut_finding(facts: &WorkspaceFacts, findings: &mut Vec<Finding>) {
+    let Some(cut) = &facts.walk_cut else {
+        return;
+    };
+    findings.push(Finding {
+        path: cut.at.clone(),
+        at: Position { line: 1, column: 1 },
+        code: Code::IncompleteGuidanceCheck,
+        message: format!(
+            "the workspace holds more than {} entries, the most one run walks; guidance files from here on were not checked",
+            cut.limit
+        ),
+        hint: Some(
+            "ignore large generated directories in `.gitignore`, or lint the rest by naming their directories"
+                .to_owned(),
+        ),
+    });
+}
+
+fn outside_findings(facts: &WorkspaceFacts, findings: &mut Vec<Finding>) {
+    for path in &facts.outside_workspace {
+        findings.push(Finding {
+            path: path.clone(),
+            at: Position { line: 1, column: 1 },
+            code: Code::OutsideWorkspace,
+            message: "this file links out of the workspace, so lint did not read it".to_owned(),
+            hint: Some(
+                "the agent does not load an instruction file that links out of its directory either; copy the file into the workspace"
+                    .to_owned(),
+            ),
+        });
+    }
 }
 
 /// `text` with control characters written as `\u{..}` escapes.
