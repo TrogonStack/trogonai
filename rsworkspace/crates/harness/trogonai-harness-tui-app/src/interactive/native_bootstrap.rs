@@ -9,8 +9,8 @@ use async_trait::async_trait;
 use trogonai_harness_agent::startup_skills::{LoadedSkills, load_skills};
 use trogonai_harness_agent::startup_state::StartupState;
 use trogonai_harness_auth::StoredKeyReadStatus;
-use trogonai_harness_core::app::LaunchResumeTarget;
 use trogonai_harness_core::app::{App as InteractiveApp, AppRuntimeComposition};
+use trogonai_harness_core::app::{LaunchResumeTarget, SessionResumeError};
 use trogonai_harness_core::app_bootstrap_runtime::{
     AppBootstrapRuntime, BootstrapApplication, BootstrapConfig, CapabilityProviders, PromptHistoryStartup,
     stored_key_unavailable_notice,
@@ -29,7 +29,7 @@ use trogonai_harness_session::ResumeTarget;
 use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_skills::roots::ROOT_POLICY;
 use trogonai_harness_types::SessionId;
-use trogonai_harness_types::{ModelId, SemanticNotice};
+use trogonai_harness_types::{ModelId, NoticeTone, SemanticNotice};
 use trogonai_harness_workspace::record_tape::{TapeStartupDestination, TapeStartupInput, tape_startup_policy};
 
 use super::{INTERACTIVE_ELICITATION, NativeAppRuntimeComposition, StartupCredentialOutcome};
@@ -458,15 +458,24 @@ impl BootstrapApplication<Option<McpRuntime>> for NativeBootstrapApplication<'_,
             cancel: &self.runtime.cancel,
             tracer: &self.runtime.tracer,
         };
-        let Some(admission) = self
-            .runtime
-            .session_store
-            .admit_resume_view(&target, &host)
-            .await
-            .ok()
-            .flatten()
-        else {
-            return ResumeViewStage::None;
+        let admission = match self.runtime.session_store.admit_resume_view(&target, &host).await {
+            Ok(Some(admission)) => admission,
+            // The project has never had a session: nothing to paint, and nothing to report.
+            Ok(None) => return ResumeViewStage::None,
+            Err(error) => {
+                // No view is ordinary and the resume rebuilds one; a refusal or a read
+                // failure is not, and the person is told here rather than left to find a
+                // blank screen. The resume that follows reports its own outcome.
+                let failure = SessionResumeError::from(error);
+                if !failure.is_nothing_saved() {
+                    let _ = self.write_startup_notice(SemanticNotice::new(
+                        "resume",
+                        NoticeTone::Error,
+                        format!("Could not read the saved session: {failure}."),
+                    ));
+                }
+                return ResumeViewStage::None;
+            }
         };
         let (rows, cols) = self
             .runtime
