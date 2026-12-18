@@ -649,7 +649,23 @@ struct EnvelopeEvidence {
     read_projection: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    static FRAME_PARSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many frames this thread has parsed, for a test that holds a reader to
+/// reading each frame once. Every per-line parse of a log goes through
+/// [`envelope_evidence`], so the count is the number of times a log's lines
+/// were read as JSON.
+#[cfg(test)]
+pub(crate) fn frame_parses() -> u64 {
+    FRAME_PARSES.with(std::cell::Cell::get)
+}
+
 fn envelope_evidence(text: &str) -> Result<EnvelopeEvidence, crate::conversation_event::ConversationEventError> {
+    #[cfg(test)]
+    FRAME_PARSES.with(|count| count.set(count.get() + 1));
     if text.len() > crate::event_log::EVENT_FRAME_MAX_BYTES {
         return Err(invalid());
     }

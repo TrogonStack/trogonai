@@ -35,13 +35,16 @@ The SDKs cannot stop nondeterministic code from running, but they detect the con
 | Unconsumed journal | Code that returns while stored children remain past its last call, such as an early return under new code. Not checked when a context call failed transiently, and the attempt is then released instead of settled | Nondeterminism error, handled like an identity mismatch |
 | Interrupted effects | A function registered as not idempotent whose previous attempt started and left no outcome | Interrupted error delivered to the caller instead of a second execution |
 | Versioning | Code changes made safe through `ctx.version` | Old runs keep the old branch; new runs take the new one |
-| Replay debugger | Divergence, new effects, or a different result when current code is replayed against a stored run | A report, without writing anything |
+| Replay debugger | Divergence, new effects, or a different result when current code is replayed against a stored run | A report without SDK writes to the journal |
 
 ## What is not checked
 
-These are the gaps a sandbox would close and the SDKs cannot:
+Native SDK replay runs application code in an ordinary process. The SDK
+can replay calls through `ctx`, but a helper can still open a file, read
+the clock or send a request directly, even during a replay. Other limits
+depend on what the journal records.
 
-- Effects performed directly in the body are invisible at run time. The lint only sees calls written in the body itself: it does not follow helper functions, resolve aliases, or see effects reached through a library.
+- The lint only sees calls written in the body itself. It cannot follow helpers, resolve aliases or see effects reached through a library.
 - Divergence that changes only plain computation in the body, without changing which calls are made or their arguments, is not detected. The function returns a different result and nothing flags it.
 - Children written before the argument check existed carry no digest and are only checked for identity.
 - Identity covers the function name and the timer kind, not the code itself. A step whose implementation changed keeps returning its stored outcome, which is usually what you want, but it is not a check.
@@ -59,17 +62,36 @@ The command-line linters exit 0 by default; `--strict` fails on any finding, for
 
 Run the replay debugger against production runs before deploying a change to a workflow body; together with the lint it is the closest thing to enforcement available in the language SDKs.
 
-## Enforced determinism
+## When to opt into the Wasm worker
 
-Enforcement means the runtime makes nondeterminism impossible rather than detectable. It needs control over everything the code can reach, which a library running inside an ordinary Rust, TypeScript, Python, or BEAM process does not have.
+Use the [Wasm prototype](wasm-runtime.md) when a workflow can express all
+its effects through the [`worker` world](../runtimes/wasm-worker/wit/worker.wit).
+It shares the engine and task protocol with native workers. The live host
+provides no WASI, filesystem, environment, raw sockets or debug imports.
+Existing core modules use the separate `durable` interface. A guest that
+requires an unavailable import fails to instantiate.
 
-The prototype in [`runtimes/wasm-worker`](../runtimes/wasm-worker) runs workflow code compiled to WebAssembly in a sandbox whose only host imports are journaled operations. Code that imports anything else cannot be instantiated. The runtime also canonicalizes NaNs and disables relaxed SIMD and threads.
+Wasmtime starts each attempt in a fresh store, canonicalizes NaNs and
+disables relaxed SIMD and threads. The host journals steps, timers, HTTP,
+child calls, waits and version decisions through the Rust SDK. It batches
+clock and random values into the next child or flush marker and records
+the final batch with a successful result. A crash before a flush can
+discard values that have had no durable effect.
 
-The runtime is a new worker kind on top of the existing engine, not a replacement for it:
+The boundary ends at the host. A native child can perform direct I/O, and
+a provider can accept a write before the worker records the reply. Use a
+[stable key and provider lookup](wasm-runtime.md#recover-an-interrupted-http-request)
+to reconcile an interrupted write. Replay alone cannot establish its outcome.
 
-- It speaks the same protocol as the language SDKs, so the server, the promise and task model, and the existing SDKs are unchanged.
-- Coarse host calls (HTTP, child functions, sleep, external promises) map onto the journal as child promises, with the identity and interrupted rules from [`replay-semantics.md`](./replay-semantics.md).
-- Fine-grained host calls (clock reads, random numbers) are batched into the next coarse child's param headers. The implemented mapping and its test coverage are in [`wasm-runtime.md`](./wasm-runtime.md).
-- Each run is pinned to the hash of its module, so versioning and patched replay can tell which code produced a journal.
+Treat support as specific to a tested guest, host and deployment.
+`WasmWorker::start` pins the exact guest bytes in `workflow:module`. A
+different guest releases the task, but the prototype accepts unpinned roots
+and leaves module distribution to the operator. Native and Wasm journals
+can assign different positions to the same operations. Sharing the protocol
+does not establish that another worker kind can resume a run.
 
-Language SDK workers still depend on developer discipline backed by detection. The Wasm worker restricts what guests can reach, but its replay tail, patched-module reporting, wait identity, and upgrade questions remain documented in [`wasm-runtime.md`](./wasm-runtime.md#open-questions).
+Fuel per attempt and the size of each linear memory are hard limits. A
+breach or guest trap rejects the run and preserves earlier children. These
+limits do not bound total process memory or host I/O time. Wasmtime upgrades
+can change fuel costs. Require [release evidence](release-gate.md#verify-opt-in-wasm-support)
+for retained runs, replacement and rollback before claiming compatibility.

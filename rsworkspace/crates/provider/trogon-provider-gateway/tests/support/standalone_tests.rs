@@ -1,6 +1,6 @@
 //! Exercise the shipped binary with independent TLS history and relay peers.
 use super::*;
-use async_nats::jetstream::{self, kv};
+use async_nats::jetstream;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand_core::{OsRng, RngCore as _};
 use sha2::{Digest as _, Sha256};
@@ -11,128 +11,56 @@ use tokio_rustls::{
     TlsAcceptor,
     rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer},
 };
-use trogon_connector_control::{connection_grants::ConnectionGrantEvent, connections::ConnectionEvent};
-use trogon_decider::{EventEncode as _, EventType as _};
-use trogon_decider_nats::{StreamSubject, append_stream};
-use trogon_decider_runtime::{Event, EventId, Headers};
+use trogon_model_access::provider_connection::validation::session::oauth::PersonalProtocol;
 use trogon_nats::{NatsConfig, test_support::TlsTestServer};
 use trogon_secrets_client::TenantAccount;
 use trogon_std::env::InMemoryEnv;
-use trogonai_proto::connections::{connections::v1alpha1 as connections, grants::v1alpha1 as grants};
 use zeroize::Zeroizing;
 
-const CONNECTION: &str = "connections.project.personal";
-const GRANT: &str = "grants.project.grant";
+#[path = "standalone_telemetry.rs"]
+mod telemetry;
+#[path = "../../src/test_gateway_history.rs"]
+mod test_gateway_history;
+const RESPONSE_REQUEST: &str = r#" {"model":"gpt-6.3-astra","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"store":false,"stream":true,"future":1.00} "#;
+const RESPONSE_STREAM: &str =
+    "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n";
 const MESSAGE: &str =
     r#"{"model":"claude-sonnet-4-6","max_tokens":10,"messages":[{"role":"user","content":"Hello"}],"stream":true}"#;
 const COUNT: &str = r#"{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"Hello"}]}"#;
 const TOKENS: &str = r#"{ "input_tokens": 9 }"#;
 const STREAM: &str = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
 
-async fn append(js: &jetstream::Context, subject: &str, name: &str, content: Vec<u8>) {
-    let event = Event {
-        id: EventId::new(uuid::Uuid::new_v4()),
-        r#type: name.to_owned(),
-        content,
-        headers: Headers::new(),
-    };
-    append_stream(js, StreamSubject::new(subject).unwrap(), None, &[event])
-        .await
-        .unwrap();
+fn exchanges(protocol: PersonalProtocol) -> &'static [(&'static str, &'static str, &'static str, &'static str)] {
+    match protocol {
+        PersonalProtocol::Responses => &[("/v1/responses", RESPONSE_REQUEST, "text/event-stream", RESPONSE_STREAM)],
+        PersonalProtocol::Messages => &[
+            ("/v1/messages", MESSAGE, "text/event-stream", STREAM),
+            ("/v1/messages/count_tokens", COUNT, "application/json", TOKENS),
+        ],
+    }
 }
 
-async fn histories(js: &jetstream::Context, tenant: &TenantAccount, seed: [u8; 32], origin: &str) -> ConnectionEvent {
-    for (name, prefixes) in [
-        ("ACCOUNTS", vec!["connections.>", "apps.>", "catalog.>"]),
-        ("GRANTS", vec!["grants.>"]),
-    ] {
-        js.create_stream(jetstream::stream::Config {
-            name: name.into(),
-            subjects: prefixes.into_iter().map(String::from).collect(),
-            allow_atomic_publish: true,
-            deny_delete: true,
-            deny_purge: true,
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    }
-    for bucket in ["ACCOUNTS_SNAPSHOTS", "PROJECTIONS", "GRANT_SNAPSHOTS"] {
-        js.create_key_value(kv::Config {
-            bucket: bucket.into(),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    }
-    let (connection, mut grant) = trogon_model_access::test_gateway::test_histories(tenant, seed);
-    grant
-        .terms
-        .get_or_insert_default()
-        .proxy_binding
-        .get_or_insert_default()
-        .relay_origin = origin.to_owned();
-    let reserved = connections::ConnectionReserved {
-        connection_id: connection.id.clone(),
-        resource_parent: connection.resource_parent.clone(),
-        owner: connection.owner,
-        connector_release_ref: connection.connector_release_ref,
-        provider_app_ref: connection.provider_app_ref,
-    };
-    let active = connections::ConnectionActivated {
-        connection_id: connection.id.clone(),
-        resource_parent: connection.resource_parent.clone(),
-        configuration: connection.configuration,
-        authorization: connection.authorization,
-        ..Default::default()
-    };
-    for event in [
-        connections::connection_event::Event::Reserved(Box::new(reserved)),
-        connections::connection_event::Event::Activated(Box::new(active)),
-    ] {
-        let wire = ConnectionEvent(connections::ConnectionEvent { event: Some(event) });
-        append(js, CONNECTION, wire.event_type().unwrap(), wire.encode().unwrap()).await;
-    }
-    let prepared = grants::ConnectionGrantPrepared {
-        grant_id: grant.grant_id.clone(),
-        resource_parent: grant.resource_parent.clone(),
-        terms: grant.terms,
-    };
-    let activated = grants::ConnectionGrantActivated {
-        grant_id: grant.grant_id,
-        resource_parent: grant.resource_parent,
-    };
-    for event in [
-        grants::connection_grant_event::Event::Prepared(Box::new(prepared)),
-        grants::connection_grant_event::Event::Activated(Box::new(activated)),
-    ] {
-        let wire = ConnectionGrantEvent(grants::ConnectionGrantEvent { event: Some(event) });
-        append(js, GRANT, wire.event_type().unwrap(), wire.encode().unwrap()).await;
-    }
-    let revoked = connections::ConnectionRevoked {
-        connection_id: connection.id,
-        resource_parent: connection.resource_parent,
-        trigger: connections::RevocationTrigger::Disconnect.into(),
-    };
-    ConnectionEvent(connections::ConnectionEvent {
-        event: Some(connections::connection_event::Event::Revoked(Box::new(revoked))),
-    })
-}
-
-async fn relay(listener: TcpListener, tls: TlsAcceptor) {
-    for (suffix, payload, mime, response) in [
-        ("", MESSAGE, "text/event-stream", STREAM),
-        ("/count_tokens", COUNT, "application/json", TOKENS),
-    ] {
+async fn relay(listener: TcpListener, tls: TlsAcceptor, protocol: PersonalProtocol) {
+    let calls = exchanges(protocol).iter().chain(
+        exchanges(protocol)
+            .iter()
+            .filter(|_| protocol == PersonalProtocol::Responses),
+    );
+    for &(path, payload, mime, response) in calls {
         let mut socket = BufReader::new(tls.accept(listener.accept().await.unwrap().0).await.unwrap());
         let mut headers = String::new();
         while !headers.ends_with("\r\n\r\n") {
             assert!(headers.len() < 16384 && socket.read_line(&mut headers).await.unwrap() > 0);
         }
         let headers = headers.to_lowercase();
-        assert!(headers.starts_with(&format!("post /v1/connection-proxy/v1/messages{suffix} http/1.1\r\n")));
+        assert!(headers.starts_with(&format!("post /v1/connection-proxy{path} http/1.1\r\n")));
         assert!(headers.contains("\r\nsignature:"));
         assert!(!headers.contains("authorization:") && !headers.contains("x-api-key:"));
+        assert!(!headers.contains("x-trogonai-connection-sha256"));
+        if protocol == PersonalProtocol::Responses {
+            assert!(!headers.contains("anthropic-"));
+            assert!(headers.contains("\r\naccept: text/event-stream\r\n"));
+        }
         let mut body = vec![0; payload.len()];
         socket.read_exact(&mut body).await.unwrap();
         assert_eq!(body, payload.as_bytes());
@@ -145,7 +73,11 @@ async fn relay(listener: TcpListener, tls: TlsAcceptor) {
 async fn standalone_binary_replays_grant_signs_native_requests_and_exits_on_disconnect() {
     timeout(
         Duration::from_secs(60),
-        smoke(env!("CARGO_BIN_EXE_trogonai-llm-gateway"), "serve"),
+        smoke(
+            env!("CARGO_BIN_EXE_trogonai-llm-gateway"),
+            "serve",
+            PersonalProtocol::Messages,
+        ),
     )
     .await
     .unwrap();
@@ -155,7 +87,11 @@ async fn standalone_binary_replays_grant_signs_native_requests_and_exits_on_disc
 async fn standalone_binary_compatibility_command_serves_the_same_gateway() {
     timeout(
         Duration::from_secs(60),
-        smoke(env!("CARGO_BIN_EXE_trogon-provider-gateway"), "serve-llm"),
+        smoke(
+            env!("CARGO_BIN_EXE_trogon-provider-gateway"),
+            "serve-llm",
+            PersonalProtocol::Messages,
+        ),
     )
     .await
     .unwrap();
@@ -191,7 +127,21 @@ async fn standalone_binary_requires_serve_and_settings_and_excludes_operator_com
     );
 }
 
-async fn smoke(binary: &str, subcommand: &str) {
+#[tokio::test]
+async fn standalone_binary_replays_responses_grant_and_pins_the_console_connection() {
+    timeout(
+        Duration::from_secs(60),
+        smoke(
+            env!("CARGO_BIN_EXE_trogonai-llm-gateway"),
+            "serve",
+            PersonalProtocol::Responses,
+        ),
+    )
+    .await
+    .unwrap();
+}
+
+async fn smoke(binary: &str, subcommand: &str, protocol: PersonalProtocol) {
     trogon_std::tls::install_default_crypto_provider();
     let broker = TlsTestServer::start_jetstream_verifying_clients().await;
     let env = InMemoryEnv::new();
@@ -234,14 +184,19 @@ async fn smoke(binary: &str, subcommand: &str) {
             PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der()).into(),
         )
         .unwrap();
-    let peer = tokio::spawn(relay(listener, TlsAcceptor::from(Arc::new(tls))));
-    let disconnect = histories(&js, &tenant, *seed, &origin).await;
+    let peer = tokio::spawn(relay(listener, TlsAcceptor::from(Arc::new(tls)), protocol));
+    let (connection, grant) = trogon_model_access::test_gateway::test_histories(&tenant, *seed, protocol);
+    let disconnect = test_gateway_history::persist(&js, connection, grant, &origin).await;
     let address = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
     let policy = dir.path().join("gateway.toml");
     let expires = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() + 90;
     let port = address.port();
     let seed_path = seed_file.display();
     let root = cert.cert.pem();
+    let (model, protocol_setting) = match protocol {
+        PersonalProtocol::Messages => ("claude-sonnet-4-6", ""),
+        PersonalProtocol::Responses => ("gpt-6.3-astra", r#"protocol = "responses""#),
+    };
     std::fs::write(
         &policy,
         format!(
@@ -263,7 +218,8 @@ grant = "grant"
 relay_origin = "{origin}"
 relay_ca_pem = """{root}"""
 upstream_host = "api.example.invalid"
-model = "claude-sonnet-4-6"
+model = "{model}"
+{protocol_setting}
 [history]
 grants_stream = "GRANTS"
 grants_snapshots = "GRANT_SNAPSHOTS"
@@ -278,44 +234,115 @@ connection_prefix = "connections"
         ),
     )
     .unwrap();
-    let mut child = gateway_command(binary, dir.path())
-        .envs(vars)
-        .args([subcommand, "--settings"])
-        .arg(policy)
-        .spawn()
-        .unwrap();
-    let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
-    loop {
-        let line = lines
-            .next_line()
+    let collector = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", collector.local_addr().unwrap());
+    let (telemetry, captured) = telemetry::collect(collector);
+    let launch = || async {
+        let mut child = gateway_command(binary, dir.path())
+            .env("OTEL_EXPORTER_OTLP_ENDPOINT", &endpoint)
+            .env("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", format!("{endpoint}/v1/traces"))
+            .env("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", format!("{endpoint}/v1/logs"))
+            .env("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", format!("{endpoint}/v1/metrics"))
+            .envs(vars.iter().map(|(name, value)| (*name, value)))
+            .args([subcommand, "--settings"])
+            .arg(&policy)
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+        loop {
+            let line = lines
+                .next_line()
+                .await
+                .unwrap()
+                .expect("standalone gateway exited before readiness");
+            if line.contains("managed LLM gateway listening on loopback") {
+                break;
+            }
+        }
+        tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
+        child
+    };
+    let mut child = launch().await;
+    let http = reqwest::Client::builder().no_proxy().timeout(DEADLINE).build().unwrap();
+    let foreign_path = match protocol {
+        PersonalProtocol::Messages => "/v1/responses",
+        PersonalProtocol::Responses => "/v1/messages",
+    };
+    assert_eq!(
+        http.post(format!("http://{address}{foreign_path}"))
+            .bearer_auth(bearer.as_str())
+            .send()
             .await
             .unwrap()
-            .expect("standalone gateway exited before readiness");
-        if line.contains("managed LLM gateway listening on loopback") {
-            break;
-        }
-    }
-    let http = reqwest::Client::builder().no_proxy().timeout(DEADLINE).build().unwrap();
-    for (suffix, payload, expected) in [("", MESSAGE, STREAM), ("/count_tokens", COUNT, TOKENS)] {
+            .status(),
+        404
+    );
+    for &(path, payload, _, expected) in exchanges(protocol) {
         let request = || {
-            http.post(format!("http://{address}/v1/messages{suffix}"))
+            let client = http
+                .post(format!("http://{address}{path}"))
                 .header("content-type", "application/json")
-                .header("anthropic-version", "2023-06-01")
-                .body(payload)
+                .body(payload);
+            match protocol {
+                PersonalProtocol::Messages => client.header("anthropic-version", "2023-06-01"),
+                PersonalProtocol::Responses => client.header("accept", "text/event-stream"),
+            }
         };
         assert_eq!(request().send().await.unwrap().status(), 401);
-        let result = request().bearer_auth(bearer.as_str()).send().await.unwrap();
+        let authed = || request().bearer_auth(bearer.as_str());
+        let result = if protocol == PersonalProtocol::Responses {
+            let mut hash = Sha256::new();
+            for field in [
+                tenant.to_string().as_str(),
+                "fixture",
+                "project",
+                "personal",
+                "2",
+                model,
+            ] {
+                hash.update((field.len() as u32).to_be_bytes());
+                hash.update(field.as_bytes());
+            }
+            let pin = hex::encode(hash.finalize());
+            let header = "x-trogonai-connection-sha256";
+            for invalid in [
+                authed().header(header, "0".repeat(64)),
+                authed().header(header, &pin).header(header, &pin),
+                authed().body(payload.replace(model, "other-model")),
+                authed()
+                    .header("x-trogon-project", "project")
+                    .header("x-trogon-connection", "personal")
+                    .header("x-trogon-revision", "3"),
+            ] {
+                assert_eq!(invalid.send().await.unwrap().status(), 403);
+            }
+            let before = authed().header(header, &pin).send().await.unwrap();
+            assert_eq!(before.status(), 200);
+            assert_eq!(before.bytes().await.unwrap().as_ref(), expected.as_bytes());
+            assert!(
+                Command::new("/bin/kill")
+                    .args(["-TERM", &child.id().unwrap().to_string()])
+                    .status()
+                    .await
+                    .unwrap()
+                    .success()
+            );
+            let status = timeout(DEADLINE, child.wait()).await.unwrap().unwrap();
+            assert!(status.success(), "{status}");
+            child = launch().await;
+            authed().header(header, pin).send().await.unwrap()
+        } else {
+            authed().send().await.unwrap()
+        };
         assert_eq!(result.status(), 200);
         assert_eq!(result.bytes().await.unwrap().as_ref(), expected.as_bytes());
     }
     peer.await.unwrap();
-    append(
-        &js,
-        CONNECTION,
-        disconnect.event_type().unwrap(),
-        disconnect.encode().unwrap(),
-    )
-    .await;
+    disconnect(&js).await;
     assert!(!timeout(DEADLINE, child.wait()).await.unwrap().unwrap().success());
     assert!(TcpStream::connect(address).await.is_err());
+    telemetry.abort();
+    if protocol == PersonalProtocol::Responses {
+        captured.assert_responses();
+    }
 }

@@ -83,7 +83,7 @@ pub(super) fn model_rules(
 }
 
 // The wire type uses path_prefix. For this profile each entry authorizes a
-// single literal endpoint, so Messages alone never confers token counting.
+// single literal endpoint. Responses and Messages require separate grants.
 pub fn valid_model_permit_ceiling(ceiling: Option<&ConnectionCeiling>) -> bool {
     let Some(ceiling) = ceiling else { return false };
     ceiling.mcp_tools.is_empty()
@@ -103,8 +103,16 @@ fn valid_model_rules(rules: &[types::HttpRequestRule]) -> bool {
                     .as_option()
                     .is_some_and(|host| !host.host.is_empty() && host.port > 0)
                 && rule.methods.len() == 1
-                && rule.methods[0].as_known() == Some(types::HttpMethod::Post)
-                && matches!(rule.path_prefix.as_str(), "/v1/messages" | "/v1/messages/count_tokens")
+                && match (rule.methods[0].as_known(), rule.path_prefix.as_str()) {
+                    (Some(types::HttpMethod::Post), "/v1/messages" | "/v1/messages/count_tokens") => true,
+                    (Some(types::HttpMethod::Post), "/v1/responses") | (Some(types::HttpMethod::Get), "/v1/models") => {
+                        rules.len() == 1
+                    }
+                    (Some(types::HttpMethod::Get), "/api/v1/key") => {
+                        rules.len() == 1 && rule.host.host == "openrouter.ai" && rule.host.port == 443
+                    }
+                    _ => false,
+                }
         })
         && (rules.len() == 1 || rules[0] != rules[1])
 }

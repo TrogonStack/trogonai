@@ -371,6 +371,7 @@ impl SendAuthorization {
 #[derive(Clone, Eq, PartialEq)]
 pub struct HttpEffectResponse {
     pub(super) streamed_bytes: Option<u64>,
+    pub(super) provider_bytes_read: Option<u64>,
     status: u16,
     headers: Vec<(String, Vec<u8>)>,
     body: Vec<u8>,
@@ -387,6 +388,7 @@ impl HttpEffectResponse {
             headers,
             body,
             streamed_bytes: None,
+            provider_bytes_read: None,
         }
     }
 
@@ -396,6 +398,7 @@ impl HttpEffectResponse {
             headers: Vec::new(),
             body: Vec::new(),
             streamed_bytes: Some(total_bytes),
+            provider_bytes_read: None,
         }
     }
 
@@ -1104,7 +1107,7 @@ where
                     .streamed_bytes
                     .unwrap_or_else(|| u64::try_from(response.body().len()).unwrap_or(u64::MAX)),
                 Some(response.status()),
-                None,
+                response.provider_bytes_read,
                 JournaledHttpOutcome::Completed(response),
             ),
             Err((rejection, observation)) => (
