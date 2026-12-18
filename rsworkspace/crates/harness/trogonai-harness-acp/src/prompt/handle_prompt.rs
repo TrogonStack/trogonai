@@ -33,7 +33,6 @@ use trogonai_harness_gateway::trace::CallOrigin;
 use trogonai_harness_host::http::HttpTransport;
 use trogonai_harness_host::trace::TraceContext;
 use trogonai_harness_host::trace_log;
-use trogonai_harness_images::calculate_next_image_id;
 use trogonai_harness_images::store::SnapshotFailureError;
 use trogonai_harness_mcp::runtime::DynamicToolCaller;
 use trogonai_harness_session::durable_state::RecoveryCheckpoint;
@@ -62,7 +61,7 @@ use crate::prompt::context::{AcpContext, CapturedTurnPolicy};
 use crate::prompt::gateway_tools::build_gateway_tool_projection;
 use crate::prompt::history_turn::give_up_kept_turn;
 use crate::prompt::image_capture::prompt_image_snapshot_directory;
-use crate::prompt::input::{ConversationImages, PromptImagesStopped, parse_prompt_input_with_first_image_id};
+use crate::prompt::input::{ConversationImages, PromptImagesStopped};
 use crate::prompt::mcp_bridge::AcpLiveMcpCaller;
 use crate::prompt::project_context::refresh_project_context;
 use crate::prompt::prompt_failure::{PromptInputFailure, prompt_input_failure};
@@ -694,19 +693,26 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
     async fn handle_prompt(
         &self,
         handles: PromptHandles<Transport>,
-        request: PromptRequest,
+        mut request: PromptRequest,
     ) -> Result<TerminalOutcome, PromptError> {
+        // `startPrompt` read the input and snapshotted its images before it
+        // admitted the operation and journaled the input; a turn that stops
+        // before it runs lets those snapshots go.
+        let mut parsed = std::mem::take(&mut request.input);
         let recorded_read_readmission = handles.session.journal.recorded_read_readmission.borrow_mut().take();
         let Some(workspace_root) = handles.workspace_root.clone() else {
+            parsed.discard_unretained_snapshots().await;
             return Err(PromptError::Unsupported);
         };
 
         if let Err(error) = handles.session.journal.worker_check() {
+            parsed.discard_unretained_snapshots().await;
             return Ok(internal_error(error.to_string()));
         }
         if crate::prompt::context_compaction::is_compaction_prompt(request.params.as_ref()) {
             // `/compact` is a message too: version 2 accepts it before the
-            // compaction it asks for runs.
+            // compaction it asks for runs. It shows the model no images.
+            parsed.discard_unretained_snapshots().await;
             if let Err(error) = handles.lifecycle.accept(&handles, request.id.as_ref(), "/compact") {
                 return Ok(internal_error(error));
             }
@@ -734,7 +740,10 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             .transpose();
         let rerun_id = match rerun_id {
             Ok(id) => id,
-            Err(_) => return Ok(internal_error("invalid rerun call identity")),
+            Err(_) => {
+                parsed.discard_unretained_snapshots().await;
+                return Ok(internal_error("invalid rerun call identity"));
+            }
         };
         // The calls a resume answers as possibly executed, rather than reruns.
         let unresolved: Vec<_> = match (&recovered, &journal_state) {
@@ -756,43 +765,6 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
                 .execution
                 .tool_steps
                 .retain(|step| !step.tool_calls.is_empty());
-        }
-        let first_image_id = {
-            let runtime = handles.session.runtime.borrow();
-            runtime
-                .snapshot_image_catalog(&[])
-                .ok()
-                .and_then(|catalog| calculate_next_image_id(catalog.attachments()).ok())
-                .map_or(1, |bounds| bounds.next_id)
-        };
-        let version = handles.connection.borrow().protocol_version;
-        let mut parsed = match parse_prompt_input_with_first_image_id(
-            version,
-            handles.host.files.as_ref(),
-            request.params.as_ref(),
-            first_image_id,
-        )
-        .await
-        {
-            Ok(parsed) => parsed,
-            Err(failure) => return Ok(refused_input(&handles, failure)),
-        };
-        if !parsed.pending_images.is_empty() {
-            match prompt_image_snapshot_directory(&handles).await {
-                Ok(dir) => {
-                    if let Err(failure) = parsed.capture_images(dir).await {
-                        parsed.discard_unretained_snapshots().await;
-                        return Ok(refused_input(&handles, snapshot_failure_as_input(failure)));
-                    }
-                }
-                Err(SnapshotFailureError::NotFound) => {
-                    return Ok(refused_input(&handles, PromptInputFailure::UnsupportedPromptImage));
-                }
-                Err(failure) => {
-                    parsed.discard_unretained_snapshots().await;
-                    return Ok(refused_input(&handles, snapshot_failure_as_input(failure)));
-                }
-            }
         }
         // The input is read and its images are held, so nothing left can
         // refuse the message itself: from here a failure is how the turn
@@ -1542,14 +1514,6 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
 
         Ok(ending)
     }
-}
-
-/// Refuses a prompt whose input could not be read or held, after it was
-/// admitted and journaled: the request's answerer releases both, so the
-/// refusal leaves nothing a retry or a resume could run.
-fn refused_input<Transport>(handles: &PromptHandles<Transport>, failure: PromptInputFailure) -> TerminalOutcome {
-    handles.lifecycle.refuse();
-    prompt_input_failure(failure)
 }
 
 pub(crate) fn snapshot_failure_as_input(failure: SnapshotFailureError) -> PromptInputFailure {

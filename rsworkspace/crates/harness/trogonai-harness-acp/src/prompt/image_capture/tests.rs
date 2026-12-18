@@ -84,18 +84,31 @@ fn an_image_prompt_is_refused_when_the_session_store_is_read_only() {
     state.active_session = Some(session);
     let handles = state.prompt_handles().expect("a session to run in");
 
-    let refused = futures_executor::block_on(check_prompt_images(&handles, Some(&image_prompt())));
+    let mut image = read(&handles, &image_prompt());
+    let refused = futures_executor::block_on(capture_prompt_images(&handles, &mut image));
     assert_eq!(refused, Err(PromptInputFailure::UnsupportedPromptImage));
 
-    let text_only = serde_json::json!({"prompt": [{"type": "text", "text": "hello"}]});
-    futures_executor::block_on(check_prompt_images(&handles, Some(&text_only)))
+    let mut text_only = read(
+        &handles,
+        &serde_json::json!({"prompt": [{"type": "text", "text": "hello"}]}),
+    );
+    futures_executor::block_on(capture_prompt_images(&handles, &mut text_only))
         .expect("a prompt with no image needs no snapshot directory");
+}
+
+fn read<Transport>(handles: &PromptHandles<Transport>, params: &serde_json::Value) -> ParsedPromptInput {
+    futures_executor::block_on(read_prompt_input(handles, ProtocolVersion::V1, Some(params)))
+        .expect("the prompt is read")
 }
 
 #[test]
 fn an_image_prompt_passes_when_the_session_can_snapshot_it() {
     let handles = handles();
 
-    futures_executor::block_on(check_prompt_images(&handles, Some(&image_prompt())))
+    let mut input = read(&handles, &image_prompt());
+    futures_executor::block_on(capture_prompt_images(&handles, &mut input))
         .expect("an embedded session snapshots in memory");
+    assert!(input.pending_images.is_empty(), "the image is captured once, here");
+    assert_eq!(input.images.len(), 1);
+    assert!(input.images[0].snapshot_path.is_some());
 }

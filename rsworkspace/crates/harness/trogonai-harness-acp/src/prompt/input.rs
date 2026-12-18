@@ -507,41 +507,10 @@ fn prompt_blocks(params: Option<&serde_json::Value>) -> Option<&Vec<serde_json::
     params?.get("prompt")?.as_array()
 }
 
-/// Refuses a prompt the model should never see, from `params` alone.
-///
-/// Every refusal that needs no file access or session state is made here: a
-/// prompt with no block (unless it asks to carry on an open recovery, which
-/// has nothing new to say), a version 2 block of a type this agent did not
-/// advertise, an image block that is malformed or too large, and a prompt of
-/// nothing but whitespace. An empty list, a missing one and one that is not a
-/// list would all read as an empty message, start a turn on nothing and leave
-/// the model to pick a task of its own.
-///
-/// The server calls it before it admits the operation or journals the input,
-/// so a refused prompt leaves no trace. [`parse_prompt_input_with_first_image_id`]
-/// refuses the same prompts for callers that never pass through the server.
-///
-/// # Errors
-///
-/// Those of [`check_prompt_shape`], and [`PromptInputFailure::InvalidPromptImage`]
-/// and [`PromptInputFailure::ImageTooLarge`] for a bad image.
-pub(crate) fn check_prompt_input(
-    version: ProtocolVersion,
-    params: Option<&serde_json::Value>,
-) -> Result<(), PromptInputFailure> {
-    check_prompt_shape(version, params)?;
-    for block in prompt_blocks(params).into_iter().flatten() {
-        if block.get("type").and_then(serde_json::Value::as_str) == Some("image") {
-            read_image_block(block)?;
-        }
-    }
-    Ok(())
-}
-
 /// The refusals that cost nothing to make: a prompt with no block (unless it
 /// carries on a recovery), a version 2 block of an unadvertised type, and a
 /// prompt that says nothing but whitespace. An image block counts as saying
-/// something here; its bytes are checked by [`check_prompt_input`].
+/// something here; its bytes are checked as the blocks are read.
 ///
 /// # Errors
 ///
