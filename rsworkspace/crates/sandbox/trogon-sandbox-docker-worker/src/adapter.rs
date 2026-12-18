@@ -91,7 +91,9 @@ use crate::digest_cache::DigestCache;
 use crate::nats_lifecycle::NatsLifecycleEmitter;
 use crate::registry_auth::login_for_pull_secret;
 use crate::rollback_state::RollbackStateStore;
-use crate::snapshot::{gunzip_tar, gzip_tar, layer_is_checkpoint, pull_snapshot_layer, push_rootfs_artifact};
+use crate::snapshot::{
+    gunzip_tar, gzip_tar, layer_is_checkpoint, pull_snapshot_layer, push_rootfs_artifact, snapshot_layer_annotations,
+};
 use crate::warm_pool::{WarmContainer, WarmPool, WarmPoolConfig};
 
 use trogon_sandbox_providers::ContainerRunSpec;
