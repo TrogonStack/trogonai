@@ -661,6 +661,7 @@ impl AgentTurn<'_> {
             mutations: None,
             journal: None,
             script_replay: None,
+            turn_source: trogonai_harness_types::TurnSource::Process,
             subagent: None,
         };
         trogonai_harness_agent::tool_runtime::execute_authorized(&machine, request).await

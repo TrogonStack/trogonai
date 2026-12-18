@@ -382,6 +382,7 @@ impl Fixtures {
             mutations: None,
             journal: Some(&self.journal),
             script_replay: None,
+            turn_source: trogonai_harness_types::TurnSource::Process,
             subagent: None,
         }
     }

@@ -1099,10 +1099,13 @@ impl AcpPromptHandler {
         let omission_summary = parsed_input.omission_summary;
         drop(parsed_input);
         let tracer = Arc::clone(&handles.host.tracer);
-        let turn_id = journal_state.as_ref().map_or_else(
-            || TurnId::new(tracer.next_turn().get()),
-            |state| TurnId::new(state.turn_id().get()),
+        // A journal keeps its turn ids across a restart; the tracer's counter starts over with the
+        // process, and a call's idempotency key has to tell the two apart.
+        let sourced_turn = journal_state.as_ref().map_or_else(
+            || tracer.next_process_turn(),
+            |state| trogonai_harness_types::SourcedTurn::durable(TurnId::new(state.turn_id().get())),
         );
+        let turn_id = sourced_turn.id();
         let context_turn = trogonai_harness_agent::context_contract::ContextTurnId::scoped(
             handles.session.session_id.as_str(),
             turn_id.get(),
@@ -1269,7 +1272,7 @@ impl AcpPromptHandler {
         let hook_policy = prompt_hooks.as_ref().map(|_| captured.clone());
         let mut turn_ctx = AcpContext::new(handles.clone(), captured)
             .with_active_tools(&active_tools)
-            .with_turn_id(job.turn_id);
+            .with_turn(sourced_turn);
         // A client that reconnected never saw these calls, so each is
         // announced before it is marked, or the update has nothing to land on.
         for call in &unresolved {

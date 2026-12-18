@@ -268,7 +268,8 @@ fn observed_shared_turn() -> (
         mode: trogonai_harness_types::ModeId::new("inspect").unwrap(),
         permission_mode: PermissionMode::Ask,
     };
-    let context = AcpContext::new(handles, CapturedTurnPolicy::captured_from(&request)).with_turn_id(TurnId::new(1));
+    let context = AcpContext::new(handles, CapturedTurnPolicy::captured_from(&request))
+        .with_turn(trogonai_harness_types::SourcedTurn::process(TurnId::new(1)));
     (SharedTurn::new(Rc::new(RefCell::new(context))), events)
 }
 

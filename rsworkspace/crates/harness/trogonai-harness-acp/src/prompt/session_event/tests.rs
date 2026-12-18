@@ -63,7 +63,7 @@ fn shared_observations_preserve_the_legacy_acp_transcript_byte_for_byte() {
             permission_mode: trogonai_harness_contracts::permission::PermissionMode::Ask,
         },
     )
-    .with_turn_id(TurnId::new(7));
+    .with_turn(trogonai_harness_types::SourcedTurn::process(TurnId::new(7)));
     context
         .send_agent_text("r-message", "\x1b[31mhello\x1b[0m\n**source**")
         .unwrap();

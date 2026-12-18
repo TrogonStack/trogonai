@@ -536,6 +536,30 @@ impl OutputMode {
     }
 }
 
+/// The turn this run executes, with where its number came from.
+///
+/// An admitted worker turn and a recovery checkpoint keep their number across a restart; with
+/// neither, the number comes from the tracer's counter, which starts over with the process, and
+/// a restarted run that keeps the session id can repeat a turn id and call id.
+///
+/// # Errors
+///
+/// Fails when a recovery checkpoint names another turn than the admitted live worker turn.
+pub(crate) fn turn_of_ask(
+    admitted: Option<trogonai_harness_types::TurnId>,
+    checkpoint: Option<trogonai_harness_types::TurnId>,
+    tracer: &trogonai_harness_host::trace::Tracer,
+) -> io::Result<trogonai_harness_types::SourcedTurn> {
+    match (admitted, checkpoint) {
+        (Some(admitted), Some(checkpoint)) if admitted != checkpoint => Err(io::Error::other(
+            "recovery turn does not own the admitted live worker turn",
+        )),
+        (Some(admitted), _) => Ok(trogonai_harness_types::SourcedTurn::durable(admitted)),
+        (None, Some(checkpoint)) => Ok(trogonai_harness_types::SourcedTurn::durable(checkpoint)),
+        (None, None) => Ok(tracer.next_process_turn()),
+    }
+}
+
 /// What a person is told when credential preparation fails before a run.
 #[must_use]
 fn preparation_failure_notice(error_name: &str) -> Option<&'static str> {
@@ -1225,6 +1249,8 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) web_search_runtime: WebSearchRuntime,
     pub(crate) capability_resolver: Box<dyn CapabilityResolver>,
     pub(crate) active_turn_id: u64,
+    /// Where `active_turn_id` was numbered, which decides whether an MCP call's key names this run.
+    pub(crate) turn_source: trogonai_harness_types::TurnSource,
     admitted_live_turn: Option<trogonai_harness_types::TurnId>,
     context_runtime: ContextRuntimeId,
     pub(crate) notification_queue: Option<mpsc::Receiver<Cue>>,
@@ -1411,6 +1437,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             web_search_runtime,
             capability_resolver: Box::new(trogonai_harness_gateway::capability_cache::CatalogCapabilities::new()),
             active_turn_id: 0,
+            turn_source: trogonai_harness_types::TurnSource::Process,
             admitted_live_turn: None,
             context_runtime: ContextRuntimeId::next(),
             notification_queue: None,
@@ -3381,17 +3408,16 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         ctx.subagent_skills_omitted = skills_section.omitted_count > 0;
         ctx.subagent_explicit_skills_prompt = explicit_skills.text.clone();
 
-        let turn_id = match (ctx.admitted_live_turn, &recovery_checkpoint) {
-            (Some(admitted), Some(checkpoint)) if admitted.get() != checkpoint.turn_id.get() => {
-                return Err(io::Error::other(
-                    "recovery turn does not own the admitted live worker turn",
-                ));
-            }
-            (Some(admitted), _) => admitted,
-            (None, Some(checkpoint)) => trogonai_harness_types::TurnId::new(checkpoint.turn_id.get()),
-            (None, None) => trogonai_harness_types::TurnId::new(ctx.tracer.next_turn().get()),
-        };
+        let turn = turn_of_ask(
+            ctx.admitted_live_turn,
+            recovery_checkpoint
+                .as_ref()
+                .map(|checkpoint| trogonai_harness_types::TurnId::new(checkpoint.turn_id.get())),
+            &ctx.tracer,
+        )?;
+        let turn_id = turn.id();
         ctx.active_turn_id = turn_id.get();
+        ctx.turn_source = turn.source();
         let context_turn = trogonai_harness_agent::context_contract::ContextTurnId::scoped(
             &ctx.context_runtime.owner(),
             turn_id.get(),
