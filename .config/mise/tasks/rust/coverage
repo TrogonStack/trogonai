@@ -9,4 +9,8 @@ set -euo pipefail
 ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
 cd "$ROOT/rsworkspace"
 
-rustup run nightly-2026-04-16 cargo cov nextest --cobertura --output-path coverage.xml
+# cargo-llvm-cov comes from mise and reads llvm-profdata and llvm-cov out of this toolchain's
+# llvm-tools-preview component, which a fresh nightly does not have. Adding it is a no-op once present.
+rustup toolchain install nightly-2026-04-16 --profile minimal --component llvm-tools-preview --no-self-update
+
+rustup run nightly-2026-04-16 cargo cov nextest --cobertura --output-path coverage.xml "$@"
