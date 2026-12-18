@@ -442,11 +442,10 @@ impl CrashPoints for StopsAt {
     }
 }
 
-/// Starts a session and stops it just before it would be published, which is what a run that
-/// died there leaves behind.
-fn start_that_dies_before_publishing(store: &SessionStore, harness: &Harness) {
+/// Starts a session and stops it at `point`, which is what a run that died there leaves behind.
+fn start_that_dies_at(store: &SessionStore, harness: &Harness, point: Boundary) {
     let options = Options {
-        crash_points: Arc::new(StopsAt(Boundary::BeforeStagedSessionPublish)),
+        crash_points: Arc::new(StopsAt(point)),
         ..Options::default()
     };
     let started = block_on(
@@ -454,12 +453,25 @@ fn start_that_dies_before_publishing(store: &SessionStore, harness: &Harness) {
             .root()
             .start_writable_session(state("s1"), &options, &harness.host()),
     );
-    assert!(matches!(
-        started,
-        Err(crate::writable::SessionStartError::Interrupted(InterruptedError(
-            Boundary::BeforeStagedSessionPublish
-        )))
-    ));
+    assert!(
+        matches!(
+            started,
+            Err(crate::writable::SessionStartError::Interrupted(InterruptedError(stopped))) if stopped == point
+        ),
+        "setup: the start stopped at {point}"
+    );
+}
+
+/// Takes the lock a start holds while it makes its staging directory, as `doctor` and a live start do.
+fn holding_staging_starts(sessions: &Arc<MemoryPrivateDir>, host: &SessionHost<'_>) -> PrivateFileLock {
+    block_on(PrivateStore::new(sessions.clone()).lock(
+        &LeafName::new(STAGED_SESSION_LOCK).expect("the staging lock's name"),
+        Duration::ZERO,
+        host.clock.as_ref(),
+        host.timer,
+        host.cancel,
+    ))
+    .expect("nobody else holds it")
 }
 
 fn staging_names(sessions: &Arc<MemoryPrivateDir>) -> Vec<String> {
@@ -476,7 +488,7 @@ fn a_start_that_died_before_publishing_is_found_and_removed() {
     let (home, sessions) = home();
     let store = store_over(&home);
     let harness = Harness::new();
-    start_that_dies_before_publishing(&store, &harness);
+    start_that_dies_at(&store, &harness, Boundary::BeforeStagedSessionPublish);
     assert_eq!(
         staging_names(&sessions).len(),
         1,
@@ -504,7 +516,7 @@ fn a_staging_directory_a_live_start_holds_is_left_alone() {
     let (home, sessions) = home();
     let store = store_over(&home);
     let harness = Harness::new();
-    start_that_dies_before_publishing(&store, &harness);
+    start_that_dies_at(&store, &harness, Boundary::BeforeStagedSessionPublish);
     let leaf = block_on(sessions.children())
         .expect("the sessions directory lists")
         .into_iter()
@@ -543,6 +555,84 @@ fn a_staging_directory_a_live_start_holds_is_left_alone() {
         "once the holder is gone the directory is a leftover"
     );
     assert!(block_on(remove_staged_leftover(store.root(), &leaf, &host)).expect("the leftover is removed"));
+}
+
+/// The one staging directory a dead start left, and whether it holds a lock file.
+fn lone_staging(sessions: &Arc<MemoryPrivateDir>) -> (LeafName, bool) {
+    let leaf = block_on(sessions.children())
+        .expect("the sessions directory lists")
+        .into_iter()
+        .find(|name| name.as_str().starts_with(STAGED_SESSION_PREFIX))
+        .expect("the staging directory");
+    let dir = block_on(sessions.open_child_dir(&leaf))
+        .expect("the directory answers")
+        .expect("the staging directory is there");
+    let locked = block_on(dir.stat_child(&session_lock_name()))
+        .expect("the lock name answers")
+        .is_some();
+    (leaf, locked)
+}
+
+#[test]
+fn a_start_that_died_before_locking_its_staging_directory_is_found_and_removed() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    start_that_dies_at(&store, &harness, Boundary::BeforeStagedSessionLock);
+    let (leaf, locked) = lone_staging(&sessions);
+    assert!(!locked, "setup: the dead start never made its staging directory's lock");
+
+    assert_eq!(report_of(&store, &harness, None).staged_leftovers, vec![leaf.clone()]);
+    assert!(block_on(remove_staged_leftover(store.root(), &leaf, &harness.host())).expect("the leftover is removed"));
+    assert!(staging_names(&sessions).is_empty());
+}
+
+#[test]
+fn a_staging_directory_a_start_has_not_locked_yet_is_left_alone() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    start_that_dies_at(&store, &harness, Boundary::BeforeStagedSessionLock);
+    let (leaf, _) = lone_staging(&sessions);
+    let host = harness.host();
+    // What a live start between making its staging directory and locking it holds.
+    let making = holding_staging_starts(&sessions, &host);
+
+    assert!(
+        report_of(&store, &harness, None).staged_leftovers.is_empty(),
+        "a directory a start may still lock is not a leftover"
+    );
+    assert!(!block_on(remove_staged_leftover(store.root(), &leaf, &host)).expect("the attempt answers"));
+    assert_eq!(staging_names(&sessions).len(), 1, "it is not removed");
+
+    drop(making);
+    assert_eq!(report_of(&store, &harness, None).staged_leftovers, vec![leaf]);
+}
+
+#[test]
+fn a_start_makes_no_staging_directory_while_doctor_judges_them() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    let host = harness.host();
+    // What `doctor` holds while it decides whether a staging directory is a leftover.
+    let judging = holding_staging_starts(&sessions, &host);
+    let options = Options {
+        session_lock_deadline: Duration::ZERO,
+        ..Options::default()
+    };
+
+    let started = block_on(store.root().start_writable_session(state("s1"), &options, &host));
+
+    assert!(
+        matches!(
+            started,
+            Err(crate::writable::SessionStartError::Lock(SessionLockError::Busy))
+        ),
+        "a start waits for doctor rather than making a directory it is judging"
+    );
+    assert_eq!(staging_names(&sessions), Vec::<String>::new());
+    drop(judging);
 }
 
 #[test]
