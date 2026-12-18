@@ -551,6 +551,26 @@ fn response_policy_fails_closed_at_construction() {
 }
 
 #[test]
+fn response_policy_is_required_for_each_reviewed_host_in_binding_profiles() {
+    let mut proxy = binding(443).binding().clone();
+    proxy.upstream = EgressHost {
+        host: "api.linear.app".to_owned(),
+        port: 443,
+    }
+    .into();
+    let mut profile = profile(443, Placement::Bearer(Box::default()));
+    profile.api_destinations[0].upstream = proxy.upstream.clone();
+    let result = HttpEffect::for_binding_profiles(
+        vec![HttpEffectBinding::new(proxy, profile)],
+        Vec::new(),
+        EgressPolicy::reviewed(),
+        TransportLimits::platform(),
+        Arc::new(ConcurrencyBudget::default()),
+    );
+    assert!(matches!(result, Err(HttpEffectError::UnsupportedResponsePolicy)));
+}
+
+#[test]
 fn response_policy_applies_only_to_the_binding_that_requires_it() {
     let linear_binding = AdmittedHttpBinding::new(
         ProxyBinding {
