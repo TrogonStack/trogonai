@@ -7160,6 +7160,108 @@ fn choosing_a_held_session_keeps_input_live_while_it_waits() {
     );
 }
 
+/// Esc while a held session opens, then a reopened picker: Enter starts the new choice at
+/// once instead of waiting for the cancelled open, and the cancelled open's late result never
+/// reaches the app, even when it opens its session (#3250).
+#[test]
+fn a_reopened_picker_chooses_again_while_a_cancelled_open_still_waits() {
+    session_menu_app!(
+        output,
+        window,
+        home_handle,
+        runtime,
+        app,
+        rows: 24,
+        launch: AppliedInteractiveLaunch::default(),
+        seed: {
+            seed_resumable_session_at(&home_handle, "held-session", "/workspace", 2000, "held");
+            seed_resumable_session_at(&home_handle, "free-session", "/workspace", 1000, "free");
+        },
+        sleep_gate: sleep_gate
+    );
+    let held_dir = home_handle
+        .dir(trogonai_harness_types::Profile::DIR_NAME)
+        .and_then(|profile| profile.dir(trogonai_harness_types::Profile::SESSIONS_DIR))
+        .and_then(|sessions| sessions.dir("held-session"))
+        .expect("the held session directory");
+    held_dir.put_file(
+        trogonai_harness_session::log_markers::SESSION_LOCK_FILE,
+        Vec::new(),
+        Mode::PRIVATE_FILE,
+    );
+    held_dir.hold_lock(trogonai_harness_session::log_markers::SESSION_LOCK_FILE);
+    let id = |name: &str| Some(SessionId::new(name).expect("a valid session id"));
+    let selected = |runtime: &NativeAppRuntimeComposition<'_>| {
+        runtime
+            .session_persistence
+            .lock()
+            .expect("session persistence lock")
+            .session_picker()
+            .picker()
+            .selected_id()
+            .cloned()
+    };
+
+    block_on(app.open_session_menu(SessionListScope::AllWorkspaces, "")).expect("opening the session menu succeeds");
+    assert_eq!(selected(&runtime), id("held-session"));
+    sleep_gate.arm();
+    app.handle_byte(b'\r').expect("choosing a held session is not an error");
+    assert!(
+        sleep_gate.wait_until_holding(),
+        "the first open waits for the held session"
+    );
+    app.close_session_menu();
+
+    block_on(app.open_session_menu(SessionListScope::AllWorkspaces, "")).expect("reopening the session menu succeeds");
+    assert!(app.move_session_menu(trogonai_harness_types::MenuStep::Next));
+    assert_eq!(selected(&runtime), id("free-session"));
+    app.handle_byte(b'\r')
+        .expect("choosing another session is not an error");
+    assert!(
+        runtime
+            .session_persistence
+            .lock()
+            .expect("session persistence lock")
+            .session_picker()
+            .picker()
+            .is_resuming(),
+        "Enter in the reopened picker starts its choice while the cancelled open still waits"
+    );
+    assert!(sleep_gate.holding(), "the cancelled open is still waiting");
+
+    // The cancelled open now gets its session, while the new choice opens.
+    held_dir.release_lock(trogonai_harness_session::log_markers::SESSION_LOCK_FILE);
+    sleep_gate.release();
+    finish_session_menu_choice(&runtime, &mut app);
+    let installed = || {
+        runtime
+            .writable
+            .lock()
+            .expect("writable lock")
+            .as_ref()
+            .map(|writable| writable.active_id().clone())
+    };
+    assert_eq!(
+        installed(),
+        id("free-session"),
+        "the reopened picker's choice is installed"
+    );
+    app.poll_session_menu_choice().expect("polling again succeeds");
+    assert!(
+        runtime
+            .session_menu_choice
+            .lock()
+            .expect("session menu choice lock")
+            .is_none(),
+        "nothing is left that could deliver the cancelled open's result"
+    );
+    assert_eq!(
+        installed(),
+        id("free-session"),
+        "the cancelled open's result never replaces the chosen session"
+    );
+}
+
 /// Moving onto the last loaded session lists the next page in the background, so the picker
 /// grows without an Enter on the load-more row (#3206).
 #[test]

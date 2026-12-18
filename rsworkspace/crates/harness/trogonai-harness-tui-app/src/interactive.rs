@@ -9651,7 +9651,8 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             .session_menu_choice
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // A session still opening from an earlier choice: this Enter waits on it.
+        // A session still opening from this picker's choice: this Enter waits on it.
+        // Closing the picker detaches an open, so the slot never holds a cancelled one.
         if choice.is_some() {
             return None;
         }
@@ -9828,6 +9829,15 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .session_picker_mut()
             .cancel();
+        // A session still opening is detached, not waited on: a reopened picker can choose
+        // again at once, and nothing is left to join the stale open, so its result (and any
+        // session it opens, which its thread drops) never reaches the app (#3250).
+        drop(
+            self.session_menu_choice
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take(),
+        );
         self.record_lifecycle("close_session_menu");
     }
 
