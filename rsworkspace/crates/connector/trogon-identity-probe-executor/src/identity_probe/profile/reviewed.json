@@ -5,15 +5,24 @@
     "exchange_url": "https://api.linear.app/oauth/token",
     "revocation_url": "https://api.linear.app/oauth/revoke",
     "scope_separator": "comma",
-    "required_scopes": ["read"],
-    "authorization_parameters": [["actor", "app"]],
-    "query": {
-      "host": "api.linear.app",
-      "port": 443,
-      "path": "/graphql",
-      "document": "query ConnectorIdentity { viewer { id organization { id } } }"
-    },
+    "required_scopes": [
+      "read"
+    ],
+    "authorization_parameters": [
+      [
+        "actor",
+        "app"
+      ]
+    ],
     "account_pointer": "/data/viewer/id",
-    "organization_pointer": "/data/viewer/organization/id"
+    "organization_pointer": "/data/viewer/organization/id",
+    "request": {
+      "graphql": {
+        "host": "api.linear.app",
+        "port": 443,
+        "path": "/graphql",
+        "document": "query ConnectorIdentity { viewer { id organization { id } } }"
+      }
+    }
   }
 ]

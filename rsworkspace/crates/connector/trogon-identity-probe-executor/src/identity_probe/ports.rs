@@ -10,7 +10,7 @@ use trogonai_proto::secrets::exchange::v1alpha1::{
 };
 use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
 
-use super::profile::IdentityQuery;
+use super::profile::{IdentityGet, IdentityQuery};
 use trogon_connector_control::authorization_attempts::{AccountIdentity, IdentityError, IdentityProbeRequest};
 
 /// Non-secret attribution derived from the authoritative attempt and its target.
@@ -124,6 +124,17 @@ pub struct ProviderIdentityResponse {
 /// One bounded provider call. The query is always from the reviewed catalog, and
 /// the bearer token is passed only to this trusted provider-facing port.
 pub trait IdentityProviderTransport: Send + Sync + 'static {
+    /// Existing GraphQL-only transports reject GET until they implement it.
+    fn get_identity(
+        &self,
+        _destination: &'static IdentityGet,
+        _bearer: &[u8],
+    ) -> impl Future<Output = Result<ProviderIdentityResponse, IdentityError>> + Send {
+        std::future::ready(Err(IdentityError::Invalid(
+            "identity GET is unsupported by this transport".into(),
+        )))
+    }
+
     fn post_graphql(
         &self,
         query: &'static IdentityQuery,
