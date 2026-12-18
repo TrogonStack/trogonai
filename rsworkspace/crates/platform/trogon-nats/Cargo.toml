@@ -45,7 +45,7 @@ trogon-std = { workspace = true, features = ["test-support"] }
 
 [features]
 default = []
-test-support = ["dep:rcgen", "dep:tempfile", "dep:testcontainers-modules"]
+test-support = ["dep:rcgen", "dep:signal-hook", "dep:tempfile", "dep:testcontainers-modules"]
 
 [[test]]
 name = "tls_handshake"
@@ -58,8 +58,11 @@ path = "tests/jetstream_network.rs"
 required-features = ["test-support"]
 
 # The watchdog removes this crate's test containers when a test run is killed; it builds only on Unix.
+# A tied container makes the watchdog fail to end the process on a signal, so the lifeline ends it.
 [target.'cfg(unix)'.dependencies]
+signal-hook = { workspace = true, optional = true, features = ["iterator"] }
 testcontainers-modules = { workspace = true, optional = true, features = ["watchdog"] }
 
 [target.'cfg(unix)'.dev-dependencies]
+signal-hook = { workspace = true, features = ["iterator"] }
 testcontainers-modules = { workspace = true, features = ["watchdog"] }

@@ -153,16 +153,27 @@ async fn assert_removed(id: &str) {
 
 #[test]
 fn container_goes_when_its_test_process_aborts() {
+    container_goes_when_its_test_process_ends("abort");
+}
+
+/// The watchdog fails on a tied container, so this also checks the process ends at all.
+#[cfg(unix)]
+#[test]
+fn container_goes_when_its_test_process_is_terminated() {
+    container_goes_when_its_test_process_ends("TERM");
+}
+
+fn container_goes_when_its_test_process_ends(how: &str) {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "test_support::tests::aborting_child", "--nocapture"])
-        .env("NATS_ABORTING_CHILD", "1")
+        .args(["--exact", "test_support::tests::ending_child", "--nocapture"])
+        .env("NATS_ENDING_CHILD", how)
         .output()
         .unwrap();
-    assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success(), "the child outlived {how}: {stderr}");
     let id = stderr
         .lines()
-        .find_map(|line| line.strip_prefix("aborting-child-container="))
+        .find_map(|line| line.strip_prefix("ending-child-container="))
         .unwrap_or_else(|| panic!("the child never started its server: {stderr}"))
         .to_owned();
     tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -171,7 +182,7 @@ fn container_goes_when_its_test_process_aborts() {
         while docker.inspect_container(&id, None).await.is_ok() {
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "the container {id} outlived its aborted test process"
+                "the container {id} outlived its test process ({how})"
             );
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
@@ -179,15 +190,26 @@ fn container_goes_when_its_test_process_aborts() {
     });
 }
 
-/// Starts a server and aborts, so neither its drop nor the signal watchdog runs.
+/// Starts a server, then aborts or sends itself SIGTERM, so its drop never runs. The child outlives its test by
+/// a minute unless the signal ends it.
 #[tokio::test]
-async fn aborting_child() {
-    if SystemEnv.var_os("NATS_ABORTING_CHILD").is_none() {
+async fn ending_child() {
+    let Some(how) = SystemEnv.var_os("NATS_ENDING_CHILD") else {
         return;
-    }
+    };
     let server = CoreTestServer::start().await;
-    eprintln!("aborting-child-container={}", server.0.container.id());
-    std::process::abort();
+    eprintln!("ending-child-container={}", server.0.container.id());
+    match how.to_str() {
+        Some("abort") => std::process::abort(),
+        Some("TERM") => {
+            Command::new("kill")
+                .args(["-TERM", &std::process::id().to_string()])
+                .status()
+                .unwrap();
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
+        _ => panic!("NATS_ENDING_CHILD must be abort or TERM"),
+    }
 }
 
 #[tokio::test]

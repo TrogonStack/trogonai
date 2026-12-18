@@ -1,7 +1,7 @@
 //! A test process that ends without dropping its fixtures must not leave its NATS container running: each
-//! running container holds a kernel key, and a box whose keys run out cannot start any container. That covers a
-//! run that is interrupted or times out (SIGTERM, which the testcontainers watchdog handles) and a process that
-//! is killed with SIGKILL or aborts, which only the process lifeline behind `start_tied` covers.
+//! running container holds a kernel key, and a box whose keys run out cannot start any container. The process
+//! lifeline behind `start_tied` covers a run that is interrupted or times out (SIGTERM), a process killed with
+//! SIGKILL, and one that aborts.
 //!
 //!   cargo test --test container_watchdog_test -- --ignored
 
