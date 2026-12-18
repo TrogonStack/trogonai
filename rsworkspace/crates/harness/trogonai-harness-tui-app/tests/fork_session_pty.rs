@@ -200,6 +200,10 @@ fn three_turn_profile(label: &str) -> (Provider, Profile) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn fork_before_a_middle_prompt_keeps_earlier_turns_and_leaves_the_source_alone() {
     let (provider, profile) = three_turn_profile("fork-middle");
     let Some(trogonai) = TmuxTrogonai::start("fork-middle", profile.home(), false) else {
@@ -270,6 +274,10 @@ fn stored_title(profile: &Profile, id: &str) -> Option<String> {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_fork_of_a_fork_keeps_one_fork_mark_and_leaves_both_sources_alone() {
     let provider = Provider::new(vec![
         Reply::Text("REPLY_ONE"),
@@ -355,6 +363,10 @@ fn a_fork_of_a_fork_keeps_one_fork_mark_and_leaves_both_sources_alone() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn fork_before_the_first_prompt_starts_an_empty_session() {
     let (provider, profile) = three_turn_profile("fork-first");
     let Some(trogonai) = TmuxTrogonai::start("fork-first", profile.home(), false) else {
@@ -383,6 +395,10 @@ fn fork_before_the_first_prompt_starts_an_empty_session() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn escape_closes_the_fork_menu_without_forking() {
     let (provider, profile) = three_turn_profile("fork-escape");
     let Some(trogonai) = TmuxTrogonai::start("fork-escape", profile.home(), false) else {
@@ -402,6 +418,10 @@ fn escape_closes_the_fork_menu_without_forking() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn fork_with_no_prompts_says_there_is_nothing_to_fork() {
     let (_provider, profile) = three_turn_profile("fork-empty");
     let Some(trogonai) = TmuxTrogonai::start("fork-empty", profile.home(), false) else {

@@ -16,7 +16,7 @@ use futures::Stream;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
-use crate::{Batch, BatchEntry, JOURNAL_HEADER, MODULE_TAG};
+use crate::{Batch, BatchEntry, Runtime, JOURNAL_HEADER, MODULE_TAG, RUNTIME_TAG};
 
 pub(crate) const WAIT_HEADER: &str = "workflow:wasm-wait";
 
@@ -46,6 +46,7 @@ pub struct Capture {
     pub(crate) origin: String,
     pub(crate) revision: u64,
     pub(crate) root: DurablePromise,
+    pub(crate) runtime: Option<Runtime>,
     pub(crate) children: Vec<DurablePromise>,
     pub(crate) references: Vec<DurablePromise>,
 }
@@ -79,6 +80,12 @@ impl Capture {
             version: wire.version,
             origin: wire.origin,
             revision: wire.revision,
+            runtime: wire
+                .root
+                .tags
+                .get(RUNTIME_TAG)
+                .map(|tag| Runtime::parse(tag))
+                .transpose()?,
             root: wire.root,
             children: wire.children,
             references: wire.references,

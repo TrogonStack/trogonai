@@ -301,6 +301,18 @@ async fn exercise_consent(multiple: bool) {
     assert_eq!(control.multiple_providers(), multiple);
     let work = profiles.select(Some("work")).unwrap();
     let personal = profiles.select(None).unwrap();
+    assert_eq!(
+        control.authorization_origin(work).unwrap(),
+        "https://identity.example.org"
+    );
+    assert_eq!(
+        control.authorization_origin(personal).unwrap(),
+        if multiple {
+            "https://another.example"
+        } else {
+            "https://identity.example.org"
+        }
+    );
     let started = control.begin(&alice, work, None, digest).await.unwrap();
     assert!(control.current(&alice, personal).await.unwrap().is_none());
     assert_eq!(

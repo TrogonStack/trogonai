@@ -222,6 +222,7 @@ impl BrokerStores {
                 &jetstream,
                 kv::Config {
                     bucket: format!("{acquisition_name}_SNAPSHOTS"),
+                    history: 1,
                     ..Default::default()
                 },
             )
@@ -235,6 +236,7 @@ impl BrokerStores {
                 &jetstream,
                 kv::Config {
                     bucket: format!("{custody_name}_SNAPSHOTS"),
+                    history: 1,
                     ..Default::default()
                 },
             )

@@ -1,0 +1,11 @@
+--- a/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
++++ b/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
+@@ -68,7 +68,7 @@
+         revision: u64,
+         confirmed: Option<StreamPosition>,
+     ) -> Result<Self, WakeupJournalError> {
+-        if revision == 0
++        if revision == u64::MAX
+             || confirmed.is_some_and(
+                 |position| matches!(prepared.guard, StreamWritePrecondition::At(guard) if position <= guard),
+             )

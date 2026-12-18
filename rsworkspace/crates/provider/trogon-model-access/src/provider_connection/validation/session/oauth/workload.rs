@@ -1,4 +1,4 @@
-//! A managed Messages account pinned to one approved workload grant.
+//! A managed model account pinned to one approved workload grant.
 //! Only the issuer can renew it. Each signed request retains its original deadline.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -14,10 +14,15 @@ use zeroize::Zeroizing;
 use super::*;
 use crate::provider_connection::settings_rpc::Caller;
 
+#[cfg(test)]
+mod tests;
+
 /// Read only from operator policy. A client cannot choose a grant or upstream.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GatewaySelection {
+    #[serde(default = "messages")]
+    pub protocol: PersonalProtocol,
     pub tenant_node: String,
     pub spiffe_id: String,
     pub project: String,
@@ -29,6 +34,29 @@ pub struct GatewaySelection {
     pub relay_ca_pem: Option<String>,
     pub upstream_host: String,
     pub model: String,
+}
+
+fn messages() -> PersonalProtocol {
+    PersonalProtocol::Messages
+}
+
+/// The optional local client pin covers the entire selection, including the
+/// authenticated owner. It is neither a credential nor sent to the relay.
+pub fn gateway_connection_sha256(
+    tenant_account: &str,
+    person_id: &str,
+    project: &str,
+    connection: &str,
+    revision: u64,
+    model: &str,
+) -> String {
+    let revision = revision.to_string();
+    let mut hash = Sha256::new();
+    for field in [tenant_account, person_id, project, connection, &revision, model] {
+        hash.update((field.len() as u32).to_be_bytes());
+        hash.update(field.as_bytes());
+    }
+    hex::encode(hash.finalize())
 }
 
 #[derive(Clone)]
@@ -103,6 +131,18 @@ impl GatewayAccount {
         let binding = terms.proxy_binding.as_option().ok_or_else(denied)?;
         let connection = terms.connection_ref.as_option().ok_or_else(denied)?;
         if !valid_model_grant_terms(terms)
+            || !selected.protocol.valid_native_model(&selected.model)
+            || !terms
+                .authority_ceiling
+                .http_requests
+                .rules
+                .iter()
+                .all(|rule| match selected.protocol {
+                    PersonalProtocol::Responses => rule.path_prefix == PersonalProtocol::Responses.path(),
+                    PersonalProtocol::Messages => {
+                        matches!(rule.path_prefix.as_str(), "/v1/messages" | "/v1/messages/count_tokens")
+                    }
+                })
             || holder.principal.spiffe_id != selected.spiffe_id
             || holder.principal.tenant != selected.tenant_node
             || holder.principal.project != selected.project
@@ -130,9 +170,9 @@ impl GatewayAccount {
             app: app.clone(),
             binding: binding.clone(),
             model: selected.model,
-            protocol: PersonalProtocol::Messages,
+            protocol: selected.protocol,
         };
-        let pin = route.pin(&caller.person, &current)?;
+        let pin = route.connection_pin(&caller.person, &current)?;
         let relay = transport(
             selected.relay_origin,
             key,
@@ -163,6 +203,22 @@ impl GatewayAccount {
         ))
     }
 
+    pub(crate) fn protocol(&self) -> PersonalProtocol {
+        self.oauth.route.protocol
+    }
+
+    pub(crate) fn connection_digest(&self) -> String {
+        let route = &self.oauth.route;
+        gateway_connection_sha256(
+            &route.tenant.to_string(),
+            self.owner.id().as_str(),
+            &route.connection.resource_parent.project_id.value,
+            &route.connection.connection_id.value,
+            self.revision,
+            &route.model,
+        )
+    }
+
     pub(crate) fn accepts_model(&self, model: &str) -> bool {
         self.oauth.route.model == model
     }
@@ -191,7 +247,7 @@ impl GatewayAccount {
             oauth.stores.connection(&oauth.route.connection),
             oauth.stores.grant(oauth.relay.grant_ref())
         )?;
-        if revision != self.revision || oauth.route.pin(&self.owner, &connection)? != self.pin {
+        if revision != self.revision || oauth.route.connection_pin(&self.owner, &connection)? != self.pin {
             return Err(SessionRouteError::Credential);
         }
         self.live_grant(grant)
@@ -213,9 +269,10 @@ impl GatewayAccount {
         let path = if request.count {
             "/v1/messages/count_tokens"
         } else {
-            "/v1/messages"
+            request.protocol.path()
         };
-        if !self.accepts_model(&request.model)
+        if self.protocol() != request.protocol
+            || !self.accepts_model(&request.model)
             || revision.is_some_and(|revision| revision != self.revision)
             || project != approved_project
             || connection != approved_connection

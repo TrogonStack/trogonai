@@ -1,6 +1,6 @@
 //! Starting a session, and the handle a run writes one through.
 
-use crate::constants::{STAGED_SESSION_PREFIX, WRITABLE_TRACE_SCOPE as TRACE_SCOPE};
+use crate::constants::{STAGED_SESSION_LOCK, STAGED_SESSION_PREFIX, WRITABLE_TRACE_SCOPE as TRACE_SCOPE};
 use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::Arc;
@@ -622,6 +622,19 @@ where
     let staging_leaf =
         LeafName::new(format!("{STAGED_SESSION_PREFIX}{suffix}")).map_err(|_| SessionStartError::Failed)?;
 
+    // Held from before the staging directory exists until its own lock is taken, so a staging
+    // directory with no lock in it is, whenever `doctor` holds this, one whose start died.
+    let making = sessions
+        .lock(
+            &session_leaf(STAGED_SESSION_LOCK).map_err(|_| SessionStartError::Failed)?,
+            options.session_lock_deadline,
+            host.clock.as_ref(),
+            host.timer,
+            host.cancel,
+        )
+        .await
+        .map_err(SessionLockError::from)?;
+
     let opened = dir
         .open_or_create_child_dir(&staging_leaf, Mode::PRIVATE_DIR)
         .await
@@ -639,6 +652,7 @@ where
     sessions.sync().await.map_err(|_| SessionStartError::Failed)?;
     let staging = PrivateStore::new(staging_dir);
 
+    options.crash_points.at(Boundary::BeforeStagedSessionLock)?;
     options.crash_points.locking(LockKind::Session);
     let lock = match staging
         .lock(
@@ -657,6 +671,7 @@ where
             return Err(error.into());
         }
     };
+    drop(making);
     let writable = WritableSessionDir::new(staging, session_id, Some(lock));
 
     let created = match build(writable).await {
