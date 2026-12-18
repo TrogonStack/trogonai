@@ -902,84 +902,6 @@ fn a_skill_linked_into_an_authorized_directory_is_linted_the_way_the_loader_load
     assert!(matches!(result, Err(GatherError::OutsideWorkspace(_))), "{result:?}");
 }
 
-/// The in-memory filesystem, except that listing a linked directory lists
-/// what it points at, as a real filesystem does, so a walk can be led out of
-/// the workspace by a linked directory.
-struct ListsThroughLinks(MemoryFileSystem);
-
-type Boxed<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, FsError>> + Send + 'a>>;
-
-macro_rules! delegate {
-    ($($name:ident($($arg:ident: $ty:ty),*) -> $out:ty;)*) => {
-        $(
-            fn $name<'life0, 'life1, 'async_trait>(
-                &'life0 self,
-                $($arg: $ty),*
-            ) -> Boxed<'async_trait, $out>
-            where
-                'life0: 'async_trait,
-                'life1: 'async_trait,
-                Self: 'async_trait,
-            {
-                Box::pin(self.0.$name($($arg),*))
-            }
-        )*
-    };
-}
-
-macro_rules! delegate_two {
-    ($($name:ident($first:ident: $a:ty, $second:ident: $b:ty);)*) => {
-        $(
-            fn $name<'life0, 'life1, 'life2, 'async_trait>(
-                &'life0 self,
-                $first: &'life1 $a,
-                $second: &'life2 $b,
-            ) -> Boxed<'async_trait, ()>
-            where
-                'life0: 'async_trait,
-                'life1: 'async_trait,
-                'life2: 'async_trait,
-                Self: 'async_trait,
-            {
-                Box::pin(self.0.$name($first, $second))
-            }
-        )*
-    };
-}
-
-impl FileSystem for ListsThroughLinks {
-    delegate! {
-        read(path: &'life1 Path) -> Vec<u8>;
-        metadata(path: &'life1 Path) -> trogonai_harness_host::fs::Metadata;
-        remove(path: &'life1 Path) -> ();
-        remove_dir(path: &'life1 Path) -> ();
-        create_dir_all(path: &'life1 Path) -> ();
-        canonicalize(path: &'life1 Path) -> PathBuf;
-        read_link(path: &'life1 Path) -> Option<PathBuf>;
-        entry_identity(path: &'life1 Path) -> trogonai_harness_types::FileIdentity;
-    }
-    delegate_two! {
-        write(path: Path, contents: [u8]);
-        rename(from: Path, to: Path);
-    }
-
-    fn read_dir<'life0, 'life1, 'async_trait>(&'life0 self, path: &'life1 Path) -> Boxed<'async_trait, Vec<PathBuf>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move {
-            let resolved = self.0.canonicalize(path).await?;
-            let children = self.0.read_dir(&resolved).await?;
-            Ok(children
-                .iter()
-                .filter_map(|child| child.file_name().map(|name| path.join(name)))
-                .collect())
-        })
-    }
-}
-
 fn gather_from(fs: &dyn FileSystem, explicit: &[PathBuf], limits: GatherLimits) -> WorkspaceFacts {
     block_on(gather(
         fs,
@@ -1099,7 +1021,7 @@ fn a_named_skill_path_that_steps_up_out_of_an_authorized_link_is_judged_where_it
 
 #[test]
 fn package_and_mise_walks_do_not_follow_links_out_of_the_workspace() {
-    let memory = MemoryFileSystem::new()
+    let fs = MemoryFileSystem::new()
         .with_file("/w/AGENTS.md", "Run `npm run build` and `mise run deploy`.\n")
         .with_file("/w/package.json", "{\"scripts\": {\"build\": \"x\"}}\n")
         .with_file("/w/mise.toml", "[tasks.build]\nrun = \"x\"\n")
@@ -1111,7 +1033,6 @@ fn package_and_mise_walks_do_not_follow_links_out_of_the_workspace() {
         .with_link("/w/app/package.json", "/outside/package.json")
         .with_link("/w/mise-tasks/more", "/outside/tasks")
         .with_link("/w/.mise/tasks", "/outside/tasks");
-    let fs = ListsThroughLinks(memory);
     // The default run, and a named run that walks for manifests on its own.
     for explicit in [&[][..], &[PathBuf::from("AGENTS.md")][..]] {
         let facts = gather_from(&fs, explicit, GatherLimits::default());
@@ -1195,4 +1116,16 @@ fn a_named_runs_mise_task_walk_that_stops_short_fails_and_says_where() {
         text.contains("more than 2 entries, the most one run walks; mise task files from here on were not read"),
         "{text}"
     );
+}
+
+#[test]
+fn a_walk_enters_a_linked_directory_that_stays_inside_the_workspace() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/docs/AGENTS.md", "# Docs\n")
+        .with_link("/w/alias", "/w/docs")
+        .with_link("/w/away", "/outside")
+        .with_file("/outside/AGENTS.md", "# Elsewhere\n");
+    let report = lint_memory(&fs);
+    let read: Vec<String> = report.documents.iter().map(|d| d.path.display().to_string()).collect();
+    assert_eq!(read, ["alias/AGENTS.md", "docs/AGENTS.md"], "{report:?}");
 }
