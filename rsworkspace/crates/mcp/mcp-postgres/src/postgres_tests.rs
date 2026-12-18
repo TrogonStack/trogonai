@@ -5,6 +5,7 @@ use crate::{Error, constants::MAX_BYTES};
 use sqlx::{Connection, PgConnection, Row, postgres::types::Oid};
 use std::process::Command;
 use std::time::Duration;
+use testcontainers_modules::testcontainers::bollard::errors::Error as DockerError;
 use testcontainers_modules::{
     postgres::Postgres,
     testcontainers::{
@@ -85,17 +86,22 @@ fn container_goes_when_its_test_process_aborts() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let docker = docker_client_instance().await.unwrap();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        while docker.inspect_container(&id, None).await.is_ok() {
-            if tokio::time::Instant::now() >= deadline {
-                let _ = docker
-                    .remove_container(
-                        &id,
-                        Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-                    )
-                    .await;
-                panic!("the container {id} outlived its aborted test process");
+        loop {
+            match docker.inspect_container(&id, None).await {
+                // Only Docker's 404 says the container is gone; any other error says nothing about it.
+                Err(DockerError::DockerResponseServerError { status_code: 404, .. }) => break,
+                Err(error) => panic!("inspecting the container {id} failed: {error}"),
+                Ok(_) if tokio::time::Instant::now() >= deadline => {
+                    let _ = docker
+                        .remove_container(
+                            &id,
+                            Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
+                        )
+                        .await;
+                    panic!("the container {id} outlived its aborted test process");
+                }
+                Ok(_) => tokio::time::sleep(Duration::from_millis(200)).await,
             }
-            tokio::time::sleep(Duration::from_millis(200)).await;
         }
     });
 }
