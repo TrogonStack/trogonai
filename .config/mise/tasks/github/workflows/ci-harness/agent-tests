@@ -3,10 +3,8 @@
 #MISE depends=["harness:file-tool-components"]
 set -euo pipefail
 
-# Bazel skips the agent and CLI tests that load the file tool components, and
-# a scoped cargo run without them reports those tests as ignored. This is the pull
-# request path that runs them whenever a harness crate changes, so a missing
-# component fails the build instead of skipping the tests.
+# Run component-backed agent and CLI tests when harness sources change. Required
+# fixtures fail the build when missing, so these tests cannot silently skip.
 umask 0022
 root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
 cd "$root/rsworkspace"

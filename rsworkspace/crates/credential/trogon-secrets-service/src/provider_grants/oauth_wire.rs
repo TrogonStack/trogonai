@@ -226,6 +226,8 @@ impl AccessExpiryPolicy {
 
 #[derive(Clone, Debug)]
 pub struct OAuthResponseSpec {
+    /// Read the normalized Unix timestamp returned by the ChatGPT adapter.
+    pub read_earliest_refresh_at: bool,
     pub mapping: Option<OAuthResponseMapping>,
     pub omitted_access_expiry: AccessExpiryPolicy,
     pub scope_normalization: ScopeNormalization,
@@ -237,6 +239,7 @@ impl OAuthResponseSpec {
     pub fn rfc6749(scope_normalization: ScopeNormalization, scope_separator: ScopeSeparator) -> Self {
         Self {
             mapping: None,
+            read_earliest_refresh_at: false,
             omitted_access_expiry: AccessExpiryPolicy::Unknown,
             scope_normalization,
             scope_separator,
@@ -270,6 +273,7 @@ impl OAuthResponseSpec {
         };
         Ok(Self {
             mapping,
+            read_earliest_refresh_at: false,
             omitted_access_expiry,
             scope_normalization,
             scope_separator,
@@ -527,6 +531,17 @@ pub(crate) fn parse_token_success(
         },
         None => None,
     };
+    let earliest_refresh_at = if spec.read_earliest_refresh_at {
+        optional(&document, "/earliest_refresh_at")?
+            .map(|value| {
+                UNIX_EPOCH
+                    .checked_add(parse_lifetime(value, LifetimeEncoding::JsonInteger)?)
+                    .ok_or(ResponseFailure::Malformed)
+            })
+            .transpose()?
+    } else {
+        None
+    };
     let granted_scope = match scopes {
         Some(field) => optional(&document, &field.pointer)?
             .map(|value| parse_scope_value(value, field.encoding, spec.scope_normalization, spec.scope_separator))
@@ -561,6 +576,7 @@ pub(crate) fn parse_token_success(
             .map_err(|_| ResponseFailure::Malformed)?,
         access_expiry,
         refresh_token_expires_at,
+        earliest_refresh_at,
         granted_scope,
         issued_token_type,
     })

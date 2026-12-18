@@ -29,6 +29,10 @@ fn oauth_fixture(home: &std::path::Path) -> FixtureServer {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn opening_the_mcp_menu_adopts_external_profile_changes() {
     const TEST: &str = "opening_the_mcp_menu_adopts_external_profile_changes";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -128,6 +132,10 @@ fn auth_free_http_add_probes_without_requesting_sign_in() {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn an_idle_prompt_adopts_external_servers_before_provider_submission() {
     const TEST: &str = "an_idle_prompt_adopts_external_servers_before_provider_submission";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -156,6 +164,10 @@ fn an_idle_prompt_adopts_external_servers_before_provider_submission() {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_failed_external_workspace_read_retains_the_loaded_roster() {
     const TEST: &str = "a_failed_external_workspace_read_retains_the_loaded_roster";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -209,6 +221,10 @@ fn a_failed_external_workspace_read_retains_the_loaded_roster() {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn busy_and_queued_prompts_keep_the_roster_until_the_next_idle_prompt() {
     const TEST: &str = "busy_and_queued_prompts_keep_the_roster_until_the_next_idle_prompt";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -301,6 +317,10 @@ fn busy_and_queued_prompts_keep_the_roster_until_the_next_idle_prompt() {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn an_external_required_server_failure_refuses_the_next_provider_request() {
     const TEST: &str = "an_external_required_server_failure_refuses_the_next_provider_request";
     if pty_harness::acceptance_child_or_skip(TEST) {
