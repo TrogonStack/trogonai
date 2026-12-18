@@ -602,11 +602,14 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
         redaction_secrets = secrets.clone();
 
         report["phase"] = "real_spicedb".into();
+        let lifeline_label = trogon_nats::test_support::process_lifeline_label().await;
         let created = successful(
             Command::new("docker").env("SPICEDB_GRPC_PRESHARED_KEY", &token).args([
                 "run",
                 "--detach",
                 "--rm",
+                "--label",
+                &lifeline_label,
                 "--pull",
                 "never",
                 "--publish",
@@ -750,6 +753,10 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
         inherit_runtime(&mut command);
         command
             .env("SANDBOX_NATS_URL", &nats_url)
+            .env(
+                "SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER",
+                trogon_nats::test_support::process_lifeline().await,
+            )
             .env("SANDBOX_DOCKER_WORKER_OWNER", &owner)
             .env("SANDBOX_DOCKER_STATE_DIR", &state_dir)
             .env("SANDBOX_DOCKER_COMMAND_SUPERVISOR", &supervisor)

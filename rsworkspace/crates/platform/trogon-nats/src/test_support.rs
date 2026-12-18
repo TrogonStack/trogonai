@@ -12,7 +12,7 @@ pub use configured_fixture::{ConfiguredFixtureError, ConfiguredFixtureOwnership}
 pub use configured_fixture_startup_error::ConfiguredFixtureStartupError;
 pub use configured_fixture_startup_stage_error::ConfiguredFixtureStartupStageError;
 
-pub use lifeline::{StartTied, process_lifeline};
+pub use lifeline::{LABEL as LIFELINE_LABEL, StartTied, process_lifeline, process_lifeline_label};
 pub use subscription_barrier::{ConfirmSubscribedError, confirm_subscribed};
 pub use tls_cluster::TlsJetStreamCluster;
 
