@@ -4,7 +4,7 @@
 //! session and what is wrong with it, and the caller that can write is the one
 //! that repairs.
 
-use crate::constants::{CANONICAL_LOG_LARGE_BYTES, STAGED_SESSION_PREFIX};
+use crate::constants::{CANONICAL_LOG_LARGE_BYTES, STAGED_SESSION_LOCK, STAGED_SESSION_PREFIX};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,7 +25,8 @@ use crate::latest_pointer::LATEST_SESSIONS_DIR;
 use crate::layout;
 use crate::loaded_writable::open_conversation_writable_session_settling;
 use crate::log::{
-    LockKind, MarkerError, Options, SessionLockError, SessionOpenError, inspect_commit_watermark, session_lock_name,
+    LockKind, MarkerError, Options, SessionLockError, SessionOpenError, inspect_commit_watermark, session_leaf,
+    session_lock_name,
 };
 use crate::log_markers::{
     CleanupMode, CleanupReport, CommitWatermarkInspection, CommitWatermarkStatus, EVENTS_FILE, MANIFEST_FILE, OpenMode,
@@ -130,35 +131,53 @@ pub enum StagedLeftoverError {
 /// A start holds the staging directory's session lock from before it builds anything until it
 /// publishes or gives up, and the operating system releases that lock when the run dies, so a
 /// lock that can be taken is the proof that the run which made the directory is gone. Age alone
-/// would remove a slow live start. A directory with no lock file yet is a start that has not
-/// reached its lock, so it is never reported: the lock file is not created here, which keeps
-/// this check from taking anything from a start that is just beginning.
-async fn staging_is_unheld(sessions: &Arc<dyn PrivateDirHandle>, name: &LeafName, host: &SessionHost<'_>) -> bool {
-    let Ok(Some(dir)) = sessions.open_child_dir(name).await else {
+/// would remove a slow live start. A directory with no lock file in it is judged only while
+/// [`STAGED_SESSION_LOCK`] is held: a start holds that from before it makes the directory until
+/// it has taken the directory's lock, so holding it proves no start is between the two, and a
+/// lock-less directory is one whose start died there.
+async fn staging_is_unheld(sessions: &PrivateStore, name: &LeafName, host: &SessionHost<'_>) -> bool {
+    let Ok(Some(_starts)) = hold_staging_starts(sessions, host).await else {
         return false;
     };
-    matches!(try_hold_staging(dir, host).await, Ok(Some(_)))
+    let Ok(Some(dir)) = sessions.handle().open_child_dir(name).await else {
+        return false;
+    };
+    match lock_now(&PrivateStore::new(dir), &session_lock_name(), host).await {
+        Ok(Some(Some(_))) => true,
+        // No lock file and no start between making a directory and locking it: this one's start died.
+        Ok(Some(None)) => true,
+        _ => false,
+    }
 }
 
-/// Takes the lock of a staging directory without waiting. `None` means no lock file exists or a
-/// live run holds it.
-async fn try_hold_staging(
-    dir: Arc<dyn PrivateDirHandle>,
+/// Keeps every start out of the step between making its staging directory and locking it.
+///
+/// `None` means a start is in that step now. `Some(None)` means there is no such lock file, which
+/// is as good as holding it: a start makes it before its staging directory, so every staging
+/// directory a start made lies beside one.
+async fn hold_staging_starts(
+    sessions: &PrivateStore,
     host: &SessionHost<'_>,
-) -> Result<Option<PrivateFileLock>, SessionLockError> {
-    match PrivateStore::new(dir)
-        .lock_existing(
-            &session_lock_name(),
-            Duration::ZERO,
-            host.clock.as_ref(),
-            host.timer,
-            host.cancel,
-        )
+) -> Result<Option<Option<PrivateFileLock>>, StagedLeftoverError> {
+    Ok(lock_now(sessions, &session_leaf(STAGED_SESSION_LOCK)?, host).await?)
+}
+
+/// Takes a lock that is already there without waiting. `None` means somebody holds it;
+/// `Some(None)` means there is no such lock file, which in a staging directory means its start
+/// died before it took one.
+async fn lock_now(
+    store: &PrivateStore,
+    name: &LeafName,
+    host: &SessionHost<'_>,
+) -> Result<Option<Option<PrivateFileLock>>, SessionLockError> {
+    match store
+        .lock_existing(name, Duration::ZERO, host.clock.as_ref(), host.timer, host.cancel)
         .await
         .map_err(SessionLockError::from)
     {
+        Ok(held) => Ok(Some(held)),
         Err(SessionLockError::Busy) => Ok(None),
-        other => other,
+        Err(error) => Err(error),
     }
 }
 
@@ -180,14 +199,18 @@ pub async fn remove_staged_leftover(
         return Ok(false);
     }
     let sessions = root.require_writable()?;
+    let Some(starts) = hold_staging_starts(sessions, host).await? else {
+        return Ok(false);
+    };
     let Some(dir) = sessions.handle().open_child_dir(name).await? else {
         return Ok(false);
     };
-    let Some(held) = try_hold_staging(dir, host).await? else {
+    let Some(held) = lock_now(&PrivateStore::new(dir), &session_lock_name(), host).await? else {
         return Ok(false);
     };
     sessions.handle().remove_child_tree(name).await?;
     drop(held);
+    drop(starts);
     // A failed sync leaves the removal possibly undone after a power cut; the next doctor run
     // finds the directory again and removes it again, so there is nothing to report.
     let _ = sessions.sync().await;
@@ -228,7 +251,7 @@ pub async fn inspect(
         }
         let Ok(session_id) = SessionId::new(name.as_str()) else {
             if name.as_str().starts_with(STAGED_SESSION_PREFIX)
-                && staging_is_unheld(handle, &name, inspection.host).await
+                && staging_is_unheld(sessions, &name, inspection.host).await
             {
                 result.staged_leftovers.push(name);
             }
