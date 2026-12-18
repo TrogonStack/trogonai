@@ -245,6 +245,16 @@ pub fn visible_navigation_items_for_budget(projection: SessionMenuProjection<'_>
     SessionMenuLayout::build(projection, row_budget).visible_items
 }
 
+/// Navigation rows the footer paints for the menu on a terminal of `terminal_rows` rows.
+///
+/// The footer grants the menu at most [`MAX_INLINE_ROWS`], and never the three rows the composer
+/// and its divider keep; the picker's selection window has to match what this paints.
+#[must_use]
+pub fn visible_navigation_items_for_terminal_rows(projection: SessionMenuProjection<'_>, terminal_rows: u16) -> u16 {
+    let budget = menu_row_count(projection, u16::MAX, MAX_INLINE_ROWS).min(terminal_rows.saturating_sub(3));
+    visible_navigation_items_for_budget(projection, budget)
+}
+
 /// Renders one session-resume menu row.
 #[must_use]
 pub fn compose_session_menu_row(
