@@ -129,6 +129,51 @@ pub enum AppError {
     /// An injected application runtime operation failed.
     #[error("application runtime failed: {0}")]
     Runtime(String),
+    /// A requested session resume did not open a session.
+    #[error(transparent)]
+    Resume(#[from] SessionResumeError),
+}
+
+/// Why a requested session resume did not open a session.
+///
+/// A launch that asked to go back to a session and found none saved ends in a fresh session
+/// without comment; a session that exists but was refused is something the person must be told.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum SessionResumeError {
+    /// The project has no session to go back to, so a fresh one is the ordinary answer.
+    #[error("{0}")]
+    NothingSaved(String),
+    /// A session was requested and could not be opened.
+    #[error("{0}")]
+    Failed(String),
+}
+
+impl SessionResumeError {
+    /// Whether the resume found no saved session at all, as opposed to being refused.
+    #[must_use]
+    pub const fn is_nothing_saved(&self) -> bool {
+        matches!(self, Self::NothingSaved(_))
+    }
+}
+
+impl From<String> for SessionResumeError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl From<trogonai_harness_session::resume::WritableResumeError> for SessionResumeError {
+    fn from(error: trogonai_harness_session::resume::WritableResumeError) -> Self {
+        let message = error.to_string();
+        if matches!(
+            error,
+            trogonai_harness_session::resume::WritableResumeError::NoSavedSessions
+        ) {
+            Self::NothingSaved(message)
+        } else {
+            Self::Failed(message)
+        }
+    }
 }
 
 /// An owned reference to one published MCP runtime generation.
@@ -680,8 +725,11 @@ pub trait AppRuntimeComposition {
     }
     /// Starts reconciliation for a session selected during startup.
     fn start_resumed_session_warmup(&self) {}
-    /// Resumes the session selected by the picker.
-    async fn resume_selected_session(&self) -> Result<bool, String> {
+    /// Resumes the session the launch or the picker selected.
+    ///
+    /// `Ok(false)` means nothing was requested; a request that could not be honoured is an error,
+    /// and [`SessionResumeError::NothingSaved`] is the one a caller may treat as ordinary.
+    async fn resume_selected_session(&self) -> Result<bool, SessionResumeError> {
         Ok(false)
     }
     /// Loads another page into the session picker.
@@ -2447,13 +2495,13 @@ impl<'host> App<'host> {
         self.providers.runtime.start_resumed_session_warmup();
     }
 
-    /// Resumes the session selected by the picker.
+    /// Resumes the session the launch or the picker selected.
     pub async fn resume_selected_session(&self) -> Result<bool, AppError> {
         self.providers
             .runtime
             .resume_selected_session()
             .await
-            .map_err(AppError::Runtime)
+            .map_err(AppError::Resume)
     }
 
     /// Loads another page into the session picker.

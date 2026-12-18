@@ -80,6 +80,7 @@ use trogonai_harness_contracts::{ToolContext, ToolResultStore};
 use trogonai_harness_core::app::{
     App as InteractiveApp, AppError as InteractiveAppError, AppProviders as InteractiveProviders,
     AppliedInteractiveLaunch, FOOTER_ROWS, InteractiveNotificationProvider, LaunchResumeTarget, ModelMenuAcceptance,
+    SessionResumeError,
 };
 use trogonai_harness_core::app_bootstrap_runtime::BootstrapConfig;
 use trogonai_harness_core::app_render_runtime::pending_prompt_activity_visible;
@@ -8028,36 +8029,8 @@ fn retheme_transcript(
     Ok(())
 }
 
-/// Why an explicit resume did not open the saved session.
-struct ResumeFailure {
-    message: String,
-    /// The project has no session to go back to, so a fresh one is the ordinary answer.
-    nothing_saved: bool,
-}
-
-impl From<String> for ResumeFailure {
-    fn from(message: String) -> Self {
-        Self {
-            message,
-            nothing_saved: false,
-        }
-    }
-}
-
-impl From<trogonai_harness_session::resume::WritableResumeError> for ResumeFailure {
-    fn from(error: trogonai_harness_session::resume::WritableResumeError) -> Self {
-        Self {
-            nothing_saved: matches!(
-                error,
-                trogonai_harness_session::resume::WritableResumeError::NoSavedSessions
-            ),
-            message: error.to_string(),
-        }
-    }
-}
-
 impl NativeAppRuntimeComposition<'_> {
-    async fn resume_requested_session(&self) -> Result<bool, ResumeFailure> {
+    async fn resume_requested_session(&self) -> Result<bool, SessionResumeError> {
         let target = match self
             .launch
             .lock()
@@ -8102,12 +8075,12 @@ impl NativeAppRuntimeComposition<'_> {
             self.session_store
                 .resume_admitted_for_write(admission, &expected, &options, &self.image_repair, &wait, &host)
                 .await
-                .map_err(ResumeFailure::from)?
+                .map_err(SessionResumeError::from)?
         } else {
             self.session_store
                 .resume_target_for_write(&target, &options, &self.image_repair, &wait, &host)
                 .await
-                .map_err(ResumeFailure::from)?
+                .map_err(SessionResumeError::from)?
         };
         trogonai_harness_core::app::AppRuntimeComposition::prepare_live_session_resume(
             self,
@@ -9098,17 +9071,14 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             // session unannounced. A session that exists but was refused (a record from a newer
             // log, a lock held elsewhere) is left as found, and the person is told why the
             // screen is empty.
-            if !failure.nothing_saved
+            if !failure.is_nothing_saved()
                 && let Ok(mut transcript) = self.transcript.lock()
             {
                 transcript.write_notice(
                     SemanticNotice::new(
                         "resume",
                         trogonai_harness_types::NoticeTone::Error,
-                        format!(
-                            "Could not resume the session: {}. The saved session was left as it was.",
-                            failure.message
-                        ),
+                        format!("Could not resume the session: {failure}. The saved session was left as it was."),
                     ),
                     true,
                 );
@@ -9509,8 +9479,8 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         Ok(())
     }
 
-    async fn resume_selected_session(&self) -> Result<bool, String> {
-        self.resume_requested_session().await.map_err(|failure| failure.message)
+    async fn resume_selected_session(&self) -> Result<bool, SessionResumeError> {
+        self.resume_requested_session().await
     }
 
     async fn open_session_menu(&self, scope: SessionPickerScope, query: &str) -> Result<(), String> {
