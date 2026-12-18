@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { readFileSync, statSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
@@ -29,9 +30,11 @@ test('the SPIRE agent receives the trust bundle in a private per-launch director
   await import('./identity-server.mjs');
 
   assert.ok(agent.args.includes('-expandEnv'));
-  const bundle = agent.env.SPIRE_TRUST_BUNDLE;
-  assert.equal(dirname(dirname(bundle)), tmpdir());
-  assert.equal(statSync(dirname(bundle)).mode & 0o777, 0o700);
-  assert.equal(statSync(bundle).mode & 0o777, 0o600);
-  assert.equal(readFileSync(bundle, 'utf8'), 'test bundle');
+  const bundlePath = agent.env.SPIRE_TRUST_BUNDLE;
+  const directory = dirname(bundlePath);
+  assert.equal(dirname(directory), tmpdir());
+  await using bundle = await open(bundlePath, 'r');
+  assert.equal(statSync(directory).mode & 0o777, 0o700);
+  assert.equal((await bundle.stat()).mode & 0o777, 0o600);
+  assert.equal(await bundle.readFile('utf8'), 'test bundle');
 });
