@@ -233,7 +233,7 @@ async fn routed_guest_appends_after_replay_and_lost_authority_fences_resume() {
     let counter = checks.clone();
     let route = RoutedDecider::load(&component, &digest, move || {
         let authorized = counter
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .is_ok();
         async move { authorized }
     })
@@ -316,7 +316,11 @@ async fn routed_guest_appends_after_replay_and_lost_authority_fences_resume() {
     task.abort();
 }
 
-async fn assert_resumed_delivery(client: &Client, store: &trogon_scheduler::Store, id: trogon_scheduler::ScheduleId) {
+async fn assert_resumed_delivery(
+    client: &Client,
+    store: &trogon_scheduler::Store,
+    id: trogon_scheduler::commands::domain::ScheduleId,
+) {
     use futures::StreamExt;
     use trogon_scheduler::processor::execution::ExecutionRuntime;
 
