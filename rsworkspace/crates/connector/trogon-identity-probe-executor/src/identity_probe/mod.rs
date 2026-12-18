@@ -1,9 +1,9 @@
-//! Trusted executor for the release-reviewed GraphQL account identity probe.
+//! Trusted executor for the release-reviewed account identity probe.
 //!
 //! The executor is deliberately not a general provider HTTP client. It admits
 //! one registered worker and one exact attempt/stage/release, waits for durable
 //! audit acceptance, resolves only the staged access credential, and makes one
-//! bounded call using the reviewed GraphQL identity document. Raw provider
+//! bounded call using the reviewed GET or GraphQL request. Raw provider
 //! identity exists only long enough to seal it to custody.
 
 mod audit;
@@ -31,8 +31,8 @@ pub use ports::{
     IdentityReceiptReader, ProviderIdentityResponse, StagedAccessResolver,
 };
 pub use profile::{
-    IdentityQuery, LINEAR_ACCOUNT_ID_POINTER, LINEAR_GRAPHQL_HOST, LINEAR_GRAPHQL_PATH, LINEAR_GRAPHQL_PORT,
-    LINEAR_IDENTITY_QUERY, LINEAR_ISSUER, LINEAR_ORGANIZATION_ID_POINTER, LinearIdentityQuery,
+    IdentityGet, IdentityQuery, LINEAR_ACCOUNT_ID_POINTER, LINEAR_GRAPHQL_HOST, LINEAR_GRAPHQL_PATH,
+    LINEAR_GRAPHQL_PORT, LINEAR_IDENTITY_QUERY, LINEAR_ISSUER, LINEAR_ORGANIZATION_ID_POINTER, LinearIdentityQuery,
     REVIEWED_LINEAR_IDENTITY_QUERY,
 };
 pub use worker::{IdentityProbeWorker, IdentityProbeWorkerKey, OpenedStagedAccess, PinnedCustodyXkey, WorkerKeyError};
