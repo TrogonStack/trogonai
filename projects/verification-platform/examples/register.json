@@ -1,0 +1,16 @@
+{
+  "project": "demo",
+  "kind": "project",
+  "key": "scope",
+  "id": "register",
+  "correlation": "change",
+  "cause": "bootstrap",
+  "expected_version": 0,
+  "action": {
+    "register_project": {
+      "policy": "reviewed",
+      "name": "demo",
+      "source_scope": "scheduler"
+    }
+  }
+}

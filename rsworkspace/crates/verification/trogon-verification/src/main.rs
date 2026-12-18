@@ -1,0 +1,183 @@
+use anyhow::{Context as _, Result, ensure};
+use clap::{Parser, Subcommand};
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::{self, Write},
+    path::PathBuf,
+    time::Duration,
+};
+use trogon_nats::NatsConfig;
+use trogon_std::env::SystemEnv;
+use trogon_verification::{
+    Principal, Service,
+    delivery::Delivery,
+    edge,
+    jetstream::JetStreamJournal,
+    lifecycle::LifecycleView,
+    now,
+    proof::ProofView,
+    report, valid_token,
+    wire::{Command, Receipt},
+};
+
+#[derive(Parser)]
+#[command(about = "Operate a verification project in one isolated NATS account")]
+struct Options {
+    #[arg(long)]
+    project: String,
+    #[arg(long, default_value_t = 1)]
+    replicas: usize,
+    #[arg(long)]
+    incarnation: Option<String>,
+    #[command(subcommand)]
+    operation: Operation,
+}
+
+#[derive(Subcommand)]
+enum Operation {
+    /// Provision a new journal, evidence bucket and isolated guard probe.
+    Init,
+    /// Read the project from the retained journal without executing work.
+    Inspect,
+    /// Stage a private immutable object and verify its readback.
+    Stage { file: PathBuf },
+    /// Bind a grant subject protected by the account ACL to one principal.
+    Serve { grant: String, actor: String, role: String },
+    /// Send a diagnostic JSON command over its authorized NATS subject.
+    Submit { grant: String, file: PathBuf },
+    /// Run a bounded live scan for outstanding proof work.
+    Process {
+        #[arg(long, default_value_t = 32)]
+        limit: usize,
+    },
+    /// Exercise isolated, synthetic report execution in a test account.
+    ReportFixture {
+        #[arg(value_parser=["kubernetes","wasmcloud"])]
+        provider: String,
+        schedule: String,
+        sequence: u64,
+    },
+    #[cfg(feature = "scheduler-target")]
+    /// Deliver or reconcile a recorded Scheduler target operation.
+    Target {
+        root: PathBuf,
+        operation: String,
+        #[arg(long)]
+        component: Option<PathBuf>,
+    },
+}
+
+#[derive(Serialize)]
+struct JournalIdentity {
+    incarnation: String,
+}
+
+#[derive(Serialize)]
+struct Inspection<'a> {
+    project: &'a str,
+    head: u64,
+    position: u64,
+    policy: &'a str,
+    withdrawn: &'a BTreeSet<String>,
+    proof: ProofView<'a>,
+    lifecycle: Vec<LifecycleView<'a>>,
+    deliveries: &'a BTreeMap<String, Delivery>,
+    receipts: &'a [Receipt],
+}
+
+fn print(value: impl Serialize) -> Result<()> {
+    let mut output = io::stdout().lock();
+    serde_json::to_writer_pretty(&mut output, &value)?;
+    writeln!(output)?;
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let options = Options::parse();
+    let project = &options.project;
+    ensure!(valid_token(project), "invalid project");
+    let client = trogon_nats::connect(&NatsConfig::from_env(&SystemEnv), Duration::from_secs(10)).await?;
+    match &options.operation {
+        Operation::Init => {
+            let journal = JetStreamJournal::open(client, options.replicas).await?;
+            return print(JournalIdentity {
+                incarnation: journal.incarnation(),
+            });
+        }
+        Operation::Submit { grant, file } => {
+            let command: Command = serde_json::from_slice(&fs::read(file)?)?;
+            ensure!(&command.project == project, "project mismatch");
+            let receipt = edge::request(&client, grant, &command).await?;
+            print(&receipt)?;
+            ensure!(receipt.refusal.is_empty(), "command refused");
+            return Ok(());
+        }
+        Operation::ReportFixture {
+            provider,
+            schedule,
+            sequence,
+        } => {
+            let adapter = if provider == "kubernetes" {
+                report::Provider::Kubernetes
+            } else {
+                report::Provider::WasmCloud
+            };
+            return print(report::run_fixture(client, project, adapter, schedule, *sequence).await?);
+        }
+        _ => {}
+    }
+    let pinned = options
+        .incarnation
+        .as_deref()
+        .context("pin --incarnation to the value returned by init")?;
+    let store = JetStreamJournal::resume(client.clone(), options.replicas, pinned).await?;
+    let service = Service::new(store.clone());
+    match options.operation {
+        Operation::Stage { file } => {
+            ensure!(fs::metadata(&file)?.len() <= 64 << 20, "oversized evidence");
+            print(store.stage(project, &fs::read(file)?).await?)
+        }
+        Operation::Serve { grant, actor, role } => {
+            edge::serve(
+                &client,
+                &service,
+                Principal {
+                    actor: &actor,
+                    role: &role,
+                    project,
+                },
+                &grant,
+            )
+            .await
+        }
+        Operation::Process { limit } => print(service.process(project, limit).await?),
+        Operation::Inspect => {
+            let state = service.load(project).await?;
+            let restrictions = state.restrictions();
+            print(Inspection {
+                project,
+                head: state.head,
+                position: state.position,
+                policy: &state.policy,
+                withdrawn: &state.withdrawn,
+                proof: state.proofs.view(now()?, &restrictions, &state.policy),
+                lifecycle: state.lifecycle.view(),
+                deliveries: &state.deliveries,
+                receipts: &state.receipts,
+            })
+        }
+        #[cfg(feature = "scheduler-target")]
+        Operation::Target {
+            root,
+            operation,
+            component,
+        } => print(
+            trogon_verification::target_worker::deliver(&store, project, &root, &operation, component.as_deref())
+                .await?,
+        ),
+        _ => anyhow::bail!("unsupported operation"),
+    }
+}

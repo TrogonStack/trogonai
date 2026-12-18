@@ -51,6 +51,10 @@ Use a disposable account and fresh file-backed stream with the [journal subjects
 
 These runs exercise the broker comparison and orderly recovery on one machine. The broker treats event names as bytes. The application must decide what a withdrawal means and recover the caller's receipt. An orderly election after replication gives no evidence about a partition, simultaneous crashes, storage loss or a write interrupted before replication.
 
+### Local implementation tests
+
+[Run the platform suite](../../how-to/run-platform.md) to exercise the application against a disposable broker. The suite covers competing appends, replay, refusal and retry identity, independent review, queued delivery, a compiled Scheduler component and a finding after release. The [authority tests](../../../../../rsworkspace/crates/verification/trogon-verification/tests/authority.rs) inject acknowledgement loss. The [broker tests](../../../../../rsworkspace/crates/verification/trogon-verification/tests/jetstream.rs) cover a three-replica election and full storage. Neither substitutes for qualification of live provider permissions, network partitions or backup restoration.
+
 ### Adapter acceptance cases
 
 Run these against the implemented writer and processors before enabling the shared profile. Preserve the ordered records, raw acknowledgements, command results, replayed state and provider readback for each case.

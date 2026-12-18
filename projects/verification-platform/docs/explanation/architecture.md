@@ -4,7 +4,7 @@
 
 This page describes the evidence subsystem in the [system architecture](system-architecture.md). The [coordination contract](../reference/coordination.md) specifies the shared service and its guarded JetStream adapter.
 
-A maintainer editing the scheduler wants to know which behavior could change, how to check it quickly and what remains unproved. The project starts with a read-only catalog. Everything below beyond command discovery and catalog validation is a proposed design.
+A maintainer editing the scheduler wants to know which behavior could change, how to check it quickly and what remains unproved. The project starts with a read-only catalog. [Run the local implementation](../how-to/run-platform.md) for evidence collection, project decisions and a Scheduler release. Automatic resolution, shared execution and cross-project reuse below are design goals.
 
 ## Follow a change
 
