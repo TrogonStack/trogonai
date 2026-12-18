@@ -525,3 +525,34 @@ fn the_journaled_call_renders_into_the_shared_trace_report_body() {
              empty once a call has been journaled; full report:\n{report}"
     );
 }
+
+#[test]
+fn a_turn_numbered_by_the_journal_keeps_its_mcp_keys_and_one_numbered_by_the_process_does_not() {
+    let clock = trogonai_harness_host::memory::FixedClock::new();
+    let call = call("approval_probe");
+    let source_of = |turn: AcpContext<OfflineTransport>| {
+        let parts = turn.tool_machine(&call);
+        parts.machine(&clock).turn_source
+    };
+
+    // A session's journal being attached says nothing about where this turn's number came from.
+    assert_eq!(
+        source_of(turn()),
+        trogonai_harness_types::TurnSource::Process,
+        "a turn nobody numbered"
+    );
+    assert_eq!(
+        source_of(turn().with_turn(trogonai_harness_types::SourcedTurn::process(
+            trogonai_harness_types::TurnId::new(2)
+        ))),
+        trogonai_harness_types::TurnSource::Process,
+        "a turn the tracer numbered"
+    );
+    assert_eq!(
+        source_of(turn().with_turn(trogonai_harness_types::SourcedTurn::durable(
+            trogonai_harness_types::TurnId::new(2)
+        ))),
+        trogonai_harness_types::TurnSource::Durable,
+        "a turn the journal numbered"
+    );
+}

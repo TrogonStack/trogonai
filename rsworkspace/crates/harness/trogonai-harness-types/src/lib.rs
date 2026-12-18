@@ -121,7 +121,7 @@ pub use lifecycle::{
     ActivityCounts, FinishedTool, ProvisionalTool, StartedTool, StreamState, ToolActivityKind, ToolLifecycleEvent,
     ToolOutcome, TurnFinished, TurnPhase, TurnPhaseUpdate, TurnPresentationOutcome, TurnTiming,
 };
-pub use lifecycle_id::{StepId, ToolLifecycleId, ToolPresentationGroupId, TurnId};
+pub use lifecycle_id::{SourcedTurn, StepId, ToolLifecycleId, ToolPresentationGroupId, TurnId, TurnSource};
 pub use list_window::{MenuStep, Window};
 pub use local_time::format_session_list_timestamp;
 pub use mcp::McpToolBinding;

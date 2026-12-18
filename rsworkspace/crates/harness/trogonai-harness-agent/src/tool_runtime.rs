@@ -122,6 +122,11 @@ pub struct ToolMachine<'a> {
     /// Where a code-mode program's run is recorded so a rerun of its call
     /// replays it, when the session keeps a durable journal.
     pub script_replay: Option<&'a dyn crate::script_run::ScriptReplayJournal>,
+    /// Where the number of the turn these calls run in came from.
+    ///
+    /// Whoever numbers the turn says it, and it is not worked out from what else the session
+    /// keeps: see [`Self::restart_nonce`].
+    pub turn_source: trogonai_harness_types::TurnSource,
     /// The ordinal of the child these calls belong to, when the machine is
     /// a subagent's.
     ///
@@ -133,16 +138,19 @@ pub struct ToolMachine<'a> {
 }
 
 impl ToolMachine<'_> {
-    /// What keeps an MCP call's idempotency key from repeating after a restart, when this
-    /// session has no journal to keep its turn ids stable.
+    /// What keeps an MCP call's idempotency key from repeating after a restart, when the turn
+    /// it runs in is numbered by this process alone.
     ///
-    /// A session with a journal keeps its turn and call ids across a restart, so a recovery's
-    /// rerun must keep its key and gets none. Without one the turn id comes from a
-    /// per-process counter that starts over, and the run goes into the key.
+    /// A journaled turn keeps its turn and call ids across a restart, so a recovery's rerun
+    /// must keep its key and gets none. A turn numbered by a counter that starts over with the
+    /// process can repeat a turn id and call id, so the run goes into the key.
     pub(crate) fn restart_nonce(&self) -> Option<trogonai_harness_tooling::mcp_registry::RestartNonce> {
-        self.script_replay
-            .is_none()
-            .then(|| trogonai_harness_tooling::mcp_registry::RestartNonce::of_process(self.clock))
+        match self.turn_source {
+            trogonai_harness_types::TurnSource::Process => Some(
+                trogonai_harness_tooling::mcp_registry::RestartNonce::of_process(self.clock),
+            ),
+            trogonai_harness_types::TurnSource::Durable => None,
+        }
     }
 }
 

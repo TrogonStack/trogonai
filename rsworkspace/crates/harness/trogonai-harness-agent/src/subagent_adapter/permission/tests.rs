@@ -160,6 +160,7 @@ impl Child {
             mutations: None,
             journal: None,
             script_replay: None,
+            turn_source: trogonai_harness_types::TurnSource::Process,
             subagent: None,
         }
     }

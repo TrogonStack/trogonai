@@ -634,6 +634,7 @@ impl crate::runtime_deps::ToolExecutor for ChildCallExecutor<'_> {
                     mutations: original.mutations,
                     journal: original.journal,
                     script_replay: None,
+                    turn_source: original.turn_source,
                     subagent: original.subagent,
                 }
             }
@@ -869,6 +870,7 @@ pub async fn run_with_permission_dispatch(
         mutations: world.file_mutations,
         journal: world.journal,
         script_replay: None,
+        turn_source: trogonai_harness_types::TurnSource::Process,
         subagent: Some(subagent_ordinal),
     };
     let child_tools = ChildTools::new(&machine, &advertised_dynamic_names)

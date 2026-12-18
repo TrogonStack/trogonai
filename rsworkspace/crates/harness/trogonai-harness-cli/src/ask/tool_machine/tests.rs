@@ -494,3 +494,28 @@ fn a_native_turns_tool_call_names_itself_in_the_rendered_trace_report_not_just_t
         );
     });
 }
+
+#[test]
+fn the_machine_runs_in_the_source_the_runs_turn_was_numbered_with() {
+    with_ask_context(|ctx| {
+        open_writable_session(ctx);
+
+        // No admitted worker turn and no recovery checkpoint: the tracer's counter numbers it.
+        ctx.turn_source = run::turn_of_ask(None, None, &ctx.tracer).unwrap().source();
+        let parts = ctx.tool_machine(&a_call(), &SessionGrants::new()).unwrap();
+        assert_eq!(
+            parts.machine(ctx.clock.as_ref()).turn_source,
+            trogonai_harness_types::TurnSource::Process
+        );
+
+        // A recovery checkpoint's rerun keeps its turn, so its key must not name this run.
+        ctx.turn_source = run::turn_of_ask(None, Some(trogonai_harness_types::TurnId::new(4)), &ctx.tracer)
+            .unwrap()
+            .source();
+        let parts = ctx.tool_machine(&a_call(), &SessionGrants::new()).unwrap();
+        assert_eq!(
+            parts.machine(ctx.clock.as_ref()).turn_source,
+            trogonai_harness_types::TurnSource::Durable
+        );
+    });
+}
