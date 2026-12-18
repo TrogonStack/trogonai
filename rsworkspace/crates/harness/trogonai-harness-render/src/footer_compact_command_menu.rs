@@ -24,7 +24,7 @@ struct ChoiceView<'a> {
 
 /// Returns the complete number of rows desired by a compact command menu.
 #[must_use]
-pub fn desired_row_count(projection: &CompactCommandMenuProjection<'_>, _width: u16) -> u16 {
+pub fn desired_row_count(projection: &CompactCommandMenuProjection<'_>, width: u16) -> u16 {
     let count = match projection {
         CompactCommandMenuProjection::Statusline(_) => SETTINGS_ROW_OFFSET.saturating_add(STATUSLINE_CHOICES.len()),
         CompactCommandMenuProjection::Sandbox(_) => 0,
@@ -37,6 +37,13 @@ pub fn desired_row_count(projection: &CompactCommandMenuProjection<'_>, _width: 
         }
         CompactCommandMenuProjection::Mcp(mcp) => return mcp.row_count(),
         CompactCommandMenuProjection::Panel(panel) => return panel.row_count(),
+        CompactCommandMenuProjection::Session(session) => {
+            return crate::footer_resume_menu::menu_row_count(
+                *session,
+                width,
+                crate::footer_resume_menu::MAX_INLINE_ROWS,
+            );
+        }
     };
     u16::try_from(count).unwrap_or(u16::MAX)
 }
@@ -70,6 +77,9 @@ pub fn compose_compact_command_menu_row(
         CompactCommandMenuProjection::Mcp(mcp) => mcp.rows.get(usize::from(row_index)).cloned().unwrap_or_default(),
         CompactCommandMenuProjection::Panel(panel) => {
             crate::footer_info_panel::compose_panel_row(theme, panel, row_index, visible_rows, width)
+        }
+        CompactCommandMenuProjection::Session(session) => {
+            crate::footer_resume_menu::compose_session_menu_row(theme, *session, row_index, width, visible_rows)
         }
     }
 }
@@ -133,7 +143,8 @@ fn choice_view<'a>(projection: &'a CompactCommandMenuProjection<'_>, choice_inde
         | CompactCommandMenuProjection::Workspace(_)
         | CompactCommandMenuProjection::Model(_)
         | CompactCommandMenuProjection::Mcp(_)
-        | CompactCommandMenuProjection::Panel(_) => None,
+        | CompactCommandMenuProjection::Panel(_)
+        | CompactCommandMenuProjection::Session(_) => None,
     }
 }
 

@@ -359,13 +359,15 @@ async fn serve() -> anyhow::Result<()> {
         nats,
         js,
         provider,
-        worker::Registries {
-            workspaces,
-            port_forwards,
+        trogon_sandbox_subprocess_worker::startup::Startup {
+            registries: trogon_sandbox_subprocess_worker::startup::Registries {
+                workspaces,
+                port_forwards,
+            },
+            intake_ready,
         },
         cancel.clone(),
         legacy_worker,
-        intake_ready,
     )
     .await;
     cancel.cancel();

@@ -166,6 +166,9 @@ pub enum WorkspaceFileError {
     /// Host policy refused the mutation.
     #[error("mutation was denied")]
     Denied,
+    /// The file is no longer the one the mutation was approved against.
+    #[error("file changed since it was approved")]
+    ChangedSinceApproval,
     /// The call was cancelled before mutation publication.
     #[error("mutation was cancelled")]
     Cancelled,
@@ -1476,8 +1479,15 @@ impl WorkspaceFiles {
             // A change approved into a missing directory may create exactly that
             // directory, once, before its write; nothing else may be staged.
             let creates_approved_directory = approval.matches_directory(&change) && self.approved_directory.is_none();
-            if !creates_approved_directory && !approval.matches(&change) {
-                return Err(WorkspaceFileError::Denied);
+            if !creates_approved_directory {
+                match approval.check(&change) {
+                    crate::mutation_approval::ApprovalCheck::Matches => approval.note_write_staged(),
+                    crate::mutation_approval::ApprovalCheck::Changed => {
+                        approval.note_changed();
+                        return Err(WorkspaceFileError::ChangedSinceApproval);
+                    }
+                    crate::mutation_approval::ApprovalCheck::Different => return Err(WorkspaceFileError::Denied),
+                }
             }
         }
         Ok(PendingStage {
@@ -2415,7 +2425,9 @@ pub(crate) fn error_to_wit(error: WorkspaceFileError) -> wit_types::WorkspaceErr
         WorkspaceFileError::NotFound => wit_types::WorkspaceError::NotFound,
         WorkspaceFileError::WrongKind => wit_types::WorkspaceError::WrongKind,
         WorkspaceFileError::EscapedRoot => wit_types::WorkspaceError::EscapedRoot,
-        WorkspaceFileError::Conflict | WorkspaceFileError::InvalidResource => wit_types::WorkspaceError::Conflict,
+        WorkspaceFileError::Conflict
+        | WorkspaceFileError::ChangedSinceApproval
+        | WorkspaceFileError::InvalidResource => wit_types::WorkspaceError::Conflict,
         WorkspaceFileError::LimitExceeded => wit_types::WorkspaceError::LimitExceeded,
         WorkspaceFileError::AlreadyExists => wit_types::WorkspaceError::AlreadyExists,
         WorkspaceFileError::NotEmpty => wit_types::WorkspaceError::NotEmpty,

@@ -11,10 +11,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use testcontainers::{
     core::{IntoContainerPort, Mount, WaitFor},
-    runners::AsyncRunner,
     ContainerAsync, GenericImage, ImageExt,
 };
 use tokio::process::{Child, Command};
+use trogon_nats::test_support::StartTied;
 
 pub struct LiveBroker {
     _container: ContainerAsync<GenericImage>,
@@ -37,7 +37,7 @@ impl LiveBroker {
                 "/nats.conf",
             ))
             .with_cmd(["-c", "/nats.conf"])
-            .start()
+            .start_tied()
             .await?;
         let port = container.get_host_port_ipv4(4222).await?;
         let nats_url = format!("nats://127.0.0.1:{port}");

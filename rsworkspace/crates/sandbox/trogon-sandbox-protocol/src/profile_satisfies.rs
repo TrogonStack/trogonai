@@ -1,7 +1,7 @@
 use trogon_sandbox_contract::{CapabilityNeed, CapabilityRequirements, CapabilitySupport, ProviderCapabilityProfile};
 
 /// Whether a provider capability profile can serve a set of capability requirements.
-pub(crate) trait ProfileSatisfies {
+pub trait ProfileSatisfies {
     fn satisfies(&self, req: &CapabilityRequirements) -> bool;
 }
 

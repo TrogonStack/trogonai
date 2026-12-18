@@ -635,7 +635,24 @@ async fn reserved_but_unsent(
     operation: &str,
     provider: ProviderKind,
 ) -> anyhow::Result<(Arc<BrokerCore>, Arc<LaunchBus>, Arc<dyn OperationStore>, TenantId)> {
-    let fault = InterruptedQuotaStepStore::new(operation, QuotaStepCut::Dispatch, 1)?;
+    let (first, bus, store, tenant, _) = reserved_but_unsent_cut(operation, provider, 1).await?;
+    Ok((first, bus, store, tenant))
+}
+
+/// [`reserved_but_unsent`], with `cuts - 1` more drives stopped at their own
+/// dispatch-intent write.
+async fn reserved_but_unsent_cut(
+    operation: &str,
+    provider: ProviderKind,
+    cuts: u32,
+) -> anyhow::Result<(
+    Arc<BrokerCore>,
+    Arc<LaunchBus>,
+    Arc<dyn OperationStore>,
+    TenantId,
+    Arc<InterruptedQuotaStepStore>,
+)> {
+    let fault = InterruptedQuotaStepStore::new(operation, QuotaStepCut::Dispatch, cuts)?;
     let store: Arc<dyn OperationStore> = fault.clone();
     let bus = LaunchBus::new(false);
     let tenant = TenantId::new("test-tenant")?;
@@ -656,7 +673,7 @@ async fn reserved_but_unsent(
     assert!(matches!(quota, Some(CreateQuotaStep::Reserved { .. })));
     assert_eq!(durable_quota_values(&first, &tenant).await?, (60, 300, 1));
     assert_eq!(bus.launches()?, 0);
-    Ok((first, bus, store, tenant))
+    Ok((first, bus, store, tenant, fault))
 }
 
 #[tokio::test]
@@ -697,57 +714,249 @@ async fn durable_quota_redrive_after_an_unsent_dispatch_launches_once() -> TestR
     Ok(())
 }
 
-#[tokio::test]
-async fn durable_quota_redrive_onto_a_targeted_worker_releases_the_legacy_reservation() -> TestResult {
-    let operation = "quota-unsent-targeted";
-    let (first, bus, store, tenant) = reserved_but_unsent(operation, ProviderKind::E2b).await?;
-    let Some(OperationRequest::Create { request, .. }) = store_record(&store, &tenant, operation).await?.request else {
-        return Err("the create intent is gone".into());
-    };
-    let key = request.idempotency_key;
-    let mut core = quota_restarted(&first, bus.clone(), store.clone(), "unsent/b")?;
+/// The receipt the first drive saved for its legacy pick.
+async fn saved_receipt(
+    store: &Arc<dyn OperationStore>,
+    tenant: &TenantId,
+    operation: &str,
+) -> anyhow::Result<trogon_sandbox_contract::AttemptQuotaReservation> {
+    match store_record(store, tenant, operation).await?.request {
+        Some(OperationRequest::Create {
+            quota:
+                Some(CreateQuotaStep::Reserved {
+                    reservation: Some(reservation),
+                    ..
+                }),
+            ..
+        }) => Ok(reservation),
+        _ => anyhow::bail!("the saved reservation is gone"),
+    }
+}
+
+/// A restarted core whose registry offers a targeted E2B worker.
+async fn targeted_restart(
+    first: &BrokerCore,
+    bus: Arc<dyn crate::bus::BrokerBus>,
+    store: Arc<dyn OperationStore>,
+    owner: &str,
+) -> anyhow::Result<Arc<BrokerCore>> {
+    let mut core = quota_restarted(first, bus, store, owner)?;
     let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
     let mut heartbeat = worker_heartbeat("e2b-targeted", ProviderKind::E2b, default_capability_profile())?;
     heartbeat.dispatch_protocol = trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1;
     heartbeat.supports_lease_epoch = trogon_sandbox_contract::CapabilitySupport::Supported;
     registry.inject(heartbeat).await;
     Arc::get_mut(&mut core)
-        .ok_or("the core is still shared")?
+        .ok_or_else(|| anyhow::anyhow!("the core is still shared"))?
         .worker_registry = registry;
-    core.recover_operations().await;
-    // The refusal is a backend error, which a re-drive retries until its
-    // attempt limit; the released reservation keeps every retry refused.
-    for _ in 0..crate::operations::MAX_ATTEMPTS {
-        let record_key = crate::operations::op_key(&tenant, &op_id(operation)?);
-        let found = store.get(&record_key).await?.ok_or("record missing")?;
-        let mut due: OperationRecord = serde_json::from_slice(&found.value)?;
-        if due.state.is_terminal() {
-            break;
-        }
-        assert_eq!(durable_quota_values(&core, &tenant).await?, (0, 0, 0));
-        due.next_attempt_at = None;
-        assert!(
-            store
-                .update(&record_key, Bytes::from(serde_json::to_vec(&due)?), found.revision)
-                .await?
-                .is_some()
-        );
-        core.recover_operations().await;
-    }
-    assert_eq!(
-        store_record(&store, &tenant, operation).await?.state,
-        OperationState::Failed
-    );
-    assert_eq!(bus.launches()?, 0);
-    assert_eq!(bus.calls.load(Ordering::SeqCst), 0, "no worker saw a targeted attempt");
-    assert_eq!(
-        durable_quota_values(&core, &tenant).await?,
-        (0, 0, 0),
-        "the legacy reservation must not be stranded by a targeted pick"
-    );
+    Ok(core)
+}
+
+/// Checks that the granted lease's attempt holds the very receipt the first
+/// drive saved, and that it is the only charge: releasing it empties quota.
+async fn assert_one_reused_receipt(
+    core: &BrokerCore,
+    store: &Arc<dyn OperationStore>,
+    tenant: &TenantId,
+    operation: &str,
+    saved: &trogon_sandbox_contract::AttemptQuotaReservation,
+) -> TestResult {
+    let done = store_record(store, tenant, operation).await?;
+    assert_eq!(done.state, OperationState::Succeeded);
+    let Some(OperationResult::Granted(grant)) = done.result else {
+        return Err("create is granted".into());
+    };
+    let lease = core.active_leases.get(&grant.lease_id).await?.ok_or("record missing")?;
     assert!(
-        core.idempotency.get_attempt(&tenant, &key).await?.is_none(),
-        "no targeted attempt is left pending"
+        lease.dispatch_attempt.is_some(),
+        "the redrive went to the targeted worker"
     );
+    assert_eq!(&BrokerCore::attempt_reservation(&lease)?, saved);
+    assert_eq!(durable_quota_values(core, tenant).await?, (60, 300, 1));
+    assert!(core.quota.release_attempt(saved, &core.quota_limits()).await?);
+    assert_eq!(
+        durable_quota_values(core, tenant).await?,
+        (0, 0, 0),
+        "the saved receipt is the create's only charge"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn durable_quota_redrive_onto_a_targeted_worker_reuses_the_legacy_reservation() -> TestResult {
+    let operation = "quota-unsent-targeted";
+    let (first, bus, store, tenant) = reserved_but_unsent(operation, ProviderKind::E2b).await?;
+    let saved = saved_receipt(&store, &tenant, operation).await?;
+    let core = targeted_restart(&first, bus.clone(), store.clone(), "unsent/b").await?;
+    core.recover_operations().await;
+    assert_eq!(bus.launches()?, 1);
+    assert_eq!(
+        bus.calls.load(Ordering::SeqCst),
+        1,
+        "the targeted worker launched it once"
+    );
+    assert_one_reused_receipt(&core, &store, &tenant, operation, &saved).await
+}
+
+#[tokio::test]
+async fn durable_quota_targeted_redrive_that_crashed_before_its_dispatch_reuses_the_reservation() -> TestResult {
+    let operation = "quota-unsent-targeted-crash";
+    let (first, bus, store, tenant, fault) = reserved_but_unsent_cut(operation, ProviderKind::E2b, 2).await?;
+    let saved = saved_receipt(&store, &tenant, operation).await?;
+    // The second drive journals its targeted attempt on the saved receipt,
+    // then stops before it stores the dispatch intent.
+    let second = targeted_restart(&first, bus.clone(), store.clone(), "unsent/b").await?;
+    let driving = second.clone();
+    interrupt_quota_drive(&fault.entered, async move { driving.recover_operations().await }).await?;
+    assert_eq!(bus.calls.load(Ordering::SeqCst), 0, "no worker saw the attempt");
+    assert_eq!(durable_quota_values(&second, &tenant).await?, (60, 300, 1));
+    let third = targeted_restart(&second, bus.clone(), store.clone(), "unsent/c").await?;
+    third.recover_operations().await;
+    assert_eq!(bus.launches()?, 1);
+    assert_one_reused_receipt(&third, &store, &tenant, operation, &saved).await
+}
+
+/// A targeted worker that refuses every launch and confirms every teardown.
+struct RefusingTargetedBus {
+    dispatches: AtomicU32,
+}
+
+#[async_trait::async_trait]
+impl crate::bus::BrokerBus for RefusingTargetedBus {
+    async fn request(&self, _subject: &str, payload: Bytes) -> anyhow::Result<Bytes> {
+        if let Ok(cleanup) = serde_json::from_slice::<trogon_sandbox_contract::ProviderCleanupRequest>(&payload) {
+            let response = trogon_sandbox_contract::ProviderCleanupResponse::Cleaned {
+                identity: cleanup.identity,
+                intent: cleanup.intent,
+            };
+            return Ok(serde_json::to_vec(&response)?.into());
+        }
+        self.dispatches.fetch_add(1, Ordering::SeqCst);
+        Ok(serde_json::to_vec(&ProviderDispatchReply::LaunchFailed {
+            provider_error: "image unavailable".into(),
+        })?
+        .into())
+    }
+
+    async fn publish(&self, _subject: &str, _payload: Bytes) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn durable_quota_targeted_refusal_of_a_reused_reservation_fails_and_releases_it() -> TestResult {
+    let operation = "quota-unsent-targeted-refused";
+    let (first, _, store, tenant) = reserved_but_unsent(operation, ProviderKind::E2b).await?;
+    let refusing = Arc::new(RefusingTargetedBus {
+        dispatches: AtomicU32::new(0),
+    });
+    let core = targeted_restart(&first, refusing.clone(), store.clone(), "unsent/b").await?;
+    core.recover_operations().await;
+    let done = store_record(&store, &tenant, operation).await?;
+    assert_eq!(done.state, OperationState::Failed);
+    assert!(
+        matches!(&done.error,
+        Some(LeaseError::ProviderLaunchFailed { reason, .. }) if reason == "image unavailable"),
+        "the create keeps the worker's refusal: {:?}",
+        done.error
+    );
+    assert_eq!(refusing.dispatches.load(Ordering::SeqCst), 1);
+    assert_eq!(durable_quota_values(&core, &tenant).await?, (0, 0, 0));
+    Ok(())
+}
+
+/// A targeted attempt on the saved receipt that a broker which lost its
+/// claim while preparing it tore down, leaving the receipt to the operation.
+async fn stale_broker_teardown(
+    operation: &str,
+) -> anyhow::Result<(Arc<BrokerCore>, Arc<LaunchBus>, Arc<dyn OperationStore>, TenantId)> {
+    let (first, bus, store, tenant, fault) = reserved_but_unsent_cut(operation, ProviderKind::E2b, 2).await?;
+    let second = targeted_restart(&first, bus.clone(), store.clone(), "unsent/b").await?;
+    let driving = second.clone();
+    interrupt_quota_drive(&fault.entered, async move { driving.recover_operations().await }).await?;
+    let Some(OperationRequest::Create { request, .. }) = store_record(&store, &tenant, operation).await?.request else {
+        anyhow::bail!("the create intent is gone");
+    };
+    let journal = second
+        .idempotency
+        .get_attempt(&tenant, &request.idempotency_key)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("the attempt is journaled"))?;
+    second.discard_unstarted(&journal, true).await?;
+    assert_eq!(durable_quota_values(&second, &tenant).await?, (60, 300, 1));
+    Ok((second, bus, store, tenant))
+}
+
+#[tokio::test]
+async fn durable_quota_reused_reservation_left_by_a_stale_broker_is_released_on_redrive() -> TestResult {
+    let operation = "quota-unsent-targeted-stale";
+    let (second, bus, store, tenant) = stale_broker_teardown(operation).await?;
+    let third = targeted_restart(&second, bus.clone(), store.clone(), "unsent/c").await?;
+    third.recover_operations().await;
+    let done = store_record(&store, &tenant, operation).await?;
+    assert!(
+        done.progress
+            .as_deref()
+            .is_some_and(|progress| progress.contains("ended before it launched")),
+        "the redrive reports the ended attempt: {:?}",
+        done.progress
+    );
+    assert_eq!(bus.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(durable_quota_values(&third, &tenant).await?, (0, 0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn durable_quota_cancel_after_a_stale_broker_teardown_releases_the_reused_reservation() -> TestResult {
+    let operation = "quota-unsent-targeted-stale-cancel";
+    let (second, bus, store, tenant) = stale_broker_teardown(operation).await?;
+    let third = targeted_restart(&second, bus.clone(), store.clone(), "unsent/c").await?;
+    third
+        .operations
+        .as_ref()
+        .ok_or("durable operations are on")?
+        .request_cancel(&tenant, &op_id(operation)?, SystemTime::now())
+        .await?;
+    third.recover_operations().await;
+    let done = store_record(&store, &tenant, operation).await?;
+    assert!(done.state.is_terminal(), "the cancel settles: {:?}", done.state);
+    assert_eq!(bus.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(durable_quota_values(&third, &tenant).await?, (0, 0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn durable_quota_cancel_after_a_stale_broker_teardown_releases_a_releasing_step() -> TestResult {
+    let operation = "quota-unsent-targeted-stale-cancel-releasing";
+    let (second, bus, store, tenant) = stale_broker_teardown(operation).await?;
+    let reservation = saved_receipt(&store, &tenant, operation).await?;
+    let key = crate::operations::op_key(&tenant, &op_id(operation)?);
+    let entry = store.get(&key).await?.ok_or("the operation is stored")?;
+    let mut record: OperationRecord = serde_json::from_slice(&entry.value)?;
+    let Some(OperationRequest::Create { quota, .. }) = record.request.as_mut() else {
+        return Err("the create intent is gone".into());
+    };
+    *quota = Some(CreateQuotaStep::Releasing {
+        reservation,
+        error: LeaseError::ProviderLaunchFailed {
+            provider: ProviderKind::E2b,
+            reason: "image unavailable".to_owned(),
+        },
+    });
+    store
+        .update(&key, serde_json::to_vec(&record)?.into(), entry.revision)
+        .await?;
+    let third = targeted_restart(&second, bus.clone(), store.clone(), "unsent/c").await?;
+    third
+        .operations
+        .as_ref()
+        .ok_or("durable operations are on")?
+        .request_cancel(&tenant, &op_id(operation)?, SystemTime::now())
+        .await?;
+    third.recover_operations().await;
+    let done = store_record(&store, &tenant, operation).await?;
+    assert!(done.state.is_terminal(), "the cancel settles: {:?}", done.state);
+    assert_eq!(bus.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(durable_quota_values(&third, &tenant).await?, (0, 0, 0));
     Ok(())
 }

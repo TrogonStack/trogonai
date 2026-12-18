@@ -11,6 +11,7 @@ pub mod requests;
 pub mod reservations;
 pub mod schedules;
 pub mod schemas;
+pub mod sign_in;
 pub mod subscriptions;
 pub mod tasks;
 pub mod threads;

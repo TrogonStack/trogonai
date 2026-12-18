@@ -1,6 +1,6 @@
 use super::*;
-use crate::profile_satisfaction::ProfileSatisfies;
 use trogon_sandbox_contract::{CapabilityNeed, FileOp};
+use trogon_sandbox_protocol::ProfileSatisfies;
 use trogon_sandbox_protocol::{file_op_token, unsupported_file_op_response};
 
 impl BrokerCore {

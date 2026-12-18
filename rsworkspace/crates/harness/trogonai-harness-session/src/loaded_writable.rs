@@ -31,6 +31,7 @@ use crate::layout;
 use crate::log::{WritableSessionDir, managed_leaf, open_managed_file};
 use crate::log_markers::{EVENTS_FILE, MANIFEST_FILE, OpenMode};
 use crate::replay::CommitPosition;
+use crate::resume_view::{Capture, View, WriteViewError};
 use crate::session_metadata::SessionMetadataError;
 use crate::writable::{ChildCapabilityUnavailableError, ExternalPrompt, MigrationSource};
 
@@ -99,6 +100,7 @@ pub struct LoadedWritableSession {
     position: CommitPosition,
     migration_source: Option<MigrationSource>,
     external_prompt: ExternalPrompt,
+    resume_view_stale: bool,
 }
 
 impl std::fmt::Debug for LoadedWritableSession {
@@ -132,6 +134,7 @@ impl LoadedWritableSession {
             child_capability: Some(child_capability),
             migration_source: Some(migration_source),
             external_prompt: ExternalPrompt::default(),
+            resume_view_stale: false,
         }
     }
 
@@ -156,6 +159,7 @@ impl LoadedWritableSession {
             child_capability,
             migration_source,
             external_prompt: ExternalPrompt::default(),
+            resume_view_stale: false,
         }
     }
 
@@ -253,14 +257,49 @@ impl LoadedWritableSession {
     /// Whether the view a resume is offered from no longer matches the log.
     #[must_use]
     pub const fn resume_view_stale(&self) -> bool {
-        false
+        self.resume_view_stale
     }
 
     /// Marks that the next complete frame should replace the cached view.
-    pub const fn mark_resume_view_stale(&mut self) {}
+    pub const fn mark_resume_view_stale(&mut self) {
+        self.resume_view_stale = true;
+    }
 
     /// Marks that the cached view now describes the current committed boundary.
-    pub const fn mark_resume_view_current(&mut self) {}
+    pub const fn mark_resume_view_current(&mut self) {
+        self.resume_view_stale = false;
+    }
+
+    /// Caches the screen a person is looking at beside the session, keyed to
+    /// the log's publication instance and committed length.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WriteViewError::Unanchored`] when this run can no longer say
+    /// where the log stands, because a write failed or the lock was released,
+    /// or the log has no publication instance; otherwise whatever storing the
+    /// screen refuses.
+    pub async fn write_resume_view(&self, capture: Capture, text: String) -> Result<(), WriteViewError> {
+        if self.require_writable().is_err() {
+            return Err(WriteViewError::Unanchored);
+        }
+        let boundary = crate::conversation_storage::resume_view_boundary(
+            self.log.store(),
+            Some(self.conversation_writer.committed_bytes()),
+        )
+        .await
+        .ok()
+        .flatten()
+        .ok_or(WriteViewError::Unanchored)?;
+        View {
+            session_id: self.active_id.clone(),
+            boundary,
+            capture,
+            text,
+        }
+        .write(self.log.store())
+        .await
+    }
 
     /// Gives this session the hold it writes what sits beside its log through.
     pub fn install_child_capability(&mut self, capability: SessionChildCapability) {
@@ -815,6 +854,7 @@ impl LoadedWritableSession {
         self.state = state;
         self.state.updated_at = UnixMillis::new(timestamp_ms);
         self.freshly_started = false;
+        self.resume_view_stale = true;
         Ok(())
     }
 }

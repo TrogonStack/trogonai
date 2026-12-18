@@ -158,7 +158,7 @@ impl BrokerCore {
     ) -> LeaseResponse {
         // A stopped attempt answers that its key is spent before any check on
         // the request, so every retry of an ended lease gets the same answer.
-        if lease_stopped(&record) {
+        if record.is_stopped() {
             return key_lease_ended(record.lease_id);
         }
         if let Err(denied) = self.check_existing_guest(req, &record).await {
@@ -438,7 +438,7 @@ impl BrokerCore {
                     lease_id = %cached.lease_id,
                     "idempotent lease request: replaying the cached grant"
                 );
-                let response = self.replay_cached_grant(cached).await;
+                let response = self.replay_cached_grant(cached, &mut ctx.replayed).await;
                 return Err(response);
             }
             Ok(None) => {}

@@ -37,6 +37,9 @@ pub(super) struct TargetedAdmission {
     pub reservation: Option<crate::worker_registry::WorkerReservation>,
     /// Told the lease id once the attempt is journaled.
     pub journaled: Option<tokio::sync::oneshot::Sender<LeaseId>>,
+    /// The quota receipt this create already holds under the attempt id.
+    /// The attempt takes it over instead of reserving a second one.
+    pub held_quota: Option<AttemptQuotaReservation>,
 }
 
 mod cancel;
@@ -139,13 +142,22 @@ impl BrokerCore {
     /// grant while its lease lives, or `IdempotencyKeyLeaseEnded` once the
     /// lease was released or expired. Both the legacy grant cache and a
     /// finished create operation are written after the active record, so a
-    /// missing record means the lease is gone.
-    pub(super) async fn replay_cached_grant(&self, cached: LeaseGranted) -> LeaseResponse {
+    /// missing record means the lease is gone. The live lease's record is left
+    /// in `replayed`, for the capabilities step to reuse instead of reading
+    /// the active record again.
+    pub(super) async fn replay_cached_grant(
+        &self,
+        cached: LeaseGranted,
+        replayed: &mut Option<LeaseRecord>,
+    ) -> LeaseResponse {
         match self.active_leases.get(&cached.lease_id).await {
-            Ok(Some(record)) if !lease_ended(&record, SystemTime::now()) => LeaseResponse::Granted(LeaseGranted {
-                created: LeaseCreation::Existing,
-                ..cached
-            }),
+            Ok(Some(record)) if !lease_ended(&record, SystemTime::now()) => {
+                *replayed = Some(record);
+                LeaseResponse::Granted(LeaseGranted {
+                    created: LeaseCreation::Existing,
+                    ..cached
+                })
+            }
             Ok(_) => key_lease_ended(cached.lease_id),
             Err(error) => LeaseResponse::Denied(backend(format!(
                 "active lease lookup for a cached grant failed: {error}"
@@ -163,7 +175,7 @@ impl BrokerCore {
         }
         // An ended attempt is never put back in the index: a repeat of its
         // request learns that its key is spent.
-        if lease_stopped(&record) {
+        if record.is_stopped() {
             return key_lease_ended(record.lease_id);
         }
         let current = async {
@@ -206,9 +218,11 @@ impl BrokerCore {
         }
         let live = |record: &LeaseRecord| {
             record.status == LeaseStatus::Running
-                && record.dispatch_attempt.as_ref().is_some_and(|attempt| {
-                    attempt.cleanup_reason.is_none() && attempt.cleanup_started_at.is_none() && !attempt.sandbox_lost
-                })
+                && !record.is_stopped()
+                && record
+                    .dispatch_attempt
+                    .as_ref()
+                    .is_some_and(|attempt| !attempt.sandbox_lost)
         };
         if live(&record) && live(&current) {
             let record = current;

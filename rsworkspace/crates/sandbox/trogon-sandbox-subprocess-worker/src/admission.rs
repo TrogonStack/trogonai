@@ -7,7 +7,7 @@ use anyhow::{bail, ensure};
 use trogon_sandbox_contract::{LeaseRequest, NetworkPolicy, ProviderCapabilityProfile};
 
 use crate::network_policy_needs::NetworkPolicyNeeds;
-use crate::profile_satisfaction::{ProfileSatisfies, with_machine_size};
+use trogon_sandbox_protocol::ProfileSatisfies;
 
 /// What network a worker can serve besides none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,9 +88,11 @@ pub fn admit_with(req: &LeaseRequest, profile: &ProviderCapabilityProfile, egres
             "this worker does not provide the {tier:?} isolation tier"
         );
     }
-    let required = with_machine_size(req.required_capabilities.clone().unwrap_or_default(), spec);
+    trogon_sandbox_protocol::reject_unsupported_resources(spec, profile)?;
     ensure!(
-        profile.satisfies(&required),
+        req.required_capabilities
+            .as_ref()
+            .is_none_or(|required| profile.satisfies(required)),
         "the lease requires capabilities this worker does not advertise"
     );
     Ok(())

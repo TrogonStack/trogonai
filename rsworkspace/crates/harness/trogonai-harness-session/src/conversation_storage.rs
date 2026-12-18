@@ -56,6 +56,19 @@ pub enum ConversationStorageError {
     /// The metadata does not describe the session being opened.
     #[error("the metadata does not describe this session")]
     InvalidMetadata,
+    /// A control file beside the log was written for a later state of the log
+    /// than the one on disk, so the log was replaced by an older or foreign one.
+    ///
+    /// Resume refuses rather than ignoring the file: it may hold the open turn
+    /// of the log it was written for, and dropping it would lose that work or
+    /// run its tools a second time.
+    #[error(
+        "{file} was written for a newer log than this session's events.jsonl; the log was restored from an older copy or replaced, so the session was not opened"
+    )]
+    ControlRecordAheadOfLog {
+        /// The control file that is ahead of the log.
+        file: &'static str,
+    },
     /// A legacy snapshot envelope requires a schema this reader does not support.
     #[error("the legacy snapshot requires unsupported schema {version}")]
     UnsupportedLegacySchema {
@@ -917,7 +930,7 @@ async fn select_recovery_checkpoint(
                 if recovery_control_instance(canonical, name, &bytes, &value)?
                     .is_some_and(|instance| instance > canonical.instance)
                 {
-                    return Err(ConversationStorageError::InvalidMetadata);
+                    return Err(ConversationStorageError::ControlRecordAheadOfLog { file: name });
                 }
             }
         }
@@ -968,8 +981,10 @@ async fn select_recovery_checkpoint(
                 bytes.as_deref().ok_or(ConversationStorageError::InvalidMetadata)?,
                 parsed,
             )? {
-                if instance > canonical.instance || instance > counter {
-                    return Err(ConversationStorageError::InvalidMetadata);
+                if instance > canonical.instance {
+                    return Err(ConversationStorageError::ControlRecordAheadOfLog {
+                        file: RECOVERY_CHECKPOINT_FILE,
+                    });
                 }
                 current = instance == canonical.instance;
             }
@@ -1016,6 +1031,33 @@ async fn select_recovery_checkpoint(
         crate::durable_state_codec::parse_recovery_checkpoint(value)
             .map_err(|_| ConversationStorageError::InvalidMetadata)?,
     ))
+}
+
+/// Where this conversation log stands, as a cached screen beside it is keyed.
+///
+/// `log_bytes` is the committed length the caller knows; with none, the log's
+/// length on disk is used. A session that never reserved a publication instance
+/// has nothing to key a screen to, and neither does a missing log.
+pub(crate) async fn resume_view_boundary(
+    store: &PrivateStore,
+    log_bytes: Option<u64>,
+) -> Result<Option<crate::resume_view::Boundary>, ConversationStorageError> {
+    let Some(instance) = read_publication_counter(store).await? else {
+        return Ok(None);
+    };
+    let log_bytes = match log_bytes {
+        Some(bytes) => bytes,
+        None => match store
+            .handle()
+            .stat_child(&managed_leaf(EVENTS_FILE).map_err(|_| ConversationStorageError::InvalidMetadata)?)
+            .await
+        {
+            Ok(Some(stat)) if stat.is_lone_file() => stat.size,
+            Ok(None) | Err(HostFailureError::NotFound) => return Ok(None),
+            Ok(Some(_)) | Err(_) => return Err(ConversationStorageError::InvalidMetadata),
+        },
+    };
+    Ok(Some(crate::resume_view::Boundary::conversation(instance, log_bytes)))
 }
 
 async fn read_publication_counter(store: &PrivateStore) -> Result<Option<NonZeroU64>, ConversationStorageError> {
@@ -1791,7 +1833,7 @@ pub(crate) async fn validate_opened_writer_admission(
                     if text.starts_with("instance-") {
                         let instance = numeric_generation(control)?;
                         if scan.numeric_instance().is_none_or(|observed| instance > observed) {
-                            return Err(ConversationStorageError::InvalidMetadata);
+                            return Err(ConversationStorageError::ControlRecordAheadOfLog { file: name });
                         }
                     }
                 }

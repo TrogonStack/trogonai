@@ -17,6 +17,7 @@ fn context() -> AcpContext<OfflineTransport> {
     AcpContext::new(
         handles,
         crate::prompt::context::CapturedTurnPolicy::captured_from(&crate::prompt_seam::PromptRequest {
+            input: Default::default(),
             id: None,
             params: None,
             mode: trogonai_harness_types::ModeId::new("inspect").expect("valid mode id"),
@@ -181,6 +182,7 @@ fn context_for(session: crate::active_session::ActiveSessionState) -> AcpContext
     AcpContext::new(
         handles,
         crate::prompt::context::CapturedTurnPolicy::captured_from(&crate::prompt_seam::PromptRequest {
+            input: Default::default(),
             id: None,
             params: None,
             mode: trogonai_harness_types::ModeId::new("inspect").expect("valid mode id"),

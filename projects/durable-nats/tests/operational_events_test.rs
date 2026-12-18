@@ -655,9 +655,11 @@ async fn isolation_scenario(dispatcher: EventDispatcher) -> (Vec<Vec<u8>>, Vec<u
         .unwrap()
         .get(ORIGIN)
         .map(|(state, _)| {
-            // Canonical JSON sorts map keys, so identical logical state
-            // produces identical bytes regardless of hash iteration order.
-            let value = serde_json::to_value(state).unwrap();
+            // Sorting map keys makes identical logical state produce identical
+            // bytes regardless of hash iteration order. Sorted explicitly: test
+            // builds get serde_json's preserve_order through trogon-nats.
+            let mut value = serde_json::to_value(state).unwrap();
+            value.sort_all_objects();
             serde_json::to_vec(&value).unwrap()
         })
         .unwrap();

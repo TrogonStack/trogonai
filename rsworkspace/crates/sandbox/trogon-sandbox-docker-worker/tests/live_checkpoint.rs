@@ -81,7 +81,7 @@ async fn live_checkpoint_keeps_container_running() -> TestResult {
     let zot = Zot::start().await?;
     let provider = LocalDockerProvider::new(
         Arc::clone(&engine) as Arc<dyn DockerEngine>,
-        "sandbox-egress-proxyd:dev".to_string(),
+        docker_support::EGRESS_PROXY_IMAGE.to_string(),
     );
 
     let mut worker = build_registry_provider(&zot, Default::default()).await?;

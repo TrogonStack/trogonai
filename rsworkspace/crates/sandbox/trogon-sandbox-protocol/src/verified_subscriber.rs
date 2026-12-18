@@ -8,7 +8,7 @@ use std::task::{Context, Poll};
 use async_nats::{Client, Message, Subscriber};
 use futures::Stream;
 
-use crate::{DispatchAuthRefusal, DispatchVerifier, VerifiedVerbScope};
+use crate::{DispatchVerifier, VerifiedVerbScope};
 
 /// A subscription that refuses unverified signed requests.
 pub struct VerifiedSubscriber {
@@ -24,19 +24,21 @@ impl VerifiedSubscriber {
     }
 
     /// `Some` when the message may be handled, with its verified scope if it was verified. A refused request with a
-    /// reply subject gets an error body so its sender does not wait out a timeout.
+    /// reply subject gets an error body so its sender does not wait out a timeout, unless it is a per-lease verb
+    /// addressed to another worker.
     pub(crate) fn admit(&self, message: &Message) -> Option<Option<VerifiedVerbScope>> {
-        let error = match self.verifier.admit_message_scope(
-            message.subject.as_str(),
-            message.headers.as_ref(),
-            &message.payload,
-        ) {
+        let screened =
+            self.verifier
+                .screen_message(message.subject.as_str(), message.headers.as_ref(), &message.payload);
+        let refusal = match screened {
             Ok(scope) => return Some(scope),
-            Err(error) => error,
+            Err(refusal) => refusal,
         };
-        if let Some(reply) = message.reply.clone() {
+        if let Some(refusal) = refusal
+            && let Some(reply) = message.reply.clone()
+        {
             let client = self.client.clone();
-            let body = serde_json::to_string(&DispatchAuthRefusal::new(error.to_string())).unwrap_or_default();
+            let body = serde_json::to_string(&refusal).unwrap_or_default();
             tokio::spawn(async move {
                 let _ = client.publish(reply, body.into()).await;
             });

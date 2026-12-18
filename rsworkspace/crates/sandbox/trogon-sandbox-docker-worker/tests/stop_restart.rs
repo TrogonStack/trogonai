@@ -7,7 +7,9 @@
 
 mod docker_support;
 
-use docker_support::{TestResult, build_provider, fresh_lease_id, lease_request};
+use docker_support::{
+    TestResult, build_provider, count_processes, fresh_lease_id, lease_request, wait_for_process_count,
+};
 
 use std::time::Duration;
 
@@ -18,6 +20,11 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_docker_worker::adapter::DockerWorkerProvider;
 use trogon_sandbox_protocol::Provider;
+
+const SLEEP_300: &str = "^sleep 300 *$";
+
+/// How long a started command may take to show up in the container on a busy engine.
+const RUNNING_LIMIT: Duration = Duration::from_secs(30);
 
 async fn start(
     provider: &DockerWorkerProvider,
@@ -58,7 +65,7 @@ async fn stop_ends_a_cooperative_command_with_sigterm() -> TestResult {
     let provider = build_provider("stop_restart").await?;
     let lease_id = leased(&provider).await?;
     let execution_id = start(&provider, &lease_id, "sleep 300", None).await?;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    wait_for_process_count(&provider, &lease_id, SLEEP_300, 1, RUNNING_LIMIT).await?;
 
     let response = provider
         .stop_command_for_lease(&lease_id, &execution_id, Duration::from_secs(10))
@@ -95,6 +102,28 @@ async fn stop_ends_a_cooperative_command_with_sigterm() -> TestResult {
     Ok(())
 }
 
+/// A stop sent before the exec has started waits for the start instead of
+/// reporting the live command as unknown and leaving it running.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_sent_right_after_start_ends_the_command() -> TestResult {
+    let provider = build_provider("stop_restart").await?;
+    let lease_id = leased(&provider).await?;
+    let execution_id = start(&provider, &lease_id, "sleep 300", None).await?;
+
+    let response = provider
+        .stop_command_for_lease(&lease_id, &execution_id, Duration::from_secs(10))
+        .await;
+    assert_eq!(
+        response,
+        StopCommandResponse::Stopped {
+            signal: StopSignal::Term
+        }
+    );
+    assert_eq!(count_processes(&provider, &lease_id, SLEEP_300).await?, 0);
+    provider.cancel(&lease_id).await?;
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_escalates_to_sigkill_when_sigterm_is_ignored() -> TestResult {
     let provider = build_provider("stop_restart").await?;
@@ -102,7 +131,8 @@ async fn stop_escalates_to_sigkill_when_sigterm_is_ignored() -> TestResult {
     // An ignored SIGTERM disposition is inherited by the children, so only
     // SIGKILL ends this loop.
     let execution_id = start(&provider, &lease_id, "trap '' TERM; while true; do sleep 1; done", None).await?;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // The loop's first `sleep 1` shows the trap is already in place.
+    wait_for_process_count(&provider, &lease_id, "^sleep 1 *$", 1, RUNNING_LIMIT).await?;
 
     let started = std::time::Instant::now();
     let response = provider

@@ -153,6 +153,22 @@ async fn files_are_written_and_read() -> TestResult {
     assert!(rejected.is_error());
     assert!(rejected.sent.is_empty());
 
+    let text = json!({"lease_id": "l1", "files": [{"path": "/a", "content": "h\u{e9}\n"}]});
+    let written = call("sandbox_write_files", text, &WriteFilesResponse::Written).await?;
+    assert!(!written.is_error());
+    let body = written.sent.first().ok_or("nothing was sent")?.json()?;
+    assert_eq!(body["files"][0]["content"], json!([104, 195, 169, 10]));
+
+    for ambiguous in [
+        json!({"path": "/a", "content": "hi", "content_base64": "aGk="}),
+        json!({"path": "/a"}),
+    ] {
+        let args = json!({"lease_id": "l1", "files": [ambiguous]});
+        let refused = call("sandbox_write_files", args, &WriteFilesResponse::Written).await?;
+        assert!(refused.is_error());
+        assert!(refused.sent.is_empty());
+    }
+
     let read = call(
         "sandbox_read_file",
         json!({"lease_id": "l1", "path": "/a"}),

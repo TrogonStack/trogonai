@@ -11,8 +11,9 @@ use sqlx::PgPool;
 use tempfile::TempDir;
 use testcontainers_modules::{
     postgres::Postgres,
-    testcontainers::{ContainerAsync, ImageExt, runners::AsyncRunner},
+    testcontainers::{ContainerAsync, ImageExt},
 };
+use trogon_nats::test_support::StartTied;
 use url::Url;
 
 struct Permissions;
@@ -61,7 +62,7 @@ impl Fixture {
                 "-c",
                 "chown postgres:postgres /tmp/server.key && chmod 600 /tmp/server.key && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/server.crt -c ssl_key_file=/tmp/server.key",
             ])
-            .start()
+            .start_tied()
             .await
             .unwrap();
         let port = container.get_host_port_ipv4(5432).await.unwrap();
@@ -169,7 +170,7 @@ async fn a_trusted_certificate_for_another_hostname_is_rejected() {
 
 #[tokio::test]
 async fn verify_full_refuses_a_server_without_tls() {
-    let container = Postgres::default().with_tag("18.3-alpine").start().await.unwrap();
+    let container = Postgres::default().with_tag("18.3-alpine").start_tied().await.unwrap();
     let host = container.get_host().await.unwrap();
     let port = container.get_host_port_ipv4(5432).await.unwrap();
     let dsn = format!("postgres://postgres:postgres@{host}:{port}/postgres");

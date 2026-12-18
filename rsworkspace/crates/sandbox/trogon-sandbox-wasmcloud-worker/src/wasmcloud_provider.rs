@@ -7,7 +7,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::{
     AttemptLedger, LifecycleEmitter, NativeOptionsError, Provider, ProviderError, lifecycle_subject,
-    reject_unsupported_privileged,
+    reject_unsupported_privileged, reject_unsupported_resources,
 };
 use uuid::Uuid;
 
@@ -115,6 +115,7 @@ impl WasmcloudProvider {
             return Err(WasmcloudDispatchError::TargetMismatch);
         }
         reject_unsupported_privileged(&dispatch.request.spec, &PROFILE)?;
+        reject_unsupported_resources(&dispatch.request.spec, &PROFILE)?;
         let identity = LeaseAttemptIdentity {
             lease_id: dispatch.lease_id.clone(),
             provider: ProviderKind::Wasmcloud,
@@ -168,6 +169,7 @@ impl Provider for WasmcloudProvider {
 
     async fn lease(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
         reject_unsupported_privileged(&req.spec, &PROFILE)?;
+        reject_unsupported_resources(&req.spec, &PROFILE)?;
         if req.native.is_some() {
             return Err(NativeOptionsError::new("wasmCloud does not support native options").into());
         }

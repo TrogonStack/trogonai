@@ -83,10 +83,10 @@ use trogon_sandbox_oci::ImageReadiness;
 
 use crate::image_labels::SandboxImageLabels;
 use crate::placement_gate::{derive_env_digest, egress_requirements_only};
-use crate::profile_satisfaction::ProfileSatisfies;
 use trogon_sandbox_contract::{
     CapabilityNeed, FreezeAction, LeaseCreation, LeasePersistence, LeasePrewarm, LeaseRequestKey, SandboxId,
 };
+use trogon_sandbox_protocol::ProfileSatisfies;
 
 mod broker_config;
 mod constants;
@@ -139,9 +139,9 @@ use self::constants::{
 use self::helpers::{
     announcement, backend, build_dispatch_payload, decode_dispatch_reply, decode_worker_reply, dispatch_journaled,
     elapsed_at_least, freeze_settle_backoff, is_no_responders, is_request_timeout, joined, key_lease_ended,
-    launch_lost, launching, lease_ended, lease_stopped, lease_summary, lost_launch_reply, native_for_provider,
-    region_order, retired_launch_reply, run_command_dispatch_timeout, substrate_unsupported_spec_reason,
-    unkept_launch_reply, validate_regions, validate_spec,
+    launch_lost, launching, lease_ended, lease_summary, lost_launch_reply, native_for_provider, region_order,
+    retired_launch_reply, run_command_dispatch_timeout, substrate_unsupported_spec_reason, unkept_launch_reply,
+    validate_regions, validate_spec,
 };
 
 /// Claim identity to its first sighting and the scan cycle that last saw it.

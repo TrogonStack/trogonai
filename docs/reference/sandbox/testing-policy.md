@@ -43,6 +43,8 @@ cargo nextest run --profile ci -p trogon-sandbox-contract
 
 Doctests are not run by nextest; run `cargo test --doc` for them.
 
+Most `trogon-sandbox-docker-worker` tests drive the container engine, which removes containers one at a time on rootless Podman. Its test group runs at most 4 of them at once per nextest run, and the `engine-slot` run wrapper (`rsworkspace/.config/nextest-engine-slot.sh`) keeps every nextest run of the same user together at 4 too, through lock files in `$XDG_RUNTIME_DIR/trogon-engine-slots`. A runner that starts each run in its own container must mount that directory into each one. `TROGON_ENGINE_SLOTS` changes the limit. `cargo test` and Bazel do not apply the wrapper.
+
 ## Fuzzing
 
 `rsworkspace/crates/sandbox/trogon-sandbox-egress-proxy/fuzz` holds cargo-fuzz targets `proxied_head` and `chunked_body` for the HTTP request head and chunked body parsers. They reach the parsers through the `fuzzing` feature of the crate, which no other build enables. The `Sandbox Fuzz` workflow (`sandbox-fuzz.yml`) runs each target weekly and on demand and uploads crashing inputs. To run one locally, with `cargo-fuzz` and a nightly toolchain installed:

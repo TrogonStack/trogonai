@@ -1660,6 +1660,12 @@ impl SessionPickerRuntime {
         &self.picker
     }
 
+    /// Records why the chosen session could not be resumed, so the picker
+    /// shows it beside that session until the selection or the search changes.
+    pub const fn refuse_selection(&mut self, failure: ResumeFailure) {
+        self.picker.set_selection_failure(failure);
+    }
+
     /// Opens a picker, using a matching cached page before requesting a refresh.
     pub fn open(
         &mut self,

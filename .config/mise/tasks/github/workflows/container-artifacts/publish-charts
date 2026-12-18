@@ -76,6 +76,47 @@ helm package "${charts}/trogon-sandbox" --destination "$out" >/dev/null
 echo "== push to oci://${registry}"
 registry_config="${work}/registry.json"
 printf '%s' "$GITHUB_TOKEN" | helm registry login ghcr.io --registry-config "$registry_config" --username "$GITHUB_ACTOR" --password-stdin
+
+# GHCR can answer 404 for a manifest written a moment earlier. helm push reads
+# the manifest back to tag it, so it fails at "Tag" with "not found". Only that
+# answer is retried, a bounded number of times.
+attempts=5
+
+push_chart() {
+    local package="$1" attempt=1 delay=2 output
+    while true; do
+        if output="$(helm push "$package" "oci://${registry}" --registry-config "$registry_config" 2>&1)"; then
+            printf '%s\n' "$output"
+            return 0
+        fi
+        printf '%s\n' "$output" >&2
+        if [[ "$output" != *'failed to perform "Tag" on destination: '*': not found'* ]] || ((attempt >= attempts)); then
+            return 1
+        fi
+        echo "::warning title=Chart push retried::$(basename "$package"): the registry did not yet serve the pushed manifest, attempt ${attempt} of ${attempts}"
+        sleep "$delay"
+        attempt=$((attempt + 1))
+        delay=$((delay * 2))
+    done
+}
+
+fetch_manifest() {
+    local ref="$1" destination="$2" attempt=1 delay=2
+    while true; do
+        if oras manifest fetch --registry-config "$registry_config" "$ref" >"$destination" 2>"${work}/fetch.err"; then
+            return 0
+        fi
+        cat "${work}/fetch.err" >&2
+        if [[ "$(cat "${work}/fetch.err")" != *"$ref: not found"* ]] || ((attempt >= attempts)); then
+            return 1
+        fi
+        echo "::warning title=Chart lookup retried::${ref}: the registry did not yet serve the pushed tag, attempt ${attempt} of ${attempts}"
+        sleep "$delay"
+        attempt=$((attempt + 1))
+        delay=$((delay * 2))
+    done
+}
+
 for package in "$out"/*.tgz; do
     name="$(helm show chart "$package" | yq eval '.name' -)"
     ref="${registry}/${name}:${VERSION}"
@@ -86,8 +127,9 @@ for package in "$out"/*.tgz; do
         echo "::error title=Chart lookup failed::${ref}: ${lookup}"
         exit 1
     fi
-    helm push "$package" "oci://${registry}" --registry-config "$registry_config"
-    revision="$(oras manifest fetch --registry-config "$registry_config" "$ref" | jq -r '.annotations["org.opencontainers.image.revision"]')"
+    push_chart "$package"
+    fetch_manifest "$ref" "${work}/manifest.json"
+    revision="$(jq -r '.annotations["org.opencontainers.image.revision"]' <"${work}/manifest.json")"
     if [ "$revision" != "$COMMIT" ]; then
         echo "${ref} carries revision ${revision}, expected ${COMMIT}" >&2
         exit 1

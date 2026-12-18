@@ -6,6 +6,8 @@ use trogon_sandbox_contract::{
     IsolationTier, LeaseRequest, ProviderCapabilityProfile, PullSecretId, ResourceRange, SandboxSpec,
 };
 
+use trogon_sandbox_protocol::{ResourceUnsupportedError, SizedResource};
+
 use super::{Egress, admit, admit_with};
 use crate::PROFILE;
 
@@ -62,9 +64,16 @@ fn user_defined() -> Value {
 
 #[test]
 fn a_disk_quota_is_refused_because_no_host_directory_quota_exists() -> Result<(), Box<dyn Error>> {
-    assert!(
-        refused(|wire| wire["spec"]["disk_mib"] = json!(1024))?.contains("capabilities this worker does not advertise")
-    );
+    let error = admit(
+        &request(|wire| wire["spec"]["disk_mib"] = json!(1024))?,
+        &appcontainer_profile(),
+    )
+    .err()
+    .ok_or("the lease should be refused")?;
+    let refusal = error
+        .downcast_ref::<ResourceUnsupportedError>()
+        .ok_or("the refusal should be typed")?;
+    assert_eq!(refusal.resource(), SizedResource::DiskMib);
     Ok(())
 }
 

@@ -10,11 +10,21 @@
 //! listener then exits, and because it is the first process of the PID namespace every tied container joins, the
 //! kernel kills those containers' processes with it. Docker then removes every container started to be removed
 //! on exit, the lifeline included.
+//!
+//! The testcontainers 0.27 watchdog panics on a tied container, which Docker already removes, and so never ends
+//! the process on SIGTERM, SIGINT or SIGQUIT. The lifeline ends it `WATCHDOG_GRACE` after the signal instead.
 
 use std::time::Duration;
 
+#[cfg(unix)]
+use signal_hook::consts::{SIGINT, SIGQUIT, SIGTERM};
+#[cfg(unix)]
+use signal_hook::iterator::Signals;
+#[cfg(unix)]
+use signal_hook::low_level::emulate_default_handler;
 use testcontainers_modules::testcontainers::{
-    ContainerAsync, ContainerRequest, GenericImage, Image, ImageExt, core::IntoContainerPort, runners::AsyncRunner,
+    ContainerAsync, ContainerRequest, GenericImage, Image, ImageExt, TestcontainersError, core::IntoContainerPort,
+    runners::AsyncRunner,
 };
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
@@ -33,6 +43,10 @@ const READY: &[u8; 6] = b"ready\n";
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
 const RETRY_PAUSE: Duration = Duration::from_millis(50);
+/// How long the watchdog gets to stop the containers that are not tied before the lifeline ends the process;
+/// Docker's default stop timeout.
+#[cfg(unix)]
+const WATCHDOG_GRACE: Duration = Duration::from_secs(10);
 
 /// Held for the whole process and never dropped: the process exiting is what closes the connection.
 static LIFELINE: OnceCell<Lifeline> = OnceCell::const_new();
@@ -49,12 +63,21 @@ pub async fn process_lifeline() -> &'static str {
     &LIFELINE.get_or_init(start).await.id
 }
 
+/// Starts a container of any image tied to the process lifeline, so it goes with the test process however that
+/// process ends, and Docker removes it once it stops. A test that starts its own container calls `.start_tied()`
+/// where it would call `.start()`. Not for a container that is stopped and started again: Docker would remove it at
+/// the first stop.
+pub trait StartTied<I: Image>: Into<ContainerRequest<I>> + Send {
+    fn start_tied(self) -> impl Future<Output = Result<ContainerAsync<I>, TestcontainersError>> + Send {
+        async move { tie(self.into(), true).await.start().await }
+    }
+}
+
+impl<I: Image, R: Into<ContainerRequest<I>> + Send> StartTied<I> for R {}
+
 /// Joins the request to the process lifeline. With `remove_on_exit`, Docker also removes the container once it
 /// stops, which a container that is stopped and started again must not ask for.
-pub(super) async fn tie_to_process<I: Image>(
-    request: ContainerRequest<I>,
-    remove_on_exit: bool,
-) -> ContainerRequest<I> {
+pub(super) async fn tie<I: Image>(request: ContainerRequest<I>, remove_on_exit: bool) -> ContainerRequest<I> {
     let lifeline = process_lifeline().await;
     let previous = request.host_config_modifier().cloned();
     request
@@ -125,6 +148,8 @@ async fn start() -> Lifeline {
     })
     .await
     .expect("the lifeline container accepts the test process");
+    #[cfg(unix)]
+    end_on_termination_signal();
     Lifeline {
         id: container.id().to_owned(),
         _container: container,
@@ -147,4 +172,21 @@ async fn connect(address: &str) -> Option<std::net::TcpStream> {
     // Out of the runtime that made it: a `#[tokio::test]` runtime ends with its test, and the connection
     // has to outlive every one of them.
     stream.into_std().ok()
+}
+
+/// Ends the process the way a termination signal would have, once the watchdog had its time; see the module docs.
+/// Goes with testcontainers 0.29, whose watchdog ends the process itself (#3094).
+#[cfg(unix)]
+fn end_on_termination_signal() {
+    let Ok(mut signals) = Signals::new([SIGINT, SIGTERM, SIGQUIT]).inspect_err(|error| {
+        eprintln!("a termination signal may not end this test process: {error}");
+    }) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        for signal in signals.forever() {
+            std::thread::sleep(WATCHDOG_GRACE);
+            let _ = emulate_default_handler(signal);
+        }
+    });
 }

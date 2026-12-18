@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use durable_nats_sdk::connect_network::ConnectNetwork;
 use durable_nats_sdk::network::{NatsNetwork, Network, Transport};
 use testcontainers::core::{IntoContainerPort, WaitFor};
-use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, GenericImage, ImageExt};
+use trogon_nats::test_support::StartTied;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -82,7 +82,7 @@ impl LiveServer {
                 .with_exposed_port(8222.tcp())
                 .with_cmd(vec!["--jetstream", "-m", "8222"])
                 .with_startup_timeout(READY_TIMEOUT)
-                .start()
+                .start_tied()
                 .await
                 .expect("start NATS container");
             let nats_port = nats.get_host_port_ipv4(4222).await.expect("NATS port");

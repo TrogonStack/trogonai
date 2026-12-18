@@ -20,7 +20,7 @@ async fn snapshot_roundtrip() -> TestResult {
     let source_engine = Arc::new(BollardEngine::connect()?);
     let provider = LocalDockerProvider::new(
         Arc::clone(&source_engine) as Arc<dyn DockerEngine>,
-        "sandbox-egress-proxyd:dev".to_string(),
+        docker_support::EGRESS_PROXY_IMAGE.to_string(),
     );
 
     // The Engine API never pulls on a create, and a fresh daemon starts without the image.
@@ -55,7 +55,7 @@ async fn snapshot_roundtrip() -> TestResult {
     let restore_engine = Arc::new(BollardEngine::connect()?);
     let restore_provider = LocalDockerProvider::new(
         Arc::clone(&restore_engine) as Arc<dyn DockerEngine>,
-        "sandbox-egress-proxyd:dev".to_string(),
+        docker_support::EGRESS_PROXY_IMAGE.to_string(),
     );
     let tag = format!("restored-{}-{}", fresh_id().to_lowercase(), artifact_ref.digest.hex());
     let restored_image = restore_provider

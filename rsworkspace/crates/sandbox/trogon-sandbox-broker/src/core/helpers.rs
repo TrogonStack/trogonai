@@ -49,24 +49,11 @@ pub(super) fn launching(lease_id: LeaseId) -> LeaseResponse {
     })
 }
 
-/// Whether `record`'s lease has stopped: its release started or finished,
-/// or its launch failed. It ignores the deadline, which a dispatch journal
-/// may hold stale after an extension.
-pub(super) fn lease_stopped(record: &LeaseRecord) -> bool {
-    matches!(
-        record.status,
-        LeaseStatus::Cancelling | LeaseStatus::Released | LeaseStatus::Failed
-    ) || record
-        .dispatch_attempt
-        .as_ref()
-        .is_some_and(|attempt| attempt.cleanup_reason.is_some() || attempt.cleanup_started_at.is_some())
-}
-
 /// Whether `record`'s lease has ended: it stopped, or it is running past its
 /// deadline. A paused or suspended lease keeps its reap time in `deadline`
 /// and can still resume, so its deadline does not end it here.
 pub(super) fn lease_ended(record: &LeaseRecord, now: SystemTime) -> bool {
-    lease_stopped(record) || (record.status == LeaseStatus::Running && record.deadline <= now)
+    record.is_stopped() || (record.status == LeaseStatus::Running && record.deadline <= now)
 }
 
 /// The answer to a repeated request whose idempotency key already created

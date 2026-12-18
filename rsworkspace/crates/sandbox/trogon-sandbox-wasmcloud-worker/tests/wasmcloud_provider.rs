@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use trogon_sandbox_contract::{LeaseId, LifecycleEvent, OutputStream, ProviderCleanupResponse, SandboxPhase, TenantId};
-use trogon_sandbox_protocol::Provider;
+use trogon_sandbox_protocol::{Provider, ProviderError, SizedResource};
 use trogon_sandbox_wasmcloud_worker::{WasmcloudDispatchError, WasmcloudLeaseError, WorkloadName, WorkloadState};
 
 use support::{
@@ -849,6 +849,34 @@ async fn native_options_fail_before_the_guest_is_pulled() -> TestResult {
         rig.provider.lease_dispatch(&payload).await,
         Err(WasmcloudDispatchError::NativeOptions(_))
     ));
+    assert_eq!(rig.guests.fetches.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sized_lease_is_refused_before_the_guest_is_pulled() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let rig = RigBuilder::new(ok()).build(dir.path())?;
+    for (field, size, resource) in [
+        ("vcpu_millis", 500, SizedResource::VcpuMillis),
+        ("disk_mib", 2048, SizedResource::DiskMib),
+    ] {
+        let mut dispatch = payload(&rig, "sized", "1")?;
+        let mut wire = serde_json::to_value(&dispatch.request)?;
+        wire["spec"][field] = serde_json::json!(size);
+        dispatch.request = serde_json::from_value(wire)?;
+
+        let refused = rig.provider.lease_dispatch(&dispatch).await;
+        assert!(
+            matches!(&refused, Err(WasmcloudDispatchError::ResourceUnsupported(error)) if error.resource() == resource),
+            "{field}: {refused:?}"
+        );
+        let refused = rig.provider.lease(&dispatch.request, &dispatch.lease_id).await;
+        assert!(
+            matches!(&refused, Err(ProviderError::ResourceUnsupported(error)) if error.resource() == resource),
+            "{field}: {refused:?}"
+        );
+    }
     assert_eq!(rig.guests.fetches.load(Ordering::SeqCst), 0);
     Ok(())
 }

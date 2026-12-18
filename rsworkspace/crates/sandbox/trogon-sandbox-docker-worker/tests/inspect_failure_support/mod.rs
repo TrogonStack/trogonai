@@ -28,7 +28,8 @@ struct Control {
     owner: String,
     fault_lease: String,
     allocations: HashMap<String, Allocation>,
-    failed_connections: usize,
+    /// Why each proxied connection failed, with its request line when it was read.
+    failed_connections: Vec<String>,
 }
 
 pub struct Proxy {
@@ -59,7 +60,7 @@ impl Proxy {
                 (control_lease.into(), Allocation::default()),
                 (fault_lease.into(), Allocation::default()),
             ]),
-            failed_connections: 0,
+            failed_connections: Vec::new(),
         }));
         let cancel = CancellationToken::new();
         let task = tokio::spawn({
@@ -76,7 +77,9 @@ impl Proxy {
                                 tokio::select! {
                                     _ = cancel.cancelled() => {}
                                     result = serve(stream, &upstream, &control) => {
-                                        if result.is_err() { control.lock().unwrap_or_else(std::sync::PoisonError::into_inner).failed_connections += 1; }
+                                        if let Err(error) = result {
+                                            control.lock().unwrap_or_else(std::sync::PoisonError::into_inner).failed_connections.push(format!("{error:#}"));
+                                        }
                                     }
                                 }
                             });
@@ -111,11 +114,12 @@ impl Proxy {
             .unwrap_or_default()
     }
 
-    pub fn failed_connections(&self) -> usize {
+    pub fn failed_connections(&self) -> Vec<String> {
         self.control
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .failed_connections
+            .clone()
     }
 
     pub async fn stop(&mut self) -> anyhow::Result<()> {
@@ -366,8 +370,22 @@ fn observe(request: &Request, bytes: &[u8], control: &mut Control) -> anyhow::Re
     Ok(())
 }
 
+/// Relays one request to the engine. It sets no deadline of its own: the worker's request timeouts bound each call, and
+/// a busy engine took longer than the fixed 20 s this relay once allowed (a `GET /info` under load). [`Proxy::stop`]
+/// ends whatever is still in flight.
 async fn serve(mut downstream: UnixStream, upstream_path: &Path, control: &Arc<Mutex<Control>>) -> anyhow::Result<()> {
-    let request = tokio::time::timeout(Duration::from_secs(10), request(&mut downstream)).await??;
+    let request = request(&mut downstream).await?;
+    forward(downstream, &request, upstream_path, control)
+        .await
+        .with_context(|| format!("{} {}", request.method, endpoint(&request.path)))
+}
+
+async fn forward(
+    mut downstream: UnixStream,
+    request: &Request,
+    upstream_path: &Path,
+    control: &Arc<Mutex<Control>>,
+) -> anyhow::Result<()> {
     let inject = {
         let mut control = control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let fault_lease = control.fault_lease.clone();
@@ -416,26 +434,19 @@ async fn serve(mut downstream: UnixStream, upstream_path: &Path, control: &Arc<M
     upstream.write_all(header.as_bytes()).await?;
     upstream.write_all(&request.body).await?;
     if request.upgraded {
-        tokio::time::timeout(
-            Duration::from_secs(30),
-            tokio::io::copy_bidirectional(&mut downstream, &mut upstream),
-        )
-        .await??;
+        tokio::io::copy_bidirectional(&mut downstream, &mut upstream).await?;
     } else {
         let mut bytes = Vec::new();
-        tokio::time::timeout(
-            Duration::from_secs(20),
-            (&mut upstream)
-                .take((MAX_HTTP_BYTES + 1) as u64)
-                .read_to_end(&mut bytes),
-        )
-        .await??;
+        (&mut upstream)
+            .take((MAX_HTTP_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .await?;
         ensure!(
             bytes.len() <= MAX_HTTP_BYTES,
             "Docker proxy response exceeded its bound"
         );
         observe(
-            &request,
+            request,
             &bytes,
             &mut control.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
         )?;

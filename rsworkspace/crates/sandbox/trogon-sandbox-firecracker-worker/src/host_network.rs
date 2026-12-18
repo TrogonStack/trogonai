@@ -19,8 +19,9 @@ use trogon_sandbox_egress_proxy::server::{BoundAddress, ProxyServer, permitted_d
 use trogon_sandbox_egress_proxy::tls_ca::{SandboxCa, install_default_crypto_provider};
 
 use crate::agent::{DiscardChunks, GuestAgent};
-use crate::capability_check::{PolicyRequirements, ProfileSatisfies};
+use crate::capability_check::PolicyRequirements;
 use crate::vm_dir::VmDir;
+use trogon_sandbox_protocol::ProfileSatisfies;
 
 pub use crate::host_links::NetworkConfig;
 

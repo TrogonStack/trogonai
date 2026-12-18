@@ -135,30 +135,38 @@ fn setup(provider: Arc<RecordingModel>) -> PromptHandles<OfflineTransport> {
 }
 
 fn showing(handles: &PromptHandles<OfflineTransport>, png: &[u8]) -> PromptRequest {
-    PromptRequest {
-        id: Some(RequestId::Integer(7)),
-        params: Some(json!({
-            "sessionId": handles.session.session_id.as_str(),
-            "prompt": [
-                {"type": "text", "text": "what is this"},
-                {"type": "image", "data": trogonai_harness_text::base64::encode(png), "mimeType": "image/png"},
-            ]
-        })),
-        mode: handles.session.settings().mode.clone(),
-        permission_mode: trogonai_harness_contracts::PermissionMode::Auto,
-    }
+    crate::prompt::test_support::read_input(
+        handles,
+        PromptRequest {
+            input: Default::default(),
+            id: Some(RequestId::Integer(7)),
+            params: Some(json!({
+                "sessionId": handles.session.session_id.as_str(),
+                "prompt": [
+                    {"type": "text", "text": "what is this"},
+                    {"type": "image", "data": trogonai_harness_text::base64::encode(png), "mimeType": "image/png"},
+                ]
+            })),
+            mode: handles.session.settings().mode.clone(),
+            permission_mode: trogonai_harness_contracts::PermissionMode::Auto,
+        },
+    )
 }
 
 fn asking(handles: &PromptHandles<OfflineTransport>, text: &str) -> PromptRequest {
-    PromptRequest {
-        id: Some(RequestId::Integer(8)),
-        params: Some(json!({
-            "sessionId": handles.session.session_id.as_str(),
-            "prompt": [{"type": "text", "text": text}]
-        })),
-        mode: handles.session.settings().mode.clone(),
-        permission_mode: trogonai_harness_contracts::PermissionMode::Auto,
-    }
+    crate::prompt::test_support::read_input(
+        handles,
+        PromptRequest {
+            input: Default::default(),
+            id: Some(RequestId::Integer(8)),
+            params: Some(json!({
+                "sessionId": handles.session.session_id.as_str(),
+                "prompt": [{"type": "text", "text": text}]
+            })),
+            mode: handles.session.settings().mode.clone(),
+            permission_mode: trogonai_harness_contracts::PermissionMode::Auto,
+        },
+    )
 }
 
 /// The parts of every user entry in the body the gateway would be sent.

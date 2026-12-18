@@ -12,10 +12,11 @@ use std::time::Duration;
 
 use testcontainers::{
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
     GenericImage, ImageExt,
 };
+
 use tokio::sync::watch;
+use trogon_nats::test_support::StartTied;
 
 fn random_hex(n: usize) -> String {
     use rand::RngCore;
@@ -55,7 +56,7 @@ async fn task_lifecycle_over_http_carries_promise_and_preload() -> anyhow::Resul
         .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
         .with_cmd(["-js"])
         .with_network(network_name.clone())
-        .start()
+        .start_tied()
         .await
         .map_err(|e| anyhow::anyhow!("start NATS container: {e}"))?;
     let host_port = container

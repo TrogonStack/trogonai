@@ -7,8 +7,8 @@
 //! [`private_state`] is Unix-only.
 
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
-// Only `embedded_component` allows unsafe code: loading precompiled code is
-// an unsafe call in Wasmtime.
+// Unsafe code is allowed only where an `#[allow(unsafe_code)]` names why:
+// loading precompiled Wasmtime code and the pty's `pre_exec` hook.
 #![deny(unsafe_code)]
 
 pub mod abnormal_exit;

@@ -1,14 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use sqlx::{Connection, Executor, PgConnection, Row, SqlSafeStr, Statement};
-use testcontainers_modules::{
-    postgres::Postgres,
-    testcontainers::{ImageExt, runners::AsyncRunner},
-};
+use testcontainers_modules::{postgres::Postgres, testcontainers::ImageExt};
+use trogon_nats::test_support::StartTied;
 
 #[tokio::test]
 async fn cursor_metadata_binds_original_relation_before_namespace_changes() {
-    let container = Postgres::default().with_tag("18.3-alpine").start().await.unwrap();
+    let container = Postgres::default().with_tag("18.3-alpine").start_tied().await.unwrap();
     let host = container.get_host().await.unwrap();
     let port = container.get_host_port_ipv4(5432).await.unwrap();
     let mut admin = PgConnection::connect(&format!("postgres://postgres:postgres@{host}:{port}/postgres"))

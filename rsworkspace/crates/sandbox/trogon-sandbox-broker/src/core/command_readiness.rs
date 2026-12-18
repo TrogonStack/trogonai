@@ -9,6 +9,7 @@ use trogon_sandbox_protocol::VerbScope;
 use super::BrokerCore;
 use super::helpers::worker_refusal;
 use crate::constants::{COMMAND_READINESS_MAX_RESPONSE_BYTES, COMMAND_READINESS_QUERY_TIMEOUT};
+use trogon_sandbox_contract::LeaseError;
 
 /// Whether `heartbeat` is a targeted-dispatch worker heartbeat for `record`'s provider and the expected worker.
 fn heartbeat_serves(
@@ -25,30 +26,42 @@ fn heartbeat_serves(
         && expected_profile.is_none_or(|profile| heartbeat.profile == *profile)
 }
 
+/// Why a command is not known ready.
+pub(super) enum NotReady {
+    /// The worker refused the probe on authority grounds; carries its reason.
+    Refused(LeaseError),
+    /// The probe did not run, or its answer did not bind to this lease's current assignment.
+    Unknown,
+}
+
 impl BrokerCore {
     pub(super) async fn command_readiness(
         &self,
         record: &LeaseRecord,
         run_as_user: Option<&SandboxUserName>,
         expected_profile: Option<&trogon_sandbox_contract::ProviderCapabilityProfile>,
-    ) -> Option<CommandReadinessRuntime> {
+    ) -> Result<CommandReadinessRuntime, NotReady> {
         let (Some(worker), Some(attempt), Some(epoch)) = (
             record.worker_id.as_ref(),
             record.dispatch_attempt.as_ref(),
             record.epoch,
         ) else {
-            return None;
+            return Err(NotReady::Unknown);
         };
         if record.status != LeaseStatus::Running
             || record.deadline <= std::time::SystemTime::now()
             || record.freeze_in_flight.is_some()
             || attempt.epoch != Some(epoch)
         {
-            return None;
+            return Err(NotReady::Unknown);
         }
-        let heartbeat = self.worker_registry.current_worker(record.provider, worker).await?;
+        let heartbeat = self
+            .worker_registry
+            .current_worker(record.provider, worker)
+            .await
+            .ok_or(NotReady::Unknown)?;
         if !heartbeat_serves(&heartbeat, record, worker, expected_profile) {
-            return None;
+            return Err(NotReady::Unknown);
         }
         let target = CommandReadinessTarget {
             worker_id: worker.clone(),
@@ -60,17 +73,17 @@ impl BrokerCore {
             record.lease_id.clone(),
             record.provider,
             target,
-            SandboxId::new(record.sandbox_id.clone()).ok()?,
+            SandboxId::new(record.sandbox_id.clone()).map_err(|_| NotReady::Unknown)?,
             run_as_user.cloned(),
         )
-        .ok()?;
+        .map_err(|_| NotReady::Unknown)?;
         let subject =
             trogon_sandbox_protocol::subjects::worker_command_readiness(record.provider, worker, &record.lease_id);
-        let payload = serde_json::to_vec(&request).ok()?;
+        let payload = serde_json::to_vec(&request).map_err(|_| NotReady::Unknown)?;
         if payload.len() > CommandReadinessRequest::MAX_BYTES {
-            return None;
+            return Err(NotReady::Unknown);
         }
-        let signer = self.dispatch_signer.as_ref()?;
+        let signer = self.dispatch_signer.as_ref().ok_or(NotReady::Unknown)?;
         let scope = VerbScope {
             tenant: record.tenant.clone(),
             lease_id: record.lease_id.clone(),
@@ -78,7 +91,9 @@ impl BrokerCore {
             attempt_id: Some(attempt.id.clone()),
             epoch: Some(epoch),
         };
-        let auth = signer.sign_verb(&subject, &payload, &scope).ok()?;
+        let auth = signer
+            .sign_verb(&subject, &payload, &scope)
+            .map_err(|_| NotReady::Unknown)?;
         let response = self
             .bus
             .request_with_auth(
@@ -88,27 +103,36 @@ impl BrokerCore {
                 Some(COMMAND_READINESS_QUERY_TIMEOUT),
             )
             .await
-            .ok()?;
+            .map_err(|_| NotReady::Unknown)?;
         if response.len() > COMMAND_READINESS_MAX_RESPONSE_BYTES {
-            return None;
+            return Err(NotReady::Unknown);
         }
         if let Some(refusal) = worker_refusal("command_readiness", &response) {
-            // The probe has no error channel: the command is simply not known ready.
             warn!(lease_id = %record.lease_id, error = %refusal, "command readiness unavailable: worker refused");
-            return None;
+            return Err(NotReady::Refused(refusal));
         }
-        let response: CommandReadinessResponse = serde_json::from_slice(&response).ok()?;
+        let response: CommandReadinessResponse = serde_json::from_slice(&response).map_err(|_| NotReady::Unknown)?;
         let CommandReadinessResponse::Ready { binding, runtime } = response else {
-            return None;
+            return Err(NotReady::Unknown);
         };
         if binding != request || runtime.protocol != CommandReadinessRuntime::PROTOCOL {
-            return None;
+            return Err(NotReady::Unknown);
         }
-        let current_heartbeat = self.worker_registry.current_worker(record.provider, worker).await?;
+        let current_heartbeat = self
+            .worker_registry
+            .current_worker(record.provider, worker)
+            .await
+            .ok_or(NotReady::Unknown)?;
         if !heartbeat_serves(&current_heartbeat, record, worker, expected_profile) {
-            return None;
+            return Err(NotReady::Unknown);
         }
-        let current = self.active_leases.get(&record.lease_id).await.ok().flatten()?;
+        let current = self
+            .active_leases
+            .get(&record.lease_id)
+            .await
+            .ok()
+            .flatten()
+            .ok_or(NotReady::Unknown)?;
         if current.status != LeaseStatus::Running
             || current.deadline <= std::time::SystemTime::now()
             || current.freeze_in_flight.is_some()
@@ -119,9 +143,9 @@ impl BrokerCore {
             || current.dispatch_attempt != record.dispatch_attempt
             || current.epoch != record.epoch
         {
-            return None;
+            return Err(NotReady::Unknown);
         }
-        Some(runtime)
+        Ok(runtime)
     }
 
     pub(super) async fn command_readiness_for_grant(
@@ -148,6 +172,6 @@ impl BrokerCore {
         if heartbeat.profile != *profile {
             return false;
         }
-        self.command_readiness(captured, None, Some(profile)).await.is_some()
+        self.command_readiness(captured, None, Some(profile)).await.is_ok()
     }
 }

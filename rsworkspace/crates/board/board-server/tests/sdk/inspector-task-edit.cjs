@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const {signIn} = require("./session.cjs");
 
 module.exports = async function editInspectorTasks(browser) {
   const endpoint = process.env.BOARD_ENDPOINT;
@@ -28,8 +29,8 @@ module.exports = async function editInspectorTasks(browser) {
   const assignment = owner.locator("#task-assignment-form");
   const needs = owner.locator("#task-needs-form");
   async function connect(page, token) {
+    await signIn(page, token);
     await page.goto(url);
-    await page.getByLabel("Access token").fill(token);
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     await details(page).waitFor();
     await idle(page);

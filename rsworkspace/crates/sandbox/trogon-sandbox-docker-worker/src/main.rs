@@ -432,7 +432,13 @@ async fn main() -> anyhow::Result<()> {
         warm_pool_config,
     )?
     .with_browser_support(browser_support)
-    .with_nats_creds_file(args.nats_creds_file.clone());
+    .with_nats_creds_file(args.nats_creds_file.clone())
+    .with_resources(resources(
+        args.max_vcpus
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get() as u32)),
+        args.disk_quota_max_mib,
+        cpu_limit,
+    ));
     provider.scope_checkpoint_images(owner_digest.clone());
     let checkpoint_key = args
         .checkpoint_key_file
@@ -500,17 +506,9 @@ async fn main() -> anyhow::Result<()> {
     health.started_with_nats(&nats);
     health.shutdown_when(cancel.clone().cancelled_owned());
 
-    let machine_resources = resources(
-        args.max_vcpus
-            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get() as u32)),
-        args.disk_quota_max_mib,
-        cpu_limit,
-    );
-
     spawn_heartbeat_task(
         nats.clone(),
         worker_id.clone(),
-        machine_resources,
         args.max_concurrent_leases,
         Arc::clone(&provider),
         cancel.clone(),

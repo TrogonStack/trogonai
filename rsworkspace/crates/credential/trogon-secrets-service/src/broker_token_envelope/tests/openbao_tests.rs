@@ -4,12 +4,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use testcontainers_modules::testcontainers::{
     GenericImage, ImageExt,
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
 };
 use trogon_key_management::{
     KeyAdmission, KeyAdmissionView, KeyBackendLifecycle, KeyBinding, KeyCapability, KeyOperationError, KeyState,
 };
 use trogon_key_management_openbao::{ExecuteHttp, OpenBaoTransit, no_redirect_client};
+use trogon_nats::test_support::StartTied;
 
 use super::*;
 
@@ -64,7 +64,7 @@ async fn live_openbao_envelope_refuses_a_pause_during_unwrap() -> Result<(), Box
         .with_wait_for(WaitFor::message_on_stdout("Root Token:"))
         .with_env_var("BAO_DEV_ROOT_TOKEN_ID", "fixture-token")
         .with_cmd(["server", "-dev", "-dev-listen-address=0.0.0.0:8200"])
-        .start()
+        .start_tied()
         .await?;
     let address = format!(
         "http://{}:{}",

@@ -11,6 +11,14 @@ board:
   oidc:
     issuer: https://identity.example.invalid
     audience: board
+  # Browser sign-in: register <publicUrl>/auth/callback as the client's redirect URI.
+  signIn:
+    publicUrl: https://board.example.invalid
+    clientId: board-web
+    clientSecret:
+      existingSecret: board-oidc-client
+      key: client-secret
+    sessionLifetimeSeconds: 28800
   spicedb:
     endpoint: https://permissions.example.invalid
     tokenSecret:
