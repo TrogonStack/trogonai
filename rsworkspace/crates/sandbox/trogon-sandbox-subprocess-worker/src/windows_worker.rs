@@ -359,13 +359,12 @@ impl Provider for WindowsWorker {
     }
 
     async fn lease(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
-        let pid = self
-            .launch_lease(req, lease_id)
-            .await
-            .map_err(|error| match error.downcast::<ResourceUnsupportedError>() {
+        let pid = self.launch_lease(req, lease_id).await.map_err(|error| {
+            match error.downcast::<ResourceUnsupportedError>() {
                 Ok(refusal) => ProviderError::ResourceUnsupported(refusal),
                 Err(error) => ProviderError::backend(error),
-            })?;
+            }
+        })?;
         Ok(ProviderLease {
             epoch: None,
             sandbox_id: SandboxId::new(pid.to_string()).map_err(ProviderError::backend)?,
