@@ -15,6 +15,10 @@ what the team can check before coding, against the implementation and after depl
 a review channel and a tester reassignment. The interactive example uses
 sample data to explain the proposed coordination model.
 
+Read [Supervising running agents](./research/agent-platform/agent-supervision.md)
+to see what a Board reviewer can learn from a task, who can answer a
+permission request and what happens when a browser disconnects.
+
 ## Harness
 
 The [Harness product page](./product/harness.md) shows how an application embeds
