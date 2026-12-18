@@ -18,7 +18,8 @@ pub(super) async fn verify(js: &jetstream::Context, replicas: usize, provision: 
         js.get_or_create_stream(Config {
             name: PROBE.into(),
             subjects: subjects.clone(),
-            storage: StorageType::Memory,
+            // Preserve the stream definition across broker restarts. Probe messages still expire.
+            storage: StorageType::File,
             num_replicas: replicas,
             max_age: Duration::from_secs(60),
             max_messages: 10_000,
@@ -34,7 +35,7 @@ pub(super) async fn verify(js: &jetstream::Context, replicas: usize, provision: 
     ensure!(
         cfg.name == PROBE
             && cfg.subjects == subjects
-            && cfg.storage == StorageType::Memory
+            && cfg.storage == StorageType::File
             && cfg.num_replicas == replicas
             && cfg.max_age == Duration::from_secs(60)
             && cfg.republish.is_none()
