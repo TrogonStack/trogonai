@@ -86,3 +86,13 @@ fn the_configuration_flags_apply_to_the_dump_wherever_they_are_given() {
         assert_eq!(args.invalidation_stream_replicas, Some(5));
     }
 }
+
+#[cfg(feature = "connector-authority")]
+#[test]
+fn stored_oauth_startup_requires_the_explicit_command() {
+    assert_eq!(parsed(&["trogon-secrets-service"]).command, None);
+    assert_eq!(
+        parsed(&["trogon-secrets-service", "serve-stored-oauth"]).command,
+        Some(ServiceCommand::ServeStoredOauth),
+    );
+}
