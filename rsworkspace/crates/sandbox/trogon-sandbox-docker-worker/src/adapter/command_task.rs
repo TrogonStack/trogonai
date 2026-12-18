@@ -43,7 +43,6 @@ impl CommandTask {
         }
     }
 
-    #[cfg(test)]
     pub fn is_finished(&self) -> bool {
         self.abort.is_finished()
     }

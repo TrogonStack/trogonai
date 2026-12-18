@@ -382,23 +382,28 @@ impl DockerWorkerProvider {
     }
 
     /// Polls for the exec id of a running execution that has not recorded
-    /// one yet. `None` when the execution finished, vanished, or still has no
-    /// id after [`EXEC_ID_WAIT`].
+    /// one yet, for as long as its launch task is still starting the exec.
+    /// That start is bounded by the command deadline and the engine's own
+    /// request timeouts, so a slow engine delays the answer instead of
+    /// losing a live command. `None` when the execution finished or vanished,
+    /// or its launch task ended without recording an id.
     pub(super) async fn wait_for_exec_id(
         executions: &Mutex<HashMap<ExecutionId, ExecutionState>>,
         execution_id: &ExecutionId,
     ) -> Option<String> {
-        let deadline = tokio::time::Instant::now() + EXEC_ID_WAIT;
         loop {
             match executions.lock().await.get(execution_id) {
                 Some(ExecutionState::Running {
                     exec_id: Some(exec_id), ..
                 }) => return Some(exec_id.clone()),
-                Some(ExecutionState::Running { exec_id: None, .. }) => {}
+                Some(ExecutionState::Running {
+                    exec_id: None, task, ..
+                }) => {
+                    if task.as_ref().is_some_and(|task| task.is_finished()) {
+                        return None;
+                    }
+                }
                 _ => return None,
-            }
-            if tokio::time::Instant::now() >= deadline {
-                return None;
             }
             tokio::time::sleep(EXEC_ID_POLL_INTERVAL).await;
         }

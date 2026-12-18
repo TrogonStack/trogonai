@@ -28,9 +28,6 @@ pub(crate) const STDIN_WRITE_DEADLINE: Duration = Duration::from_secs(5);
 /// stdin is declared broken.
 pub(crate) const STDIN_STARTED_WRITE_DEADLINE: Duration = Duration::from_secs(30);
 
-/// How long kill waits for a just-started exec to record its Docker exec id.
-pub(crate) const EXEC_ID_WAIT: Duration = Duration::from_secs(2);
-
 pub(crate) const EXEC_ID_POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 /// Writes queued toward the exec's stdin before callers see backpressure.

@@ -711,7 +711,8 @@ async fn kill_waits_for_exec_start_before_signaling_the_command() -> TestResult 
     api.remote.start_entered.notified().await;
     let kill = provider.kill_command_for_lease(&lease, &execution, UnixSignal::Kill);
     tokio::pin!(kill);
-    let early = tokio::time::timeout(Duration::from_millis(500), &mut kill).await;
+    // Longer than the fixed wait kill once had, after which it reported a live command as unknown.
+    let early = tokio::time::timeout(Duration::from_secs(3), &mut kill).await;
     let premature = early.is_ok();
     let early_marker_attempts = api.remote.marker_attempts.load(Ordering::SeqCst);
     api.remote.allow_start.cancel();
