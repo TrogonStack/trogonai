@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #MISE description="Verify durable RRULE wakeup preparation, recovery and confirmation"
-#MISE tools={"github:leanprover/lean4"="4.35.0-rc4"}
 set -euo pipefail
 
 cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-lean -DwarningAsError=true projects/decider-store-contract/JournalLaws.lean | tee "$work/laws"
+readonly -a lean_command=(mise exec github:leanprover/lean4@4.35.0-rc4 -- lean)
+"${lean_command[@]}" -DwarningAsError=true projects/decider-store-contract/JournalLaws.lean | tee "$work/laws"
 for law in firstPreparationWins preparedRequestCannotChange unpreparedCannotSend \
   sendUsesCanonicalRequest confirmationPreservesRequest operationPreservesOriginal \
   restartResumesOriginal restartPreservesGuard settlementRequiresExactHistory \
