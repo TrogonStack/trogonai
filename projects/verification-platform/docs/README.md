@@ -21,6 +21,8 @@
 
 ## Use the existing checks
 
+- [Collect and recheck local evidence](how-to/evidence.md) including the retained JetStream trace and the omitted-suffix control.
+
 - [Find and run a focused check](how-to/first-check.md) with a known TLC counterexample, a Lean law and finite Hydro scenarios.
 - [Choose the right producer](reference/producers.md) and distinguish an abstract model from implementation evidence.
 - [Measure feedback time](how-to/measure.md) while preserving the same obligations and controls.

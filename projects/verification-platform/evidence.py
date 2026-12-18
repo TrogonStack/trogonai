@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import selectors
 import shutil
 import signal
 import subprocess
@@ -11,7 +12,9 @@ import time
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+import owner_evidence as owner
 from catalog import ROOT, load_catalog, unique_fields
 
 TLC = {
@@ -43,9 +46,24 @@ class Program:
 
 
 def programs():
-    hydro = load_catalog()["hydro"]
+    catalog = load_catalog()
+    hydro = catalog["hydro"]
     cfg = tuple(f"{MODEL}/{name}.cfg" for name in TLC)
     return {
+        **{
+            name: Program(
+                name,
+                (
+                    "mise",
+                    "run",
+                    "verification:" + name,
+                    *(("--check",) if name in owner.SOURCES else ()),
+                ),
+                owner.inputs(name, catalog[name]),
+                catalog[name]["limits"],
+            )
+            for name in (*owner.MODELS, *owner.SOURCES)
+        },
         "journal-tlc": Program(
             "tlc",
             ("mise", "run", "--skip-tools", "tla:check", *cfg),
@@ -76,7 +94,15 @@ def blocked(program):
         os.environ.get(k) for k in ("CI", "GITHUB_ACTIONS")
     ):
         return "Hydro is local only"
-    for tool in ("mise", "docker") if program.method == "tlc" else ("mise",):
+    if (
+        program.method in owner.SOURCES
+        and not owner.source_receipt(program.method).is_file()
+    ):
+        return "missing owner proof receipt, run the source producer first"
+    tools = ["mise"]
+    if program.method == "tlc" or program.method in owner.MODELS:
+        tools.append("docker")
+    for tool in tools:
         if not shutil.which(tool):
             return f"missing {tool}"
     return None
@@ -87,7 +113,14 @@ def digest(data):
 
 
 def fingerprint(program):
-    return {p: digest((ROOT / p).read_bytes()) for p in (*program.inputs, RUNNER)}
+    return {
+        p: digest((ROOT / p).read_bytes())
+        for p in (
+            *program.inputs,
+            RUNNER,
+            "projects/verification-platform/owner_evidence.py",
+        )
+    }
 
 
 def single(pattern, text):
@@ -97,7 +130,12 @@ def single(pattern, text):
     return matches[0]
 
 
-def observe(method, text):
+def observe(method, text, files=None):
+    files = files or {}
+    if method in owner.MODELS:
+        return owner.mixed(method, text, files)
+    if method in owner.SOURCES:
+        return owner.freshness(method, text, files["result.json"])
     if method == "tlc":
         counts = {}
         for case, expected in TLC.items():
@@ -142,31 +180,134 @@ def observe(method, text):
     }
 
 
-def execute(program, timeout):
+def stop_group(child):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(child.pid, sig)
+        except ProcessLookupError:
+            break
+        try:
+            child.wait(2)
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def run_bounded(argv, timeout, env, expected=0):
+    end = time.monotonic() + timeout
+    with (
+        subprocess.Popen(
+            argv,
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=env,
+            start_new_session=True,
+        ) as child,
+        selectors.DefaultSelector() as selector,
+    ):
+        selector.register(child.stdout, selectors.EVENT_READ)
+        output = bytearray()
+        try:
+            while True:
+                remaining = end - time.monotonic()
+                if remaining <= 0 or not selector.select(remaining):
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                chunk = os.read(child.stdout.fileno(), 65536)
+                if not chunk:
+                    break
+                output.extend(chunk)
+                if len(output) > MAX_OUTPUT:
+                    raise ValueError("producer output too large")
+            status = child.wait(timeout=max(0, end - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            stop_group(child)
+            raise ValueError("producer timed out") from None
+        except (ValueError, OSError, KeyboardInterrupt):
+            stop_group(child)
+            raise
+        if status != expected:
+            raise ValueError(
+                f"producer exited with status {status}, expected {expected}"
+            )
+        return bytes(output)
+
+
+def execute(program, timeout, export=None):
     reason = blocked(program)
     if reason:
         raise ValueError(reason)
-    with subprocess.Popen(
-        program.argv,
-        cwd=ROOT,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        start_new_session=True,
-    ) as child:
-        try:
-            output, _ = child.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            os.killpg(child.pid, signal.SIGTERM)
-            try:
-                child.wait(5)
-            except subprocess.TimeoutExpired:
-                os.killpg(child.pid, signal.SIGKILL)
-            raise ValueError("producer timed out") from None
-        if child.returncode:
-            raise ValueError(f"producer exited with status {child.returncode}")
-        if len(output) > MAX_OUTPUT:
-            raise ValueError("producer output too large")
-        return output
+    env = os.environ.copy()
+    env.pop(owner.EXPORT, None)
+    if export is not None:
+        env[owner.EXPORT] = str(export)
+    return run_bounded(program.argv, timeout, env)
+
+
+def artifact(path):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_OUTPUT:
+        raise ValueError("invalid producer artifact")
+    with path.open("rb") as source:
+        data = source.read(MAX_OUTPUT + 1)
+    if len(data) > MAX_OUTPUT:
+        raise ValueError("oversized producer artifact")
+    return data
+
+
+def capture(program, timeout):
+    if program.method == owner.STORE:
+        with TemporaryDirectory() as tmp:
+            export = Path(tmp) / "export"
+            output = execute(program, timeout, export)
+            if export.is_symlink() or {
+                p.name for p in export.iterdir()
+            } != owner.ARTIFACTS | {"manifest.json"}:
+                raise ValueError("missing or unexpected export artifact")
+            return output, {p.name: artifact(p) for p in export.iterdir()}
+    if program.method in owner.SOURCES:
+        path = owner.source_receipt(program.method)
+        raw = artifact(path)
+        output = execute(program, timeout)
+        if artifact(path) != raw:
+            raise ValueError("owner receipt changed during validation")
+        return output, {"result.json": raw}
+    return execute(program, timeout), {}
+
+
+def recheck_store(store, key):
+    packet = inspect(store, key)
+    if packet["producer"] != owner.STORE:
+        raise ValueError("expected decider-store receipt")
+    with TemporaryDirectory() as tmp:
+        for name in ("jetstream.json", "omitted.json"):
+            (Path(tmp) / name).write_bytes(get(store, packet["artifacts"][name]))
+        model = ROOT / "tlaworkspace/decider-store"
+        for trace, status in (("jetstream.json", 0), ("omitted.json", 20)):
+            message = run_bounded(
+                (
+                    "mise",
+                    "exec",
+                    "--",
+                    "everystate",
+                    "conform",
+                    "-hidden",
+                    "1",
+                    "-trace",
+                    str(Path(tmp) / trace),
+                    "-config",
+                    str(model / "Guarded.cfg"),
+                    str(model / "DeciderStore.tla"),
+                ),
+                60,
+                os.environ.copy(),
+                status,
+            )
+            owner.diagnostic(message, status)
+    return {
+        "receipt": key,
+        "advisory": True,
+        "trace_exit": 0,
+        "omitted_suffix_exit": 20,
+    }
 
 
 def encode(data):
@@ -191,10 +332,7 @@ def put(store, data):
 def get(store, key):
     if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{64}", key):
         raise ValueError("invalid object key")
-    path = store / key
-    if path.is_symlink() or path.stat().st_size > MAX_OUTPUT:
-        raise ValueError("invalid object")
-    data = path.read_bytes()
+    data = artifact(store / key)
     if digest(data) != key:
         raise ValueError("corrupt object")
     return data
@@ -204,9 +342,9 @@ def collect(store, name, timeout):
     program = programs()[name]
     before = fingerprint(program)
     start = time.monotonic_ns()
-    output = execute(program, timeout)
+    output, files = capture(program, timeout)
     elapsed = time.monotonic_ns() - start
-    result = observe(program.method, output.decode())
+    result = observe(program.method, output.decode(), files)
     if before != fingerprint(program):
         raise ValueError("inputs changed during execution")
     packet = {
@@ -216,6 +354,7 @@ def collect(store, name, timeout):
         "inputs": before,
         "observation": result,
         "output": put(store, output),
+        "artifacts": {name: put(store, data) for name, data in files.items()},
         "duration_ns": elapsed,
     }
     return put(store, encode(packet))
@@ -230,8 +369,17 @@ def inspect(store, key):
         or encode(packet["program"]) != encode(asdict(program))
     ):
         raise ValueError("unexpected program or schema")
-    observed = observe(program.method, get(store, packet["output"]).decode())
-    if observed != packet["observation"]:
+    required = set()
+    if program.method == owner.STORE:
+        required = owner.ARTIFACTS | {"manifest.json"}
+    elif program.method in owner.SOURCES:
+        required = {"result.json"}
+    refs = packet.get("artifacts", {})
+    if not isinstance(refs, dict) or refs.keys() != required:
+        raise ValueError("invalid evidence artifact inventory")
+    artifacts = {name: get(store, value) for name, value in refs.items()}
+    observed = observe(program.method, get(store, packet["output"]).decode(), artifacts)
+    if encode(observed) != encode(packet["observation"]):
         raise ValueError("observations do not match retained output")
     now = fingerprint(program)
     changed = sorted(
@@ -254,9 +402,12 @@ def main():
     run.add_argument("--timeout", type=int, default=900)
     show = commands.add_parser("inspect")
     show.add_argument("receipt")
+    commands.add_parser("recheck-store").add_argument("receipt")
     args = parser.parse_args()
     try:
-        if args.action == "preflight":
+        if args.action == "recheck-store":
+            result = recheck_store(args.store, args.receipt)
+        elif args.action == "preflight":
             result = {
                 name: dict(asdict(p), blocked=blocked(p), fingerprints=fingerprint(p))
                 for name, p in programs().items()
@@ -271,7 +422,7 @@ def main():
             )
             result = inspect(args.store, key)
         print(json.dumps(result, indent=2))
-    except (KeyError, TypeError, OSError, ValueError) as error:
+    except (KeyError, TypeError, OSError, ValueError, AttributeError) as error:
         parser.exit(1, f"Evidence unavailable: {error}\n")
 
 

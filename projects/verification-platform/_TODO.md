@@ -53,7 +53,6 @@ See [Reuse and invalidate](_PLAN.md#reuse-and-invalidate) and [guard recovery pi
 
 Use the [contested scheduler append](docs/explanation/backend-verification.md) to connect an actual store run to the claim that depends on it.
 
-- [ ] **TODO-038 · Preserve store evidence before cleanup.** After 003 and 014, add an opt-in export to the owning local suite and feed it into 013. Preserve the original JetStream trace, omitted-suffix control, expected and observed inventories, tool and configuration identities, outcomes and diagnostics. **Accept when** an independent checker can reproduce conformance and the expected control rejection after temporary files are gone. Interrupted export, altered bytes or a missing required case must prevent promotion. Preserve existing suite behavior without export.
 - [ ] **TODO-039 · Exercise a stale scheduler resume.** After 019 and 038, use a controlled scheduler and JetStream integration fixture to pause a resume between decision and append, commit removal, then release the old write. **Accept when** the stale guard conflicts, a fresh reader sees the complete suffix, resume rejects after replay and full history agrees with recovery. Require a positive resume before removal and a deliberately omitted suffix that the oracle detects.
 - [ ] **TODO-040 · Demonstrate backend change impact.** After 021, 036 and 039, compare two revisions differing in the suffix reader. **Accept when** the report traces the affected caller binding, preserves eligible unchanged proofs, offers funded missing work once, blocks publication on absent or conflicting evidence and requires independent approval after rechecking. Keep external effects and cluster failure recovery outside the result.
 
@@ -123,3 +122,4 @@ See [Share verified work](_PLAN.md#share-verified-work). These product and opera
 ## Done
 
 - [x] **TODO-000 · Establish discovery.** [Catalog and CLI](README.md), [catalog tests](test_catalog.py) and [focused examples](docs/how-to/first-check.md). The catalog validates references and prints commands. It cannot decide whether a claim holds.
+- [x] **TODO-038 · Preserve store evidence before cleanup.** [Capture and recheck](docs/how-to/evidence.md) the real trace, omitted suffix, model, configurations, producer output and tool identities. The collector checks the expected inventory and both conformance outcomes after owner cleanup.
