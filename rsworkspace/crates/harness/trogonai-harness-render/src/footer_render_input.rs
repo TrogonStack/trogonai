@@ -499,6 +499,8 @@ pub enum CompactCommandMenuProjection<'a> {
     Mcp(McpMenuRows<'a>),
     /// A read-only panel such as `/status`.
     Panel(InfoPanelRows<'a>),
+    /// The `/resume` session picker.
+    Session(SessionMenuProjection<'a>),
 }
 
 /// Builds a settings-menu projection from runtime menu state.
@@ -937,6 +939,9 @@ pub fn active_compact_command_menu<'a>(ctx: &'a RenderContext<'a>) -> Option<Com
     }
     if ctx.model_menu.active {
         return Some(CompactCommandMenuProjection::Model(ctx.model_menu));
+    }
+    if ctx.session_menu.active {
+        return Some(CompactCommandMenuProjection::Session(ctx.session_menu));
     }
     None
 }

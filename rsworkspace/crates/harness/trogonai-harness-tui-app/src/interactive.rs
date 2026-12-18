@@ -8044,6 +8044,23 @@ impl NativeAppRuntimeComposition<'_> {
             }
             Some(LaunchResumeTarget::Pick) | None => return Ok(false),
         };
+        let admission = self
+            .resume_view_admission
+            .lock()
+            .map_err(|_| "resume view admission lock poisoned".to_owned())?
+            .take();
+        self.resume_session_for_write(&target, admission).await
+    }
+
+    /// Opens a saved session for writing and installs it as the live one.
+    ///
+    /// Only the launch's own request has a resume view admitted at startup;
+    /// a session chosen later in the picker is opened afresh.
+    async fn resume_session_for_write(
+        &self,
+        target: &trogonai_harness_session::ResumeTarget,
+        admission: Option<trogonai_harness_session::writable::ResumeViewAdmission>,
+    ) -> Result<bool, SessionResumeError> {
         let wait = HeldCommitWait {
             within: Duration::from_secs(5),
             clock: Arc::clone(&self.clock_handle),
@@ -8065,11 +8082,6 @@ impl NativeAppRuntimeComposition<'_> {
             log: SessionLogOptions::default(),
             keep_recorded_workspace: false,
         };
-        let admission = self
-            .resume_view_admission
-            .lock()
-            .map_err(|_| "resume view admission lock poisoned".to_owned())?
-            .take();
         let writable = if let Some(admission) = admission {
             let expected = admission.session_id().clone();
             self.session_store
@@ -8078,7 +8090,7 @@ impl NativeAppRuntimeComposition<'_> {
                 .map_err(SessionResumeError::from)?
         } else {
             self.session_store
-                .resume_target_for_write(&target, &options, &self.image_repair, &wait, &host)
+                .resume_target_for_write(target, &options, &self.image_repair, &wait, &host)
                 .await
                 .map_err(SessionResumeError::from)?
         };
@@ -9480,7 +9492,46 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
     }
 
     async fn resume_selected_session(&self) -> Result<bool, SessionResumeError> {
-        self.resume_requested_session().await
+        if !self.session_menu_active() {
+            return self.resume_requested_session().await;
+        }
+        let chosen = self
+            .session_persistence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .session_picker()
+            .picker()
+            .selected_id()
+            .cloned();
+        match chosen {
+            Some(id) => {
+                self.resume_session_for_write(&trogonai_harness_session::ResumeTarget::Id(id), None)
+                    .await
+            }
+            // The load-more row, or a menu still loading, names no session.
+            None => Ok(false),
+        }
+    }
+
+    fn session_menu_active(&self) -> bool {
+        self.session_persistence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .session_picker()
+            .picker()
+            .is_active()
+    }
+
+    fn refuse_session_menu_choice(&self, failure: trogonai_harness_session::ResumeFailure) {
+        self.session_persistence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .session_picker_mut()
+            .refuse_selection(failure);
+        if let Ok(mut transcript) = self.transcript.lock() {
+            transcript.render_requests.request(Reason::Footer);
+        }
+        self.record_lifecycle("refuse_session_menu_choice");
     }
 
     async fn open_session_menu(&self, scope: SessionPickerScope, query: &str) -> Result<(), String> {
