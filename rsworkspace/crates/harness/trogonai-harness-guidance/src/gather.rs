@@ -3,8 +3,9 @@
 //! Everything here reads through [`FileSystem`], so a native run, a wasm guest
 //! and an in-memory test all walk the same code. The walk is bounded: a
 //! workspace with more entries than [`GatherLimits::max_entries`] is checked as
-//! far as the walk got, and the report says nothing about the rest rather than
-//! taking minutes.
+//! far as the walk got rather than taking minutes. Skill roots that hold more
+//! entries than that are reported, since a default run promises to check every
+//! skill.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -15,12 +16,13 @@ use trogonai_harness_skills::{
     DEFAULT_SKILL_RESOURCE, RootPolicy, SkillDiagnosticCause, load_visible_skills, skill_file_refusal,
     workspace_skill_file_source,
 };
+use trogonai_harness_types::path::path_inside;
 
 use crate::check::{Options, Report, fold, lint, probes};
 use crate::constants::{ALWAYS_IGNORED, MAX_LISTED_DUPLICATES, MISE_CONFIGS, MISE_TASK_DIRS};
 use crate::facts::{
-    DuplicateSkill, Known, PackageManager, WorkspaceFacts, cargo_package_name, cargo_workspace_members,
-    gitignore_roots, mise_config_tasks, mise_file_task_name, package_scripts,
+    DuplicateSkill, Known, PackageManager, SkillCatalogCut, WorkspaceFacts, cargo_package_name,
+    cargo_workspace_members, gitignore_roots, mise_config_tasks, mise_file_task_name, package_scripts,
 };
 use crate::scan::{Document, DocumentKind, Reference, Runner};
 
@@ -116,6 +118,13 @@ pub async fn gather(
         tree = Some(all);
         let listed = loader_skill_files(fs, root, limits.max_entries).await;
         files.extend(listed.files.iter().cloned());
+        if let Some(root) = &listed.cut_at {
+            facts.skill_catalog_cut = Some(SkillCatalogCut {
+                root: root.clone(),
+                limit: limits.max_entries,
+                skills_unchecked: true,
+            });
+        }
         catalog = Some(listed);
     } else {
         for path in explicit {
@@ -148,9 +157,16 @@ pub async fn gather(
             None => loader_skill_files(fs, root, limits.max_entries).await,
         };
         // A catalog cut short by the budget cannot say which names repeat, so
-        // the report says nothing about duplicates rather than half of them.
-        if !catalog.truncated {
-            facts.duplicate_skills = duplicate_skills(fs, root, &named_skills).await;
+        // the report checks no duplicates rather than half of them, and says so.
+        match &catalog.cut_at {
+            None => facts.duplicate_skills = duplicate_skills(fs, root, &named_skills).await,
+            Some(cut) => {
+                facts.skill_catalog_cut.get_or_insert_with(|| SkillCatalogCut {
+                    root: cut.clone(),
+                    limit: limits.max_entries,
+                    skills_unchecked: false,
+                });
+            }
         }
     }
 
@@ -242,17 +258,34 @@ pub async fn gather(
 /// A `..` is applied to where the path has got to on the filesystem, not to
 /// its spelling: `link/..` is the parent of what `link` points at, which is
 /// not the directory holding `link` when it is a symlink. `None` when the path
-/// ends up outside the workspace.
+/// ends up outside the workspace, by its spelling or through a link anywhere
+/// on it, the last component included.
 async fn relative_to(fs: &dyn FileSystem, root: &Path, path: &Path) -> Option<PathBuf> {
     let relative = if path.is_absolute() {
         path.strip_prefix(root).ok()?
     } else {
         path
     };
-    if !relative.components().any(|c| matches!(c, Component::ParentDir)) {
-        return fold(relative);
-    }
     let canonical_root = fs.canonicalize(root).await.unwrap_or_else(|_| root.to_path_buf());
+    let folded = if relative.components().any(|c| matches!(c, Component::ParentDir)) {
+        fold_through_links(fs, root, &canonical_root, relative).await?
+    } else {
+        fold(relative)?
+    };
+    if !resolves_inside(fs, root, &canonical_root, &folded).await {
+        return None;
+    }
+    Some(folded)
+}
+
+/// `relative` with each `..` stepping up from where the path has got to on
+/// the filesystem.
+async fn fold_through_links(
+    fs: &dyn FileSystem,
+    root: &Path,
+    canonical_root: &Path,
+    relative: &Path,
+) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for component in relative.components() {
         match component {
@@ -271,7 +304,7 @@ async fn relative_to(fs: &dyn FileSystem, root: &Path, path: &Path) -> Option<Pa
                     fs.canonicalize(&root.join(&parent)).await,
                 ) && here.parent() != Some(holder.as_path())
                 {
-                    out = here.parent()?.strip_prefix(&canonical_root).ok()?.to_path_buf();
+                    out = here.parent()?.strip_prefix(canonical_root).ok()?.to_path_buf();
                     continue;
                 }
                 if !out.pop() {
@@ -282,6 +315,27 @@ async fn relative_to(fs: &dyn FileSystem, root: &Path, path: &Path) -> Option<Pa
         }
     }
     Some(out)
+}
+
+/// Whether `relative`, with every link on it followed, is inside the
+/// workspace. A path that does not resolve is judged by its nearest ancestor
+/// that does: nothing past that point exists to be read.
+///
+/// This compares canonical paths and then reads by name, so a link swapped
+/// between the two is not caught. The [`FileSystem`] seam has no read that
+/// stays beneath a directory handle, and the lint only reads what the user
+/// running it can already read.
+async fn resolves_inside(fs: &dyn FileSystem, root: &Path, canonical_root: &Path, relative: &Path) -> bool {
+    let mut probe = relative;
+    loop {
+        if let Ok(target) = fs.canonicalize(&root.join(probe)).await {
+            return path_inside(canonical_root, &target);
+        }
+        match probe.parent() {
+            Some(parent) => probe = parent,
+            None => return true,
+        }
+    }
 }
 
 fn file_name(path: &Path) -> String {
@@ -374,9 +428,9 @@ struct SkillCatalog {
     /// the loader lists them: root order, then skill directory name. A linked
     /// root is listed under each of its spellings.
     files: Vec<PathBuf>,
-    /// The roots held more entries than the walk budget allows, so `files`
-    /// stops short.
-    truncated: bool,
+    /// The skill root being listed when the walk budget ran out, so `files`
+    /// stops short there.
+    cut_at: Option<PathBuf>,
 }
 
 async fn loader_skill_files(fs: &dyn FileSystem, root: &Path, budget: usize) -> SkillCatalog {
@@ -390,7 +444,10 @@ async fn loader_skill_files(fs: &dyn FileSystem, root: &Path, budget: usize) -> 
         entries.sort();
         for entry in entries {
             if remaining == 0 {
-                return SkillCatalog { files, truncated: true };
+                return SkillCatalog {
+                    files,
+                    cut_at: Some(skill_root.to_path_buf()),
+                };
             }
             remaining -= 1;
             let Some(name) = entry.file_name() else {
@@ -402,10 +459,7 @@ async fn loader_skill_files(fs: &dyn FileSystem, root: &Path, budget: usize) -> 
             }
         }
     }
-    SkillCatalog {
-        files,
-        truncated: false,
-    }
+    SkillCatalog { files, cut_at: None }
 }
 
 /// The skills the loader keeps whose name another kept skill also has.

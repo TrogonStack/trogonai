@@ -59,6 +59,9 @@ pub enum Code {
     UnreadSkill,
     /// Two skills the loader reads that resolve to the same name.
     DuplicateSkill,
+    /// The skill roots hold more entries than one run lists, so some skills
+    /// or duplicate names went unchecked.
+    IncompleteSkillCheck,
 }
 
 impl Code {
@@ -77,6 +80,7 @@ impl Code {
             Self::InvalidSkill => "invalid-skill",
             Self::UnreadSkill => "unread-skill",
             Self::DuplicateSkill => "duplicate-skill",
+            Self::IncompleteSkillCheck => "incomplete-skill-check",
         }
     }
 
@@ -88,7 +92,8 @@ impl Code {
             | Self::MissingTask
             | Self::MissingCargoPackage
             | Self::InstructionTruncated
-            | Self::InvalidSkill => Severity::Error,
+            | Self::InvalidSkill
+            | Self::IncompleteSkillCheck => Severity::Error,
             Self::MissingPath
             | Self::LockfileConflict
             | Self::ConflictingInstructions
@@ -247,6 +252,7 @@ pub fn lint(documents: &[Document], facts: &WorkspaceFacts, options: Options) ->
     }
 
     conflict_findings(&claims, &mut findings);
+    catalog_cut_finding(facts, &mut findings);
     findings.sort();
     findings.dedup();
     summaries.sort_by(|a, b| a.path.cmp(&b.path));
@@ -407,6 +413,34 @@ fn duplicate_skill_findings(document: &Document, facts: &WorkspaceFacts, finding
             duplicate.name
         ),
         hint: Some("give each skill its own name, or delete the copies".to_owned()),
+    });
+}
+
+/// A run that stopped listing skills cannot pass as if it had checked them all.
+fn catalog_cut_finding(facts: &WorkspaceFacts, findings: &mut Vec<Finding>) {
+    let Some(cut) = &facts.skill_catalog_cut else {
+        return;
+    };
+    let (unchecked, hint) = if cut.skills_unchecked {
+        (
+            "skills listed after this point were not checked, and no skill was checked for a duplicate name",
+            "remove skill directories nobody uses, or lint the rest by naming their `SKILL.md` files",
+        )
+    } else {
+        (
+            "no named skill was checked for a duplicate name",
+            "remove skill directories nobody uses",
+        )
+    };
+    findings.push(Finding {
+        path: cut.root.clone(),
+        at: Position { line: 1, column: 1 },
+        code: Code::IncompleteSkillCheck,
+        message: format!(
+            "the skill roots hold more than {} entries, the most one run lists; {unchecked}",
+            cut.limit
+        ),
+        hint: Some(hint.to_owned()),
     });
 }
 

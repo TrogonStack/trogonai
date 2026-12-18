@@ -512,6 +512,143 @@ fn a_catalog_longer_than_the_walk_budget_reports_no_duplicates() {
     assert_eq!(duplicate_codes(&tight), [] as [&str; 0]);
 }
 
+fn incomplete(report: &Report) -> Vec<(String, String)> {
+    report
+        .findings
+        .iter()
+        .filter(|f| f.code == Code::IncompleteSkillCheck)
+        .map(|f| (f.path.display().to_string(), f.message.clone()))
+        .collect()
+}
+
+#[test]
+fn a_default_run_that_stops_listing_skills_fails_and_says_where() {
+    let mut fs = MemoryFileSystem::new();
+    for index in 0..5 {
+        fs = fs.with_file(format!("/w/skills/s{index}/SKILL.md"), skill(&format!("s{index}")));
+    }
+    let run =
+        |limits| block_on(lint_workspace(&fs, Path::new("/w"), &[], Options::default(), limits)).expect("readable");
+    let whole = run(GatherLimits::default());
+    assert!(!whole.has_errors(), "{whole:?}");
+    assert_eq!(whole.documents.len(), 5);
+
+    // Exactly as many entries as the budget is a whole listing.
+    let exact = run(GatherLimits {
+        max_entries: 5,
+        ..GatherLimits::default()
+    });
+    assert_eq!(incomplete(&exact), []);
+    assert_eq!(exact.documents.len(), 5);
+
+    let tight = run(GatherLimits {
+        max_entries: 3,
+        ..GatherLimits::default()
+    });
+    assert_eq!(tight.documents.len(), 3);
+    let found = incomplete(&tight);
+    assert_eq!(found.len(), 1, "{tight:?}");
+    assert_eq!(found[0].0, "skills");
+    assert!(found[0].1.contains("more than 3 entries"), "{}", found[0].1);
+    assert!(found[0].1.contains("were not checked"), "{}", found[0].1);
+    assert!(tight.has_errors());
+    let text = crate::render::text(&tight);
+    assert!(text.contains("skills:1:1: error[incomplete-skill-check]"), "{text}");
+}
+
+#[test]
+fn a_named_skill_run_that_cannot_list_every_skill_says_duplicates_went_unchecked() {
+    let mut fs = MemoryFileSystem::new();
+    for index in 0..5 {
+        fs = fs.with_file(format!("/w/skills/s{index}/SKILL.md"), skill("same"));
+    }
+    let report = block_on(lint_workspace(
+        &fs,
+        Path::new("/w"),
+        &[PathBuf::from("skills/s0/SKILL.md")],
+        Options::default(),
+        GatherLimits {
+            max_entries: 3,
+            ..GatherLimits::default()
+        },
+    ))
+    .expect("readable");
+    let found = incomplete(&report);
+    assert_eq!(found.len(), 1, "{report:?}");
+    assert!(found[0].1.contains("duplicate name"), "{}", found[0].1);
+    assert!(!found[0].1.contains("were not checked"), "{}", found[0].1);
+}
+
+fn named(fs: &MemoryFileSystem, path: &str) -> Result<Report, GatherError> {
+    block_on(lint_workspace(
+        fs,
+        Path::new("/w"),
+        &[PathBuf::from(path)],
+        Options::default(),
+        GatherLimits::default(),
+    ))
+}
+
+#[test]
+fn a_named_path_through_a_link_out_of_the_workspace_is_refused() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/AGENTS.md", "# Rules\n")
+        .with_file("/outside/AGENTS.md", "# Elsewhere\n")
+        .with_link("/w/link", "/outside")
+        .with_link("/w/escape.md", "/outside/AGENTS.md")
+        .with_link("/w/docs/AGENTS.md", "/outside/AGENTS.md");
+    for path in [
+        "link/AGENTS.md",
+        "/w/link/AGENTS.md",
+        "link",
+        "escape.md",
+        "docs/AGENTS.md",
+        "/w/docs/AGENTS.md",
+        "link/missing.md",
+    ] {
+        let result = named(&fs, path);
+        assert!(
+            matches!(result, Err(GatherError::OutsideWorkspace(_))),
+            "{path}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn a_link_out_of_the_workspace_after_a_dot_dot_is_refused() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/docs/README.md", "# Docs\n")
+        .with_file("/outside/AGENTS.md", "# Elsewhere\n")
+        .with_link("/w/link", "/outside")
+        .with_link("/w/escape.md", "/outside/AGENTS.md");
+    for path in [
+        "docs/../link/AGENTS.md",
+        "/w/docs/../link/AGENTS.md",
+        "docs/../escape.md",
+        "docs/./../escape.md",
+    ] {
+        let result = named(&fs, path);
+        assert!(
+            matches!(result, Err(GatherError::OutsideWorkspace(_))),
+            "{path}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn a_named_path_through_a_link_that_stays_in_the_workspace_is_read() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/docs/AGENTS.md", "# Rules\n")
+        .with_link("/w/alias", "/w/docs")
+        .with_link("/w/rules.md", "/w/docs/AGENTS.md");
+    for path in ["alias/AGENTS.md", "docs/../alias/AGENTS.md", "/w/alias/AGENTS.md"] {
+        let report = named(&fs, path).unwrap_or_else(|error| panic!("{path}: {error}"));
+        assert_eq!(report.documents.len(), 1, "{path}: {report:?}");
+    }
+    let report = named(&fs, "rules.md").expect("a link inside the workspace is read");
+    assert_eq!(report.documents.len(), 1);
+}
+
 #[test]
 fn a_name_shared_by_many_skills_lists_a_bounded_number_of_peers() {
     let mut fs = MemoryFileSystem::new();

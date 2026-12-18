@@ -110,6 +110,21 @@ pub struct WorkspaceFacts {
     /// Skills that share a name with another skill the loader reads, keyed by
     /// the workspace-relative `SKILL.md` path.
     pub duplicate_skills: BTreeMap<PathBuf, DuplicateSkill>,
+    /// Where listing the skill roots stopped at the walk budget, when it did.
+    pub skill_catalog_cut: Option<SkillCatalogCut>,
+}
+
+/// The skill roots held more entries than one run lists, so some checks
+/// covered only part of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillCatalogCut {
+    /// The workspace-relative skill root being listed when the budget ran out.
+    pub root: PathBuf,
+    /// The budget, in directory entries.
+    pub limit: usize,
+    /// Whether skills listed past the cut went unchecked, as in a default run.
+    /// When `false` only duplicate names went unchecked.
+    pub skills_unchecked: bool,
 }
 
 /// A skill whose name another skill under the workspace's skill roots also
