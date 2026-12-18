@@ -25,7 +25,7 @@ use trogon_sandbox_providers::{DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DOCKER
 
 use egress_probe_support::{Process, WAIT, lock};
 
-const EGRESS_IMAGE: &str = "sandbox-egress-proxyd:dev";
+const EGRESS_IMAGE: &str = "trogon-sandbox-egress-proxy:dev";
 const LISTENER: &str = r#"import json,socket,sys
 nonce=sys.argv[1].encode()
 listener=socket.socket(socket.AF_INET,socket.SOCK_STREAM)

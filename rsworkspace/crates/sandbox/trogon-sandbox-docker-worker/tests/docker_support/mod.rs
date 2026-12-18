@@ -22,6 +22,8 @@ use trogon_sandbox_volumes::VolumeRegion;
 pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 pub const ALPINE_IMAGE: &str = "alpine:3.20";
+/// The tag `devops/docker/images/trogon-sandbox-egress-proxy/Dockerfile` documents building.
+pub const EGRESS_PROXY_IMAGE: &str = "trogon-sandbox-egress-proxy:dev";
 
 /// Whether live checkpoint tests can run here. Podman's Docker-compatible API has no container checkpoint
 /// endpoint, so this reports the skip and returns `false`. An engine that serves the endpoint returns `true`
@@ -203,7 +205,7 @@ async fn start_nats() -> JetStreamTestServer {
 pub async fn build_provider(worker: &str) -> TestResult<Rig> {
     let server = start_nats().await;
     let nats_url = server.address().to_string();
-    let inner = LocalDockerProvider::with_default_engine("sandbox-egress-proxyd:dev".to_string())?
+    let inner = LocalDockerProvider::with_default_engine(EGRESS_PROXY_IMAGE.to_string())?
         .with_owner(format!("command-test-{}", fresh_id()));
     // The worker binary probes CPU limit support once at startup, before it serves a lease; do the same here so the
     // probe does not run inside the first lease and shift the timing the tests sample against.
