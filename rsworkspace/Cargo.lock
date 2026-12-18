@@ -13086,6 +13086,7 @@ dependencies = [
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
+ "trogon-connection-audit",
  "trogon-connector-control",
  "trogon-nats",
  "trogon-std",
