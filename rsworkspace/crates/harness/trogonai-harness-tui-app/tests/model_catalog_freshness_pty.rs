@@ -5,6 +5,9 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
+
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt as _;
@@ -351,7 +354,7 @@ impl TmuxTrogonai {
             &format!("TROGONAI_AGENT_GATEWAY_CHAT_URL={chat_url}"),
             "-e",
             "NO_PROXY=127.0.0.1,localhost",
-            &format!("{} tui", env!("CARGO_BIN_EXE_trogonai-tui")),
+            &format!("{} tui", tui_binary::path()),
         ]);
         server.pane = server.tmux(&["display-message", "-p", "#{pane_id}"]);
         server.wait_for_screen("the composer", |screen| screen.contains('┃'));
