@@ -23,8 +23,8 @@ use crate::authority::{
 };
 use crate::child_store::ChildStoreError;
 use crate::conversation_storage::{
-    ConversationStorageError, has_conversation_metadata_with_source_length, legacy_import_recovery_needed,
-    migrate_schema_v3_locked, recover_interrupted_legacy_import_with_source_length,
+    ConversationStorageError, has_conversation_metadata, legacy_import_recovery_needed, migrate_schema_v3_locked,
+    recover_interrupted_legacy_import_with_source_length,
 };
 use crate::durable_state::DurableSessionPreferences;
 use crate::event_log::WorkspaceRebound;
@@ -396,16 +396,9 @@ impl SessionStore {
         let resume = &ResumeOptions::from(options.clone());
         let dir = self.open_session_dir(session_id).await?;
         let read_store = PrivateStore::new(Arc::clone(&dir));
-        if has_conversation_metadata_with_source_length(
-            &read_store,
-            if options.allow_large {
-                SourceLength::AskedForByName
-            } else {
-                SourceLength::OpenedOnItsOwn
-            },
-        )
-        .await
-        .map_err(map_conversation_storage_resume_error)?
+        if has_conversation_metadata(&read_store)
+            .await
+            .map_err(map_conversation_storage_resume_error)?
         {
             crate::conversation_storage::read_conversation_metadata(&read_store)
                 .await
@@ -413,11 +406,6 @@ impl SessionStore {
                 .ok_or(ConversationStorageError::InvalidMetadata)?;
             return Ok(already_current(session_id));
         }
-        let _length = if options.allow_large {
-            SourceLength::AskedForByName
-        } else {
-            SourceLength::OpenedOnItsOwn
-        };
         let classified = if options.allow_large {
             classify_authority_allowing_large_legacy(dir.as_ref(), session_id).await
         } else {
@@ -529,16 +517,9 @@ impl SessionStore {
         if admission.session_id() != expected {
             return Err(WritableResumeError::TargetChanged);
         }
-        let session = if has_conversation_metadata_with_source_length(
-            admission.writable().store(),
-            if resume.allow_large_legacy {
-                SourceLength::AskedForByName
-            } else {
-                SourceLength::OpenedOnItsOwn
-            },
-        )
-        .await
-        .map_err(map_conversation_storage_resume_error)?
+        let session = if has_conversation_metadata(admission.writable().store())
+            .await
+            .map_err(map_conversation_storage_resume_error)?
         {
             crate::loaded_writable::open_conversation_writable_session(
                 admission.into_writable(),
@@ -767,16 +748,9 @@ impl SessionStore {
             dir = self.open_session_dir(session_id).await?;
             read_store = PrivateStore::new(Arc::clone(&dir));
         }
-        if has_conversation_metadata_with_source_length(
-            &read_store,
-            if resume.allow_large_legacy {
-                SourceLength::AskedForByName
-            } else {
-                SourceLength::OpenedOnItsOwn
-            },
-        )
-        .await
-        .map_err(map_conversation_storage_resume_error)?
+        if has_conversation_metadata(&read_store)
+            .await
+            .map_err(map_conversation_storage_resume_error)?
         {
             drop(dir);
             let loaded = self

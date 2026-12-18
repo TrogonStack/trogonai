@@ -289,22 +289,47 @@ async fn read_named_manifest_admission(
     Ok(ManifestAdmission::Conversation(text))
 }
 
+/// Which reader a session directory needs, as its manifest says.
+///
+/// Doctor, resume-view admission and resume all ask this one question, so they
+/// cannot come to different answers about the same directory.
+#[derive(Debug)]
+pub enum SessionFormat {
+    /// The manifest is conversation metadata: the log is the session.
+    Conversation,
+    /// No manifest, or one an older runtime wrote: the authority marker and
+    /// the older readers decide the rest.
+    Legacy,
+    /// There is a manifest, and it reads as neither.
+    Unreadable(ConversationStorageError),
+}
+
+/// Decides which reader a session directory needs.
+///
+/// The answer does not depend on how large a read the caller allows. A
+/// manifest past [`crate::store_types::AUTOMATIC_LEGACY_MAX_BYTES`] cannot be
+/// conversation metadata, which is capped far below that, so it is left
+/// unread and handed to the older readers, which apply the caller's own size
+/// policy to it.
+pub async fn session_format(store: &PrivateStore) -> SessionFormat {
+    match read_manifest_admission(store, SourceLength::OpenedOnItsOwn).await {
+        Ok(ManifestAdmission::Conversation(_)) => SessionFormat::Conversation,
+        Ok(ManifestAdmission::Absent | ManifestAdmission::Older(_))
+        | Err(ConversationStorageError::ManifestTooLarge) => SessionFormat::Legacy,
+        Err(error) => SessionFormat::Unreadable(error),
+    }
+}
+
 /// Whether the manifest requires the conversation reader.
 ///
 /// Absence and supported older formats return false. Unreadable or ambiguous
 /// manifests return an error before any older authority may be selected.
 pub async fn has_conversation_metadata(store: &PrivateStore) -> Result<bool, ConversationStorageError> {
-    has_conversation_metadata_with_source_length(store, SourceLength::OpenedOnItsOwn).await
-}
-
-pub(crate) async fn has_conversation_metadata_with_source_length(
-    store: &PrivateStore,
-    length: SourceLength,
-) -> Result<bool, ConversationStorageError> {
-    Ok(matches!(
-        read_manifest_admission(store, length).await?,
-        ManifestAdmission::Conversation(_)
-    ))
+    match session_format(store).await {
+        SessionFormat::Conversation => Ok(true),
+        SessionFormat::Legacy => Ok(false),
+        SessionFormat::Unreadable(error) => Err(error),
+    }
 }
 
 fn is_conversation_metadata(bytes: &str) -> Result<bool, ConversationStorageError> {
@@ -318,18 +343,21 @@ fn is_conversation_metadata(bytes: &str) -> Result<bool, ConversationStorageErro
 
 /// Repairs the two interrupted publication states the legacy importer can leave.
 pub async fn recover_interrupted_legacy_import(writable: &WritableSessionDir) -> Result<(), ConversationStorageError> {
-    recover_interrupted_legacy_import_with_source_length(writable, SourceLength::OpenedOnItsOwn).await
+    recover_interrupted_legacy_import_with_source_length(writable, SourceLength::OpenedOnItsOwn)
+        .await
+        .map(drop)
 }
 
+/// Repairs an interrupted import, and says whether there was one to repair.
 pub(crate) async fn recover_interrupted_legacy_import_with_source_length(
     writable: &WritableSessionDir,
     length: SourceLength,
-) -> Result<(), ConversationStorageError> {
+) -> Result<bool, ConversationStorageError> {
     if crate::conversation_import::recover(writable, length).await? {
-        return Ok(());
+        return Ok(true);
     }
     if !legacy_import_recovery_needed(writable.store()).await? {
-        return Ok(());
+        return Ok(false);
     }
     let store = writable.store();
     let dir = store.handle().as_ref();
@@ -341,7 +369,10 @@ pub(crate) async fn recover_interrupted_legacy_import_with_source_length(
     {
         return Err(ConversationStorageError::MigrationIncomplete);
     }
-    let current_metadata = has_conversation_metadata_with_source_length(store, length).await?;
+    let current_metadata = matches!(
+        read_manifest_admission(store, length).await?,
+        ManifestAdmission::Conversation(_)
+    );
     let current_events = entry_exists(dir, EVENTS_FILE).await?;
     if current_metadata {
         read_conversation_metadata_with_source_length(store, length)
@@ -368,14 +399,14 @@ pub(crate) async fn recover_interrupted_legacy_import_with_source_length(
             delete_conversation_migration_file(dir, CONVERSATION_MIGRATION_TEMP_FILE).await?;
             delete_conversation_migration_file(dir, MIGRATION_METADATA_BACKUP).await?;
             sync_dir(dir).await?;
-            return Ok(());
+            return Ok(true);
         }
         journal_publication(store).await?;
         delete_conversation_migration_file(dir, MIGRATION_METADATA_BACKUP).await?;
         delete_conversation_migration_file(dir, CONVERSATION_MIGRATION_BACKUP_FILE).await?;
         delete_conversation_migration_file(dir, CONVERSATION_MIGRATION_TEMP_FILE).await?;
         sync_dir(dir).await?;
-        return Ok(());
+        return Ok(true);
     }
     if current_events {
         delete_conversation_migration_file(dir, EVENTS_FILE).await?;
@@ -383,7 +414,7 @@ pub(crate) async fn recover_interrupted_legacy_import_with_source_length(
     rename_migration_file(dir, CONVERSATION_MIGRATION_BACKUP_FILE, EVENTS_FILE).await?;
     delete_conversation_migration_file(dir, CONVERSATION_MIGRATION_TEMP_FILE).await?;
     sync_dir(dir).await?;
-    Ok(())
+    Ok(true)
 }
 
 /// Metadata for a session with its supplied history-derived title.
@@ -1311,10 +1342,87 @@ async fn load_conversation_state_core_with_history(
     archive: bool,
     materialization: RawMaterialization,
 ) -> Result<Option<DurableSessionState>, ConversationStorageError> {
+    let read = read_conversation_state(
+        store,
+        expected_session_id,
+        classify_history_errors,
+        recovery,
+        replay_window,
+        archive,
+        materialization,
+        Unsettled::Replay,
+    )
+    .await?;
+    Ok(match read {
+        ConversationRead::State(state) => Some(*state),
+        ConversationRead::Absent | ConversationRead::Unsettled => None,
+    })
+}
+
+/// What `doctor` learns from a conversation session in one read of its log.
+pub(crate) enum ConversationRead {
+    /// The session has no conversation metadata.
+    Absent,
+    /// The next writable open has something to settle: an import that stopped
+    /// part way, or a log that does not end on a closed boundary.
+    Unsettled,
+    /// The log reads back as this state.
+    State(Box<DurableSessionState>),
+}
+
+/// What to do with a log that does not end on a closed boundary.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unsettled {
+    /// Replay it as readers do.
+    Replay,
+    /// Stop and say so, for `doctor`, which reports it as something to sweep.
+    Report,
+}
+
+/// Reads a conversation session the way `doctor` inspects it: whether the
+/// next writable open would settle something, and otherwise whether it reads
+/// back, from one read of the log.
+///
+/// A log whose damage leaves no boundary to cut back to is not settled by an
+/// open, so it is replayed and its failure is what is reported.
+pub(crate) async fn inspect_conversation_state(
+    store: &PrivateStore,
+    expected_session_id: &SessionId,
+) -> Result<ConversationRead, ConversationStorageError> {
+    if legacy_import_recovery_needed(store).await? {
+        return Ok(ConversationRead::Unsettled);
+    }
+    read_conversation_state(
+        store,
+        expected_session_id,
+        false,
+        None,
+        None,
+        true,
+        RawMaterialization::Unbounded,
+        Unsettled::Report,
+    )
+    .await
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the loaders above name the combinations; this is the one body they share"
+)]
+async fn read_conversation_state(
+    store: &PrivateStore,
+    expected_session_id: &SessionId,
+    classify_history_errors: bool,
+    recovery: Option<ConversationRecoveryBoundary>,
+    replay_window: Option<ConversationReplayWindow>,
+    archive: bool,
+    materialization: RawMaterialization,
+    unsettled: Unsettled,
+) -> Result<ConversationRead, ConversationStorageError> {
     crate::conversation_import::require_settled(store).await?;
     let dir = store.handle().as_ref();
     let Some(metadata) = read_conversation_metadata(store).await? else {
-        return Ok(None);
+        return Ok(ConversationRead::Absent);
     };
     if recovery.is_some() && (metadata.read_projection.is_some() || metadata.tool_memory.is_some()) {
         return Err(ConversationStorageError::InvalidMetadata);
@@ -1336,6 +1444,13 @@ async fn load_conversation_state_core_with_history(
         .await
         .map_err(|failure| ConversationStorageError::Durable(DurableError::Host(failure)))?;
     let event_text = String::from_utf8(event_bytes).map_err(|_| ConversationStorageError::InvalidMetadata)?;
+    if unsettled == Unsettled::Report
+        && !metadata.needs_logical_reader()
+        && crate::conversation_recovery::scan_conversation_recovery(&event_text, stat.size)
+            .is_ok_and(|scan| !scan.complete)
+    {
+        return Ok(ConversationRead::Unsettled);
+    }
     if metadata.read_projection.is_none()
         && crate::logical_read::contains_projection(&event_text, length)
             .map_err(|_| ConversationStorageError::InvalidMetadata)?
@@ -1648,7 +1763,7 @@ async fn load_conversation_state_core_with_history(
     state
         .validate()
         .map_err(|_| ConversationStorageError::InvalidMetadata)?;
-    Ok(Some(state))
+    Ok(ConversationRead::State(Box::new(state)))
 }
 
 fn map_conversation_history_error(
