@@ -15364,6 +15364,8 @@ dependencies = [
  "tokio",
  "trogon-decider-test",
  "trogon-nats",
+ "trogon-sandbox-client",
+ "trogon-sandbox-contract",
  "trogon-std",
  "uuid",
 ]

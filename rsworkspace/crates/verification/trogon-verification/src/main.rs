@@ -52,6 +52,8 @@ enum Operation {
         #[arg(long, default_value_t = 32)]
         limit: usize,
     },
+    /// Reconcile an authorized report execution through a Sandbox provider.
+    ReportLive { file: PathBuf },
     /// Exercise isolated, synthetic report execution in a test account.
     ReportFixture {
         #[arg(value_parser=["kubernetes","wasmcloud"])]
@@ -131,6 +133,10 @@ async fn main() -> Result<()> {
             print(&receipt)?;
             ensure!(receipt.refusal.is_empty(), "command refused");
             return Ok(());
+        }
+        Operation::ReportLive { file } => {
+            let request: report::LiveRequest = serde_json::from_slice(&fs::read(file)?)?;
+            return print(report::run_live(client, project, &request).await?);
         }
         Operation::ReportFixture {
             provider,
