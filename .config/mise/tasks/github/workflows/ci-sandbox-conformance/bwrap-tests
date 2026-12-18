@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+#MISE description="Run the subprocess worker's real-bubblewrap tests with bubblewrap required"
+set -euo pipefail
+
+# Hosted Ubuntu 24.04 runners restrict unprivileged user namespaces through
+# AppArmor, which is what bubblewrap needs, so the restriction is lifted for
+# this job's VM only. Bubblewrap, python3 and curl are installed because the
+# tests drive all three; TROGONAI_REQUIRE_BWRAP=1 then makes a missing or
+# unusable one fail a test instead of skipping it (#3236).
+if ! command -v bwrap >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends bubblewrap python3 curl
+fi
+if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+fi
+
+bwrap --version
+if ! bwrap --unshare-user --unshare-pid --unshare-net --ro-bind / / true; then
+  echo "::error::bubblewrap cannot create the namespaces the real-bubblewrap tests need"
+  exit 1
+fi
+
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+cd "$root/rsworkspace"
+
+log="$(mktemp)"
+# --no-fail-fast so one failing test binary does not hide the others.
+TROGONAI_REQUIRE_BWRAP=1 cargo test --locked --no-fail-fast -p trogon-sandbox-subprocess-worker -- --nocapture 2>&1 | tee "$log"
+
+# A skipped test passes, so count them: none may be skipped for a missing
+# tool, and the run must have passed tests.
+skipped="$(grep -c '^skipping: no `' "$log" || true)"
+passed="$(grep -E '^test result: ok\.' "$log" | sed -E 's/.* ([0-9]+) passed.*/\1/' | awk '{ n += $1 } END { print n + 0 }')"
+echo "real-bubblewrap run: ${passed:-0} tests passed, ${skipped} skipped for a missing tool"
+if [[ "${skipped}" -ne 0 || "${passed:-0}" -eq 0 ]]; then
+  echo "::error::the real-bubblewrap tests skipped ${skipped} and passed ${passed:-0}"
+  exit 1
+fi
