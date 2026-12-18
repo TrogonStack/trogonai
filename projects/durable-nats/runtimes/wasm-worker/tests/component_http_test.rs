@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use durable_nats_sdk::codec;
-use durable_nats_sdk::context::DependencyMap;
+use durable_nats_sdk::context::{Context, DependencyMap};
+use durable_nats_sdk::durable::{ChildIdSequencer, DurableEngine, EffectsCache};
 use durable_nats_sdk::network::{LocalNetwork, Transport};
 use durable_nats_sdk::promises::{task_release, PromiseClient};
 use durable_nats_sdk::worker::process_task;
@@ -93,6 +94,18 @@ struct Provider {
     case: Case,
     attempts: AtomicUsize,
     dispatched: Notify,
+    release: Notify,
+}
+
+impl Provider {
+    fn new(case: Case) -> Self {
+        Self {
+            case,
+            attempts: AtomicUsize::new(0),
+            dispatched: Notify::new(),
+            release: Notify::new(),
+        }
+    }
 }
 
 #[async_trait]
@@ -107,17 +120,17 @@ impl HttpClient for Provider {
             0,
             "duplicate dispatch"
         );
+        if self.case == Case::Interrupted {
+            self.dispatched.notify_one();
+            self.release.notified().await;
+        }
         match self.case {
-            Case::Response => Ok(HttpResponse {
+            Case::Response | Case::Interrupted => Ok(HttpResponse {
                 status: HttpStatus::new(503),
                 body: Body::new(b"busy".to_vec()),
             }),
             Case::Transport => Err(HttpError::Failed(HttpFailure::new("connection lost"))),
             Case::Denied => unreachable!("the default policy handles denial"),
-            Case::Interrupted => {
-                self.dispatched.notify_one();
-                std::future::pending().await
-            }
         }
     }
 }
@@ -145,11 +158,7 @@ async fn exercise(case: Case, expected: i64) {
     let wasm = wat::parse_str(GUEST).unwrap();
     let transport = Arc::new(Transport::new(Arc::new(LocalNetwork::new()), "test"));
     let promises = PromiseClient::new(transport.clone());
-    let provider = Arc::new(Provider {
-        case,
-        attempts: AtomicUsize::new(0),
-        dispatched: Notify::new(),
-    });
+    let provider = Arc::new(Provider::new(case));
     let worker = || {
         let worker = WasmWorker::new(&wasm, transport.clone()).unwrap();
         if case == Case::Denied {
@@ -177,6 +186,14 @@ async fn exercise(case: Case, expected: i64) {
         run(&first, &transport, "run", "worker-a").await;
     }
 
+    check_outcome(&promises, &wasm, case, expected).await;
+    assert_eq!(
+        provider.attempts.load(Ordering::SeqCst),
+        usize::from(case != Case::Denied)
+    );
+}
+
+async fn check_outcome(promises: &PromiseClient, wasm: &[u8], case: Case, expected: i64) {
     let root = promises.get("run").await.unwrap();
     assert!(root.is_resolved(), "{root:?}");
     assert_eq!(codec::decode::<i64>(&root.value).unwrap(), Some(expected));
@@ -212,13 +229,76 @@ async fn exercise(case: Case, expected: i64) {
         "root": root, "children": [child], "references": []
     });
     let capture = Capture::parse(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
-    let replay = capture.replay(&wasm, None).await.original;
+    let replay = capture.replay(wasm, None).await.original;
     assert_eq!(replay.outcome, Outcome::Match);
     assert_eq!((replay.denied_writes, replay.denied_subscriptions), (0, 0));
-    assert_eq!(
-        provider.attempts.load(Ordering::SeqCst),
-        usize::from(case != Case::Denied)
-    );
+}
+
+async fn competing_attempts(winner: Case, expected: i64) {
+    let wasm = wat::parse_str(GUEST).unwrap();
+    let transport = Arc::new(Transport::new(Arc::new(LocalNetwork::new()), "test"));
+    let promises = PromiseClient::new(transport.clone());
+    let provider = Arc::new(Provider::new(Case::Interrupted));
+    let worker = WasmWorker::new(&wasm, transport.clone())
+        .unwrap()
+        .http_client(provider.clone());
+    worker.start("run", "wf", 0).await.unwrap();
+    let param = promises.get("run").await.unwrap().param;
+    let load_context = || async {
+        let cache = Arc::new(EffectsCache::new());
+        DurableEngine::new(transport.clone())
+            .load_cache("run", &cache)
+            .await
+            .unwrap();
+        Context::new(
+            "run",
+            0,
+            0,
+            cache,
+            Arc::new(ChildIdSequencer::new()),
+            Arc::new(worker.registry("wf")),
+            transport.clone(),
+            Arc::new(DependencyMap::new()),
+        )
+    };
+    let first = worker.execute(load_context().await, vec![param.clone()]);
+    tokio::pin!(first);
+    tokio::select! {
+        result = &mut first => panic!("task finished before dispatch: {result:?}"),
+        () = provider.dispatched.notified() => (),
+        () = tokio::time::sleep(Duration::from_secs(10)) => panic!("missing dispatch"),
+    }
+    // Snapshot the pending child before either attempt can settle it.
+    assert!(promises.get("run/0").await.unwrap().is_pending());
+    let replacement = worker.execute(load_context().await, vec![param]);
+    let (original, retry) = if winner == Case::Response {
+        provider.release.notify_one();
+        (first.await, replacement.await)
+    } else {
+        let retry = replacement.await;
+        provider.release.notify_one();
+        (first.await, retry)
+    };
+    let original = original.expect("original attempt must return the retained HTTP outcome");
+    let retry = retry.expect("replacement must return the retained HTTP outcome");
+    assert_eq!(original.output, expected);
+    assert_eq!(retry.output, expected);
+    promises
+        .resolve("run", codec::encode(&retry.output).unwrap())
+        .await
+        .unwrap();
+    check_outcome(&promises, &wasm, winner, expected).await;
+    assert_eq!(provider.attempts.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn competing_http_attempts_keep_the_response_when_interruption_loses() {
+    competing_attempts(Case::Response, 503).await;
+}
+
+#[tokio::test]
+async fn competing_http_attempts_keep_the_interruption_when_the_response_is_late() {
+    competing_attempts(Case::Interrupted, -3).await;
 }
 
 #[tokio::test]
