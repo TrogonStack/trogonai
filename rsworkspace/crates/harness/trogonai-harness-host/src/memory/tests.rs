@@ -212,6 +212,54 @@ fn a_link_reads_as_a_link_and_resolves_to_what_it_names() {
 }
 
 #[test]
+fn links_in_parent_directories_are_followed_as_a_real_host_follows_them() {
+    let files = MemoryFileSystem::new()
+        .with_file("/w/real/SKILL.md", "body")
+        .with_link("/w/real/note", "SKILL.md")
+        .with_link("/w/alias", "real")
+        .with_link("/w/gone", "/nowhere");
+    block_on(async {
+        // Listing a linked directory lists what it leads to, under the name asked for.
+        let listed = [PathBuf::from("/w/alias/SKILL.md"), PathBuf::from("/w/alias/note")];
+        assert_eq!(files.read_dir(Path::new("/w/alias")).await.expect("listable"), listed);
+        let batch = files
+            .read_dir_bounded(
+                Path::new("/w/alias"),
+                DirectoryEntryLimit::new(NonZeroUsize::MIN.saturating_add(9)),
+            )
+            .await
+            .expect("listable");
+        assert_eq!(batch.entries(), listed);
+        // The last name is asked about as it stands; the names above it are followed.
+        let real = files
+            .entry_identity(Path::new("/w/real/SKILL.md"))
+            .await
+            .expect("there");
+        let through = files
+            .entry_identity(Path::new("/w/alias/SKILL.md"))
+            .await
+            .expect("there");
+        assert_eq!(through, real);
+        assert_eq!(through.kind, FileKind::File);
+        let link = files.entry_identity(Path::new("/w/alias/note")).await.expect("there");
+        assert_eq!(link.kind, FileKind::SymLink);
+        assert_eq!(
+            files.read_link(Path::new("/w/alias/note")).await.expect("readable"),
+            Some(PathBuf::from("SKILL.md"))
+        );
+        assert_eq!(
+            files.entry_identity(Path::new("/w/alias")).await.expect("there").kind,
+            FileKind::SymLink
+        );
+        // A link to nothing lists as nothing, as a real host reports it.
+        assert!(matches!(
+            files.read_dir(Path::new("/w/gone")).await,
+            Err(FsError::NotFound(_))
+        ));
+    });
+}
+
+#[test]
 fn a_read_only_regular_file_accepts_hardlinks_and_holds_the_opened_bytes() {
     let files = MemoryFileSystem::new()
         .with_file("/w/target", "old")

@@ -495,6 +495,43 @@ impl Contents {
         Some(walked)
     }
 
+    /// Where a name's directory lands once every link along it is followed,
+    /// joined with the name itself, unfollowed: the entry `lstat` and
+    /// `readlink` describe on a real host.
+    ///
+    /// `None` means the chain never ended. A relative name is left as it is
+    /// spelled, since resolving starts from the root.
+    fn resolve_parent(&self, path: &Path) -> Option<PathBuf> {
+        if !path.is_absolute() {
+            return Some(path.to_path_buf());
+        }
+        let normalized = trogonai_harness_types::path::normalize(path);
+        match (normalized.parent(), normalized.file_name()) {
+            (Some(parent), Some(name)) => Some(self.resolve(parent)?.join(name)),
+            _ => Some(normalized),
+        }
+    }
+
+    /// The directory a listing of `path` reads, links followed as a real
+    /// host follows them, or why there is none.
+    fn listed_directory(&self, path: &Path) -> Result<PathBuf, FsError> {
+        self.permitted(path)?;
+        let landing = if path.is_absolute() {
+            self.resolve(path)
+                .ok_or_else(|| FsError::NotFound(path.to_path_buf()))?
+        } else {
+            path.to_path_buf()
+        };
+        self.permitted(&landing)?;
+        if self.files.contains_key(&landing) || self.links.contains_key(&landing) {
+            return Err(FsError::WrongKind(path.to_path_buf()));
+        }
+        if !self.is_directory(&landing) {
+            return Err(FsError::NotFound(path.to_path_buf()));
+        }
+        Ok(landing)
+    }
+
     /// Moves every name under `from` to sit under `to` instead.
     fn rekey(&mut self, from: &Path, to: &Path) {
         let moved = |path: &Path| {
@@ -877,20 +914,32 @@ impl FileSystem for MemoryFileSystem {
     }
 
     /// What a seeded link says, or `None` for anything that is not one.
+    ///
+    /// Links in the directories above the name are followed, as a real host
+    /// follows them; only the last name is asked about as it stands.
     async fn read_link(&self, path: &Path) -> Result<Option<PathBuf>, FsError> {
-        Ok(crate::lock(&self.contents)
-            .links
-            .get(path)
-            .map(|stored| stored.target.clone()))
+        let contents = crate::lock(&self.contents);
+        let Some(entry) = contents.resolve_parent(path) else {
+            return Ok(None);
+        };
+        Ok(contents.links.get(&entry).map(|stored| stored.target.clone()))
     }
 
     /// A stored file keeps its number for as long as it is stored.
     ///
     /// Renaming a file does not make it a different file, an implied directory
     /// answers to the same number every time it is asked, and a link answers as
-    /// the link rather than as whatever it names.
+    /// the link rather than as whatever it names. Links in the directories
+    /// above the name are followed, as a real host follows them.
     async fn entry_identity(&self, path: &Path) -> Result<FileIdentity, FsError> {
-        crate::lock(&self.contents).identity(path)
+        let mut contents = crate::lock(&self.contents);
+        let entry = contents.resolve_parent(path).ok_or_else(|| FsError::Other {
+            path: path.to_path_buf(),
+            message: "the link chain never ended".to_owned(),
+        })?;
+        contents
+            .identity(&entry)
+            .map_err(|_| FsError::NotFound(path.to_path_buf()))
     }
 
     /// Every name one level down, links and empty directories included.
@@ -899,21 +948,17 @@ impl FileSystem for MemoryFileSystem {
     /// directory, and those are the two answers a caller most needs a double to
     /// be able to give: one decides whether there is anything to follow, the
     /// other distinguishes a directory holding nothing from a path holding
-    /// nothing.
+    /// nothing. A link to a directory, or a name under one, lists what the
+    /// link leads to, spelled under the name asked for, as a real host lists
+    /// it.
     async fn read_dir(&self, path: &Path) -> Result<Vec<PathBuf>, FsError> {
         let contents = crate::lock(&self.contents);
-        contents.permitted(path)?;
-        if contents.files.contains_key(path) || contents.links.contains_key(path) {
-            return Err(FsError::WrongKind(path.to_path_buf()));
-        }
-        if !contents.is_directory(path) {
-            return Err(FsError::NotFound(path.to_path_buf()));
-        }
+        let landing = contents.listed_directory(path)?;
         let mut children: Vec<PathBuf> = contents
             .names()
-            .filter(|candidate| candidate.as_path() != path)
+            .filter(|candidate| candidate.as_path() != landing)
             .filter_map(|candidate| {
-                let rest = candidate.strip_prefix(path).ok()?;
+                let rest = candidate.strip_prefix(&landing).ok()?;
                 let first = rest.components().next()?;
                 Some(path.join(first))
             })
@@ -925,17 +970,17 @@ impl FileSystem for MemoryFileSystem {
 
     async fn read_dir_bounded(&self, path: &Path, limit: DirectoryEntryLimit) -> Result<DirectoryBatch, FsError> {
         let contents = crate::lock(&self.contents);
-        contents.permitted(path)?;
         if path.as_os_str().is_empty() {
+            contents.permitted(path)?;
             return Err(FsError::NotFound(path.to_path_buf()));
         }
-        if contents.files.contains_key(path) || contents.links.contains_key(path) {
-            return Err(FsError::WrongKind(path.to_path_buf()));
-        }
-        if !contents.is_directory(path) {
-            return Err(FsError::NotFound(path.to_path_buf()));
-        }
-        let mut children = contents.children.0.get(path).into_iter().flat_map(|names| names.keys());
+        let landing = contents.listed_directory(path)?;
+        let mut children = contents
+            .children
+            .0
+            .get(&landing)
+            .into_iter()
+            .flat_map(|names| names.keys());
         let retained = children
             .by_ref()
             .take(limit.get())
