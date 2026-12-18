@@ -127,14 +127,26 @@ pub struct ToolMachine<'a> {
     /// Whoever numbers the turn says it, and it is not worked out from what else the session
     /// keeps: see [`Self::restart_nonce`].
     pub turn_source: trogonai_harness_types::TurnSource,
-    /// The ordinal of the child these calls belong to, when the machine is
-    /// a subagent's.
+    /// The child these calls belong to, when the machine is a subagent's.
     ///
     /// It travels with the machine here instead, because a [`ToolContext`] is shared by parent
-    /// and child alike and carries no lifecycle scope to read. The same ordinal is on the
-    /// child's [`trogonai_harness_contracts::Scope`], so a call in a `/trace` report and the
-    /// child's hook firings in the trace log name the same `N`.
-    pub subagent: Option<NonZeroU64>,
+    /// and child alike and carries no lifecycle scope to read.
+    pub subagent: Option<ChildCalls<'a>>,
+}
+
+/// Which subagent child a machine's calls belong to.
+#[derive(Clone, Copy, Debug)]
+pub struct ChildCalls<'a> {
+    /// The child's ordinal in this process.
+    ///
+    /// The same ordinal is on the child's [`trogonai_harness_contracts::Scope`], so a call in a
+    /// `/trace` report and the child's hook firings in the trace log name the same `N`.
+    pub ordinal: NonZeroU64,
+    /// The child turn the calls run in, when the turn names its child and its work.
+    ///
+    /// It goes into a dynamic MCP call's idempotency key: see
+    /// [`trogonai_harness_tooling::mcp_registry::ChildTurn`].
+    pub turn: Option<&'a trogonai_harness_tooling::mcp_registry::ChildTurn>,
 }
 
 impl ToolMachine<'_> {
@@ -151,6 +163,21 @@ impl ToolMachine<'_> {
             ),
             trogonai_harness_types::TurnSource::Durable => None,
         }
+    }
+
+    /// Scopes a dynamic MCP call's idempotency key to `turn`, the child turn the machine runs
+    /// for, if any, and this process when the turn number does not outlive it.
+    ///
+    /// Every place that dispatches a dynamic MCP call goes through here, so none can leave the
+    /// child out and share keys with its parent or a sibling turn.
+    pub(crate) fn scope_mcp_call(
+        &self,
+        tool: trogonai_harness_tooling::mcp_registry::DynamicMcpTool,
+        turn: Option<trogonai_harness_types::TurnId>,
+    ) -> trogonai_harness_tooling::mcp_registry::DynamicMcpTool {
+        tool.in_turn(turn)
+            .in_child_turn(self.subagent.and_then(|child| child.turn).cloned())
+            .across_restarts(self.restart_nonce())
     }
 }
 
@@ -232,7 +259,7 @@ enum DispatchPrelude {
     /// A tool this session registered.
     RegisteredStatic,
     /// A dynamic MCP tool the model selected for this step.
-    RegisteredDynamic(DynamicMcpTool),
+    RegisteredDynamic(Box<DynamicMcpTool>),
 }
 
 fn resolve_dynamic(machine: &ToolMachine<'_>, advertised_dynamic_tool_names: &[String], call: &ToolCall) -> Resolution {
@@ -443,7 +470,7 @@ async fn execute_resolved_call(
             }
         },
         DispatchPrelude::RegisteredDynamic(tool) => {
-            let tool = tool.in_turn(turn).across_restarts(machine.restart_nonce());
+            let tool = machine.scope_mcp_call(*tool, turn);
             match dispatch_dynamic(machine.dispatcher, call, machine.context, tool, access, invocation).await {
                 Some(outcome) => execution_result_from_dispatch(outcome),
                 None => ToolExecutionResult::failure(unsupported_tool_message(call.name.as_str())),
@@ -735,7 +762,7 @@ fn journal(
         model_output,
     );
     journal.record(match machine.subagent {
-        Some(subagent) => record.by(subagent),
+        Some(subagent) => record.by(subagent.ordinal),
         None => record,
     });
 }

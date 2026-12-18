@@ -67,7 +67,7 @@ use crate::tool_batch::OutputPreparation;
 use crate::tool_contracts::{SecondaryPublicationReport, SecondarySinkOutcome};
 use crate::tool_preparation::PreparationConfig;
 use crate::tool_presentation::ToolActionDescriber;
-use crate::tool_runtime::ToolMachine;
+use crate::tool_runtime::{ChildCalls, ToolMachine};
 use crate::turn_execution::{TurnRun, TurnRunSeams};
 
 mod constants;
@@ -708,6 +708,12 @@ pub async fn run_with_permission_dispatch(
     dispatch: Option<&dyn crate::subagent_execution::tool_host_runtime::permission::ChildDispatchFactory>,
 ) -> Result<RunOutcome, ServiceError> {
     let child_id = turn.child_id().cloned();
+    // What tells this child turn's MCP calls from another child's, and from the parent's, whose
+    // session id and turn number they share.
+    let child_turn = child_id
+        .as_ref()
+        .zip(turn.active_work_id())
+        .map(|(child, work)| trogonai_harness_tooling::mcp_registry::ChildTurn::new(child.clone(), work.clone()));
     let recovery_checkpoint = turn.snapshot_recovery_checkpoint();
     let history = turn.session_runtime().snapshot_history();
     let tracer = Arc::clone(turn.tracer());
@@ -871,7 +877,10 @@ pub async fn run_with_permission_dispatch(
         journal: world.journal,
         script_replay: None,
         turn_source: CHILD_TURN_SOURCE,
-        subagent: Some(subagent_ordinal),
+        subagent: Some(ChildCalls {
+            ordinal: subagent_ordinal,
+            turn: child_turn.as_ref(),
+        }),
     };
     let child_tools = ChildTools::new(&machine, &advertised_dynamic_names)
         .with_captured_access(context.admission(), &child_live_view)
