@@ -339,7 +339,6 @@ fn tool_for(shared: &Arc<dyn DynamicToolCaller>) -> super::DynamicMcpTool {
 
 #[test]
 fn two_turns_of_one_session_that_reuse_a_call_id_get_distinct_keys() {
-
     let remembering = Arc::new(Remembering::default());
     let shared: Arc<dyn DynamicToolCaller> = remembering.clone();
     // A provider that numbers ids per response names the first call of every turn `call_0`.
@@ -364,7 +363,6 @@ fn two_turns_of_one_session_that_reuse_a_call_id_get_distinct_keys() {
 
 #[test]
 fn a_retried_call_keeps_its_key_across_a_fresh_tool_value() {
-
     let remembering = Arc::new(Remembering::default());
     let shared: Arc<dyn DynamicToolCaller> = remembering.clone();
     let context = context().for_call(ToolCallId::new("call_0").expect("static call id"));
@@ -385,7 +383,6 @@ fn a_retried_call_keeps_its_key_across_a_fresh_tool_value() {
 
 #[test]
 fn a_call_with_no_known_turn_is_not_confused_with_one_in_turn_zero() {
-
     let remembering = Arc::new(Remembering::default());
     let shared: Arc<dyn DynamicToolCaller> = remembering.clone();
     let context = context();

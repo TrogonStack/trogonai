@@ -398,7 +398,8 @@ async fn execute_resolved_call(
                 if call.name.as_str() == trogonai_harness_tools::mcp_run_script::MCP_RUN_SCRIPT
                     && let Some(registered) = machine.dispatcher.registry().get(&call.name)
                 {
-                    let script = crate::script_run::ScriptRunTool::new(registered.as_ref(), machine, access).in_turn(turn);
+                    let script =
+                        crate::script_run::ScriptRunTool::new(registered.as_ref(), machine, access).in_turn(turn);
                     let mut result = execution_result_from_dispatch(
                         machine
                             .dispatcher
