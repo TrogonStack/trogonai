@@ -196,8 +196,10 @@ async fn run_all_scenarios(path: Path) {
         transport.clone(),
         Arc::new(DependencyMap::new()),
     );
-    let worker_loop = tokio::spawn(async move { worker.start().await });
-    server.wait_for_workers("wasm", 1).await;
+    let mut worker_loop = tokio::spawn(async move { worker.start().await });
+    server
+        .wait_for_worker_tasks("wasm", [("wasm-live-pid", &mut worker_loop)])
+        .await;
 
     batched_values_are_stored_on_the_call_child(&promises, &batched).await;
     a_live_worker_cannot_replace_the_pinned_module(&transport, &promises).await;

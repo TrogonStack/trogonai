@@ -72,7 +72,7 @@ fn start_worker(
     transport: &Arc<Transport>,
     registry: Registry,
     pid: &str,
-) -> tokio::task::JoinHandle<durable_nats_sdk::error::Result<()>> {
+) -> common::subscriptions::WorkerTask {
     let config = WorkerConfig {
         nats_url: server.nats_url.clone(),
         group: "wasm".to_owned(),
@@ -138,9 +138,17 @@ async fn run_all_scenarios(path: Path) {
         codec::encode(&json!({"ok": true}))
     });
 
-    let guest_loop = start_worker(&server, &transport, guests, "wasm-live-guests");
-    let service_loop = start_worker(&server, &transport, services, "wasm-live-services");
-    server.wait_for_workers("wasm", 2).await;
+    let mut guest_loop = start_worker(&server, &transport, guests, "wasm-live-guests");
+    let mut service_loop = start_worker(&server, &transport, services, "wasm-live-services");
+    server
+        .wait_for_worker_tasks(
+            "wasm",
+            [
+                ("wasm-live-guests", &mut guest_loop),
+                ("wasm-live-services", &mut service_loop),
+            ],
+        )
+        .await;
 
     a_guest_rpc_runs_on_another_worker(&promises, &rpc_remote).await;
     a_guest_rpc_to_a_local_function_runs_inline(&promises, &rpc_inline).await;
