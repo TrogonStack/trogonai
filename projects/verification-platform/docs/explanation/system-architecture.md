@@ -6,6 +6,14 @@ A customer removes a weekly report on one device. Another device reconnects with
 
 [Run the dashboard](../how-to/dashboard.md) to exercise the command service, JetStream journal, evidence checks, local Scheduler deployment and scheduled reports. The wider architecture describes the intended product. Hosted integrations, externally authenticated observations and shared operations still require qualification. The [Scheduler journey](../../../../docs/architecture/scheduler-journey.md) illustrates the user experience. The [acceptance review](../reference/event-model/validation.md) names the demonstrations still required.
 
+## What runs locally
+
+The [signed release workflow](../how-to/workflow.md) implements one narrow path. Atlas supplies the signed Resume rule. A reviewer approves the design before the platform commits an implementation request. Board issues the task and Harness uses a local model to implement equality by schedule identity. The candidate has its own Git commit, Rust checks and Lean evidence. The verifier signs a result. The reviewer separately decides whether to publish each guarantee. The builder signs the link between the approved commit, build plan and Wasm digest. Only a release decision for that artifact allows installation and routing.
+
+The local Scheduler hosts the selected Wasm Decider and checks its output against native decisions using the same history. Each command append retains the existing JetStream guard. A separate release journal authorizes the route. There is no atomic operation across these journals. A hold prevents new work once observed and cannot retract an already dispatched effect. The [report runs](../how-to/report-live.md) exercise wasmCloud and Kubernetes as workload providers. The Scheduler itself remains a local process.
+
+This path assumes a private workstation, an independently chosen set of trusted public keys and a trusted compiler host. A signed local commit-to-artifact statement does not establish a merged source revision, a remote worker's isolation or a production cluster's state.
+
 ## Follow the work
 
 ```mermaid

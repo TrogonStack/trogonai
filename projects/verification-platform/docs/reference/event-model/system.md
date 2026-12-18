@@ -24,6 +24,18 @@ Read across each table. A person or live processor sees a view, sends a command 
 
 The platform owns the decisions in its [address registry](../coordination.md#addresses-and-messages). Atlas, Board, source control, execution providers, product histories and report storage keep independent authority. An adapter imports verifiable receipts from those owners. It cannot manufacture their success.
 
+## Signed local decisions
+
+The [local release](../../how-to/workflow.md) uses the same project journal for review and execution. A review request contains the project command, actor, role, policy, journal incarnation and previous project head. Its detached signature is stored as an object pin on the decision. Acceptance compares the project head before appending. Replaying a workflow rechecks each signature against the registered identities and original command. An exact repeat returns the prior receipt. A different head or a changed policy requires a fresh decision.
+
+| Recorded decision or view                  | Next input                                                                            | Failure behavior                                                                                  |
+| --- | --- | --- |
+| Design approval and implementation request | Board and Harness receive a digest of the request decision and journal incarnation.   | A submission for another request cannot enter source review.                                      |
+| Candidate and source claim                 | The source proof binds the checked file to the committed submission.                  | Baseline evidence cannot stand in for the edited checkout.                                        |
+| Approved source and build request          | The builder signs the request, dependency inputs, recipe, tools and component digest. | Missing provenance pauses the build. A changed request or artifact blocks release.                |
+| Release approval and deployment            | The Scheduler pins the project position, generation, deployment, artifact and expiry. | Missing authority stops intake. Reconciliation is required after restart.                         |
+| Scheduled report                           | Each provider has its own occurrence, execution result and cleanup observation.       | A missing receipt leaves that result unknown. It cannot trigger automatic replay of the workload. |
+
 ## Timeline
 
 ### Establish a rule
