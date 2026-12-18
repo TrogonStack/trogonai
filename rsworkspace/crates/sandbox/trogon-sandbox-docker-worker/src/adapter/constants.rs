@@ -9,10 +9,6 @@ pub(crate) const PROCESS_OUTPUT_TAIL: usize = 256 * 1024;
 /// How often a readiness wait re-evaluates its probe.
 pub(crate) const READY_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// How long stop waits, after SIGKILL, for the execution to be recorded as
-/// finished.
-pub(crate) const STOP_KILL_SETTLE: Duration = Duration::from_secs(5);
-
 pub(crate) const STOP_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Succeeds when something listens on the TCP port `$1` (four hex digits)

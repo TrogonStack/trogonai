@@ -270,7 +270,8 @@ where
 }
 
 /// Counts the processes in the lease's container whose command line matches the `grep` pattern `cmdline_pattern`.
-/// Each call is one exec, so it takes as long as the engine takes to start one.
+/// Each call is one exec, so it takes as long as the engine takes to run one: on a loaded rootless Podman engine an
+/// exec's first output arrived up to 44 s after creation (#3123), and a shorter timeout failed the count, not the test.
 pub async fn count_processes(
     provider: &DockerWorkerProvider,
     lease_id: &LeaseId,
@@ -288,7 +289,7 @@ pub async fn count_processes(
             ],
             None,
             &trogon_sandbox_contract::CommandEnv::default(),
-            10,
+            60,
             None,
             trogon_sandbox_contract::StreamedOutput::Disabled,
             usize::MAX,
