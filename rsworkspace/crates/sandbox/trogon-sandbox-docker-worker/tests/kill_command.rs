@@ -22,13 +22,6 @@ use trogon_sandbox_contract::{
 /// about half a second to start an exec and more when the box is busy; the wait ends as soon as the state appears.
 const PROCESS_STATE_LIMIT: Duration = Duration::from_secs(30);
 
-/// The deadline of the synchronous command whose timeout the test sees fire. The deadline runs from before the exec is
-/// created, and a kill finds the exec only once it has an id (`EXEC_ID_WAIT`, 2 s). At 1 s, an engine that needs
-/// about half a second to create an exec leaves no margin: under load the timeout fired before the exec existed and
-/// the kill reported "Docker exec identity is unconfirmed". The assertion is about the kill, not the duration, so the
-/// deadline sits well above the engine's exec latency.
-const SYNC_TIMEOUT_SECONDS: u32 = 5;
-
 fn bare_lease_request() -> TestResult<LeaseRequest> {
     lease_request("kill-command-test", BootMode::Bare)
 }
@@ -265,7 +258,7 @@ async fn synchronous_timeout_kills_the_exec_and_reports_timed_out() -> TestResul
             ],
             None,
             &CommandEnv::default(),
-            SYNC_TIMEOUT_SECONDS,
+            1,
             None,
             StreamedOutput::Disabled,
             usize::MAX,
@@ -275,6 +268,78 @@ async fn synchronous_timeout_kills_the_exec_and_reports_timed_out() -> TestResul
     assert!(output.timed_out.is_timed_out(), "got {output:?}");
 
     wait_for_process_count(&provider, &lease_id, "^sleep 30[34] *$", 0, PROCESS_STATE_LIMIT)
+        .await
+        .map_err(|error| format!("the timed-out exec's process tree must be killed: {error}"))?;
+
+    provider.cancel(&lease_id).await?;
+    Ok(())
+}
+
+/// A zero deadline fires on the first poll, before the exec exists. The worker must still start-then-kill the exec
+/// (or never start it) and report a timeout, not "termination is unconfirmed" while the command runs on.
+#[tokio::test(flavor = "multi_thread")]
+async fn synchronous_deadline_before_the_exec_exists_kills_it_and_reports_timed_out() -> TestResult {
+    let provider = build_provider("kill_command").await?;
+
+    let req = bare_lease_request()?;
+    let lease_id = fresh_lease_id();
+    provider.lease(&req, &lease_id).await?;
+
+    let output = provider
+        .run_command_for_lease(
+            &lease_id,
+            vec!["sh".to_string(), "-c".to_string(), "sleep 305 & wait".to_string()],
+            None,
+            &CommandEnv::default(),
+            0,
+            None,
+            StreamedOutput::Disabled,
+            usize::MAX,
+        )
+        .await?;
+    assert_eq!(output.exit_code, -1);
+    assert!(output.timed_out.is_timed_out(), "got {output:?}");
+
+    wait_for_process_count(&provider, &lease_id, "^sleep 305 *$", 0, PROCESS_STATE_LIMIT)
+        .await
+        .map_err(|error| format!("the timed-out exec's process tree must be killed: {error}"))?;
+
+    provider.cancel(&lease_id).await?;
+    Ok(())
+}
+
+/// The detached path shares the timeout cleanup: a zero deadline must complete as timed out, not leave the
+/// execution reporting "termination is unconfirmed".
+#[tokio::test(flavor = "multi_thread")]
+async fn detached_deadline_before_the_exec_exists_kills_it_and_reports_timed_out() -> TestResult {
+    let provider = build_provider("kill_command").await?;
+
+    let req = bare_lease_request()?;
+    let lease_id = fresh_lease_id();
+    provider.lease(&req, &lease_id).await?;
+
+    let execution_id = provider
+        .run_command_for_lease_detached(
+            &lease_id,
+            vec!["sh".to_string(), "-c".to_string(), "sleep 306 & wait".to_string()],
+            None,
+            &CommandEnv::default(),
+            0,
+            None,
+            StreamedOutput::Disabled,
+            StdinMode::Closed,
+            OutputRetention::Buffer,
+            CommandDeadline::Timeout,
+            usize::MAX,
+            None,
+        )
+        .await?;
+
+    let completed = wait_completed(&provider, &lease_id, &execution_id, 30).await?;
+    assert_eq!(completed.exit_code, -1);
+    assert!(completed.timed_out.is_timed_out(), "got {completed:?}");
+
+    wait_for_process_count(&provider, &lease_id, "^sleep 306 *$", 0, PROCESS_STATE_LIMIT)
         .await
         .map_err(|error| format!("the timed-out exec's process tree must be killed: {error}"))?;
 

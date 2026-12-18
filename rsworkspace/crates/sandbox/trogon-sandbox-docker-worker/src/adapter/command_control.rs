@@ -326,12 +326,24 @@ impl DockerWorkerProvider {
     /// Kills the process tree of an execution whose deadline passed. Used by
     /// both the synchronous and detached paths so a timeout never leaves the
     /// exec running.
-    pub(super) async fn kill_timed_out_exec(
+    ///
+    /// `command` is the execution's own future, which creates and starts the
+    /// exec and records its id. A deadline can fire before that happens, so
+    /// this keeps polling `command` until the id is recorded; waiting without
+    /// polling it would never see the id.
+    pub(super) async fn kill_timed_out_exec<F>(
         docker: &Docker,
         container_id: &str,
         executions: &Mutex<HashMap<ExecutionId, ExecutionState>>,
         execution_id: &ExecutionId,
-    ) -> anyhow::Result<TimeoutCleanup> {
+        command: std::pin::Pin<&mut F>,
+    ) -> anyhow::Result<TimeoutCleanup>
+    where
+        F: std::future::Future<Output = anyhow::Result<CommandOutput>>,
+    {
+        if let Some(output) = Self::drive_until_exec_started(command, executions, execution_id).await {
+            return Ok(TimeoutCleanup::Finished(output));
+        }
         let exec_id = Self::wait_for_exec_id(executions, execution_id)
             .await
             .ok_or_else(|| anyhow::anyhow!("Docker exec identity is unconfirmed"))?;
@@ -341,6 +353,31 @@ impl DockerWorkerProvider {
                 .await
                 .map(|_| TimeoutCleanup::Killed),
             SignalOutcome::Uncertain(message) => Err(anyhow::anyhow!(message)),
+        }
+    }
+
+    /// Polls `command` until its exec has recorded an id or the execution is no
+    /// longer running. `Some` when `command` finished first. Bounded by the
+    /// engine's own request timeouts on creating and starting the exec.
+    async fn drive_until_exec_started<F>(
+        mut command: std::pin::Pin<&mut F>,
+        executions: &Mutex<HashMap<ExecutionId, ExecutionState>>,
+        execution_id: &ExecutionId,
+    ) -> Option<anyhow::Result<CommandOutput>>
+    where
+        F: std::future::Future<Output = anyhow::Result<CommandOutput>>,
+    {
+        loop {
+            if !matches!(
+                executions.lock().await.get(execution_id),
+                Some(ExecutionState::Running { exec_id: None, .. })
+            ) {
+                return None;
+            }
+            tokio::select! {
+                output = command.as_mut() => return Some(output),
+                () = tokio::time::sleep(EXEC_ID_POLL_INTERVAL) => {}
+            }
         }
     }
 
