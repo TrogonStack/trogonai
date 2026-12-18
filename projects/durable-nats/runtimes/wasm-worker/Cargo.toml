@@ -13,7 +13,7 @@ async-trait = "0.1"
 base64 = "0.22"
 reqwest = "0.12"
 serde = { version = "1", features = ["derive"] }
-durable-nats-sdk = { path = "../../sdks/rust/durable-nats-sdk" }
+durable-nats-sdk = { path = "../../sdks/rust/durable-nats-sdk", features = ["payload-protection"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"
 thiserror = "1"

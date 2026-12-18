@@ -34,7 +34,7 @@ pub struct LiveServer {
     _server: tokio::process::Child,
 }
 
-fn server_binary() -> std::path::PathBuf {
+pub fn server_binary() -> std::path::PathBuf {
     match std::env::var_os("DURABLE_NATS_BIN") {
         Some(path) => path.into(),
         None => {
