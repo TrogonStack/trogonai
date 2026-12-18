@@ -73,10 +73,11 @@ mise exec -- bazel run --config=ci //projects/durable-nats:wasm_worker
 The check builds the engine, compiles the Rust guest for
 `wasm32-unknown-unknown`, wraps it with `wasm-tools component new` and
 runs the worker suite serially, including ignored Docker tests. The
-[WIT recovery test](../runtimes/wasm-worker/tests/component_http_test.rs)
-uses a live engine and broker with an in-process HTTP provider. It drops
-the task, explicitly releases the lease and creates a worker in the same
-process. The `recovery_quickstart` process test uses native Rust workers.
+[WIT component tests](../runtimes/wasm-worker/tests/component_http_test.rs)
+cover explicit lease release. The [Wasm process recovery test](../runtimes/wasm-worker/tests/process_recovery_test.rs)
+exercises automatic lease recovery after worker loss over NATS and Connect-RPC.
+It uses a simulated provider on the test host. Repeat the recovery scenario
+with the deployment's provider and retention policy before release.
 
 Keep a separate record for each supported OS and architecture over NATS
 and Connect-RPC. Identify the actual host, transport and provider for each

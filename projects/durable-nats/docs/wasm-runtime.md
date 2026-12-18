@@ -79,12 +79,19 @@ cd runtimes/wasm-worker
   wasm-tools component new target/wasm32-unknown-unknown/release/wit_guest.wasm -o target/wit-guest.wasm
   wasm-tools component wit target/wit-guest.wasm
 )
-cargo test --test component_test --test component_http_test -- --include-ignored --test-threads=1
+cargo test --test component_test --test component_http_test --test process_recovery_test \
+  -- --include-ignored --test-threads=1
 ```
 
-The integration test uses the built component, real broker and server, and
-an in-process provider. It drops the first task after dispatch, releases its
-lease, starts a fresh worker and replays the captured run offline.
+The [component HTTP tests](../runtimes/wasm-worker/tests/component_http_test.rs)
+cover interruption by dropping the first task after dispatch and explicitly
+releasing its lease. The [process recovery test](../runtimes/wasm-worker/tests/process_recovery_test.rs)
+kills a worker after the simulated provider accepts the reservation. A
+replacement process must recover through lease expiry, look up the original
+key and finish without a second POST. The test checks that a matching
+receipt returns the quantity and an expired receipt returns `-1`. It
+replays both outcomes offline. Both tests use the built component, a real
+broker and the engine.
 
 ## Core module compatibility
 
