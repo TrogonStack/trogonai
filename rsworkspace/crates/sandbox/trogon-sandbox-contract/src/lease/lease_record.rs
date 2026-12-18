@@ -74,3 +74,15 @@ pub struct LeaseRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dormancy: Option<DormancyRecord>,
 }
+
+impl LeaseRecord {
+    /// Whether the lease has stopped: its release started or finished, or its launch failed. It ignores the
+    /// deadline, which a dispatch journal may hold stale after an extension.
+    pub fn is_stopped(&self) -> bool {
+        self.status.is_stopped()
+            || self
+                .dispatch_attempt
+                .as_ref()
+                .is_some_and(LeaseDispatchAttempt::cleanup_started)
+    }
+}
