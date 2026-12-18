@@ -121,6 +121,22 @@ pub async fn pull_snapshot_layer(
     })
 }
 
+/// The snapshot layer's annotations, read from the manifest alone: no layer is downloaded.
+pub async fn snapshot_layer_annotations(
+    client: &OciClient,
+    reference: &trogon_sandbox_contract::OciArtifactRef,
+) -> anyhow::Result<BTreeMap<String, String>> {
+    let manifest = client
+        .head_manifest(reference)
+        .await
+        .map_err(|e| anyhow::anyhow!("read artifact manifest: {e}"))?;
+    manifest
+        .layer_annotations
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("artifact has no layers"))
+}
+
 pub async fn pull_rootfs_layer(
     client: &OciClient,
     reference: &trogon_sandbox_contract::OciArtifactRef,
