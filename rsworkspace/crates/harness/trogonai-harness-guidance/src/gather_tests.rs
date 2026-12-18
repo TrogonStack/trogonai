@@ -1092,3 +1092,71 @@ fn package_and_mise_walks_do_not_follow_links_out_of_the_workspace() {
         );
     }
 }
+
+fn named_run(fs: &MemoryFileSystem, limits: GatherLimits) -> Report {
+    block_on(lint_workspace(
+        fs,
+        Path::new("/w"),
+        &[PathBuf::from("AGENTS.md")],
+        &SymlinkAuthorities::default(),
+        Options::default(),
+        limits,
+    ))
+    .expect("readable")
+}
+
+#[test]
+fn a_named_runs_manifest_walk_that_stops_short_fails_and_says_where() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/AGENTS.md", "Run `npm run build`.\n")
+        .with_file("/w/app/web/package.json", "{\"scripts\": {\"build\": \"x\"}}\n");
+    let depth = |max_depth| GatherLimits {
+        max_depth,
+        ..GatherLimits::default()
+    };
+    let whole = named_run(&fs, depth(2));
+    assert_eq!(report_codes(&whole, Code::IncompleteGuidanceCheck), [] as [&str; 0]);
+
+    let cut = named_run(&fs, depth(1));
+    assert_eq!(
+        report_codes(&cut, Code::IncompleteGuidanceCheck),
+        ["app/web"],
+        "{cut:?}"
+    );
+    let text = crate::render::text(&cut);
+    assert!(
+        text.contains(
+            "more than 1 levels deep, the deepest one run walks; `package.json` files from here on were not read"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_named_runs_mise_task_walk_that_stops_short_fails_and_says_where() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/AGENTS.md", "Run `mise run lint:fix`.\n")
+        .with_file("/w/mise-tasks/a.sh", "#!/bin/sh\n")
+        .with_file("/w/mise-tasks/b.sh", "#!/bin/sh\n")
+        .with_file("/w/mise-tasks/lint/fix.sh", "#!/bin/sh\n");
+    let entries = |max_entries| GatherLimits {
+        max_entries,
+        ..GatherLimits::default()
+    };
+    // `a.sh`, `b.sh`, `lint` and `lint/fix.sh`: four entries is a whole walk.
+    let whole = named_run(&fs, entries(4));
+    assert_eq!(report_codes(&whole, Code::IncompleteGuidanceCheck), [] as [&str; 0]);
+    assert!(!whole.has_errors(), "{whole:?}");
+
+    let cut = named_run(&fs, entries(2));
+    assert_eq!(
+        report_codes(&cut, Code::IncompleteGuidanceCheck),
+        ["mise-tasks"],
+        "{cut:?}"
+    );
+    let text = crate::render::text(&cut);
+    assert!(
+        text.contains("more than 2 entries, the most one run walks; mise task files from here on were not read"),
+        "{text}"
+    );
+}

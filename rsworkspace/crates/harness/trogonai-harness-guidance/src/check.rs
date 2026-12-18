@@ -9,7 +9,7 @@ use trogonai_harness_types::TokenCount;
 
 use trogonai_harness_skills::{WORKSPACE_ROOTS, workspace_skill_file_source};
 
-use crate::facts::{PackageManager, WalkLimit, WorkspaceFacts};
+use crate::facts::{PackageManager, Walk, WalkLimit, WorkspaceFacts};
 use crate::scan::{Document, DocumentKind, Position, Reference, Runner, Stance};
 
 /// How much a finding should stop someone.
@@ -464,19 +464,30 @@ fn catalog_cut_finding(facts: &WorkspaceFacts, findings: &mut Vec<Finding>) {
 /// A run whose walk stopped early cannot pass as if it had checked every file.
 fn walk_cut_finding(facts: &WorkspaceFacts, findings: &mut Vec<Finding>) {
     for cut in &facts.walk_cuts {
-        let (message, hint) = match cut.limit {
-            WalkLimit::Entries(limit) => (
-                format!(
-                    "the workspace holds more than {limit} entries, the most one run walks; guidance files from here on were not checked"
-                ),
-                "ignore large generated directories in `.gitignore`, or lint the rest by naming their directories",
-            ),
-            WalkLimit::Depth(limit) => (
-                format!(
-                    "this directory is more than {limit} levels deep, the deepest one run walks; guidance files in it and in other directories that deep were not checked"
-                ),
-                "lint them by naming this directory",
-            ),
+        let unseen = match cut.walk {
+            Walk::Guidance => "guidance files from here on were not checked",
+            Walk::PackageManifests => {
+                "`package.json` files from here on were not read, so a package script named in guidance may be reported missing"
+            }
+            Walk::MiseTasks => {
+                "mise task files from here on were not read, so a mise task named in guidance may be reported missing"
+            }
+        };
+        let message = match cut.limit {
+            WalkLimit::Entries(limit) => {
+                format!("the workspace holds more than {limit} entries, the most one run walks; {unseen}")
+            }
+            WalkLimit::Depth(limit) => {
+                format!("this directory is more than {limit} levels deep, the deepest one run walks; {unseen}")
+            }
+        };
+        let hint = match (cut.walk, cut.limit) {
+            (Walk::Guidance, WalkLimit::Entries(_)) => {
+                "ignore large generated directories in `.gitignore`, or lint the rest by naming their directories"
+            }
+            (Walk::Guidance, WalkLimit::Depth(_)) => "lint them by naming this directory",
+            (_, WalkLimit::Entries(_)) => "ignore large generated directories in `.gitignore`",
+            (_, WalkLimit::Depth(_)) => "ignore deep generated directories in `.gitignore`",
         };
         findings.push(Finding {
             path: cut.at.clone(),
