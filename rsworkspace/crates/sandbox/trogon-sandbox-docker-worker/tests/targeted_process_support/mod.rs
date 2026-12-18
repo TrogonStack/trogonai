@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::num::NonZeroU32;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, ensure};
 use bollard::query_parameters::{ListContainersOptionsBuilder, RemoveContainerOptionsBuilder};
 use serde::Deserialize;
-use serde_json::Value;
+use trogon_nats::test_support::ConfigFileTestServer;
 use trogon_sandbox_contract::{
     BootMode, DispatchTarget, LeaseId, LeaseRequest, LeaseRequestKey, NetworkPolicy, OciImageRef,
     ProviderDispatchPayload, ProviderKind, SandboxImage, SandboxSpec, SandboxSpecParts, SandboxTags, TenantId,
@@ -50,6 +50,19 @@ const OWNER_LABEL: &str = "sandbox.trogon.live/owner";
 const LEASE_LABEL: &str = "sandbox.trogon.live/lease-id";
 
 /// A fresh identifier in the ULID shape.
+/// Removes a fixture container at once. Node as PID 1 ignores SIGTERM, and Podman's forced removal waits out the 10 s
+/// stop timeout before it kills, so this kills first. A container that already stopped refuses the kill; the removal
+/// reports any real failure.
+pub async fn kill_then_remove(docker: &bollard::Docker, id: &str) -> Result<(), bollard::errors::Error> {
+    let _ = docker.kill_container(id, None).await;
+    docker
+        .remove_container(
+            id,
+            Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
+        )
+        .await
+}
+
 pub fn fresh_id() -> String {
     const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let mut bits = uuid::Uuid::now_v7().as_u128();
@@ -190,9 +203,12 @@ impl Drop for Process {
     }
 }
 
+/// JetStream, the 64 KiB payload cap the worker's replies must fit, and the monitoring endpoint whose `/subsz` shows
+/// which queue groups the worker subscribed with.
+const NATS_CONFIG: &str = "http: 8222\nmax_payload: 65536\njetstream {}\n";
+
 pub struct Nats {
-    _process: Process,
-    _directory: tempfile::TempDir,
+    _server: ConfigFileTestServer,
     pub url: String,
     monitor: String,
     pub client: async_nats::Client,
@@ -208,45 +224,13 @@ pub struct Subscription {
 
 impl Nats {
     pub async fn start() -> anyhow::Result<Self> {
-        let directory = tempfile::tempdir()?;
-        let child = Command::new(
-            trogon_std::env::ReadEnv::var_os(&trogon_std::env::SystemEnv, "SANDBOX_TEST_NATS_SERVER")
-                .unwrap_or_else(|| "nats-server".into()),
-        )
-        .args(["-c", "/dev/stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("the actual-worker fixture requires nats-server")?;
-        let mut process = Process(Some(child));
-        let child = process.0.as_mut().context("owned NATS process missing")?;
-        let ports = directory.path().join(format!("nats-server_{}.ports", child.id()));
-        writeln!(
-            child.stdin.take().context("owned NATS stdin missing")?,
-            "host: 127.0.0.1\nport: -1\nhttp: \"127.0.0.1:-1\"\nports_file_dir: {}\nmax_payload: 65536\njetstream {{ store_dir: {} }}",
-            serde_json::to_string(&directory.path())?,
-            serde_json::to_string(&directory.path().join("jetstream"))?
-        )?;
-        let (url, monitor, client) = tokio::time::timeout(Duration::from_secs(15), async {
-            loop {
-                ensure!(process.is_alive()?, "owned NATS exited during startup");
-                if let Ok(bytes) = std::fs::read(&ports)
-                    && let Ok(value) = serde_json::from_slice::<Value>(&bytes)
-                    && let (Some(url), Some(monitor)) = (value["nats"][0].as_str(), value["monitoring"][0].as_str())
-                    && let Ok(client) = async_nats::connect(url.to_owned()).await
-                {
-                    return Ok::<_, anyhow::Error>((url.to_owned(), monitor.to_owned(), client));
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .context("owned NATS startup deadline expired")??;
+        let server = ConfigFileTestServer::start(NATS_CONFIG, &[]).await;
+        let url = format!("nats://{}", server.address());
+        let monitor = format!("http://{}", server.monitoring_address().await);
+        let client = async_nats::connect(url.as_str()).await?;
         async_nats::jetstream::new(client.clone()).query_account().await?;
         Ok(Self {
-            _process: process,
-            _directory: directory,
+            _server: server,
             url,
             monitor,
             client,

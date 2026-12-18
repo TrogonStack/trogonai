@@ -32,6 +32,24 @@ async fn a_config_file_server_reads_the_files_its_configuration_names() {
         .expect("connect with the token from the included file");
 }
 
+#[tokio::test]
+async fn a_config_file_server_publishes_the_monitoring_endpoint_its_configuration_opens() {
+    let server = ConfigFileTestServer::start("http: 8222\n", &[]).await;
+
+    let mut stream = TcpStream::connect(server.monitoring_address().await)
+        .await
+        .expect("connect to the monitoring endpoint");
+    tokio::io::AsyncWriteExt::write_all(&mut stream, b"GET /healthz HTTP/1.0\r\n\r\n")
+        .await
+        .expect("send the health request");
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .await
+        .expect("read the health response");
+    assert!(response.starts_with("HTTP/1.0 200"), "{response}");
+}
+
 // Fault injection needs the private, test-owned container handle. Public callers cannot
 // change a fixture's filesystem or readiness conditions.
 #[tokio::test]
