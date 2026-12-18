@@ -221,16 +221,16 @@ const REQUIRE_SHELLS: &str = "TROGONAI_REQUIRE_TEST_SHELLS";
         reason = "this test crate has no injected `Environment`; it reads the real process environment to locate its scratch directory, pass the search path to the spawned binary, or receive a variable its parent set for a child re-execution, and the read is not rerouted"
     )
 )]
-fn shell_runs(shell: &str) -> bool {
+fn shell_runs(shell: &str) -> Result<bool, String> {
     match Command::new(shell).arg("--version").output() {
-        Ok(_) => true,
+        Ok(_) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && std::env::var_os(REQUIRE_SHELLS).is_none() => {
             eprintln!(
                 "skipping {shell}: not installed here ({error}); {INSTALL_SHELLS}, or set {REQUIRE_SHELLS}=1 to fail instead"
             );
-            false
+            Ok(false)
         }
-        Err(error) => panic!("{shell} is required: {error}; {INSTALL_SHELLS}"),
+        Err(error) => Err(format!("{shell} is required: {error}; {INSTALL_SHELLS}")),
     }
 }
 
@@ -246,7 +246,7 @@ fn generated_scripts_execute_in_their_real_shells_without_a_profile() {
     let home = Home::new();
     std::fs::remove_dir(home.0.join(".trogonai-agent")).unwrap();
     for shell in ["bash", "zsh", "fish"] {
-        if !shell_runs(shell) {
+        if !shell_runs(shell).unwrap() {
             continue;
         }
         let script = success(home.command(&["completion", shell])).stdout;
@@ -306,7 +306,7 @@ fn generated_scripts_execute_in_their_real_shells_without_a_profile() {
     )
 )]
 fn fish_completes_attached_and_separate_config_assignment_values() {
-    if !shell_runs("fish") {
+    if !shell_runs("fish").unwrap() {
         return;
     }
     let home = Home::new();
