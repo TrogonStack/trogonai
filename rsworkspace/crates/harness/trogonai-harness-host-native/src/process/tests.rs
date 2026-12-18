@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_executor::block_on;
@@ -765,9 +767,6 @@ impl<R: std::io::Read> std::io::Read for HeldBack<R> {
 
 #[test]
 fn natural_completion_counts_only_what_is_left_in_the_pipes_against_the_drain_budget() {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
-
     // The command writes more than the drain's budget to standard output while
     // it runs, then a line to standard error. Standard error is read by a
     // reader held back until the supervisor has polled the drain once and gone

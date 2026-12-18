@@ -14,6 +14,7 @@ use testcontainers_modules::{
     },
 };
 use trogon_nats::test_support::StartTied;
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 const ABORTING_CHILD: &str = "MCP_POSTGRES_ABORTING_CHILD";
 const ABORTING_CHILD_ID: &str = "aborting-child-container=";
@@ -109,7 +110,7 @@ fn container_goes_when_its_test_process_aborts() {
 /// Starts a server and aborts, so neither its drop nor the signal watchdog runs.
 #[tokio::test]
 async fn aborting_child() {
-    if std::env::var_os(ABORTING_CHILD).is_none() {
+    if SystemEnv.var_os(ABORTING_CHILD).is_none() {
         return;
     }
     let container = start_postgres().await;
