@@ -255,7 +255,7 @@ impl Capture {
         let Ok(cache) = ModuleCache::new() else {
             return attempt;
         };
-        let Ok((_, module)) = cache.load(bytes) else {
+        let Ok((_, module)) = cache.load_guest(bytes) else {
             return attempt;
         };
         let Ok(tail) = self.tail() else {

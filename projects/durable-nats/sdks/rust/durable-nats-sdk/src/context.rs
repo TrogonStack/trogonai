@@ -660,18 +660,11 @@ impl Context {
         Ok(fallback.to_vec())
     }
 
-    fn retained_result(&self, promise: &DurablePromise) -> Result<Value> {
-        #[cfg(feature = "payload-protection")]
-        if self.codec().is_protected() {
-            return self.codec().decode_to_clear(
-                &promise.value,
-                &promise.id,
-                Field::Value,
-                Some(Outcome::Resolved),
-                None,
-            );
-        }
-        Ok(promise.value.clone())
+    async fn cache_outcome(&self, settled: DurablePromise) -> Result<Value> {
+        // Another attempt may have settled the child before our request arrived.
+        let outcome = self.outcome_of(&settled);
+        self.cache.insert(settled).await;
+        outcome
     }
 
     fn child_args_digest(&self, args: &[Value]) -> Result<ArgsDigest> {
@@ -925,7 +918,8 @@ impl Context {
     /// - If the child is locally registered, it is executed inline and the
     ///   result is settled on the server. A locally registered function that
     ///   is not idempotent and was left pending by a previous attempt is not
-    ///   run again: the call returns `ClientError::Interrupted`.
+    ///   run again. The call returns `ClientError::Interrupted` if interruption
+    ///   wins the race to settle the child, or the outcome already recorded.
     /// - Otherwise the parent task is suspended; the server will re-deliver an
     ///   `execute` message once the child settles.
     ///
@@ -1041,8 +1035,8 @@ impl Context {
             && self.registry.get_versioned(fn_name, version).is_some()
             && !self.registry.is_idempotent_versioned(fn_name, version)
         {
-            promises.reject(&child_id, interrupted_value()).await?;
-            return Err(ClientError::Interrupted { child_id });
+            let settled = promises.reject(&child_id, interrupted_value()).await?;
+            return self.cache_outcome(settled).await;
         }
 
         let engine = DurableEngine::new(self.transport.clone());
@@ -1113,21 +1107,7 @@ impl Context {
             match result {
                 Ok(val) => {
                     let settled = promises.resolve(&child_id, val).await?;
-                    let result_value = self.retained_result(&settled)?;
-                    self.cache
-                        .insert(DurablePromise {
-                            id: child_id,
-                            state: "resolved".to_owned(),
-                            param: child_promise.param.clone(),
-                            value: settled.value,
-                            tags: child_promise.tags.clone(),
-                            timeout_at: i64::MAX,
-                            created_at: 0,
-                            settled_at: Some(0),
-                            settlement_seq: None,
-                        })
-                        .await;
-                    return Ok(result_value);
+                    return self.cache_outcome(settled).await;
                 }
                 Err(e) => {
                     if e.settles_child() {
