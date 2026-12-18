@@ -775,22 +775,22 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         .await
         {
             Ok(parsed) => parsed,
-            Err(failure) => return Ok(prompt_input_failure(failure)),
+            Err(failure) => return Ok(refused_input(&handles, failure)),
         };
         if !parsed.pending_images.is_empty() {
             match prompt_image_snapshot_directory(&handles).await {
                 Ok(dir) => {
                     if let Err(failure) = parsed.capture_images(dir).await {
                         parsed.discard_unretained_snapshots().await;
-                        return Ok(prompt_input_failure(snapshot_failure_as_input(failure)));
+                        return Ok(refused_input(&handles, snapshot_failure_as_input(failure)));
                     }
                 }
                 Err(SnapshotFailureError::NotFound) => {
-                    return Ok(prompt_input_failure(PromptInputFailure::UnsupportedPromptImage));
+                    return Ok(refused_input(&handles, PromptInputFailure::UnsupportedPromptImage));
                 }
                 Err(failure) => {
                     parsed.discard_unretained_snapshots().await;
-                    return Ok(prompt_input_failure(snapshot_failure_as_input(failure)));
+                    return Ok(refused_input(&handles, snapshot_failure_as_input(failure)));
                 }
             }
         }
@@ -1542,6 +1542,14 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
 
         Ok(ending)
     }
+}
+
+/// Refuses a prompt whose input could not be read or held, after it was
+/// admitted and journaled: the request's answerer releases both, so the
+/// refusal leaves nothing a retry or a resume could run.
+fn refused_input<Transport>(handles: &PromptHandles<Transport>, failure: PromptInputFailure) -> TerminalOutcome {
+    handles.lifecycle.refuse();
+    prompt_input_failure(failure)
 }
 
 pub(crate) fn snapshot_failure_as_input(failure: SnapshotFailureError) -> PromptInputFailure {

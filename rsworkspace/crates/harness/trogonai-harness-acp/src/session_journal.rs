@@ -364,6 +364,30 @@ impl SessionJournal {
         Ok(())
     }
 
+    /// Withdraws the input [`Self::begin`] recorded for the prompt in flight,
+    /// so a prompt refused before its turn started is not left pending for a
+    /// resume or a retry to run. Does nothing when no input is in flight.
+    ///
+    /// # Errors
+    ///
+    /// Returns what the journal said when the withdrawal could not be recorded.
+    pub(crate) async fn withdraw_active_input(&self) -> Result<(), JournalError> {
+        let Some(id) = self.active_input.borrow_mut().take() else {
+            return Ok(());
+        };
+        let mut owner = self.owner.lock().await;
+        let Some(journal) = owner.as_mut() else {
+            return Ok(());
+        };
+        if self.authority.borrow().is_some() {
+            journal.merge_inputs().await?;
+        }
+        if journal.state().pending_inputs().any(|input| input.input.id == id) {
+            self.append(journal, JournalEvent::InputWithdrawn(id)).await?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn progress(
         &self,
         mut checkpoint: RecoveryCheckpoint,
