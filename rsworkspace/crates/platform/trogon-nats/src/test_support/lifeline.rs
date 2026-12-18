@@ -57,7 +57,8 @@ use tokio::sync::OnceCell;
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use super::{
-    NATS_IMAGE_TAG, START_ATTEMPTS, START_RETRY_PAUSE, failed_start, is_transient_docker_failure, published_port,
+    NATS_IMAGE_TAG, START_ATTEMPTS, START_RETRY_PAUSE, START_TIMEOUT, failed_start, is_transient_docker_failure,
+    published_port, start_failure,
 };
 
 /// Names the lifeline a container is tied to, or that removes it once it ends; see the module docs.
@@ -121,6 +122,12 @@ impl<I: Image, R: Into<ContainerRequest<I>> + Send> StartTied<I> for R {}
 pub(super) async fn tie<I: Image>(request: ContainerRequest<I>, remove_on_exit: bool) -> ContainerRequest<I> {
     let lifeline = process_lifeline().await;
     let previous = request.host_config_modifier().cloned();
+    // A request that already chose its own startup budget keeps it.
+    let request = if request.startup_timeout().is_none() {
+        request.with_startup_timeout(START_TIMEOUT)
+    } else {
+        request
+    };
     request
         .with_label(LABEL, lifeline)
         .with_host_config_modifier(move |host| {
@@ -159,6 +166,7 @@ async fn start_listener() -> Lifeline {
                 "-c",
                 "echo ready; exec cat >/dev/null",
             ])
+            .with_startup_timeout(START_TIMEOUT)
             .with_host_config_modifier(|host| {
                 host.auto_remove = Some(true);
                 for mapping in host
@@ -180,7 +188,7 @@ async fn start_listener() -> Lifeline {
                 tokio::time::sleep(START_RETRY_PAUSE * attempt).await;
                 attempt += 1;
             }
-            Err(error) => panic!("start the test process lifeline container: {error}"),
+            Err(error) => panic!("{}", start_failure("start the test process lifeline container", &error)),
         }
     };
     let host = container.get_host().await.expect("get lifeline container host");
