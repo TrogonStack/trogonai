@@ -1,5 +1,7 @@
 #[cfg(feature = "connector-authority")]
 mod gateway_oauth;
+#[cfg(feature = "connector-authority")]
+mod workload_oauth;
 
 use std::future::Future;
 use std::sync::Arc;
@@ -205,7 +207,8 @@ impl SecretsService {
         H: crate::provider_grants::ProviderHttp + Clone,
     {
         let broker = broker.with_personal_project_authority(people)?;
-        self.run_stored_oauth(broker, NoSessionAuthority, inputs, shutdown).await
+        self.run_stored_oauth(broker, NoSessionAuthority, inputs, shutdown)
+            .await
     }
 
     #[cfg(feature = "connector-authority")]

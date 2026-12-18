@@ -420,6 +420,9 @@ pub enum BrokerStartupError {
     #[error("gateway OAuth requires the credential broker to be enabled")]
     GatewayBrokerDisabled,
     #[cfg(feature = "connector-authority")]
+    #[error("stored workload OAuth requires the credential broker to be enabled")]
+    WorkloadOAuthBrokerDisabled,
+    #[cfg(feature = "connector-authority")]
     #[error("could not prepare the public OAuth provider transport")]
     OAuthTransport(#[source] crate::provider_grants::EgressError),
     #[cfg(feature = "connector-authority")]

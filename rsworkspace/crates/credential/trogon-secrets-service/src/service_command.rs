@@ -7,6 +7,9 @@ use crate::broker::executor_authority::provisioning::ExecutorRegistrationCommand
 /// when no command is given.
 #[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
 pub enum ServiceCommand {
+    /// Serves stored OAuth to authorized workloads, with public-client refresh.
+    #[cfg(feature = "connector-authority")]
+    ServeStoredOauth,
     /// Inspects the configuration the service runs with.
     Config {
         #[command(subcommand)]
