@@ -11,6 +11,7 @@
 
 pub mod board;
 pub mod constants;
+pub mod dev;
 pub mod model;
 pub mod run;
 pub mod seal;

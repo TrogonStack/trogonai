@@ -4,7 +4,8 @@ Run the gateway in the tenant's identity and authorization scope. Prepare a tena
 JetStream storage and a server that supports atomic batch publishing. The
 integration suite exercises NATS Server 2.14.10. Use an OIDC issuer and
 audience for callers and provision the tenant graph in SpiceDB before
-starting the service.
+starting the service. To try Board on one machine with a single token, see
+[Run Board for development](/how-to/board/run-for-development).
 
 ## Provision access
 
