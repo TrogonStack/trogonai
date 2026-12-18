@@ -536,6 +536,30 @@ impl OutputMode {
     }
 }
 
+/// The turn this run executes, with where its number came from.
+///
+/// An admitted worker turn and a recovery checkpoint keep their number across a restart; with
+/// neither, the number comes from the tracer's counter, which starts over with the process, and
+/// a restarted run that keeps the session id can repeat a turn id and call id.
+///
+/// # Errors
+///
+/// Fails when a recovery checkpoint names another turn than the admitted live worker turn.
+pub(crate) fn turn_of_ask(
+    admitted: Option<trogonai_harness_types::TurnId>,
+    checkpoint: Option<trogonai_harness_types::TurnId>,
+    tracer: &trogonai_harness_host::trace::Tracer,
+) -> io::Result<trogonai_harness_types::SourcedTurn> {
+    match (admitted, checkpoint) {
+        (Some(admitted), Some(checkpoint)) if admitted != checkpoint => Err(io::Error::other(
+            "recovery turn does not own the admitted live worker turn",
+        )),
+        (Some(admitted), _) => Ok(trogonai_harness_types::SourcedTurn::durable(admitted)),
+        (None, Some(checkpoint)) => Ok(trogonai_harness_types::SourcedTurn::durable(checkpoint)),
+        (None, None) => Ok(tracer.next_process_turn()),
+    }
+}
+
 /// What a person is told when credential preparation fails before a run.
 #[must_use]
 fn preparation_failure_notice(error_name: &str) -> Option<&'static str> {
@@ -1177,6 +1201,10 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) typed_error_code: RefCell<Option<String>>,
     pub(crate) auth_failure: RefCell<Option<FailureSnapshot>>,
     pub(crate) output_mode: OutputMode,
+    /// Whether text written to stderr may keep its colours: on a live turn,
+    /// whose stderr is the interactive transcript, or on a terminal without
+    /// `--no-color`.
+    pub(crate) stderr_color: bool,
     /// Whether JSON and quiet runs may prompt for permission when stdin is a tty.
     pub(crate) prompt_permissions: bool,
     /// Where a restarted JSON preview started in `assistant_output`.
@@ -1221,6 +1249,8 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) web_search_runtime: WebSearchRuntime,
     pub(crate) capability_resolver: Box<dyn CapabilityResolver>,
     pub(crate) active_turn_id: u64,
+    /// Where `active_turn_id` was numbered, which decides whether an MCP call's key names this run.
+    pub(crate) turn_source: trogonai_harness_types::TurnSource,
     admitted_live_turn: Option<trogonai_harness_types::TurnId>,
     context_runtime: ContextRuntimeId,
     pub(crate) notification_queue: Option<mpsc::Receiver<Cue>>,
@@ -1381,6 +1411,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             typed_error_code: RefCell::new(None),
             auth_failure: RefCell::new(None),
             output_mode: OutputMode::Raw,
+            stderr_color: false,
             prompt_permissions: false,
             response_output_start: std::cell::Cell::new(0),
             response_restart_pending: std::cell::Cell::new(false),
@@ -1406,6 +1437,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             web_search_runtime,
             capability_resolver: Box::new(trogonai_harness_gateway::capability_cache::CatalogCapabilities::new()),
             active_turn_id: 0,
+            turn_source: trogonai_harness_types::TurnSource::Process,
             admitted_live_turn: None,
             context_runtime: ContextRuntimeId::next(),
             notification_queue: None,
@@ -1764,9 +1796,9 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         (self.deps.write_stdout)(text)
     }
 
-    /// Writes to this run's stderr.
+    /// Writes to this run's stderr, without ANSI sequences when stderr may not show colours.
     pub(crate) fn write_stderr(&self, text: &str) -> io::Result<()> {
-        (self.deps.write_stderr)(text)
+        (self.deps.write_stderr)(&super::presenter::shown_on_stderr(self.stderr_color, text))
     }
 
     /// Writes one line to this run's stderr.
@@ -2798,7 +2830,7 @@ fn handle_options_error<T: HttpTransport + Clone + 'static>(
     let json_format = options::json_format_flag(args);
     let json_output = json_format.is_some();
     let error_name = error.to_string();
-    let json_name = match error {
+    let json_name = match &error {
         options::AskOptionsError::NoSaveResumeConflict => "InvalidAskArgs",
         _ => error_name.as_str(),
     };
@@ -2827,7 +2859,8 @@ fn handle_options_error<T: HttpTransport + Clone + 'static>(
         options::AskOptionsError::PromptInputReadFailed => {
             (deps.write_stderr)("trogonai-agent ask: failed to read prompt from stdin\n")?;
         }
-        options::AskOptionsError::InvalidAskArgs => {
+        options::AskOptionsError::InvalidAskArgs(message) | options::AskOptionsError::MissingFlagValue(message) => {
+            (deps.write_stderr)(&format!("trogonai-agent ask: {message}\n"))?;
             write_ask_usage(&deps.write_stderr, command_usage)?;
         }
         options::AskOptionsError::InvalidPromptText => {
@@ -2953,7 +2986,11 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         }
 
         if !options.continue_recovery && startup.credential.is_none() {
-            return missing_credential_result(&options.deps.write_stderr, startup.active_provider);
+            return missing_credential_result(
+                &options.deps.write_stderr,
+                startup.active_provider,
+                &startup.configured_providers,
+            );
         }
 
         let workspace_root = startup.workspace_root.as_path().to_path_buf();
@@ -2977,6 +3014,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
                 let _ = write_stderr(&format!("trogonai-agent: {notice}\n"));
             },
         );
+        ctx.stderr_color = live.is_some() || (options.color_enabled && (ctx.deps.stderr_is_tty)());
         if let Some(live) = live {
             ctx.install_live_turn_state(live, &startup).await?;
         }
@@ -2987,6 +3025,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             ctx.presenter = Some(Box::new(super::presenter::RawPresenter::for_run(
                 Arc::clone(&ctx.deps.write_stdout),
                 Arc::clone(&ctx.deps.write_stderr),
+                ctx.stderr_color,
             )));
         }
         ctx.prompt_permissions = options.prompt_permissions;
@@ -3181,7 +3220,8 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         let credential = match resumed_credential.or_else(|| startup.credential.clone()) {
             Some(credential) => credential,
             None => {
-                let result = missing_credential_result(&ctx.deps.write_stderr, active_provider);
+                let result =
+                    missing_credential_result(&ctx.deps.write_stderr, active_provider, &startup.configured_providers);
                 ctx.shutdown().await;
                 return result;
             }
@@ -3368,17 +3408,16 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         ctx.subagent_skills_omitted = skills_section.omitted_count > 0;
         ctx.subagent_explicit_skills_prompt = explicit_skills.text.clone();
 
-        let turn_id = match (ctx.admitted_live_turn, &recovery_checkpoint) {
-            (Some(admitted), Some(checkpoint)) if admitted.get() != checkpoint.turn_id.get() => {
-                return Err(io::Error::other(
-                    "recovery turn does not own the admitted live worker turn",
-                ));
-            }
-            (Some(admitted), _) => admitted,
-            (None, Some(checkpoint)) => trogonai_harness_types::TurnId::new(checkpoint.turn_id.get()),
-            (None, None) => trogonai_harness_types::TurnId::new(ctx.tracer.next_turn().get()),
-        };
+        let turn = turn_of_ask(
+            ctx.admitted_live_turn,
+            recovery_checkpoint
+                .as_ref()
+                .map(|checkpoint| trogonai_harness_types::TurnId::new(checkpoint.turn_id.get())),
+            &ctx.tracer,
+        )?;
+        let turn_id = turn.id();
         ctx.active_turn_id = turn_id.get();
+        ctx.turn_source = turn.source();
         let context_turn = trogonai_harness_agent::context_contract::ContextTurnId::scoped(
             &ctx.context_runtime.owner(),
             turn_id.get(),
@@ -3859,10 +3898,14 @@ async fn resolve_client_version<T: HttpTransport + Clone + 'static>(
 /// # Errors
 ///
 /// Returns whatever the underlying write failed with.
-fn missing_credential_result(write_stderr: &WriteFn, provider: ProviderId) -> io::Result<PromptRunResult> {
+fn missing_credential_result(
+    write_stderr: &WriteFn,
+    provider: ProviderId,
+    configured: &dyn trogonai_harness_auth::configured_credentials::ConfiguredProviderCredentials,
+) -> io::Result<PromptRunResult> {
     write_stderr(&format!(
         "trogonai-agent ask: {}\n",
-        trogonai_harness_auth::missing_credential_message(provider)
+        trogonai_harness_auth::configured_credentials::missing_credential_help(provider, configured)
     ))?;
     Ok(PromptRunResult {
         final_verification: None,

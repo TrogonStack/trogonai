@@ -11,6 +11,11 @@ use board_domain::board::{
     ConnectorSourceChange, ConnectorSyncGrant, ExternalChannel, Grant, Grantee, Permission, Principal,
 };
 use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation};
+use board_domain::issue::{Issue, IssueStatus};
+use board_domain::issue_form::{IssueForm, Submission, TriageRoutingRule, TriageSettings};
+use board_domain::workflow::WorkflowIntent;
+use board_domain::workflow_step::{WorkflowBaseStatus, WorkflowStepId};
+use board_runtime::feed::{EventFilter, Feed, FeedPayload};
 use board_runtime::gateway_ingress::github::{
     GitHubChangeAction, GitHubCommand, GitHubCommandExecutor, GitHubTranslator, GitHubVersion,
 };
@@ -19,9 +24,20 @@ use board_runtime::gateway_ingress::{
     GatewayFailure, GatewayIdentityResolver, GatewayIngress, GatewayIngressConfig, GatewayStreamBinding,
     GatewayTranslator, TranslatedCommand,
 };
+use board_runtime::inbox::{InboxReadOptions, now_ms};
+use board_runtime::issue_relationships::BoardCallers;
+use board_runtime::issues::triage::AcceptTriage;
+use board_runtime::projects::{MembershipRequest, NewProject};
 use board_runtime::pull_watchers::SyncRegistration;
 use board_runtime::test_support::Server;
-use board_runtime::{Store, access::Caller};
+use board_runtime::{
+    Store,
+    access::Caller,
+    github_automation::{
+        AuditOutcome, AutomationRule, GITHUB_AUTOMATION_RULE_ID, IssueLinkRole, RepositoryId, SaveGitHubAutomationLink,
+        WorkflowTarget,
+    },
+};
 use tokio::time::{sleep, timeout};
 use trogon_decider_runtime::CommandId;
 use uuid::Uuid;
@@ -63,7 +79,7 @@ impl Fixture {
         );
         let connector = caller(
             Principal::Workload("connector".to_owned().try_into()?),
-            &[Permission::Read, Permission::Post],
+            &[Permission::Read, Permission::Post, Permission::Manage],
         );
         let channel: ChannelPath = "github/mirror".parse()?;
         for action in [
@@ -81,7 +97,7 @@ impl Fixture {
                 id: "connector".into(),
                 pattern: ChannelPattern::Exact(channel.clone()),
                 grantee: Grantee::Individual(connector.access.principal.clone()),
-                permissions: BTreeSet::from([Permission::Read, Permission::Post]),
+                permissions: BTreeSet::from([Permission::Read, Permission::Post, Permission::Manage]),
             }),
             BoardAction::SetConnectorSync(ConnectorSyncGrant {
                 channel: channel.clone(),
@@ -202,6 +218,9 @@ fn payload(name: &str) -> Vec<u8> {
         }
         "pull_request_synchronize" => {
             include_bytes!("../src/gateway_ingress/github/fixtures/pull_request_synchronize.json").to_vec()
+        }
+        "pull_request_closed_merged" => {
+            include_bytes!("../src/gateway_ingress/github/fixtures/pull_request_closed_merged.json").to_vec()
         }
         "issue_comment_created" => {
             include_bytes!("../src/gateway_ingress/github/fixtures/issue_comment_created.json").to_vec()
@@ -565,6 +584,397 @@ async fn publish_without_delivery_id(fixture: &Fixture, event: &str, payload: Ve
     js.publish_with_headers(format!("github-acme.{event}"), headers, payload.into())
         .await?
         .await?;
+    Ok(())
+}
+
+async fn wait_for_issue_status(fixture: &Fixture, issue_id: &str, expected: IssueStatus) -> Result<()> {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let issue = fixture.store.get_issue(BOARD, &fixture.manager, issue_id).await?;
+            if issue.data.status == expected {
+                return Ok::<(), anyhow::Error>(());
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?
+}
+
+fn automation_rule() -> AutomationRule {
+    AutomationRule {
+        id: GITHUB_AUTOMATION_RULE_ID.into(),
+        enabled: true,
+        integration_id: "acme".into(),
+        repository_id: RepositoryId::new(987654321).unwrap(),
+        allowed_base_branch: "main".into(),
+        required_approvals: 0,
+        draft_target: WorkflowTarget::new(IssueStatus::InProgress, Some("implementing".into())),
+        review_target: WorkflowTarget::new(IssueStatus::InReview, Some("review".into())),
+        merge_target: WorkflowTarget::new(IssueStatus::Done, Some("done".into())),
+        revision: 0,
+    }
+}
+
+struct ProjectReader<'a>(&'a Caller);
+
+impl BoardCallers for ProjectReader<'_> {
+    async fn caller(&self, board: &str) -> Result<Option<Caller>> {
+        Ok((board == BOARD).then(|| self.0.clone()))
+    }
+}
+
+async fn track_report(fixture: &Fixture, issue_id: &str) -> Result<String> {
+    let manager = &fixture.manager;
+    let callers = ProjectReader(manager);
+    let project = fixture
+        .store
+        .create_project(
+            &callers,
+            manager,
+            NewProject {
+                id: None,
+                home_board_id: BOARD.into(),
+                name: "Release".into(),
+                outcome: "Resolve approved reports".into(),
+                lead_id: manager.actor(),
+                start_date: None,
+                target_date: None,
+            },
+        )
+        .await?
+        .project;
+    let linked = fixture
+        .store
+        .link_project_issues(
+            &callers,
+            manager,
+            &project.id,
+            project.revision,
+            vec![MembershipRequest {
+                board_id: BOARD.into(),
+                issue_id: issue_id.into(),
+                planned_start_date: None,
+                planned_target_date: None,
+            }],
+        )
+        .await?;
+    assert_eq!(linked.progress.percent_completed, Some(0));
+    Ok(project.id)
+}
+
+async fn accept_private_report(fixture: &Fixture) -> Result<Issue> {
+    let reviewer = caller(
+        Principal::Person("billing".to_owned().try_into()?),
+        &[Permission::Read, Permission::Post, Permission::Label],
+    );
+    let channel: ChannelPath = "github/mirror".parse()?;
+    let store = &fixture.store;
+    store
+        .mutate_board(
+            BOARD,
+            &fixture.manager,
+            BoardAction::Grant(Grant {
+                id: "billing".into(),
+                pattern: ChannelPattern::Exact(channel.clone()),
+                grantee: Grantee::Individual(reviewer.access.principal.clone()),
+                permissions: reviewer.access.role_cap.clone(),
+            }),
+        )
+        .await?;
+    store
+        .save_issue_form(
+            BOARD,
+            &fixture.manager,
+            0,
+            IssueForm {
+                id: "billing".into(),
+                revision: 0,
+                name: "Billing".into(),
+                description: String::new(),
+                channel,
+                default_title: "Duplicate invoice".into(),
+                body: String::new(),
+                labels: ["Billing".to_owned()].into(),
+                assignees: Default::default(),
+                issue_type: None,
+                milestone: None,
+                elements: Vec::new(),
+                triage: TriageSettings {
+                    enabled: true,
+                    rules: vec![TriageRoutingRule {
+                        id: "billing".into(),
+                        label: "Billing".into(),
+                        reviewer: "billing".into(),
+                    }],
+                },
+            },
+        )
+        .await?;
+    let submitted = store
+        .submit_issue_form_with_triage(
+            BOARD,
+            &fixture.manager,
+            Submission {
+                form_id: "billing".into(),
+                revision: 1,
+                title: None,
+                answers: Default::default(),
+            },
+            Some("invoice-report"),
+            |_, _| async { Ok(BTreeSet::new()) },
+            |_, id| std::future::ready(Ok((id == "billing").then(|| reviewer.clone()))),
+        )
+        .await?;
+    let entry = submitted.triage_entry.expect("routed report");
+    let inbox = store
+        .read_inbox(BOARD, &reviewer, InboxReadOptions::default(), now_ms()?)
+        .await?;
+    assert_eq!(inbox.unread_count, 1);
+    assert_eq!(inbox.items[0].issue_id, submitted.issue.id);
+    store
+        .accept_triage_entry(
+            BOARD,
+            &reviewer,
+            AcceptTriage {
+                entry_id: entry.id,
+                expected: entry.revision,
+                classification: "Bug".into(),
+                assignee: "worker".into(),
+                key: Some("accept-report".into()),
+            },
+            |_, id| async move { Ok(Some(Principal::Workload(id.try_into()?))) },
+        )
+        .await?;
+    let inbox = store
+        .read_inbox(BOARD, &reviewer, InboxReadOptions::default(), now_ms()?)
+        .await?;
+    assert_eq!(inbox.unread_count, 0);
+    let issue = store.get_issue(BOARD, &fixture.manager, &submitted.issue.id).await?;
+    assert_eq!(issue.data.status, IssueStatus::InProgress);
+    assert!(issue.started_at_ms.is_some());
+    Ok(issue)
+}
+
+#[tokio::test]
+async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    let ingress = start_ingress(&fixture, 5).await?;
+    let issue = accept_private_report(&fixture).await?;
+    let project_id = track_report(&fixture, &issue.id).await?;
+    let mut workflow_revision = 0;
+    for (id, name, base_status, position) in [
+        ("implementing", "Implementing", WorkflowBaseStatus::InProgress, 3),
+        ("review", "Review", WorkflowBaseStatus::InReview, 4),
+        ("done", "Done custom", WorkflowBaseStatus::Done, 5),
+    ] {
+        let workflow = fixture
+            .store
+            .change_workflow(
+                BOARD,
+                &fixture.manager,
+                workflow_revision,
+                WorkflowIntent::CreateStep {
+                    step_id: WorkflowStepId::parse(id).unwrap(),
+                    name: name.into(),
+                    base_status,
+                    position: Some(position),
+                    make_default: false,
+                },
+            )
+            .await?;
+        workflow_revision = workflow.revision;
+    }
+    fixture
+        .store
+        .save_github_automation_rule(BOARD, &fixture.manager, 0, automation_rule())
+        .await?;
+    fixture
+        .store
+        .save_github_automation_link(
+            BOARD,
+            &fixture.manager,
+            SaveGitHubAutomationLink {
+                expected_revision: 0,
+                issue_id: issue.id.clone(),
+                repository_id: 987654321,
+                pull_number: 23,
+                role: IssueLinkRole::Closing.as_str().into(),
+                confirmed: true,
+            },
+        )
+        .await?;
+    let started_at = fixture
+        .store
+        .get_issue(BOARD, &fixture.manager, &issue.id)
+        .await?
+        .started_at_ms;
+
+    publish(
+        &fixture,
+        "pull_request",
+        "delivery-pr-opened",
+        payload("pull_request_opened"),
+    )
+    .await?;
+    wait_for_issue_status(&fixture, &issue.id, IssueStatus::InReview).await?;
+    let reviewed = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
+    assert_eq!(reviewed.workflow_step_id.as_ref().unwrap().as_str(), "review");
+    assert_eq!(reviewed.started_at_ms, started_at);
+
+    let mut draft: serde_json::Value = serde_json::from_slice(&payload("pull_request_opened")).unwrap();
+    draft["action"] = "converted_to_draft".into();
+    draft["pull_request"]["draft"] = true.into();
+    draft["pull_request"]["updated_at"] = "2026-12-02T09:01:00Z".into();
+    publish(
+        &fixture,
+        "pull_request",
+        "delivery-pr-draft",
+        serde_json::to_vec(&draft).unwrap(),
+    )
+    .await?;
+    wait_for_issue_status(&fixture, &issue.id, IssueStatus::InProgress).await?;
+    let drafted = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
+    assert_eq!(drafted.workflow_step_id.as_ref().unwrap().as_str(), "implementing");
+    assert_eq!(drafted.started_at_ms, started_at);
+
+    let mut ready: serde_json::Value = serde_json::from_slice(&payload("pull_request_opened")).unwrap();
+    ready["action"] = "ready_for_review".into();
+    ready["pull_request"]["updated_at"] = "2026-12-02T09:02:00Z".into();
+    publish(
+        &fixture,
+        "pull_request",
+        "delivery-pr-ready",
+        serde_json::to_vec(&ready).unwrap(),
+    )
+    .await?;
+    wait_for_issue_status(&fixture, &issue.id, IssueStatus::InReview).await?;
+    let reviewed_again = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
+    assert_eq!(reviewed_again.workflow_step_id.as_ref().unwrap().as_str(), "review");
+    assert_eq!(reviewed_again.started_at_ms, started_at);
+
+    let merged = payload("pull_request_closed_merged");
+    publish(&fixture, "pull_request", "delivery-pr-merged", merged.clone()).await?;
+    wait_for_issue_status(&fixture, &issue.id, IssueStatus::Done).await?;
+    let merged_issue = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
+    assert_eq!(merged_issue.workflow_step_id.as_ref().unwrap().as_str(), "done");
+    let merged_revision = merged_issue.revision;
+    let audits_before_replay = fixture
+        .store
+        .github_automation_snapshot(BOARD, &fixture.manager)
+        .await?
+        .audits
+        .len();
+
+    sleep(Duration::from_millis(1200)).await;
+    publish(&fixture, "pull_request", "delivery-pr-merged", merged).await?;
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let audits = fixture
+                .store
+                .github_automation_snapshot(BOARD, &fixture.manager)
+                .await?
+                .audits
+                .len();
+            if audits > audits_before_replay {
+                return Ok::<(), anyhow::Error>(());
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await??;
+
+    let after = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
+    assert_eq!(after.data.status, IssueStatus::Done);
+    assert_eq!(after.revision, merged_revision);
+    let snapshot = fixture
+        .store
+        .github_automation_snapshot(BOARD, &fixture.manager)
+        .await?;
+    assert_eq!(
+        snapshot
+            .audits
+            .iter()
+            .filter(|audit| {
+                audit.outcome == AuditOutcome::Applied
+                    && audit.trigger == board_runtime::github_automation::AutomationTransition::Merged
+            })
+            .count(),
+        1
+    );
+    let merge_audit = snapshot
+        .audits
+        .iter()
+        .find(|audit| {
+            audit.outcome == AuditOutcome::Applied
+                && audit.trigger == board_runtime::github_automation::AutomationTransition::Merged
+        })
+        .unwrap();
+    assert_eq!(merge_audit.previous_step_id.as_deref(), Some("review"));
+    assert_eq!(merge_audit.resulting_step_id.as_deref(), Some("done"));
+    let reopened = Store::open(fixture.broker.jetstream().await).await?;
+    let events = Feed::new(&reopened)
+        .read(BOARD, &fixture.manager.access, None, &EventFilter::default(), 128)
+        .await?;
+    let steps: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.event {
+            FeedPayload::Issue {
+                id,
+                status_change: Some(change),
+                ..
+            } if id == &issue.id => change.to_step.as_ref().map(|step| step.id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        steps.ends_with(&["wfs-in-progress", "review", "implementing", "review", "done"]),
+        "{steps:?}"
+    );
+    assert_eq!(steps.iter().filter(|step| **step == "done").count(), 1);
+    let outsider = caller(
+        Principal::Person("outsider".to_owned().try_into()?),
+        &[Permission::Read],
+    );
+    assert!(reopened.get_issue(BOARD, &outsider, &issue.id).await.is_err());
+    let private = reopened
+        .read_inbox(BOARD, &outsider, InboxReadOptions::default(), now_ms()?)
+        .await?;
+    assert!(private.items.is_empty());
+    assert_eq!(private.unread_count, 0);
+
+    let range = board_domain::insights::UtcDateRange::parse("2020-01-01", "2999-01-01")?;
+    let insights = reopened.board_insights(BOARD, &fixture.manager, range).await?;
+    assert!(insights.complete);
+    assert_eq!(insights.report.throughput, 1);
+    assert_eq!(insights.report.eligible_sample_size, 1);
+    assert_eq!(insights.report.issues[0].id, issue.id);
+    assert_eq!(insights.report.issues[0].started_at_ms, started_at);
+    let hidden = reopened.board_insights(BOARD, &outsider, range).await?;
+    assert_eq!(hidden.report.throughput, 0);
+    assert_eq!(hidden.report.eligible_sample_size, 0);
+    assert_eq!(hidden.report.excluded.total(), 0);
+    assert!(hidden.report.issues.is_empty());
+    assert!(hidden.report.excluded_completions.is_empty());
+    assert_eq!(hidden.last_processed_event_at_ms, None);
+
+    let manager = &fixture.manager;
+    let project = reopened
+        .get_project(&ProjectReader(manager), manager, &project_id)
+        .await?;
+    assert_eq!(project.members.len(), 1);
+    assert_eq!(project.members[0].issue_id, issue.id);
+    assert_eq!(project.progress.eligible_members, 1);
+    assert_eq!(project.progress.completed_members, 1);
+    assert_eq!(project.progress.percent_completed, Some(100));
+    let visible = reopened.list_projects(&ProjectReader(&outsider), &outsider).await?;
+    for report in visible {
+        assert!(report.members.is_empty());
+        assert_eq!(report.progress.visible_members, 0);
+        assert_eq!(report.progress.eligible_members, 0);
+        assert_eq!(report.progress.completed_members, 0);
+        assert_eq!(report.progress.percent_completed, None);
+    }
+    ingress.shutdown().await?;
     Ok(())
 }
 

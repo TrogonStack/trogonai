@@ -8,6 +8,7 @@ pub enum WorkloadRole {
     Agent,
     Supervisor,
     Files,
+    LlmGateway,
 }
 
 impl fmt::Display for WorkloadRole {
@@ -17,6 +18,7 @@ impl fmt::Display for WorkloadRole {
             Self::Agent => f.write_str("agent"),
             Self::Supervisor => f.write_str("supervisor"),
             Self::Files => f.write_str("files"),
+            Self::LlmGateway => f.write_str("llm-gateway"),
         }
     }
 }

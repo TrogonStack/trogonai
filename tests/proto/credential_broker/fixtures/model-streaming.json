@@ -1,0 +1,72 @@
+{
+  "templates": {
+    "binding": {
+      "type": "trogonai.connections.types.v1alpha1.ProxyBinding",
+      "payload": {
+        "bindingId": {"value": "binding"},
+        "relayOrigin": "https://relay.example.invalid",
+        "upstream": {"host": "api.example.invalid", "port": 443},
+        "credentialRole": {"value": "access"},
+        "apiDestinationId": {"value": "model"},
+        "transportProfile": 2
+      }
+    },
+    "profile": {
+      "type": "trogonai.connections.catalog.v1alpha1.ProxyProfile",
+      "payload": {
+        "credentialInjections": [{"role": {"value": "access"}, "bearer": {}}],
+        "apiDestinations": [
+          {
+            "id": {"value": "model"},
+            "upstream": {"host": "api.example.invalid", "port": 443},
+            "credentialRole": {"value": "access"},
+            "defaultForAuthentication": true
+          }
+        ],
+        "quotaScope": 1,
+        "transportProfile": 2
+      }
+    }
+  },
+  "cases": [
+    {"name": "model SSE admits a credentialed binding", "template": "binding"},
+    {"name": "model SSE admits a Bearer proxy profile", "template": "profile"},
+    {
+      "name": "model SSE rejects an anonymous binding",
+      "template": "binding",
+      "patch": [{"op": "remove", "path": "/credentialRole"}],
+      "violations": ["model SSE requires a credential role"]
+    },
+    {
+      "name": "model SSE rejects anonymous destinations",
+      "template": "profile",
+      "patch": [
+        {"op": "remove", "path": "/credentialInjections/0"},
+        {"op": "remove", "path": "/apiDestinations/0/credentialRole"},
+        {"op": "add", "path": "/apiDestinations/0/anonymous", "value": {}}
+      ],
+      "violations": ["model SSE requires Bearer injection"]
+    },
+    {
+      "name": "model SSE rejects Basic placement",
+      "template": "profile",
+      "patch": [
+        {"op": "remove", "path": "/credentialInjections/0/bearer"},
+        {"op": "add", "path": "/credentialInjections/0/basic", "value": {}}
+      ],
+      "violations": ["model SSE requires Bearer injection"]
+    },
+    {
+      "name": "model SSE rejects file import destinations",
+      "template": "profile",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/apiDestinations/0/fileImportRules",
+          "value": {"rules": [{"host": {"host": "api.example.invalid", "port": 443}, "methods": [1], "pathPrefix": "/files"}]}
+        }
+      ],
+      "violations": ["model SSE requires Bearer injection"]
+    }
+  ]
+}

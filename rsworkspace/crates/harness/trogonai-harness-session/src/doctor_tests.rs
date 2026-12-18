@@ -1,21 +1,35 @@
+use std::num::NonZeroU64;
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use futures_executor::block_on;
+use trogonai_harness_host::LeafName;
 use trogonai_harness_host::memory::{FixedClock, FixedTimer};
+use trogonai_harness_host::private_state::PrivateStore;
+use trogonai_harness_host::private_state::counting::CountingPrivateDir;
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{CancelToken, Clock, Entropy, Mode as FileMode, Timer};
 use trogonai_harness_types::config::ReasoningEffort;
-use trogonai_harness_types::{ModelId, Profile, UnixMillis};
+use trogonai_harness_types::execution::{ExecutionMemory, UserTurn};
+use trogonai_harness_types::{ModelId, ModelRecoveryAction, ModelRecoveryCause, Profile, ProviderId, UnixMillis};
 
-use crate::durable_state::{DurableSessionPreferences, DurableSessionState};
+use crate::conversation_event::{ConversationCheckpoint, ConversationEvent, ConversationUser};
+use crate::conversation_storage::write_conversation_recovery_state;
+use crate::durable::DurableBytes;
+use crate::turn_authority::TurnAuthority;
+
+use crate::durable_state::{
+    DurableSessionPreferences, DurableSessionState, ProviderAttempts, RecoveryCheckpoint,
+    RecoveryCheckpointDisposition, RecoveryToolState,
+};
 use crate::latest_publish::HeldCommitWait;
 use crate::layout::WorkspaceRoot;
-use crate::log::{AuthorityResolutionError, Options};
+use crate::log::{AuthorityResolutionError, Boundary, CrashPoints, InterruptedError, Options};
 use crate::log_markers::AUTHORITY_INTENT_FILE;
 use crate::migration::MigrationSettings;
 use crate::root::SessionsRoot;
-use crate::start::start_writable_session;
+use crate::start::start_event_log_session;
 
 use super::*;
 
@@ -135,7 +149,7 @@ fn report_of(store: &SessionStore, harness: &Harness, limit: Option<usize>) -> D
 }
 
 fn started(store: &SessionStore, harness: &Harness, id: &str) {
-    let session = block_on(start_writable_session(
+    let session = block_on(start_event_log_session(
         store,
         state(id),
         &Options::default(),
@@ -341,4 +355,608 @@ fn a_name_no_session_answers_to_has_nothing_to_sweep() {
             SessionOpenError::NotFound
         )))
     ));
+}
+
+/// A session in the conversation format, the one every new session is written in.
+fn started_conversation(store: &SessionStore, harness: &Harness, id: &str) {
+    drop(
+        block_on(crate::start::start_writable_session(
+            store,
+            state(id),
+            &Options::default(),
+            harness.wait(),
+            &harness.host(),
+        ))
+        .expect("a fresh session"),
+    );
+}
+
+#[test]
+fn a_conversation_session_left_as_written_has_nothing_wrong_with_it() {
+    let (home, _sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+
+    assert!(findings(&store, &harness).is_empty());
+}
+
+#[test]
+fn a_conversation_log_cut_off_mid_frame_is_found_and_swept_back_to_its_last_whole_frame() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    let dir = sessions.dir("c1").expect("the session directory");
+    let mut torn = dir.read(EVENTS_FILE).expect("the log");
+    torn.extend_from_slice(b"{\"torn");
+    dir.put_file(EVENTS_FILE, torn, FileMode::PRIVATE_FILE);
+
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CleanupCandidate]);
+
+    let swept = block_on(cleanup_for_doctor(store.root(), &session_id("c1"), &harness.host()))
+        .expect("the sweep the finding asks for");
+
+    assert_eq!(swept.removed, 1);
+    assert!(findings(&store, &harness).is_empty());
+}
+
+/// A conversation session whose last turn was cut off: the log ends after the
+/// user's message, and a recovery checkpoint of the given cause stands for it.
+fn started_with_open_turn(
+    store: &SessionStore,
+    sessions: &MemoryPrivateDir,
+    harness: &Harness,
+    cause: ModelRecoveryCause,
+) -> u64 {
+    started_conversation(store, harness, "c1");
+    let dir = sessions.dir("c1").expect("the session directory");
+    let private = PrivateStore::new(dir);
+    let seq = block_on(async {
+        let file = crate::log::open_managed_file(private.handle().as_ref(), EVENTS_FILE, OpenMode::Writable)
+            .await
+            .expect("the log opens for writing");
+        let mut writer = crate::conversation_writer::ConversationWriter::open_with_replay_scan(file, None, &private)
+            .await
+            .expect("the log is a whole one");
+        let user = writer
+            .append(
+                1,
+                ConversationEvent::User(ConversationUser {
+                    text: "keep going".to_owned(),
+                    images: Vec::new(),
+                    work_id: None,
+                    message_id: None,
+                    operations: Vec::new(),
+                }),
+            )
+            .await
+            .expect("the user's message is written");
+        // The writer keeps an open turn only back to its last context checkpoint.
+        writer
+            .append(
+                2,
+                ConversationEvent::ContextCheckpoint(ConversationCheckpoint {
+                    covers_through_seq: user,
+                    summary: "so far".to_owned(),
+                }),
+            )
+            .await
+            .expect("the checkpoint is written")
+    });
+    let checkpoint = RecoveryCheckpoint {
+        disposition: RecoveryCheckpointDisposition::Continuable,
+        turn_id: NonZeroU64::new(1).expect("a turn id"),
+        user: UserTurn::new("keep going"),
+        assistant_source: DurableBytes::new("partial"),
+        execution: ExecutionMemory::default(),
+        cause,
+        action: ModelRecoveryAction::RetryingRequest,
+        tool_state: RecoveryToolState::None,
+        authority: TurnAuthority::new(ProviderId::Gateway, preferences().model),
+        requested_fast_mode: false,
+        fast_mode: false,
+        attempts: ProviderAttempts::new(NonZeroUsize::new(3).expect("three attempts")),
+    };
+    block_on(write_conversation_recovery_state(&private, Some(&checkpoint), seq))
+        .expect("the checkpoint is bound to the open turn");
+    seq
+}
+
+#[test]
+fn an_open_turn_a_recovery_checkpoint_stands_for_is_not_reported_because_a_sweep_leaves_it() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_with_open_turn(&store, &sessions, &harness, ModelRecoveryCause::NetworkInterrupted);
+
+    let swept = block_on(cleanup_for_doctor(store.root(), &session_id("c1"), &harness.host()))
+        .expect("the sweep settles nothing of it");
+
+    assert_eq!(swept.removed, 0);
+    assert!(
+        findings(&store, &harness).is_empty(),
+        "a finding the sweep cannot clear would be reported on every run"
+    );
+}
+
+#[test]
+fn an_open_turn_nothing_stands_for_is_reported_and_the_sweep_closes_it() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    let seq = started_with_open_turn(&store, &sessions, &harness, ModelRecoveryCause::NetworkInterrupted);
+    block_on(write_conversation_recovery_state(
+        &PrivateStore::new(sessions.dir("c1").expect("the session directory")),
+        None,
+        seq,
+    ))
+    .expect("the checkpoint is cleared");
+
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CleanupCandidate]);
+
+    let swept = block_on(cleanup_for_doctor(store.root(), &session_id("c1"), &harness.host()))
+        .expect("the sweep the finding asks for");
+
+    assert_eq!(swept.removed, 1);
+    assert!(findings(&store, &harness).is_empty());
+}
+
+#[test]
+fn an_open_turn_that_is_a_prepared_compaction_is_reported_and_the_sweep_restores_it() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_with_open_turn(&store, &sessions, &harness, ModelRecoveryCause::CompactionPrepared);
+
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CleanupCandidate]);
+
+    let swept = block_on(cleanup_for_doctor(store.root(), &session_id("c1"), &harness.host()))
+        .expect("the sweep the finding asks for");
+
+    assert_eq!(swept.removed, 1);
+    assert!(findings(&store, &harness).is_empty());
+}
+
+#[test]
+fn sweeping_a_conversation_session_with_nothing_to_settle_removes_nothing() {
+    let (home, _sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+
+    let swept = block_on(cleanup_for_doctor(store.root(), &session_id("c1"), &harness.host()))
+        .expect("a sound session is swept");
+
+    assert_eq!(swept.removed, 0);
+    assert!(findings(&store, &harness).is_empty());
+}
+
+#[test]
+fn a_conversation_log_that_does_not_read_back_is_reported() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    let dir = sessions.dir("c1").expect("the session directory");
+    dir.put_file(EVENTS_FILE, b"garbage\n".to_vec(), FileMode::PRIVATE_FILE);
+
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CanonicalStateInvalid]);
+}
+
+#[test]
+fn session_metadata_that_reads_as_no_format_is_reported_as_unreadable_not_as_ownerless() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    let dir = sessions.dir("c1").expect("the session directory");
+    dir.put_file(MANIFEST_FILE, b"not json".to_vec(), FileMode::PRIVATE_FILE);
+
+    assert!(
+        block_on(store.load_read_only(&session_id("c1"), &ResumeOptions::default(), &harness.host())).is_err(),
+        "reading the session refuses it"
+    );
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CanonicalStateInvalid]);
+}
+
+/// Something watching that stops a run at one named point.
+struct StopsAt(Boundary);
+
+impl CrashPoints for StopsAt {
+    fn at(&self, point: Boundary) -> Result<(), InterruptedError> {
+        if point == self.0 {
+            return Err(InterruptedError(point));
+        }
+        Ok(())
+    }
+}
+
+/// Starts a session and stops it at `point`, which is what a run that died there leaves behind.
+fn start_that_dies_at(store: &SessionStore, harness: &Harness, point: Boundary) {
+    let options = Options {
+        crash_points: Arc::new(StopsAt(point)),
+        ..Options::default()
+    };
+    let started = block_on(
+        store
+            .root()
+            .start_writable_session(state("s1"), &options, &harness.host()),
+    );
+    assert!(
+        matches!(
+            started,
+            Err(crate::writable::SessionStartError::Interrupted(InterruptedError(stopped))) if stopped == point
+        ),
+        "setup: the start stopped at {point}"
+    );
+}
+
+/// Takes the lock a start holds while it makes its staging directory, as `doctor` and a live start do.
+fn holding_staging_starts(sessions: &Arc<MemoryPrivateDir>, host: &SessionHost<'_>) -> PrivateFileLock {
+    block_on(PrivateStore::new(sessions.clone()).lock(
+        &LeafName::new(STAGED_SESSION_LOCK).expect("the staging lock's name"),
+        Duration::ZERO,
+        host.clock.as_ref(),
+        host.timer,
+        host.cancel,
+    ))
+    .expect("nobody else holds it")
+}
+
+fn staging_names(sessions: &Arc<MemoryPrivateDir>) -> Vec<String> {
+    block_on(sessions.children())
+        .expect("the sessions directory lists")
+        .into_iter()
+        .map(|name| name.as_str().to_owned())
+        .filter(|name| name.starts_with(STAGED_SESSION_PREFIX))
+        .collect()
+}
+
+#[test]
+fn a_start_that_died_before_publishing_is_found_and_removed() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    start_that_dies_at(&store, &harness, Boundary::BeforeStagedSessionPublish);
+    assert_eq!(
+        staging_names(&sessions).len(),
+        1,
+        "setup: the dead start left its staging directory"
+    );
+
+    let report = report_of(&store, &harness, None);
+    assert_eq!(report.staged_leftovers.len(), 1);
+    assert!(report.diagnostics.is_empty(), "a staging directory is not a session");
+
+    let removed = block_on(remove_staged_leftover(
+        store.root(),
+        &report.staged_leftovers[0],
+        &harness.host(),
+    ))
+    .expect("the leftover is removed");
+
+    assert!(removed);
+    assert!(staging_names(&sessions).is_empty());
+    assert!(report_of(&store, &harness, None).staged_leftovers.is_empty());
+}
+
+#[test]
+fn a_staging_directory_a_live_start_holds_is_left_alone() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    start_that_dies_at(&store, &harness, Boundary::BeforeStagedSessionPublish);
+    let leaf = block_on(sessions.children())
+        .expect("the sessions directory lists")
+        .into_iter()
+        .find(|name| name.as_str().starts_with(STAGED_SESSION_PREFIX))
+        .expect("the staging directory");
+    let host = harness.host();
+    let held = {
+        let dir = block_on(sessions.open_child_dir(&leaf))
+            .expect("the directory answers")
+            .expect("the staging directory is there");
+        block_on(PrivateStore::new(dir).lock(
+            &session_lock_name(),
+            Duration::ZERO,
+            host.clock.as_ref(),
+            host.timer,
+            host.cancel,
+        ))
+        .expect("the dead start's lock is free to take, as a live one's would not be")
+    };
+
+    assert!(
+        report_of(&store, &harness, None).staged_leftovers.is_empty(),
+        "a directory a live run holds is not a leftover"
+    );
+    assert!(!block_on(remove_staged_leftover(store.root(), &leaf, &host)).expect("the attempt answers"));
+    assert_eq!(
+        staging_names(&sessions).len(),
+        1,
+        "a held staging directory is not removed"
+    );
+
+    drop(held);
+    assert_eq!(
+        report_of(&store, &harness, None).staged_leftovers,
+        vec![leaf.clone()],
+        "once the holder is gone the directory is a leftover"
+    );
+    assert!(block_on(remove_staged_leftover(store.root(), &leaf, &host)).expect("the leftover is removed"));
+}
+
+/// The one staging directory a dead start left, and whether it holds a lock file.
+fn lone_staging(sessions: &Arc<MemoryPrivateDir>) -> (LeafName, bool) {
+    let leaf = block_on(sessions.children())
+        .expect("the sessions directory lists")
+        .into_iter()
+        .find(|name| name.as_str().starts_with(STAGED_SESSION_PREFIX))
+        .expect("the staging directory");
+    let dir = block_on(sessions.open_child_dir(&leaf))
+        .expect("the directory answers")
+        .expect("the staging directory is there");
+    let locked = block_on(dir.stat_child(&session_lock_name()))
+        .expect("the lock name answers")
+        .is_some();
+    (leaf, locked)
+}
+
+#[test]
+fn a_start_that_died_before_locking_its_staging_directory_is_found_and_removed() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    start_that_dies_at(&store, &harness, Boundary::BeforeStagedSessionLock);
+    let (leaf, locked) = lone_staging(&sessions);
+    assert!(!locked, "setup: the dead start never made its staging directory's lock");
+
+    assert_eq!(report_of(&store, &harness, None).staged_leftovers, vec![leaf.clone()]);
+    assert!(block_on(remove_staged_leftover(store.root(), &leaf, &harness.host())).expect("the leftover is removed"));
+    assert!(staging_names(&sessions).is_empty());
+}
+
+#[test]
+fn a_staging_directory_a_start_has_not_locked_yet_is_left_alone() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    start_that_dies_at(&store, &harness, Boundary::BeforeStagedSessionLock);
+    let (leaf, _) = lone_staging(&sessions);
+    let host = harness.host();
+    // What a live start between making its staging directory and locking it holds.
+    let making = holding_staging_starts(&sessions, &host);
+
+    assert!(
+        report_of(&store, &harness, None).staged_leftovers.is_empty(),
+        "a directory a start may still lock is not a leftover"
+    );
+    assert!(!block_on(remove_staged_leftover(store.root(), &leaf, &host)).expect("the attempt answers"));
+    assert_eq!(staging_names(&sessions).len(), 1, "it is not removed");
+
+    drop(making);
+    assert_eq!(report_of(&store, &harness, None).staged_leftovers, vec![leaf]);
+}
+
+#[test]
+fn a_start_makes_no_staging_directory_while_doctor_judges_them() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    let host = harness.host();
+    // What `doctor` holds while it decides whether a staging directory is a leftover.
+    let judging = holding_staging_starts(&sessions, &host);
+    let options = Options {
+        session_lock_deadline: Duration::ZERO,
+        ..Options::default()
+    };
+
+    let started = block_on(store.root().start_writable_session(state("s1"), &options, &host));
+
+    assert!(
+        matches!(
+            started,
+            Err(crate::writable::SessionStartError::Lock(SessionLockError::Busy))
+        ),
+        "a start waits for doctor rather than making a directory it is judging"
+    );
+    assert_eq!(staging_names(&sessions), Vec::<String>::new());
+    drop(judging);
+}
+
+#[test]
+fn only_a_staging_name_is_swept_as_a_leftover() {
+    let (home, _sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started(&store, &harness, "s1");
+    let leaf = LeafName::new("s1").expect("a plain name");
+
+    let removed = block_on(remove_staged_leftover(store.root(), &leaf, &harness.host())).expect("the attempt answers");
+
+    assert!(!removed, "a published session is never a staging leftover");
+    assert_eq!(findings(&store, &harness), Vec::new());
+}
+
+/// What the doctor pass over one conversation session looked at.
+///
+/// These are counts of what was asked of the directory and of the log's text,
+/// not timings, so they say the same thing on any machine.
+#[derive(Debug, PartialEq, Eq)]
+struct Looks {
+    /// Times `session.json` was opened.
+    manifest_reads: usize,
+    /// Times the interrupted-import evidence was looked for.
+    import_checks: usize,
+    /// Times `events.jsonl` was described by name.
+    log_stats: usize,
+    /// Times the log was opened.
+    log_opens: usize,
+    /// Times a line of the log was parsed, divided by the lines in it: how many
+    /// passes over the log's text there were.
+    log_passes: u64,
+}
+
+/// Runs `doctor` over `home` through a counting directory and says what it looked at.
+fn looks_while_inspecting(
+    home: &Arc<MemoryPrivateDir>,
+    sessions: &MemoryPrivateDir,
+    harness: &Harness,
+    id: &str,
+) -> (Vec<DoctorIssueKind>, Looks) {
+    let counting = CountingPrivateDir::wrap(home.clone());
+    let opened = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let sink = Arc::clone(&opened);
+    counting.on_open(move |path| sink.lock().expect("a lock").push(path.as_str().to_owned()));
+    let root = block_on(SessionsRoot::from_home(
+        counting.as_ref(),
+        "/home/ada",
+        OpenMode::Writable,
+    ))
+    .expect("a root under a fresh home");
+    let store = SessionStore::new(root, workspace(), Arc::new(Settings));
+    let lines = sessions
+        .dir(id)
+        .and_then(|dir| dir.read(EVENTS_FILE))
+        .map_or(0, |log| log.iter().filter(|byte| **byte == b'\n').count()) as u64;
+
+    let parsed_before = crate::canonical_checkpoint::frame_parses();
+    let kinds = findings(&store, harness);
+    let parsed = crate::canonical_checkpoint::frame_parses() - parsed_before;
+
+    let in_session = |path: &str, name: &str| path.ends_with(&format!("/{id}/{name}"));
+    let opened = opened.lock().expect("a lock");
+    let named = counting.named_stats();
+    let looks = Looks {
+        manifest_reads: opened.iter().filter(|path| in_session(path, MANIFEST_FILE)).count(),
+        import_checks: named
+            .iter()
+            .filter(|path| in_session(path.as_str(), crate::constants::INTENT))
+            .count(),
+        log_stats: named
+            .iter()
+            .filter(|path| in_session(path.as_str(), EVENTS_FILE))
+            .count(),
+        log_opens: opened.iter().filter(|path| in_session(path, EVENTS_FILE)).count(),
+        log_passes: if lines == 0 { 0 } else { parsed.div_ceil(lines) },
+    };
+    (kinds, looks)
+}
+
+#[test]
+fn doctor_asks_the_directory_no_question_of_a_conversation_session_twice_that_one_answer_serves() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_with_open_turn(&store, &sessions, &harness, ModelRecoveryCause::NetworkInterrupted);
+
+    let (kinds, looks) = looks_while_inspecting(&home, &sessions, &harness, "c1");
+
+    assert_eq!(kinds, Vec::new(), "the session is sound");
+    assert_eq!(
+        looks,
+        Looks {
+            // The format check's read, whose text the conversation read and its
+            // instance and generation checks then use.
+            manifest_reads: 1,
+            import_checks: 1,
+            // The stat the size limit and the read both use, and the one after
+            // the read that proves the name still means the file that was read.
+            log_stats: 2,
+            log_opens: 1,
+            // One decode of each frame, which the recovery scan, the replay, the
+            // archive and the usage totals all look up.
+            log_passes: 1,
+        }
+    );
+}
+
+#[test]
+fn an_import_that_stopped_part_way_is_reported_as_something_to_sweep() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    let dir = sessions.dir("c1").expect("the session directory");
+    dir.put_file(crate::constants::INTENT, b"{}".to_vec(), FileMode::PRIVATE_FILE);
+
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CleanupCandidate]);
+}
+
+#[test]
+fn a_leftover_import_backup_is_reported_as_something_to_sweep() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    let dir = sessions.dir("c1").expect("the session directory");
+    dir.put_file(
+        crate::constants::CONVERSATION_MIGRATION_BACKUP_FILE,
+        Vec::new(),
+        FileMode::PRIVATE_FILE,
+    );
+
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CleanupCandidate]);
+}
+
+#[test]
+fn a_conversation_session_with_no_log_is_reported_as_unreadable() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    block_on(
+        sessions
+            .dir("c1")
+            .expect("the session directory")
+            .remove_child(&LeafName::new(EVENTS_FILE).expect("the log's name")),
+    )
+    .expect("the log is removed");
+
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CanonicalStateInvalid]);
+}
+
+#[test]
+fn metadata_that_names_another_session_is_reported_and_masks_a_torn_log() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    started_conversation(&store, &harness, "c2");
+    let other = sessions
+        .dir("c2")
+        .and_then(|dir| dir.read(MANIFEST_FILE))
+        .expect("another session's metadata");
+    let dir = sessions.dir("c1").expect("the session directory");
+    dir.put_file(MANIFEST_FILE, other, FileMode::PRIVATE_FILE);
+    let mut torn = dir.read(EVENTS_FILE).expect("the log");
+    torn.extend_from_slice(b"{\"torn");
+    dir.put_file(EVENTS_FILE, torn, FileMode::PRIVATE_FILE);
+
+    assert_eq!(
+        report_of(&store, &harness, None)
+            .diagnostics
+            .into_iter()
+            .filter(|diagnostic| diagnostic.session_id == session_id("c1"))
+            .map(|diagnostic| diagnostic.kind)
+            .collect::<Vec<_>>(),
+        [DoctorIssueKind::CanonicalStateInvalid],
+        "the metadata is refused before the log is asked about"
+    );
+}
+
+#[test]
+fn metadata_of_a_schema_nobody_reads_is_reported_as_unreadable() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    sessions.dir("c1").expect("the session directory").put_file(
+        MANIFEST_FILE,
+        br#"{"schema_version":999}"#.to_vec(),
+        FileMode::PRIVATE_FILE,
+    );
+
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CanonicalStateInvalid]);
 }

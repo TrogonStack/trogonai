@@ -1,13 +1,27 @@
 use super::*;
+use tokio::task::JoinHandle;
 use trogon_sandbox_contract::SnapshotExportError;
+use trogon_sandbox_providers::{DockerEngine, DockerError};
+
+/// Podman's forced removal waits out the 10 s stop timeout for a PID 1 that ignores SIGTERM, as the
+/// probe's `sleep` does, so kill it first.
+async fn remove_probe_container(engine: &dyn DockerEngine, id: &str) -> Result<(), DockerError> {
+    // A failed kill leaves the forced removal to stop the container and report.
+    let _ = engine.kill(id).await;
+    engine.remove(id).await
+}
 
 impl DockerWorkerProvider {
     pub fn live_checkpoint_support(&self) -> CapabilitySupport {
-        self.live_checkpoint
+        if self.live_checkpoint.load(Ordering::Acquire) {
+            CapabilitySupport::Supported
+        } else {
+            CapabilitySupport::Unsupported
+        }
     }
 
     pub(super) fn require_live_checkpoint(&self) -> anyhow::Result<()> {
-        if !self.live_checkpoint.is_supported() {
+        if !self.live_checkpoint_support().is_supported() {
             return Err(SnapshotExportError::Unsupported {
                 message: "this Docker worker has not passed its live checkpoint restore probe".into(),
             }
@@ -16,9 +30,26 @@ impl DockerWorkerProvider {
         Ok(())
     }
 
+    /// Runs the live checkpoint probe without making the caller wait for it. The worker serves, and its heartbeat
+    /// reports no live checkpoint support, until the probe passes. Live forks are refused until then.
+    pub fn spawn_live_checkpoint_probe(self: &Arc<Self>) -> JoinHandle<()> {
+        let provider = Arc::clone(self);
+        tokio::spawn(async move {
+            let started = std::time::Instant::now();
+            match provider.probe_live_checkpoint().await {
+                Ok(()) => info!(
+                    elapsed = ?started.elapsed(),
+                    supported = provider.live_checkpoint_support().is_supported(),
+                    "Docker live checkpoint probe finished"
+                ),
+                Err(error) => warn!(error = %format!("{error:#}"), "Docker live checkpoint unavailable"),
+            }
+        })
+    }
+
     /// Exercise the configured runtime and hardening before offering live forks.
-    pub async fn probe_live_checkpoint(&mut self) -> anyhow::Result<()> {
-        self.live_checkpoint = CapabilitySupport::Unsupported;
+    pub async fn probe_live_checkpoint(&self) -> anyhow::Result<()> {
+        self.live_checkpoint.store(false, Ordering::Release);
         if self.docker.info().await?.experimental_build != Some(true) {
             return Ok(());
         }
@@ -48,6 +79,12 @@ impl DockerWorkerProvider {
             labels: self.inner.owner_labels("checkpoint-probe", None, None),
         };
         let engine = self.inner.engine();
+        // The Engine API never pulls on a create, and the operator chose this image, so fetch it the way the warm
+        // pool does. Otherwise a daemon that has not run the image yet fails the probe until the worker restarts.
+        engine
+            .ensure_image(&spec.image)
+            .await
+            .context("checkpoint probe image pull failed")?;
         let source = engine.create_and_start(spec.clone()).await?.container_id;
         // A cold start of the target cannot pass the PID 1 check.
         spec.name.push_str("-restore");
@@ -65,13 +102,13 @@ impl DockerWorkerProvider {
                 Ok::<(), anyhow::Error>(())
             }
             .await;
-            engine.remove(&restored).await?;
+            remove_probe_container(engine.as_ref(), &restored).await?;
             verification
         }
         .await;
-        engine.remove(&source).await?;
+        remove_probe_container(engine.as_ref(), &source).await?;
         result?;
-        self.live_checkpoint = CapabilitySupport::Supported;
+        self.live_checkpoint.store(true, Ordering::Release);
         Ok(())
     }
 

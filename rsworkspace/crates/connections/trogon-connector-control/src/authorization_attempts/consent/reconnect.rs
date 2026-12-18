@@ -266,9 +266,7 @@ where
             .authorize(context, action, &target.parent, Some(owner))?;
         let key = ConsentMutationKey::new(context, action, &target.parent, &request_id);
         let command_id = self.command_id(&key, &request_id)?;
-        let attempt_id = types::AuthorizationAttemptId {
-            value: Self::stable_id(&key, b"connector.authorization_attempt.v1"),
-        };
+        let attempt_id = key.attempt_id();
         request.additional_scopes.sort_by(|a, b| a.value.cmp(&b.value));
         let digest = Self::intent_digest(&request)?;
 

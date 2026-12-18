@@ -101,28 +101,6 @@ const layers = [
 </template>
 
 <style scoped>
-.stack-overview {
-  container-type: inline-size;
-  color: var(--stack-ink);
-  color-scheme: light;
-}
-
-.dark .stack-overview {
-  color-scheme: dark;
-}
-
-.stack-overview__title {
-  margin: 0;
-  padding-block: clamp(0.75rem, 3cqw, 2rem) clamp(0.875rem, 2.5cqw, 1.5rem);
-  border-bottom: 1px solid var(--stack-rule);
-  color: inherit;
-  font-family: "Iowan Old Style", Georgia, serif;
-  font-size: clamp(2rem, 6.45cqw, 4.25rem);
-  font-weight: 400;
-  line-height: 1.04;
-  letter-spacing: -0.052em;
-}
-
 .stack-overview__tower {
   display: grid;
   max-width: 52rem;

@@ -570,7 +570,7 @@ async fn status_rejects_an_identity_mismatch_after_the_load() {
 }
 
 #[tokio::test]
-async fn status_rejects_a_person_owner_until_its_phase_is_enabled() {
+async fn status_rejects_a_person_owner_without_an_oauth_reservation() {
     let mut stored = connection(connections_v1::ConnectionLifecycle::Active);
     stored.owner = person_owner("person").into();
     let store = FakeStore::with_connection(stored, 7);
@@ -585,6 +585,161 @@ async fn status_rejects_a_person_owner_until_its_phase_is_enabled() {
         .await;
     assert_eq!(result, Err(ConnectionControlError::OwnerKindNotEnabled));
     assert_eq!(events(&store.events), vec!["project", "load"]);
+}
+
+fn personal_connection() -> Connection {
+    let mut stored = connection(connections_v1::ConnectionLifecycle::Active);
+    stored.owner = person_owner("principal").into();
+    stored.provider_app_ref = types::ProviderAppRef {
+        resource_parent: types::ProviderAppParent {
+            scope: Some(types::provider_app_parent::Scope::Project(Box::new(project_parent(
+                "project",
+            )))),
+        }
+        .into(),
+        provider_app_id: types::ProviderAppId {
+            value: "app".to_owned(),
+        }
+        .into(),
+    }
+    .into();
+    stored.configuration = connections_v1::CommittedConfiguration {
+        configuration: connections_v1::ConnectionConfiguration {
+            connector_release_ref: stored.connector_release_ref.clone(),
+            provider_app_ref: stored.provider_app_ref.clone(),
+            actor_subject_kind: types::ProviderSubjectKind::User.into(),
+            authentication: connections_v1::Authentication {
+                method: Some(connections_v1::authentication::Method::OauthAuthorizationGrant(
+                    Box::default(),
+                )),
+            }
+            .into(),
+            ..Default::default()
+        }
+        .into(),
+        ..Default::default()
+    }
+    .into();
+    stored
+}
+
+#[tokio::test]
+async fn personal_oauth_allows_status_and_disconnect_for_the_owner_only() {
+    let stored = personal_connection();
+    assert_eq!(
+        ConnectionAuthority::from_connection(&stored),
+        Err(ConnectionControlError::OwnerKindNotEnabled)
+    );
+    let store = FakeStore::with_connection(stored, 4);
+    let authorizer = RecordingAuthorizer::new(store.events.clone());
+    let service = control(store.clone(), authorizer);
+    let status = || control_v1::GetConnectionStatusRequest {
+        resource: resource("project", "conn").into(),
+    };
+    let other = AdminContext {
+        principal: "different".to_owned(),
+        ..context()
+    };
+    assert_eq!(
+        service.get_connection_status(&other, status()).await,
+        Err(ConnectionControlError::PermissionDenied)
+    );
+    assert_eq!(
+        service.disconnect(&other, disconnect_request("request", 4)).await,
+        Err(ConnectionControlError::PermissionDenied)
+    );
+    assert!(store.updates().is_empty());
+    let active = service
+        .get_connection_status(&context(), status())
+        .await
+        .expect("owner status");
+    assert_eq!(active.status.stream_revision, 4);
+    service
+        .disconnect(&context(), disconnect_request("request", 4))
+        .await
+        .expect("owner disconnect");
+    assert_eq!(store.updates().len(), 1);
+    let after = service
+        .get_connection_status(&context(), status())
+        .await
+        .expect("owner status after disconnect");
+    assert_eq!(
+        after.status.lifecycle.as_known(),
+        Some(connections_v1::ConnectionLifecycle::Revoked)
+    );
+}
+
+#[test]
+fn personal_oauth_requires_exact_release_app_and_direct_grant() {
+    let mut cases = Vec::new();
+    let mut other_release = personal_connection();
+    other_release
+        .connector_release_ref
+        .get_or_insert_default()
+        .release_id
+        .get_or_insert_default()
+        .value = "other".to_owned();
+    cases.push(other_release);
+    let mut other_app = personal_connection();
+    other_app
+        .provider_app_ref
+        .get_or_insert_default()
+        .provider_app_id
+        .get_or_insert_default()
+        .value = "other".to_owned();
+    cases.push(other_app);
+    let mut other_project = personal_connection();
+    other_project
+        .provider_app_ref
+        .get_or_insert_default()
+        .resource_parent
+        .get_or_insert_default()
+        .scope = Some(types::provider_app_parent::Scope::Project(Box::new(project_parent(
+        "other",
+    ))));
+    other_project
+        .configuration
+        .get_or_insert_default()
+        .configuration
+        .get_or_insert_default()
+        .provider_app_ref = other_project.provider_app_ref.clone();
+    cases.push(other_project);
+    let mut other_method = personal_connection();
+    other_method
+        .configuration
+        .get_or_insert_default()
+        .configuration
+        .get_or_insert_default()
+        .authentication
+        .get_or_insert_default()
+        .method = Some(connections_v1::authentication::Method::McpOauth(Box::default()));
+    cases.push(other_method);
+    for stored in cases {
+        for action in [ConnectionAction::ReadStatus, ConnectionAction::Disconnect] {
+            assert_eq!(
+                ConnectionAuthority::for_operation(&stored, &context(), action),
+                Err(ConnectionControlError::OwnerKindNotEnabled)
+            );
+        }
+    }
+}
+
+#[test]
+fn personal_reservation_is_read_only_before_grant_commit() {
+    let mut stored = personal_connection();
+    stored.configuration = Default::default();
+    stored.authorization = Default::default();
+    for lifecycle in [
+        connections_v1::ConnectionLifecycle::Pending,
+        connections_v1::ConnectionLifecycle::Aborted,
+    ] {
+        stored.lifecycle = lifecycle.into();
+        assert!(ConnectionAuthority::for_operation(&stored, &context(), ConnectionAction::ReadStatus).is_ok());
+        assert_eq!(
+            ConnectionAuthority::for_operation(&stored, &context(), ConnectionAction::Disconnect),
+            Err(ConnectionControlError::OwnerKindNotEnabled)
+        );
+    }
 }
 
 #[tokio::test]

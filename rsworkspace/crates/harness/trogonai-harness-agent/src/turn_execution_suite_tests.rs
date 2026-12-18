@@ -1754,6 +1754,41 @@ fn a_malformed_call_is_diagnosed_unexecuted_and_one_corrected_call_runs() {
 }
 
 #[test]
+fn a_later_step_reusing_an_answered_call_id_is_refused_before_it_runs() {
+    let rig = Rig::new();
+    let config = a_config();
+    let mut job = a_named_job();
+    job.permission.mode = trogonai_harness_contracts::permission::PermissionMode::Yolo;
+    let provider = Answering::with(vec![
+        ProviderCompletion {
+            tool_calls: vec![crate::tool_batch::tests::call("call_0", "peek_file")],
+            ..answering(Some("reading"), FinishReason::ToolCalls)
+        },
+        ProviderCompletion {
+            tool_calls: vec![crate::tool_batch::tests::call("call_0", "peek_file")],
+            ..answering(Some("reading again"), FinishReason::ToolCalls)
+        },
+        answering(Some("must not be asked"), FinishReason::Stop),
+    ]);
+
+    let result = rig.run(&config, &job, &Serving(provider.clone()));
+
+    assert!(
+        matches!(
+            result,
+            Err(TurnExecutionError::RefusedCalls(RefusedCalls::ReusedIdentity))
+        ),
+        "a reused call id must end the turn on a named refusal, got {result:?}"
+    );
+    assert_eq!(provider.requests().len(), 2);
+    let completed = crate::step_dispatch::tests::endings(&rig.rows)
+        .into_iter()
+        .filter(|ending| *ending == trogonai_harness_types::result::ToolOutcomeKind::Completed)
+        .count();
+    assert_eq!(completed, 1, "only the first step's call may run");
+}
+
+#[test]
 fn a_stop_handler_that_asks_for_one_more_step_gets_one() {
     let mut runtime = trogonai_harness_tooling::HookRuntime::new(Arc::new(Tracer::disabled()));
     runtime

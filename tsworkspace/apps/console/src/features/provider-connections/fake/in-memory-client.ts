@@ -57,6 +57,7 @@ function secretRefsOf(binding: CredentialBinding): string[] {
 }
 
 export class InMemoryProviderConnectionsClient implements ProviderConnectionsClient {
+  readonly mode = 'demo';
   private readonly streams = new Map<string, StoredEvent[]>();
   private readonly pins = new Map<string, Map<string, number>>();
   private latencyMs: number;

@@ -41,6 +41,7 @@ mod deny_reason_lookup;
 mod destination_matching;
 mod detached_exit;
 mod dispatch_auth_error;
+mod dispatch_auth_refusal;
 mod dispatch_decode_error;
 mod dispatch_envelope;
 mod dispatch_fence;
@@ -134,6 +135,7 @@ mod output_join;
 mod phase_timer;
 mod platform_matching;
 mod privileged_unsupported_error;
+mod profile_satisfies;
 mod provider;
 mod provider_error;
 mod provider_phases;
@@ -149,9 +151,11 @@ mod redispatch_guard;
 mod registry_entry;
 mod registry_handoff;
 mod reject_unsupported_privileged;
+mod reject_unsupported_resources;
 mod request_rule_matching;
 mod request_site;
 mod request_summary;
+mod resource_unsupported_error;
 mod response_header_matching;
 mod restore_verdict;
 mod run_phase;
@@ -163,6 +167,7 @@ mod sentinel_registry_captures;
 mod sentinel_registry_jwt;
 mod serve_targeted;
 mod signed_subject;
+mod sized_resource;
 mod snapshot_error;
 mod snapshot_repository;
 mod standard_deny_reason;
@@ -229,8 +234,8 @@ pub use constants::{
 };
 pub use constants::{
     CELESTO_CLEANUP_REPLY_TIMEOUT, COMMAND_REPLY_MARKER_ROOM, CONFIRMATIONS, DEFAULT_CHECK_INTERVAL, DEFAULT_GRACE,
-    DEFAULT_PARTITION_AFTER, DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT, ENV_WORKER_AUTHORITY, INVALID_CLEANUP_SCOPE,
-    LEASE_DELETE_REPLY_TIMEOUT, MAX_LEASES_PER_REQUEST, MAX_LOST_PER_REQUEST, MIN_LEASE_AGE,
+    DEFAULT_PARTITION_AFTER, DISPATCH_AUTH_REFUSAL, DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT, ENV_WORKER_AUTHORITY,
+    INVALID_CLEANUP_SCOPE, LEASE_DELETE_REPLY_TIMEOUT, MAX_LEASES_PER_REQUEST, MAX_LOST_PER_REQUEST, MIN_LEASE_AGE,
     WORKER_CLEANUP_REPLY_TIMEOUT,
 };
 pub use context_verified_subscriber::ContextVerifiedSubscriber;
@@ -247,6 +252,7 @@ pub use destination_matching::{
 };
 pub use detached_exit::DetachedExit;
 pub use dispatch_auth_error::DispatchAuthError;
+pub use dispatch_auth_refusal::DispatchAuthRefusal;
 pub use dispatch_decode_error::DispatchDecodeError;
 pub use dispatch_fence_location::{register_fence_file, register_state_dir};
 pub use dispatch_global::{announced_dispatch_protocol, check_reassembled, decode_verified, global_verifier};
@@ -346,6 +352,7 @@ pub use output_cap::{DEFAULT_MAX_OUTPUT_BYTES, cap_buffered, effective_max_outpu
 pub use phase_timer::PhaseTimer;
 pub use platform_matching::{mach_service_matcher, search_depth_reaches_directory, search_depth_reaches_file};
 pub use privileged_unsupported_error::PrivilegedUnsupportedError;
+pub use profile_satisfies::ProfileSatisfies;
 pub use provider::Provider;
 pub use provider_error::ProviderError;
 pub use provider_phases::phases_supported_by;
@@ -363,12 +370,14 @@ pub use redaction_set::{MIN_REDACTABLE_LEN, REDACTION_MARKER, RedactionSet};
 pub use redispatch_guard::RedispatchGuard;
 pub use registry_handoff::RegistryHandoff;
 pub use reject_unsupported_privileged::reject_unsupported_privileged;
+pub use reject_unsupported_resources::reject_unsupported_resources;
 pub use request_rule_matching::{
     evaluate_request_rules, first_matching_request_rule, header_condition_is_met_by, path_prefix_covers,
     request_rule_matches, request_rule_selects,
 };
 pub use request_site::RequestSite;
 pub use request_summary::RequestSummary;
+pub use resource_unsupported_error::ResourceUnsupportedError;
 pub use response_header_matching::{fold_header_name, response_header_is_stripped};
 pub use restore_verdict::RestoreVerdict;
 pub use run_phase::run_phase;
@@ -378,6 +387,7 @@ pub use sentinel::{SENTINEL_PREFIX, Sentinel};
 pub use sentinel_registry::SentinelRegistry;
 pub use serve_targeted::{TargetedServing, serve_targeted};
 pub use signed_subject::SignedSubject;
+pub use sized_resource::SizedResource;
 pub use snapshot_error::SnapshotError;
 pub use snapshot_repository::{legacy_snapshot_repository_for_tenant, snapshot_repository_for_tenant};
 pub use standard_deny_reason::StandardDenyReason;

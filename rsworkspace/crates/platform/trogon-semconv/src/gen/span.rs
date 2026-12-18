@@ -132,6 +132,24 @@ pub const ACP_SESSION_SET_CONFIG_OPTION: &str = "acp.session.set_config_option";
 /// ACP set_session_mode handling
 pub const ACP_SESSION_SET_MODE: &str = "acp.session.set_mode";
 
+/// Request a credential from the custody broker
+pub const ACQUIRE_CREDENTIAL: &str = "acquire credential";
+
+/// Verify the caller identity
+pub const AUTHENTICATE_REQUEST: &str = "authenticate request";
+
+/// Check the active connection and account binding
+pub const AUTHORIZE_CONNECTION: &str = "authorize connection";
+
+/// Check permission to perform the requested operation
+pub const AUTHORIZE_REQUEST: &str = "authorize request";
+
+/// Conversational inference. Append the approved model name when available
+pub const CHAT: &str = "chat";
+
+/// Check the current grant before dispatch
+pub const CHECK_GRANT: &str = "check grant";
+
 /// Datadog webhook ingestion
 pub const DATADOG_WEBHOOK: &str = "datadog.webhook";
 
@@ -162,8 +180,14 @@ pub const DECIDER_WASM_SNAPSHOT: &str = "decider.wasm.snapshot";
 /// Writing a decider snapshot after a command decision
 pub const DECIDER_WRITE_SNAPSHOT: &str = "decider.write_snapshot";
 
+/// Dispatch one admitted invocation to the relay
+pub const DISPATCH_REQUEST: &str = "dispatch request";
+
 /// ACP client method dispatch. Span name is `dispatch_client_method` (no namespace) today
 pub const DISPATCH_CLIENT_METHOD: &str = "dispatch_client_method";
+
+/// Enroute hook ingestion
+pub const ENROUTE_HOOK: &str = "enroute.hook";
 
 /// GitHub webhook ingestion
 pub const GITHUB_WEBHOOK: &str = "github.webhook";

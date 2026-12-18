@@ -444,6 +444,43 @@ fn wit_transport_error_preserves_delivery_ambiguity() {
 }
 
 #[test]
+fn unknown_outcome_crosses_wit_without_diagnostics_or_retry_permission() {
+    let wire = error_to_wit(ProviderError::OutcomeUnknown("diagnostic for the host only".into()));
+    assert!(matches!(
+        &wire,
+        wit::ProviderError::Malformed(message) if message == ProviderError::WIT_OUTCOME_UNKNOWN
+    ));
+    let restored = error_from_wit(wire);
+    assert!(matches!(restored, ProviderError::OutcomeUnknown(_)));
+    assert!(!restored.is_retryable());
+}
+
+#[test]
+fn malformed_messages_round_trip_even_when_they_resemble_the_unknown_outcome_marker() {
+    let marker = ProviderError::WIT_OUTCOME_UNKNOWN;
+    for original in [
+        String::new(),
+        "unexpected response shape".to_owned(),
+        marker.to_owned(),
+        format!("{marker} "),
+        format!(" {marker}"),
+        format!("{marker}{marker}"),
+    ] {
+        let wire = error_to_wit(ProviderError::Malformed(original.clone()));
+        assert!(matches!(
+            &wire,
+            wit::ProviderError::Malformed(message) if message != marker
+        ));
+        assert!(matches!(error_from_wit(wire), ProviderError::Malformed(message) if message == original));
+    }
+    // A guest can send a near miss directly, without the native encoder.
+    for original in [format!("{marker} "), format!(" {marker}")] {
+        let wire = wit::ProviderError::Malformed(original.clone());
+        assert!(matches!(error_from_wit(wire), ProviderError::Malformed(message) if message == original));
+    }
+}
+
+#[test]
 fn premium_preference_and_served_confirmation_cross_wit_independently() {
     for preference in [ServiceTierPreference::Off, ServiceTierPreference::Ultrafast] {
         let mut native = request(vec![Message::user("hello")]);

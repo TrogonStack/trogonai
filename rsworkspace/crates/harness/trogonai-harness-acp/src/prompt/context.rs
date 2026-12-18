@@ -145,7 +145,7 @@ pub struct AcpContext<Transport> {
     /// with `native_mcp_admission` and for the same sessions.
     pub(super) native_mcp_directory: Option<Arc<dyn trogonai_harness_mcp::runtime::DynamicToolDirectory>>,
     pub(super) mcp_advertisement: super::mcp_catalog::StepMcpAdvertisement,
-    turn_id: trogonai_harness_types::TurnId,
+    turn: trogonai_harness_types::SourcedTurn,
     source_tool_results: RefCell<HashMap<ToolCallId, String>>,
     /// The connection the turn writes to and reads the session from.
     handles: PromptHandles<Transport>,
@@ -197,7 +197,7 @@ impl<Transport> AcpContext<Transport> {
             native_mcp_admission: None,
             native_mcp_directory: None,
             mcp_advertisement: super::mcp_catalog::StepMcpAdvertisement::default(),
-            turn_id: trogonai_harness_types::TurnId::new(0),
+            turn: trogonai_harness_types::SourcedTurn::process(trogonai_harness_types::TurnId::new(0)),
             source_tool_results: RefCell::new(HashMap::new()),
             handles,
             captured,
@@ -289,8 +289,8 @@ impl<Transport> AcpContext<Transport> {
     }
 
     fn copy_with_message_state(&self, message_id: Rc<RefCell<MessageIdState>>) -> Self {
-        let mut detached = Self::with_message_state(self.handles.clone(), self.captured.clone(), message_id)
-            .with_turn_id(self.turn_id());
+        let mut detached =
+            Self::with_message_state(self.handles.clone(), self.captured.clone(), message_id).with_turn(self.turn);
         detached.active_registry = self.active_registry.clone();
         detached.native_mcp_admission = self.native_mcp_admission.clone();
         detached.native_mcp_directory = self.native_mcp_directory.clone();
@@ -302,15 +302,21 @@ impl<Transport> AcpContext<Transport> {
 
     /// Associates source observations with the runtime's queued turn.
     #[must_use]
-    pub fn with_turn_id(mut self, turn_id: trogonai_harness_types::TurnId) -> Self {
-        self.turn_id = turn_id;
+    pub fn with_turn(mut self, turn: trogonai_harness_types::SourcedTurn) -> Self {
+        self.turn = turn;
         self
     }
 
     /// The runtime turn identity shared by detached surface adapters.
     #[must_use]
     pub const fn turn_id(&self) -> trogonai_harness_types::TurnId {
-        self.turn_id
+        self.turn.id()
+    }
+
+    /// Where the turn's number came from, which decides whether an MCP call's key names the run.
+    #[must_use]
+    pub const fn turn_source(&self) -> trogonai_harness_types::TurnSource {
+        self.turn.source()
     }
 
     pub(super) fn retain_tool_result(&self, call_id: &ToolCallId, result: &str) {
@@ -325,7 +331,7 @@ impl<Transport> AcpContext<Transport> {
     /// Publishes source data before any consumer formats or redacts it.
     pub fn observe(&self, event: SessionEvent) {
         if let Some(observer) = &self.handles.observation {
-            observer.observe(self.session_id(), self.turn_id, event);
+            observer.observe(self.session_id(), self.turn.id(), event);
         }
     }
 

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{Seek, Write};
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::io::Write;
+use std::os::fd::OwnedFd;
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -14,12 +14,14 @@ use tokio::process::Command;
 use tokio::sync::Mutex;
 use trogon_sandbox_contract::{DirectoryMarker, FsPathEntry, FsPolicy, LiteralPath, LiteralPathError};
 
+use super::account_files::AccountFiles;
 use super::default_writes::{RUNTIME_MARKER_VALUE, RUNTIME_MARKER_VAR};
 use super::guest_init::InitWiring;
 use super::host_tree::{LinuxHostTree, open_source};
 use super::host_view::{HostView, host_layout};
 use super::landlock::{Confinement, GUEST_LAUNCHER_BINARY, LandlockSupport, WritePlan};
 use super::limits::ResourceEnforcer;
+use super::memfd::memfd_with_args;
 use super::mount_plan::{GuestLayout, MountAccess, MountPlan, plan_mounts_with};
 use super::nested;
 use super::observer::{ObserverWiring, WriteMap};
@@ -30,6 +32,7 @@ use super::userns::{NamespaceGuard, can_disable_userns, capability_args, holds_s
 use super::{ChildStdio, IsolationBackend, LaunchedProcess, MonitorGuard, TerminalStdio, share_network};
 use crate::subprocess::{EgressPolicy, LaunchSpec};
 
+use self::launch_inputs::LaunchInputs;
 use super::constants::{DEFAULT_PATH, FD_HEADROOM, ROOT_SYSTEM_DIRS};
 
 pub struct BubblewrapBackend {
@@ -215,7 +218,7 @@ impl BubblewrapBackend {
     #[cfg(test)]
     fn build_args(spec: &LaunchSpec, seccomp_fds: &[i32]) -> anyhow::Result<Vec<String>> {
         let guard = NamespaceGuard::decide(&spec.platform.linux, true);
-        Self::assemble(spec, seccomp_fds, None, None, None, None, None, &guard)
+        Self::assemble(spec, seccomp_fds, None, None, &LaunchInputs::default(), &guard)
     }
 
     /// With `mounts_fd` the filesystem is described by the argument file the
@@ -225,21 +228,17 @@ impl BubblewrapBackend {
     /// `confinement` the payload starts behind the Landlock launcher. With
     /// `observer` it starts behind the filesystem observer, which installs
     /// the seccomp filters itself when `seccomp_fds` is empty and there is no
-    /// relay.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each argument is a distinct input of the one launch being assembled"
-    )]
+    /// relay. With `accounts` the payload gets a password database holding
+    /// only its own identity.
     fn assemble(
         spec: &LaunchSpec,
         seccomp_fds: &[i32],
         mounts_fd: Option<i32>,
-        relay: Option<&RelayWiring>,
         confinement: Option<&Confinement>,
-        observer: Option<&ObserverWiring>,
-        init: Option<&InitWiring>,
+        inputs: &LaunchInputs,
         guard: &NamespaceGuard,
     ) -> anyhow::Result<Vec<String>> {
+        let (relay, observer, init) = (inputs.relay.as_ref(), inputs.observer.as_ref(), inputs.init.as_ref());
         let mut args = vec![
             "--unshare-all".to_string(),
             "--unshare-user".to_string(),
@@ -274,6 +273,7 @@ impl BubblewrapBackend {
                 }
 
                 Self::push_user(&mut args, spec)?;
+                args.extend(inputs.account_mount_args());
 
                 if spec.workspace_readonly {
                     args.push("--ro-bind".to_string());
@@ -294,15 +294,7 @@ impl BubblewrapBackend {
                 }
 
                 args.extend(["--dev".to_string(), "/dev".to_string()]);
-                if let Some(relay) = relay {
-                    args.extend(relay.mount_args());
-                }
-                if let Some(observer) = observer {
-                    args.extend(observer.mount_args());
-                }
-                if let Some(init) = init {
-                    args.extend(init.mount_args());
-                }
+                args.extend(inputs.device_mount_args());
 
                 args.extend(proc_mount_args(spec));
                 args.extend([
@@ -409,9 +401,7 @@ impl PolicyMounts {
     fn prepare(
         spec: &LaunchSpec,
         policy: &FsPolicy,
-        relay: Option<&RelayWiring>,
-        observer: Option<&ObserverWiring>,
-        init: Option<&InitWiring>,
+        inputs: &LaunchInputs,
         second_layer: &SecondLayer,
         host_view: Option<&HostView>,
     ) -> anyhow::Result<Self> {
@@ -422,7 +412,7 @@ impl PolicyMounts {
         if confinement.is_none() || !matches!(second_layer.support, LandlockSupport::Full(_)) {
             second_layer.support.log();
         }
-        let launcher_fd = match (&confinement, relay) {
+        let launcher_fd = match (&confinement, &inputs.relay) {
             (Some(_), None) => Some(open_path(&second_layer.launcher_binary()?, OFlag::empty())?),
             _ => None,
         };
@@ -431,17 +421,10 @@ impl PolicyMounts {
         let bind_fds = plan.bind_sources().map(open_source).collect::<Result<Vec<_>, _>>()?;
         let raw: Vec<i32> = bind_fds.iter().map(|fd| fd.as_raw_fd()).collect();
 
-        let mut args = plan.render(&raw)?;
+        let mut args = inputs.account_mount_args();
+        args.extend(plan.render(&raw)?);
         args.extend(["--dev", "/dev"].map(str::to_string));
-        if let Some(relay) = relay {
-            args.extend(relay.mount_args());
-        }
-        if let Some(observer) = observer {
-            args.extend(observer.mount_args());
-        }
-        if let Some(init) = init {
-            args.extend(init.mount_args());
-        }
+        args.extend(inputs.device_mount_args());
         if let Some(fd) = &launcher_fd {
             args.extend([
                 "--ro-bind-fd".to_string(),
@@ -485,20 +468,6 @@ impl PolicyMounts {
             .map(|fd| fd.as_raw_fd())
             .collect()
     }
-}
-
-fn memfd_with_args(args: &[String]) -> anyhow::Result<OwnedFd> {
-    let raw = unsafe { libc::memfd_create(c"bwrap-args".as_ptr(), libc::MFD_CLOEXEC) };
-    if raw < 0 {
-        return Err(std::io::Error::last_os_error()).context("creating the bwrap argument file");
-    }
-    let mut file = File::from(unsafe { OwnedFd::from_raw_fd(raw) });
-    for arg in args {
-        file.write_all(arg.as_bytes())?;
-        file.write_all(&[0])?;
-    }
-    file.rewind()?;
-    Ok(file.into())
 }
 
 fn guest_path(raw: &str) -> anyhow::Result<LiteralPath> {
@@ -646,6 +615,19 @@ impl BubblewrapBackend {
         };
 
         let init = self.guest_init.as_deref().map(InitWiring::open).transpose()?;
+        // The host view shows the host's own `/etc`, records included. Otherwise
+        // the policy decides which records are readable.
+        let accounts = match &self.host_view {
+            Some(_) => None,
+            None => {
+                let (uid, gid) = sandbox_identity(spec)?;
+                let accounts = AccountFiles::open(uid, gid, &spec.workspace_sandbox_path)?;
+                Some(match &fs_policy {
+                    Some(policy) => accounts.readable_under(policy),
+                    None => accounts,
+                })
+            }
+        };
         let mut observer = None;
         if let Some(denials) = &spec.fs_denials {
             let writes = match &fs_policy {
@@ -663,10 +645,17 @@ impl BubblewrapBackend {
             )?);
         }
 
+        let mut inputs = LaunchInputs {
+            relay,
+            observer,
+            init,
+            accounts,
+        };
+
         let guard = self.namespace_guard(spec);
         guard.warn_when_userns_open();
         let mut seccomp_readers = Vec::new();
-        if relay.is_none() && observer.is_none() && !(init.is_some() && guard.uses_helper()) {
+        if inputs.relay.is_none() && inputs.observer.is_none() && !(inputs.init.is_some() && guard.uses_helper()) {
             for program in build_sandbox_filters(guard.seccomp())? {
                 let (read, write) = nix::unistd::pipe()?;
                 let mut writer = File::from(write);
@@ -681,9 +670,7 @@ impl BubblewrapBackend {
             Some(policy) => Some(PolicyMounts::prepare(
                 spec,
                 policy,
-                relay.as_ref(),
-                observer.as_ref(),
-                init.as_ref(),
+                &inputs,
                 &self.second_layer,
                 self.host_view.as_ref(),
             )?),
@@ -693,10 +680,8 @@ impl BubblewrapBackend {
             spec,
             &seccomp_fds,
             policy_mounts.as_ref().map(|m| m.args_fd.as_raw_fd()),
-            relay.as_ref(),
             policy_mounts.as_ref().and_then(|m| m.confinement.as_ref()),
-            observer.as_ref(),
-            init.as_ref(),
+            &inputs,
             &guard,
         )?;
         if tty.is_some() {
@@ -729,15 +714,7 @@ impl BubblewrapBackend {
         if let Some(mounts) = &policy_mounts {
             inherited_fds.extend(mounts.inherited_fds());
         }
-        if let Some(relay) = &relay {
-            inherited_fds.extend(relay.inherited_fds());
-        }
-        if let Some(observer) = &observer {
-            inherited_fds.extend(observer.inherited_fds());
-        }
-        if let Some(init) = &init {
-            inherited_fds.push(init.inherited_fd());
-        }
+        inherited_fds.extend(inputs.inherited_fds());
         unsafe {
             cmd.pre_exec(move || {
                 for &fd in &inherited_fds {
@@ -780,7 +757,7 @@ impl BubblewrapBackend {
         drop(policy_mounts);
         let pid = child.id().unwrap_or(0);
         let mut monitors = MonitorGuard::default();
-        if let Some(guard) = observer.as_mut().and_then(ObserverWiring::take_guard) {
+        if let Some(guard) = inputs.observer.as_mut().and_then(ObserverWiring::take_guard) {
             monitors.hold(guard);
         }
         Ok(LaunchedProcess {
@@ -818,6 +795,16 @@ fn sandbox_env(spec: &LaunchSpec, host_view: Option<&HostView>) -> Vec<(String, 
     env.into_iter().collect()
 }
 
+/// The uid and gid the payload runs as: the lease's user when it names one,
+/// otherwise the worker's own, which bubblewrap maps into the sandbox unchanged.
+fn sandbox_identity(spec: &LaunchSpec) -> anyhow::Result<(u32, u32)> {
+    let (uid, gid) = match &spec.user {
+        Some(user) => parse_uid_gid(user)?,
+        None => (nix::unistd::getuid().as_raw(), None),
+    };
+    Ok((uid, gid.unwrap_or_else(|| nix::unistd::getgid().as_raw())))
+}
+
 fn parse_uid_gid(user: &str) -> anyhow::Result<(u32, Option<u32>)> {
     match user.split_once(':') {
         Some((uid, gid)) => {
@@ -838,5 +825,6 @@ fn parse_uid_gid(user: &str) -> anyhow::Result<(u32, Option<u32>)> {
     }
 }
 
+mod launch_inputs;
 #[cfg(test)]
 mod tests;

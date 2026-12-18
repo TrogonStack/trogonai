@@ -193,7 +193,8 @@ impl FakeDocker {
         lock(&self.state).pulled.clone()
     }
 
-    /// Bodies of the `containers/create` requests, in arrival order, with the `name` query.
+    /// Bodies of the `containers/create` requests, in arrival order, with the `name` query. The engine's CPU limit
+    /// probe, which names an image that cannot exist, is left out.
     pub fn create_requests(&self) -> Vec<(String, Value)> {
         self.requests_matching("/containers/create")
             .into_iter()
@@ -201,6 +202,7 @@ impl FakeDocker {
                 let name = request.target.split("name=").nth(1).unwrap_or_default().to_string();
                 (name, serde_json::from_str(&request.body).unwrap_or(Value::Null))
             })
+            .filter(|(_, body)| !cannot_exist(body["Image"].as_str().unwrap_or_default()))
             .collect()
     }
 
@@ -307,6 +309,14 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Respons
     }
 }
 
+/// An image on the reserved `.invalid` domain, which no registry can serve, as the engine's CPU limit probe names.
+fn cannot_exist(image: &str) -> bool {
+    image
+        .split('/')
+        .next()
+        .is_some_and(|registry| registry.ends_with(".invalid"))
+}
+
 fn create(state: &Mutex<State>, name: &str, body: &str) -> Response<Full<Bytes>> {
     let (fail_sidecars, fail_creates) = {
         let state = lock(state);
@@ -317,6 +327,9 @@ fn create(state: &Mutex<State>, name: &str, body: &str) -> Response<Full<Bytes>>
         return error_reply(StatusCode::INTERNAL_SERVER_ERROR, "create refused");
     }
     let config: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    if let Some(image) = config["Image"].as_str().filter(|image| cannot_exist(image)) {
+        return error_reply(StatusCode::NOT_FOUND, &format!("No such image: {image}"));
+    }
     let labels = config["Labels"]
         .as_object()
         .map(|labels| {

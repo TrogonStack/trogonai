@@ -1,6 +1,6 @@
 use super::*;
-use crate::profile_satisfaction::ProfileSatisfies;
 use trogon_sandbox_contract::{CapabilityNeed, FileOp};
+use trogon_sandbox_protocol::ProfileSatisfies;
 use trogon_sandbox_protocol::{file_op_token, unsupported_file_op_response};
 
 impl BrokerCore {
@@ -44,7 +44,7 @@ impl BrokerCore {
             }
         };
 
-        match serde_json::from_slice::<WriteFilesResponse>(&reply) {
+        match decode_worker_reply::<WriteFilesResponse>("write_files", &reply) {
             Ok(resp) => {
                 if matches!(resp, WriteFilesResponse::Written) {
                     self.count_usage(
@@ -58,9 +58,7 @@ impl BrokerCore {
                 }
                 resp
             }
-            Err(e) => WriteFilesResponse::Denied(LeaseError::Backend {
-                message: format!("write_files reply decode failed: {e}"),
-            }),
+            Err(e) => WriteFilesResponse::Denied(e),
         }
     }
 
@@ -102,7 +100,7 @@ impl BrokerCore {
             }
         };
 
-        match serde_json::from_slice::<ReadFileResponse>(&reply) {
+        match decode_worker_reply::<ReadFileResponse>("read_file", &reply) {
             Ok(resp) => {
                 if let ReadFileResponse::Content { data } = &resp {
                     self.count_usage(
@@ -116,9 +114,7 @@ impl BrokerCore {
                 }
                 resp
             }
-            Err(e) => ReadFileResponse::Denied(LeaseError::Backend {
-                message: format!("read_file reply decode failed: {e}"),
-            }),
+            Err(e) => ReadFileResponse::Denied(e),
         }
     }
 
@@ -180,7 +176,7 @@ impl BrokerCore {
             }
         };
 
-        match serde_json::from_slice::<FileOpResponse>(&reply) {
+        match decode_worker_reply::<FileOpResponse>("file_op", &reply) {
             Ok(resp) => {
                 let delta = match &resp {
                     FileOpResponse::Content { data, .. } => Some(LeaseUsageCounters {
@@ -198,9 +194,7 @@ impl BrokerCore {
                 }
                 resp
             }
-            Err(e) => FileOpResponse::Denied(LeaseError::Backend {
-                message: format!("file_op reply decode failed: {e}"),
-            }),
+            Err(e) => FileOpResponse::Denied(e),
         }
     }
 }

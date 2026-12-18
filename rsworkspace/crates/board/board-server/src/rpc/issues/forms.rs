@@ -1,6 +1,7 @@
 use super::{Gateway, RpcResult, api, invalid, issue_out, service_error};
 use api::issue_form_answer::Value as V;
 use api::{issue_form_element::Element as E, issue_form_question::Input as I};
+use board_domain::board::Permission;
 use board_domain::issue_form as d;
 use connectrpc::{RequestContext, Response, ServiceRequest, ServiceResult};
 
@@ -150,6 +151,22 @@ fn form_in(id: String, expected: u64, form: api::IssueFormDefinition) -> RpcResu
         issue_type: form.issue_type,
         milestone: form.milestone,
         elements: form.elements.into_iter().map(element).collect::<RpcResult<_>>()?,
+        triage: form
+            .triage
+            .into_option()
+            .map(|triage| d::TriageSettings {
+                enabled: triage.enabled,
+                rules: triage
+                    .rules
+                    .into_iter()
+                    .map(|rule| d::TriageRoutingRule {
+                        id: rule.id,
+                        label: rule.label,
+                        reviewer: rule.reviewer,
+                    })
+                    .collect(),
+            })
+            .unwrap_or_default(),
     })
 }
 fn form_out(form: d::IssueForm) -> api::IssueFormDefinition {
@@ -166,6 +183,22 @@ fn form_out(form: d::IssueForm) -> api::IssueFormDefinition {
         issue_type: form.issue_type,
         milestone: form.milestone,
         elements: form.elements.into_iter().map(element_out).collect(),
+        triage: api::IssueFormTriage {
+            enabled: form.triage.enabled,
+            rules: form
+                .triage
+                .rules
+                .into_iter()
+                .map(|rule| api::IssueFormTriageRule {
+                    id: rule.id,
+                    label: rule.label,
+                    reviewer: rule.reviewer,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+        .into(),
         ..Default::default()
     }
 }
@@ -288,7 +321,8 @@ impl Gateway {
                 .map(|(key, v)| answer(v).map(|a| (key, a)))
                 .collect::<RpcResult<_>>()?,
         };
-        let issue = Box::pin(self.store.submit_issue_form_checked(
+        let board = p.board_id.clone();
+        let submitted = Box::pin(self.store.submit_issue_form_with_triage(
             &p.board_id,
             &who,
             sub,
@@ -298,9 +332,29 @@ impl Gateway {
                 let caller = &who;
                 async move { Ok(self.validate_issue_assignees(board, caller, &channel, &ids).await?) }
             },
+            |channel, reviewer| {
+                let board = board.clone();
+                async move {
+                    let Some((target, _)) = self.eligible_assignee(&board, &channel, &reviewer).await? else {
+                        return Ok(None);
+                    };
+                    let rights = self
+                        .store
+                        .channel_access(&board, &target.access, &channel)
+                        .await?
+                        .permissions;
+                    Ok((rights.contains(&Permission::Read)
+                        && (rights.contains(&Permission::Label) || rights.contains(&Permission::Manage)))
+                    .then_some(target))
+                }
+            },
         ))
         .await
         .map_err(service_error)?;
-        Response::ok(issue_out(issue))
+        let mut issue = issue_out(submitted.issue);
+        if let Some(entry) = submitted.triage_entry {
+            issue.triage_entry = super::triage::triage_entry_out(entry).into();
+        }
+        Response::ok(issue)
     }
 }

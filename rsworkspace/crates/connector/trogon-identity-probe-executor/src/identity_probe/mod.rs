@@ -1,9 +1,9 @@
-//! Trusted executor for the release-reviewed Linear account identity probe.
+//! Trusted executor for the release-reviewed GraphQL account identity probe.
 //!
 //! The executor is deliberately not a general provider HTTP client. It admits
 //! one registered worker and one exact attempt/stage/release, waits for durable
 //! audit acceptance, resolves only the staged access credential, and makes one
-//! bounded call to Linear's fixed GraphQL identity document. Raw provider
+//! bounded call using the reviewed GraphQL identity document. Raw provider
 //! identity exists only long enough to seal it to custody.
 
 mod composition;
@@ -16,8 +16,12 @@ mod response;
 mod worker;
 
 pub use composition::{ConnectionsServiceIdentityReceipts, NatsIdentityProbeExecutor};
-pub use executor::LinearIdentityProbeExecutor;
-pub use http::{LINEAR_IDENTITY_CONNECT_TIMEOUT, LINEAR_IDENTITY_TOTAL_TIMEOUT, ReqwestLinearIdentityTransport};
+pub use executor::{IdentityProbeExecutor, IdentityProbeExecutor as LinearIdentityProbeExecutor};
+pub use http::{
+    IDENTITY_CONNECT_TIMEOUT, IDENTITY_CONNECT_TIMEOUT as LINEAR_IDENTITY_CONNECT_TIMEOUT, IDENTITY_TOTAL_TIMEOUT,
+    IDENTITY_TOTAL_TIMEOUT as LINEAR_IDENTITY_TOTAL_TIMEOUT, ReqwestIdentityTransport,
+    ReqwestIdentityTransport as ReqwestLinearIdentityTransport,
+};
 pub use nats::{NatsIdentityProbeConnectError, NatsIdentityProbeExchange, NatsIdentityProbeRoute};
 pub use ports::{
     AuditAcceptanceState, AuthorizedIdentityProbe, IdentityCustody, IdentityProbeAudit, IdentityProbeAuditAcceptance,
@@ -25,8 +29,9 @@ pub use ports::{
     ProviderIdentityResponse, StagedAccessResolver,
 };
 pub use profile::{
-    LINEAR_ACCOUNT_ID_POINTER, LINEAR_GRAPHQL_HOST, LINEAR_GRAPHQL_PATH, LINEAR_GRAPHQL_PORT, LINEAR_IDENTITY_QUERY,
-    LINEAR_ISSUER, LINEAR_ORGANIZATION_ID_POINTER, LinearIdentityQuery, REVIEWED_LINEAR_IDENTITY_QUERY,
+    IdentityQuery, LINEAR_ACCOUNT_ID_POINTER, LINEAR_GRAPHQL_HOST, LINEAR_GRAPHQL_PATH, LINEAR_GRAPHQL_PORT,
+    LINEAR_IDENTITY_QUERY, LINEAR_ISSUER, LINEAR_ORGANIZATION_ID_POINTER, LinearIdentityQuery,
+    REVIEWED_LINEAR_IDENTITY_QUERY,
 };
 pub use worker::{IdentityProbeWorker, IdentityProbeWorkerKey, OpenedStagedAccess, PinnedCustodyXkey, WorkerKeyError};
 

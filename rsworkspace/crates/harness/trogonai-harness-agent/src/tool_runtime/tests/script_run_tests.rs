@@ -1196,3 +1196,156 @@ fn the_script_tool_is_unavailable_without_an_mcp_runtime() {
         result.model_output
     );
 }
+
+/// Runs one program that makes an MCP call, as turn `turn`, and returns the key its server saw.
+fn script_mcp_key_in_turn(turn: u64) -> String {
+    let mut fixtures = scripting(vec![call_mcp("mcp__docs__list"), ScriptedAction::ReturnAnswers]).listing();
+    let keys = Arc::new(KeyRecording::default());
+    fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
+    let call = call("mcp_run_script", r#"{"code":"return 1"}"#);
+    let mut request = ToolExecutionRequest::new(
+        call.clone(),
+        ToolExecutionAuthority::Ordinary,
+        &NOTHING_GRANTED,
+        &[],
+        8_000,
+    );
+    request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(turn), call.id));
+    block_on(execute_authorized(&fixtures.machine(), request)).expect("a result");
+    let keys = keys.0.lock().expect("not poisoned");
+    assert_eq!(keys.len(), 1, "the program's one MCP call reached the server");
+    keys[0].clone()
+}
+
+#[test]
+fn a_programs_mcp_call_in_a_later_turn_gets_another_idempotency_key() {
+    // The program's calls are named after the call that runs it, which a provider that numbers ids
+    // per response reuses every turn.
+    let first = script_mcp_key_in_turn(1);
+    assert_eq!(first, script_mcp_key_in_turn(1), "a rerun keeps its key");
+    assert_ne!(first, script_mcp_key_in_turn(2));
+}
+
+/// The key the server sees for the program's one MCP call, run in turn 1 numbered by `source`.
+fn script_mcp_key_from(source: trogonai_harness_types::TurnSource) -> String {
+    let mut fixtures = scripting(vec![call_mcp("mcp__docs__list"), ScriptedAction::ReturnAnswers]).listing();
+    let keys = Arc::new(KeyRecording::default());
+    fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
+    let call = call("mcp_run_script", r#"{"code":"return 1"}"#);
+    let mut request = ToolExecutionRequest::new(
+        call.clone(),
+        ToolExecutionAuthority::Ordinary,
+        &NOTHING_GRANTED,
+        &[],
+        8_000,
+    );
+    request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(1), call.id));
+    let mut machine = fixtures.machine();
+    machine.turn_source = source;
+    block_on(execute_authorized(&machine, request)).expect("a result");
+    let keys = keys.0.lock().expect("not poisoned");
+    assert_eq!(keys.len(), 1, "the program's one MCP call reached the server");
+    keys[0].clone()
+}
+
+#[test]
+fn a_programs_mcp_key_names_the_run_only_when_the_turn_is_numbered_by_the_process() {
+    // A turn the process numbered starts over after a restart, so the run is in the key; a
+    // durable turn keeps its turn and call ids, and its recovery has to keep its key.
+    let process = script_mcp_key_from(trogonai_harness_types::TurnSource::Process);
+    let durable = script_mcp_key_from(trogonai_harness_types::TurnSource::Durable);
+    assert_ne!(process, durable, "a process-numbered turn's key carries the run");
+    assert_eq!(
+        durable,
+        script_mcp_key_from(trogonai_harness_types::TurnSource::Durable),
+        "a durable rerun keeps its key"
+    );
+    assert_eq!(
+        process,
+        script_mcp_key_from(trogonai_harness_types::TurnSource::Process),
+        "within one run a call keeps its key"
+    );
+}
+
+#[test]
+fn a_journaled_session_whose_turn_the_tracer_numbered_still_names_the_run() {
+    // The recovery checkpoint's journal records a program's calls whatever numbered the turn, so
+    // a journal being there says nothing about whether the turn's number survives a restart.
+    let mut fixtures = scripting(vec![call_mcp("mcp__docs__list"), ScriptedAction::ReturnAnswers]).listing();
+    let keys = Arc::new(KeyRecording::default());
+    fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
+    let key_with = |source: trogonai_harness_types::TurnSource| {
+        // A fresh journal each run: a shared one would replay the first run's program.
+        let recorder = Recorder::default();
+        let call = call("mcp_run_script", r#"{"code":"return 1"}"#);
+        let mut request = ToolExecutionRequest::new(
+            call.clone(),
+            ToolExecutionAuthority::Ordinary,
+            &NOTHING_GRANTED,
+            &[],
+            8_000,
+        );
+        request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(1), call.id));
+        let mut machine = fixtures.machine();
+        machine.script_replay = Some(&recorder);
+        machine.turn_source = source;
+        block_on(execute_authorized(&machine, request)).expect("a result");
+        keys.0
+            .lock()
+            .expect("not poisoned")
+            .last()
+            .expect("reached the server")
+            .clone()
+    };
+
+    let process = key_with(trogonai_harness_types::TurnSource::Process);
+    let durable = key_with(trogonai_harness_types::TurnSource::Durable);
+
+    assert_ne!(process, durable, "the replay journal does not decide the nonce");
+    assert_eq!(
+        durable,
+        script_mcp_key_from(trogonai_harness_types::TurnSource::Durable)
+    );
+    assert_eq!(
+        process,
+        script_mcp_key_from(trogonai_harness_types::TurnSource::Process)
+    );
+}
+
+#[test]
+fn a_plain_mcp_calls_key_names_the_run_only_when_the_turn_is_numbered_by_the_process() {
+    let mut fixtures = Fixtures::new();
+    let keys = Arc::new(KeyRecording::default());
+    fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
+    let advertised = ["mcp_fs_read".to_owned()];
+    let key_of = |source: trogonai_harness_types::TurnSource| {
+        let call = call("mcp_fs_read", "{}");
+        let mut request = ToolExecutionRequest::new(
+            call.clone(),
+            ToolExecutionAuthority::Ordinary,
+            &NOTHING_GRANTED,
+            &advertised,
+            8_000,
+        );
+        request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(1), call.id));
+        let mut machine = fixtures.machine();
+        machine.turn_source = source;
+        block_on(execute_authorized(&machine, request)).expect("a result");
+        keys.0
+            .lock()
+            .expect("not poisoned")
+            .last()
+            .expect("reached the server")
+            .clone()
+    };
+
+    let process = key_of(trogonai_harness_types::TurnSource::Process);
+    let durable = key_of(trogonai_harness_types::TurnSource::Durable);
+
+    assert_ne!(process, durable, "a process-numbered turn's key carries the run");
+    assert_eq!(
+        durable,
+        key_of(trogonai_harness_types::TurnSource::Durable),
+        "a durable rerun keeps its key"
+    );
+}

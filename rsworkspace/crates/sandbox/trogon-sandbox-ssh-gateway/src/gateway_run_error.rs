@@ -2,7 +2,7 @@ use std::io;
 
 use trogon_sandbox_auth::ApiKeyStoreError;
 use trogon_sandbox_observability::ObservabilityError;
-use trogon_sandbox_protocol::DispatchSignerConfigError;
+use trogon_sandbox_protocol::{DispatchSignerConfigError, NatsConnectError};
 
 use crate::{HostKeyError, ServeError};
 
@@ -11,8 +11,12 @@ use crate::{HostKeyError, ServeError};
 pub enum GatewayRunError {
     #[error("failed to set up observability: {0}")]
     Observability(#[from] ObservabilityError),
-    #[error("failed to connect to NATS: {0}")]
-    Connect(#[from] async_nats::ConnectError),
+    #[error("failed to connect to NATS at {url}: {source}")]
+    Connect {
+        url: String,
+        #[source]
+        source: NatsConnectError,
+    },
     #[error("failed to open the API key store: {0}")]
     ApiKeys(#[from] ApiKeyStoreError),
     #[error("dispatch signing is misconfigured: {0}")]

@@ -16,6 +16,7 @@ use trogonai_harness_types::{SessionId, ToolCall, ToolCallId, ToolName, TurnId};
 
 use super::*;
 use crate::ComponentProfile;
+use crate::mutation_approval::ApprovalCheck;
 use crate::native_tool_roles::{NativeToolRoles, ToolComponentPath};
 use crate::test_artifacts::required_component;
 use crate::tool_types::trogonstack::trogonai_tool::types::{
@@ -235,6 +236,16 @@ impl Serving {
         name: &str,
         arguments: &serde_json::Value,
     ) -> StagedFileMutation {
+        self.lease_through(self.roles.clone(), admission, name, arguments).await
+    }
+
+    async fn lease_through(
+        &self,
+        runner: Rc<dyn StagedMutationRunner>,
+        admission: Rc<dyn MutationAdmission>,
+        name: &str,
+        arguments: &serde_json::Value,
+    ) -> StagedFileMutation {
         let id = self.next();
         let staged = self
             .service
@@ -264,7 +275,7 @@ impl Serving {
                 session: SessionId::new("mutation-session").unwrap(),
             },
             admission,
-            self.roles.clone(),
+            runner,
             self.authority.clone(),
         )
     }
@@ -482,27 +493,424 @@ async fn a_denied_change_leaves_the_file_as_it_was() {
     assert_eq!(session.service.retained(), 0);
 }
 
+// One case per way a commit finds the preview out of date: the edit no longer
+// applies, it still applies to other contents, the file a write would replace
+// was rewritten, and a file appeared where a write would create one.
 #[tokio::test]
 async fn a_change_between_stage_and_commit_is_refused_as_stale() {
     let Some(session) = Serving::new().await else {
         return;
     };
-    session.roots.write("raced.txt", "previewed");
+    let edit = |path: &str| serde_json::json!({"path":path,"old_string":"previewed","new_string":"edited"});
+    let write = |path: &str| serde_json::json!({"path":path,"content":"written"});
+
+    for (path, before, tool, arguments, since) in [
+        (
+            "removed.txt",
+            Some("previewed"),
+            "edit_file",
+            edit("removed.txt"),
+            "changed since",
+        ),
+        (
+            "appended.txt",
+            Some("previewed"),
+            "edit_file",
+            edit("appended.txt"),
+            "previewed, then more",
+        ),
+        (
+            "rewritten.txt",
+            Some("previewed"),
+            "write_file",
+            write("rewritten.txt"),
+            "changed since",
+        ),
+        (
+            "appeared.txt",
+            None,
+            "write_file",
+            write("appeared.txt"),
+            "changed since",
+        ),
+    ] {
+        if let Some(before) = before {
+            session.roots.write(path, before);
+        }
+        let lease = session.lease(tool, &arguments).await;
+        session.roots.write(path, since);
+
+        let stale = commit(&lease).await;
+
+        assert!(
+            matches!(&stale, Err(ToolError::Failed(message)) if message
+                == "file mutation not applied: the file changed since the preview; read it again before retrying"),
+            "{path}: {stale:?}"
+        );
+        assert_eq!(session.roots.read(path), since, "{path}");
+    }
+}
+
+/// Runs the component as the host does, after changing a file in the window
+/// between the commit's checks and the component's own staging.
+struct ChangesFirst {
+    roles: Rc<NativeToolRoles>,
+    change: Box<dyn Fn()>,
+}
+
+#[async_trait(?Send)]
+impl StagedMutationRunner for ChangesFirst {
+    async fn run_staged(
+        &self,
+        request: RoleCallRequest,
+        context: HostToolCallContext,
+        approval: Arc<ComponentMutationApproval>,
+    ) -> Result<Outcome, RoleCallError> {
+        (self.change)();
+        self.roles.run_staged(request, context, approval).await
+    }
+}
+
+// The file changes after `begin_commit` passed its checks and before the
+// component stages its write. Nothing was written, so the refusal is a
+// definite one that says the file changed, not an indeterminate outcome or an
+// out-of-workspace denial.
+#[tokio::test]
+async fn a_change_inside_the_commit_window_is_refused_as_stale() {
+    let Some(session) = Serving::new().await else {
+        return;
+    };
+    let edit = |path: &str| serde_json::json!({"path":path,"old_string":"previewed","new_string":"edited"});
+    let write = |path: &str| serde_json::json!({"path":path,"content":"written"});
+
+    for (path, before, tool, arguments, since) in [
+        // The write sees a new revision and stages against it.
+        (
+            "rewritten.txt",
+            Some("previewed"),
+            "write_file",
+            write("rewritten.txt"),
+            "changed since",
+        ),
+        (
+            "appeared.txt",
+            None,
+            "write_file",
+            write("appeared.txt"),
+            "changed since",
+        ),
+        // The edit still applies, to other contents.
+        (
+            "appended.txt",
+            Some("previewed"),
+            "edit_file",
+            edit("appended.txt"),
+            "previewed, then more",
+        ),
+        // The edit's `old_string` is gone before the component reads it.
+        (
+            "removed.txt",
+            Some("previewed"),
+            "edit_file",
+            edit("removed.txt"),
+            "changed since",
+        ),
+    ] {
+        if let Some(before) = before {
+            session.roots.write(path, before);
+        }
+        let target = session.roots.path(path);
+        let runner = Rc::new(ChangesFirst {
+            roles: session.roles.clone(),
+            change: Box::new(move || std::fs::write(&target, since).unwrap()),
+        });
+        let lease = session
+            .lease_through(runner, session.roles.clone(), tool, &arguments)
+            .await;
+
+        let stale = commit(&lease).await;
+
+        assert!(
+            matches!(&stale, Err(ToolError::Failed(message)) if message
+                == "file mutation not applied: the file changed since the preview; read it again before retrying"),
+            "{path}: {stale:?}"
+        );
+        assert_eq!(session.roots.read(path), since, "{path}");
+    }
+}
+
+/// Fails the way a component does, either before it stages anything or after
+/// it ran the real write.
+struct Fails {
+    roles: Rc<NativeToolRoles>,
+    after_running: bool,
+}
+
+#[async_trait(?Send)]
+impl StagedMutationRunner for Fails {
+    async fn run_staged(
+        &self,
+        request: RoleCallRequest,
+        context: HostToolCallContext,
+        approval: Arc<ComponentMutationApproval>,
+    ) -> Result<Outcome, RoleCallError> {
+        if self.after_running {
+            self.roles.run_staged(request, context, approval).await?;
+        }
+        Err(RoleCallError::Role(Box::new(
+            crate::tool_types::trogonstack::trogonai_tool::types::CallError::Failed("the component broke".to_owned()),
+        )))
+    }
+}
+
+// A component only reaches the file through a write accepted for staging, so
+// one that fails without any wrote nothing: a definite failure that keeps the
+// component's own words, not "indeterminate".
+#[tokio::test]
+async fn a_component_failure_before_staging_a_write_is_not_applied() {
+    let Some(session) = Serving::new().await else {
+        return;
+    };
+    session.roots.write("untouched.txt", "previewed");
+    let runner = Rc::new(Fails {
+        roles: session.roles.clone(),
+        after_running: false,
+    });
+    let lease = session
+        .lease_through(
+            runner,
+            session.roles.clone(),
+            "edit_file",
+            &serde_json::json!({"path":"untouched.txt","old_string":"previewed","new_string":"edited"}),
+        )
+        .await;
+
+    let failed = commit(&lease).await;
+
+    assert!(
+        matches!(&failed, Err(ToolError::Failed(message)) if message
+            == "file mutation not applied: the component broke"),
+        "{failed:?}"
+    );
+    assert_eq!(session.roots.read("untouched.txt"), "previewed");
+}
+
+// A write that was staged may have landed before the failure, so that stays
+// indeterminate.
+#[tokio::test]
+async fn a_component_failure_after_staging_a_write_stays_indeterminate() {
+    let Some(session) = Serving::new().await else {
+        return;
+    };
+    session.roots.write("staged.txt", "previewed");
+    let runner = Rc::new(Fails {
+        roles: session.roles.clone(),
+        after_running: true,
+    });
+    let lease = session
+        .lease_through(
+            runner,
+            session.roles.clone(),
+            "edit_file",
+            &serde_json::json!({"path":"staged.txt","old_string":"previewed","new_string":"edited"}),
+        )
+        .await;
+
+    let failed = commit(&lease).await;
+
+    assert!(
+        matches!(&failed, Err(ToolError::Failed(message)) if message
+            == "file mutation outcome is indeterminate: the component broke; inspect target before a new call"),
+        "{failed:?}"
+    );
+}
+
+/// Runs the real component on a different write than the one approved, so it
+/// creates the approved directory and then has its write refused.
+struct WritesElse(Rc<NativeToolRoles>);
+
+#[async_trait(?Send)]
+impl StagedMutationRunner for WritesElse {
+    async fn run_staged(
+        &self,
+        mut request: RoleCallRequest,
+        context: HostToolCallContext,
+        approval: Arc<ComponentMutationApproval>,
+    ) -> Result<Outcome, RoleCallError> {
+        request.input_json = request.input_json.replace("approved", "something else");
+        self.0.run_staged(request, context, approval).await
+    }
+}
+
+// A component that makes the approved directory chain and has its write
+// refused wrote no file, but it did change the tree: the host's refusal says
+// the directory exists, and is not mistaken for a changed file.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_component_failure_after_creating_the_directory_says_it_exists() {
+    let Some(session) = Serving::new().await else {
+        return;
+    };
+    let lease = session
+        .lease_through(
+            Rc::new(WritesElse(session.roles.clone())),
+            session.roles.clone(),
+            "write_file",
+            &serde_json::json!({"path":"missing/deeper/result.txt","content":"approved"}),
+        )
+        .await;
+
+    let failed = commit(&lease).await;
+
+    assert!(
+        session.roots.path("missing/deeper").is_dir(),
+        "the component made the chain"
+    );
+    assert!(!session.roots.path("missing/deeper/result.txt").exists());
+    assert!(
+        matches!(&failed, Err(ToolError::Denied(message)) if message.contains("missing/deeper was created")),
+        "{failed:?}"
+    );
+}
+
+/// Makes the approved directory chain, as a component does before its write,
+/// and ends with the given outcome without a write ever being refused.
+struct EndsWith(PathBuf, RoleCallError);
+
+#[async_trait(?Send)]
+impl StagedMutationRunner for EndsWith {
+    async fn run_staged(
+        &self,
+        _request: RoleCallRequest,
+        _context: HostToolCallContext,
+        approval: Arc<ComponentMutationApproval>,
+    ) -> Result<Outcome, RoleCallError> {
+        std::fs::create_dir_all(&self.0).unwrap();
+        approval.note_directory_created();
+        Err(self.1.clone())
+    }
+}
+
+async fn commit_ending_with(
+    ending: RoleCallError,
+) -> Option<(Result<trogonai_harness_contracts::ToolOutcome, ToolError>, bool)> {
+    let session = Serving::new().await?;
+    let lease = session
+        .lease_through(
+            Rc::new(EndsWith(session.roots.path("missing/deeper"), ending)),
+            session.roles.clone(),
+            "write_file",
+            &serde_json::json!({"path":"missing/deeper/result.txt","content":"approved"}),
+        )
+        .await;
+    let ended = commit(&lease).await;
+    Some((ended, session.roots.path("missing/deeper").is_dir()))
+}
+
+// A denial keeps its own text for the model, and says the directory it left.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_component_denial_after_creating_the_directory_says_it_exists() {
+    let Some((denied, made)) = commit_ending_with(RoleCallError::Denied).await else {
+        return;
+    };
+
+    assert!(made, "the component made the chain");
+    assert!(
+        matches!(&denied, Err(ToolError::Denied(message))
+            if message.starts_with("the host refused the call")
+                && message.contains("missing/deeper was created and still exists")),
+        "{denied:?}"
+    );
+}
+
+// The directory the component made is not a change by anyone else, so a
+// failure keeps its own text instead of being reported as a changed file.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_component_failure_after_creating_the_directory_is_not_a_changed_file() {
+    let Some((failed, made)) = commit_ending_with(RoleCallError::Failed).await else {
+        return;
+    };
+
+    assert!(made, "the component made the chain");
+    assert!(
+        matches!(&failed, Err(ToolError::Failed(message))
+            if message.starts_with("file mutation not applied: the tool component failed")
+                && message.contains("missing/deeper was created and still exists")),
+        "{failed:?}"
+    );
+}
+
+// A cancellation has no text, so it stays a bare cancellation.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_component_cancellation_after_creating_the_directory_stays_cancelled() {
+    let Some((cancelled, made)) = commit_ending_with(RoleCallError::Cancelled).await else {
+        return;
+    };
+
+    assert!(made, "the component made the chain");
+    assert!(matches!(cancelled, Err(ToolError::Cancelled)), "{cancelled:?}");
+}
+
+#[tokio::test]
+async fn a_previewed_file_that_can_no_longer_be_reached_is_refused_as_stale() {
+    let Some(session) = Serving::new().await else {
+        return;
+    };
+
+    for (path, parent_becomes_a_file) in [("deleted.txt", false), ("folder/inner.txt", true)] {
+        if parent_becomes_a_file {
+            std::fs::create_dir(session.roots.path("folder")).unwrap();
+        }
+        session.roots.write(path, "previewed");
+        let lease = session
+            .lease(
+                "edit_file",
+                &serde_json::json!({"path":path,"old_string":"previewed","new_string":"edited"}),
+            )
+            .await;
+        std::fs::remove_file(session.roots.path(path)).unwrap();
+        if parent_becomes_a_file {
+            std::fs::remove_dir(session.roots.path("folder")).unwrap();
+            session.roots.write("folder", "changed since");
+        }
+
+        let stale = commit(&lease).await;
+
+        assert!(
+            matches!(&stale, Err(ToolError::Failed(message)) if message
+                == "file mutation not applied: the file changed since the preview; read it again before retrying"),
+            "{path}: {stale:?}"
+        );
+        assert!(!session.roots.path(path).exists(), "{path}");
+    }
+}
+
+// Nothing establishes that an unreadable file changed, so it is not said to have.
+#[tokio::test]
+async fn a_previewed_file_that_can_no_longer_be_read_says_so() {
+    let Some(session) = Serving::new().await else {
+        return;
+    };
+    session.roots.write("opaque.txt", "previewed");
     let lease = session
         .lease(
             "edit_file",
-            &serde_json::json!({"path":"raced.txt","old_string":"previewed","new_string":"edited"}),
+            &serde_json::json!({"path":"opaque.txt","old_string":"previewed","new_string":"edited"}),
         )
         .await;
-    session.roots.write("raced.txt", "changed since");
+    std::fs::write(session.roots.path("opaque.txt"), [0xff]).unwrap();
 
-    let stale = commit(&lease).await;
+    let unreadable = commit(&lease).await;
 
     assert!(
-        matches!(&stale, Err(ToolError::Failed(message)) if message.contains("not applied")),
-        "{stale:?}"
+        matches!(&unreadable, Err(ToolError::Failed(message)) if message
+            == "file mutation not applied: file mutation preparation failed: unable to read the approved preimage"),
+        "{unreadable:?}"
     );
-    assert_eq!(session.roots.read("raced.txt"), "changed since");
+    assert_eq!(std::fs::read(session.roots.path("opaque.txt")).unwrap(), [0xff]);
 }
 
 #[tokio::test]
@@ -709,6 +1117,7 @@ fn component_approval_binds_path_preimage_and_complete_replacement() {
     };
     target.relative_path = "other.txt".into();
     assert!(!approval.matches(&change));
+    assert_eq!(approval.check(&change), ApprovalCheck::Different);
     let WorkspaceChange::Write { target, bytes } = &mut change else {
         unreachable!()
     };
@@ -723,6 +1132,14 @@ fn component_approval_binds_path_preimage_and_complete_replacement() {
         WorkspaceRevision::from_opaque(&[0; WorkspaceRevision::IDENTITY_BYTES], &[0; 32]).unwrap(),
     );
     assert!(!approval.matches(&change));
+    // The approved path over a file other than the one previewed is the file
+    // having changed, whatever the component would now write to it.
+    assert_eq!(approval.check(&change), ApprovalCheck::Changed);
+    let WorkspaceChange::Write { bytes, .. } = &mut change else {
+        unreachable!()
+    };
+    *bytes = b"different".to_vec();
+    assert_eq!(approval.check(&change), ApprovalCheck::Changed);
 }
 
 #[test]

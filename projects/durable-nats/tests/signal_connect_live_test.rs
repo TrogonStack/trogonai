@@ -8,10 +8,10 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use testcontainers::{
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
     GenericImage, ImageExt,
 };
 use tokio::sync::{oneshot, watch};
+use trogon_nats::test_support::StartTied;
 
 fn json_u64(value: &Value) -> u64 {
     if let Some(number) = value.as_u64() {
@@ -39,7 +39,7 @@ async fn signal_service_round_trip_over_connect() -> anyhow::Result<()> {
         .with_exposed_port(4222.tcp())
         .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
         .with_cmd(["-js"])
-        .start()
+        .start_tied()
         .await?;
     let port = container.get_host_port_ipv4(4222).await?;
     let nats_url = format!("nats://127.0.0.1:{port}");

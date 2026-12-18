@@ -51,7 +51,13 @@ connectrpc-build = "=0.8.0"
 connectrpc = { version = "=0.8.1", features = ["client"] }
 reqwest = { version = "0.12", features = ["json"] }
 tokio = { version = "1", features = ["full", "test-util"] }
+# Ties every test container to the test process, so it goes however the process ends (abort, SIGKILL).
 trogon-nats = { path = "../../rsworkspace/crates/platform/trogon-nats", features = ["test-support"] }
+
+# Removes test containers when a test run is interrupted or times out; Unix-only (signal-hook).
+# A dev-dependency only, so the `dev` command keeps its own shutdown.
+[target.'cfg(unix)'.dev-dependencies]
+testcontainers = { version = "0.27", features = ["watchdog"] }
 
 # ---- Interop tests --------------------------------------------------------
 

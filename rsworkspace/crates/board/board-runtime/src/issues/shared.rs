@@ -6,7 +6,8 @@ impl Request {
             Self::Create(data)
             | Self::Clone { data, .. }
             | Self::CreateAssigned { data, .. }
-            | Self::CreateForm { data, .. } => Some(data),
+            | Self::CreateForm { data, .. }
+            | Self::CreateAtStep { data, .. } => Some(data),
             Self::Update { .. } => None,
         }
     }

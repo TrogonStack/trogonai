@@ -20,6 +20,11 @@ pub struct SnapshotBuilderArgs {
     #[arg(long, env = "SANDBOX_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     pub nats_url: String,
 
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "SANDBOX_NATS_CREDS_FILE")]
+    pub nats_creds_file: Option<std::path::PathBuf>,
+
     /// Most snapshots processed at once.
     #[arg(long, env = "SANDBOX_SNAPSHOT_BUILDER_MAX_CONCURRENT", default_value = "4")]
     pub max_concurrent: NonZeroUsize,
@@ -82,6 +87,7 @@ impl SnapshotBuilderArgs {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(BuilderConfig {
             nats_url: self.nats_url.clone(),
+            nats_creds_file: self.nats_creds_file.clone(),
             default_registry: self.registry_url.clone(),
             max_concurrent: self.max_concurrent,
             cosign_kms_uri: self.cosign_kms_uri.clone(),

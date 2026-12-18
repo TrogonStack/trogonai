@@ -29,6 +29,9 @@ pub mod acquisition_event {
                 super::super::super::AcquisitionReplyOutcomeUnknown,
             >,
         ),
+        ModelAccepted(
+            ::buffa::alloc::boxed::Box<super::super::super::ModelAcquisitionAccepted>,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::AcquisitionAccepted> for Event {
@@ -129,6 +132,17 @@ pub mod acquisition_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::ModelAcquisitionAccepted> for Event {
+        fn from(v: super::super::super::ModelAcquisitionAccepted) -> Self {
+            Self::ModelAccepted(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::ModelAcquisitionAccepted>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::ModelAcquisitionAccepted) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -163,6 +177,9 @@ pub mod acquisition_event {
                 }
                 Self::ReplyOutcomeUnknown(v) => {
                     map.serialize_entry("replyOutcomeUnknown", &**v)?;
+                }
+                Self::ModelAccepted(v) => {
+                    map.serialize_entry("modelAccepted", &**v)?;
                 }
             }
             map.end()

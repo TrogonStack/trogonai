@@ -12,294 +12,509 @@ service BoardService {
     version: "0.1.0"
     description: "Board coordination API"
   };
+  // Reorder an issue's artifacts: place one before another artifact (beforeNumber) or at the end.
+  // Needs boardId, issueId and the artifact number.
   rpc MoveIssueArtifact(MoveIssueArtifactRequest) returns (MovedIssueArtifact) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}:move"
       body: "*"
     };
   }
+  // List the tenant-wide issue definitions (metadata kinds shared by every board of the tenant).
   rpc ListTenantIssueDefinitions(ListTenantIssueDefinitionsRequest) returns (TenantIssueDefinitions) {
     option (google.api.http) = {get: "/v1/issue-definitions"};
   }
+  // Create the tenant's default issue definitions if it has none yet.
   rpc InitializeTenantIssueDefinitions(InitializeTenantIssueDefinitionsRequest) returns (TenantIssueDefinitions) {
     option (google.api.http) = {
       post: "/v1/issue-definitions:initialize"
       body: "*"
     };
   }
+  // Create or replace one tenant-wide issue definition, addressed by its id.
   rpc SaveTenantIssueDefinition(SaveTenantIssueDefinitionRequest) returns (TenantIssueDefinition) {
     option (google.api.http) = {
       put: "/v1/issue-definitions/{id}"
       body: "*"
     };
   }
+  // Delete one tenant-wide issue definition by id.
   rpc DeleteTenantIssueDefinition(DeleteTenantIssueDefinitionRequest) returns (DeletedIssueMetadata) {
     option (google.api.http) = {delete: "/v1/issue-definitions/{id}"};
   }
+  // Bind a provider location (a Slack channel or GitHub repository) to a board so the gateway
+  // delivers its events there. Needs boardId, the integration and exactly one location.
   rpc BindGatewayLocation(BindGatewayLocationRequest) returns (GatewayLocationBinding) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/gateway-bindings:bind"
       body: "*"
     };
   }
+  // Remove the binding between a provider location and a board.
   rpc UnbindGatewayLocation(UnbindGatewayLocationRequest) returns (UnboundGatewayLocation) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/gateway-bindings:unbind"
       body: "*"
     };
   }
+  // List the provider locations bound to a board by the gateway.
   rpc ListGatewayBindings(ListGatewayBindingsRequest) returns (GatewayLocationBindings) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/gateway-bindings"};
   }
+  // List the gateway deliveries of an integration (source and integrationId) that could not be
+  // applied and were set aside as poison records.
   rpc ListGatewayPoisonRecords(ListGatewayPoisonRecordsRequest) returns (GatewayPoisonRecords) {
     option (google.api.http) = {get: "/v1/gateway-integrations/{source}/{integration_id}/poison-records"};
   }
+  // Dismiss one gateway poison record without replaying it.
   rpc DismissGatewayPoisonRecord(DismissGatewayPoisonRecordRequest) returns (DismissedGatewayPoisonRecord) {
     option (google.api.http) = {
       post: "/v1/gateway-integrations/{source}/{integration_id}/poison-records/{delivery_id}:dismiss"
       body: "*"
     };
   }
+  // Replay one gateway poison record so its delivery is applied to the board again.
   rpc ReplayGatewayPoisonRecord(ReplayGatewayPoisonRecordRequest) returns (ReplayedGatewayPoisonRecord) {
     option (google.api.http) = {
       post: "/v1/gateway-integrations/{source}/{integration_id}/poison-records/{delivery_id}:replay"
       body: "*"
     };
   }
+  // List the stored versions of one issue artifact. Needs boardId, issueId and the artifact number.
   rpc ListArtifactVersions(ListArtifactVersionsRequest) returns (ArtifactVersionPage) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions"};
   }
+  // Read one stored version of an issue artifact.
   rpc GetArtifactVersion(GetArtifactVersionRequest) returns (IssueArtifact) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions/{revision}"};
   }
+  // Read the uploaded media file referenced by an issue artifact version.
   rpc GetArtifactMedia(GetArtifactMediaRequest) returns (IssueFormUpload) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions/{revision}/media/{media_id}"};
   }
+  // Make an earlier version of an issue artifact the current one again.
   rpc RestoreArtifactVersion(RestoreArtifactVersionRequest) returns (IssueArtifact) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions/{revision}:restore"
       body: "*"
     };
   }
+  // Attach a new artifact (a named document, plan or file) to an issue.
   rpc CreateIssueArtifact(CreateIssueArtifactRequest) returns (IssueArtifact) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/artifacts"
       body: "*"
     };
   }
+  // Read one artifact of an issue by its number.
   rpc GetIssueArtifact(GetIssueArtifactRequest) returns (IssueArtifact) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}"};
   }
+  // List the artifacts attached to an issue.
   rpc ListIssueArtifacts(ListIssueArtifactsRequest) returns (IssueArtifactPage) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts"};
   }
+  // Change the content of an issue artifact, creating a new version of it.
   rpc UpdateIssueArtifact(UpdateIssueArtifactRequest) returns (IssueArtifact) {
     option (google.api.http) = {
       patch: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}"
       body: "*"
     };
   }
+  // Delete an issue artifact.
   rpc DeleteIssueArtifact(DeleteIssueArtifactRequest) returns (DeletedIssueArtifact) {
     option (google.api.http) = {delete: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}"};
   }
+  // List the metadata values (labels, priorities and similar kinds) defined on a board.
   rpc ListIssueMetadata(ListIssueMetadataRequest) returns (IssueMetadataList) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/metadata"};
   }
+  // Read one issue metadata value by id.
   rpc GetIssueMetadata(GetIssueMetadataRequest) returns (IssueMetadata) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/metadata/{id}"};
   }
+  // Link an issue to a task thread (taskId) as execution or review work.
   rpc LinkIssueWork(LinkIssueWorkRequest) returns (LinkedIssueWork) {
     option (google.api.http) = {
       put: "/v1/boards/{board_id}/issues/{issue_id}/work/{task_id}"
       body: "*"
     };
   }
+  // List the work linked to an issue.
   rpc ListIssueWork(ListIssueWorkRequest) returns (IssueWorkList) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/work"};
   }
+  // Read the board's GitHub automation rules and issue links.
+  rpc GetGitHubAutomation(GetGitHubAutomationRequest) returns (GitHubAutomationSnapshot) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/github-automation"};
+  }
+  // Create or replace a GitHub automation rule of the board.
+  rpc SaveGitHubAutomationRule(SaveGitHubAutomationRuleRequest) returns (GitHubAutomationRule) {
+    option (google.api.http) = {
+      put: "/v1/boards/{board_id}/github-automation/rule"
+      body: "*"
+    };
+  }
+  // Link a board issue to a GitHub issue or pull request.
+  rpc SaveGitHubIssueLink(SaveGitHubIssueLinkRequest) returns (GitHubIssueLink) {
+    option (google.api.http) = {
+      put: "/v1/boards/{board_id}/issues/{issue_id}/github-links/{repository_id}/{pull_number}"
+      body: "*"
+    };
+  }
+  // Revoke the link between a board issue and a GitHub item.
+  rpc RevokeGitHubIssueLink(RevokeGitHubIssueLinkRequest) returns (GitHubAutomationRevoked) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}/github-links/{repository_id}/{pull_number}:revoke"
+      body: "*"
+    };
+  }
+  // Re-run the board's GitHub automation rules against the current links.
+  rpc ReevaluateGitHubAutomation(ReevaluateGitHubAutomationRequest) returns (GitHubAutomationSnapshot) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/github-automation:reevaluate"
+      body: "*"
+    };
+  }
+  // Propose a change to an issue as a suggestion that a person can approve or dismiss.
   rpc ProposeIssueSuggestion(ProposeIssueSuggestionRequest) returns (IssueSuggestion) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/suggestions"
       body: "*"
     };
   }
+  // List the suggestions proposed on a board's issues.
   rpc ListIssueSuggestions(ListIssueSuggestionsRequest) returns (IssueSuggestionPage) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/suggestions"};
   }
+  // Approve an issue suggestion and apply its change.
   rpc ApproveIssueSuggestion(ReviewIssueSuggestionRequest) returns (IssueSuggestion) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/suggestions/{id}:approve"
       body: "*"
     };
   }
+  // Dismiss an issue suggestion without applying it.
   rpc DismissIssueSuggestion(ReviewIssueSuggestionRequest) returns (IssueSuggestion) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/suggestions/{id}:dismiss"
       body: "*"
     };
   }
+  // List the issue forms (templates for filing issues) of a board.
   rpc ListIssueForms(ListIssueFormsRequest) returns (IssueForms) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issue-forms"};
   }
+  // Read a file attached to an issue.
   rpc GetIssueAttachment(GetIssueAttachmentRequest) returns (IssueFormUpload) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/attachments/{number}"};
   }
+  // Read one issue form definition by id.
   rpc GetIssueForm(GetIssueFormRequest) returns (IssueFormDefinition) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issue-forms/{id}"};
   }
+  // Create or replace an issue form definition.
   rpc SaveIssueForm(SaveIssueFormRequest) returns (IssueFormDefinition) {
     option (google.api.http) = {
       put: "/v1/boards/{board_id}/issue-forms/{id}"
       body: "*"
     };
   }
+  // Delete an issue form definition.
   rpc DeleteIssueForm(DeleteIssueFormRequest) returns (DeletedIssueForm) {
     option (google.api.http) = {delete: "/v1/boards/{board_id}/issue-forms/{id}"};
   }
+  // File a new issue by submitting an issue form.
   rpc SubmitIssueForm(SubmitIssueFormRequest) returns (Issue) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issue-forms/{id}:submit"
       body: "*"
     };
   }
+  // List the projects of a board.
+  rpc ListBoardProjects(ListBoardProjectsRequest) returns (BoardProjects) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/projects"};
+  }
+  // Read one board project by id.
+  rpc GetBoardProject(GetBoardProjectRequest) returns (BoardProject) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/projects/{project_id}"};
+  }
+  // Create a project on a board.
+  rpc CreateBoardProject(CreateBoardProjectRequest) returns (BoardProject) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/projects"
+      body: "*"
+    };
+  }
+  // Change a project: details, links, health update, lifecycle (active, completed or archived) or
+  // milestones. Needs the project's current revision as ifRevision.
+  rpc ChangeBoardProject(ChangeBoardProjectRequest) returns (BoardProject) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/projects/{project_id}"
+      body: "*"
+    };
+  }
+  // Read the triage entry of one issue.
+  rpc GetIssueTriage(GetIssueTriageRequest) returns (IssueTriageEntry) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/triage"};
+  }
+  // List the issues waiting in the board's triage queue.
+  rpc ListIssueTriage(ListIssueTriageRequest) returns (IssueTriageEntries) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/triage"};
+  }
+  // Take ownership of a triage entry so nobody else triages it.
+  rpc TakeIssueTriage(TakeIssueTriageRequest) returns (IssueTriageEntry) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:take"
+      body: "*"
+    };
+  }
+  // Hand a triage entry over to another actor.
+  rpc ReassignIssueTriage(ReassignIssueTriageRequest) returns (IssueTriageEntry) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:reassign"
+      body: "*"
+    };
+  }
+  // Accept a triaged issue onto the board's backlog.
+  rpc AcceptIssueTriage(AcceptIssueTriageRequest) returns (IssueTriageDecisionResult) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:accept"
+      body: "*"
+    };
+  }
+  // Decline a triaged issue with a reason.
+  rpc DeclineIssueTriage(DeclineIssueTriageRequest) returns (IssueTriageDecisionResult) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:decline"
+      body: "*"
+    };
+  }
+  // Close a triaged issue as a duplicate of another issue.
+  rpc DuplicateIssueTriage(DuplicateIssueTriageRequest) returns (IssueTriageDecisionResult) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:duplicate"
+      body: "*"
+    };
+  }
+  // Hide a triage entry until a later time.
+  rpc SnoozeIssueTriage(SnoozeIssueTriageRequest) returns (IssueTriageEntry) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/triage/{entry_id}:snooze"
+      body: "*"
+    };
+  }
+  // Create or replace one issue metadata value.
   rpc SaveIssueMetadata(SaveIssueMetadataRequest) returns (IssueMetadata) {
     option (google.api.http) = {
       put: "/v1/boards/{board_id}/metadata/{id}"
       body: "*"
     };
   }
+  // Delete one issue metadata value.
   rpc DeleteIssueMetadata(DeleteIssueMetadataRequest) returns (DeletedIssueMetadata) {
     option (google.api.http) = {delete: "/v1/boards/{board_id}/metadata/{id}"};
   }
+  // File a new issue on a board.
   rpc CreateIssue(CreateIssueRequest) returns (Issue) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues"
       body: "*"
     };
   }
+  // List the comments across a board, a page at a time (pass the last page's next cursor as `after`).
   rpc ListIssueComments(ListIssueCommentsRequest) returns (IssueCommentPage) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issue-comments"};
   }
+  // Read one issue comment by id.
   rpc GetIssueComment(GetIssueCommentRequest) returns (IssueComment) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issue-comments/{comment_id}"};
   }
+  // Edit an issue comment.
   rpc UpdateIssueComment(UpdateIssueCommentRequest) returns (WriteResponse) {
     option (google.api.http) = {
       patch: "/v1/boards/{board_id}/issue-comments/{comment_id}"
       body: "*"
     };
   }
+  // Delete an issue comment.
   rpc DeleteIssueComment(DeleteIssueCommentRequest) returns (WriteResponse) {
     option (google.api.http) = {delete: "/v1/boards/{board_id}/issue-comments/{comment_id}"};
   }
+  // Read the single feed event at a cursor.
   rpc GetBoardEvent(GetBoardEventRequest) returns (Event) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/events/{cursor}"};
   }
+  // List the milestone labels in use on a board.
   rpc ListMilestoneLabels(ListMilestoneLabelsRequest) returns (MilestoneLabels) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/milestones/{milestone}/labels"};
   }
+  // Read one issue with its current state.
   rpc GetIssue(GetIssueRequest) returns (Issue) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}"};
   }
+  // Delete an issue and keep a deletion record.
   rpc DeleteIssue(DeleteIssueRequest) returns (IssueDeletion) {
     option (google.api.http) = {delete: "/v1/boards/{board_id}/issues/{issue_id}"};
   }
+  // Read the deletion record of a deleted issue.
   rpc GetIssueDeletion(GetIssueDeletionRequest) returns (IssueDeletion) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/deletion"};
   }
+  // Change the title, body or fields of an issue.
   rpc UpdateIssue(UpdateIssueRequest) returns (Issue) {
     option (google.api.http) = {
       patch: "/v1/boards/{board_id}/issues/{issue_id}"
       body: "*"
     };
   }
+  // Prepare cloning an issue into another board (destinationBoardId), so the result can be reviewed
+  // before CloneIssue.
   rpc PrepareIssueClone(PrepareIssueCloneRequest) returns (CloneIssueRequest) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}:prepareClone"
       body: "*"
     };
   }
+  // Clone an issue into a new issue.
   rpc CloneIssue(CloneIssueRequest) returns (Issue) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}:clone"
       body: "*"
     };
   }
+  // Move an issue to another board.
   rpc TransferIssue(TransferIssueRequest) returns (IssueTransfer) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}:transfer"
       body: "*"
     };
   }
+  // Find which board currently holds an issue that may have been transferred.
   rpc ResolveIssueLocation(ResolveIssueLocationRequest) returns (IssueLocation) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}:location"};
   }
+  // Close an issue, optionally with a reason.
   rpc CloseIssue(CloseIssueRequest) returns (Issue) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}:close"
       body: "*"
     };
   }
+  // Reopen a closed issue.
   rpc ReopenIssue(ReopenIssueRequest) returns (Issue) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}:reopen"
       body: "*"
     };
   }
+  // List a board's issues, filtered and paged.
   rpc ListIssues(ListIssuesRequest) returns (IssuePage) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues"};
   }
+  // Read aggregate issue counts for a board over a UTC date range (startDate inclusive, endDate
+  // exclusive, YYYY-MM-DD).
+  rpc GetBoardInsights(GetBoardInsightsRequest) returns (BoardInsights) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/insights"};
+  }
+  // Find issues across the boards the caller can read.
   rpc DiscoverIssues(DiscoverIssuesRequest) returns (DiscoveredIssuePage) {
     option (google.api.http) = {
       post: "/v1/issues:search"
       body: "*"
     };
   }
+  // List the actors an issue can be assigned to.
   rpc ListIssueAssignees(ListIssueAssigneesRequest) returns (IssueAssigneePage) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/assignees"};
   }
+  // Read one assignable actor by id.
   rpc GetIssueAssignee(GetIssueAssigneeRequest) returns (IssueAssignee) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/assignees/{principal_id}"};
   }
+  // Assign an issue to an actor, or clear its assignee.
   rpc AssignIssue(AssignIssueRequest) returns (Issue) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}:assign"
       body: "*"
     };
   }
+  // Search a board's issues by text and filters.
   rpc SearchIssues(SearchIssuesRequest) returns (IssuePage) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues:search"
       body: "*"
     };
   }
+  // Read the board view of a repository's issues.
   rpc GetRepositoryBoard(GetRepositoryBoardRequest) returns (RepositoryBoard) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues:board"
       body: "*"
     };
   }
+  // Read the workflow steps issues move through on a board.
+  rpc GetBoardWorkflow(GetBoardWorkflowRequest) returns (BoardWorkflow) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/workflow"};
+  }
+  // Add a step to the board's issue workflow.
+  rpc CreateBoardWorkflowStep(CreateBoardWorkflowStepRequest) returns (BoardWorkflow) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/workflow/steps"
+      body: "*"
+    };
+  }
+  // Rename or reorder a workflow step.
+  rpc UpdateBoardWorkflowStep(UpdateBoardWorkflowStepRequest) returns (BoardWorkflow) {
+    option (google.api.http) = {
+      patch: "/v1/boards/{board_id}/workflow/steps/{step_id}"
+      body: "*"
+    };
+  }
+  // Retire a workflow step so no new issue enters it.
+  rpc RetireBoardWorkflowStep(RetireBoardWorkflowStepRequest) returns (BoardWorkflow) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/workflow/steps/{step_id}:retire"
+      body: "*"
+    };
+  }
+  // Point a workflow role (such as the default step) at a step.
+  rpc SetBoardWorkflowReference(SetBoardWorkflowReferenceRequest) returns (BoardWorkflow) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/workflow/references"
+      body: "*"
+    };
+  }
+  // Clear a workflow role reference.
+  rpc ClearBoardWorkflowReference(ClearBoardWorkflowReferenceRequest) returns (BoardWorkflow) {
+    option (google.api.http) = {delete: "/v1/boards/{board_id}/workflow/references/{reference_id}"};
+  }
+  // Read an issue's parents, children and blockers.
   rpc GetIssueRelationships(GetIssueRelationshipsRequest) returns (IssueRelationships) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/relationships"};
   }
+  // Add or remove an issue's parent, child and blocking links.
   rpc ChangeIssueRelationships(ChangeIssueRelationshipsRequest) returns (IssueRelationships) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/relationships:change"
       body: "*"
     };
   }
+  // Queue an issue for work on the board.
   rpc EnqueueIssue(EnqueueIssueRequest) returns (WriteResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}:enqueue"
       body: "*"
     };
   }
+  // List the saved issue views of a board.
   rpc ListIssueViews(ListIssueViewsRequest) returns (IssueViews) {
     option (google.api.http) = {
       get: "/v1/boards/{board_id}/views"
       additional_bindings: {get: "/v1/dashboard/views"}
     };
   }
+  // Create or replace a saved issue view.
   rpc SaveIssueView(SaveIssueViewRequest) returns (IssueView) {
     option (google.api.http) = {
       put: "/v1/boards/{board_id}/views/{scope}/{view_id}"
@@ -310,41 +525,88 @@ service BoardService {
       }
     };
   }
+  // Copy a saved dashboard view under a new name.
   rpc DuplicateDashboardView(DuplicateDashboardViewRequest) returns (IssueView) {
     option (google.api.http) = {
       post: "/v1/dashboard/views/{source_view_id}:duplicate"
       body: "*"
     };
   }
+  // Pin or unpin a saved issue view.
   rpc SetIssueViewPin(SetIssueViewPinRequest) returns (IssueView) {
     option (google.api.http) = {
       put: "/v1/boards/{board_id}/views/{scope}/{view_id}/pin"
       body: "*"
     };
   }
+  // Delete a saved issue view.
   rpc DeleteIssueView(DeleteIssueViewRequest) returns (DeletedIssueView) {
     option (google.api.http) = {
       delete: "/v1/boards/{board_id}/views/{scope}/{view_id}"
       additional_bindings: {delete: "/v1/dashboard/views/{view_id}"}
     };
   }
+  // Read an issue's conversation lock, pinned messages and reactions.
   rpc GetIssueCollaboration(GetIssueRequest) returns (IssueCollaboration) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/collaboration"};
   }
+  // Lock or unlock an issue's conversation, pin or unpin a message, or add or remove a reaction on
+  // the issue.
   rpc ChangeIssueCollaboration(ChangeIssueCollaborationRequest) returns (IssueCollaboration) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/collaboration:change"
       body: "*"
     };
   }
+  // Subscribe the caller to an issue or unsubscribe them.
   rpc SetIssueSubscription(SetIssueSubscriptionRequest) returns (IssueCollaboration) {
     option (google.api.http) = {
       put: "/v1/boards/{board_id}/issues/{issue_id}/subscription"
       body: "*"
     };
   }
+  // Read the notification events of one issue after a cursor.
   rpc ReadIssueNotifications(ReadIssueNotificationsRequest) returns (ReadEventsResponse) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/notifications"};
+  }
+  // Read the caller's inbox of items that need attention.
+  rpc ReadInbox(ReadInboxRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/inbox"};
+  }
+  // Mark inbox items as read.
+  rpc MarkInboxRead(MarkInboxReadRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/inbox:markRead"
+      body: "*"
+    };
+  }
+  // Acknowledge inbox items.
+  rpc AcknowledgeInbox(MarkInboxReadRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/inbox:acknowledge"
+      body: "*"
+    };
+  }
+  // Dismiss an inbox item.
+  rpc DismissInboxItem(DismissInboxItemRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/inbox:dismiss"
+      body: "*"
+    };
+  }
+  // Hide an inbox item until a later time.
+  rpc SnoozeInboxItem(SnoozeInboxItemRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/inbox:snooze"
+      body: "*"
+    };
+  }
+  // Set a reminder on an inbox item.
+  rpc SetInboxReminder(SetInboxReminderRequest) returns (ReadInboxResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/inbox:remind"
+      body: "*"
+    };
   }
   rpc NarrowHandle(NarrowHandleRequest) returns (NarrowHandleResponse) {
     option (google.api.http) = {
@@ -352,51 +614,73 @@ service BoardService {
       body: "*"
     };
   }
+  // Change a board's structure: create it with a name, create a channel, add or revoke grants and
+  // watchers, or set connector sync and sources. One mutation per call.
   rpc MutateBoard(MutateBoardRequest) returns (MutateBoardResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}:mutate"
       body: "*"
     };
   }
+  // List the actor handles on a board (people and agents), optionally matching a handle prefix. Use
+  // it to find who can be assigned work or mentioned.
   rpc ListActors(ListActorsRequest) returns (ListActorsResponse) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/actors"};
   }
+  // List the watchers (NATS subject or HTTP webhook targets) registered on a board.
   rpc ListWatchers(ListWatchersRequest) returns (ListWatchersResponse) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/watchers"};
   }
+  // Register a JSON schema under a reference so messages can be validated against it.
   rpc RegisterSchema(RegisterSchemaRequest) returns (Schema) {
     option (google.api.http) = {
       put: "/v1/schemas/{reference}"
       body: "*"
     };
   }
+  // Read a registered schema by its reference.
   rpc GetSchema(GetSchemaRequest) returns (Schema) {
     option (google.api.http) = {get: "/v1/schemas/{reference}"};
   }
+  // Schedule a message to be posted to a channel or thread later, once or repeatedly.
   rpc CreateSchedule(CreateScheduleRequest) returns (Schedule) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/schedules/{schedule_id}"
       body: "*"
     };
   }
+  // Read one schedule by id.
   rpc GetSchedule(GetScheduleRequest) returns (Schedule) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/schedules/{schedule_id}"};
   }
+  // Cancel a schedule so it posts no more messages.
   rpc CancelSchedule(CancelScheduleRequest) returns (Schedule) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/schedules/{schedule_id}:cancel"
       body: "*"
     };
   }
+  // List the board's schedules.
   rpc ListSchedules(ListSchedulesRequest) returns (ListSchedulesResponse) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/schedules"};
   }
+  // List the boards you can read, each with its ID and name, so you can find the boardId every other tool
+  // takes. A board is listed when you can read it or any of its channels. Takes no input. A credential
+  // narrowed to one board cannot list: use GetBoard with that board's ID instead.
+  rpc ListBoards(ListBoardsRequest) returns (ListBoardsResponse) {
+    option (google.api.http) = {get: "/v1/boards"};
+  }
+  // Read a board: its name, its channel list (the channels board_claim_next and board_write_message
+  // take). includeActivity adds each channel's latest activity position and the caller's actor ID.
   rpc GetBoard(GetBoardRequest) returns (Board) {
     option (google.api.http) = {get: "/v1/boards/{board_id}"};
   }
+  // Explain whether the caller can use a channel and which grants decide it.
   rpc ExplainAccess(ExplainAccessRequest) returns (AccessDecision) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/access:explain"};
   }
+  // Post a Markdown message to a channel, or reply in a thread when threadId is set. Returns the
+  // thread and message IDs.
   rpc WriteMessage(WriteMessageRequest) returns (WriteResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/threads/{thread_id}/messages:write"
@@ -407,21 +691,32 @@ service BoardService {
       }
     };
   }
+  // Add or remove the caller's emoji reaction on a message.
   rpc ChangeMessageReaction(ChangeMessageReactionRequest) returns (Message) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/threads/{thread_id}/messages/{message_id}/reactions"
       body: "*"
     };
   }
+  // List a channel's threads, newest first. Channel is an exact channel, a subtree ending in /, or
+  // empty or * for every readable channel.
   rpc ListThreads(ListThreadsRequest) returns (ListThreadsResponse) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/threads"};
   }
+  // Read a thread with its messages and, for a task thread, its task state and lease. Needs boardId
+  // and threadId.
   rpc GetThread(GetThreadRequest) returns (Thread) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/threads/{thread_id}"};
   }
+  // List a board's tasks. Use channel * to see every channel the caller can read (the channel of
+  // each task shows where to claim); state defaults to open, use all for finished ones.
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/tasks"};
   }
+  // Create a task or move one through its lifecycle: claim, renew, complete, completeWithReply (post
+  // a reply and complete in one call), fail, release, block, unblock, reopen, cancel, assign, needs.
+  // Exactly one action per call. After a claim, send the lease epoch from the claim's response with
+  // renew, complete, fail and release.
   rpc ChangeTask(ChangeTaskRequest) returns (WriteResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/threads/{thread_id}/task:change"
@@ -432,36 +727,50 @@ service BoardService {
       }
     };
   }
+  // Complete a claimed task and attach its output artifacts in one step. Needs the task's thread ID
+  // and the lease epoch.
   rpc CompleteTaskWithArtifacts(CompleteTaskWithArtifactsRequest) returns (TaskArtifactReceipt) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/tasks/{task_id}:completeWithArtifacts"
       body: "*"
     };
   }
+  // Create several tasks at once, with dependencies between them, in one channel. Keyed by
+  // idempotencyKey so a retry makes no duplicates.
   rpc CreatePlan(CreatePlanRequest) returns (CreatePlanResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/tasks:createPlan"
       body: "*"
     };
   }
+  // Claim the next ready task in a channel and take its lease. Needs boardId and channel
+  // (board_get_board lists the channels, or board_list_tasks with channel * shows tasks in all of
+  // them); waits up to waitMs for work. Returns the thread ID and the lease epoch to send when
+  // completing, renewing or failing the task.
   rpc ClaimNext(ClaimNextRequest) returns (ClaimNextResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/tasks:claimNext"
       body: "*"
     };
   }
+  // Read events from the board's feed in order, from the cursor in after, up to limit. Use recent to
+  // read the newest events instead. Returns a cursor for the next read.
   rpc ReadEvents(ReadEventsRequest) returns (ReadEventsResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/events:read"
       body: "*"
     };
   }
+  // Wait until the next matching event after a cursor, up to timeoutMs, then return it with the new
+  // cursor. Use it to block for new work or replies.
   rpc Wait(WaitRequest) returns (WaitResponse) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/events:wait"
       body: "*"
     };
   }
+  // Stream events of the feed after a cursor. Over MCP each call returns the next event on the feed;
+  // continue from its cursor.
   rpc Tail(TailRequest) returns (stream Event) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/events:tail"
@@ -530,6 +839,14 @@ message PendingAuthorizationChange {
 }
 message MutateBoardResponse {
   string cursor = 1;
+}
+message ListBoardsRequest {}
+message ListBoardsResponse {
+  repeated BoardSummary boards = 1;
+}
+message BoardSummary {
+  string id = 1;
+  string name = 2;
 }
 message GetBoardRequest {
   string board_id = 1;
@@ -703,18 +1020,23 @@ message CreateTask {
   optional string assignee = 3;
 }
 message Claim {
+  // How long the lease lasts, in milliseconds.
   uint64 lease_ms = 1;
 }
 message Renew {
+  // The lease epoch returned by the claim.
   uint64 epoch = 1;
+  // The new lease length, in milliseconds.
   uint64 lease_ms = 2;
 }
 message LeaseEpoch {
+  // The lease epoch returned by the claim.
   uint64 epoch = 1;
 }
 
 // Atomically post a Markdown reply and complete the task under its live lease.
 message CompleteWithReply {
+  // The lease epoch returned by the claim.
   uint64 epoch = 1;
   string markdown = 2;
 }
@@ -725,6 +1047,7 @@ message RecordSession {
   string session = 2;
 }
 message Fail {
+  // The lease epoch returned by the claim.
   uint64 epoch = 1;
   string reason = 2;
 }
@@ -795,10 +1118,16 @@ message IssueDeletion {
 }
 message ClaimNextRequest {
   string board_id = 1;
+  // Required. The channel to claim from: a `/`-separated path such as `agents`. GetBoard lists
+  // the board's channels; ListTasks with channel `*` shows tasks in all of them.
   string channel = 2;
+  // Claim only a task carrying every one of these labels.
   map<string, string> labels = 3;
+  // How long the lease lasts, in milliseconds, before the task returns to the queue unless renewed.
   uint64 lease_ms = 4;
+  // How long to wait for a ready task, in milliseconds, before returning without a claim.
   uint64 wait_ms = 5;
+  // A retry with the same key returns the original claim instead of claiming another task.
   optional string idempotency_key = 6;
 }
 message ClaimNextResponse {
@@ -855,6 +1184,17 @@ message IssueStatusChange {
   optional string previous_state = 3;
   // A present empty wrapper represents a change from no prior reason.
   PreviousIssueStateReason previous_state_reason = 4;
+  WorkflowStepStatus from_step = 5;
+  WorkflowStepStatus to_step = 6;
+}
+
+// Step identity and the name recorded at a transition.
+message WorkflowStepStatus {
+  string id = 1;
+  string name = 2;
+  IssueStatus base_status = 3;
+  string category = 4;
+  uint32 position = 5;
 }
 message ReadEventsRequest {
   string board_id = 1;
@@ -1111,6 +1451,13 @@ message Issue {
   map<string, string> tenant_option_names = 26;
   // Selected options in catalog display order, including retained retired options.
   map<string, TenantSelectOptions> tenant_selected_options = 27;
+  // Present on the response to an intake form submission.
+  IssueTriageEntry triage_entry = 28;
+  // Stable workflow step identity. The base status remains in status for
+  // compatibility with status-only clients.
+  optional string workflow_step_id = 30;
+  // First entry into a started base status for the current work period.
+  optional uint64 started_at_ms = 29;
 }
 message CreateIssueRequest {
   string board_id = 1;
@@ -1126,6 +1473,7 @@ message CreateIssueRequest {
   optional string idempotency_key = 11;
   optional string tenant_type_id = 12;
   map<string, IssueField> tenant_fields = 13;
+  optional string workflow_step_id = 14;
 }
 message GetIssueRequest {
   string board_id = 1;
@@ -1158,6 +1506,7 @@ message IssuePatch {
   }
   map<string, IssueField> tenant_fields = 15;
   repeated string clear_tenant_fields = 16;
+  optional string workflow_step_id = 17;
 }
 message UpdateIssueRequest {
   string board_id = 1;
@@ -1192,6 +1541,8 @@ message TransferIssueRequest {
   string destination_board_id = 3;
   optional uint64 if_revision = 4;
   optional string idempotency_key = 5;
+  // Required when the destination cannot infer one compatible step.
+  optional string destination_step_id = 6;
 }
 message ResolveIssueLocationRequest {
   string board_id = 1;
@@ -1222,6 +1573,7 @@ message CloseIssueRequest {
   optional string duplicate_of = 4;
   optional uint64 if_revision = 5;
   optional string idempotency_key = 6;
+  optional string workflow_step_id = 7;
 }
 message ReopenIssueRequest {
   string board_id = 1;
@@ -1229,6 +1581,7 @@ message ReopenIssueRequest {
   IssueStatus status = 3;
   optional uint64 if_revision = 4;
   optional string idempotency_key = 5;
+  optional string workflow_step_id = 6;
 }
 message IssueFilter {
   IssueState state = 1;
@@ -1242,6 +1595,9 @@ message IssueFilter {
   map<string, IssueField> fields = 9;
   optional string tenant_type_id = 10;
   map<string, IssueField> tenant_fields = 11;
+  // Stable workflow step IDs. Retirement redirects may resolve an old ID to
+  // its replacement so saved filters keep their meaning.
+  repeated string workflow_step_ids = 12;
 }
 message ListIssuesRequest {
   string board_id = 1;
@@ -1255,6 +1611,46 @@ message ListIssuesRequest {
   optional string channel = 8;
   uint32 page_size = 9;
   optional string page_token = 10;
+}
+message GetBoardInsightsRequest {
+  string board_id = 1;
+  // Inclusive UTC calendar date, formatted as YYYY-MM-DD.
+  string start_date = 2;
+  // Exclusive UTC calendar date, formatted as YYYY-MM-DD.
+  string end_date = 3;
+}
+message InsightExcludedCounts {
+  uint64 missing_start = 1;
+  uint64 inconsistent_timestamps = 2;
+  uint64 reopened = 3;
+  uint64 not_planned = 4;
+  uint64 duplicate = 5;
+}
+message InsightIssue {
+  string id = 1;
+  uint64 number = 2;
+  string title = 3;
+  uint64 completed_at_ms = 4;
+  optional uint64 started_at_ms = 5;
+  optional uint64 cycle_time_ms = 6;
+  string exclusion_reason = 7;
+}
+message BoardInsights {
+  string board_id = 1;
+  string start_date = 2;
+  string end_date = 3;
+  uint64 start_at_ms = 4;
+  uint64 end_at_ms = 5;
+  uint64 throughput = 6;
+  optional uint64 median_cycle_time_ms = 7;
+  uint64 eligible_sample_size = 8;
+  InsightExcludedCounts excluded = 9;
+  uint64 excluded_count = 10;
+  repeated InsightIssue issues = 11;
+  optional uint64 last_processed_event_at_ms = 12;
+  bool complete = 13;
+  // Issues that left Done before the end of the range.
+  repeated InsightIssue excluded_completions = 14;
 }
 message SearchIssuesRequest {
   string board_id = 1;
@@ -1384,6 +1780,86 @@ message IssueColumn {
 message RepositoryBoard {
   repeated IssueColumn columns = 1;
   optional string next_page_token = 2;
+  // One entry per active workflow step. columns remains aggregated by base
+  // status so older clients keep their seven-column view.
+  repeated WorkflowColumn workflow_columns = 3;
+}
+
+message WorkflowColumn {
+  BoardWorkflowStep step = 1;
+  repeated Issue issues = 2;
+  uint64 total = 3;
+}
+
+message GetBoardWorkflowRequest {
+  string board_id = 1;
+}
+
+message BoardWorkflow {
+  uint64 revision = 1;
+  repeated BoardWorkflowStep steps = 2;
+  repeated BoardWorkflowDefault defaults = 3;
+  bool can_edit = 4;
+}
+
+message BoardWorkflowStep {
+  string id = 1;
+  string name = 2;
+  IssueStatus base_status = 3;
+  uint32 position = 4;
+  bool retired = 5;
+  optional string replacement_step_id = 6;
+  uint64 issue_count = 7;
+  uint64 rule_count = 8;
+  bool default_for_base = 9;
+}
+
+message BoardWorkflowDefault {
+  IssueStatus base_status = 1;
+  string step_id = 2;
+}
+
+message CreateBoardWorkflowStepRequest {
+  string board_id = 1;
+  uint64 if_revision = 2;
+  // Optional client-generated stable ID makes retries idempotent.
+  string step_id = 3;
+  string name = 4;
+  IssueStatus base_status = 5;
+  optional uint32 position = 6;
+  bool make_default = 7;
+}
+
+message UpdateBoardWorkflowStepRequest {
+  string board_id = 1;
+  string step_id = 2;
+  uint64 if_revision = 3;
+  optional string name = 4;
+  optional uint32 position = 5;
+  bool make_default = 6;
+}
+
+message RetireBoardWorkflowStepRequest {
+  string board_id = 1;
+  string step_id = 2;
+  uint64 if_revision = 3;
+  optional string replacement_step_id = 4;
+  uint64 confirmed_issue_count = 5;
+  uint64 confirmed_rule_count = 6;
+}
+
+message SetBoardWorkflowReferenceRequest {
+  string board_id = 1;
+  uint64 if_revision = 2;
+  string reference_id = 3;
+  string kind = 4;
+  string step_id = 5;
+}
+
+message ClearBoardWorkflowReferenceRequest {
+  string board_id = 1;
+  string reference_id = 2;
+  uint64 if_revision = 3;
 }
 enum IssueArtifactKind {
   ISSUE_ARTIFACT_KIND_UNSPECIFIED = 0;
@@ -1554,6 +2030,7 @@ message MultiSelectSwimlane {
 }
 message RepositoryPresentation {
   repeated IssueStatus hidden_columns = 1;
+  repeated string hidden_workflow_step_ids = 8;
   RepositorySwimlane swimlane = 2;
   // Omission preserves the default visibility of labels.
   optional bool show_labels = 3;
@@ -1675,6 +2152,78 @@ message ReadIssueNotificationsRequest {
   uint32 limit = 4;
 }
 
+message ReadInboxRequest {
+  string board_id = 1;
+  bool include_read = 2;
+  bool include_snoozed = 3;
+  bool include_dismissed = 4;
+  uint32 limit = 5;
+}
+
+message MarkInboxReadRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  // Acknowledge only attention through this recipient-local revision.
+  optional uint64 through_revision = 3;
+  // Optional optimistic-concurrency guard on the item's current revision.
+  optional uint64 if_revision = 4;
+}
+
+message DismissInboxItemRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  optional uint64 through_revision = 3;
+  optional uint64 if_revision = 4;
+}
+
+message SnoozeInboxItemRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  // Zero clears the snooze.
+  uint64 until_ms = 3;
+  optional uint64 if_revision = 4;
+}
+
+message SetInboxReminderRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  // Stable retry identity. When omitted, the server derives one from the
+  // issue and requested time.
+  optional string reminder_id = 3;
+  uint64 remind_at_ms = 4;
+}
+
+message InboxReason {
+  string kind = 1;
+  string source_id = 2;
+  string actor = 3;
+  optional string comment_id = 4;
+  string cursor = 5;
+  string preview = 6;
+  uint64 occurred_at_ms = 7;
+  uint64 revision = 8;
+}
+
+message InboxItem {
+  string issue_id = 1;
+  uint64 issue_number = 2;
+  string title = 3;
+  uint64 revision = 4;
+  bool unread = 5;
+  bool dismissed = 6;
+  optional uint64 snooze_until_ms = 7;
+  string preview = 8;
+  string link = 9;
+  string thread_id = 10;
+  optional string comment_id = 11;
+  repeated InboxReason reasons = 12;
+}
+
+message ReadInboxResponse {
+  uint64 unread_count = 1;
+  repeated InboxItem items = 2;
+}
+
 enum MetadataKind {
   METADATA_KIND_UNSPECIFIED = 0;
   METADATA_KIND_LABEL = 1;
@@ -1769,6 +2318,128 @@ message ListIssueWorkRequest {
 }
 message IssueWorkList {
   repeated LinkedIssueWork items = 1;
+}
+
+message GitHubWorkflowTarget {
+  IssueStatus base_status = 1;
+  optional string step_id = 2;
+}
+message GitHubAutomationRule {
+  string id = 1;
+  bool enabled = 2;
+  string integration_id = 3;
+  uint64 repository_id = 4;
+  string allowed_base_branch = 5;
+  uint32 required_approvals = 6;
+  GitHubWorkflowTarget draft_target = 7;
+  GitHubWorkflowTarget review_target = 8;
+  GitHubWorkflowTarget merge_target = 9;
+  uint64 revision = 10;
+}
+message GitHubAutomationRuleTargetReference {
+  string rule_id = 1;
+  string transition = 2;
+  IssueStatus base_status = 3;
+  optional string step_id = 4;
+}
+message GitHubIssueLink {
+  string issue_id = 1;
+  uint64 repository_id = 2;
+  uint64 pull_number = 3;
+  // closing or informational. Informational links never close an issue.
+  string role = 4;
+  bool confirmed = 5;
+  string confirmed_by = 6;
+  uint64 confirmed_at_ms = 7;
+  uint64 rule_version = 8;
+  uint64 revision = 9;
+}
+message GitHubPullRequestObservation {
+  uint64 repository_id = 1;
+  uint64 pull_number = 2;
+  string state = 3;
+  bool draft = 4;
+  bool merged = 5;
+  string base_branch = 6;
+  string head_sha = 7;
+  optional string merge_commit_sha = 8;
+  string trigger = 9;
+  uint64 updated_at_ms = 10;
+  string delivery_id = 11;
+}
+message GitHubAutomationAudit {
+  uint64 sequence = 1;
+  string issue_id = 2;
+  uint64 repository_id = 3;
+  uint64 pull_number = 4;
+  uint64 rule_version = 5;
+  string trigger = 6;
+  string outcome = 7;
+  string reason = 8;
+  optional IssueStatus previous_status = 9;
+  optional IssueStatus resulting_status = 10;
+  optional string step_id = 11;
+  string actor = 12;
+  string delivery_id = 13;
+  uint64 observed_at_ms = 14;
+  uint64 recorded_at_ms = 15;
+  optional string previous_step_id = 16;
+  optional string resulting_step_id = 17;
+}
+message GitHubAutomationNotification {
+  string id = 1;
+  string issue_id = 2;
+  string assignee = 3;
+  uint64 repository_id = 4;
+  uint64 pull_number = 5;
+  string reason = 6;
+  bool sent = 7;
+  uint64 created_at_ms = 8;
+}
+message GitHubPendingVerification {
+  uint64 repository_id = 1;
+  uint64 pull_number = 2;
+  string reason = 3;
+  string delivery_id = 4;
+  uint64 observed_at_ms = 5;
+}
+message GitHubAutomationSnapshot {
+  GitHubAutomationRule rule = 1;
+  repeated GitHubIssueLink links = 2;
+  repeated GitHubPullRequestObservation pull_requests = 3;
+  repeated GitHubPendingVerification pending_verifications = 4;
+  repeated GitHubAutomationAudit audits = 5;
+  repeated GitHubAutomationNotification notifications = 6;
+  repeated GitHubAutomationRuleTargetReference target_references = 7;
+}
+message GetGitHubAutomationRequest {
+  string board_id = 1;
+}
+message SaveGitHubAutomationRuleRequest {
+  string board_id = 1;
+  uint64 if_revision = 2;
+  GitHubAutomationRule rule = 3;
+}
+message SaveGitHubIssueLinkRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 repository_id = 3;
+  uint64 pull_number = 4;
+  uint64 if_revision = 5;
+  string role = 6;
+  bool confirmed = 7;
+}
+message RevokeGitHubIssueLinkRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 repository_id = 3;
+  uint64 pull_number = 4;
+  uint64 if_revision = 5;
+}
+message GitHubAutomationRevoked {}
+message ReevaluateGitHubAutomationRequest {
+  string board_id = 1;
+  optional string issue_id = 2;
 }
 
 message SuggestedField {
@@ -2055,6 +2726,18 @@ message IssueFormDefinition {
   optional string issue_type = 10;
   optional string milestone = 11;
   repeated IssueFormElement elements = 12;
+  IssueFormTriage triage = 13;
+}
+
+message IssueFormTriage {
+  bool enabled = 1;
+  repeated IssueFormTriageRule rules = 2;
+}
+
+message IssueFormTriageRule {
+  string id = 1;
+  string label = 2;
+  string reviewer = 3;
 }
 message ListIssueFormsRequest {
   string board_id = 1;
@@ -2088,6 +2771,225 @@ message SubmitIssueFormRequest {
   optional string title = 4;
   map<string, IssueFormAnswer> answers = 5;
   optional string idempotency_key = 6;
+}
+
+message IssueTriageEntry {
+  string id = 1;
+  string issue_id = 2;
+  uint64 revision = 3;
+  string form_id = 4;
+  uint64 form_revision = 5;
+  string submission_id = 6;
+  string rule_id = 7;
+  string requested_reviewer = 8;
+  string reviewer = 9;
+  string state = 10;
+  uint64 snoozed_until_ms = 11;
+  uint64 created_at_ms = 12;
+  uint64 updated_at_ms = 13;
+  IssueTriageDecision decision = 14;
+}
+
+message IssueTriageDecision {
+  string outcome = 1;
+  string classification = 2;
+  string assignee = 3;
+  string reason = 4;
+  string duplicate_of = 5;
+  string decided_by = 6;
+  uint64 decided_at_ms = 7;
+  uint64 issue_revision = 8;
+}
+
+message IssueTriageDecisionResult {
+  IssueTriageEntry entry = 1;
+  IssueTriageDecision decision = 2;
+  bool applied = 3;
+}
+
+message IssueTriageEntries {
+  repeated IssueTriageEntry entries = 1;
+}
+
+message ListBoardProjectsRequest {
+  string board_id = 1;
+}
+
+message GetBoardProjectRequest {
+  string board_id = 1;
+  string project_id = 2;
+}
+
+message CreateBoardProjectRequest {
+  string board_id = 1;
+  // Supply a stable bpr- identifier when retrying a creation.
+  optional string project_id = 2;
+  string name = 3;
+  string outcome = 4;
+  string lead_id = 5;
+  optional string start_date = 6;
+  optional string target_date = 7;
+}
+
+message ChangeBoardProjectRequest {
+  string board_id = 1;
+  string project_id = 2;
+  uint64 if_revision = 3;
+  oneof action {
+    ProjectDetails details = 4;
+    ProjectLinks link = 5;
+    ProjectIssueRef unlink = 6;
+    PostProjectHealth health_update = 7;
+    // active, completed or archived
+    string lifecycle = 8;
+    ProjectMilestone save_milestone = 9;
+    string remove_milestone = 10;
+  }
+}
+
+message ProjectDetails {
+  optional string name = 1;
+  optional string outcome = 2;
+  optional string lead_id = 3;
+  // Omit to keep a date, or send an empty string to clear it.
+  optional string start_date = 4;
+  optional string target_date = 5;
+}
+
+message ProjectLinks {
+  repeated ProjectIssueRef issues = 1;
+}
+
+message ProjectIssueRef {
+  string board_id = 1;
+  string issue_id = 2;
+  optional string planned_start_date = 3;
+  optional string planned_target_date = 4;
+}
+
+message PostProjectHealth {
+  string id = 1;
+  // on_track, at_risk or off_track
+  string health = 2;
+  string explanation = 3;
+  string occurred_on = 4;
+}
+
+message ProjectMilestone {
+  string id = 1;
+  string name = 2;
+  string date = 3;
+  uint32 position = 4;
+}
+
+message BoardProjects {
+  repeated BoardProject projects = 1;
+}
+
+message BoardProject {
+  string id = 1;
+  string home_board_id = 2;
+  uint64 revision = 3;
+  string name = 4;
+  string outcome = 5;
+  string lead_id = 6;
+  optional string start_date = 7;
+  optional string target_date = 8;
+  string lifecycle = 9;
+  bool can_edit = 10;
+  repeated ProjectMilestone milestones = 11;
+  repeated ProjectHealthUpdate health_updates = 12;
+  optional string latest_health_update_id = 13;
+  // Every row and count is scoped to issues the caller can read.
+  repeated ProjectMember members = 14;
+  ProjectProgress progress = 15;
+}
+
+message ProjectHealthUpdate {
+  string id = 1;
+  string author = 2;
+  string health = 3;
+  string explanation = 4;
+  string occurred_on = 5;
+  uint64 created_at_ms = 6;
+}
+
+message ProjectMember {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 number = 3;
+  string title = 4;
+  IssueStatus status = 5;
+  optional string workflow_step_id = 6;
+  optional string planned_start_date = 7;
+  optional string planned_target_date = 8;
+}
+
+message ProjectProgress {
+  string calculation_scope = 1;
+  uint32 visible_members = 2;
+  uint32 eligible_members = 3;
+  uint32 completed_members = 4;
+  optional uint32 percent_completed = 5;
+}
+
+message GetIssueTriageRequest {
+  string board_id = 1;
+  string issue_id = 2;
+}
+
+message ListIssueTriageRequest {
+  string board_id = 1;
+  // active, unassigned, snoozed, or all. Empty means active.
+  string view = 2;
+}
+
+message TakeIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  optional string idempotency_key = 4;
+}
+
+message ReassignIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  string reviewer = 4;
+  optional string idempotency_key = 5;
+}
+
+message AcceptIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  string classification = 4;
+  string assignee = 5;
+  optional string idempotency_key = 6;
+}
+
+message DeclineIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  string reason = 4;
+  optional string idempotency_key = 5;
+}
+
+message DuplicateIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  string target = 4;
+  optional string idempotency_key = 5;
+}
+
+message SnoozeIssueTriageRequest {
+  string board_id = 1;
+  string entry_id = 2;
+  uint64 if_revision = 3;
+  uint64 until_ms = 4;
+  optional string idempotency_key = 5;
 }
 
 message ListArtifactVersionsRequest {

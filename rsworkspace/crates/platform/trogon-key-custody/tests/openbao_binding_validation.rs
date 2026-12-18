@@ -11,13 +11,13 @@ use serde_json::json;
 use testcontainers_modules::testcontainers::{
     GenericImage, ImageExt,
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
 };
 use trogon_decider_nats::ensure_bucket;
 use trogon_decider_runtime::{CommandId, InMemoryStore};
 use trogon_key_management::{KeyCapability, KeyPurpose, KeyRef, KeyState, TenantId};
 use trogon_key_management_openbao::{ClientIdentity, MountError, no_redirect_client};
 use trogon_nats::test_support::JetStreamTestServer;
+use trogon_nats::test_support::StartTied;
 use trogonai_proto::platform::key_custody::v1alpha1 as pb;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
@@ -637,7 +637,7 @@ async fn real_openbao_validation_uses_the_exact_native_key() -> Result<(), Box<d
         .with_wait_for(WaitFor::message_on_stdout("Root Token:"))
         .with_env_var("BAO_DEV_ROOT_TOKEN_ID", "fixture-token")
         .with_cmd(["server", "-dev", "-dev-listen-address=0.0.0.0:8200"])
-        .start()
+        .start_tied()
         .await?;
     let endpoint = format!(
         "http://{}:{}",

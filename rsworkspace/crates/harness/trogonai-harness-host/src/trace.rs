@@ -233,9 +233,18 @@ impl Tracer {
 
     /// The next turn id, distinct for the life of this tracer.
     ///
-    /// Nothing about this counter needs a platform.
+    /// Nothing about this counter needs a platform. The counter starts over with the process, so
+    /// a turn that runs tools takes its number from [`Self::next_process_turn`], which says so.
     pub fn next_turn(&self) -> NonZeroU64 {
         next_id(&self.turns)
+    }
+
+    /// The next turn, numbered by this process alone.
+    ///
+    /// A restart that keeps the session id starts the count again, so the turn is marked as one
+    /// whose number a call's idempotency key cannot rely on.
+    pub fn next_process_turn(&self) -> trogonai_harness_types::SourcedTurn {
+        trogonai_harness_types::SourcedTurn::process(trogonai_harness_types::TurnId::new(self.next_turn().get()))
     }
 
     /// The next step id, distinct for the life of this tracer.

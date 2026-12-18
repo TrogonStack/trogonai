@@ -8,14 +8,15 @@ use trogon_sandbox_contract::{
 };
 
 use crate::constants::{COMPLETION_GRACE_SECONDS, COMPLETION_POLL_INTERVAL};
-use crate::inputs::command_inputs::{LogChunkOutput, PollCommandOutput, ReadLogsOutput, RunCommandOutput};
+use crate::inputs::command_inputs::{
+    CommandStreams, LogChunkOutput, PollCommandOutput, ReadLogsOutput, RunCommandOutput,
+};
 use crate::tool_error::ToolError;
 
 pub(super) fn completed_output(output: &CommandOutput) -> RunCommandOutput {
     RunCommandOutput::Completed {
         exit_code: output.exit_code,
-        stdout_base64: STANDARD.encode(&output.stdout),
-        stderr_base64: STANDARD.encode(&output.stderr),
+        output: CommandStreams::from_bytes(&output.stdout, &output.stderr),
     }
 }
 
@@ -62,8 +63,7 @@ pub(super) fn poll_output(response: PollCommandResponse) -> Result<PollCommandOu
         Polled::Running => PollCommandOutput::Running,
         Polled::Completed(output) => PollCommandOutput::Completed {
             exit_code: output.exit_code,
-            stdout_base64: STANDARD.encode(&output.stdout),
-            stderr_base64: STANDARD.encode(&output.stderr),
+            output: CommandStreams::from_bytes(&output.stdout, &output.stderr),
         },
         Polled::NotFound => PollCommandOutput::NotFound,
     })

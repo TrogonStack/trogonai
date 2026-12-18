@@ -269,14 +269,13 @@ jobs:
           COVERAGE_TOOLS: .coverage-tools/actions/coverage-report
           GH_TOKEN: ${{ github.token }}
 
-      - name: Coverage report and gate
+      - name: Coverage report
         uses: TrogonStack/github-actions/actions/coverage-report@ff564582a7aace69d2a6a6dea0cb91e2da158b28
         with:
           path: rsworkspace/coverage-bazel.xml
           source-root: rsworkspace
           # 95% is the target, not a gate yet: the full Bazel run measures far
           # more of the workspace than the old baseline did and sits below it.
-          # The diff checks below still stop pull requests from lowering it.
           threshold: 95
           fail: false
           # The per-file report for the whole workspace exceeds the size Actions
@@ -287,14 +286,28 @@ jobs:
           skip-diff-storage: ${{ steps.baseline.outputs.ready != 'true' }}
           diff-branch: main
           diff-storage: _xml_coverage_reports_bazel
-          # Pull requests are the gate. main only records its baseline, which the
-          # action stores only after the gate passes, so failing here once would
-          # keep main red until coverage returned to the stale baseline.
-          uncovered-statements-increase-failure: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'rust:coverage-baseline-reset') }}
-          new-uncovered-statements-failure: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'rust:coverage-baseline-reset') }}
-          coverage-rate-reduction-failure: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'rust:coverage-baseline-reset') }}
+          # The diff against main is shown, not enforced: its per-file rules
+          # fail on run-to-run noise, and the step below gates the changed lines.
+          uncovered-statements-increase-failure: false
+          new-uncovered-statements-failure: false
+          coverage-rate-reduction-failure: false
           togglable-report: true
           report-low-coverage-only: true
+
+      # The pull request gate: every Rust statement the pull request adds or
+      # rewrites must run under some test. It runs after the report so a
+      # failure still posts the comment. The whole-workspace comparison
+      # above cannot gate, because consecutive main runs already disagree by a
+      # few missed lines in files no commit between them touched (#3025), so
+      # the step fails only when one unchanged file loses more covered lines
+      # against main's stored report than that noise reaches (#3029). It also
+      # warns about changed Rust files the report does not contain.
+      # The rust:coverage-baseline-reset label turns failures into warnings.
+      - name: Gate changed lines
+        if: ${{ github.event_name == 'pull_request' }}
+        run: mise run --skip-tools github:workflows:ci-bazel:coverage-changed-lines
+        env:
+          COVERAGE_WAIVE: ${{ contains(github.event.pull_request.labels.*.name, 'rust:coverage-baseline-reset') }}
 
   fork-coverage:
     needs: verify
@@ -380,11 +393,14 @@ jobs:
     if: *full-pr
     uses: ./.github/workflows/ci-sandbox-ratchets.yml
 
+  journal-source-proof:
+    uses: ./.github/workflows/ci-journal-source-proof.yml
+
   result:
     # Branch rules require this job instead of verify, because a job named
     # verify also exists in other workflows and a cancelled run skips it.
     name: Bazel result
-    needs: [verify, coverage, fork-coverage, cargo, dylint, sandbox-conformance, sandbox-windows, sandbox-ratchets]
+    needs: [verify, coverage, fork-coverage, cargo, dylint, sandbox-conformance, sandbox-windows, sandbox-ratchets, journal-source-proof]
     if: ${{ always() }}
     # On a run without ci:full this loads every Bazel package and runs
     # actionlint, so it waits for a self-hosted slot rather than for the
@@ -425,18 +441,19 @@ jobs:
           SELECTED: 'true'
           JOB_RESULTS: >-
             ${{ needs.verify.result }}
+            ${{ needs['journal-source-proof'].result }}
             ${{ github.event_name != 'merge_group' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && needs['fork-coverage'].result || needs.coverage.result) || '' }}
             ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && format('{0} {1} {2} {3} {4}', needs.cargo.result, needs.dylint.result, needs.sandbox-conformance.result, needs.sandbox-windows.result, needs.sandbox-ratchets.result) || '' }}
         run: mise run --skip-tools github:workflows:ci-bazel:result
 
-      # Dylint is the one supplemental job every pull request runs, so it gates
-      # the fast path too. A skipped or cancelled run must fail, never pass.
+      # Supplemental verification gates the fast path too. A skipped or
+      # cancelled workflow must fail, never pass.
       - name: Check Dylint
         if: ${{ env.FULL_BAZEL != 'true' }}
         env:
           SELECTION_RESULT: success
           SELECTED: 'true'
-          JOB_RESULTS: ${{ needs.dylint.result }}
+          JOB_RESULTS: ${{ format('{0} {1}', needs.dylint.result, needs['journal-source-proof'].result) }}
         run: mise run --skip-tools github:workflows:ci-bazel:result
 
       # Self-hosted workspaces outlive the job, and nothing in this config is a

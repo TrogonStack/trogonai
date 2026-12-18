@@ -34,6 +34,8 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+nats-jwt-rs = { workspace = true }
+nkeys = { workspace = true }
 tempfile = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }

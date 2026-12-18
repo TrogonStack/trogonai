@@ -95,7 +95,7 @@ async fn serve(command: &mut Command, nats: &Nats) -> Boxed<(Child, WorkerId, Va
     let mut beats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Fly))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let child = command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

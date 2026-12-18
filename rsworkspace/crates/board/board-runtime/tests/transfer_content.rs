@@ -221,6 +221,7 @@ async fn a_legal_256_kib_non_ascii_form_upload_survives_an_independent_store_han
             input: Input::Upload,
             default: None,
         })],
+        triage: Default::default(),
     };
     let form = source.save_issue_form(A, &guest, 0, form).await?;
     let upload = Upload {

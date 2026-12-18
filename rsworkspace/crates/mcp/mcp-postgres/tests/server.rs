@@ -5,11 +5,9 @@ use mcp_postgres::{ConfigInput, Error, PermissionCheck, PermissionRequest, Query
 use rmcp::model::CallToolRequestParams;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
-use testcontainers_modules::{
-    postgres::Postgres,
-    testcontainers::{ImageExt, runners::AsyncRunner},
-};
+use testcontainers_modules::{postgres::Postgres, testcontainers::ImageExt};
 use tracing_subscriber::{Layer, layer::SubscriberExt};
+use trogon_nats::test_support::StartTied;
 #[derive(Clone, Default)]
 struct LogBuffer(Arc<Mutex<Vec<u8>>>);
 impl std::io::Write for LogBuffer {
@@ -39,7 +37,7 @@ impl PermissionCheck for Permissions {
 }
 #[tokio::test(flavor = "current_thread")]
 async fn mcp_errors_are_safe_and_audits_exclude_sql_parameters_and_rows() {
-    let container = Postgres::default().with_tag("18.3-alpine").start().await.unwrap();
+    let container = Postgres::default().with_tag("18.3-alpine").start_tied().await.unwrap();
     let dsn = format!(
         "postgres://postgres:postgres@{}:{}/postgres",
         container.get_host().await.unwrap(),

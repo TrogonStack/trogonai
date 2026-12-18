@@ -29,6 +29,6 @@ pub mod render;
 pub mod scan;
 
 pub use check::{Code, DocumentSummary, Finding, Options, Report, Severity, lint};
-pub use facts::{PackageManager, WorkspaceFacts};
+pub use facts::{PackageManager, SkillCatalogCut, WalkCut, WalkLimit, WorkspaceFacts};
 pub use gather::{GatherError, GatherLimits, gather, lint_workspace};
 pub use scan::{Document, DocumentKind};

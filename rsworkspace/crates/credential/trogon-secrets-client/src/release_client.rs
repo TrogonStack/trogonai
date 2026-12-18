@@ -63,14 +63,21 @@ where
         )
         .await
         .map_err(ReleaseError::from_request)?;
-        match response.result.ok_or(InvalidReleaseResponseError::MissingResult)? {
-            Outcome::Access(access) => ReleasedValue::open(
-                *access,
-                &requester,
-                self.config.service_xkey(),
-                self.clock.system_time(),
-            ),
-            Outcome::Failure(failure) => Err(ReleaseError::reported(*failure)?),
+        let outcome = response.result.ok_or(InvalidReleaseResponseError::MissingResult)?;
+        let now = self.clock.system_time();
+        match (outcome, release.static_version()) {
+            (Outcome::Access(access), None) => {
+                ReleasedValue::open(*access, &requester, self.config.service_xkey(), now)
+            }
+            (Outcome::VersionedStaticAccess(access), Some(requirement)) => {
+                let access = access
+                    .access
+                    .into_option()
+                    .ok_or(InvalidReleaseResponseError::UnexpectedStaticVersionAttestation)?;
+                ReleasedValue::open_static_version(access, &requester, self.config.service_xkey(), now, requirement)
+            }
+            (Outcome::Failure(failure), _) => Err(ReleaseError::reported(*failure)?),
+            _ => Err(InvalidReleaseResponseError::UnexpectedStaticVersionAttestation.into()),
         }
     }
 

@@ -198,7 +198,7 @@ fn validate_file_import_rules(definition: &v1::ConnectorDefinition) -> Result<()
     Ok(())
 }
 
-fn validate_publish(command: &v1::PublishConnectorRelease) -> Result<(), ConnectorReleaseDecideError> {
+pub(crate) fn validate_publish(command: &v1::PublishConnectorRelease) -> Result<(), ConnectorReleaseDecideError> {
     release_id(
         command
             .release_id

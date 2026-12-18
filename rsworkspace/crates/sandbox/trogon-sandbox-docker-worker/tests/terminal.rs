@@ -92,7 +92,7 @@ async fn pty_terminal_runs_a_shell_resizes_and_closes() -> TestResult {
     let mut frames = nats
         .subscribe(trogon_sandbox_protocol::subjects::terminal_output(&tid))
         .await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
 
     let open = TerminalOp::Open {
         cols: dim(100)?,
@@ -178,7 +178,7 @@ async fn a_command_that_exits_ends_the_terminal_with_its_code() -> TestResult {
     let mut frames = nats
         .subscribe(trogon_sandbox_protocol::subjects::terminal_output(&tid))
         .await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
 
     let open = TerminalOp::Open {
         cols: dim(80)?,

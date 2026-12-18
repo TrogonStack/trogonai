@@ -1,5 +1,21 @@
 use super::*;
 
+/// The grant that hands `record`'s lease back to a named request that found it
+/// already holding the name.
+fn existing_grant(record: &LeaseRecord) -> LeaseGranted {
+    LeaseGranted {
+        entity_id: None,
+        operation_id: None,
+        lease_id: record.lease_id.clone(),
+        provider: record.provider,
+        sandbox_id: record.sandbox_id.clone(),
+        evidence_subject: subjects::evidence_subject(&record.lease_id),
+        deadline: record.deadline,
+        created: LeaseCreation::Existing,
+        capabilities: Vec::new(),
+    }
+}
+
 impl BrokerCore {
     pub(in crate::core) async fn check_existing_guest(
         &self,
@@ -108,6 +124,9 @@ impl BrokerCore {
             .await
             .map_err(|error| LeaseResponse::Denied(backend(error)))?
             .ok_or_else(denied)?;
+        if lease_ended(&current, SystemTime::now()) {
+            return Err(key_lease_ended(current.lease_id));
+        }
         if !super::has_cpu_admission(&current)
             || !super::super::dispatch_transaction::same_assignment(record, &current)
             || current.spec != record.spec
@@ -118,11 +137,33 @@ impl BrokerCore {
         Ok(current)
     }
 
+    /// Hands a running lease back to a request for its name, after the checks
+    /// that make it a fit for this request. Preflight and the name claim both
+    /// find running holders, and both answer through here.
+    pub(super) async fn reconnect_running_holder(&self, req: &LeaseRequest, record: &LeaseRecord) -> LeaseResponse {
+        if let Err(denied) = self.check_existing_guest(req, record).await {
+            return denied;
+        }
+        let mut granted = existing_grant(record);
+        match self.entity_stamp_existing(req, &mut granted).await {
+            Ok(()) => LeaseResponse::Granted(granted),
+            Err(error) => LeaseResponse::Denied(error),
+        }
+    }
+
     pub(in crate::core) async fn reuse_attempt_response(
         &self,
         req: &LeaseRequest,
         record: LeaseRecord,
     ) -> LeaseResponse {
+        // A stopped attempt answers that its key is spent before any check on
+        // the request, so every retry of an ended lease gets the same answer.
+        if record.is_stopped() {
+            return key_lease_ended(record.lease_id);
+        }
+        if let Err(denied) = self.check_existing_guest(req, &record).await {
+            return denied;
+        }
         let Some(requirements) = req
             .required_capabilities
             .as_ref()
@@ -174,7 +215,6 @@ impl BrokerCore {
         let request_key = req.idempotency_key.clone();
         match self.idempotency.get_attempt(&req.tenant, &request_key).await {
             Ok(Some(record)) => {
-                self.check_existing_guest(req, &record).await?;
                 return Err(self.reuse_attempt_response(req, record).await);
             }
             Ok(None) => (),
@@ -262,10 +302,11 @@ impl BrokerCore {
 
         // Named-lease reconnect: if `name` already maps to a still-Running
         // lease, hand that lease back instead of creating a new one. A stale
-        // (not-found or not-Running) index entry falls through to normal
+        // (not-found, pending or ending) index entry falls through to normal
         // creation below, where it gets overwritten once the new lease is
         // granted; the snapshot-tag mechanism (not the active-lease store)
         // carries resumability across that gap.
+        let mut dormant_holder = None;
         if let Some(name) = &req.name {
             match self.resolve_named_lease(&req.tenant, name.as_str()).await {
                 Ok(Some(existing_lease_id)) => match self.active_leases.get(&existing_lease_id).await {
@@ -280,28 +321,27 @@ impl BrokerCore {
                             && record.lease_id == existing_lease_id
                             && !self.purge_pending(&existing_lease_id).await =>
                     {
-                        self.check_existing_guest(req, &record).await?;
                         info!(
                             tenant = %req.tenant,
                             name = %name,
                             lease_id = %existing_lease_id,
                             "named lease reconnect: returning existing running lease"
                         );
-                        let mut granted = LeaseGranted {
-                            entity_id: None,
-                            operation_id: None,
-                            lease_id: existing_lease_id,
-                            provider: record.provider,
-                            sandbox_id: record.sandbox_id.clone(),
-                            evidence_subject: subjects::evidence_subject(&record.lease_id),
-                            deadline: record.deadline,
-                            created: LeaseCreation::Existing,
-                            capabilities: Vec::new(),
-                        };
-                        if let Err(e) = self.entity_stamp_existing(req, &mut granted).await {
-                            return Err(LeaseResponse::Denied(e));
-                        }
-                        return Err(LeaseResponse::Granted(granted));
+                        return Err(self.reconnect_running_holder(req, &record).await);
+                    }
+                    // A paused or dormant holder keeps its name: the request
+                    // gets what a verb on it would, before any quota is taken,
+                    // unless it is a retry the idempotency cache answers below.
+                    Ok(Some(record))
+                        if matches!(
+                            record.status,
+                            LeaseStatus::Paused
+                                | LeaseStatus::Suspending
+                                | LeaseStatus::Suspended
+                                | LeaseStatus::Waking
+                        ) && !self.purge_pending(&existing_lease_id).await =>
+                    {
+                        dormant_holder = Some(record);
                     }
                     Ok(_) => {}
                     Err(e) => {
@@ -317,8 +357,10 @@ impl BrokerCore {
             }
 
             // A lease that turned snapshots off is never auto-captured, even
-            // under a name; it still reconnects by name while it runs.
-            if req.persistent.is_persistent()
+            // under a name; it still reconnects by name while it runs. A
+            // request a dormant holder answers creates nothing to persist.
+            if dormant_holder.is_none()
+                && req.persistent.is_persistent()
                 && req.spec.retention().snapshots == SnapshotCaptureAccess::Allowed
                 && matches!(req.spec.image(), SandboxImage::Registry { .. })
                 && req.spec.snapshot_out().is_none()
@@ -394,17 +436,19 @@ impl BrokerCore {
                     tenant = %req.tenant,
                     idempotency_key = %request_key_for_log(req),
                     lease_id = %cached.lease_id,
-                    "idempotent lease request: returning cached grant"
+                    "idempotent lease request: replaying the cached grant"
                 );
-                return Err(LeaseResponse::Granted(LeaseGranted {
-                    created: LeaseCreation::Existing,
-                    ..cached
-                }));
+                let response = self.replay_cached_grant(cached, &mut ctx.replayed).await;
+                return Err(response);
             }
             Ok(None) => {}
             Err(e) => {
                 warn!(error = %e, "idempotency store read error; proceeding without cache");
             }
+        }
+
+        if let Some(record) = dormant_holder {
+            return Err(LeaseResponse::Denied(self.named_holder_not_running(&record).await));
         }
 
         Ok(drive_records)

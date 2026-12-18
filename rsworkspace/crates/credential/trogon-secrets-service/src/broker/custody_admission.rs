@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::acquisition::Acquisition;
 use buffa_types::google::protobuf::Timestamp;
 use trogon_decider_runtime::{StreamAppend, StreamRead};
 use trogon_std::time::{EpochClock, SystemClock};
@@ -19,10 +20,9 @@ use trogonai_proto::connections::types::v1alpha1::{
     ConnectionRef, CredentialResourceParent, PrincipalId, ProjectResourceParent, credential_resource_parent,
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::secrets::broker::state::v1alpha1::Acquisition;
 use trogonai_proto::secrets::broker::state::v1alpha1::acquisition::Phase;
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquisitionAcceptance, AcquisitionRef, acquisition_method, acquisition_purpose,
+    AcquisitionEvidence, AcquisitionRef, acquisition_method, acquisition_purpose,
 };
 use trogonai_proto::secrets::credentials::state::v1alpha1::Credential;
 use trogonai_proto::secrets::credentials::v1alpha1::{
@@ -195,7 +195,7 @@ struct DispatchedAcquisition {
     reference: AcquisitionRef,
     tenant_id: NodeId,
     project: ProjectResourceParent,
-    acceptance: AcquisitionAcceptance,
+    acceptance: AcquisitionEvidence,
 }
 
 /// Production [`CustodyAdmission`] backed by the committed acquisition and
@@ -606,16 +606,12 @@ where
 fn validate_acceptance_shape(
     reference: &AcquisitionRef,
     project: &ProjectResourceParent,
-    acceptance: &AcquisitionAcceptance,
+    acceptance: &AcquisitionEvidence,
 ) -> Result<(), AdmissionError> {
     let use_ref = acceptance.r#use.as_option().ok_or_else(|| denied("use"))?;
     let (_, grant_ref) = use_target(use_ref)?;
     if grant_ref.resource_parent.as_option() != Some(project)
-        || acceptance
-            .granted_use
-            .as_option()
-            .and_then(|granted| granted.grant_ref.as_option())
-            != Some(grant_ref)
+        || super::admission::accepted_grant(acceptance, reference.tenant_id.as_option()) != Some(grant_ref)
     {
         return Err(denied("grant scope"));
     }
@@ -716,7 +712,7 @@ fn validate_oauth_metadata(
 
 fn original_caller(
     executor: &DurableExecutor,
-    acceptance: &AcquisitionAcceptance,
+    acceptance: &AcquisitionEvidence,
 ) -> Result<ReleaseCaller, AdmissionError> {
     let principal = acceptance
         .recipient

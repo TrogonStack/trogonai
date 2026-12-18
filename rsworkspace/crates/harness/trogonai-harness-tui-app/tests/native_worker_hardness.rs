@@ -26,10 +26,11 @@ use trogonai_harness_host::memory::SequentialEntropy;
 use trogonai_harness_host::{CancelToken, Clock, Tracer};
 use trogonai_harness_host_native::clock::{BlockingTimer, SystemClock};
 use trogonai_harness_session::durable_state::{DurableSessionPreferences, DurableSessionState};
-use trogonai_harness_session::event_log::{Event, HistoryTurnCommitted};
+use trogonai_harness_session::event_log::HistoryTurnCommitted;
 use trogonai_harness_session::latest_publish::HeldCommitWait;
 use trogonai_harness_session::layout::WorkspaceRoot;
-use trogonai_harness_session::log::{FailedTailDisposition, Options};
+use trogonai_harness_session::loaded_writable::SessionUpdate;
+use trogonai_harness_session::log::Options;
 use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::root::SessionsRoot;
@@ -95,6 +96,10 @@ fn managed_registry(profile: &Profile) -> Option<Value> {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_fresh_native_resume_registers_a_remembered_tool_before_its_first_call() {
     const TEST: &str = "a_fresh_native_resume_registers_a_remembered_tool_before_its_first_call";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -431,6 +436,10 @@ impl Drop for FirstReplyDelay {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_native_parent_observes_a_child_failure_and_can_finish_its_turn() {
     const TEST: &str = "a_native_parent_observes_a_child_failure_and_can_finish_its_turn";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -440,6 +449,10 @@ fn a_native_parent_observes_a_child_failure_and_can_finish_its_turn() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn parent_child_failure_observation_waits_for_a_valid_first_reply() {
     const TEST: &str = "parent_child_failure_observation_waits_for_a_valid_first_reply";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -498,6 +511,10 @@ fn child_failure_observation_case(test: &str, first_reply: FirstReply) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn cancelling_a_native_child_publishes_its_terminal_state_and_releases_the_parent() {
     const TEST: &str = "cancelling_a_native_child_publishes_its_terminal_state_and_releases_the_parent";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -557,6 +574,10 @@ fn cancelling_a_native_child_publishes_its_terminal_state_and_releases_the_paren
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_native_parent_reopen_recovers_a_child_interrupted_by_a_process_crash() {
     const TEST: &str = "a_native_parent_reopen_recovers_a_child_interrupted_by_a_process_crash";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -647,6 +668,10 @@ fn a_native_parent_reopen_recovers_a_child_interrupted_by_a_process_crash() {
         std_env_access,
         reason = "A test re-executes its own binary to run the shepherd half, and the parent marks that child through its process environment, so the marker can only be read from the real environment."
     )
+)]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
 )]
 fn failed_acceptance_retains_real_shepherd_panic_stderr() {
     const TEST: &str = "failed_acceptance_retains_real_shepherd_panic_stderr";
@@ -757,7 +782,7 @@ fn commit_wait_keeps_a_real_pty_producer_and_native_history_moving() {
         ready.send(accepted).unwrap();
         std::fs::File::from(slave).write_all(&[b'y'; 65536]).unwrap();
         block_on(session.append_event(
-            Event::HistoryTurnCommitted(HistoryTurnCommitted {
+            SessionUpdate::HistoryTurnCommitted(HistoryTurnCommitted {
                 conversation_language: Default::default(),
                 total_input_tokens: 0,
                 total_output_tokens: 0,
@@ -766,10 +791,8 @@ fn commit_wait_keeps_a_real_pty_producer_and_native_history_moving() {
                     "published after actual PTY output",
                 )))),
             }),
-            UnixMillis::new(2),
-            FailedTailDisposition::RetryExpectedTail,
-            &options,
-            &host,
+            2,
+            host.tracer,
         ))
         .expect("the actual native history publishes after output completes");
     });

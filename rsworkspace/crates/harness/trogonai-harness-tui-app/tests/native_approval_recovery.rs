@@ -20,6 +20,10 @@ use terminal_acceptance::{Profile, Provider, Reply};
 const DELEGATION_BUDGET: Duration = Duration::from_secs(30);
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen() {
     const TEST: &str = "a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -47,25 +51,16 @@ fn a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen() {
     first.submit("Save the root session.");
     first.until("MANAGED_SEED");
     let session = profile.only_session_id();
-    let session_id = trogonai_harness_types::SessionId::new(&session).unwrap();
     let session_root = profile.home().join(".trogonai-agent/sessions").join(&session);
-    let directory = trogonai_harness_host_native::open_private_dir(&session_root).unwrap();
-    let load_seed = || {
-        assert!(std::fs::metadata(session_root.join("events.jsonl")).unwrap().len() <= 1024 * 1024);
-        futures_executor::block_on(trogonai_harness_session::migration::load_schema_v3_read_only(
-            directory.as_ref(),
-            &session_id,
-        ))
-    };
-    let has_seed = |import: &trogonai_harness_session::migration::SchemaV3Import| {
-        import.state.history.turns().iter().any(|turn| {
+    let has_seed = |turns: &[trogonai_harness_types::HistoryTurn]| {
+        turns.iter().any(|turn| {
             turn.user().is_some_and(|user| user.text == "Save the root session.")
                 && turn.assistant_text() == Some("MANAGED_SEED")
         })
     };
     let seed_deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        if profile.committed_turn_count() >= 1 && load_seed().as_ref().is_ok_and(has_seed) {
+        if has_seed(&profile.saved_turns()) {
             break;
         }
         assert!(
@@ -77,9 +72,9 @@ fn a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen() {
     assert!(Instant::now() < seed_deadline);
     first.crash();
     let after_crash_started = Instant::now();
-    let after_crash = load_seed().expect("the committed seed remains readable after crash");
+    let after_crash = terminal_acceptance::saved_session_state(&session_root);
     assert!(
-        has_seed(&after_crash),
+        has_seed(after_crash.history.turns()),
         "the exact seed must remain in the authoritative committed prefix after crash"
     );
     assert!(after_crash_started.elapsed() < Duration::from_secs(5));
@@ -189,6 +184,10 @@ fn a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn an_interactive_managed_child_is_refused_without_answer_delivery_on_reopen() {
     const TEST: &str = "an_interactive_managed_child_is_refused_without_answer_delivery_on_reopen";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -275,6 +274,10 @@ fn committed(profile: &Profile, terminal: &AcceptancePty, count: usize) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_fresh_resume_retires_an_interrupted_approval_and_accepts_each_new_answer_once() {
     const TEST: &str = "a_fresh_resume_retires_an_interrupted_approval_and_accepts_each_new_answer_once";
     const COMMAND: &str = "printf 'once\\n' >> approval-recovery.executions; printf 'APPROVAL_%s\\n' 'RECOVERY_EFFECT'";

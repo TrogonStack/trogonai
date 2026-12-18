@@ -41,7 +41,14 @@ pub struct ConnectionAuthority {
 }
 
 impl ConnectionAuthority {
+    // Keep bulk listing and administrative receipts project-only.
     pub fn from_connection(connection: &Connection) -> Result<Self, ConnectionControlError> {
+        let authority = Self::from_state(connection)?;
+        authority.require_project_owner()?;
+        Ok(authority)
+    }
+
+    fn from_state(connection: &Connection) -> Result<Self, ConnectionControlError> {
         let resource_parent = connection
             .resource_parent
             .as_option()
@@ -52,13 +59,41 @@ impl ConnectionAuthority {
             .as_option()
             .cloned()
             .ok_or_else(|| ConnectionControlError::Internal("connection has no owner".to_owned()))?;
-        let authority = Self { resource_parent, owner };
-        authority.require_project_owner()?;
+        Ok(Self { resource_parent, owner })
+    }
+
+    pub(crate) fn require_owner(&self, context: &AdminContext) -> Result<(), ConnectionControlError> {
+        if let Some(types::connection_owner::Owner::Person(person)) = self.owner.owner.as_ref() {
+            if matches!(&context.namespace, AdminNamespace::Tenant(tenant) if !tenant.is_empty())
+                && !context.principal.is_empty()
+                && person
+                    .principal_id
+                    .as_option()
+                    .is_some_and(|id| id.value == context.principal)
+            {
+                return Ok(());
+            }
+            return Err(ConnectionControlError::PermissionDenied);
+        }
+        self.require_project_owner()
+    }
+
+    fn for_operation(
+        connection: &Connection,
+        context: &AdminContext,
+        action: ConnectionAction,
+    ) -> Result<Self, ConnectionControlError> {
+        let authority = Self::from_state(connection)?;
+        if matches!(authority.owner.owner, Some(types::connection_owner::Owner::Person(_)))
+            && !personal_oauth(connection, &authority.resource_parent, action)
+        {
+            return Err(ConnectionControlError::OwnerKindNotEnabled);
+        }
+        authority.require_owner(context)?;
         Ok(authority)
     }
 
-    /// Phase 1 enables only the project owner arm. The schema carries the
-    /// other arms, but policy rejects them until their rollout phase.
+    /// Use for project-scoped operations that do not accept personal accounts.
     pub fn require_project_owner(&self) -> Result<(), ConnectionControlError> {
         match self.owner.owner.as_ref() {
             Some(types::connection_owner::Owner::Project(project)) => {
@@ -75,6 +110,59 @@ impl ConnectionAuthority {
             None => Err(ConnectionControlError::Internal("connection owner is unset".to_owned())),
         }
     }
+}
+
+// The consent resolver verifies the catalog release and selects the ProviderApp.
+// Read those pins from the authoritative reservation, never from the caller.
+fn personal_oauth(connection: &Connection, parent: &types::ProjectResourceParent, action: ConnectionAction) -> bool {
+    let (Some(release), Some(app)) = (
+        connection.connector_release_ref.as_option(),
+        connection.provider_app_ref.as_option(),
+    ) else {
+        return false;
+    };
+    if release
+        .resource_parent
+        .as_option()
+        .and_then(|p| p.connector_id.as_option())
+        .is_none_or(|id| id.value.is_empty())
+        || release.release_id.as_option().is_none_or(|id| id.value.is_empty())
+        || release
+            .definition_digest
+            .as_option()
+            .is_none_or(|digest| digest.algorithm != "sha256" || digest.value.len() != 32)
+        || app.provider_app_id.as_option().is_none_or(|id| id.value.is_empty())
+    {
+        return false;
+    }
+    match app.resource_parent.as_option().and_then(|p| p.scope.as_ref()) {
+        Some(types::provider_app_parent::Scope::Platform(_)) => {}
+        Some(types::provider_app_parent::Scope::Project(project)) if project.as_ref() == parent => {}
+        _ => return false,
+    }
+    // No configuration exists until consent completes. A reservation can only
+    // be observed by its owner, never disconnected as an established grant.
+    if matches!(
+        connection.lifecycle.as_known(),
+        Some(connections_v1::ConnectionLifecycle::Pending | connections_v1::ConnectionLifecycle::Aborted)
+    ) {
+        return action == ConnectionAction::ReadStatus
+            && !connection.configuration.is_set()
+            && !connection.authorization.is_set();
+    }
+    let Some(config) = connection
+        .configuration
+        .as_option()
+        .and_then(|committed| committed.configuration.as_option())
+    else {
+        return false;
+    };
+    config.connector_release_ref.as_option() == Some(release)
+        && config.provider_app_ref.as_option() == Some(app)
+        && matches!(
+            config.authentication.as_option().and_then(|auth| auth.method.as_ref()),
+            Some(connections_v1::authentication::Method::OauthAuthorizationGrant(_))
+        )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1077,8 +1165,10 @@ where
         let connection_id = types::ConnectionId {
             value: record.claim.target.resource_id.clone(),
         };
-        self.load_authorized(context, ConnectionAction::ReadStatus, &parent, &connection_id)
-            .await?;
+        let (connection, _) = self.load_verified(&parent, &connection_id).await?;
+        let authority = ConnectionAuthority::from_connection(&connection)?;
+        self.authorizer
+            .authorize_owner(context, ConnectionAction::ReadStatus, &authority)?;
         let receipt = match record.claim.phase {
             AdminMutationPhase::Committed => {
                 let bytes = record.claim.response.ok_or_else(|| {
@@ -1169,7 +1259,7 @@ where
         connection_id: &types::ConnectionId,
     ) -> Result<(Connection, u64), ConnectionControlError> {
         let (connection, revision) = self.load_verified(parent, connection_id).await?;
-        let authority = ConnectionAuthority::from_connection(&connection)?;
+        let authority = ConnectionAuthority::for_operation(&connection, context, action)?;
         self.authorizer.authorize_owner(context, action, &authority)?;
         Ok((connection, revision))
     }

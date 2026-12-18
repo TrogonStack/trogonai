@@ -12,10 +12,10 @@ use futures::StreamExt;
 use std::sync::OnceLock;
 use testcontainers::{
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
     ContainerAsync, GenericImage, ImageExt,
 };
 use tokio::sync::watch;
+use trogon_nats::test_support::StartTied;
 
 const SKEW_MILLIS: i64 = 60_000;
 
@@ -45,7 +45,7 @@ async fn broker() -> anyhow::Result<(Option<ContainerAsync<GenericImage>>, Strin
         .with_exposed_port(4222.tcp())
         .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
         .with_cmd(["-js"])
-        .start()
+        .start_tied()
         .await?;
     let port = container.get_host_port_ipv4(4222).await?;
     Ok((Some(container), format!("nats://127.0.0.1:{port}")))

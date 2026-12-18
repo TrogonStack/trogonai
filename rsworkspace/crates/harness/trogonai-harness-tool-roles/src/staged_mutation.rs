@@ -32,6 +32,7 @@ use trogonai_harness_permissions::FileTargetPreparer;
 use trogonai_harness_text::FileChangePreview;
 use trogonai_harness_tooling::mutation::{MutationBinding, PrepareFailure};
 use trogonai_harness_tooling::mutation_change::MutationChange;
+use trogonai_harness_tooling::mutation_preimage::UNREADABLE_PREIMAGE;
 use trogonai_harness_tooling::mutation_prepare::{approved_change, prepared_mutation};
 use trogonai_harness_types::{ContentHash, SessionId, ToolCall};
 use trogonai_harness_workspace::WorkspaceRoot;
@@ -75,7 +76,11 @@ pub enum StagedMutationError {
     /// The invocation's deadline passed.
     #[error("the change did not finish in time")]
     Deadline,
-    /// The workspace no longer matches what was approved, or the host failed.
+    /// The workspace no longer matches what was previewed, so the approval
+    /// does not cover what a commit would now do.
+    #[error("the file changed since the preview; read it again before retrying")]
+    Stale,
+    /// The host failed.
     #[error("the change failed")]
     Failed,
 }
@@ -533,8 +538,10 @@ impl StagedChange {
     ///
     /// # Errors
     ///
-    /// Returns [`StagedMutationError::Failed`] when the target, its preimage,
-    /// or the contents it would get changed since the preview, and
+    /// Returns [`StagedMutationError::Stale`] when the target, its preimage,
+    /// or the contents it would get changed since the preview,
+    /// [`StagedMutationError::Refused`] when the target can no longer be read,
+    /// [`StagedMutationError::Failed`] when the host could not look, and
     /// [`StagedMutationError::Denied`] when the change was never approved,
     /// already started, or the tool changed since staging.
     ///
@@ -563,23 +570,7 @@ impl StagedChange {
         authority: &CapabilityAuthority,
         approver: MutationApprover,
     ) -> Result<StagedCommit, StagedMutationError> {
-        self.validate().await?;
-        let targets = trogonai_harness_permissions::authorize_prepared(self.proof.clone());
-        // Prepared again against the workspace as it now stands: a change
-        // that no longer applies, such as an edit whose `old_string` another
-        // writer removed, is refused in the words the native preparation gives.
-        let (_, current) = change_against(Arc::clone(&self.workspace.directories), self.input.clone(), targets).await?;
-        let current = current.map_err(|error| match error {
-            trogonai_harness_tooling::mutation::PrepareFailure::Refused(reason) => {
-                StagedMutationError::Refused(reason.to_string())
-            }
-            trogonai_harness_tooling::mutation::PrepareFailure::Host(_) => StagedMutationError::Failed,
-        })?;
-        // The workspace no longer matches what was approved: the change
-        // fails, as the native commit's stale preimage does.
-        if current.preimage() != self.change.preimage() || current.after_content() != self.change.after_content() {
-            return Err(StagedMutationError::Failed);
-        }
+        self.ensure_unchanged().await?;
         let approval = Arc::new(self.component_approval(approver)?);
         let context = HostToolCallContext {
             cancel: self.invocation.cancel_token(),
@@ -591,6 +582,37 @@ impl StagedChange {
             context,
             invocation: Arc::clone(&self.invocation),
         })
+    }
+
+    /// Whether the workspace still holds what the change was previewed
+    /// against.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StagedMutationError::Stale`] when the target, its preimage,
+    /// or the contents the change would now get differ from the preview.
+    async fn ensure_unchanged(&self) -> Result<(), StagedMutationError> {
+        self.validate().await?;
+        let targets = trogonai_harness_permissions::authorize_prepared(self.proof.clone());
+        // Prepared again against the workspace as it now stands. The same input
+        // prepared when it was staged, so a refusal now, such as an edit whose
+        // `old_string` another writer removed, means the file changed. A file
+        // that cannot be read is the exception: permission to read it can go
+        // while its contents stay, so it keeps the native wording.
+        let (_, current) = change_against(Arc::clone(&self.workspace.directories), self.input.clone(), targets).await?;
+        let current = current.map_err(|error| match error {
+            trogonai_harness_tooling::mutation::PrepareFailure::Refused(refusal)
+                if refusal.message() == UNREADABLE_PREIMAGE =>
+            {
+                StagedMutationError::Refused(refusal.message().to_owned())
+            }
+            trogonai_harness_tooling::mutation::PrepareFailure::Refused(_) => StagedMutationError::Stale,
+            trogonai_harness_tooling::mutation::PrepareFailure::Host(_) => StagedMutationError::Failed,
+        })?;
+        if current.preimage() != self.change.preimage() || current.after_content() != self.change.after_content() {
+            return Err(StagedMutationError::Stale);
+        }
+        Ok(())
     }
 
     fn revalidate(&self, admission: &(impl MutationAdmission + ?Sized)) -> Result<(), StagedMutationError> {
@@ -610,12 +632,19 @@ impl StagedChange {
         let root = WorkspaceRoot::new(self.workspace.root.clone()).map_err(|_| StagedMutationError::Denied)?;
         let current = target_proof(Arc::clone(&self.workspace.directories), root, self.input.clone())
             .await?
-            .map_err(|_| StagedMutationError::Denied)?;
+            .map_err(|error| match error {
+                // The path resolved when it was staged, so a walk that can no
+                // longer reach it, such as after a delete, is stale too.
+                ResolutionError::NotFound | ResolutionError::NotDirectory | ResolutionError::StateChanged => {
+                    StagedMutationError::Stale
+                }
+                _ => StagedMutationError::Denied,
+            })?;
         // The target is still admissible but no longer the one approved, such
         // as a file created or replaced since the preview: the change fails as
         // stale rather than being refused.
         if current != self.proof {
-            return Err(StagedMutationError::Failed);
+            return Err(StagedMutationError::Stale);
         }
         Ok(())
     }
@@ -947,10 +976,68 @@ fn not_applied(error: StagedMutationError) -> ToolError {
     }
 }
 
+/// A component failed before it had a write accepted for staging, so it wrote
+/// nothing. Keeps its own error text; a denial or cancellation is already a
+/// definite answer and passes through.
+fn component_not_applied(error: ToolError) -> ToolError {
+    match error {
+        ToolError::Failed(message) => ToolError::Failed(format!("file mutation not applied: {message}")),
+        error => error,
+    }
+}
+
+/// A component that created the approved directory chain before failing wrote
+/// no file, but the directories it made are still there: say so, so a retry or
+/// a person looking at the tree is not surprised by them.
+///
+/// Every outcome that carries text for the model says it, a failure and a
+/// denial alike. A cancellation has no text to add to: the one who cancelled
+/// knows, and the model is only told that the call was cancelled.
+fn left_directory(failure: ToolError, approval: &ComponentMutationApproval) -> ToolError {
+    let Some(directory) = approval.created_directory().filter(|_| approval.directory_created()) else {
+        return failure;
+    };
+    let note = |message: String| format!("{message}; the directory {directory} was created and still exists");
+    match failure {
+        ToolError::Failed(message) => ToolError::Failed(note(message)),
+        ToolError::Denied(message) => ToolError::Denied(note(message)),
+        failure => failure,
+    }
+}
+
 fn indeterminate(error: impl std::fmt::Display) -> ToolError {
     ToolError::Failed(format!(
         "file mutation outcome is indeterminate: {error}; inspect target before a new call"
     ))
+}
+
+impl StagedFileMutation {
+    /// Whether the file changed after the commit started, which is why a
+    /// component that never staged a write failed.
+    ///
+    /// It is the file changing when the component's staging was refused over
+    /// it, or when the preview no longer holds now (an edit whose `old_string`
+    /// was removed fails in the component before it stages anything).
+    async fn changed_since_preview(&self, started: &StagedCommit) -> bool {
+        if started.approval().refused_changed() {
+            return true;
+        }
+        // The approval lets the component make the missing directory chain, so
+        // once it has, the walk no longer matches the preview by that alone.
+        // That is not a change by anyone else, and calling it one would hide
+        // the component's own denial or failure behind "the file changed".
+        if started.approval().directory_created() {
+            return false;
+        }
+        // Taken out for the walk, as `commit` does, so no borrow is held
+        // across it. The change is consumed, so nothing else reads it here.
+        let Some(staged) = self.staged.borrow_mut().take() else {
+            return false;
+        };
+        let changed = matches!(staged.ensure_unchanged().await, Err(StagedMutationError::Stale));
+        *self.staged.borrow_mut() = Some(staged);
+        changed
+    }
 }
 
 #[async_trait(?Send)]
@@ -1016,6 +1103,20 @@ impl RetainedFileMutation for StagedFileMutation {
         let outcome = match futures_util::future::select(run, cancelled).await {
             futures_util::future::Either::Left((outcome, _)) => outcome,
             futures_util::future::Either::Right(((), _)) => return Err(ToolError::Cancelled),
+        };
+        // A component reaches the file only through a write accepted for
+        // staging, so one that failed without any wrote nothing: a definite
+        // failure, not an indeterminate outcome.
+        let outcome = match outcome {
+            Err(error) if !started.approval().write_staged() => {
+                let failure = if self.changed_since_preview(&started).await {
+                    not_applied(StagedMutationError::Stale)
+                } else {
+                    component_not_applied(crate::tool_adapter::tool_error(error))
+                };
+                return Err(left_directory(failure, &started.approval()));
+            }
+            outcome => outcome,
         };
         started.still_live(&self.authority).map_err(indeterminate)?;
         match outcome {

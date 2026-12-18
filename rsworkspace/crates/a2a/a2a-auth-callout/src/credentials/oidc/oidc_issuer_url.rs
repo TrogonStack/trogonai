@@ -37,8 +37,9 @@ impl OidcIssuerUrl {
         &self.0
     }
 
-    #[cfg(test)]
-    pub(super) fn loopback_for_test(raw: impl Into<String>) -> Self {
+    /// A plain-HTTP loopback issuer, so tests can serve discovery and keys from a local fake IdP.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn loopback_for_test(raw: impl Into<String>) -> Self {
         let raw = raw.into();
         let parsed = reqwest::Url::parse(&raw).unwrap();
         assert_eq!(parsed.scheme(), "http");

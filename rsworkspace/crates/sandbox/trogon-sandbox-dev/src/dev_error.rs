@@ -58,6 +58,12 @@ pub enum DevError {
     BrokerRefused,
     #[error("broker failed tenant limits during startup")]
     BrokerBackend,
+    #[error("subscribe to worker heartbeats: {0}")]
+    WorkerSubscribe(#[source] async_nats::SubscribeError),
+    #[error("no worker published a heartbeat within {timeout:?}, so no worker is ready to take a lease")]
+    WorkerDeadline { timeout: Duration },
+    #[error("the NATS connection closed while waiting for the worker's first heartbeat")]
+    WorkerHeartbeatsClosed,
     #[error("{name} exited ({status}) before the stack was ready")]
     ExitedDuringStartup { name: &'static str, status: String },
 }

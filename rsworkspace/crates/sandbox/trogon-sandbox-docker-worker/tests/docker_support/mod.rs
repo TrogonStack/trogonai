@@ -3,6 +3,10 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+use bollard::container::ListCheckpointsOptions;
+use bollard::models::ContainerCreateBody;
+use bollard::query_parameters::CreateContainerOptions;
 use trogon_sandbox_contract::PollCommandResponse;
 
 use trogon_nats::test_support::JetStreamTestServer;
@@ -12,12 +16,42 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_docker_worker::adapter::{self, DockerWorkerProvider};
 use trogon_sandbox_docker_worker::digest_cache::DigestCache;
-use trogon_sandbox_providers::LocalDockerProvider;
+use trogon_sandbox_providers::{BollardEngine, DOCKER_LABEL_OWNER, DockerEngine, LocalDockerProvider};
 use trogon_sandbox_volumes::VolumeRegion;
 
 pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 pub const ALPINE_IMAGE: &str = "alpine:3.20";
+/// The tag `devops/docker/images/trogon-sandbox-egress-proxy/Dockerfile` documents building.
+pub const EGRESS_PROXY_IMAGE: &str = "trogon-sandbox-egress-proxy:dev";
+
+/// Whether live checkpoint tests can run here. Podman's Docker-compatible API has no container checkpoint
+/// endpoint, so this reports the skip and returns `false`. An engine that serves the endpoint returns `true`
+/// whatever it answers, so its failures still fail the test.
+pub async fn engine_has_checkpoint_endpoint() -> TestResult<bool> {
+    let engine = BollardEngine::connect()?;
+    engine.ensure_image(ALPINE_IMAGE).await?;
+    // Docker also answers 404 for a container it does not have, so ask about one that exists.
+    let body = ContainerCreateBody {
+        image: Some(ALPINE_IMAGE.to_string()),
+        ..Default::default()
+    };
+    let container = engine
+        .client()
+        .create_container(None::<CreateContainerOptions>, body)
+        .await?
+        .id;
+    let listed = engine
+        .client()
+        .list_checkpoints(&container, None::<ListCheckpointsOptions>)
+        .await;
+    engine.remove(&container).await?;
+    if let Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) = listed {
+        eprintln!("skipped: this engine has no container checkpoint endpoint, as with Podman's Docker-compatible API");
+        return Ok(false);
+    }
+    Ok(true)
+}
 
 /// A fresh identifier in the ULID shape.
 pub fn fresh_id() -> String {
@@ -116,6 +150,43 @@ pub struct Rig {
     pub server: JetStreamTestServer,
 }
 
+/// Removes every container this rig's provider labelled, so a test that fails or panics before its own cleanup,
+/// or leaves containers in the warm pool, does not leave them running on the shared engine. Kills first: rootless
+/// Podman's forced removal waits out the stop timeout of a process that ignores SIGTERM (#2840). A pass that found
+/// containers lists again, because a lease or warm-pool start that was in flight can land after the first listing.
+impl Drop for Rig {
+    fn drop(&mut self) {
+        const PASSES: usize = 3;
+        let Some(owner) = self.provider.inner.owner() else {
+            return;
+        };
+        let filter = format!("label={DOCKER_LABEL_OWNER}={owner}");
+        for pass in 0..PASSES {
+            let Ok(listed) = std::process::Command::new("docker")
+                .args(["ps", "-aq", "--filter", &filter])
+                .output()
+            else {
+                return;
+            };
+            let ids = String::from_utf8_lossy(&listed.stdout);
+            if ids.trim().is_empty() {
+                return;
+            }
+            for verb in [["kill"].as_slice(), &["rm", "-f"]] {
+                let _ = std::process::Command::new("docker")
+                    .args(verb)
+                    .args(ids.split_whitespace())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+            if pass + 1 < PASSES {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
+    }
+}
+
 impl std::ops::Deref for Rig {
     type Target = DockerWorkerProvider;
 
@@ -134,8 +205,11 @@ async fn start_nats() -> JetStreamTestServer {
 pub async fn build_provider(worker: &str) -> TestResult<Rig> {
     let server = start_nats().await;
     let nats_url = server.address().to_string();
-    let inner = LocalDockerProvider::with_default_engine("sandbox-egress-proxyd:dev".to_string())?
+    let inner = LocalDockerProvider::with_default_engine(EGRESS_PROXY_IMAGE.to_string())?
         .with_owner(format!("command-test-{}", fresh_id()));
+    // The worker binary probes CPU limit support once at startup, before it serves a lease; do the same here so the
+    // probe does not run inside the first lease and shift the timing the tests sample against.
+    inner.engine().enforces_cpu_limit().await?;
     let provider = DockerWorkerProvider::new(
         inner,
         ALPINE_IMAGE.to_string(),
@@ -173,4 +247,77 @@ pub async fn wait_completed(
         }
     };
     Ok(tokio::time::timeout(std::time::Duration::from_secs(seconds), wait).await??)
+}
+
+/// Polls `probe` every 100 ms until it reports `Ok(value)`, and fails once `limit` passes. A probe that has not seen
+/// the state yet returns `Err(observation)`; the failure names the `step` and the last observation, so a run says what
+/// it was waiting for and what it saw instead of a bare `deadline has elapsed`. A probe that errors fails at once.
+pub async fn wait_until<T, Fut>(step: &str, limit: std::time::Duration, mut probe: impl FnMut() -> Fut) -> TestResult<T>
+where
+    Fut: std::future::Future<Output = TestResult<Result<T, String>>>,
+{
+    let deadline = tokio::time::Instant::now() + limit;
+    loop {
+        let observation = match probe().await? {
+            Ok(value) => return Ok(value),
+            Err(observation) => observation,
+        };
+        if tokio::time::Instant::now() >= deadline {
+            return Err(format!("{step} did not happen within {limit:?}; last saw: {observation}").into());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+/// Counts the processes in the lease's container whose command line matches the `grep` pattern `cmdline_pattern`.
+/// Each call is one exec, so it takes as long as the engine takes to run one: on a loaded rootless Podman engine an
+/// exec's first output arrived up to 44 s after creation (#3123), and a shorter timeout failed the count, not the test.
+pub async fn count_processes(
+    provider: &DockerWorkerProvider,
+    lease_id: &LeaseId,
+    cmdline_pattern: &str,
+) -> TestResult<usize> {
+    let output = provider
+        .run_command_for_lease(
+            lease_id,
+            vec![
+                "sh".to_string(),
+                "-c".to_string(),
+                "for c in /proc/[0-9]*/cmdline; do tr '\\0' ' ' < $c 2>/dev/null; echo; done | grep -c \"$0\"; true"
+                    .to_string(),
+                cmdline_pattern.to_string(),
+            ],
+            None,
+            &trogon_sandbox_contract::CommandEnv::default(),
+            60,
+            None,
+            trogon_sandbox_contract::StreamedOutput::Disabled,
+            usize::MAX,
+        )
+        .await?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(text.trim().parse()?)
+}
+
+/// Waits until exactly `expected` processes in the lease's container match `cmdline_pattern`, within `limit`.
+pub async fn wait_for_process_count(
+    provider: &DockerWorkerProvider,
+    lease_id: &LeaseId,
+    cmdline_pattern: &str,
+    expected: usize,
+    limit: std::time::Duration,
+) -> TestResult {
+    wait_until(
+        &format!("{expected} process(es) matching {cmdline_pattern:?} in the container"),
+        limit,
+        || async {
+            let seen = count_processes(provider, lease_id, cmdline_pattern).await?;
+            Ok(if seen == expected {
+                Ok(())
+            } else {
+                Err(format!("{seen} process(es)"))
+            })
+        },
+    )
+    .await
 }

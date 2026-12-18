@@ -12,6 +12,10 @@ use trogon_std::env::{ReadEnv, SystemEnv};
 struct Args {
     #[arg(long, env = "TROGON_SANDBOX_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     nats_url: String,
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "TROGON_SANDBOX_NATS_CREDS_FILE")]
+    nats_creds_file: Option<std::path::PathBuf>,
     #[arg(long, env = "TROGON_SANDBOX_CELESTO_TEMPLATE", default_value = "scratch")]
     template: String,
     #[arg(long, env = "TROGON_SANDBOX_CELESTO_TEMPLATE_VERSION")]
@@ -47,7 +51,7 @@ async fn main() -> anyhow::Result<()> {
         worker_id: args.worker_id.map(WorkerId::new).transpose()?,
     };
     let _guards = bootstrap("trogon-sandbox-celesto-worker", CELESTO_WORKER, &args.observability)?;
-    let client = nats_connect::connect(&args.nats_url)
+    let client = nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref())
         .await
         .context("connecting to NATS")?;
     let health = args.observability.health().clone();

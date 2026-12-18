@@ -15,8 +15,8 @@ use crate::broker::store::CustodyStore;
 use crate::broker::{BrokerStores, NativeBrokerPorts};
 use crate::broker_material::{
     AdmittedOAuthMaterial, AdmittedOAuthMaterialError, BrokerMaterialError, ClientAuthenticationSource,
-    CustodyRefreshDispatch, PinnedDiscoveryEndpoints, SecretStoreTokenSetRotation, StoreTokenSetCandidate,
-    StoredOAuthMaterial, ValidityPolicy, broker_refusal,
+    CustodyRefreshDispatch, OAuthRefreshManager, PinnedDiscoveryEndpoints, SecretStoreTokenSetRotation,
+    StoreTokenSetCandidate, StoredOAuthMaterial, ValidityPolicy, broker_refusal,
 };
 use crate::broker_token_envelope::{KsmTokenSetEnvelope, TokenSetKeySeriesSource, TokenSetKsm};
 use crate::provider_grants::{ProviderGrantEffects, ProviderHttp};
@@ -43,6 +43,7 @@ pub struct NativeStoredOAuthStartupInputs<R, T, A, H> {
 }
 
 struct NativeStoredOAuthMaterial<S, K, A, H, P> {
+    manager: OAuthRefreshManager,
     readers: ConnectorCustodyReaders,
     custody: CustodyStore,
     key_policy: Arc<P>,
@@ -81,6 +82,7 @@ impl ConnectorAuthorities {
             inputs.envelope.clone(),
         )?);
         let material = NativeStoredOAuthMaterial {
+            manager: OAuthRefreshManager::default(),
             readers,
             custody: stores.custody,
             key_policy: Arc::clone(&key_policy),
@@ -163,6 +165,8 @@ where
             StoreTokenSetCandidate::new(inputs.token_sets.clone(), inputs.envelope.clone()),
         )
         .with_operation_writer(self.custody.clone());
-        AdmittedOAuthMaterial::new(read, refresh).acquire(request).await
+        AdmittedOAuthMaterial::with_manager(read, refresh, self.manager.clone())
+            .acquire(request)
+            .await
     }
 }

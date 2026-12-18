@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use async_nats::HeaderMap;
 use bytes::Bytes;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use trogon_nats::PublishClient;
 use trogon_sandbox_contract::{CapabilitySupport, ProviderKind, WorkerHeartbeat, WorkerId};
@@ -21,6 +22,9 @@ use crate::subjects;
 ///
 /// Every worker on this loop receives through the verified subscription path, which tracks
 /// lease epochs, so the loop stamps `supports_lease_epoch` itself and `build` need not.
+///
+/// The returned handle finishes once `cancel` has fired and the loop has stopped, for a caller
+/// that must wait for the teardown.
 pub fn spawn_heartbeat_loop<C, F, Fut>(
     client: C,
     provider_kind: ProviderKind,
@@ -28,7 +32,8 @@ pub fn spawn_heartbeat_loop<C, F, Fut>(
     interval: Duration,
     cancel: CancellationToken,
     build: F,
-) where
+) -> JoinHandle<()>
+where
     C: PublishClient,
     F: Fn() -> Fut + Send + 'static,
     Fut: Future<Output = WorkerHeartbeat> + Send,
@@ -56,5 +61,5 @@ pub fn spawn_heartbeat_loop<C, F, Fut>(
                 _ = cancel.cancelled() => break,
             }
         }
-    });
+    })
 }

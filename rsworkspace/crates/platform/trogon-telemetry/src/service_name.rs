@@ -11,6 +11,7 @@ pub enum ServiceName {
     McpNatsServer,
     TrogonGateway,
     TrogonProviderGateway,
+    TrogonAiLlmGateway,
     TrogonSourceDiscord,
     TrogonSourceGithub,
     TrogonSourceGitlab,
@@ -23,6 +24,7 @@ pub enum ServiceName {
     ChannelDownloaderTelegram,
     ChannelDownloaderDiscord,
     ChannelDownloaderSlack,
+    T3CodeScheduler,
     TrogonDeciderNatsServer,
     TrogonEgressProxy,
 }
@@ -38,6 +40,7 @@ impl ServiceName {
             Self::McpNatsServer => "mcp-nats-server",
             Self::TrogonGateway => "trogonai-gateway",
             Self::TrogonProviderGateway => "trogon-provider-gateway",
+            Self::TrogonAiLlmGateway => "trogonai-llm-gateway",
             Self::TrogonSourceDiscord => "trogon-source-discord",
             Self::TrogonSourceGithub => "trogon-source-github",
             Self::TrogonSourceGitlab => "trogon-source-gitlab",
@@ -50,6 +53,7 @@ impl ServiceName {
             Self::ChannelDownloaderTelegram => "channel-downloader-telegram",
             Self::ChannelDownloaderDiscord => "channel-downloader-discord",
             Self::ChannelDownloaderSlack => "channel-downloader-slack",
+            Self::T3CodeScheduler => "t3code-scheduler",
             Self::TrogonDeciderNatsServer => "trogon-decider-nats-server",
             Self::TrogonEgressProxy => "trogon-egress-proxy",
         }

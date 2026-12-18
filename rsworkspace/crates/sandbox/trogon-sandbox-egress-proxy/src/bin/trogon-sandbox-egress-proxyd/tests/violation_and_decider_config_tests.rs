@@ -38,8 +38,33 @@ fn violation_events_config_parses_when_both_vars_set() -> TestResult {
         config.violation_events,
         Some(ViolationEventsConfig {
             nats_url: "nats://localhost:4222".to_string(),
+            nats_creds_file: None,
             lease_id: LeaseId::new("lease-1"),
         })
+    );
+    Ok(())
+}
+
+#[test]
+fn the_nats_creds_files_are_read_for_the_broker_and_the_violation_events() -> TestResult {
+    let get_env = env_map(&[
+        (POLICY_FILE_ENV_VAR, "/policy.json"),
+        (CREDENTIAL_BROKER_NATS_URL_ENV_VAR, "nats://broker:4222"),
+        (CREDENTIAL_BROKER_TENANT_ID_ENV_VAR, "tenant-1"),
+        (CREDENTIAL_BROKER_NATS_CREDS_FILE_ENV_VAR, "/creds/broker.creds"),
+        (VIOLATION_NATS_URL_ENV_VAR, "nats://localhost:4222"),
+        (VIOLATION_LEASE_ID_ENV_VAR, "lease-1"),
+        (VIOLATION_NATS_CREDS_FILE_ENV_VAR, "/creds/violation.creds"),
+    ]);
+    let read_file = file_map(&[("/policy.json", r#""allow_all""#)]);
+    let config = load_config(get_env, read_file)?;
+    assert_eq!(
+        config.credential_broker.and_then(|broker| broker.nats_creds_file),
+        Some(std::path::PathBuf::from("/creds/broker.creds"))
+    );
+    assert_eq!(
+        config.violation_events.and_then(|events| events.nats_creds_file),
+        Some(std::path::PathBuf::from("/creds/violation.creds"))
     );
     Ok(())
 }

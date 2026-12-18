@@ -55,6 +55,10 @@ impl McpSession {
         Ok(self.client.call_tool(params).await?)
     }
 
+    pub(crate) async fn tools(&self) -> Result<Vec<rmcp::model::Tool>, Box<dyn std::error::Error>> {
+        Ok(self.client.list_all_tools().await?)
+    }
+
     pub(crate) async fn tool_names(&self) -> Result<Vec<String>, Box<dyn std::error::Error>> {
         let tools = self.client.list_all_tools().await?;
         Ok(tools.into_iter().map(|tool| tool.name.to_string()).collect())

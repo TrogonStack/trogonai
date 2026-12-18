@@ -15,16 +15,21 @@ pub(crate) use constants::PERMISSIONS_FILE_BYTE_LIMIT;
 use trogonai_harness_agent::startup_state::RunRoute;
 use trogonai_harness_contracts::permission::PermissionMode;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum AskOptionsError {
-    /// A flag was repeated, conflicted with another, or an unknown `-`
-    /// argument was given.
+    /// A flag was repeated, conflicted with another, had a bad value, or an
+    /// unknown `-` argument was given. The message names the flag.
     #[error("InvalidAskArgs")]
-    InvalidAskArgs,
+    InvalidAskArgs(String),
     /// No prompt was given on the command line, and none could be read from
     /// stdin either.
     #[error("MissingPrompt")]
     MissingPrompt,
+    /// `--image`, `--system` or `--timeout` was the last argument, so it had no
+    /// value. The message names the flag. Its name is `MissingPrompt`, the name
+    /// a JSON result has always reported for this case.
+    #[error("MissingPrompt")]
+    MissingFlagValue(String),
     /// The assembled prompt contains a NUL byte or is not valid UTF-8.
     #[error("InvalidPromptText")]
     InvalidPromptText,
@@ -63,6 +68,7 @@ pub(crate) enum RunRuleSource {
 /// covers every target. The split is at the first `:` because a permission
 /// name never holds one, while a pattern (a URL, a command) may.
 fn inline_rule(
+    flag: &str,
     raw: &str,
     action: trogonai_harness_contracts::PermissionAction,
 ) -> Result<RunRuleSource, AskOptionsError> {
@@ -71,7 +77,7 @@ fn inline_rule(
         None => (raw.trim(), "*"),
     };
     if permission.is_empty() || pattern.is_empty() {
-        return Err(AskOptionsError::InvalidAskArgs);
+        return Err(invalid(format!("{flag}: expected PERMISSION[:PATTERN]")));
     }
     Ok(RunRuleSource::Inline(
         trogonai_harness_permissions::PermissionRule::new(permission, pattern, action),
@@ -129,7 +135,7 @@ fn provider_order(raw: &str) -> Result<ProviderOrder, AskOptionsError> {
     ProviderOrder::parse_list(raw)
         .ok()
         .flatten()
-        .ok_or(AskOptionsError::InvalidAskArgs)
+        .ok_or_else(|| invalid("--provider-order: expected a comma-separated list of provider names"))
 }
 
 /// Parses `trogonai-agent ask`'s arguments, reading the prompt from `stdin` when none of them supply one.
@@ -137,11 +143,13 @@ pub(crate) fn parse_options_with_stdin(args: &[String], stdin: StdinSource) -> R
     let (mut opts, prompt_parts) = parse_flags(args)?;
     opts.prompt = if opts.continue_recovery {
         if opts.resume_target.is_none() || opts.no_save || !prompt_parts.is_empty() || !opts.image_paths.is_empty() {
-            return Err(AskOptionsError::InvalidAskArgs);
+            return Err(invalid(
+                "--continue-recovery needs --resume or --resume-id, and no prompt, --image or --no-save",
+            ));
         }
         String::new()
     } else if !prompt_parts.is_empty() {
-        join_prompt_slices(&prompt_parts)
+        prompt_from_arguments(&prompt_parts)?
     } else {
         read_prompt_from_stdin_source(stdin)?
     };
@@ -210,6 +218,8 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
 
     let mut prompt_parts: Vec<&str> = Vec::new();
     let mut output_format: Option<OutputFormat> = None;
+    // The flag that set `permission_override`, so a conflict can name both flags.
+    let mut permission_flag: &str = "";
     let mut options_ended = false;
     let mut i = 0usize;
     while i < args.len() {
@@ -223,20 +233,23 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
                 value
             } else {
                 i += 1;
-                args.get(i).ok_or(AskOptionsError::InvalidAskArgs)?
+                args.get(i).ok_or_else(|| needs_value("--config"))?
             };
+            // The value is not echoed: a preference can hold a credential.
             opts.run_settings
                 .push_assignment(value)
-                .map_err(|_| AskOptionsError::InvalidAskArgs)?;
+                .map_err(|_| invalid("--config: expected KEY=VALUE naming a preference this run can set"))?;
         } else if arg == "--provider" || arg.starts_with("--provider=") {
             let value = if let Some(value) = arg.strip_prefix("--provider=") {
                 value
             } else {
                 i += 1;
-                args.get(i).ok_or(AskOptionsError::InvalidAskArgs)?
+                args.get(i).ok_or_else(|| needs_value("--provider"))?
             };
-            opts.provider_override =
-                Some(trogonai_harness_types::ProviderId::parse(value).ok_or(AskOptionsError::InvalidAskArgs)?);
+            opts.provider_override = Some(
+                trogonai_harness_types::ProviderId::parse(value)
+                    .ok_or_else(|| invalid(format!("--provider: {value:?} is not a provider name")))?,
+            );
         } else if arg == "--permission-mode" || arg.starts_with("--permission-mode=") || arg == "--full-access" {
             let value = if arg == "--full-access" {
                 "full-access"
@@ -244,57 +257,58 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
                 value
             } else {
                 i += 1;
-                args.get(i).ok_or(AskOptionsError::InvalidAskArgs)?
+                args.get(i).ok_or_else(|| needs_value("--permission-mode"))?
             };
-            let mode = PermissionMode::parse(value).ok_or(AskOptionsError::InvalidAskArgs)?;
+            let mode = PermissionMode::parse(value).ok_or_else(|| {
+                invalid(format!(
+                    "--permission-mode: expected ask, auto or full-access, got {value:?}"
+                ))
+            })?;
             if opts.permission_override.is_some_and(|current| current != mode) {
-                return Err(AskOptionsError::InvalidAskArgs);
+                return Err(conflict(permission_flag, flag_name(arg)));
             }
             opts.permission_override = Some(mode);
+            permission_flag = flag_name(arg);
         } else if arg == "--auto" {
             if opts.permission_override.is_some() {
-                return Err(AskOptionsError::InvalidAskArgs);
+                return Err(conflict(permission_flag, arg));
             }
             opts.permission_override = Some(PermissionMode::Auto);
+            permission_flag = arg;
         } else if arg == "--yolo" {
             if opts.permission_override.is_some() {
-                return Err(AskOptionsError::InvalidAskArgs);
+                return Err(conflict(permission_flag, arg));
             }
             opts.permission_override = Some(PermissionMode::Yolo);
+            permission_flag = arg;
         } else if let Some(value) = arg.strip_prefix("--model=") {
             let model = value.trim_matches([' ', '\t', '\r', '\n']);
             if model.is_empty() {
-                return Err(AskOptionsError::InvalidAskArgs);
+                return Err(needs_value("--model"));
             }
             opts.model_override = Some(model.to_owned());
         } else if let Some(value) = arg.strip_prefix("--effort=") {
-            opts.effort_override = Some(
-                value
-                    .parse::<ReasoningEffort>()
-                    .map_err(|_| AskOptionsError::InvalidAskArgs)?,
-            );
+            opts.effort_override = Some(effort(value)?);
         } else if arg == "--model" {
             i += 1;
             let model = args
                 .get(i)
-                .ok_or(AskOptionsError::InvalidAskArgs)?
+                .ok_or_else(|| needs_value("--model"))?
                 .trim_matches([' ', '\t', '\r', '\n']);
             if model.is_empty() {
-                return Err(AskOptionsError::InvalidAskArgs);
+                return Err(needs_value("--model"));
             }
             opts.model_override = Some(model.to_owned());
         } else if arg == "--effort" {
             i += 1;
-            let value = args.get(i).ok_or(AskOptionsError::InvalidAskArgs)?;
-            opts.effort_override = Some(
-                value
-                    .parse::<ReasoningEffort>()
-                    .map_err(|_| AskOptionsError::InvalidAskArgs)?,
-            );
+            let value = args.get(i).ok_or_else(|| needs_value("--effort"))?;
+            opts.effort_override = Some(effort(value)?);
         } else if arg == "--ultrafast" || arg == "--no-ultrafast" {
             let tier = trogonai_harness_types::service_tier::ServiceTierPreference::from_enabled(arg == "--ultrafast");
             if opts.service_tier_override.is_some_and(|current| current != tier) {
-                return Err(AskOptionsError::InvalidAskArgs);
+                return Err(invalid(format!(
+                    "{arg} conflicts with an earlier --ultrafast, --no-ultrafast or --fast"
+                )));
             }
             opts.service_tier_override = Some(tier);
             if tier.enabled() {
@@ -303,7 +317,9 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
         } else if arg == "--fast" || arg == "--no-fast" {
             let enabled = arg == "--fast";
             if opts.fast_override.is_some_and(|current| current != enabled) {
-                return Err(AskOptionsError::InvalidAskArgs);
+                return Err(invalid(format!(
+                    "{arg} conflicts with an earlier --fast, --no-fast or --ultrafast"
+                )));
             }
             opts.fast_override = Some(enabled);
             if enabled {
@@ -311,41 +327,49 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
             }
         } else if arg == "--provider-order" {
             i += 1;
-            let raw = args.get(i).ok_or(AskOptionsError::InvalidAskArgs)?;
+            let raw = args.get(i).ok_or_else(|| needs_value("--provider-order"))?;
             opts.provider_routing.set_order(provider_order(raw)?);
         } else if let Some(raw) = arg.strip_prefix("--provider-order=") {
             opts.provider_routing.set_order(provider_order(raw)?);
         } else if arg == "--provider-strict" || arg == "--no-provider-strict" {
             opts.provider_routing
                 .set_strict(arg == "--provider-strict")
-                .map_err(|_| AskOptionsError::InvalidAskArgs)?;
+                .map_err(|_| conflict("--provider-strict", "--no-provider-strict"))?;
         } else if arg == "--resume" || arg == "--resume-id" {
             if opts.resume_target.is_some() {
-                return Err(AskOptionsError::InvalidAskArgs);
+                return Err(invalid("--resume or --resume-id can be given only once"));
             }
             let exact_id = arg == "--resume-id";
             i += 1;
-            let raw = args.get(i).ok_or(AskOptionsError::InvalidAskArgs)?;
+            let raw = args
+                .get(i)
+                .ok_or_else(|| invalid(format!("{arg} needs a session id")))?;
             let target = raw.trim();
             if target.is_empty() {
-                return Err(AskOptionsError::InvalidAskArgs);
+                return Err(invalid(format!("{arg} needs a session id")));
             }
             opts.resume_target = Some(if !exact_id && target == "last" {
                 ResumeTarget::Last
             } else {
-                ResumeTarget::Id(SessionId::new(target).map_err(|_| AskOptionsError::InvalidAskArgs)?)
+                ResumeTarget::Id(
+                    SessionId::new(target).map_err(|_| invalid(format!("{arg}: {target:?} is not a session id")))?,
+                )
             });
         } else if arg == "--image" {
             i += 1;
-            let path = args.get(i).ok_or(AskOptionsError::MissingPrompt)?;
+            let path = args
+                .get(i)
+                .ok_or_else(|| AskOptionsError::MissingFlagValue("--image needs a path".to_owned()))?;
             opts.image_paths.push(std::path::PathBuf::from(path.as_str()));
         } else if arg == "--system" {
             i += 1;
-            let value = args.get(i).ok_or(AskOptionsError::MissingPrompt)?;
+            let value = args
+                .get(i)
+                .ok_or_else(|| AskOptionsError::MissingFlagValue("--system needs the system prompt text".to_owned()))?;
             opts.system_prompt_override = Some(value.clone());
         } else if arg == "--json" {
             if output_format.is_some_and(|format| format != OutputFormat::Json) {
-                return Err(AskOptionsError::InvalidAskArgs);
+                return Err(invalid("--json conflicts with an earlier --output-format"));
             }
             opts.json_output = true;
         } else if arg == "--output-format" || arg.starts_with("--output-format=") {
@@ -353,14 +377,20 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
                 Some(value) => value,
                 None => {
                     i += 1;
-                    args.get(i).ok_or(AskOptionsError::InvalidAskArgs)?.as_str()
+                    args.get(i).ok_or_else(|| needs_value("--output-format"))?.as_str()
                 }
             };
-            let format = OutputFormat::parse(raw).ok_or(AskOptionsError::InvalidAskArgs)?;
+            let format = OutputFormat::parse(raw).ok_or_else(|| {
+                invalid(format!(
+                    "--output-format: expected text, json or stream-json, got {raw:?}"
+                ))
+            })?;
             if output_format.is_some_and(|current| current != format)
                 || (opts.json_output && format != OutputFormat::Json && output_format.is_none())
             {
-                return Err(AskOptionsError::InvalidAskArgs);
+                return Err(invalid(format!(
+                    "--output-format {raw} conflicts with an earlier --json or --output-format"
+                )));
             }
             output_format = Some(format);
             opts.json_output = format != OutputFormat::Text;
@@ -376,20 +406,20 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
                 Some(value) => value,
                 None => {
                     i += 1;
-                    args.get(i).ok_or(AskOptionsError::InvalidAskArgs)?.as_str()
+                    args.get(i).ok_or_else(|| needs_value(flag))?.as_str()
                 }
             };
-            opts.permission_rule_sources.push(inline_rule(raw, action)?);
+            opts.permission_rule_sources.push(inline_rule(flag, raw, action)?);
         } else if arg == "--permissions-file" || arg.starts_with("--permissions-file=") {
             let raw = match arg.strip_prefix("--permissions-file=") {
                 Some(value) => value,
                 None => {
                     i += 1;
-                    args.get(i).ok_or(AskOptionsError::InvalidAskArgs)?.as_str()
+                    args.get(i).ok_or_else(|| needs_path("--permissions-file"))?.as_str()
                 }
             };
             if raw.is_empty() {
-                return Err(AskOptionsError::InvalidAskArgs);
+                return Err(needs_path("--permissions-file"));
             }
             opts.permission_rule_sources
                 .push(RunRuleSource::File(std::path::PathBuf::from(raw)));
@@ -398,13 +428,16 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
                 Some(value) => value,
                 None => {
                     i += 1;
-                    args.get(i).ok_or(AskOptionsError::InvalidAskArgs)?.as_str()
+                    args.get(i).ok_or_else(|| needs_path("--contract"))?.as_str()
                 }
             };
+            if raw.is_empty() {
+                return Err(needs_path("--contract"));
+            }
             // One run is held to one contract; a second would leave it unclear
             // which definition of done the run was judged against.
-            if raw.is_empty() || opts.contract_path.is_some() {
-                return Err(AskOptionsError::InvalidAskArgs);
+            if opts.contract_path.is_some() {
+                return Err(invalid("--contract can be given only once"));
             }
             opts.contract_path = Some(std::path::PathBuf::from(raw));
         } else if arg == "--prompt-permissions" {
@@ -414,20 +447,24 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
                 Some(value) => value,
                 None => {
                     i += 1;
-                    args.get(i).ok_or(AskOptionsError::MissingPrompt)?.as_str()
+                    args.get(i)
+                        .ok_or_else(|| AskOptionsError::MissingFlagValue(seconds_expected("--timeout", None)))?
+                        .as_str()
                 }
             };
             opts.timeout_ms = Some(
                 parse_timeout_ms(value)
                     .filter(|ms| *ms > 0)
-                    .ok_or(AskOptionsError::InvalidAskArgs)?,
+                    .ok_or_else(|| invalid(seconds_expected("--timeout", Some(value))))?,
             );
         } else if arg == "--max-duration" || arg.starts_with("--max-duration=") {
             let value = match arg.strip_prefix("--max-duration=") {
                 Some(value) => value,
                 None => {
                     i += 1;
-                    args.get(i).ok_or(AskOptionsError::InvalidAskArgs)?.as_str()
+                    args.get(i)
+                        .ok_or_else(|| invalid(seconds_expected("--max-duration", None)))?
+                        .as_str()
                 }
             };
             opts.max_duration = Some(
@@ -436,21 +473,27 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
                     .ok()
                     .filter(|seconds| *seconds > 0)
                     .map(std::time::Duration::from_secs)
-                    .ok_or(AskOptionsError::InvalidAskArgs)?,
+                    .ok_or_else(|| invalid(seconds_expected("--max-duration", Some(value))))?,
             );
         } else if arg == "--tools" || arg.starts_with("--tools=") {
             let value = match arg.strip_prefix("--tools=") {
                 Some(value) => value,
                 None => {
                     i += 1;
-                    args.get(i).ok_or(AskOptionsError::InvalidAskArgs)?.as_str()
+                    args.get(i).ok_or_else(|| needs_value("--tools"))?.as_str()
                 }
             };
-            opts.offered_tools =
-                super::offered_tools::OfferedTools::parse(value).map_err(|_| AskOptionsError::InvalidAskArgs)?;
+            opts.offered_tools = super::offered_tools::OfferedTools::parse(value).map_err(|_| {
+                invalid(format!(
+                    "--tools: expected all, or a comma-separated list of +name and -name, got {value:?}"
+                ))
+            })?;
         } else if arg == "--quiet" {
             opts.quiet = true;
         } else if arg == "--verbose" {
+            // Accepted so a script that passes it is not refused, but it
+            // changes nothing, so the `ask` help leaves it out on purpose
+            // (see `every_flag_ask_parses_is_in_its_help`).
             opts.verbose = true;
         } else if arg == "--no-save" {
             opts.no_save = true;
@@ -458,17 +501,61 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
             opts.no_color = true;
         } else if arg == "--continue-recovery" {
             if opts.continue_recovery {
-                return Err(AskOptionsError::InvalidAskArgs);
+                return Err(invalid("--continue-recovery can be given only once"));
             }
             opts.continue_recovery = true;
         } else if arg.len() > 1 && arg.starts_with('-') {
-            return Err(AskOptionsError::InvalidAskArgs);
+            // Only the name: whatever follows `=` may be a credential.
+            return Err(invalid(format!("unknown flag {}", flag_name(arg))));
         } else {
             prompt_parts.push(arg);
         }
         i += 1;
     }
     Ok((opts, prompt_parts))
+}
+
+/// A usage error with `message`, which names the flag that was wrong.
+fn invalid(message: impl Into<String>) -> AskOptionsError {
+    AskOptionsError::InvalidAskArgs(message.into())
+}
+
+/// `flag` was given with no value after it.
+fn needs_value(flag: &str) -> AskOptionsError {
+    invalid(format!("{flag} needs a value"))
+}
+
+/// `flag`, which names a file, was given with no path or an empty one.
+fn needs_path(flag: &str) -> AskOptionsError {
+    invalid(format!("{flag} needs a path"))
+}
+
+/// `earlier` and `later` were both given, and they ask for different things.
+fn conflict(earlier: &str, later: &str) -> AskOptionsError {
+    if earlier == later {
+        return invalid(format!("{later} can be given only once"));
+    }
+    invalid(format!("{earlier} and {later} cannot be used together"))
+}
+
+/// What a whole-seconds flag expects, with the value it got when there was one.
+fn seconds_expected(flag: &str, got: Option<&str>) -> String {
+    match got {
+        Some(value) => format!("{flag}: expected a whole number of seconds above 0, got {value:?}"),
+        None => format!("{flag} needs a whole number of seconds above 0"),
+    }
+}
+
+/// The reasoning effort one `--effort` value names.
+fn effort(value: &str) -> Result<ReasoningEffort, AskOptionsError> {
+    value
+        .parse::<ReasoningEffort>()
+        .map_err(|_| invalid(format!("--effort: {value:?} is not an effort level")))
+}
+
+/// The flag part of `--name=value`, or the whole argument when it has no `=`.
+fn flag_name(arg: &str) -> &str {
+    arg.split_once('=').map_or(arg, |(name, _)| name)
 }
 
 /// What `--output-format` names: the default text stream, one JSON result at
@@ -531,6 +618,16 @@ pub(crate) fn parse_timeout_ms(raw: &str) -> Option<usize> {
 /// Joins positional prompt words with single spaces.
 fn join_prompt_slices(parts: &[&str]) -> String {
     parts.join(" ")
+}
+
+/// The prompt the command line supplies, refused when it is only whitespace so a blank
+/// argument (`""`, spaces, tabs, newlines) is a missing prompt, exactly as blank stdin is.
+fn prompt_from_arguments(parts: &[&str]) -> Result<String, AskOptionsError> {
+    let prompt = join_prompt_slices(parts);
+    if prompt.trim().is_empty() {
+        return Err(AskOptionsError::MissingPrompt);
+    }
+    Ok(prompt)
 }
 
 /// Reads the prompt from `stdin` when the command line supplied none.

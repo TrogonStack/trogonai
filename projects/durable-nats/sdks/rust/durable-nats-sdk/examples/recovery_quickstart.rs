@@ -1,21 +1,29 @@
 //! Recover an order on a replacement worker.
 //!
-//! The workflow reserves inventory in an external file ledger, then waits for
-//! an approval promise. The smoke script stops the first worker after the
-//! reservation child promise is resolved, settles approval while no worker is
-//! running, and starts a second worker to finish the same order.
+//! The external ledger records every reservation. If the worker disappears
+//! before the workflow records the receipt, query the ledger by the interrupted
+//! child's provider key. Never repeat a reservation to discover its outcome.
+
+#[path = "recovery_quickstart/ack_barrier.rs"]
+mod ack_barrier;
+#[path = "recovery_quickstart/ledger.rs"]
+mod ledger;
 
 use std::env;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use durable_nats_sdk::client::{Client, ClientConfig};
 use durable_nats_sdk::codec;
+use durable_nats_sdk::connect_network::ConnectNetwork;
 use durable_nats_sdk::error::ClientError;
+use durable_nats_sdk::network::{NatsNetwork, Network};
+use durable_nats_sdk::retry::RetryPolicy;
 use durable_nats_sdk::wire::{DurablePromise, Value};
 use durable_nats_sdk::worker::RegistrationOptions;
 use serde::{Deserialize, Serialize};
@@ -25,6 +33,8 @@ const DEFAULT_HTTP_URL: &str = "http://127.0.0.1:8080";
 const DEFAULT_NATS_URL: &str = "nats://127.0.0.1:4222";
 const DEFAULT_ORDER_ID: &str = "order-42";
 const RESERVE_FUNCTION: &str = "reserve-inventory";
+const LOOKUP_FUNCTION: &str = "lookup-reservation";
+const QUEUED_WORKFLOW: &str = "queued-order-workflow";
 const WORKFLOW_FUNCTION: &str = "order-workflow";
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -34,6 +44,9 @@ struct Reservation {
     reservation_id: String,
     worker_id: String,
     pid: u32,
+    // Older, already settled quickstart receipts predate the provider key.
+    #[serde(default)]
+    provider_key: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -51,10 +64,51 @@ struct OrderConfirmation {
     approved_by: String,
 }
 
+#[derive(Serialize, Deserialize)]
+enum Lookup {
+    Committed(Reservation),
+    Unknown,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Pause {
+    None,
+    BeforeDispatch,
+    AfterDispatch,
+    AfterCommit,
+    BeforeAck,
+    BeforeLookupAck,
+}
+
+impl Pause {
+    fn parse(args: &[String]) -> Result<Self> {
+        match option(args, "--pause", "none")?.as_str() {
+            "none" => Ok(Self::None),
+            "before-dispatch" => Ok(Self::BeforeDispatch),
+            "after-dispatch" => Ok(Self::AfterDispatch),
+            "after-commit" => Ok(Self::AfterCommit),
+            "before-ack" => Ok(Self::BeforeAck),
+            "before-lookup-ack" => Ok(Self::BeforeLookupAck),
+            _ => bail!("unknown pause point"),
+        }
+    }
+
+    async fn at(self, point: Self, dir: &Path) -> durable_nats_sdk::error::Result<()> {
+        if self == point {
+            fs::create_dir_all(dir)
+                .and_then(|()| fs::File::create_new(dir.join("paused")))
+                .map_err(|e| ClientError::Terminal(format!("cannot signal pause: {e}")))?;
+            std::future::pending::<()>().await;
+        }
+        Ok(())
+    }
+}
+
 struct Connection {
     nats_url: String,
     http_url: String,
     group: String,
+    use_nats: bool,
 }
 
 impl Connection {
@@ -63,14 +117,38 @@ impl Connection {
             nats_url: option(args, "--nats-url", DEFAULT_NATS_URL)?,
             http_url: option(args, "--http-url", DEFAULT_HTTP_URL)?,
             group: option(args, "--group", DEFAULT_GROUP)?,
+            use_nats: match option(args, "--transport", "connect")?.as_str() {
+                "connect" => false,
+                "nats" => true,
+                _ => bail!("expected --transport connect or nats"),
+            },
         })
     }
 
     async fn connect(&self) -> Result<Client> {
-        Ok(
-            Client::connect(ClientConfig::new(&self.nats_url, &self.http_url).group(&self.group))
-                .await?,
-        )
+        self.client(30_000, None).await
+    }
+
+    async fn client(&self, ttl: i64, barrier: Option<(String, PathBuf)>) -> Result<Client> {
+        let config = ClientConfig::new(&self.nats_url, &self.http_url)
+            .group(&self.group)
+            .ttl(ttl);
+        if !self.use_nats && barrier.is_none() {
+            return Ok(Client::connect(config).await?);
+        }
+        let mut network: Arc<dyn Network> = if self.use_nats {
+            Arc::new(NatsNetwork::connect(&self.nats_url, &self.group).await?)
+        } else {
+            Arc::new(ConnectNetwork::new(
+                &self.nats_url,
+                &self.group,
+                &self.http_url,
+            ))
+        };
+        if let Some((child_id, dir)) = barrier {
+            network = ack_barrier::withhold_ack(network, child_id, dir);
+        }
+        Ok(Client::try_with_network(config, network)?)
     }
 }
 
@@ -100,7 +178,8 @@ fn usage() -> &'static str {
     "Usage:
   recovery_quickstart worker WORKER_ID [--order-id order-42] [--ledger DIR]
       [--start-order] [--nats-url URL] [--http-url URL]
-      [--group NAME]
+      [--group NAME] [--transport connect|nats] [--queued] [--ttl-ms 30000]
+      [--pause before-dispatch|after-dispatch|after-commit|before-ack|before-lookup-ack]
   recovery_quickstart wait-for PROMISE_ID pending|resolved [--timeout-secs 30]
       [--nats-url URL] [--http-url URL] [--group NAME]
   recovery_quickstart approve APPROVAL_ID [--approved-by NAME] [--nats-url URL]
@@ -119,13 +198,26 @@ async fn worker(args: Vec<String>) -> Result<()> {
     let ledger_dir = PathBuf::from(option(&args, "--ledger", ".recovery-ledger")?);
     let start_order = flag(&args, "--start-order");
 
-    let mut client = connection.connect().await?;
-    register_functions(&mut client, &worker_id, &ledger_dir);
+    let pause = Pause::parse(&args)?;
+    let ttl = option(&args, "--ttl-ms", "30000")?.parse::<i64>()?;
+    ensure!(ttl >= 2000, "worker lease must be at least 2000ms");
+    let barrier = match pause {
+        Pause::BeforeAck => Some((format!("{order_id}/0"), ledger_dir.clone())),
+        Pause::BeforeLookupAck => Some((format!("{order_id}/1"), ledger_dir.clone())),
+        _ => None,
+    };
+    let mut client = connection.client(ttl, barrier).await?;
+    register_functions(&mut client, &worker_id, &ledger_dir, pause);
 
     if start_order {
+        let workflow = if flag(&args, "--queued") {
+            QUEUED_WORKFLOW
+        } else {
+            WORKFLOW_FUNCTION
+        };
         client
             .workflows()
-            .start(&order_id, WORKFLOW_FUNCTION, &order_id)
+            .start(&order_id, workflow, &order_id)
             .await?;
         println!("started {order_id}; the first dispatch is scheduled by the server");
     }
@@ -150,39 +242,95 @@ fn order_argument(args: &[Value]) -> durable_nats_sdk::error::Result<String> {
     Ok(order_id)
 }
 
-fn register_functions(client: &mut Client, worker_id: &str, ledger_dir: &Path) {
+fn register_functions(client: &mut Client, worker_id: &str, dir: &Path, pause: Pause) {
     let worker_id = worker_id.to_owned();
-    let ledger_dir = ledger_dir.to_path_buf();
+    let ledger_dir = dir.to_owned();
     client.register_with_options(
         RESERVE_FUNCTION,
-        move |_ctx, args| {
+        move |ctx, args| {
             let worker_id = worker_id.clone();
-            let ledger_dir = ledger_dir.clone();
+            let dir = ledger_dir.clone();
             async move {
                 let order_id = order_argument(&args)?;
-                let reservation = record_reservation(&ledger_dir, &order_id, &worker_id)
-                    .map_err(|e| ClientError::Terminal(format!("ledger write failed: {e:#}")))?;
+                pause.at(Pause::BeforeDispatch, &dir).await?;
+                let reservation = ledger::reserve(
+                    &dir,
+                    &order_id,
+                    &worker_id,
+                    ctx.provider_key().as_str(),
+                    pause,
+                )
+                .await
+                .map_err(|e| ClientError::Terminal(format!("ledger write failed: {e:#}")))?;
                 codec::encode(&reservation)
             }
         },
-        RegistrationOptions::new().not_idempotent(),
+        RegistrationOptions::new()
+            .not_idempotent()
+            .retry_policy(RetryPolicy::no_retry()),
     );
 
-    client.register(WORKFLOW_FUNCTION, |ctx, args| async move {
-        let order_id = order_argument(&args)?;
-        let receipt = ctx.step(RESERVE_FUNCTION, args).await?;
-        let reservation: Reservation = codec::decode(&receipt)?
-            .ok_or_else(|| ClientError::Terminal("missing reservation".into()))?;
-        let decision = ctx.external(&format!("{order_id}-approval")).await?;
-        let approval: Approval = codec::decode(&decision)?
-            .ok_or_else(|| ClientError::Terminal("missing approval".into()))?;
-        codec::encode(&OrderConfirmation {
-            order_id,
-            reservation_id: reservation.reservation_id,
-            reserved_by: reservation.worker_id,
-            approved_by: approval.approved_by,
-        })
+    // Journal the lookup separately so another resume reuses the decision.
+    let ledger_dir = dir.to_owned();
+    client.register(LOOKUP_FUNCTION, move |_, args| {
+        let dir = ledger_dir.clone();
+        async move {
+            let [arg] = args.as_slice() else {
+                return Err(ClientError::Terminal("expected one lookup".into()));
+            };
+            let (order_id, key) = codec::decode::<(String, String)>(arg)?
+                .ok_or_else(|| ClientError::Terminal("missing lookup".into()))?;
+            let result = match ledger::lookup(&dir, &order_id, &key) {
+                Ok(receipt) => Lookup::Committed(receipt),
+                Err(_) => Lookup::Unknown,
+            };
+            codec::encode(&result)
+        }
     });
+
+    client.register(WORKFLOW_FUNCTION, |ctx, args| order(ctx, args, false));
+    client.register(QUEUED_WORKFLOW, |ctx, args| order(ctx, args, true));
+}
+
+async fn order(
+    ctx: durable_nats_sdk::context::Context,
+    args: Vec<Value>,
+    queued: bool,
+) -> durable_nats_sdk::error::Result<Value> {
+    let order_id = order_argument(&args)?;
+    let result = if queued {
+        let id = ctx.detached(RESERVE_FUNCTION, args).await?;
+        ctx.await_handle(&id).await
+    } else {
+        ctx.step(RESERVE_FUNCTION, args).await
+    };
+    let reservation: Reservation = match result {
+        Ok(receipt) => codec::decode(&receipt)?
+            .ok_or_else(|| ClientError::Terminal("missing reservation".into()))?,
+        Err(ClientError::Interrupted { child_id }) => {
+            let key = ctx.provider_key_for_step(child_id);
+            let query = codec::encode(&(&order_id, key.as_str()))?;
+            let receipt = ctx.step(LOOKUP_FUNCTION, vec![query]).await?;
+            match codec::decode::<Lookup>(&receipt)? {
+                Some(Lookup::Committed(receipt))
+                    if receipt.provider_key == key.as_str() && receipt.order_id == order_id =>
+                {
+                    receipt
+                }
+                _ => return Err(ClientError::Terminal("reservation outcome unknown".into())),
+            }
+        }
+        Err(e) => return Err(e),
+    };
+    let decision = ctx.external(&format!("{order_id}-approval")).await?;
+    let approval: Approval = codec::decode(&decision)?
+        .ok_or_else(|| ClientError::Terminal("missing approval".into()))?;
+    codec::encode(&OrderConfirmation {
+        order_id,
+        reservation_id: reservation.reservation_id,
+        reserved_by: reservation.worker_id,
+        approved_by: approval.approved_by,
+    })
 }
 
 async fn wait_for(args: Vec<String>) -> Result<()> {
@@ -257,26 +405,6 @@ async fn await_result(args: Vec<String>) -> Result<()> {
     Ok(())
 }
 
-fn record_reservation(ledger_dir: &Path, order_id: &str, worker_id: &str) -> Result<Reservation> {
-    fs::create_dir_all(ledger_dir)?;
-    let reservation = Reservation {
-        order_id: order_id.to_owned(),
-        reservation_id: format!("{order_id}-reservation"),
-        worker_id: worker_id.to_owned(),
-        pid: process::id(),
-    };
-
-    let mut entry = serde_json::to_vec(&reservation)?;
-    entry.push(b'\n');
-    let mut ledger = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(ledger_dir.join("reservations.jsonl"))?;
-    ledger.write_all(&entry)?;
-    ledger.sync_all()?;
-    Ok(reservation)
-}
-
 fn validate_order_id(order_id: &str) -> Result<()> {
     ensure!(
         !order_id.is_empty()
@@ -307,32 +435,4 @@ fn option(args: &[String], name: &str, default: &str) -> Result<String> {
 
 fn flag(args: &[String], name: &str) -> bool {
     args.iter().any(|arg| arg == name)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    #[test]
-    fn a_second_call_leaves_a_second_ledger_entry() -> Result<()> {
-        let unique = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let ledger_dir = env::temp_dir().join(format!(
-            "durable-recovery-ledger-{}-{unique}",
-            process::id()
-        ));
-
-        let first = record_reservation(&ledger_dir, "order-test", "worker-a")?;
-        let second = record_reservation(&ledger_dir, "order-test", "worker-b")?;
-
-        let ledger = fs::read_to_string(ledger_dir.join("reservations.jsonl"))?;
-        let records = ledger
-            .lines()
-            .map(serde_json::from_str::<Reservation>)
-            .collect::<serde_json::Result<Vec<_>>>()?;
-        assert_eq!(records, vec![first, second]);
-
-        fs::remove_dir_all(ledger_dir)?;
-        Ok(())
-    }
 }

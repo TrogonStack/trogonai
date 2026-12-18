@@ -18,6 +18,21 @@ message IssueForm {
   string issue_type = 10;
   string milestone = 11;
   repeated FormElement elements = 12;
+  // Triage opts this form into durable intake. Rules are evaluated in order.
+  TriageSettings triage = 13;
+}
+
+// TriageSettings controls whether submissions enter the shared triage queue.
+message TriageSettings {
+  bool enabled = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated TriageRoutingRule rules = 2;
+}
+
+// TriageRoutingRule assigns the first matching submission to one reviewer.
+message TriageRoutingRule {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string label = 2 [features.field_presence = LEGACY_REQUIRED];
+  string reviewer = 3 [features.field_presence = LEGACY_REQUIRED];
 }
 
 // FormElement is either free instructions or one question, in display order.

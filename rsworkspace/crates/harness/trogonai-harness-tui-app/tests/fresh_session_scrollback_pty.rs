@@ -220,6 +220,10 @@ const HELP_MARKER: &str = "/help /clear /new /reset /resume";
 /// Acceptance bullet 1: `/new` preserves each previously visible transcript
 /// row exactly once; no duplicate scrollback after the transition.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn new_preserves_prior_transcript_exactly_once_with_no_duplication() {
     let home = scratch_home("scrollback");
     let Some(trogonai) = TmuxTrogonai::start("scrollback", &home, true) else {
@@ -267,6 +271,10 @@ fn new_preserves_prior_transcript_exactly_once_with_no_duplication() {
 /// and a resize that lands during that bounded wait must not corrupt the
 /// transition.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn new_during_an_active_turn_bounds_the_wait_and_starts_a_clean_session() {
     let provider = Provider::new(vec![
         Reply::PendingStream("TROGONAI_FRESH_SESSION_PENDING"),
@@ -344,6 +352,10 @@ fn new_during_an_active_turn_bounds_the_wait_and_starts_a_clean_session() {
 /// smuggled into the fresh session's first submitted turn, while the whole
 /// transition still completes in bounded time.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn new_during_an_active_turn_settles_split_utf8_and_a_pending_paste_without_leaking_into_the_fresh_session() {
     let provider = Provider::new(vec![
         Reply::PendingStream("TROGONAI_FRESH_SESSION_PENDING"),

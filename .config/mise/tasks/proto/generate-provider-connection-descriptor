@@ -3,6 +3,6 @@
 set -euo pipefail
 
 source "${MISE_PROJECT_ROOT:=$(git rev-parse --show-toplevel)}/.config/mise/lib/proto-wire-descriptor.sh"
-generate_proto_wire_descriptor rsworkspace/crates/provider/trogon-provider-gateway/src/provider_connection/commands/configuration-descriptor.json \
+generate_proto_wire_descriptor rsworkspace/crates/provider/trogon-model-access/src/provider_connection/commands/configuration-descriptor.json \
   --path proto/trogonai/model_access/provider_connections/v1alpha1/configuration.proto \
   --path proto/trogonai/model_access/provider_connections/v1alpha1/authentication.proto

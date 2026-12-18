@@ -1,11 +1,19 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+#[path = "delegation_recovery/assistant_outcome_tests.rs"]
+mod assistant_outcome_tests;
+#[path = "delegation_recovery/assistant_starts_tests.rs"]
+mod assistant_starts_tests;
+#[path = "delegation_recovery/assistant_writer_tests.rs"]
+mod assistant_writer_tests;
 #[path = "delegation_recovery/lifecycle_history_tests.rs"]
 mod lifecycle_history_tests;
+#[path = "delegation_recovery/user_writer_tests.rs"]
+mod user_writer_tests;
 
 use std::{
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -742,6 +750,7 @@ struct FaultStore {
     codec: Arc<FixtureCodec>,
     mode: AtomicUsize,
     child_appends: AtomicUsize,
+    uncommitted: OnceLock<Vec<Event>>,
 }
 
 impl StreamRead<SessionKey> for FaultStore {
@@ -815,6 +824,7 @@ impl StreamAppend<SessionKey> for FaultStore {
             0
         };
         if mode == 2 {
+            self.uncommitted.set(request.events).unwrap();
             return Err(FaultError::LostAck);
         }
         if mode == 3 {
@@ -873,6 +883,7 @@ impl Harness {
             codec: Arc::clone(&self.codec),
             mode: AtomicUsize::new(mode),
             child_appends: AtomicUsize::new(0),
+            uncommitted: OnceLock::new(),
         });
         (
             SessionRuntime::new(Arc::clone(&store), Arc::clone(&self.admission), Arc::clone(&self.codec)),
@@ -952,13 +963,9 @@ fn claim_check(value: &[u8]) -> wire::ClaimCheck {
     }
 }
 
-#[tokio::test]
-async fn ordinary_started_ready_parent_history_is_preserved_for_current_owner_admission() {
-    let harness = Harness::new().await;
-    let parent_key = key("parent");
-    let parent = started("parent", b"original parent plan");
+fn first_attempt(parent: &wire::SessionStarted) -> (wire::ExecutionAttemptStarted, wire::ExecutionAttemptReady) {
     let attempt = wire::ExecutionAttemptStarted {
-        session_id: "parent".to_owned(),
+        session_id: parent.session_id.clone(),
         execution_attempt_id: "attempt-one".to_owned(),
         session_execution_plan_digest: parent.execution_plan.plan_digest.clone(),
         attempt_number: 1,
@@ -972,7 +979,7 @@ async fn ordinary_started_ready_parent_history_is_preserved_for_current_owner_ad
         ..Default::default()
     };
     let ready = wire::ExecutionAttemptReady {
-        session_id: "parent".to_owned(),
+        session_id: parent.session_id.clone(),
         execution_attempt_id: "attempt-one".to_owned(),
         ready_at: buffa_types::google::protobuf::Timestamp {
             seconds: 2,
@@ -982,6 +989,15 @@ async fn ordinary_started_ready_parent_history_is_preserved_for_current_owner_ad
         .into(),
         ready_attestation_ref: claim_check(b"fixture ready").into(),
     };
+    (attempt, ready)
+}
+
+#[tokio::test]
+async fn ordinary_started_ready_parent_history_is_preserved_for_current_owner_admission() {
+    let harness = Harness::new().await;
+    let parent_key = key("parent");
+    let parent = started("parent", b"original parent plan");
+    let (attempt, ready) = first_attempt(&parent);
     let dispatch = dispatch(&parent);
     harness
         .store

@@ -16,3 +16,6 @@ pub mod worker;
 
 #[cfg(test)]
 mod nats_execution_tests;
+
+mod runtime;
+pub use runtime::{ExecutionRuntime, ExecutionRuntimeError};

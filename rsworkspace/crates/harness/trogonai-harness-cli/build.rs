@@ -39,8 +39,18 @@
 //! A release also carries their code precompiled for its target, from the
 //! directory `TROGONAI_AGENT_EMBED_PRECOMPILED_TOOL_COMPONENTS` names (one
 //! `<name>.cwasm` per component, which `trogonai-precompile-components` writes),
-//! so it loads them without compiling. Code a host cannot run, such as code
+//! so it loads them without compiling. The same directory holds the code for
+//! each host-native component the release embeds (`<stem>.cwasm`, such as
+//! `trogonai-contract-checker.cwasm`). Code a host cannot run, such as code
 //! compiled for CPU features it lacks, is compiled from the component instead.
+//!
+//! The tests that run a file tool load the components
+//! `trogonai_harness_tool_roles::test_components` reads: the directory
+//! `TROGONAI_HARNESS_COMPONENTS_DIR` names, or else the workspace's
+//! `target/components`. When any is missing this sets
+//! `trogonai_missing_tool_components`, and each of those
+//! tests is `#[cfg_attr(trogonai_missing_tool_components, ignore = "..")]`, so
+//! it lands in the ignored column rather than failing or passing unrun.
 
 #![expect(
     clippy::expect_used,
@@ -54,7 +64,8 @@ mod constants;
 
 use constants::{
     CHECK_TOOL_COMPONENT, EMBED_APPROVER_VARIABLE, EMBED_CHECKER_VARIABLE, EMBED_PRECOMPILED_TOOLS_VARIABLE,
-    EMBED_TOOLS_VARIABLE, EMBED_VARIABLE, OTLP_EXPORTER_VARIABLE, TOOL_COMPONENTS,
+    EMBED_TOOLS_VARIABLE, EMBED_VARIABLE, OTLP_EXPORTER_VARIABLE, TOOL_COMPONENTS, missing_tool_components,
+    missing_tool_components_message,
 };
 
 #[cfg_attr(
@@ -71,18 +82,14 @@ fn main() -> io::Result<()> {
         directives,
         "cargo:rustc-check-cfg=cfg(trogonai_embedded_tool_components)"
     )?;
+    // Read at run time: a build script compiled in one checkout can be reused
+    // by another sharing its target directory, and `env!` would keep pointing
+    // at the first.
+    let workspace_components = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"))
+        .join("../../../target/components");
     let named = std::env::var_os(EMBED_TOOLS_VARIABLE).filter(|path| !path.is_empty());
     let required = named.is_some();
-    let directory = named.map_or_else(
-        // Read at run time: a build script compiled in one checkout can be
-        // reused by another sharing its target directory, and `env!` would
-        // keep pointing at the first.
-        || {
-            std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"))
-                .join("../../../target/components")
-        },
-        std::path::PathBuf::from,
-    );
+    let directory = named.map_or_else(|| workspace_components.clone(), std::path::PathBuf::from);
     let directory = std::path::absolute(&directory).expect("the components path resolves");
     let mut all_there = true;
     for name in TOOL_COMPONENTS {
@@ -141,21 +148,16 @@ fn main() -> io::Result<()> {
         directives,
         "cargo:rustc-check-cfg=cfg(trogonai_embedded_precompiled_tool_components)"
     )?;
-    if let Some(precompiled) = std::env::var_os(EMBED_PRECOMPILED_TOOLS_VARIABLE).filter(|path| !path.is_empty()) {
+    let precompiled = std::env::var_os(EMBED_PRECOMPILED_TOOLS_VARIABLE)
+        .filter(|path| !path.is_empty())
+        .map(|path| std::path::absolute(path).expect("the precompiled path resolves"));
+    if let Some(precompiled) = &precompiled {
         assert!(
             required,
             "{EMBED_PRECOMPILED_TOOLS_VARIABLE} is set without {EMBED_TOOLS_VARIABLE}, the components it was compiled from"
         );
-        let precompiled = std::path::absolute(precompiled).expect("the precompiled path resolves");
         for name in TOOL_COMPONENTS.iter().chain([&CHECK_TOOL_COMPONENT]) {
-            let path = precompiled.join(name).with_extension("cwasm");
-            writeln!(directives, "cargo:rerun-if-changed={}", path.display())?;
-            assert!(
-                path.is_file(),
-                "{EMBED_PRECOMPILED_TOOLS_VARIABLE} names {} but it has no {}",
-                precompiled.display(),
-                path.display()
-            );
+            require_precompiled(&mut directives, precompiled, name)?;
         }
         writeln!(
             directives,
@@ -168,82 +170,48 @@ fn main() -> io::Result<()> {
         )?;
     }
 
-    writeln!(directives, "cargo:rerun-if-env-changed={EMBED_APPROVER_VARIABLE}")?;
+    // The host-native components a release carries, each with its
+    // precompiled code when the release made it.
+    for (variable, key) in [
+        (EMBED_APPROVER_VARIABLE, "contract_approver"),
+        (EMBED_CHECKER_VARIABLE, "contract_checker"),
+        (EMBED_VARIABLE, "herdr_hook"),
+        (OTLP_EXPORTER_VARIABLE, "otlp_exporter"),
+    ] {
+        let path = std::env::var_os(variable).filter(|path| !path.is_empty());
+        embed_component(&mut directives, variable, path, key, precompiled.as_deref())?;
+    }
+
+    // What the file-tool tests load, which is not what a release embeds: a
+    // release names its own directory, which those tests never read.
+    writeln!(directives, "cargo:rerun-if-env-changed=TROGONAI_HARNESS_COMPONENTS_DIR")?;
     writeln!(
         directives,
-        "cargo:rustc-check-cfg=cfg(trogonai_embedded_contract_approver)"
+        "cargo:rustc-check-cfg=cfg(trogonai_missing_tool_components)"
     )?;
-    if let Some(path) = std::env::var_os(EMBED_APPROVER_VARIABLE).filter(|path| !path.is_empty()) {
-        let path = std::path::absolute(&path).expect("the embed path resolves");
-        assert!(
-            path.is_file(),
-            "{EMBED_APPROVER_VARIABLE} names {} but nothing is there; run mise run harness:component-contract-approver",
-            path.display()
-        );
-        writeln!(directives, "cargo:rerun-if-changed={}", path.display())?;
+    let test_components =
+        std::env::var_os("TROGONAI_HARNESS_COMPONENTS_DIR").map_or(workspace_components, std::path::PathBuf::from);
+    for name in TOOL_COMPONENTS {
         writeln!(
             directives,
-            "cargo:rustc-env=TROGONAI_EMBEDDED_CONTRACT_APPROVER={}",
-            path.display()
+            "cargo:rerun-if-changed={}",
+            test_components.join(name).display()
         )?;
-        writeln!(directives, "cargo:rustc-cfg=trogonai_embedded_contract_approver")?;
     }
-
-    writeln!(directives, "cargo:rerun-if-env-changed={EMBED_CHECKER_VARIABLE}")?;
+    // A run that must not skip those tests sets this, and then a missing
+    // component fails the build instead.
     writeln!(
         directives,
-        "cargo:rustc-check-cfg=cfg(trogonai_embedded_contract_checker)"
+        "cargo:rerun-if-env-changed=TROGONAI_REQUIRE_TOOL_COMPONENTS"
     )?;
-    if let Some(path) = std::env::var_os(EMBED_CHECKER_VARIABLE).filter(|path| !path.is_empty()) {
-        let path = std::path::absolute(&path).expect("the embed path resolves");
+    let missing = missing_tool_components(&test_components);
+    if !missing.is_empty() {
         assert!(
-            path.is_file(),
-            "{EMBED_CHECKER_VARIABLE} names {} but nothing is there; run mise run harness:component-contract-checker",
-            path.display()
+            std::env::var_os("TROGONAI_REQUIRE_TOOL_COMPONENTS").is_none(),
+            "{}",
+            missing_tool_components_message(&test_components, &missing)
         );
-        writeln!(directives, "cargo:rerun-if-changed={}", path.display())?;
-        writeln!(
-            directives,
-            "cargo:rustc-env=TROGONAI_EMBEDDED_CONTRACT_CHECKER={}",
-            path.display()
-        )?;
-        writeln!(directives, "cargo:rustc-cfg=trogonai_embedded_contract_checker")?;
-    }
-
-    writeln!(directives, "cargo:rerun-if-env-changed={EMBED_VARIABLE}")?;
-    writeln!(directives, "cargo:rustc-check-cfg=cfg(trogonai_embedded_herdr_hook)")?;
-    if let Some(path) = std::env::var_os(EMBED_VARIABLE).filter(|path| !path.is_empty()) {
-        let path = std::path::absolute(&path).expect("the embed path resolves");
-        assert!(
-            path.is_file(),
-            "{EMBED_VARIABLE} names {} but nothing is there; run mise run harness:component-herdr-hook",
-            path.display()
-        );
-        writeln!(directives, "cargo:rerun-if-changed={}", path.display())?;
-        writeln!(
-            directives,
-            "cargo:rustc-env=TROGONAI_EMBEDDED_HERDR_HOOK={}",
-            path.display()
-        )?;
-        writeln!(directives, "cargo:rustc-cfg=trogonai_embedded_herdr_hook")?;
-    }
-
-    writeln!(directives, "cargo:rerun-if-env-changed={OTLP_EXPORTER_VARIABLE}")?;
-    writeln!(directives, "cargo:rustc-check-cfg=cfg(trogonai_embedded_otlp_exporter)")?;
-    if let Some(path) = std::env::var_os(OTLP_EXPORTER_VARIABLE).filter(|path| !path.is_empty()) {
-        let path = std::path::absolute(&path).expect("the embed path resolves");
-        assert!(
-            path.is_file(),
-            "{OTLP_EXPORTER_VARIABLE} names {} but nothing is there; run mise run harness:component-otlp-exporter",
-            path.display()
-        );
-        writeln!(directives, "cargo:rerun-if-changed={}", path.display())?;
-        writeln!(
-            directives,
-            "cargo:rustc-env=TROGONAI_EMBEDDED_OTLP_EXPORTER={}",
-            path.display()
-        )?;
-        writeln!(directives, "cargo:rustc-cfg=trogonai_embedded_otlp_exporter")?;
+        writeln!(directives, "cargo:rustc-cfg=trogonai_missing_tool_components")?;
     }
 
     writeln!(
@@ -254,5 +222,56 @@ fn main() -> io::Result<()> {
     if std::env::var("TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS").is_ok_and(|value| value == "1") {
         writeln!(directives, "cargo:rustc-cfg=trogonai_skip_release_pty_tests")?;
     }
+    Ok(())
+}
+
+/// Embeds the host-native component `variable` names, as
+/// `TROGONAI_EMBEDDED_<KEY>` under the `trogonai_embedded_<key>` cfg, and
+/// requires its `trogonai-<key>.cwasm` in `precompiled` when a release made
+/// precompiled code.
+fn embed_component(
+    directives: &mut impl Write,
+    variable: &str,
+    path: Option<std::ffi::OsString>,
+    key: &str,
+    precompiled: Option<&std::path::Path>,
+) -> io::Result<()> {
+    let dashed = key.replace('_', "-");
+    writeln!(directives, "cargo:rerun-if-env-changed={variable}")?;
+    writeln!(directives, "cargo:rustc-check-cfg=cfg(trogonai_embedded_{key})")?;
+    let Some(path) = path else {
+        return Ok(());
+    };
+    let path = std::path::absolute(&path).expect("the embed path resolves");
+    assert!(
+        path.is_file(),
+        "{variable} names {} but nothing is there; run mise run harness:component-{dashed}",
+        path.display()
+    );
+    writeln!(directives, "cargo:rerun-if-changed={}", path.display())?;
+    writeln!(
+        directives,
+        "cargo:rustc-env=TROGONAI_EMBEDDED_{}={}",
+        key.to_uppercase(),
+        path.display()
+    )?;
+    writeln!(directives, "cargo:rustc-cfg=trogonai_embedded_{key}")?;
+    if let Some(precompiled) = precompiled {
+        require_precompiled(directives, precompiled, &format!("trogonai-{dashed}"))?;
+    }
+    Ok(())
+}
+
+/// Requires `<name>.cwasm` in the release's `precompiled` directory, so a
+/// release never ships a component it forgot to precompile.
+fn require_precompiled(directives: &mut impl Write, precompiled: &std::path::Path, name: &str) -> io::Result<()> {
+    let path = precompiled.join(name).with_extension("cwasm");
+    writeln!(directives, "cargo:rerun-if-changed={}", path.display())?;
+    assert!(
+        path.is_file(),
+        "{EMBED_PRECOMPILED_TOOLS_VARIABLE} names {} but it has no {}",
+        precompiled.display(),
+        path.display()
+    );
     Ok(())
 }

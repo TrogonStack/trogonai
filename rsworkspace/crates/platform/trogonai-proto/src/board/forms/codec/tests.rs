@@ -64,6 +64,7 @@ fn form(revision: u64) -> v1::IssueForm {
             },
             question(),
         ],
+        triage: Default::default(),
     }
 }
 

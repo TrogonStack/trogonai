@@ -17,10 +17,10 @@ use connectrpc::client::{ClientConfig, Http2Connection};
 use connectrpc::Protocol;
 use testcontainers::{
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
     GenericImage, ImageExt,
 };
 use tokio::sync::watch;
+use trogon_nats::test_support::StartTied;
 
 use durable_nats::connectrpc::proto::durable_nats::v1::{
     PromiseServiceClient, PromiseServiceCreateRequest, Value,
@@ -40,7 +40,7 @@ async fn grpc_promise_create_round_trip() -> anyhow::Result<()> {
         .with_exposed_port(4222.tcp())
         .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
         .with_cmd(["-js"])
-        .start()
+        .start_tied()
         .await
         .map_err(|e| anyhow::anyhow!("start NATS container: {e}"))?;
 

@@ -32,3 +32,10 @@ pub struct LeaseDispatchAttempt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_dispatch: Option<PendingDispatch>,
 }
+
+impl LeaseDispatchAttempt {
+    /// Whether the attempt has begun cleanup, which a stopped lease's attempt records.
+    pub const fn cleanup_started(&self) -> bool {
+        self.cleanup_reason.is_some() || self.cleanup_started_at.is_some()
+    }
+}

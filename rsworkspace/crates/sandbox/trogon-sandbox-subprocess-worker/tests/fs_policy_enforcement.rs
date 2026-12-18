@@ -86,7 +86,7 @@ with open("/workspace/out/probe.txt", "w") as out:
 "#;
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && support::guest_visible_python().is_some()
+    support::bwrap().is_some() && support::guest_visible_python().is_some()
 }
 
 fn policy() -> Result<FsPolicy, Box<dyn std::error::Error>> {

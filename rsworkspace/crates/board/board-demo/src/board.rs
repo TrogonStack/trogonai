@@ -5,6 +5,7 @@
 //! which grants the operator role to whoever holds it: the demo and its worker.
 
 use std::collections::BTreeSet;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -76,6 +77,14 @@ pub struct LocalBoard {
 
 /// Serve the gateway on a loopback port over the given NATS connection.
 pub async fn serve(nats: async_nats::Client, token: String) -> Result<LocalBoard> {
+    serve_on(nats, token, SocketAddr::from(([127, 0, 0, 1], 0))).await
+}
+
+/// Serve the gateway on `listen` over the given NATS connection.
+///
+/// The caller decides where to listen: `serve` binds an ephemeral loopback
+/// port, and `board-dev` a fixed one after [`crate::dev`] has checked it.
+pub async fn serve_on(nats: async_nats::Client, token: String, listen: SocketAddr) -> Result<LocalBoard> {
     let store = Store::open(async_nats::jetstream::new(nats))
         .await
         .context("open the Board store on JetStream")?;
@@ -83,9 +92,9 @@ pub async fn serve(nats: async_nats::Client, token: String) -> Result<LocalBoard
         store,
         auth: Arc::new(RunToken(token.clone())),
     };
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+    let listener = tokio::net::TcpListener::bind(listen)
         .await
-        .context("bind the Board gateway")?;
+        .with_context(|| format!("bind the Board gateway on {listen}"))?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let router = gateway.router();
     tokio::spawn(async move { axum::serve(listener, router).await });

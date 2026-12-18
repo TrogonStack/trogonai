@@ -1,0 +1,9 @@
+edition = "2024";
+
+package trogonai.scheduler.schedules.queries.v1;
+
+import "trogonai/scheduler/schedules/queries/v1/schedule_summary.proto";
+
+message ListSchedulesResponse {
+  repeated ScheduleSummary schedules = 1;
+}

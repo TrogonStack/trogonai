@@ -1,4 +1,4 @@
-use super::{Request, Store};
+use super::{Request, Store, triage};
 use crate::{
     Family,
     access::{AccessError, Caller},
@@ -183,6 +183,45 @@ impl Store {
         F: Fn(ChannelPath, BTreeSet<String>) -> Fut,
         Fut: std::future::Future<Output = Result<BTreeSet<String>>> + Send,
     {
+        self.submit_issue_form_intake(board, caller, submission, key, eligible, |_, _| async { Ok(None) })
+            .await
+            .map(|submitted| submitted.issue)
+    }
+
+    pub async fn submit_issue_form_with_triage<F, Fut, R, RFut>(
+        &self,
+        board: &str,
+        caller: &Caller,
+        submission: Submission,
+        key: Option<&str>,
+        eligible: F,
+        resolve_reviewer: R,
+    ) -> Result<triage::FormSubmission>
+    where
+        F: Fn(ChannelPath, BTreeSet<String>) -> Fut,
+        Fut: std::future::Future<Output = Result<BTreeSet<String>>> + Send,
+        R: Fn(ChannelPath, String) -> RFut,
+        RFut: std::future::Future<Output = Result<Option<Caller>>> + Send,
+    {
+        self.submit_issue_form_intake(board, caller, submission, key, eligible, resolve_reviewer)
+            .await
+    }
+
+    async fn submit_issue_form_intake<F, Fut, R, RFut>(
+        &self,
+        board: &str,
+        caller: &Caller,
+        submission: Submission,
+        key: Option<&str>,
+        eligible: F,
+        resolve_reviewer: R,
+    ) -> Result<triage::FormSubmission>
+    where
+        F: Fn(ChannelPath, BTreeSet<String>) -> Fut,
+        Fut: std::future::Future<Output = Result<BTreeSet<String>>> + Send,
+        R: Fn(ChannelPath, String) -> RFut,
+        RFut: std::future::Future<Output = Result<Option<Caller>>> + Send,
+    {
         form_id(board, &submission.form_id)?;
         ensure!(
             key.is_none_or(|k| !k.trim().is_empty() && k.len() <= 512),
@@ -224,6 +263,7 @@ impl Store {
             current.form().cloned().ok_or(IssueError::Missing)?
         };
         let mut rendered = form.render(board, &submission)?;
+        let triage_enabled = form.triage.enabled;
         if committed.is_none() {
             if !rendered.issue.assignees.is_empty() {
                 let workloads = eligible(rendered.issue.channel.clone(), rendered.issue.assignees.clone()).await?;
@@ -233,7 +273,29 @@ impl Store {
                 self.check_form_artifact(board, caller, &form.channel, artifact).await?;
             }
         }
-        Box::pin(self.mutate_issue(
+        let triage = if triage_enabled && committed.is_none() {
+            let route = form.triage.route(&rendered.issue.labels);
+            let rule_id = route.map(|rule| rule.id.clone());
+            let requested_reviewer = route.map(|rule| rule.reviewer.clone());
+            let reviewer = match route {
+                Some(rule) => resolve_reviewer(rendered.issue.channel.clone(), rule.reviewer.clone())
+                    .await?
+                    .map(|caller| caller.actor()),
+                None => None,
+            };
+            Some(triage::Intake {
+                entry_id: format!("tre-{}", ulid::Ulid::generate().to_string().to_ascii_lowercase()),
+                form_id: form.id.clone(),
+                form_revision: form.revision,
+                submission_id: issue_key.clone().unwrap_or_default(),
+                rule_id,
+                requested_reviewer,
+                reviewer,
+            })
+        } else {
+            None
+        };
+        let issue = Box::pin(self.mutate_issue(
             board,
             caller,
             Request::CreateForm {
@@ -241,9 +303,19 @@ impl Store {
                 digest: fingerprint,
                 uploads: rendered.uploads,
                 origin: board.into(),
+                triage,
             },
             issue_key.as_deref(),
         ))
-        .await
+        .await?;
+        let triage_entry = if triage_enabled
+            && super::require_triage(&self.board_state(board).await?, caller, &issue.data.channel, false).is_ok()
+        {
+            let book = self.issue_book(board).await?;
+            book.triage.values().find(|entry| entry.issue_id == issue.id).cloned()
+        } else {
+            None
+        };
+        Ok(triage::FormSubmission { issue, triage_entry })
     }
 }

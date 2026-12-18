@@ -113,7 +113,7 @@ pub struct AcquisitionRef {
         super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
         ::buffa::Inline<super::super::super::super::trogon::hierarchy::v1alpha1::NodeId>,
     >,
-    /// The requesting Session project. Custody may be in another project.
+    /// A workload uses its custody project. Session custody may be in another project.
     ///
     /// Field 2: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
@@ -1817,6 +1817,701 @@ pub const __ACQUISITION_ACCEPTANCE_JSON_ANY: ::buffa::type_registry::JsonAnyEntr
     type_url: "type.googleapis.com/trogonai.secrets.broker.v1alpha1.AcquisitionAcceptance",
     to_json: ::buffa::type_registry::any_to_json::<AcquisitionAcceptance>,
     from_json: ::buffa::type_registry::any_from_json::<AcquisitionAcceptance>,
+    is_wkt: false,
+};
+/// Common broker evidence for replay. Session events keep their original
+/// required grant. Model events require an attested gateway and delegation.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct AcquisitionEvidence {
+    /// Field 1: `use`
+    #[serde(rename = "use")]
+    pub r#use: ::buffa::MessageField<
+        ConnectorCredentialUse,
+        ::buffa::Inline<ConnectorCredentialUse>,
+    >,
+    /// Field 2: `granted_use`
+    #[serde(
+        rename = "grantedUse",
+        alias = "granted_use",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub granted_use: ::buffa::MessageField<
+        super::super::super::connections::audit::v1alpha1::GrantedUse,
+        ::buffa::Inline<super::super::super::connections::audit::v1alpha1::GrantedUse>,
+    >,
+    /// Field 3: `delegated_use`
+    #[serde(
+        rename = "delegatedUse",
+        alias = "delegated_use",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub delegated_use: ::buffa::MessageField<
+        super::super::super::connections::audit::v1alpha1::DelegatedUse,
+        ::buffa::Inline<super::super::super::connections::audit::v1alpha1::DelegatedUse>,
+    >,
+    /// Field 4: `connection_ref`
+    #[serde(rename = "connectionRef", alias = "connection_ref")]
+    pub connection_ref: ::buffa::MessageField<
+        super::super::super::connections::types::v1alpha1::ConnectionRef,
+        ::buffa::Inline<super::super::super::connections::types::v1alpha1::ConnectionRef>,
+    >,
+    /// Field 5: `authorization_generation`
+    #[serde(
+        rename = "authorizationGeneration",
+        alias = "authorization_generation",
+        with = "::buffa::json_helpers::uint64"
+    )]
+    pub authorization_generation: u64,
+    /// Field 6: `credential_role`
+    #[serde(rename = "credentialRole", alias = "credential_role")]
+    pub credential_role: ::buffa::MessageField<
+        super::super::super::connections::types::v1alpha1::CredentialRoleName,
+        ::buffa::Inline<
+            super::super::super::connections::types::v1alpha1::CredentialRoleName,
+        >,
+    >,
+    /// Field 7: `destination`
+    #[serde(rename = "destination")]
+    pub destination: ::buffa::MessageField<
+        super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+        ::buffa::Inline<
+            super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+        >,
+    >,
+    /// Field 8: `method`
+    #[serde(rename = "method")]
+    pub method: ::buffa::MessageField<
+        AcquisitionMethod,
+        ::buffa::Inline<AcquisitionMethod>,
+    >,
+    /// Field 9: `recipient`
+    #[serde(rename = "recipient")]
+    pub recipient: ::buffa::MessageField<
+        AcquisitionRecipient,
+        ::buffa::Inline<AcquisitionRecipient>,
+    >,
+    /// Field 10: `correlation_id`
+    #[serde(rename = "correlationId", alias = "correlation_id")]
+    pub correlation_id: ::buffa::MessageField<
+        super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+        ::buffa::Inline<
+            super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+        >,
+    >,
+    /// Field 11: `invocation_id`
+    #[serde(rename = "invocationId", alias = "invocation_id")]
+    pub invocation_id: ::buffa::MessageField<
+        super::super::super::connections::types::v1alpha1::InvocationId,
+        ::buffa::Inline<super::super::super::connections::types::v1alpha1::InvocationId>,
+    >,
+    /// Digest of the exact admitted broker request bytes. The request carries
+    /// only typed references and control fields. No upstream request body,
+    /// signature, provider credential or other sensitive input is hashed here.
+    ///
+    /// Field 12: `request_digest`
+    #[serde(rename = "requestDigest", alias = "request_digest")]
+    pub request_digest: ::buffa::MessageField<
+        super::super::super::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<super::super::super::connections::types::v1alpha1::Digest>,
+    >,
+    /// Field 13: `deadline`
+    #[serde(rename = "deadline")]
+    pub deadline: ::buffa::MessageField<
+        ::buffa_types::google::protobuf::Timestamp,
+        ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
+    >,
+    /// Field 14: `purpose`
+    #[serde(rename = "purpose")]
+    pub purpose: ::buffa::MessageField<
+        AcquisitionPurpose,
+        ::buffa::Inline<AcquisitionPurpose>,
+    >,
+    /// Field 15: `permit_ref`
+    #[serde(rename = "permitRef", alias = "permit_ref")]
+    pub permit_ref: ::buffa::MessageField<
+        super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
+        ::buffa::Inline<super::super::super::policy::subjects::v1alpha1::PolicyRuleRef>,
+    >,
+    /// Field 16: `egress_policy_ref`
+    #[serde(rename = "egressPolicyRef", alias = "egress_policy_ref")]
+    pub egress_policy_ref: ::buffa::MessageField<
+        super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
+        ::buffa::Inline<super::super::super::policy::subjects::v1alpha1::PolicyRuleRef>,
+    >,
+    /// Field 17: `workload_use`
+    #[serde(
+        rename = "workloadUse",
+        alias = "workload_use",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub workload_use: ::buffa::MessageField<
+        super::super::super::connections::audit::v1alpha1::ModelInferenceUse,
+        ::buffa::Inline<
+            super::super::super::connections::audit::v1alpha1::ModelInferenceUse,
+        >,
+    >,
+}
+impl ::core::fmt::Debug for AcquisitionEvidence {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("AcquisitionEvidence")
+            .field("use", &self.r#use)
+            .field("granted_use", &self.granted_use)
+            .field("delegated_use", &self.delegated_use)
+            .field("connection_ref", &self.connection_ref)
+            .field("authorization_generation", &self.authorization_generation)
+            .field("credential_role", &self.credential_role)
+            .field("destination", &self.destination)
+            .field("method", &self.method)
+            .field("recipient", &self.recipient)
+            .field("correlation_id", &self.correlation_id)
+            .field("invocation_id", &self.invocation_id)
+            .field("request_digest", &self.request_digest)
+            .field("deadline", &self.deadline)
+            .field("purpose", &self.purpose)
+            .field("permit_ref", &self.permit_ref)
+            .field("egress_policy_ref", &self.egress_policy_ref)
+            .field("workload_use", &self.workload_use)
+            .finish()
+    }
+}
+impl AcquisitionEvidence {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.secrets.broker.v1alpha1.AcquisitionEvidence";
+}
+::buffa::impl_default_instance!(AcquisitionEvidence);
+impl ::buffa::MessageName for AcquisitionEvidence {
+    const PACKAGE: &'static str = "trogonai.secrets.broker.v1alpha1";
+    const NAME: &'static str = "AcquisitionEvidence";
+    const FULL_NAME: &'static str = "trogonai.secrets.broker.v1alpha1.AcquisitionEvidence";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.secrets.broker.v1alpha1.AcquisitionEvidence";
+}
+impl ::buffa::Message for AcquisitionEvidence {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.r#use.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.r#use.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.granted_use.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.granted_use.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.delegated_use.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.delegated_use.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.connection_ref.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.connection_ref.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size
+            += 1u64
+                + ::buffa::types::uint64_encoded_len(self.authorization_generation)
+                    as u64;
+        if self.credential_role.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.credential_role.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.destination.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.destination.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.method.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.method.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.recipient.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.recipient.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.correlation_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.correlation_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.invocation_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.invocation_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.request_digest.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.request_digest.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.deadline.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.deadline.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.purpose.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.purpose.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.permit_ref.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.permit_ref.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.egress_policy_ref.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.egress_policy_ref.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.workload_use.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.workload_use.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.r#use.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.r#use.write_to(__cache, buf);
+        }
+        if self.granted_use.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.granted_use.write_to(__cache, buf);
+        }
+        if self.delegated_use.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.delegated_use.write_to(__cache, buf);
+        }
+        if self.connection_ref.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.connection_ref.write_to(__cache, buf);
+        }
+        ::buffa::types::put_uint64_field(5u32, self.authorization_generation, buf);
+        if self.credential_role.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                6u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.credential_role.write_to(__cache, buf);
+        }
+        if self.destination.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                7u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.destination.write_to(__cache, buf);
+        }
+        if self.method.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                8u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.method.write_to(__cache, buf);
+        }
+        if self.recipient.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                9u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.recipient.write_to(__cache, buf);
+        }
+        if self.correlation_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                10u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.correlation_id.write_to(__cache, buf);
+        }
+        if self.invocation_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                11u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.invocation_id.write_to(__cache, buf);
+        }
+        if self.request_digest.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                12u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.request_digest.write_to(__cache, buf);
+        }
+        if self.deadline.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                13u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.deadline.write_to(__cache, buf);
+        }
+        if self.purpose.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                14u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.purpose.write_to(__cache, buf);
+        }
+        if self.permit_ref.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                15u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.permit_ref.write_to(__cache, buf);
+        }
+        if self.egress_policy_ref.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                16u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.egress_policy_ref.write_to(__cache, buf);
+        }
+        if self.workload_use.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                17u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.workload_use.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.r#use.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.granted_use.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.delegated_use.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.connection_ref.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.authorization_generation = ::buffa::types::decode_uint64(buf)?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.credential_role.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.destination.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.method.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.recipient.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.correlation_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.invocation_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.request_digest.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.deadline.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            14u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.purpose.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            15u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.permit_ref.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            16u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.egress_policy_ref.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            17u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.workload_use.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.r#use = ::buffa::MessageField::none();
+        self.granted_use = ::buffa::MessageField::none();
+        self.delegated_use = ::buffa::MessageField::none();
+        self.connection_ref = ::buffa::MessageField::none();
+        self.authorization_generation = 0u64;
+        self.credential_role = ::buffa::MessageField::none();
+        self.destination = ::buffa::MessageField::none();
+        self.method = ::buffa::MessageField::none();
+        self.recipient = ::buffa::MessageField::none();
+        self.correlation_id = ::buffa::MessageField::none();
+        self.invocation_id = ::buffa::MessageField::none();
+        self.request_digest = ::buffa::MessageField::none();
+        self.deadline = ::buffa::MessageField::none();
+        self.purpose = ::buffa::MessageField::none();
+        self.permit_ref = ::buffa::MessageField::none();
+        self.egress_policy_ref = ::buffa::MessageField::none();
+        self.workload_use = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for AcquisitionEvidence {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __ACQUISITION_EVIDENCE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.secrets.broker.v1alpha1.AcquisitionEvidence",
+    to_json: ::buffa::type_registry::any_to_json::<AcquisitionEvidence>,
+    from_json: ::buffa::type_registry::any_from_json::<AcquisitionEvidence>,
     is_wkt: false,
 };
 /// Local usability is independent of the provider's declared lifetime. A

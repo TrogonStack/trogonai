@@ -5,12 +5,12 @@ use reqwest::Url;
 use testcontainers_modules::testcontainers::{
     GenericImage, ImageExt,
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
 };
 use trogon_key_management::{
     BindingVersion, KeyAdmission, KeyBackendLifecycle, KeyBinding, KeyCapability, KeyPurpose, KeyState,
     KeyUseDenialReason, ResourceId, ResourceTypeId, TenantId, test_support::check_signing_conformance,
 };
+use trogon_nats::test_support::StartTied;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{body_json, method, path},
@@ -351,7 +351,7 @@ async fn real_openbao_signing_conformance() -> Result<(), Box<dyn std::error::Er
         .with_wait_for(WaitFor::message_on_stdout("Root Token:"))
         .with_env_var("BAO_DEV_ROOT_TOKEN_ID", "test-token")
         .with_cmd(["server", "-dev", "-dev-listen-address=0.0.0.0:8200"])
-        .start()
+        .start_tied()
         .await?;
     let address = format!(
         "http://{}:{}",

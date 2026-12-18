@@ -60,9 +60,10 @@ fn detached_worker_keeps_real_owners_and_refuses_late_callbacks() {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new())))),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -186,6 +187,7 @@ fn detached_worker_keeps_real_owners_and_refuses_late_callbacks() {
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
     let state = Arc::downgrade(&runtime.session_persistence);
     let provider = Arc::downgrade(&runtime.run_queued_prompt);

@@ -9,9 +9,9 @@ use durable_nats::constants::{OUTBOX_SWEEP_KEY, OUTBOX_SWEEP_LEASE};
 use durable_nats::recovery::claim_sweep;
 use testcontainers::{
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
     GenericImage, ImageExt,
 };
+use trogon_nats::test_support::StartTied;
 
 fn clock_ahead_by(millis: i64) -> ServerClock {
     ServerClock::with_local_source(move || chrono::Utc::now().timestamp_millis() + millis)
@@ -31,7 +31,7 @@ async fn servers_sharing_a_bucket_take_turns_sweeping_it() -> anyhow::Result<()>
             .with_exposed_port(4222.tcp())
             .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
             .with_cmd(["-js"])
-            .start()
+            .start_tied()
             .await?;
         let port = container.get_host_port_ipv4(4222).await?;
         (Some(container), format!("nats://127.0.0.1:{port}"))

@@ -3,7 +3,7 @@ use std::time::{Duration, SystemTime};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use trogon_credential_domain::{CredentialId, CredentialKey};
+use trogon_credential_domain::{CredentialId, CredentialKey, CredentialVersion};
 use trogon_semconv::metric::{
     SECRETS_CLIENT_INVALIDATION_POSITION_LOSSES, SECRETS_CLIENT_RELEASE_CACHE_CAPACITY_SKIPS,
 };
@@ -1319,4 +1319,22 @@ async fn keeps_waiting_while_a_quiet_look_finds_a_notice_still_owed() {
     settle().await;
 
     assert!(!starting.is_finished());
+}
+
+#[tokio::test(start_paused = true)]
+async fn version_pins_bypass_held_values_and_check_custody_each_time() {
+    let fake = FakeSecretsService::new();
+    let original = CredentialVersion::initial();
+    releasing(&fake, 1);
+    fake.script(FakeOutcome::release_static_version(secret(), in_a_minute(), original));
+    fake.script(FakeOutcome::denied());
+    let cache = started(&fake, &ScriptedInvalidations::default()).await.unwrap();
+    let asked = request(&tenant());
+    cache.release(&asked).await.unwrap();
+    let pinned = asked.requiring_static_version(Some(original));
+
+    let versioned = cache.release(&pinned).await.unwrap();
+    assert_eq!(versioned.credential_version(), Some(original));
+    assert!(matches!(cache.release(&pinned).await, Err(ReleaseError::Denied)));
+    assert_eq!(fake.received().len(), 3);
 }

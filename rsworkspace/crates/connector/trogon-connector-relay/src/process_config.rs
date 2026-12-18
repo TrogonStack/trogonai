@@ -17,6 +17,7 @@ use trogon_nats::{ClientCertificate, Location, NKeySeed, NatsAuth, NatsConfig, N
 use trogon_std::fs::{ReadFile, SystemFs};
 use trogonai_proto::connections::catalog::v1alpha1::ProxyProfile;
 use trogonai_proto::connections::types::v1alpha1::{HttpRequestRestrictions, ProxyBinding};
+use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadPrincipal;
 use zeroize::Zeroizing;
 
 mod constants;
@@ -29,7 +30,10 @@ pub(super) struct RelayProcessConfig {
     owner_fence: u64,
     tenant: String,
     bindings: Vec<ProxyBinding>,
+    #[serde(default)]
     confirmation_jwks: Vec<serde_json::Value>,
+    #[serde(default)]
+    llm_gateway_keys: Vec<GatewayKey>,
     profile: ProxyProfile,
     #[serde(default)]
     restrictions: Vec<HttpRequestRestrictions>,
@@ -40,6 +44,13 @@ pub(super) struct RelayProcessConfig {
     #[cfg(feature = "test-support")]
     #[serde(default)]
     loopback_oauth_fixture: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GatewayKey {
+    principal: WorkloadPrincipal,
+    public_jwk: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -127,6 +138,7 @@ struct JournalConfig {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BrokerConfig {
+    tenant_account: Option<String>,
     nats: NatsEndpoint,
     runtime_service: String,
     service_xkey: String,
@@ -241,6 +253,7 @@ impl RelayProcessConfig {
             tenant,
             bindings,
             confirmation_jwks,
+            llm_gateway_keys,
             profile,
             restrictions,
             response_policy,
@@ -263,7 +276,13 @@ impl RelayProcessConfig {
                 .any(|server| { journal.nats.servers.contains(server) || authority.nats.servers.contains(server) }),
             "the restore fence must use independently configured NATS servers"
         );
-        let confirmation_keys = ConfirmationKeyring::from_public_jwks(&confirmation_jwks)?;
+        let confirmation_keys = ConfirmationKeyring::from_registered_jwks(
+            &tenant,
+            &confirmation_jwks,
+            llm_gateway_keys
+                .into_iter()
+                .map(|registration| (registration.principal, registration.public_jwk)),
+        )?;
         let first_binding = bindings.first().context("the relay serves no bindings")?;
         let origin = TrustedHttpsOrigin::parse(&first_binding.relay_origin)?;
         let listener = HttpsListenerConfig::new(origin, OwnerFence::new(owner_fence)?, IngressLimits::default());
@@ -287,7 +306,11 @@ impl RelayProcessConfig {
         let journal_nats = journal.nats.into_native(base)?;
         let restore_nats = journal.restore.into_native(base)?;
         let broker_nats = broker.nats.into_native(base)?;
-        let broker_route = BrokerRoute::new(&tenant, &broker.runtime_service)?;
+        let broker_route = BrokerRoute::for_account(
+            &tenant,
+            broker.tenant_account.as_deref().unwrap_or(&tenant),
+            &broker.runtime_service,
+        )?;
         let inbox_prefix = broker_route.inbox_prefix()?;
         let executor_key = Zeroizing::new(
             SystemFs

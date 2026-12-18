@@ -193,7 +193,7 @@ export function connectionConfiguration(draft: RegistrationDraft): ProviderConne
     allowedModels: draft.models.map((model) =>
       create(ProviderModelOfferingSchema, {
         identifier: create(ProviderModelIdentifierSchema, { value: model.identifier }),
-        providerRevision: model.providerRevision ?? '',
+        providerRevision: model.providerRevision,
         catalogPin: model.catalogPin
           ? {
               versionRef: create(ModelVersionRefSchema, {
@@ -206,7 +206,7 @@ export function connectionConfiguration(draft: RegistrationDraft): ProviderConne
       }),
     ),
     supportedProtocols: [...draft.protocols],
-    openAiOutputLimitField: draft.openAiOutputLimit ?? OpenAiOutputLimitField.UNSPECIFIED,
+    openAiOutputLimitField: draft.openAiOutputLimit,
     contractVersion: CONTRACT_VERSION,
   });
 }

@@ -178,7 +178,7 @@ impl BollardEngine {
             spec.binds.push(format!("{base}/{name}:/etc/{name}:ro"));
         }
         let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
-        let mut config = Self::container_config(&spec);
+        let mut config = Self::container_config(&spec, self.enforces_cpu_limit().await?);
         // The restored task has PID zero before Start. Skip libnetwork's pre-start
         // namespace attachment, preserving the runtime's private network namespace.
         config.network_disabled = Some(true);

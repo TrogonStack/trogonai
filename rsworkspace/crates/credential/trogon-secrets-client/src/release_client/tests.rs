@@ -8,6 +8,7 @@ use grpc_nats_micro::status_codec::encode_reply;
 use grpc_nats_micro::{ContentType, Outcome, ReplyError, ServiceErrorCode, ServiceFault};
 use nkeys::XKey;
 use nkeys::error::ErrorKind;
+use trogon_credential_domain::CredentialVersion;
 use trogon_nats::mocks::AdvancedMockNatsClient;
 use trogon_std::time::FixedEpochClock;
 use trogonai_proto::secrets::exchange::v1alpha1::release_location::Value;
@@ -313,4 +314,54 @@ async fn sends_the_request_as_protobuf() {
         headers[0].get(HEADER_CONTENT_TYPE).map(|value| value.as_str()),
         Some(CONTENT_TYPE_PROTOBUF)
     );
+}
+
+#[tokio::test]
+async fn returns_the_static_version_authenticated_with_the_released_value() {
+    let fake = FakeSecretsService::new();
+    let version = CredentialVersion::new(17).unwrap();
+    fake.script(FakeOutcome::release_static_version(secret(), in_a_minute(), version));
+    let released = against_fake(&fake)
+        .release(&request(&tenant()).requiring_static_version(Some(version)))
+        .await
+        .unwrap();
+
+    assert_eq!(released.credential_version(), Some(version));
+    assert_eq!(released.bundle_generation(), 0);
+    assert!(released.value().as_str() == VALUE);
+    let calls = fake.received();
+    assert_eq!(calls[0].request().static_version.expected_version, Some(17));
+}
+
+#[tokio::test]
+async fn rejects_a_legacy_reply_to_a_versioned_release_request() {
+    let fake = FakeSecretsService::new();
+    fake.script(FakeOutcome::release(secret(), in_a_minute(), 0));
+    let result = against_fake(&fake)
+        .release(&request(&tenant()).requiring_static_version(None))
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(ReleaseError::InvalidResponse(
+            InvalidReleaseResponseError::UnexpectedStaticVersionAttestation
+        ))
+    ));
+}
+
+#[tokio::test]
+async fn rejects_a_versioned_reply_with_a_different_pin() {
+    let fake = FakeSecretsService::new();
+    let old = CredentialVersion::initial();
+    fake.script(FakeOutcome::release_static_version(secret(), in_a_minute(), old.next()));
+    let result = against_fake(&fake)
+        .release(&request(&tenant()).requiring_static_version(Some(old)))
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(ReleaseError::InvalidResponse(
+            InvalidReleaseResponseError::StaticVersionMismatch
+        ))
+    ));
 }

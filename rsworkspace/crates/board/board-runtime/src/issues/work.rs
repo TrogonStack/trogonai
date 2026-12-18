@@ -6,11 +6,19 @@ use board_domain::{
 
 pub use super::{LinkRequest, LinkedWork, WorkKind, WorkState};
 
-fn write_event(issue: &Issue, status: Option<IssueStatus>, actor: &str, mut link: LinkedWork) -> Result<IssueEvent> {
+fn write_event(
+    book: &Book,
+    issue: &Issue,
+    status: Option<IssueStatus>,
+    actor: &str,
+    mut link: LinkedWork,
+) -> Result<IssueEvent> {
     let now: u64 = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis().try_into()?;
     let (updated, kind) = match status {
         Some(status) if status != issue.data.status => {
-            let next = issue.apply(&[IssueChange::Status(status)], now)?;
+            let resolved = super::workflow::resolve_transition(book, issue, &[IssueChange::Status(status)], now)?;
+            let mut next = issue.apply(&resolved.changes, now)?;
+            next.workflow_step_id = resolved.step_id;
             let kind = if next.is_open() {
                 Kind::StatusChanged
             } else {
@@ -30,7 +38,12 @@ fn write_event(issue: &Issue, status: Option<IssueStatus>, actor: &str, mut link
     };
     link.issue_revision = updated.revision;
     Ok(IssueEvent {
-        status_change: board_domain::issue_status::StatusChange::capture(Some(issue), &updated),
+        status_change: board_domain::issue_status::StatusChange::capture_with_steps(
+            Some(issue),
+            &updated,
+            book.issue_step_descriptor(issue),
+            book.issue_step_descriptor(&updated),
+        ),
         uploads: Vec::new(),
         issue: updated,
         kind,
@@ -39,6 +52,7 @@ fn write_event(issue: &Issue, status: Option<IssueStatus>, actor: &str, mut link
         receipt: None,
         approval: None,
         duplicate_change: None,
+        triage: None,
     })
 }
 
@@ -163,7 +177,7 @@ impl Store {
                 completed_epoch: None,
             };
             let status = (request.kind == WorkKind::Review).then_some(IssueStatus::InReview);
-            let event = write_event(issue, status, &caller.actor(), link)?;
+            let event = write_event(&book, issue, status, &caller.actor(), link)?;
             let ledger = event.ledger_event().map_err(IssueError::from)?;
             let prepared = Prepared { event: ledger };
             if self.commit_at(board, &prepared, &event.actor, at).await? {
@@ -331,7 +345,7 @@ impl Store {
             } else {
                 None
             };
-            let event = write_event(issue, status, &resolver, link)?;
+            let event = write_event(&book, issue, status, &resolver, link)?;
             let ledger = event.ledger_event().map_err(IssueError::from)?;
             let prepared = Prepared { event: ledger };
             if self.commit_at(board, &prepared, &event.actor, at).await? {

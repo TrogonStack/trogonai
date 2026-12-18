@@ -57,6 +57,7 @@ the position observed by a command. Use `At` or `NoStream` for that purpose.
 | Tested | [JetStream recovery](../../rsworkspace/crates/decider/trogon-decider-nats/src/store/tests/command_execution_tests/recovery_tests.rs) | Injected loss before send and after commit, observed duplicate-window expiry, late delivery and a single-server restart |
 | Proved and model-checked | [Journal laws](JournalLaws.lean) and [crash protocol](../../tlaworkspace/decider-journal/JournalRecovery.tla) | Immutable preparation and evidence-based confirmation in the abstract specification |
 | Tested | [Durable wakeup journal](JOURNAL.md) | Fresh-client recovery at preparation, send and confirmation boundaries, canonical CAS races, lost journal replies and invalid persisted state |
+| Source-connected proof | [Journal implementation](../scheduler-journal-proof/README.md) | Compiler-derived codec and receipt properties under explicit translation and library contracts |
 | Assumed | Adapter and broker semantics | Correct stream identity, retention, fresh positions, atomic comparison and atomic batch visibility |
 | Unknown | Production failure recovery | General Rust refinement, cluster failover, power-loss durability and persistence for callers outside the durable wakeup API |
 

@@ -1572,18 +1572,15 @@ pub(crate) fn dispatch_sessions(deps: &RunDeps, command_catalog: TopLevelRegistr
         }
     };
 
-    let next_cursor = if page.has_more {
-        page.summaries.last().map(format_session_list_cursor)
-    } else {
-        None
-    };
-    let more = match next_cursor.as_deref() {
-        Some(cursor) => Continuation::From(cursor),
-        None => Continuation::Unavailable,
+    let next_cursor = page.summaries.last().map(format_session_list_cursor);
+    let listing = SessionListSnapshot::new(&page.summaries);
+    let listing = match (page.has_more, next_cursor.as_deref()) {
+        (false, _) => listing,
+        (true, Some(cursor)) => listing.with_more(Continuation::From(cursor)),
+        (true, None) => listing.with_more(Continuation::Unavailable),
     };
 
-    let snapshot = SessionListSnapshot::new(&page.summaries)
-        .with_more(more)
+    let snapshot = listing
         .with_skipped_invalid(page.skipped_invalid)
         .for_scope(options.scope);
     let text = snapshot.render(options.format);

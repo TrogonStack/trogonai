@@ -2,10 +2,11 @@ use trogon_sandbox_contract::{
     BootMode, IsolationTier, LeasePrewarm, NetworkPolicy, PrivilegedAccess, ProviderDispatchPayload, SandboxImage,
     WorkspaceSource,
 };
-use trogon_sandbox_protocol::{options_for, reject_unknown_keys};
+use trogon_sandbox_protocol::{options_for, reject_unknown_keys, reject_unsupported_resources};
 
 use crate::PROVIDER;
 use crate::cwd;
+use crate::profile::capability_profile;
 use crate::provider::Provider;
 use crate::provider_error::ProviderError;
 
@@ -13,7 +14,6 @@ impl Provider {
     pub(super) fn validate(&self, dispatch: &ProviderDispatchPayload) -> Result<(), ProviderError> {
         let request = &dispatch.request;
         let spec = &request.spec;
-        let size = self.config.size;
         if !matches!(
             spec.image(),
             SandboxImage::Registry { reference, pull_secret: None }
@@ -23,16 +23,8 @@ impl Provider {
                 "lease image must name the configured Celesto template",
             ));
         }
-        if spec.memory_mib().get() != size.memory_mib()
-            || spec
-                .vcpu_millis()
-                .is_some_and(|millicpu| millicpu != size.vcpus() * 1000)
-            || spec.disk_mib().is_some_and(|disk| disk != size.disk_mib())
-        {
-            return Err(ProviderError::Rejected(
-                "lease resources must match the configured Celesto size",
-            ));
-        }
+        let profile = capability_profile(self.config.size, &self.config.template, self.config.max_leases);
+        reject_unsupported_resources(spec, &profile)?;
         if !matches!(spec.network_policy(), None | Some(NetworkPolicy::AllowAll)) {
             return Err(ProviderError::Rejected(
                 "Celesto worker only supports unrestricted networking",

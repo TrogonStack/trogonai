@@ -5,7 +5,8 @@ use std::time::Duration;
 use trogon_std::env::SystemEnv;
 
 use crate::api_key_provisioning::{generate_api_key, register_api_key, write_api_key_file};
-use crate::readiness::{wait_for_broker, wait_for_tcp};
+use crate::constants::WORKER_READY_TIMEOUT;
+use crate::readiness::{WorkerHeartbeats, wait_for_broker, wait_for_tcp};
 use crate::running_process::{RunningProcess, first_exit, spawn};
 use crate::{DevArgs, DevError, DevReady, docker_available, find_binary};
 
@@ -110,6 +111,9 @@ async fn start(
 
     register_api_key(&plan.nats_url, &args.tenant, token).await?;
 
+    // Subscribed before the worker starts so its first heartbeat cannot be missed.
+    let heartbeats = WorkerHeartbeats::subscribe(&plan.nats_url).await?;
+
     for spec in &plan.services {
         running.push(spawn(spec)?);
     }
@@ -122,7 +126,12 @@ async fn start(
     .await?;
 
     tokio::select! {
-        result = wait_for_broker(&plan.nats_url, &args.tenant, Duration::from_secs(60)) => result.map(|()| true),
+        result = async {
+            tokio::try_join!(
+                wait_for_broker(&plan.nats_url, &args.tenant, Duration::from_secs(60)),
+                heartbeats.wait_for_worker(WORKER_READY_TIMEOUT),
+            )
+        } => result.map(|_| true),
         () = shutdown => Ok(false),
         (name, status) = first_exit(running) => Err(DevError::ExitedDuringStartup { name, status }),
     }

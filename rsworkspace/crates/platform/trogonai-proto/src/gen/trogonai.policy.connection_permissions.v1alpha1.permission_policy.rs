@@ -2,13 +2,14 @@
 // source: trogonai/policy/connection_permissions/v1alpha1/permission_policy.proto
 
 /// The declared purpose for which a workload may use a connection under a
-/// permit (ADR#0109). FILE_IMPORT is the only purpose in version 1.
+/// permit (ADR#0109). Each workload role has a distinct purpose.
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(i32)]
 pub enum WorkloadPurpose {
     WORKLOAD_PURPOSE_UNSPECIFIED = 0i32,
     WORKLOAD_PURPOSE_FILE_IMPORT = 1i32,
+    WORKLOAD_PURPOSE_MODEL_INFERENCE = 2i32,
 }
 impl WorkloadPurpose {
     ///Idiomatic alias for [`Self::WORKLOAD_PURPOSE_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -17,6 +18,9 @@ impl WorkloadPurpose {
     ///Idiomatic alias for [`Self::WORKLOAD_PURPOSE_FILE_IMPORT`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const FileImport: Self = Self::WORKLOAD_PURPOSE_FILE_IMPORT;
+    ///Idiomatic alias for [`Self::WORKLOAD_PURPOSE_MODEL_INFERENCE`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const ModelInference: Self = Self::WORKLOAD_PURPOSE_MODEL_INFERENCE;
 }
 impl ::core::default::Default for WorkloadPurpose {
     fn default() -> Self {
@@ -116,6 +120,7 @@ impl ::buffa::Enumeration for WorkloadPurpose {
         match value {
             0i32 => ::core::option::Option::Some(Self::WORKLOAD_PURPOSE_UNSPECIFIED),
             1i32 => ::core::option::Option::Some(Self::WORKLOAD_PURPOSE_FILE_IMPORT),
+            2i32 => ::core::option::Option::Some(Self::WORKLOAD_PURPOSE_MODEL_INFERENCE),
             _ => ::core::option::Option::None,
         }
     }
@@ -126,6 +131,7 @@ impl ::buffa::Enumeration for WorkloadPurpose {
         match self {
             Self::WORKLOAD_PURPOSE_UNSPECIFIED => "WORKLOAD_PURPOSE_UNSPECIFIED",
             Self::WORKLOAD_PURPOSE_FILE_IMPORT => "WORKLOAD_PURPOSE_FILE_IMPORT",
+            Self::WORKLOAD_PURPOSE_MODEL_INFERENCE => "WORKLOAD_PURPOSE_MODEL_INFERENCE",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -136,11 +142,18 @@ impl ::buffa::Enumeration for WorkloadPurpose {
             "WORKLOAD_PURPOSE_FILE_IMPORT" => {
                 ::core::option::Option::Some(Self::WORKLOAD_PURPOSE_FILE_IMPORT)
             }
+            "WORKLOAD_PURPOSE_MODEL_INFERENCE" => {
+                ::core::option::Option::Some(Self::WORKLOAD_PURPOSE_MODEL_INFERENCE)
+            }
             _ => ::core::option::Option::None,
         }
     }
     fn values() -> &'static [Self] {
-        &[Self::WORKLOAD_PURPOSE_UNSPECIFIED, Self::WORKLOAD_PURPOSE_FILE_IMPORT]
+        &[
+            Self::WORKLOAD_PURPOSE_UNSPECIFIED,
+            Self::WORKLOAD_PURPOSE_FILE_IMPORT,
+            Self::WORKLOAD_PURPOSE_MODEL_INFERENCE,
+        ]
     }
 }
 /// Every connection whose custody project is this project. It matches

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Select journal source verification for the current CI change"
+set -euo pipefail
+
+exec python3 "$(dirname "$0")/scope.py"

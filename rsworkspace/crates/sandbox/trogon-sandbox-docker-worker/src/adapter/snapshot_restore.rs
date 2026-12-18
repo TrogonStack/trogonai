@@ -15,25 +15,27 @@ impl DockerWorkerProvider {
         verify_if_configured(self.cosign_verifier.as_ref(), reference)
             .await
             .map_err(trogon_sandbox_cosign::into_pull_error)?;
-        let pulled = pull_snapshot_layer(&self.oci_client, reference).await?;
-        if layer_is_checkpoint(&pulled.annotations) {
+        // The manifest says whether this is a checkpoint and the digest cache says whether the
+        // image is already imported; the layer is downloaded only for a digest that is neither.
+        let annotations = snapshot_layer_annotations(&self.oci_client, reference).await?;
+        if layer_is_checkpoint(&annotations) {
             anyhow::bail!("checkpoint artifact requires SandboxImage::Snapshot.parent and live restore path");
         }
 
         if self.digest_cache.contains(&reference.digest) {
             info!(digest = %reference.digest, "snapshot digest cache hit");
             self.digest_cache.touch(reference.digest.clone());
-        } else {
-            let raw_tar = gunzip_tar(&pulled.data)?;
-            let image_ref = self
-                .inner
-                .import_rootfs_image(&raw_tar, &restored_image_tag(&reference.digest))
-                .await?;
-            self.digest_cache.touch(reference.digest.clone());
-            return Ok(image_ref);
+            return Ok(restored_image_tag(&reference.digest));
         }
 
-        Ok(restored_image_tag(&reference.digest))
+        let pulled = pull_snapshot_layer(&self.oci_client, reference).await?;
+        let raw_tar = gunzip_tar(&pulled.data)?;
+        let image_ref = self
+            .inner
+            .import_rootfs_image(&raw_tar, &restored_image_tag(&reference.digest))
+            .await?;
+        self.digest_cache.touch(reference.digest.clone());
+        Ok(image_ref)
     }
 
     pub(super) async fn try_restore_live_checkpoint(
@@ -44,8 +46,10 @@ impl DockerWorkerProvider {
         lease_id: &LeaseId,
         assignment: Option<&trogon_sandbox_contract::LeaseAttemptIdentity>,
     ) -> anyhow::Result<Option<ProviderLease>> {
-        let pulled = pull_snapshot_layer(&self.oci_client, reference).await?;
-        if !layer_is_checkpoint(&pulled.annotations) {
+        // Only a checkpoint downloads its layer here. A rootfs snapshot is left to
+        // `restore_snapshot_image`, which pulls it at most once and not at all for a cached digest.
+        let annotations = snapshot_layer_annotations(&self.oci_client, reference).await?;
+        if !layer_is_checkpoint(&annotations) {
             return Ok(None);
         }
 
@@ -53,6 +57,7 @@ impl DockerWorkerProvider {
         verify_if_configured(self.cosign_verifier.as_ref(), reference)
             .await
             .map_err(trogon_sandbox_cosign::into_pull_error)?;
+        let pulled = pull_snapshot_layer(&self.oci_client, reference).await?;
         let checkpoint_name = checkpoint_name_from_annotations(&pulled.annotations)
             .ok_or_else(|| anyhow::anyhow!("checkpoint artifact missing trogon.docker.checkpoint.name annotation"))?;
         let parent = parent.ok_or_else(|| {
@@ -180,3 +185,6 @@ impl DockerWorkerProvider {
         Ok(Some(receipt))
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -32,7 +32,7 @@ pub struct FieldContract {
 pub enum ShellSurface {
     /// `shell`: `run`, `interact` and `stop` without the interactive fields.
     Shell,
-    /// `shell_session`: a TTY run and typed input, and nothing `shell` already offers.
+    /// `shell_session`: a TTY run, typed input and stopping what it started.
     Session,
 }
 
@@ -49,13 +49,14 @@ impl ShellSurface {
         }
     }
 
-    /// The actions this surface advertises. `shell_session` leaves observing and stopping to
-    /// `shell`.
+    /// The actions this surface advertises. `shell_session` leaves observing to `shell` but stops
+    /// the sessions it opened: models do, and guess `force`'s type when it is not advertised
+    /// (#2835).
     #[must_use]
     pub const fn actions(self) -> &'static [Action] {
         match self {
             Self::Shell => &Action::ALL,
-            Self::Session => &[Action::Run, Action::Interact],
+            Self::Session => &[Action::Run, Action::Interact, Action::Stop],
         }
     }
 }
@@ -63,7 +64,7 @@ impl ShellSurface {
 /// What one action does with the fields the tool offering `surface` advertises.
 ///
 /// `shell_session` decodes against the whole runtime [`contract`], so a call to it may also send
-/// what this leaves out. Its `stop` is not advertised and reads as `shell`'s.
+/// what this leaves out. Its `stop` reads as `shell`'s.
 #[must_use]
 pub const fn contract_for(surface: ShellSurface, action: Action) -> FieldContract {
     match surface {

@@ -2,11 +2,11 @@
 # Codegen output (buf protobuf bindings, Weaver semconv, the Claude agent SDK types
 # generated from the pinned upstream schemas) is not code this workspace writes, so it
 # stays out of the coverage gate. The hand-written files beside the generated SDK types
-# stay in.
+# stay in. The alias names no package scope: `mise run rust:coverage` adds `--workspace`
+# unless the caller passes `-p`, so one crate can be measured without building them all.
 cov = [
     "llvm-cov",
     "--all-features",
-    "--workspace",
     "--ignore-filename-regex",
     '/src/gen/|/trogonai-proto/src/session_gen/|/trogon-claude-agent-sdk/src/upstream/(control|hooks|messages|settings|settings_resolution|tool_inputs|tool_outputs)\.rs$',
 ]
@@ -16,3 +16,10 @@ rustflags = ['--cfg', 'getrandom_backend="unsupported"']
 
 [target.wasm32-unknown-unknown]
 rustflags = ['--cfg', 'getrandom_backend="unsupported"']
+
+# The stack Bazel gives every test (_TEST_ENV in .config/bazel/rust.bzl). Debug
+# builds give an async fn's poll frame a slot for every temporary, so the Board
+# transfer tests leave little of the 2 MiB default: at 1.5 MiB, 39 of them
+# overflow (#2683). Threads that set their own stack size keep it.
+[env]
+RUST_MIN_STACK = "67108864"

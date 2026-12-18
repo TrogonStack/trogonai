@@ -203,6 +203,13 @@ groups:
       - ref: event_type
       - ref: event_id
       - ref: subject
+  - id: span.enroute.hook
+    type: span
+    span_kind: server
+    stability: development
+    brief: Enroute hook ingestion.
+    attributes:
+      - ref: event_type
 
   # trogon-gateway credential lifecycle, recovery worker, and runtime
   # projection metrics (meter "trogon-gateway"). The shared `operation`,

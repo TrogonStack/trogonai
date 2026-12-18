@@ -128,6 +128,7 @@ pub fn decode_registration_snapshot(
                 Some(WireRole::WORKLOAD_ROLE_AGENT) => WorkloadRole::Agent,
                 Some(WireRole::WORKLOAD_ROLE_SUPERVISOR) => WorkloadRole::Supervisor,
                 Some(WireRole::WORKLOAD_ROLE_FILES) => WorkloadRole::Files,
+                Some(WireRole::WORKLOAD_ROLE_LLM_GATEWAY) => WorkloadRole::LlmGateway,
                 _ => return Err(invalid(trogon_workload_identity::RegistrationError::Binding)),
             };
             let binding = RegistrationBinding::new(

@@ -14,13 +14,16 @@
 //! have no complete reviewed runtime contract in this checkout and stay
 //! fail-closed.
 
+mod refresh_manager;
+
+pub(crate) use refresh_manager::OAuthRefreshManager;
+
 use std::future::Future;
 
 use trogon_secret_store::SecretStoreTokenSetGet;
 use trogon_std::time::EpochClock;
 use trogonai_proto::connections::types::v1alpha1::GrantedAuthority;
 use trogonai_proto::secrets::broker::custody::v1alpha1::{CredentialRefreshRef, CustodyOperationRef};
-use trogonai_proto::secrets::credentials::v1alpha1::RefreshTrigger;
 
 use crate::broker::ports::{
     CustodyMaterial, CustodyMaterialOutcome, CustodyMaterialRequest, CustodyOperationWriter, KeyPolicy,
@@ -257,11 +260,21 @@ where
 pub struct AdmittedOAuthMaterial<M, R> {
     read: M,
     refresh: R,
+    manager: OAuthRefreshManager,
 }
 
 impl<M, R> AdmittedOAuthMaterial<M, R> {
     pub fn new(read: M, refresh: R) -> Self {
-        Self { read, refresh }
+        Self {
+            read,
+            refresh,
+            manager: OAuthRefreshManager::default(),
+        }
+    }
+
+    #[cfg(feature = "connector-authority")]
+    pub(crate) fn with_manager(read: M, refresh: R, manager: OAuthRefreshManager) -> Self {
+        Self { read, refresh, manager }
     }
 }
 
@@ -300,36 +313,7 @@ where
             Ok(outcome) => return Ok(outcome),
         }
 
-        let settlement = self
-            .refresh
-            .refresh(RefreshRequest {
-                material: request.clone(),
-                trigger: RefreshTrigger::OnDemand,
-            })
-            .await?;
-        let new_generation = match settlement {
-            RefreshSettlement::Committed { bundle_generation, .. } => bundle_generation,
-            RefreshSettlement::NotDispatched { reason } => {
-                return Err(pre_dispatch_error(reason).into());
-            }
-            RefreshSettlement::OutcomeUnknown { .. } => {
-                return Err(AdmittedOAuthMaterialError::RefreshOutcomeUnknown);
-            }
-            RefreshSettlement::InvalidGrant { .. } | RefreshSettlement::AuthorityWidened { .. } => {
-                return Err(BrokerMaterialError::ReconnectRequired.into());
-            }
-            RefreshSettlement::Rejected { reason, .. } => {
-                let error = match reason {
-                    trogonai_proto::secrets::credentials::v1alpha1::RefreshRejectionReason::ProviderRateLimited
-                    | trogonai_proto::secrets::credentials::v1alpha1::RefreshRejectionReason::ProviderUnreachable => {
-                        BrokerMaterialError::Unavailable
-                    }
-                    _ => BrokerMaterialError::Denied,
-                };
-                return Err(error.into());
-            }
-        };
-
+        let new_generation = self.manager.refresh(&request, &self.refresh).await?;
         let mut reread = request;
         reread.credential_generation = new_generation;
         match self.read.acquire(reread).await {

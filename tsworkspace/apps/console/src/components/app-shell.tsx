@@ -12,6 +12,7 @@ import {
   PanelLeftIcon,
   PlugZapIcon,
   SunIcon,
+  UsersRoundIcon,
   WebhookIcon,
   type LucideIcon,
 } from 'lucide-react';
@@ -34,6 +35,7 @@ import { useProjectQuery, useProjectsQuery } from '@/features/projects/queries';
 import { useConnectionQuery, useConnectionsQuery } from '@/features/provider-connections/queries';
 import { useSchedulesQuery } from '@/features/schedules/queries';
 import { useCredentialQuery, useCredentialsQuery, useVaultQuery } from '@/features/secrets/queries';
+import { localConsole } from '@/lib/local-console';
 import { cn } from '@/lib/utils';
 
 const sidebarKey = 'trogonai-console-sidebar';
@@ -270,6 +272,15 @@ function Sidebar({ collapsed }: { collapsed: boolean }) {
         </div>
         <div className="flex flex-col gap-1">
           <p className={cn('micro px-2.5 pt-2 pb-1 text-[10px] text-muted-foreground', label)}>Automation</p>
+          <Link
+            to="/teams"
+            title="Agent teams"
+            aria-label="Agent teams"
+            className="group/nav text-sidebar-foreground hover:bg-foreground/5 focus-visible:ring-sidebar-ring/70 data-[status=active]:bg-sidebar-accent data-[status=active]:text-sidebar-accent-foreground relative flex h-9 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium transition-colors outline-none focus-visible:ring-2"
+          >
+            <UsersRoundIcon className="size-4 shrink-0" aria-hidden="true" />
+            <span className={label}>Agent teams</span>
+          </Link>
           <Link
             to="/schedules"
             title="Schedules"
@@ -511,6 +522,7 @@ function RouteBreadcrumbs() {
     }
     return <ScopedCrumbs crumbs={[{ label: 'Secrets' }]} />;
   }
+  if (segments[0] === 'teams') return <Breadcrumbs crumbs={[{ label: 'Agent teams' }]} />;
   if (segments[0] === 'schedules') {
     return (
       <ScopedCrumbs
@@ -580,6 +592,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Button>
           <RouteBreadcrumbs />
           <div className="ml-auto flex items-center gap-2">
+            {localConsole && (
+              <a href="/" className="text-xs underline underline-offset-4">
+                Gateway dashboard
+              </a>
+            )}
             <span className="micro border-border text-muted-foreground inline-flex h-6 items-center gap-2 rounded-sm border px-2 text-[10px]">
               <span className="led led-blink size-1.5 rounded-full [--led:var(--warning)]" aria-hidden="true" />
               In-memory fake

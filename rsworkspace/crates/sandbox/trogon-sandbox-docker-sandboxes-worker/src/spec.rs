@@ -1,16 +1,23 @@
 use std::collections::BTreeMap;
 
 use trogon_sandbox_contract::{
-    BootMode, CapabilityRequirements, IdleAction, IsolationTier, LeasePrewarm, LeaseRequest, PrivilegedAccess,
-    ProviderKind, SandboxImage, WorkspaceSource,
+    BootMode, IdleAction, IsolationTier, LeasePrewarm, LeaseRequest, ProviderCapabilityProfile, ProviderKind,
+    SandboxImage, WorkspaceSource,
 };
+use trogon_sandbox_protocol::ProfileSatisfies;
 
 use crate::ProviderError;
 use crate::api::CreateRequest;
 use crate::constants::{CLOUD_COMPUTE, MAX_LEASE_TTL_SECONDS};
 
-pub(crate) fn prepare_create(request: &LeaseRequest) -> Result<CreateRequest, ProviderError> {
+/// Decides the Docker Cloud compute for `request`, refusing what `profile` does not advertise.
+pub(crate) fn prepare_create(
+    request: &LeaseRequest,
+    profile: &ProviderCapabilityProfile,
+) -> Result<CreateRequest, ProviderError> {
     let spec = &request.spec;
+    trogon_sandbox_protocol::reject_unsupported_privileged(spec, profile)?;
+    trogon_sandbox_protocol::reject_unsupported_resources(spec, profile)?;
     let SandboxImage::Registry {
         reference,
         pull_secret: None,
@@ -33,7 +40,10 @@ pub(crate) fn prepare_create(request: &LeaseRequest) -> Result<CreateRequest, Pr
         || request
             .isolation_tier
             .is_some_and(|tier| tier != IsolationTier::MicroVm)
-        || !request.required_capabilities.as_ref().is_none_or(supports_requirements)
+        || !request
+            .required_capabilities
+            .as_ref()
+            .is_none_or(|requirements| profile.satisfies(requirements))
     {
         return Err(ProviderError::Unsupported(
             "provider or capability requirements cannot be met",
@@ -49,8 +59,7 @@ pub(crate) fn prepare_create(request: &LeaseRequest) -> Result<CreateRequest, Pr
             "only an empty workspace without mounts, drives or ports is available",
         ));
     }
-    if spec.privileged() != PrivilegedAccess::Denied
-        || spec.network_policy().is_some()
+    if spec.network_policy().is_some()
         || spec.fs_policy().is_some_and(|policy| !policy.is_empty())
         || spec.user().is_some()
         || spec.wasi_capabilities().is_some()
@@ -73,12 +82,9 @@ pub(crate) fn prepare_create(request: &LeaseRequest) -> Result<CreateRequest, Pr
             "retention, snapshot, prewarm or placement options are unavailable",
         ));
     }
-    if spec.disk_mib().is_some()
-        || spec.no_ttl().is_unbounded()
-        || !(1..=MAX_LEASE_TTL_SECONDS).contains(&request.ttl_seconds)
-    {
+    if spec.no_ttl().is_unbounded() || !(1..=MAX_LEASE_TTL_SECONDS).contains(&request.ttl_seconds) {
         return Err(ProviderError::Unsupported(
-            "a bounded lease of at most 24 hours is required and disk is fixed",
+            "a bounded lease of at most 24 hours is required",
         ));
     }
     if spec.idle_policy().is_some_and(|policy| {
@@ -120,32 +126,6 @@ pub(crate) fn prepare_create(request: &LeaseRequest) -> Result<CreateRequest, Pr
         cpus,
         memory_mib,
     })
-}
-
-fn supports_requirements(requirements: &CapabilityRequirements) -> bool {
-    let mut unsupported = requirements.clone();
-    if unsupported
-        .min_isolation_tier
-        .is_some_and(|min| IsolationTier::MicroVm >= min)
-    {
-        unsupported.min_isolation_tier = None;
-    }
-    if unsupported
-        .lease_lifetime_seconds
-        .is_some_and(|ttl| ttl <= MAX_LEASE_TTL_SECONDS)
-    {
-        unsupported.lease_lifetime_seconds = None;
-    }
-    if unsupported
-        .vcpu_millis
-        .is_some_and(|cpu| (1000..=16_000).contains(&cpu))
-    {
-        unsupported.vcpu_millis = None;
-    }
-    if unsupported.exposed_port_count == Some(0) {
-        unsupported.exposed_port_count = None;
-    }
-    unsupported == CapabilityRequirements::default()
 }
 
 pub(crate) fn valid_path(path: &str) -> bool {

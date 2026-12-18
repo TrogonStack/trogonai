@@ -133,6 +133,8 @@ A lease asking for something this worker cannot provide is refused with an `Inva
 
 A worker started with `--snapshot-dir` checkpoints running leases and restores new leases from those checkpoints. A checkpoint pauses the guest, writes its memory and device state, copies its root filesystem sparsely and resumes it. The worker keeps the newest `--max-snapshots` checkpoints and reports what it holds in its heartbeat, so the broker routes restores to it.
 
+A worker without `--snapshot-dir` does not checkpoint running leases and does not advertise it, so forks need a worker that has one. Such a checkpoint could only go to the registry unsigned, and restore requires a signature. It still exports released leases for the snapshot builder to sign and publish, and restores signed snapshots from the registry.
+
 Each worker needs its own snapshot directory. At startup the worker locks it and removes checkpoints a crashed writer left half written, so a second worker pointed at the same directory fails to start.
 
 Snapshots stay on the host that took them. With several workers for the provider, the broker picks the provider, not the worker, so a restore can land on a worker without the snapshot and is refused there. With the root helper, leases that have a network device are neither checkpointed nor restored.

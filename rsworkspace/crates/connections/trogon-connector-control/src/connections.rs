@@ -98,7 +98,7 @@ fn connection_id(value: &types::ConnectionId) -> Result<&str, ConnectionDecideEr
     Ok(value)
 }
 
-fn verify_configuration(configuration: &v1::CommittedConfiguration) -> Result<(), ConnectionDecideError> {
+pub(crate) fn verify_configuration(configuration: &v1::CommittedConfiguration) -> Result<(), ConnectionDecideError> {
     if configuration.configuration_bytes.is_empty() {
         return Err(ConnectionDecideError::MissingConfiguration);
     }

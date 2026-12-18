@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 
 // The signed worker test supplies an isolated broker, tenant and short-lived local credentials.
-const { SANDBOX_DARWIN_IMAGE, SANDBOX_DARWIN_MAX_MEMORY_MIB, SANDBOX_MCP_BINARY, SANDBOX_TENANT } = process.env;
+const { SANDBOX_DARWIN_IMAGE, SANDBOX_DARWIN_MAX_MEMORY_MIB, SANDBOX_MCP_BINARY } = process.env;
 const child = spawn(SANDBOX_MCP_BINARY, ['--log-level', 'error'], { stdio: ['pipe', 'pipe', 'inherit'] });
 const exit = once(child, 'exit');
 const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
@@ -79,7 +79,6 @@ try {
   assert(init.capabilities.tools);
   send({ method: 'notifications/initialized' });
   const granted = await tool('sandbox_lease', {
-    tenant: SANDBOX_TENANT,
     provider_pref: ['darwin_vm'],
     ttl_seconds: 600,
     idempotency_key: 'darwin-mcp-acceptance',

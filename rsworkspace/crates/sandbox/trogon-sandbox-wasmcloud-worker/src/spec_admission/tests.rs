@@ -219,19 +219,12 @@ fn refuses_platform_options() {
 }
 
 #[test]
-fn refuses_vcpu_and_disk_resources() {
-    assert_eq!(refused(json!({ "vcpu_millis": 500 })), SpecAdmissionError::VcpuMillis);
-    assert_eq!(refused(json!({ "disk_mib": 2048 })), SpecAdmissionError::DiskMib);
-}
-
-#[test]
-fn refuses_working_dir_user_and_privileged() {
+fn refuses_working_dir_and_user() {
     assert_eq!(
         refused(json!({ "working_dir": "/srv" })),
         SpecAdmissionError::WorkingDir
     );
     assert_eq!(refused(json!({ "user": "1000:1000" })), SpecAdmissionError::User);
-    assert_eq!(refused(json!({ "privileged": true })), SpecAdmissionError::Privileged);
 }
 
 #[test]

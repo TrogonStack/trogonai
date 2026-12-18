@@ -5,13 +5,17 @@ use std::time::Duration;
 
 use anyhow::{Context, ensure};
 use futures::FutureExt;
-use trogon_sandbox_contract::{CommandEnv, LeaseId, LeaseRequest, NativeHandleResponse, SandboxImage, StreamedOutput};
+use trogon_sandbox_contract::{
+    CommandEnv, LeaseId, LeaseRequest, NativeHandleResponse, ResourceCapability, ResourceRange, SandboxImage,
+    StreamedOutput,
+};
 use trogon_sandbox_docker_worker::adapter::{self, DockerWorkerProvider};
 use trogon_sandbox_docker_worker::digest_cache::DigestCache;
 use trogon_sandbox_docker_worker::warm_pool::{WarmContainer, WarmPoolConfig};
 use trogon_sandbox_protocol::Provider;
 use trogon_sandbox_providers::LocalDockerProvider;
 
+mod cpu_limit_support;
 mod image_support;
 mod raw_warm_claim_support;
 #[path = "targeted_process_support/snapshot.rs"]
@@ -46,6 +50,9 @@ async fn command(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_raw_warm_container_cannot_borrow_foreign_or_owner_label_lookalike_native_custody() -> anyhow::Result<()> {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let nats = Nats::start().await?;
     let nonce = fresh_id();
     let owner = format!("raw-warm-provider-{nonce}");
@@ -66,7 +73,8 @@ async fn a_raw_warm_container_cannot_borrow_foreign_or_owner_label_lookalike_nat
             snapshot.reference.registry.clone(), None, Arc::new(DigestCache::new(4)),
             trogon_sandbox_volumes::VolumeRegion::new("us-east-1").ok(), None,
             WarmPoolConfig { enabled: false, max_pool_size_per_digest: 1, max_total_warm: 1, max_idle_seconds: 600 },
-        )?);
+        )?
+        .with_resources(ResourceCapability { vcpu_millis: ResourceRange::new(100, 4000).ok(), ..ResourceCapability::default() }));
         let provider = provider.as_ref().context("provider not built")?;
         let image = SandboxImage::Snapshot { reference: snapshot.reference.clone(), parent: None };
         let positive_lease = LeaseId::new(format!("raw-warm-valid-positive-{nonce}"));

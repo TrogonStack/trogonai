@@ -22,6 +22,7 @@ export default async () => {
   const releaseNotes = await readReleaseNotes(rootDir);
   const productItems = [
     { text: "Overview", link: "/product/" },
+    { text: "From Atlas to production", link: "/journey" },
     ...(await readProductAreaRecords(rootDir)).map(toProductNavItem),
   ];
 
@@ -52,7 +53,7 @@ export default async () => {
         provider: "local",
       },
       nav: [
-        { text: "Product", activeMatch: "^/product/", items: productItems },
+        { text: "Product", activeMatch: "^/(product/|journey$)", items: productItems },
         { text: "Stack", link: "/stack" },
         { text: "Releases", link: "/releases/" },
         {
@@ -109,6 +110,7 @@ export default async () => {
               {
                 text: "Explanation",
                 items: [
+                  { text: "Agent teams", link: "/product/agent-teams" },
                   { text: "Agent Platform", link: "/architecture/agent-platform" },
                   { text: "Workflows", link: "/architecture/workflows" },
                   { text: "Sandbox Client", link: "/architecture/sandbox-foundation" },
@@ -124,6 +126,7 @@ export default async () => {
               { text: "Hand an Issue to a Worker", link: "/get-started/board/first-worker-handoff" },
               { text: "Run the Autonomous Demo", link: "/get-started/board/autonomous-demo" },
               { text: "Architecture", link: "/architecture/board" },
+              { text: "Run Board for Development", link: "/how-to/board/run-for-development" },
               { text: "Run Board for a Tenant", link: "/how-to/board/run-for-a-tenant" },
               { text: "Deploy Board on Kubernetes", link: "/how-to/board/deploy-on-kubernetes" },
               { text: "Package and Verify Board", link: "/how-to/board/package-and-verify" },

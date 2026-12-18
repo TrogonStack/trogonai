@@ -7,10 +7,12 @@ use std::task::Context;
 use futures_util::task::noop_waker_ref;
 use futures_util::{Stream, stream};
 use trogonai_harness_contracts::provider::{ProviderAdmission, ProviderError, StreamEvent};
+use trogonai_harness_gateway::primary_text_stream;
 use wasmtime::Store;
 use wasmtime::component::StreamReader;
 
 use super::*;
+use crate::provider_conversion::error_from_wit;
 
 struct DropObserved {
     dropped: Arc<AtomicBool>,
@@ -119,4 +121,62 @@ fn zero_capacity_read_does_not_consume_an_item() {
         Poll::Ready(ProducerStep::Item(item))
             if matches!(&*item, Ok(wit::StreamEvent::Content(value)) if value == "one")
     ));
+}
+
+#[test]
+fn managed_text_reaches_wit_only_as_deltas_and_a_confirmed_completion() {
+    let failed = r#"{"type":"response.failed","response":{"error":{"message":"upstream-only"}}}"#;
+    let completed = r#"{"type":"response.completed","response":{"id":"upstream-only","status":"completed","usage":{"output_tokens":2}}}"#;
+    let excess_usage =
+        r#"{"type":"response.completed","response":{"status":"completed","usage":{"output_tokens":4097}}}"#;
+    let excess_text =
+        serde_json::json!({"type":"response.output_text.delta","delta":"x".repeat(64 * 1024 - 1)}).to_string();
+    for (terminal, complete) in [
+        (None, false),
+        (Some(failed), false),
+        (Some(excess_usage), false),
+        (Some(excess_text.as_str()), false),
+        (Some(completed), true),
+    ] {
+        let mut wire = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n".to_owned();
+        if let Some(terminal) = terminal {
+            wire.push_str("data: ");
+            wire.push_str(terminal);
+            wire.push_str("\n\n");
+        }
+        let body = Box::pin(stream::iter([Ok(bytes::Bytes::from(wire))]));
+        let mut producer = NativeEventProducer::new(primary_text_stream(body, "pinned"));
+        let mut cx = Context::from_waker(noop_waker_ref());
+        assert!(matches!(
+            producer.poll_step(&mut cx, 1, false),
+            Poll::Ready(ProducerStep::Item(item))
+                if matches!(&*item, Ok(wit::StreamEvent::Content(text)) if text == "hi")
+        ));
+        let Poll::Ready(ProducerStep::Item(item)) = producer.poll_step(&mut cx, 1, false) else {
+            panic!("expected the terminal outcome");
+        };
+        match *item {
+            Ok(wit::StreamEvent::Finished(done)) if complete => {
+                assert_eq!(done.content.as_deref(), Some("hi"));
+                assert_eq!(done.usage.output_tokens, Some(2));
+                assert!(done.tool_calls.is_empty());
+                assert!(done.generation_id.is_none());
+                assert!(done.provider_state_json.is_none());
+            }
+            Err(error) if !complete => {
+                assert!(matches!(
+                    &error,
+                    wit::ProviderError::Malformed(message) if message == ProviderError::WIT_OUTCOME_UNKNOWN
+                ));
+                let restored = error_from_wit(error);
+                assert!(matches!(restored, ProviderError::OutcomeUnknown(_)));
+                assert!(!restored.is_retryable());
+            }
+            _ => panic!("unexpected managed terminal outcome"),
+        }
+        assert!(matches!(
+            producer.poll_step(&mut cx, 1, false),
+            Poll::Ready(ProducerStep::End)
+        ));
+    }
 }

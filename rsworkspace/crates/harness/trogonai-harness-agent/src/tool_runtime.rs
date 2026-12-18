@@ -122,6 +122,11 @@ pub struct ToolMachine<'a> {
     /// Where a code-mode program's run is recorded so a rerun of its call
     /// replays it, when the session keeps a durable journal.
     pub script_replay: Option<&'a dyn crate::script_run::ScriptReplayJournal>,
+    /// Where the number of the turn these calls run in came from.
+    ///
+    /// Whoever numbers the turn says it, and it is not worked out from what else the session
+    /// keeps: see [`Self::restart_nonce`].
+    pub turn_source: trogonai_harness_types::TurnSource,
     /// The ordinal of the child these calls belong to, when the machine is
     /// a subagent's.
     ///
@@ -130,6 +135,23 @@ pub struct ToolMachine<'a> {
     /// child's [`trogonai_harness_contracts::Scope`], so a call in a `/trace` report and the
     /// child's hook firings in the trace log name the same `N`.
     pub subagent: Option<NonZeroU64>,
+}
+
+impl ToolMachine<'_> {
+    /// What keeps an MCP call's idempotency key from repeating after a restart, when the turn
+    /// it runs in is numbered by this process alone.
+    ///
+    /// A journaled turn keeps its turn and call ids across a restart, so a recovery's rerun
+    /// must keep its key and gets none. A turn numbered by a counter that starts over with the
+    /// process can repeat a turn id and call id, so the run goes into the key.
+    pub(crate) fn restart_nonce(&self) -> Option<trogonai_harness_tooling::mcp_registry::RestartNonce> {
+        match self.turn_source {
+            trogonai_harness_types::TurnSource::Process => Some(
+                trogonai_harness_tooling::mcp_registry::RestartNonce::of_process(self.clock),
+            ),
+            trogonai_harness_types::TurnSource::Durable => None,
+        }
+    }
 }
 
 /// What the model is told about a call that names something registered here.
@@ -374,6 +396,8 @@ async fn execute_resolved_call(
     access: Access<'_>,
     scoped_tool: Option<&dyn trogonai_harness_contracts::Tool>,
 ) -> ToolExecutionResult {
+    // The turn goes into the MCP idempotency key: the call id alone repeats across turns.
+    let turn = invocation.map(|invocation| invocation.turn_id);
     match resolve_dispatch_prelude(machine, advertised_dynamic_tool_names, call, classification_complete) {
         DispatchPrelude::Completed(result) => *result,
         DispatchPrelude::RegisteredStatic => match command_authority {
@@ -396,7 +420,8 @@ async fn execute_resolved_call(
                 if call.name.as_str() == trogonai_harness_tools::mcp_run_script::MCP_RUN_SCRIPT
                     && let Some(registered) = machine.dispatcher.registry().get(&call.name)
                 {
-                    let script = crate::script_run::ScriptRunTool::new(registered.as_ref(), machine, access);
+                    let script =
+                        crate::script_run::ScriptRunTool::new(registered.as_ref(), machine, access).in_turn(turn);
                     let mut result = execution_result_from_dispatch(
                         machine
                             .dispatcher
@@ -418,6 +443,7 @@ async fn execute_resolved_call(
             }
         },
         DispatchPrelude::RegisteredDynamic(tool) => {
+            let tool = tool.in_turn(turn).across_restarts(machine.restart_nonce());
             match dispatch_dynamic(machine.dispatcher, call, machine.context, tool, access, invocation).await {
                 Some(outcome) => execution_result_from_dispatch(outcome),
                 None => ToolExecutionResult::failure(unsupported_tool_message(call.name.as_str())),

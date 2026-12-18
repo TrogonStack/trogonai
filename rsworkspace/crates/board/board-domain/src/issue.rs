@@ -2,6 +2,7 @@ use crate::assignments::Assignments;
 use crate::board::{ChannelPath, Principal};
 pub use crate::field_value::FieldValue;
 use crate::field_value::valid_date;
+use crate::workflow_step::WorkflowStepId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -94,6 +95,10 @@ pub struct Issue {
     pub reopened_at_ms: Option<u64>,
     #[serde(flatten)]
     pub data: NewIssue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_step_id: Option<WorkflowStepId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -108,6 +113,7 @@ pub enum IssueChange {
     Title(String),
     Body(String),
     Status(IssueStatus),
+    WorkflowStep(WorkflowStepId),
     Assignees(BTreeSet<String>),
     VerifiedAssignees {
         ids: BTreeSet<String>,
@@ -228,6 +234,10 @@ impl Issue {
                     updated.data.status.clone_from(v);
                     "status"
                 }
+                IssueChange::WorkflowStep(id) => {
+                    updated.workflow_step_id = Some(id.clone());
+                    "workflow_step"
+                }
                 IssueChange::Assignees(v) => {
                     updated.data.assignees.clone_from(v);
                     "assignees"
@@ -316,6 +326,17 @@ impl Issue {
         updated.updated_at_ms = now.max(self.updated_at_ms);
         if !self.is_open() && updated.is_open() {
             updated.reopened_at_ms = Some(updated.updated_at_ms);
+        }
+        let was_started = self.is_open() && self.data.status.category() == "started";
+        let is_started = updated.is_open() && updated.data.status.category() == "started";
+        if is_started {
+            updated.started_at_ms = if was_started {
+                self.started_at_ms.or(Some(self.updated_at_ms))
+            } else {
+                Some(now.max(self.updated_at_ms))
+            };
+        } else if updated.is_open() {
+            updated.started_at_ms = None;
         }
         Ok(updated)
     }

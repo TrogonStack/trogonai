@@ -38,13 +38,19 @@ fn audited_invocation_from(state: &super::tests::FakeState) -> AuditedInvocation
         connection_ref: MessageField::some(evidence.connection_ref.clone()),
         tenant: MessageField::some(evidence.tenant_id.clone()),
         principal: MessageField::some(PrincipalId {
-            value: "agent-1".to_owned(),
+            value: match &evidence.authorized_use {
+                InvocationUse::Session(_) => "agent-1".to_owned(),
+                InvocationUse::Workload(workload) => workload.principal.spiffe_id.clone(),
+            },
         }),
         invocation_id: MessageField::some(evidence.invocation_id.clone()),
         occurred_at: MessageField::some(timestamp(evidence.accepted_at)),
-        authorization: Some(connection_audit_fact::Authorization::Granted(Box::new(
-            evidence.granted_use.clone(),
-        ))),
+        authorization: Some(match evidence.authorized_use {
+            InvocationUse::Session(session) => connection_audit_fact::Authorization::Granted(Box::new(session)),
+            InvocationUse::Workload(workload) => {
+                connection_audit_fact::Authorization::ModelInference(Box::new(workload))
+            }
+        }),
         permit_ref: MessageField::some(evidence.permit_ref.clone()),
         delegation: match evidence.delegation.clone() {
             Some(delegation) => MessageField::some(delegation),
@@ -374,7 +380,9 @@ async fn an_egress_evaluation_for_another_session_or_connection_is_refused() {
     };
 
     let mut record = egress_record();
-    record.scope.session_id.value = "other-session".to_owned();
+    record.scope.holder = EgressHolder::Session(trogonai_proto::session::sessions::v1alpha1::SessionId {
+        value: "other-session".to_owned(),
+    });
     assert!(
         ScopedEgressPolicy::new(EgressSource(record))
             .effective_egress(query.clone())
@@ -668,10 +676,33 @@ async fn egress_scope_changes_are_stale_after_admission() {
     let request = request();
     let admitted = admission.admit(&context, &request).await.unwrap();
 
-    facts.update(|state| state.egress.scope.session_id.value = "other-session".to_owned());
+    facts.update(|state| {
+        state.egress.scope.holder = EgressHolder::Session(trogonai_proto::session::sessions::v1alpha1::SessionId {
+            value: "other-session".to_owned(),
+        })
+    });
     assert!(
         admission
             .reauthorize(&context, &admitted.lease, &admitted.acceptance)
+            .await
+            .is_err()
+    );
+}
+
+#[cfg(feature = "connector-authority")]
+#[tokio::test]
+async fn gateway_audit_evidence_is_bound_to_the_attested_principal() {
+    let state = super::tests::gateway_tests::gateway_fixture();
+    let mut audited = audited_invocation_from(&state);
+    let accepted = ConnectionAuditEvidence::new(AuditSource(audited.clone()))
+        .acknowledgement(invocation_query())
+        .await
+        .unwrap();
+    assert_eq!(accepted, state.invocation);
+    audited.fact.principal.get_or_insert_default().value = "other".into();
+    assert!(
+        ConnectionAuditEvidence::new(AuditSource(audited))
+            .acknowledgement(invocation_query())
             .await
             .is_err()
     );

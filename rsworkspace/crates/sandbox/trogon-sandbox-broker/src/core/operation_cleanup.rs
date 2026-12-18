@@ -23,7 +23,9 @@ fn matches_allocation(record: &LeaseRecord, allocation: &OperationAllocation) ->
         && target(record) == allocation.target
 }
 
-fn reservation(record: &LeaseRecord) -> Option<trogon_sandbox_contract::AttemptQuotaReservation> {
+/// The quota receipt a lease record holds: its attempt's for a targeted
+/// dispatch, the stored one for a legacy dispatch.
+pub(super) fn reservation(record: &LeaseRecord) -> Option<trogon_sandbox_contract::AttemptQuotaReservation> {
     if record.dispatch_attempt.is_some() {
         BrokerCore::attempt_reservation(record).ok()
     } else {
@@ -222,6 +224,13 @@ impl BrokerCore {
                 )
                 .await
                 .map_err(OperationCleanupError::bus)?;
+            // A refusal replaces the cleanup response, so decode it first to keep the worker's reason.
+            if let Some(refusal) = trogon_sandbox_protocol::DispatchAuthRefusal::from_reply(&reply) {
+                return Err(OperationCleanupError::WorkerRefused {
+                    code: refusal.code().to_owned(),
+                    message: refusal.message().to_owned(),
+                });
+            }
             let response: trogon_sandbox_contract::CancelOwnedLeaseResponse = serde_json::from_slice(&reply)?;
             let confirmed = matches!(
                 response,

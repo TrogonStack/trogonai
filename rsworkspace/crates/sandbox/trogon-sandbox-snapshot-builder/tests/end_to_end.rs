@@ -134,7 +134,7 @@ async fn accounting_fixture(nats: Client) -> Boxed<AccountingFixture> {
     let quota = NatsKvQuotaStore::new(js.clone(), "end-to-end-quota").await?;
     let live = NatsKvLiveSnapshotStore::open(js).await?;
     let mut requests = nats.subscribe(SNAPSHOT_ACCOUNTING_REQUEST).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
     Ok(AccountingFixture(tokio::spawn(async move {
         while let Some(request) = requests.next().await {
             let Ok(event) = serde_json::from_slice::<SnapshotPublished>(&request.payload) else {
@@ -190,7 +190,7 @@ async fn pushing_worker(nats: Client, client: OciClient, layer: Vec<u8>) -> Boxe
     let last_failure = Arc::new(Mutex::new(None));
     let failures = last_failure.clone();
     let mut subscription = nats.subscribe(worker_snapshot_export(&WorkerId::new(WORKER)?)).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
     let task = tokio::spawn(async move {
         while let Some(message) = subscription.next().await {
             let outcome = match serde_json::from_slice::<SnapshotExportRequest>(&message.payload) {
@@ -279,10 +279,11 @@ async fn end_to_end_scenario() -> TestResult {
     let layer = rootfs_layer()?;
     let worker = pushing_worker(nats.clone(), oci_client(registry.host()?)?, layer.clone()).await?;
     let mut publications = nats.subscribe(SNAPSHOT_PUBLISHED).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
 
     let config = BuilderConfig {
         nats_url: format!("nats://{}", server.address()),
+        nats_creds_file: None,
         default_registry: registry.address.clone(),
         max_concurrent: NonZeroUsize::MIN.saturating_add(1),
         cosign_kms_uri: None,

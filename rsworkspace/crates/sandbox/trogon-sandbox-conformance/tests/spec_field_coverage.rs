@@ -15,6 +15,9 @@
 //! The `findings` modules are skipped: they read measured usage (`window.cpu_seconds`), which shares a field name with
 //! the spec but is not a read of it.
 //!
+//! A worker that hands a field to a shared check in the protocol crate reads it there, so a call to that check counts
+//! as a read ([`SHARED_CHECKS`]), and a test holds each check to the fields it claims.
+//!
 //! The scan reads the sources of sibling crates; under Bazel they arrive as the `rust_sources` data of the sandbox
 //! crates, resolved through `CARGO_MANIFEST_DIR`.
 
@@ -86,6 +89,22 @@ fn wire_field_names() -> Vec<&'static str> {
     ]
 }
 
+/// Checks in the protocol crate that read spec fields on a worker's behalf: the call name, the file that defines it
+/// and the fields it reads. A worker that calls one reads those fields, though `.field` never appears in its own
+/// source. [`every_shared_check_reads_its_fields`] keeps this table honest.
+const SHARED_CHECKS: &[(&str, &str, &[&str])] = &[
+    (
+        "reject_unsupported_privileged",
+        "reject_unsupported_privileged.rs",
+        &["privileged"],
+    ),
+    (
+        "reject_unsupported_resources",
+        "reject_unsupported_resources.rs",
+        &["vcpu_millis", "disk_mib", "memory_mib"],
+    ),
+];
+
 /// Workers with no business reading the spec: the in-memory test double.
 const EXEMPT_WORKERS: &[&str] = &["trogon-sandbox-memory-worker"];
 
@@ -105,7 +124,6 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
             "boot_mode",
             "working_dir",
             "user",
-            "privileged",
             "wasi_capabilities",
             "fs_policy",
             "secret_bindings",
@@ -179,7 +197,6 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
             "drives",
             "boot_mode",
             "working_dir",
-            "privileged",
             "wasi_capabilities",
             "fs_policy",
             "secret_bindings",
@@ -215,7 +232,6 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
             "idle_timeout_seconds",
             "no_ttl",
             "idle_policy",
-            "disk_mib",
             "retention",
         ],
     ),
@@ -232,7 +248,6 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
             "boot_mode",
             "working_dir",
             "user",
-            "privileged",
             "wasi_capabilities",
             "fs_policy",
             "secret_bindings",
@@ -290,7 +305,6 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
             "boot_mode",
             "working_dir",
             "user",
-            "privileged",
             "wasi_capabilities",
             "fs_policy",
             "secret_bindings",
@@ -311,7 +325,6 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
             "boot_mode",
             "working_dir",
             "user",
-            "privileged",
             "wasi_capabilities",
             "fs_policy",
             "secret_bindings",
@@ -319,7 +332,6 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
             "idle_timeout_seconds",
             "no_ttl",
             "idle_policy",
-            "disk_mib",
             "retention",
         ],
     ),
@@ -393,7 +405,6 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
             "boot_mode",
             "working_dir",
             "user",
-            "privileged",
             "fs_policy",
             "secret_bindings",
             "platform",
@@ -415,7 +426,6 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
             "boot_mode",
             "working_dir",
             "user",
-            "privileged",
             "wasi_capabilities",
             "fs_policy",
             "secret_bindings",
@@ -543,6 +553,13 @@ fn reads(source: &str, token: &str) -> bool {
     false
 }
 
+/// Whether `source` calls a [`SHARED_CHECKS`] entry that reads `token`.
+fn reads_through_shared_check(source: &str, token: &str) -> bool {
+    SHARED_CHECKS
+        .iter()
+        .any(|(call, _, fields)| fields.contains(&token) && source.contains(&format!("{call}(")))
+}
+
 fn workers() -> Fallible<Vec<String>> {
     let mut names: Vec<String> = fs::read_dir(sandbox_dir()?)?
         .flatten()
@@ -596,7 +613,7 @@ fn check(subject: &str, fields: &[String], source: &str, gaps: &BTreeSet<(String
     fields
         .iter()
         .filter_map(|field| {
-            let read = reads(source, field);
+            let read = reads(source, field) || reads_through_shared_check(source, field);
             let listed = gaps.contains(&(subject.to_owned(), field.clone()));
             match (read, listed) {
                 (false, false) => Some(format!(
@@ -648,6 +665,49 @@ fn a_runtime_platform_probe_does_not_close_the_wire_spec_gap() {
         let problems = check("worker", &fields, source, &gaps);
         assert_eq!(problems.len(), 1, "a real spec read must still close the gap: {source}");
     }
+}
+
+#[test]
+fn a_call_to_a_shared_check_reads_the_fields_it_checks() {
+    let fields = vec!["privileged".to_owned(), "disk_mib".to_owned()];
+    let gaps = BTreeSet::new();
+    let source = "trogon_sandbox_protocol::reject_unsupported_privileged(spec, profile)?;";
+    assert_eq!(
+        check("worker", &fields, source, &gaps),
+        ["worker never reads `disk_mib`: handle it, reject it, or add a known gap"]
+    );
+    assert!(
+        check(
+            "worker",
+            &fields,
+            "reject_unsupported_resources(spec, p)?; reject_unsupported_privileged(s, p)?;",
+            &gaps
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        check("worker", &fields, "fn reject_unsupported_resources_shim() {}", &gaps).len(),
+        2
+    );
+}
+
+#[test]
+fn every_shared_check_reads_its_fields() -> Fallible {
+    let protocol = sandbox_dir()?.join("trogon-sandbox-protocol/src");
+    for (call, file, fields) in SHARED_CHECKS {
+        let source = production_source(&protocol.join(file));
+        assert!(
+            source.contains(&format!("pub fn {call}(")),
+            "{file} no longer defines {call}"
+        );
+        for field in *fields {
+            assert!(
+                reads(&source, field),
+                "{call} does not read `{field}`: fix SHARED_CHECKS"
+            );
+        }
+    }
+    Ok(())
 }
 
 #[test]

@@ -561,6 +561,64 @@ async fn a_credential_stream_that_does_not_exist_refuses_to_start() {
 }
 
 #[tokio::test]
+async fn static_only_service_requires_model_access_history_and_serves_without_ingress_or_invalidation_streams() {
+    let server = JetStreamTestServer::start_with_atomic_batches().await;
+    let context = server.jetstream().await;
+    let (openbao, _openbao) = fake_openbao().await;
+    let env = environment(server.address(), &openbao);
+    let tenant = KeyPair::new_account().public_key();
+    let fs = files(&tenant);
+    fs.insert(
+        RELEASE_POLICIES_FILE,
+        format!("{RELEASE_POLICIES}static_secret = true\n"),
+    );
+    let history = "MODEL_ACCESS_CREDENTIALS";
+
+    let refused = refusal(service_reading(&env, &fs)).await;
+    assert!(matches!(refused, SecretsServiceError::StaticHistory(_)), "{refused:?}");
+    assert!(
+        context
+            .get_stream(history)
+            .await
+            .as_ref()
+            .is_err_and(is_get_stream_not_found)
+    );
+
+    context
+        .create_stream(stream::Config {
+            name: history.to_owned(),
+            subjects: vec!["model-access.events.credentials.>".to_owned()],
+            allow_atomic_publish: true,
+            deny_delete: true,
+            deny_purge: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let shutdown = CancellationToken::new();
+    let running = tokio::spawn(service_reading(&env, &fs).run(shutdown.clone()));
+    let subject = format!("{tenant}.secrets.v1.service.billing-runner.SecretExchangeService.ResolveForRelease");
+    until_subject_serves(&server.client().await, &subject).await;
+    shutdown.cancel();
+    tokio::time::timeout(STOPPED_WITHIN, running)
+        .await
+        .expect("static-only release service did not stop")
+        .unwrap()
+        .unwrap();
+    for name in [CREDENTIAL_STREAM, INVALIDATION_STREAM] {
+        assert!(
+            context
+                .get_stream(name)
+                .await
+                .as_ref()
+                .is_err_and(is_get_stream_not_found),
+            "static-only service created {name}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn an_invalidation_stream_that_does_not_exist_refuses_to_start_without_creating_it() {
     let server = JetStreamTestServer::start().await;
     create_credential_stream(&server).await;
@@ -921,4 +979,68 @@ async fn a_revocation_appended_while_the_service_runs_reaches_its_holder_as_one_
     );
     assert_eq!(source_sequence, appended.sequence);
     assert_eq!(invalidations.info().await.unwrap().state.messages, 1);
+}
+
+#[cfg(feature = "connector-authority")]
+#[tokio::test]
+async fn personal_gateway_refuses_disabled_broker_before_opening_provider_or_custody() {
+    use trogon_connector_control::admin::{AdminAction, AdminContext, AdminParent};
+    use trogon_connector_control::operator_admission::{ActionAuthority, AuthorityError, AuthorityFacts};
+    use trogon_secrets_service::broker::startup::{BrokerStartupError, NativeConnectorExchangeRoute};
+    use trogon_secrets_service::broker_material::ValidityPolicy;
+    use trogon_secrets_service::stage_custody::material_adapter::{
+        StageDestroyContext, StageMaterialAdapterError, StagePromotionContext, StagePromotionContextSource,
+    };
+
+    #[derive(Clone)]
+    struct Unreachable;
+    impl ActionAuthority for Unreachable {
+        fn action_facts(
+            &self,
+            _: &AdminContext,
+            _: AdminAction,
+            _: &AdminParent,
+        ) -> Result<AuthorityFacts, AuthorityError> {
+            panic!("disabled broker queried project authority")
+        }
+    }
+    impl StagePromotionContextSource for Unreachable {
+        async fn promotion_context(
+            &self,
+            _: &StageMaterialPromotion,
+        ) -> Result<StagePromotionContext, StageMaterialAdapterError> {
+            panic!("disabled broker tried to promote a grant")
+        }
+
+        async fn destroy_context(
+            &self,
+            _: &SecretVersionRef,
+        ) -> Result<StageDestroyContext, StageMaterialAdapterError> {
+            panic!("disabled broker tried to destroy a grant")
+        }
+    }
+
+    let tenant = KeyPair::new_account().public_key();
+    let route = NativeConnectorExchangeRoute {
+        tenant: TenantAccount::parse(&tenant).unwrap(),
+        parent: ProjectResourceParent {
+            project_id: ProjectId { value: OWNER.into() }.into(),
+        },
+        provider_app: Default::default(),
+    };
+    let service = service_for(&environment(UNREACHABLE_NATS, "http://127.0.0.1:1"), &tenant);
+    let running = service.run_with_gateway_public_oauth(
+        route,
+        Arc::new(Unreachable),
+        Unreachable,
+        XkeyAccountIdentityProbeSealer::from_xkey(XKey::new()),
+        ValidityPolicy::new(Duration::from_secs(3600), Duration::from_secs(30)),
+        CancellationToken::new(),
+    );
+    assert!(matches!(
+        Box::pin(running).await,
+        Err(SecretsServiceError::BrokerStartup(
+            BrokerStartupError::GatewayBrokerDisabled
+        ))
+    ));
 }

@@ -33,13 +33,14 @@ use trogonai_harness_types::Disposition;
 use trogonai_harness_types::TurnPresentationOutcome;
 
 use crate::bounded::Requests;
+use crate::embedded_component::{ComponentCode, component_engine_config};
 use async_trait::async_trait;
 use futures_channel::{mpsc, oneshot};
 use futures_util::StreamExt;
 use trogonai_harness_contracts::hook as native;
 use trogonai_harness_host::{LineSocket, LineSocketError, admissible_line};
 use wasmtime::component::{Accessor, Component, HasSelf, Linker};
-use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
+use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 
 #[allow(missing_docs)]
 mod bindings;
@@ -163,17 +164,20 @@ impl HookComponent {
     ///
     /// Returns [`HookLoadError::Engine`] when the engine or its thread cannot
     /// be started.
-    pub fn from_bytes(name: &str, bytes: Vec<u8>, grant: Option<MultiplexerGrant>) -> Result<Self, HookLoadError> {
-        let mut config = Config::new();
-        config.wasm_component_model_async(true);
-        config.epoch_interruption(true);
-        let engine = Engine::new(&config).map_err(|error| HookLoadError::Engine(error.to_string()))?;
+    pub fn from_bytes(
+        name: &str,
+        code: impl Into<ComponentCode>,
+        grant: Option<MultiplexerGrant>,
+    ) -> Result<Self, HookLoadError> {
+        let code = code.into();
+        let engine =
+            Engine::new(&component_engine_config()).map_err(|error| HookLoadError::Engine(error.to_string()))?;
         let (requests, receiver) = Requests::new();
         let retire_after_end = Arc::new(AtomicBool::new(false));
         let retire_worker = Arc::clone(&retire_after_end);
         let thread = std::thread::Builder::new()
             .name("trogonai-hook".to_owned())
-            .spawn(move || run(&engine, &bytes, grant, receiver, retire_worker))
+            .spawn(move || run(&engine, &code, grant, receiver, retire_worker))
             .map_err(|error| HookLoadError::Engine(error.to_string()))?;
         Ok(Self {
             inner: Arc::new(Inner {
@@ -299,7 +303,7 @@ impl multiplexer::HostWithStore<HookState> for HasSelf<HookState> {
 /// The component thread: one instance, events in order.
 fn run(
     engine: &Engine,
-    bytes: &[u8],
+    code: &ComponentCode,
     grant: Option<MultiplexerGrant>,
     mut requests: mpsc::Receiver<Request>,
     retire_after_end: Arc<AtomicBool>,
@@ -323,7 +327,7 @@ fn run(
             .ok()
     };
     runtime.block_on(async {
-        let mut instance = Instance::start(engine, bytes, grant).await;
+        let mut instance = Instance::start(engine, code, grant).await;
         while let Some(Request { event, done }) = requests.next().await {
             let retire = matches!(&event, Event::SessionEnd(_)) && retire_after_end.load(Ordering::Acquire);
             if let Some(running) = instance.as_mut()
@@ -364,8 +368,8 @@ struct Instance {
 }
 
 impl Instance {
-    async fn start(engine: &Engine, bytes: &[u8], grant: Option<MultiplexerGrant>) -> Option<Self> {
-        let component = Component::new(engine, bytes).ok()?;
+    async fn start(engine: &Engine, code: &ComponentCode, grant: Option<MultiplexerGrant>) -> Option<Self> {
+        let component = code.load(engine).ok()?;
         if !admissible_imports(engine, &component) {
             return None;
         }

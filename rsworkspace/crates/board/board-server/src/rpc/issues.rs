@@ -8,9 +8,11 @@ mod cloning;
 mod forms;
 mod query;
 mod suggestions;
+mod triage;
 mod work;
 use super::{Gateway, RpcResult, api, invalid, service_error};
 use board_domain::issue::{FieldValue, Issue, IssueChange, IssueStatus, NewIssue};
+use board_domain::workflow_step::{WorkflowBaseStatus, WorkflowStepId};
 use connectrpc::{RequestContext, Response, ServiceRequest, ServiceResult};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,7 +29,7 @@ fn status_in(value: buffa::EnumValue<api::IssueStatus>) -> RpcResult<IssueStatus
     })
 }
 
-fn status_out(value: &IssueStatus) -> api::IssueStatus {
+pub(super) fn status_out(value: &IssueStatus) -> api::IssueStatus {
     match value {
         IssueStatus::Backlog => api::IssueStatus::Backlog,
         IssueStatus::Todo => api::IssueStatus::Todo,
@@ -134,6 +136,8 @@ fn issue_out(issue: Issue) -> api::Issue {
             .collect(),
         pinned_tenant_field_ids: data.tenant.pinned_fields.into_iter().collect(),
         fields: data.fields.into_iter().map(|(k, v)| (k, field_out(v))).collect(),
+        workflow_step_id: issue.workflow_step_id.map(|id| id.to_string()),
+        started_at_ms: issue.started_at_ms,
         ..Default::default()
     }
 }
@@ -181,6 +185,11 @@ fn changes(p: api::IssuePatch) -> RpcResult<Vec<IssueChange>> {
         }
         edits.push(IssueChange::Status(status_in(status)?));
     }
+    if let Some(step_id) = p.workflow_step_id {
+        edits.push(IssueChange::WorkflowStep(
+            WorkflowStepId::parse(step_id).map_err(invalid)?,
+        ));
+    }
     if let Some(labels) = p.labels.into_option() {
         edits.push(IssueChange::Labels(labels.values.into_iter().collect()));
     }
@@ -213,6 +222,16 @@ fn changes(p: api::IssuePatch) -> RpcResult<Vec<IssueChange>> {
     edits.extend(removed.into_iter().map(|name| IssueChange::Field { name, value: None }));
     if edits.is_empty() {
         return Err(invalid("an issue patch needs at least one change"));
+    }
+    Ok(edits)
+}
+
+fn close_changes(status: IssueStatus, step_id: Option<String>) -> RpcResult<Vec<IssueChange>> {
+    let mut edits = vec![IssueChange::Status(status)];
+    if let Some(step_id) = step_id {
+        edits.push(IssueChange::WorkflowStep(
+            WorkflowStepId::parse(step_id).map_err(invalid)?,
+        ));
     }
     Ok(edits)
 }
@@ -261,11 +280,28 @@ impl Gateway {
         let default_status = p.status.as_known() == Some(api::IssueStatus::Unspecified);
         let board = p.board_id.clone();
         let key_value = p.idempotency_key.clone();
-        let data = create_data(p)?;
+        let requested_step = p.workflow_step_id.clone();
+        let mut data = create_data(p)?;
         let token = key(&ctx, key_value.as_deref())?;
         let workloads =
             Box::pin(self.validate_issue_assignees(&board, &caller, &data.channel, &data.assignees)).await?;
-        let issue = if default_status && !data.assignees.is_empty() {
+        let issue = if let Some(step_id) = requested_step {
+            let workflow = self
+                .store
+                .board_workflow(&board, &caller)
+                .await
+                .map_err(service_error)?;
+            let step_id = WorkflowStepId::parse(step_id).map_err(invalid)?;
+            let step = workflow.resolve_explicit(&step_id, None).map_err(invalid)?;
+            if !default_status && WorkflowBaseStatus::from_issue_status(&data.status) != step.base_status {
+                return Err(invalid("workflow step base status"));
+            }
+            if step.base_status == WorkflowBaseStatus::Duplicate {
+                return Err(invalid("a duplicate needs a canonical issue"));
+            }
+            data.status = step.base_status.to_issue_status(None).map_err(invalid)?;
+            Box::pin(self.store.create_issue_at_step(&board, &caller, data, step_id, token)).await
+        } else if default_status && !data.assignees.is_empty() {
             Box::pin(
                 self.store
                     .create_assigned_issue(&board, &caller, data, !workloads.is_empty(), token),
@@ -371,11 +407,15 @@ impl Gateway {
         self.caller(&ctx, &p.board_id).await?;
         let token = key(&ctx, p.idempotency_key.as_deref())?
             .ok_or_else(|| invalid("a transfer idempotency key is required"))?;
-        let receipt = Box::pin(self.store.transfer_issue(
+        let destination = board_runtime::issues::transfers::TransferDestination::with_step(
+            &p.destination_board_id,
+            p.destination_step_id.as_deref(),
+        );
+        let receipt = Box::pin(self.store.transfer_issue_to_step(
             &p.board_id,
             &super::issue_relationships::RequestCallers(self, &ctx),
             &p.issue_id,
-            &p.destination_board_id,
+            destination,
             p.if_revision,
             token,
         ))
@@ -437,7 +477,7 @@ impl Gateway {
             &p.board_id,
             &p.issue_id,
             p.if_revision,
-            vec![IssueChange::Status(status)],
+            close_changes(status, p.workflow_step_id)?,
             p.idempotency_key.as_deref(),
         )
         .await
@@ -455,12 +495,18 @@ impl Gateway {
         ) {
             return Err(invalid("reopening requires an open status"));
         }
+        let mut changes = vec![IssueChange::Status(status)];
+        if let Some(step_id) = p.workflow_step_id {
+            changes.push(IssueChange::WorkflowStep(
+                WorkflowStepId::parse(step_id).map_err(invalid)?,
+            ));
+        }
         self.change_issue(
             &ctx,
             &p.board_id,
             &p.issue_id,
             p.if_revision,
-            vec![IssueChange::Status(status)],
+            changes,
             p.idempotency_key.as_deref(),
         )
         .await

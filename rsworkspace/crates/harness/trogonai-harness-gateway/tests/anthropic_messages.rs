@@ -1212,6 +1212,28 @@ fn a_description_of_some_other_model_is_refused() {
 }
 
 #[test]
+fn an_alias_is_described_by_the_dated_release_the_api_resolves_it_to() {
+    let row = r#"{"id":"claude-haiku-4-5-20251001","max_tokens":64000,
+        "capabilities":{"thinking":{"types":{"adaptive":{"supported":false}}}}}"#;
+    let script = Script::default().answering(200, row);
+    let described = describe(&spec(), &script, "claude-haiku-4-5")
+        .expect("an answer")
+        .expect("a description");
+
+    assert_eq!(described.id, "claude-haiku-4-5");
+    assert_eq!(described.thinking, ThinkingMode::Omitted);
+}
+
+#[test]
+fn a_model_whose_id_only_starts_with_the_asked_one_is_refused() {
+    for other in ["claude-next-1-mini", "claude-next-1-2025", "claude-next-10"] {
+        let script = Script::default().answering(200, format!(r#"{{"id":"{other}","max_tokens":1}}"#));
+
+        assert!(describe(&spec(), &script, "claude-next-1").is_err(), "{other}");
+    }
+}
+
+#[test]
 fn nobody_is_asked_about_a_described_model_or_an_id_that_cannot_be_a_path() {
     let script = Script::default();
 

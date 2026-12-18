@@ -43,6 +43,27 @@ by the router rather than resolving upward.
 The mount is configurable (`OpenBaoMount`, default `secret`). These files
 hardcode `secret/`; change the prefix if the deployment mounts elsewhere.
 
+## Static Secret Paths
+
+A static secret has its own collection, even if an ingress credential uses
+the same owner and credential id.
+
+```text
+trogonai/{owner_id}/static-secrets/{credential_id}
+```
+
+Bind a dedicated custody writer AppRole to `static_secret_write` with the
+default policy disabled. The writer creates the key with `options.cas = 0`
+and checks the active version through metadata. It cannot read the value,
+overwrite the key, change metadata, or delete versions. A denied retry or
+a lost write acknowledgement cannot establish which material was stored.
+
+For a release, the `secrets_service_release_read` child checks the active
+version in metadata, then reads the latest data without a version selector.
+The version accompanying the data must match the requested version too.
+A replacement between those reads invalidates the release. The gateway
+reader and ingress writer have no permissions on this collection.
+
 ## Token-Set Paths
 
 [ADR#0095](../../../docs/adr/0095-connection-credential-custody-and-refresh.md)
@@ -68,6 +89,8 @@ the secrets service does not reshuffle these policies.
 
 | Trait                  | OpenBao calls                                        | Role                       |
 | ---------------------- | ---------------------------------------------------- | -------------------------- |
+| `StaticSecretStore`    | `POST data` with `options.cas = 0`, `GET metadata`    | `static_secret_write`      |
+| `StaticSecretRead`     | `GET metadata`, `GET data`                            | `secrets_service_release_read` |
 | `SecretStorePut`       | `POST data`, `POST metadata`                          | `control_plane_write`      |
 | `SecretStoreRotate`    | `GET metadata`, `POST data`, `POST metadata`          | `control_plane_write`      |
 | `SecretStoreGet`       | `GET metadata`, `GET data?version=N`                  | `gateway_read`             |
@@ -172,8 +195,9 @@ blank fails naming only the path, and the service retries it.
 
 The `OpenBaoReleaseReader` container tests in `trogon-secret-store` load both
 `secrets-service-*.hcl` files as written here and assert that the login token
-reads nothing, that a child reads only under `trogonai/+/credentials/` and only
-twice, and that the audit entry for a read carries the correlation id.
+reads nothing, that the child has a two-use limit, and that the audit entry
+for a read carries the correlation id. The child policy allows reads under
+`trogonai/+/credentials/` and `trogonai/+/static-secrets/`.
 
 ## Deployment Dependencies
 
@@ -215,7 +239,9 @@ Starts a uniquely named throwaway dev OpenBao on an ephemeral loopback port,
 applies every policy here, mints one token per role, and asserts the allow/deny
 outcomes against the real percent-encoded paths, including escape checks
 (other subtree, `sys/`, and outside `credentials/` for both the control plane
-and the cleanup worker). It provisions the live and staged CAS metadata, checks
+and the cleanup worker). It checks that the static writer can create a key
+and confirm its version, that the release policy can read it, and that
+ingress roles cannot reach it. It provisions the live and staged CAS metadata, checks
 stale and unconditional writes, confirms the two-version retention, and covers
 live/staged read and cleanup isolation plus the policy-upload and auth-role
 boundaries. The container is removed on exit and token values are never printed.

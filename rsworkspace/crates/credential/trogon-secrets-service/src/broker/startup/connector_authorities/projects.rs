@@ -1,25 +1,59 @@
+use std::sync::Arc;
+
 use async_nats::jetstream::{self, Context};
 use buffa::{Message as _, MessageName as _};
+use trogon_connector_control::admin::{AdminAction, AdminContext, AdminNamespace, AdminParent};
+use trogon_connector_control::operator_admission::{ActionAuthority, AuthorityError, AuthorityEvaluator};
 use trogon_decider::Evolve;
 use trogon_decider_nats::{
     JetStreamStore, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState,
     require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
-use trogonai_proto::connections::types::v1alpha1::connection_owner::Owner;
+use trogon_identity_types::SubjectPrincipalId;
+use trogonai_proto::connections::types::v1alpha1::{ProjectResourceParent, connection_owner::Owner};
 use trogonai_proto::projects::projects::v1alpha1::{
     ProjectAccessPreset, ProjectEvent, ProjectId, project_event::Event,
 };
 
+use super::super::{BrokerStartupError, NativeBroker};
 use super::{ConnectorAuthoritiesError, HistoryLocation};
 use crate::broker::admission::{AdmissionError, OwnerQuery, ProjectStanding, ProjectStandingSource};
 use crate::broker::store::hex;
 
 #[derive(Default)]
-pub(super) struct NativeProjectStanding(Option<Box<JetStreamStore<ProjectSubjects>>>);
+pub(super) struct NativeProjectStanding {
+    store: Option<Box<JetStreamStore<ProjectSubjects>>>,
+    people: Option<Arc<dyn ActionAuthority>>,
+}
+
+impl NativeBroker {
+    /// Install the host's live Connector policy reader before opening
+    /// Connector startup or serving stored OAuth. Each use requires a fresh
+    /// ProjectAccess decision for the person and an active custody project.
+    /// Without this reader, personal connections remain unavailable.
+    pub fn with_personal_project_authority(
+        mut self,
+        authority: Arc<dyn ActionAuthority>,
+    ) -> Result<Self, BrokerStartupError> {
+        let config = self
+            .connector_authorities
+            .as_mut()
+            .ok_or(BrokerStartupError::ConnectorAuthoritiesNotConfigured)?;
+        if config.locations.projects.is_none() {
+            return Err(ConnectorAuthoritiesError::MissingPersonalProjectHistory.into());
+        }
+        config.personal_project_authority = Some(authority);
+        Ok(self)
+    }
+}
 
 impl NativeProjectStanding {
-    pub(super) async fn open(js: &Context, location: HistoryLocation) -> Result<Self, ConnectorAuthoritiesError> {
+    pub(super) async fn open(
+        js: &Context,
+        location: HistoryLocation,
+        people: Option<Arc<dyn ActionAuthority>>,
+    ) -> Result<Self, ConnectorAuthoritiesError> {
         let (events, snapshots) = location.open(js).await?;
         let config = &events.cached_info().config;
         require_protected_history(config).map_err(ConnectorAuthoritiesError::ProjectHistory)?;
@@ -32,28 +66,68 @@ impl NativeProjectStanding {
         {
             return Err(ConnectorAuthoritiesError::ProjectSubjects);
         }
-        Ok(Self(Some(Box::new(
-            JetStreamStore::builder(js.clone(), events, snapshots).with_subject_resolver(ProjectSubjects(scope)),
-        ))))
+        Ok(Self {
+            store: Some(Box::new(
+                JetStreamStore::builder(js.clone(), events, snapshots).with_subject_resolver(ProjectSubjects(scope)),
+            )),
+            people,
+        })
+    }
+
+    fn require_person_access(
+        &self,
+        tenant: &str,
+        person: SubjectPrincipalId,
+        parent: &ProjectResourceParent,
+    ) -> Result<(), AdmissionError> {
+        let authority = self.people.as_ref().ok_or(AdmissionError::Unavailable)?;
+        let context = AdminContext {
+            namespace: AdminNamespace::Tenant(tenant.to_owned()),
+            principal: person.to_string(),
+        };
+        let parent = AdminParent::Connection(parent.clone());
+        // This action requires live person, tenant, project and ProjectAccess.
+        // Delegation, account binding and credential release are separate checks.
+        let action = AdminAction::ReadConnection;
+        let facts = authority
+            .action_facts(&context, action, &parent)
+            .map_err(|error| match error {
+                AuthorityError::Denied => AdmissionError::Denied("person project access"),
+                AuthorityError::Unavailable => AdmissionError::Unavailable,
+            })?;
+        AuthorityEvaluator::authorize(&context, action, &parent, &facts)
+            .map_err(|_| AdmissionError::Denied("person project access"))
     }
 }
 
 impl ProjectStandingSource for NativeProjectStanding {
     async fn project_standing(&self, query: &OwnerQuery) -> Result<ProjectStanding, AdmissionError> {
-        let store = self.0.as_ref().ok_or(AdmissionError::Unavailable)?;
-        let project = query
+        let store = self.store.as_ref().ok_or(AdmissionError::Unavailable)?;
+        let parent = query
             .connection_ref
             .resource_parent
             .as_option()
-            .and_then(|parent| parent.project_id.as_option())
+            .ok_or(AdmissionError::Denied("connection project"))?;
+        let project = parent
+            .project_id
+            .as_option()
             .filter(|project| !project.value.is_empty())
             .ok_or(AdmissionError::Denied("connection project"))?;
-        let Some(Owner::Project(owner)) = query.owner.owner.as_ref() else {
-            return Err(AdmissionError::Unavailable);
-        };
-        if owner.project_id.as_option() != Some(project) || query.tenant_id.value.is_empty() {
+        if query.tenant_id.value.is_empty() {
             return Err(AdmissionError::Denied("project owner"));
         }
+        let person = match query.owner.owner.as_ref() {
+            Some(Owner::Project(owner)) if owner.project_id.as_option() == Some(project) => None,
+            Some(Owner::Project(_)) => return Err(AdmissionError::Denied("project owner")),
+            Some(Owner::Person(owner)) => {
+                let id = owner
+                    .principal_id
+                    .as_option()
+                    .ok_or(AdmissionError::Denied("person owner"))?;
+                Some(SubjectPrincipalId::from_token(&id.value).map_err(|_| AdmissionError::Denied("person owner"))?)
+            }
+            _ => return Err(AdmissionError::Unavailable),
+        };
 
         let stream_id = format!(
             "{}.{}",
@@ -85,9 +159,18 @@ impl ProjectStandingSource for NativeProjectStanding {
             ProjectLifecycle::Active => true,
             ProjectLifecycle::Archived => false,
         };
+        if !project_active {
+            return Ok(ProjectStanding {
+                project_active: false,
+                owner_access: false,
+            });
+        }
+        if let Some(person) = person {
+            self.require_person_access(&query.tenant_id.value, person, parent)?;
+        }
         Ok(ProjectStanding {
-            project_active,
-            owner_access: project_active,
+            project_active: true,
+            owner_access: true,
         })
     }
 }
@@ -166,4 +249,4 @@ fn event_project(event: &Event) -> Option<&ProjectId> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -8,6 +8,7 @@ use std::time::SystemTime;
 
 use async_trait::async_trait;
 use trogonai_harness_types::FileIdentity;
+use trogonai_harness_types::path::path_inside;
 
 use crate::{DirectoryBatch, DirectoryEntryLimit, FileReadLimit};
 
@@ -343,6 +344,24 @@ pub trait FileSystem: Send + Sync {
         }
         Ok(self.exists(path).await)
     }
+}
+
+/// Where the instruction-file link at `path` leads, when the agent may follow
+/// it: the target must resolve inside the directory holding the link, or
+/// inside `additional_authority` (the user's home, for the global rule).
+/// `None` when it leads anywhere else or does not resolve.
+///
+/// The agent's instruction loader and the guidance lint both use this, so lint
+/// checks exactly the instruction files the agent loads.
+pub async fn contained_link_target(
+    files: &dyn FileSystem,
+    path: &Path,
+    additional_authority: Option<&Path>,
+) -> Option<PathBuf> {
+    let authority = files.canonicalize(path.parent()?).await.ok()?;
+    let target = files.canonicalize(path).await.ok()?;
+    (path_inside(&authority, &target) || additional_authority.is_some_and(|home| path_inside(home, &target)))
+        .then_some(target)
 }
 
 /// A filesystem seam for hosts with no filesystem to reach.

@@ -151,6 +151,13 @@ pub(super) enum PoisonReasonError {
 /// retried (negative-acknowledged or left to `ack_wait`), never acknowledged.
 #[derive(Debug, thiserror::Error)]
 pub enum RetryableError {
+    #[error("waiting for an earlier event in the schedule")]
+    PendingPredecessor,
+    #[error("failed to check the previous event: {source}")]
+    ReadPredecessor {
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
     /// A KV checkpoint operation failed transiently.
     #[error("transient checkpoint failure: {source}")]
     Checkpoint {
@@ -185,6 +192,7 @@ pub struct ScheduleProcessor<P, U, S, E> {
     checkpoints: ScheduleCheckpointStore<S>,
     event_store: E,
     event_stream_name: String,
+    ordered_stream: Option<async_nats::jetstream::stream::Stream>,
     metrics: Arc<ProcessorMetrics>,
 }
 
@@ -196,6 +204,11 @@ impl
         crate::store::EventStore,
     >
 {
+    pub(in crate::processor::execution) fn ordered(mut self) -> Self {
+        self.ordered_stream = Some(self.event_store.events_stream().clone());
+        self
+    }
+
     /// Use the same event store as the command host and the wakeup recorder.
     /// The execution stream needs scheduled messages and, for sampling, direct reads.
     pub fn from_jetstream(
@@ -242,6 +255,7 @@ where
             checkpoints,
             event_store,
             event_stream_name: event_stream_name.into(),
+            ordered_stream: None,
             metrics,
         }
     }
@@ -396,6 +410,11 @@ where
             CheckpointLoadStep::Poison(failure) => return self.poison_failure(failure).await,
         };
 
+        if let (Some(events), Some(checkpoint)) = (&self.ordered_stream, &loaded) {
+            self.require_predecessors(events, &checkpoint.record, position.as_u64())
+                .await?;
+        }
+
         let reconcile_step = match reconcile(
             loaded.as_ref().map(|loaded| &loaded.record),
             &change,
@@ -423,6 +442,45 @@ where
         let revision = loaded.as_ref().map(|loaded| loaded.revision);
         self.apply_reconciliation(stream_event, &event_id, reconciliation, revision)
             .await
+    }
+
+    // A NAK or restart can put a successor in the lane before an earlier retry.
+    // Stream positions are global, so only a gap needs a subject-specific lookup.
+    async fn require_predecessors(
+        &self,
+        events: &async_nats::jetstream::stream::Stream,
+        checkpoint: &ScheduleCheckpointRecord,
+        position: u64,
+    ) -> Result<(), RetryableError> {
+        let mut cursor = checkpoint.last_applied_stream_position.as_u64().saturating_add(1);
+        while cursor < position {
+            let subject = ScheduleSubject::event(&checkpoint.schedule_id);
+            let next = events
+                .get_first_raw_message_by_subject(subject.as_str(), cursor)
+                .await
+                .map_err(|source| RetryableError::ReadPredecessor {
+                    source: Box::new(source),
+                })?;
+            if next.sequence == position {
+                break;
+            }
+            let sequence = next.sequence;
+            let predecessor = trogon_decider_nats::record_stream_message(next, checkpoint.schedule_id.to_string())
+                .map_err(|source| RetryableError::ReadPredecessor {
+                    source: Box::new(source),
+                })?;
+            if !matches!(schedule_change_from_stream_event(&predecessor), Ok(None))
+                && !self
+                    .checkpoints
+                    .has_failure(&self.event_stream_name, sequence)
+                    .await
+                    .map_err(|source| RetryableError::Checkpoint { source })?
+            {
+                return Err(RetryableError::PendingPredecessor);
+            }
+            cursor = sequence.saturating_add(1);
+        }
+        Ok(())
     }
 
     async fn apply_reconciliation(
