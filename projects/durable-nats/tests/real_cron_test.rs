@@ -26,10 +26,10 @@ use serde::Serialize;
 use serde_json::value::RawValue;
 use testcontainers::{
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
     GenericImage, ImageExt,
 };
 use tokio::sync::watch;
+use trogon_nats::test_support::StartTied;
 
 // ─── Wire helpers (mirrors cmd/client.rs) ─────────────────────────────────────
 
@@ -107,7 +107,7 @@ async fn real_cron_schedule_fires_promise_on_debug_tick() {
         })
         .with_cmd(["-js"])
         .with_startup_timeout(Duration::from_secs(30))
-        .start()
+        .start_tied()
         .await
         .expect("start NATS container");
 
