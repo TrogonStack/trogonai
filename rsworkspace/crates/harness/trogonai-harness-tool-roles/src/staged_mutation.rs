@@ -570,6 +570,28 @@ impl StagedChange {
         authority: &CapabilityAuthority,
         approver: MutationApprover,
     ) -> Result<StagedCommit, StagedMutationError> {
+        self.ensure_unchanged().await?;
+        let approval = Arc::new(self.component_approval(approver)?);
+        let context = HostToolCallContext {
+            cancel: self.invocation.cancel_token(),
+            deadline: self.invocation.remaining_deadline(authority)?,
+            max_result_bytes: self.max_result_bytes,
+        };
+        Ok(StagedCommit {
+            approval,
+            context,
+            invocation: Arc::clone(&self.invocation),
+        })
+    }
+
+    /// Whether the workspace still holds what the change was previewed
+    /// against.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StagedMutationError::Stale`] when the target, its preimage,
+    /// or the contents the change would now get differ from the preview.
+    async fn ensure_unchanged(&self) -> Result<(), StagedMutationError> {
         self.validate().await?;
         let targets = trogonai_harness_permissions::authorize_prepared(self.proof.clone());
         // Prepared again against the workspace as it now stands. The same input
@@ -590,17 +612,7 @@ impl StagedChange {
         if current.preimage() != self.change.preimage() || current.after_content() != self.change.after_content() {
             return Err(StagedMutationError::Stale);
         }
-        let approval = Arc::new(self.component_approval(approver)?);
-        let context = HostToolCallContext {
-            cancel: self.invocation.cancel_token(),
-            deadline: self.invocation.remaining_deadline(authority)?,
-            max_result_bytes: self.max_result_bytes,
-        };
-        Ok(StagedCommit {
-            approval,
-            context,
-            invocation: Arc::clone(&self.invocation),
-        })
+        Ok(())
     }
 
     fn revalidate(&self, admission: &(impl MutationAdmission + ?Sized)) -> Result<(), StagedMutationError> {
@@ -970,6 +982,35 @@ fn indeterminate(error: impl std::fmt::Display) -> ToolError {
     ))
 }
 
+impl StagedFileMutation {
+    /// Whether a component that failed did so because the file changed after
+    /// the commit started, before it staged any write.
+    ///
+    /// A component reaches the file only through a staged write, so one that
+    /// never had a write accepted wrote nothing, and the failure is a definite
+    /// refusal, not an indeterminate outcome. It is the file changing when the
+    /// component's staging was refused over it, or when the preview no longer
+    /// holds now (an edit whose `old_string` was removed fails in the component
+    /// before it stages anything).
+    async fn refused_before_writing(&self, started: &StagedCommit) -> bool {
+        let approval = started.approval();
+        if approval.write_staged() {
+            return false;
+        }
+        if approval.refused_changed() {
+            return true;
+        }
+        // Taken out for the walk, as `commit` does, so no borrow is held
+        // across it. The change is consumed, so nothing else reads it here.
+        let Some(staged) = self.staged.borrow_mut().take() else {
+            return false;
+        };
+        let changed = matches!(staged.ensure_unchanged().await, Err(StagedMutationError::Stale));
+        *self.staged.borrow_mut() = Some(staged);
+        changed
+    }
+}
+
 #[async_trait(?Send)]
 impl RetainedFileMutation for StagedFileMutation {
     fn session_id(&self) -> &SessionId {
@@ -1034,6 +1075,9 @@ impl RetainedFileMutation for StagedFileMutation {
             futures_util::future::Either::Left((outcome, _)) => outcome,
             futures_util::future::Either::Right(((), _)) => return Err(ToolError::Cancelled),
         };
+        if outcome.is_err() && self.refused_before_writing(&started).await {
+            return Err(not_applied(StagedMutationError::Stale));
+        }
         started.still_live(&self.authority).map_err(indeterminate)?;
         match outcome {
             Ok(outcome) => Ok(crate::tool_adapter::tool_outcome(outcome)),
