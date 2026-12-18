@@ -117,7 +117,7 @@ pub async fn gather(
     // lints exactly this set; a targeted run lists it only when a named file
     // is one the loader reads, to look for duplicates.
     let mut catalog: Option<SkillCatalog> = None;
-    let mut walker = Walker::new(fs, root, &facts.ignored_names, limits).bounded_by(&bounds);
+    let mut walker = Walker::new(fs, root, &facts.ignored_names, limits, &bounds);
     let mut files: BTreeSet<PathBuf> = BTreeSet::new();
     // The default run walks the whole tree once; its file list also says
     // where the package manifests are, so they need no second walk.
@@ -262,7 +262,7 @@ pub async fn gather(
         let tree = match tree {
             Some(tree) => tree,
             None => {
-                let mut walker = Walker::new(fs, root, &facts.ignored_names, limits).bounded_by(&bounds);
+                let mut walker = Walker::new(fs, root, &facts.ignored_names, limits, &bounds);
                 let tree = walker.files_under(Path::new("")).await.unwrap_or_default();
                 facts.walk_cuts.extend(walker.cuts(limits, Walk::PackageManifests));
                 tree
@@ -279,8 +279,8 @@ pub async fn gather(
         }
     }
     if mise {
-        let mut walker = Walker::new(fs, root, &facts.ignored_names, limits).bounded_by(&bounds);
-        facts.mise_tasks = mise_facts(fs, root, &bounds, &mut walker).await;
+        let mut walker = Walker::new(fs, root, &facts.ignored_names, limits, &bounds);
+        facts.mise_tasks = mise_facts(fs, root, &mut walker).await;
         facts.walk_cuts.extend(walker.cuts(limits, Walk::MiseTasks));
     }
     if cargo {
@@ -487,8 +487,10 @@ struct Walker<'a> {
     skipped: &'a BTreeSet<String>,
     max_depth: usize,
     budget: usize,
-    /// When set, a linked directory is entered only when it resolves inside.
-    bounds: Option<&'a Bounds<'a>>,
+    /// A start directory, and a linked directory under it, is entered only
+    /// when it resolves inside, so a link to a large tree elsewhere neither
+    /// spends the budget nor is read.
+    bounds: &'a Bounds<'a>,
     /// The directory being listed when the budget ran out with entries left.
     cut_at: Option<PathBuf>,
     /// The first directory not entered because it is deeper than the limit.
@@ -496,24 +498,23 @@ struct Walker<'a> {
 }
 
 impl<'a> Walker<'a> {
-    fn new(fs: &'a dyn FileSystem, root: &'a Path, skipped: &'a BTreeSet<String>, limits: GatherLimits) -> Self {
+    fn new(
+        fs: &'a dyn FileSystem,
+        root: &'a Path,
+        skipped: &'a BTreeSet<String>,
+        limits: GatherLimits,
+        bounds: &'a Bounds<'a>,
+    ) -> Self {
         Self {
             fs,
             root,
             skipped,
             max_depth: limits.max_depth,
             budget: limits.max_entries,
-            bounds: None,
+            bounds,
             cut_at: None,
             too_deep: None,
         }
-    }
-
-    /// Does not enter a linked directory that leads out of `bounds`, so a
-    /// link to a large tree elsewhere neither spends the budget nor is read.
-    const fn bounded_by(mut self, bounds: &'a Bounds<'a>) -> Self {
-        self.bounds = Some(bounds);
-        self
     }
 
     /// Every file under `start`, relative to the root, in sorted order per
@@ -524,9 +525,12 @@ impl<'a> Walker<'a> {
     ///
     /// # Errors
     ///
-    /// Only when `start` itself cannot be listed; a subdirectory that cannot
-    /// be is skipped.
+    /// Only when `start` itself cannot be listed, or resolves outside the
+    /// bounds; a subdirectory that cannot be listed is skipped.
     async fn files_under(&mut self, start: &Path) -> Result<Vec<PathBuf>, FsError> {
+        if !self.bounds.admits(self.fs, start).await {
+            return Err(FsError::PermissionDenied(self.root.join(start)));
+        }
         let mut out = Vec::new();
         let mut entries = self.fs.read_dir(&self.root.join(start)).await?;
         // An explicit stack keeps the walk iterative: async recursion would
@@ -549,9 +553,8 @@ impl<'a> Walker<'a> {
                 match self.fs.metadata(&entry).await {
                     Ok(meta) if meta.is_dir => {
                         let relative = dir.join(&name);
-                        if let Some(bounds) = self.bounds
-                            && self.fs.read_link(&entry).await.ok().flatten().is_some()
-                            && !bounds.admits(self.fs, &relative).await
+                        if self.fs.read_link(&entry).await.ok().flatten().is_some()
+                            && !self.bounds.admits(self.fs, &relative).await
                         {
                             continue;
                         }
@@ -752,7 +755,7 @@ async fn linked_out_cause(fs: &dyn FileSystem, bounds: &Bounds<'_>, relative: &P
 
 /// Every mise task the root defines, inline or as a file. Unknown when there
 /// is no mise config at all, or one that pulls tasks in from elsewhere.
-async fn mise_facts(fs: &dyn FileSystem, root: &Path, bounds: &Bounds<'_>, walker: &mut Walker<'_>) -> Known {
+async fn mise_facts(fs: &dyn FileSystem, root: &Path, walker: &mut Walker<'_>) -> Known {
     let mut names = BTreeSet::new();
     let mut any = false;
     for config in MISE_CONFIGS {
@@ -766,11 +769,8 @@ async fn mise_facts(fs: &dyn FileSystem, root: &Path, bounds: &Bounds<'_>, walke
         }
     }
     for dir in MISE_TASK_DIRS {
-        // A task directory that is itself a link out is not walked, as a
-        // linked directory under it would not be.
-        if !bounds.admits(fs, Path::new(dir)).await {
-            continue;
-        }
+        // A task directory that is itself a link out is refused by the walk,
+        // as a linked directory under it would be.
         let Ok(found) = walker.files_under(Path::new(dir)).await else {
             continue;
         };
