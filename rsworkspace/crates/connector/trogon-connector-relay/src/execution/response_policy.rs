@@ -21,13 +21,20 @@ use trogonai_proto::connections::catalog::v1alpha1::ResponsePolicyRef;
 use trogonai_proto::connections::types::v1alpha1::ProxyBinding;
 use zeroize::Zeroizing;
 
-pub(super) fn requires_response_policy(binding: &ProxyBinding) -> bool {
-    binding.upstream.as_option().is_some_and(|upstream| {
-        upstream
-            .host
-            .trim_end_matches('.')
-            .eq_ignore_ascii_case("api.linear.app")
-    })
+/// A binding must carry exactly the policy selected by its pinned profile.
+/// A destination with a mandatory policy cannot use the generic HTTP path.
+pub(super) fn validate_binding_policy(
+    binding: &ProxyBinding,
+    reference: Option<&ResponsePolicyRef>,
+    policy: Option<&ResponsePolicy>,
+) -> Result<(), ResponsePolicyError> {
+    match (reference, policy) {
+        (Some(reference), Some(policy)) => policy.admit(reference)?,
+        (None, None) => {}
+        _ => return Err(ResponsePolicyError::MissingPolicy),
+    }
+    let upstream = binding.upstream.as_option().ok_or(ResponsePolicyError::MissingPolicy)?;
+    registry::reviewed()?.validate_host(&upstream.host, policy)
 }
 
 pub type ResponseHeaderFields = Vec<(String, Vec<u8>)>;
@@ -703,7 +710,7 @@ impl<'a, 'state> JsonWalker<'a, 'state> {
         if self.state.violation.get().is_none() {
             self.state.violation.set(Some(violation));
         }
-        E::custom("linear response policy JSON violation")
+        E::custom("response policy JSON violation")
     }
 
     fn enter_container<E>(&self) -> Result<usize, E>

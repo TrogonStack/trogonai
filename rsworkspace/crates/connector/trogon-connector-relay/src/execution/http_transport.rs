@@ -536,7 +536,6 @@ impl HttpTransport {
                 if destination.file_import_rules.is_set()
                     || profile.response_policy.is_set()
                     || self.response_policies.contains_key(&binding.binding_id().value)
-                    || super::response_policy::requires_response_policy(proxy)
                 {
                     return Err(TransportError::InvalidBinding);
                 }
@@ -577,6 +576,11 @@ impl HttpTransport {
         }
         enforce_restrictions(restrictions, method, upstream, target.path)?;
         let response_policy = self.response_policies.get(binding.binding_id().value.as_str()).copied();
+        super::response_policy::validate_binding_policy(
+            proxy,
+            profile.response_policy.as_option(),
+            response_policy.as_ref(),
+        )?;
         if let Some(policy) = &response_policy {
             policy.check_request(method, target.path, request.headers())?;
         }
