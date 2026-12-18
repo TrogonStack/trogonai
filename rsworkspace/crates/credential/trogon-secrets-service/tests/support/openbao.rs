@@ -2,8 +2,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use testcontainers_modules::testcontainers::{
     ContainerAsync, GenericImage, ImageExt,
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
 };
+use trogon_nats::test_support::StartTied;
 use trogon_secret_store::{
     OpenBaoSecretStore, OpenBaoTransport, SecretStoreCreateTokenSet, TokenSetCreatePolicy, TokenSetRef,
 };
@@ -34,7 +34,7 @@ impl OpenBaoFixture {
                 &format!("-dev-root-token-id={OPENBAO_DEV_ROOT_TOKEN}"),
                 "-dev-listen-address=0.0.0.0:8200",
             ])
-            .start()
+            .start_tied()
             .await
             .expect("start OpenBao testcontainer");
         let host = container.get_host().await.expect("OpenBao host");

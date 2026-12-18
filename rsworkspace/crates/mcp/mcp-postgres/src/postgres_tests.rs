@@ -9,16 +9,17 @@ use testcontainers_modules::{
     postgres::Postgres,
     testcontainers::{
         ContainerAsync, ImageExt, bollard::query_parameters::RemoveContainerOptionsBuilder,
-        core::client::docker_client_instance, runners::AsyncRunner,
+        core::client::docker_client_instance,
     },
 };
+use trogon_nats::test_support::StartTied;
 
 const ABORTING_CHILD: &str = "MCP_POSTGRES_ABORTING_CHILD";
 const ABORTING_CHILD_ID: &str = "aborting-child-container=";
 
 /// A PostgreSQL server that goes with the test process however it ends, an abort or SIGKILL included.
 async fn start_postgres() -> ContainerAsync<Postgres> {
-    Postgres::default().with_tag("18.3-alpine").start().await.unwrap()
+    Postgres::default().with_tag("18.3-alpine").start_tied().await.unwrap()
 }
 
 #[test]

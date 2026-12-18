@@ -12,7 +12,7 @@ pub use configured_fixture::{ConfiguredFixtureError, ConfiguredFixtureOwnership}
 pub use configured_fixture_startup_error::ConfiguredFixtureStartupError;
 pub use configured_fixture_startup_stage_error::ConfiguredFixtureStartupStageError;
 
-pub use lifeline::process_lifeline;
+pub use lifeline::{StartTied, process_lifeline};
 pub use subscription_barrier::{ConfirmSubscribedError, confirm_subscribed};
 pub use tls_cluster::TlsJetStreamCluster;
 
@@ -116,7 +116,7 @@ impl TestServer {
             let diagnostics = FixtureDiagnostics::for_request(&request);
             // A fixture that keeps failure evidence reads it from the container after it exits, so Docker
             // must not remove that one on its own.
-            let request = lifeline::tie_to_process(request, remove_on_exit && diagnostics.is_none()).await;
+            let request = lifeline::tie(request, remove_on_exit && diagnostics.is_none()).await;
             let evidence = diagnostics.as_ref();
             let started = failed_start::start_or_remove(request, |request| async move {
                 match evidence {

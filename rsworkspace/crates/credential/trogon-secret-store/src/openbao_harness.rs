@@ -17,10 +17,10 @@ use serde_json::{Value, json};
 use testcontainers_modules::testcontainers::{
     ContainerAsync, GenericImage, ImageExt,
     core::{ExecCommand, IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
 };
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
+use trogon_nats::test_support::StartTied;
 use trogon_std::GetNow;
 use trogon_std::fs::MemFs;
 use url::Url;
@@ -233,7 +233,7 @@ impl AuditedOpenBao {
                 "-dev-listen-address=0.0.0.0:8200".to_string(),
                 format!("-config={AUDIT_CONFIG_PATH}"),
             ])
-            .start()
+            .start_tied()
             .await
             .expect("start OpenBao testcontainer");
         let host = container.get_host().await.expect("get OpenBao testcontainer host");
