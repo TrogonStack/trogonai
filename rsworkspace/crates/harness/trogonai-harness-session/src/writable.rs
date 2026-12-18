@@ -1155,9 +1155,9 @@ impl SessionsRoot {
     /// The directory is taken without waiting: a screen worth painting first is
     /// only worth painting if this run is going to get the session at all.
     ///
-    /// A conversation-format session is admitted with no screen: nothing caches
-    /// one beside a conversation log yet, and the event log's watermark a screen
-    /// is matched against is not there to read.
+    /// A conversation-format session's screen is matched against its
+    /// publication instance and the log's length on disk instead of the event
+    /// log's watermark; one with no publication instance is admitted with none.
     ///
     /// # Errors
     ///
@@ -1171,10 +1171,11 @@ impl SessionsRoot {
     ) -> Result<ResumeViewAdmission, SessionResumeError> {
         let writable = self.open_writable_session_dir(session_id, Duration::ZERO, host).await?;
         if crate::conversation_storage::has_conversation_metadata(writable.store()).await? {
-            return Ok(ResumeViewAdmission {
-                writable,
-                view: LoadOutcome::Missing,
-            });
+            let view = match crate::conversation_storage::resume_view_boundary(writable.store(), None).await? {
+                Some(boundary) => resume_view::load_matching(writable.store(), writable.session_id(), &boundary).await,
+                None => LoadOutcome::Missing,
+            };
+            return Ok(ResumeViewAdmission { writable, view });
         }
         let position =
             load_current_position_reference(writable.store().handle().as_ref(), writable.session_id()).await?;
