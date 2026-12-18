@@ -110,6 +110,25 @@ async fn provision_all_sources_creates_all_streams() {
 }
 
 #[tokio::test]
+async fn provision_enroute_creates_its_stream() {
+    let toml = r#"
+[sources.enroute.integrations.primary.webhook]
+endpoint_url = "https://example.com/api/enroute/hooks"
+public_keys = ["MCowBQYDK2VwAyEAJrQLj5P/89iXES9+vFgrIy29clF9CC/oPPsw3c5D0bs="]
+"#;
+    let f = write_toml(toml);
+    let cfg = load(Some(f.path())).expect("load failed");
+    let js = MockJetStreamContext::new();
+
+    provision(&js, &cfg).await.expect("provision should succeed");
+
+    let streams = js.created_streams();
+    assert_eq!(streams.len(), 1);
+    assert_eq!(streams[0].name, "ENROUTE_PRIMARY");
+    assert_eq!(streams[0].subjects, vec!["enroute-primary.>"]);
+}
+
+#[tokio::test]
 async fn provision_source_integrations_creates_integration_streams() {
     let toml = r#"
 [sources.github.integrations.acme-main.webhook]

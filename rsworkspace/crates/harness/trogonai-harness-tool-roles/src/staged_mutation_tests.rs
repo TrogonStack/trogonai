@@ -725,6 +725,135 @@ async fn a_component_failure_after_staging_a_write_stays_indeterminate() {
     );
 }
 
+/// Runs the real component on a different write than the one approved, so it
+/// creates the approved directory and then has its write refused.
+struct WritesElse(Rc<NativeToolRoles>);
+
+#[async_trait(?Send)]
+impl StagedMutationRunner for WritesElse {
+    async fn run_staged(
+        &self,
+        mut request: RoleCallRequest,
+        context: HostToolCallContext,
+        approval: Arc<ComponentMutationApproval>,
+    ) -> Result<Outcome, RoleCallError> {
+        request.input_json = request.input_json.replace("approved", "something else");
+        self.0.run_staged(request, context, approval).await
+    }
+}
+
+// A component that makes the approved directory chain and has its write
+// refused wrote no file, but it did change the tree: the host's refusal says
+// the directory exists, and is not mistaken for a changed file.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_component_failure_after_creating_the_directory_says_it_exists() {
+    let Some(session) = Serving::new().await else {
+        return;
+    };
+    let lease = session
+        .lease_through(
+            Rc::new(WritesElse(session.roles.clone())),
+            session.roles.clone(),
+            "write_file",
+            &serde_json::json!({"path":"missing/deeper/result.txt","content":"approved"}),
+        )
+        .await;
+
+    let failed = commit(&lease).await;
+
+    assert!(
+        session.roots.path("missing/deeper").is_dir(),
+        "the component made the chain"
+    );
+    assert!(!session.roots.path("missing/deeper/result.txt").exists());
+    assert!(
+        matches!(&failed, Err(ToolError::Denied(message)) if message.contains("missing/deeper was created")),
+        "{failed:?}"
+    );
+}
+
+/// Makes the approved directory chain, as a component does before its write,
+/// and ends with the given outcome without a write ever being refused.
+struct EndsWith(PathBuf, RoleCallError);
+
+#[async_trait(?Send)]
+impl StagedMutationRunner for EndsWith {
+    async fn run_staged(
+        &self,
+        _request: RoleCallRequest,
+        _context: HostToolCallContext,
+        approval: Arc<ComponentMutationApproval>,
+    ) -> Result<Outcome, RoleCallError> {
+        std::fs::create_dir_all(&self.0).unwrap();
+        approval.note_directory_created();
+        Err(self.1.clone())
+    }
+}
+
+async fn commit_ending_with(
+    ending: RoleCallError,
+) -> Option<(Result<trogonai_harness_contracts::ToolOutcome, ToolError>, bool)> {
+    let session = Serving::new().await?;
+    let lease = session
+        .lease_through(
+            Rc::new(EndsWith(session.roots.path("missing/deeper"), ending)),
+            session.roles.clone(),
+            "write_file",
+            &serde_json::json!({"path":"missing/deeper/result.txt","content":"approved"}),
+        )
+        .await;
+    let ended = commit(&lease).await;
+    Some((ended, session.roots.path("missing/deeper").is_dir()))
+}
+
+// A denial keeps its own text for the model, and says the directory it left.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_component_denial_after_creating_the_directory_says_it_exists() {
+    let Some((denied, made)) = commit_ending_with(RoleCallError::Denied).await else {
+        return;
+    };
+
+    assert!(made, "the component made the chain");
+    assert!(
+        matches!(&denied, Err(ToolError::Denied(message))
+            if message.starts_with("the host refused the call")
+                && message.contains("missing/deeper was created and still exists")),
+        "{denied:?}"
+    );
+}
+
+// The directory the component made is not a change by anyone else, so a
+// failure keeps its own text instead of being reported as a changed file.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_component_failure_after_creating_the_directory_is_not_a_changed_file() {
+    let Some((failed, made)) = commit_ending_with(RoleCallError::Failed).await else {
+        return;
+    };
+
+    assert!(made, "the component made the chain");
+    assert!(
+        matches!(&failed, Err(ToolError::Failed(message))
+            if message.starts_with("file mutation not applied: the tool component failed")
+                && message.contains("missing/deeper was created and still exists")),
+        "{failed:?}"
+    );
+}
+
+// A cancellation has no text, so it stays a bare cancellation.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_component_cancellation_after_creating_the_directory_stays_cancelled() {
+    let Some((cancelled, made)) = commit_ending_with(RoleCallError::Cancelled).await else {
+        return;
+    };
+
+    assert!(made, "the component made the chain");
+    assert!(matches!(cancelled, Err(ToolError::Cancelled)), "{cancelled:?}");
+}
+
 #[tokio::test]
 async fn a_previewed_file_that_can_no_longer_be_reached_is_refused_as_stale() {
     let Some(session) = Serving::new().await else {

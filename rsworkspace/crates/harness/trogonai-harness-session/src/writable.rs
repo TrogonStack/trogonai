@@ -1,12 +1,14 @@
 //! Starting a session, and the handle a run writes one through.
 
-use crate::constants::WRITABLE_TRACE_SCOPE as TRACE_SCOPE;
+use crate::constants::{STAGED_SESSION_LOCK, STAGED_SESSION_PREFIX, WRITABLE_TRACE_SCOPE as TRACE_SCOPE};
 use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use trogonai_harness_host::private_state::{DurableError, HostFailureError, LeafName, LockError, PrivateStore};
+use trogonai_harness_host::private_state::{
+    DurableError, HostFailureError, LeafName, LockError, PrivateDirHandle, PrivateStore,
+};
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::trace_log;
 use trogonai_harness_host::{CancelToken, Clock, Entropy, Mode, Timer};
@@ -47,6 +49,7 @@ pub mod cleanup;
 pub mod commit;
 pub mod migrate;
 pub mod recovery;
+mod staged_dir;
 
 /// The parts of the platform a session's writes go through.
 ///
@@ -563,26 +566,6 @@ impl SessionsRoot {
     }
 }
 
-/// Something a staged-and-published session build produces: whatever it is,
-/// the directory it landed in has to be synced before the publish rename, and
-/// this is where [`stage_and_publish`] reaches it without caring which format
-/// built it.
-trait StagedSessionOutput {
-    fn staged_store(&self) -> &PrivateStore;
-}
-
-impl StagedSessionOutput for WritableSession {
-    fn staged_store(&self) -> &PrivateStore {
-        self.log().store()
-    }
-}
-
-impl StagedSessionOutput for crate::loaded_writable::LoadedWritableSession {
-    fn staged_store(&self) -> &PrivateStore {
-        self.log().store()
-    }
-}
-
 /// Stages a session under a name nobody else could have taken, fills it in
 /// with whatever `build` writes, and publishes it over the name it will live
 /// under from now on.
@@ -603,7 +586,6 @@ async fn stage_and_publish<T, Fut>(
 ) -> Result<T, SessionStartError>
 where
     Fut: std::future::Future<Output = Result<T, SessionStartError>>,
-    T: StagedSessionOutput,
 {
     let dir = sessions.handle();
     // The final name is what a genuine collision is a collision against: the
@@ -619,7 +601,21 @@ where
     }
 
     let suffix = EventIdentifier::generate(host.entropy);
-    let staging_leaf = LeafName::new(format!("creating+{suffix}")).map_err(|_| SessionStartError::Failed)?;
+    let staging_leaf =
+        LeafName::new(format!("{STAGED_SESSION_PREFIX}{suffix}")).map_err(|_| SessionStartError::Failed)?;
+
+    // Held from before the staging directory exists until its own lock is taken, so a staging
+    // directory with no lock in it is, whenever `doctor` holds this, one whose start died.
+    let making = sessions
+        .lock(
+            &session_leaf(STAGED_SESSION_LOCK).map_err(|_| SessionStartError::Failed)?,
+            options.session_lock_deadline,
+            host.clock.as_ref(),
+            host.timer,
+            host.cancel,
+        )
+        .await
+        .map_err(SessionLockError::from)?;
 
     let opened = dir
         .open_or_create_child_dir(&staging_leaf, Mode::PRIVATE_DIR)
@@ -635,9 +631,12 @@ where
         .map_err(|_| SessionStartError::Failed)?;
     let stat = staging_dir.stat().await.map_err(|_| SessionStartError::Failed)?;
     verify_private_dir(stat, OpenMode::Writable).map_err(|_| SessionStartError::Failed)?;
-    sessions.sync().await.map_err(|_| SessionStartError::Failed)?;
-    let staging = PrivateStore::new(staging_dir);
+    // Neither the staging name nor anything written under it is synced until just before the
+    // publish rename: a start that dies first leaves garbage either way.
+    let staged = staged_dir::StagedDir::wrap(staging_dir);
+    let staging = PrivateStore::new(Arc::clone(&staged) as Arc<dyn PrivateDirHandle>);
 
+    options.crash_points.at(Boundary::BeforeStagedSessionLock)?;
     options.crash_points.locking(LockKind::Session);
     let lock = match staging
         .lock(
@@ -656,6 +655,7 @@ where
             return Err(error.into());
         }
     };
+    drop(making);
     let writable = WritableSessionDir::new(staging, session_id, Some(lock));
 
     let created = match build(writable).await {
@@ -666,7 +666,7 @@ where
         }
     };
 
-    if created.staged_store().sync().await.is_err() {
+    if staged.sync_before_publish().await.is_err() {
         let _ = dir.remove_child_tree(&staging_leaf).await;
         return Err(SessionStartError::Failed);
     }

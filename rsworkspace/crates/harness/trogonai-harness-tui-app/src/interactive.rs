@@ -709,6 +709,52 @@ struct SessionCatalogWarmupTask {
     handle: JoinHandle<Result<ResumableSessionPage, InvalidSessionListLimitError>>,
 }
 
+type SessionMenuChoiceTask = JoinHandle<Result<trogonai_harness_session::LoadedWritableSession, SessionResumeError>>;
+
+/// What resuming a session for writing waits on and what it is opened with.
+fn session_resume_options() -> Result<ResumeOptions, SessionResumeError> {
+    Ok(ResumeOptions {
+        allow_large_legacy: false,
+        seed_preferences: Some(trogonai_harness_session::DurableSessionPreferences::new(
+            ModelId::new(DEFAULT_MODEL).map_err(|error| error.to_string())?,
+        )),
+        log: SessionLogOptions::default(),
+        keep_recorded_workspace: false,
+    })
+}
+
+/// Opens a saved session for writing, waiting out a commit another process holds.
+///
+/// Only the launch's own request has a resume view admitted at startup;
+/// a session chosen later in the picker is opened afresh.
+async fn open_session_for_write(
+    store: &trogonai_harness_session::store::SessionStore,
+    image_repair: &SessionImageRepair,
+    target: &trogonai_harness_session::ResumeTarget,
+    admission: Option<trogonai_harness_session::writable::ResumeViewAdmission>,
+    timer: &Arc<dyn Timer>,
+    host: &SessionHost<'_>,
+) -> Result<trogonai_harness_session::LoadedWritableSession, SessionResumeError> {
+    let wait = HeldCommitWait {
+        within: Duration::from_secs(5),
+        clock: Arc::clone(host.clock),
+        timer: Arc::clone(timer),
+        cancel: host.cancel.clone(),
+    };
+    let options = session_resume_options()?;
+    let writable = if let Some(admission) = admission {
+        let expected = admission.session_id().clone();
+        store
+            .resume_admitted_for_write(admission, &expected, &options, image_repair, &wait, host)
+            .await
+    } else {
+        store
+            .resume_target_for_write(target, &options, image_repair, &wait, host)
+            .await
+    };
+    writable.map_err(SessionResumeError::from)
+}
+
 fn native_reload_completion(
     completion: trogonai_harness_cli::ask::mcp_reload::ReloadCompletion,
 ) -> trogonai_harness_core::app::McpReloadCompletion {
@@ -768,9 +814,12 @@ struct NativeAppRuntimeComposition<'host> {
     session_persistence: Arc<std::sync::Mutex<SessionPersistence>>,
     session_store: trogonai_harness_session::store::SessionStore,
     session_catalog_warmup: Mutex<Option<SessionCatalogWarmupTask>>,
+    /// The session the picker chose, opening on its own thread so a held session cannot stall
+    /// input; the input thread installs it once it opens.
+    session_menu_choice: Mutex<Option<SessionMenuChoiceTask>>,
     interrupted_hint: Mutex<Option<InterruptedHint>>,
     writable: Arc<Mutex<Option<trogonai_harness_session::NativeWritableSession>>>,
-    image_repair: SessionImageRepair,
+    image_repair: Arc<SessionImageRepair>,
     transcript: Arc<std::sync::Mutex<TranscriptRuntime>>,
     clipboard: &'host dyn Clipboard,
     url_opener: Arc<dyn UrlOpener>,
@@ -910,6 +959,10 @@ struct NativeAppRuntimeComposition<'host> {
     /// instead of installing it.
     pending_credential: Mutex<Option<native_bootstrap::PendingCredential>>,
     resume_view_admission: std::sync::Mutex<Option<trogonai_harness_session::writable::ResumeViewAdmission>>,
+    /// Why the launch's resume view was refused at startup, until the resume that follows
+    /// returns it. Admission is not asked a second time: the answer could differ, and the
+    /// person would be told twice.
+    resume_view_refusal: std::sync::Mutex<Option<SessionResumeError>>,
 }
 
 /// Answers the questions [`SessionCommandHost`] asks of a live native session.
@@ -2285,12 +2338,7 @@ impl<'runtime, 'host> NativeCommandHandlers<'runtime, 'host> {
     }
 
     async fn finish_resume(&self) -> Result<(), String> {
-        let rows = self
-            .runtime
-            .window
-            .size(TerminalStream::StandardOutput)
-            .map(|size| size.rows())
-            .unwrap_or(24);
+        let rows = self.runtime.terminal_rows();
         let turn_active_id = self
             .runtime
             .writable
@@ -6033,23 +6081,30 @@ impl NativeAppRuntimeComposition<'_> {
             completed
         };
         let result = completed.handle.join();
-        let next = {
+        let (picker_open, next) = {
             let mut persistence = self
                 .session_persistence
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             match result {
                 Ok(Ok(page)) => {
-                    persistence
-                        .session_picker_mut()
-                        .complete(completed.generation, &page, self.clock.elapsed(), 1);
+                    let rows = self.terminal_rows();
+                    let picker = persistence.session_picker_mut();
+                    picker.complete(completed.generation, &page, self.clock.elapsed(), rows);
+                    sync_session_picker_to_painted_rows(picker, rows);
                 }
                 Ok(Err(_)) | Err(_) => {
                     persistence.session_picker_mut().fail(completed.generation);
                 }
             }
-            persistence.session_picker_mut().take_page_request()
+            (
+                persistence.session_picker().picker().is_active(),
+                persistence.session_picker_mut().take_page_request(),
+            )
         };
+        if picker_open && let Ok(mut transcript) = self.transcript.lock() {
+            transcript.render_requests.request(Reason::Footer);
+        }
         if let Some(request) = next {
             self.launch_session_catalog_request(request);
         }
@@ -7819,13 +7874,7 @@ impl NativeAppRuntimeComposition<'_> {
         source: &SessionId,
         turn: trogonai_harness_session::fork::ForkTurn,
     ) -> Result<trogonai_harness_session::fork::SessionFork, String> {
-        let host = SessionHost {
-            clock: &self.clock_handle,
-            timer: self.timer.as_ref(),
-            entropy: self.entropy.as_ref(),
-            cancel: &self.cancel,
-            tracer: &self.tracer,
-        };
+        let host = self.session_host();
         let snapshots = EntryRecoveredSnapshots {
             repair: &self.image_repair,
         };
@@ -7857,20 +7906,13 @@ impl NativeAppRuntimeComposition<'_> {
             timer: Arc::clone(&self.timer),
             cancel: self.cancel.clone(),
         };
-        let options = ResumeOptions {
-            allow_large_legacy: false,
-            seed_preferences: Some(trogonai_harness_session::DurableSessionPreferences::new(
-                ModelId::new(DEFAULT_MODEL).map_err(|error| error.to_string())?,
-            )),
-            log: SessionLogOptions::default(),
-            keep_recorded_workspace: false,
-        };
+        let options = session_resume_options().map_err(|error| error.to_string())?;
         let writable = self
             .session_store
             .resume_target_for_write(
                 &trogonai_harness_session::ResumeTarget::Id(forked.forked_session_id.clone()),
                 &options,
-                &self.image_repair,
+                self.image_repair.as_ref(),
                 &wait,
                 &host,
             )
@@ -7924,13 +7966,7 @@ impl NativeAppRuntimeComposition<'_> {
             timer: Arc::clone(&self.timer),
             cancel: self.cancel.clone(),
         };
-        let host = SessionHost {
-            clock: &self.clock_handle,
-            timer: self.timer.as_ref(),
-            entropy: self.entropy.as_ref(),
-            cancel: &self.cancel,
-            tracer: &self.tracer,
-        };
+        let host = self.session_host();
         let started = trogonai_harness_session::start::start_writable_session_observing_latest(
             &self.session_store,
             state,
@@ -8029,7 +8065,79 @@ fn retheme_transcript(
     Ok(())
 }
 
+/// The footer's view of the session picker.
+fn session_menu_projection(
+    picker: &trogonai_harness_interaction::app_session_runtime::SessionPicker,
+    now_ms: i64,
+) -> SessionMenuProjection<'_> {
+    SessionMenuProjection {
+        active: picker.is_active(),
+        load_state: picker.load_state(),
+        summaries: picker.summaries(),
+        has_more: picker.has_more(),
+        loading_more: picker.is_loading_more(),
+        scope: picker.scope(),
+        selected_index: picker.selected(),
+        window_start: picker.window_start(),
+        query: picker.query(),
+        now_ms,
+        selection_failure: picker.selection_failure(),
+        resuming: picker.is_resuming(),
+    }
+}
+
+/// Rows of the session picker the footer paints on a terminal of `terminal_rows` rows.
+///
+/// The picker's selection window has to match this, not the terminal's own row count, or the
+/// selection scrolls past the rows the footer draws.
+fn session_picker_painted_items(
+    picker: &trogonai_harness_interaction::app_session_runtime::SessionPicker,
+    terminal_rows: u16,
+) -> u16 {
+    trogonai_harness_render::footer_resume_menu::visible_navigation_items_for_terminal_rows(
+        session_menu_projection(picker, 0),
+        terminal_rows,
+    )
+}
+
+/// Applies a listed page to the picker, or marks its request failed, and leaves the window on the
+/// rows the footer paints.
+fn finish_session_page(
+    picker: &mut trogonai_harness_interaction::app_session_runtime::SessionPickerRuntime,
+    generation: u64,
+    outcome: Result<ResumableSessionPage, InvalidSessionListLimitError>,
+    now: Duration,
+    terminal_rows: u16,
+) {
+    match outcome {
+        Ok(page) => {
+            picker.complete(generation, &page, now, terminal_rows);
+            sync_session_picker_to_painted_rows(picker, terminal_rows);
+        }
+        Err(_) => {
+            picker.fail(generation);
+        }
+    }
+}
+
+/// Brings the picker's window back onto the rows the footer paints.
+fn sync_session_picker_to_painted_rows(
+    picker: &mut trogonai_harness_interaction::app_session_runtime::SessionPickerRuntime,
+    terminal_rows: u16,
+) {
+    let painted = session_picker_painted_items(picker.picker(), terminal_rows);
+    sync_session_picker_window_start(picker, painted);
+}
+
 impl NativeAppRuntimeComposition<'_> {
+    /// Rows of the terminal window, or a classic 24 when it cannot say.
+    fn terminal_rows(&self) -> u16 {
+        self.window
+            .size(TerminalStream::StandardOutput)
+            .map(|size| size.rows())
+            .unwrap_or(24)
+    }
+
     async fn resume_requested_session(&self) -> Result<bool, SessionResumeError> {
         let target = match self
             .launch
@@ -8044,44 +8152,55 @@ impl NativeAppRuntimeComposition<'_> {
             }
             Some(LaunchResumeTarget::Pick) | None => return Ok(false),
         };
-        let wait = HeldCommitWait {
-            within: Duration::from_secs(5),
-            clock: Arc::clone(&self.clock_handle),
-            timer: Arc::clone(&self.timer),
-            cancel: self.cancel.clone(),
-        };
-        let host = SessionHost {
-            clock: &self.clock_handle,
-            timer: self.timer.as_ref(),
-            entropy: self.entropy.as_ref(),
-            cancel: &self.cancel,
-            tracer: &self.tracer,
-        };
-        let options = ResumeOptions {
-            allow_large_legacy: false,
-            seed_preferences: Some(trogonai_harness_session::DurableSessionPreferences::new(
-                ModelId::new(DEFAULT_MODEL).map_err(|error| error.to_string())?,
-            )),
-            log: SessionLogOptions::default(),
-            keep_recorded_workspace: false,
-        };
+        let refusal = self
+            .resume_view_refusal
+            .lock()
+            .map_err(|_| "resume view refusal lock poisoned".to_owned())?
+            .take();
+        if let Some(refusal) = refusal {
+            return Err(refusal);
+        }
         let admission = self
             .resume_view_admission
             .lock()
             .map_err(|_| "resume view admission lock poisoned".to_owned())?
             .take();
-        let writable = if let Some(admission) = admission {
-            let expected = admission.session_id().clone();
-            self.session_store
-                .resume_admitted_for_write(admission, &expected, &options, &self.image_repair, &wait, &host)
-                .await
-                .map_err(SessionResumeError::from)?
-        } else {
-            self.session_store
-                .resume_target_for_write(&target, &options, &self.image_repair, &wait, &host)
-                .await
-                .map_err(SessionResumeError::from)?
-        };
+        self.resume_session_for_write(&target, admission).await
+    }
+
+    fn session_host(&self) -> SessionHost<'_> {
+        SessionHost {
+            clock: &self.clock_handle,
+            timer: self.timer.as_ref(),
+            entropy: self.entropy.as_ref(),
+            cancel: &self.cancel,
+            tracer: &self.tracer,
+        }
+    }
+
+    /// Opens a saved session for writing and installs it as the live one.
+    async fn resume_session_for_write(
+        &self,
+        target: &trogonai_harness_session::ResumeTarget,
+        admission: Option<trogonai_harness_session::writable::ResumeViewAdmission>,
+    ) -> Result<bool, SessionResumeError> {
+        let writable = open_session_for_write(
+            &self.session_store,
+            &self.image_repair,
+            target,
+            admission,
+            &self.timer,
+            &self.session_host(),
+        )
+        .await?;
+        self.install_resumed_session(writable).await
+    }
+
+    /// Installs an opened session as the live one.
+    async fn install_resumed_session(
+        &self,
+        writable: trogonai_harness_session::LoadedWritableSession,
+    ) -> Result<bool, SessionResumeError> {
         trogonai_harness_core::app::AppRuntimeComposition::prepare_live_session_resume(
             self,
             &SessionLogOptions::default(),
@@ -8093,6 +8212,58 @@ impl NativeAppRuntimeComposition<'_> {
         trogonai_harness_core::app::AppRuntimeComposition::finish_live_session_resume(self).await?;
         self.record_lifecycle("resume_selected_session");
         Ok(true)
+    }
+
+    /// Opens the picker's chosen session on its own thread.
+    fn spawn_session_menu_choice(&self, id: SessionId) -> io::Result<SessionMenuChoiceTask> {
+        let store = self.session_store.clone();
+        let image_repair = Arc::clone(&self.image_repair);
+        let clock = Arc::clone(&self.clock_handle);
+        let timer = Arc::clone(&self.timer);
+        let entropy = Arc::clone(&self.entropy);
+        let cancel = self.cancel.clone();
+        let tracer = Arc::clone(&self.tracer);
+        std::thread::Builder::new()
+            .name("trogonai-session-resume".to_owned())
+            .spawn(move || {
+                let host = SessionHost {
+                    clock: &clock,
+                    timer: timer.as_ref(),
+                    entropy: entropy.as_ref(),
+                    cancel: &cancel,
+                    tracer: &tracer,
+                };
+                block_on(open_session_for_write(
+                    &store,
+                    &image_repair,
+                    &trogonai_harness_session::ResumeTarget::Id(id),
+                    None,
+                    &timer,
+                    &host,
+                ))
+            })
+    }
+
+    /// Lists the picker's queued page on the catalog thread, unless a listing is already
+    /// running: the poll starts the queued one when that lands.
+    fn dispatch_session_page_request(&self) {
+        let warmup = self
+            .session_catalog_warmup
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if warmup.is_some() {
+            return;
+        }
+        drop(warmup);
+        let request = self
+            .session_persistence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .session_picker_mut()
+            .take_page_request();
+        if let Some(request) = request {
+            self.launch_session_catalog_request(request);
+        }
     }
 
     /// Runs one step on the full-transcript screen against the live terminal.
@@ -8408,19 +8579,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             .lock()
             .map_err(|_| "session persistence lock poisoned".to_owned())?;
         let session_picker = session_persistence.session_picker().picker();
-        let session_menu = SessionMenuProjection {
-            active: session_picker.is_active(),
-            load_state: session_picker.load_state(),
-            summaries: session_picker.summaries(),
-            has_more: session_picker.has_more(),
-            loading_more: session_picker.is_loading_more(),
-            scope: session_picker.scope(),
-            selected_index: session_picker.selected(),
-            window_start: session_picker.window_start(),
-            query: session_picker.query(),
-            now_ms,
-            selection_failure: session_picker.selection_failure(),
-        };
+        let session_menu = session_menu_projection(session_picker, now_ms);
         let settings_menu = {
             let menu = self
                 .settings_menu
@@ -9058,13 +9217,20 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
     }
 
     fn start_resumed_session_warmup(&self) {
-        if !matches!(
-            self.launch
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .requested_resume,
-            Some(LaunchResumeTarget::Pick) | None
-        ) && let Err(failure) = block_on(self.resume_requested_session())
+        let requested = self
+            .launch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .requested_resume
+            .clone();
+        if let Some(LaunchResumeTarget::Pick) = requested {
+            // A `--pick` launch is the `/resume` menu opened before the first frame.
+            let _ = block_on(self.open_session_menu(SessionPickerScope::CurrentWorkspace, ""));
+            if let Ok(mut transcript) = self.transcript.lock() {
+                transcript.render_requests.request(Reason::Footer);
+            }
+        } else if requested.is_some()
+            && let Err(failure) = block_on(self.resume_requested_session())
         {
             let _ = block_on(self.start_fresh_writable());
             // Only "there is nothing to go back to" is an ordinary reason to open a blank
@@ -9304,13 +9470,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         self.settle_finished_prompts_for_shutdown();
         mark("settle_finished_prompts");
         if capture_resume_handoff {
-            let host = SessionHost {
-                clock: &self.clock_handle,
-                timer: self.timer.as_ref(),
-                entropy: self.entropy.as_ref(),
-                cancel: &self.cancel,
-                tracer: &self.tracer,
-            };
+            let host = self.session_host();
             let mut persistence = self
                 .session_persistence
                 .lock()
@@ -9483,12 +9643,90 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         self.resume_requested_session().await
     }
 
+    fn start_session_menu_choice(&self) -> Option<Result<bool, SessionResumeError>> {
+        if !self.session_menu_active() {
+            return Some(block_on(self.resume_requested_session()));
+        }
+        let mut choice = self
+            .session_menu_choice
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A session still opening from this picker's choice: this Enter waits on it.
+        // Closing the picker detaches an open, so the slot never holds a cancelled one.
+        if choice.is_some() {
+            return None;
+        }
+        let chosen = {
+            let mut persistence = self
+                .session_persistence
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let picker = persistence.session_picker_mut();
+            // The load-more row, or a menu still loading, names no session.
+            let Some(id) = picker.picker().selected_id().cloned() else {
+                return Some(Ok(false));
+            };
+            picker.begin_resume().then_some(id)
+        };
+        let id = chosen?;
+        match self.spawn_session_menu_choice(id) {
+            Ok(task) => *choice = Some(task),
+            Err(error) => return Some(Err(SessionResumeError::Failed(error.to_string()))),
+        }
+        drop(choice);
+        if let Ok(mut transcript) = self.transcript.lock() {
+            transcript.render_requests.request(Reason::Footer);
+        }
+        self.record_lifecycle("start_session_menu_choice");
+        None
+    }
+
+    fn take_session_menu_choice(&self) -> Option<Result<bool, SessionResumeError>> {
+        let task = self
+            .session_menu_choice
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take_if(|task| task.is_finished())?;
+        let opened = task
+            .join()
+            .unwrap_or_else(|_| Err(SessionResumeError::Failed("session resume thread panicked".to_owned())));
+        let still_wanted = self
+            .session_persistence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .session_picker()
+            .picker()
+            .is_resuming();
+        // Esc closed the picker while the session opened: dropping it lets the session go.
+        if !still_wanted {
+            return None;
+        }
+        Some(opened.and_then(|writable| block_on(self.install_resumed_session(writable))))
+    }
+
+    fn session_menu_active(&self) -> bool {
+        self.session_persistence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .session_picker()
+            .picker()
+            .is_active()
+    }
+
+    fn refuse_session_menu_choice(&self, failure: trogonai_harness_session::ResumeFailure) {
+        self.session_persistence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .session_picker_mut()
+            .refuse_selection(failure);
+        if let Ok(mut transcript) = self.transcript.lock() {
+            transcript.render_requests.request(Reason::Footer);
+        }
+        self.record_lifecycle("refuse_session_menu_choice");
+    }
+
     async fn open_session_menu(&self, scope: SessionPickerScope, query: &str) -> Result<(), String> {
-        let rows = self
-            .window
-            .size(TerminalStream::StandardOutput)
-            .map(|size| size.rows())
-            .unwrap_or(24);
+        let rows = self.terminal_rows();
         let turn_active_id = self
             .writable
             .lock()
@@ -9508,38 +9746,21 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             persistence.session_picker_mut().take_page_request()
         };
         if let Some(request) = request {
-            let host = SessionHost {
-                clock: &self.clock_handle,
-                timer: self.timer.as_ref(),
-                entropy: self.entropy.as_ref(),
-                cancel: &self.cancel,
-                tracer: &self.tracer,
-            };
+            let host = self.session_host();
             let generation = request.generation();
             let outcome = list_resumable_page_for_scope(&self.session_store, &request, &host).await;
             let mut persistence = self
                 .session_persistence
                 .lock()
                 .map_err(|_| "session persistence lock poisoned".to_owned())?;
-            match outcome {
-                Ok(page) => {
-                    persistence.session_picker_mut().complete(generation, &page, now, rows);
-                }
-                Err(_) => {
-                    persistence.session_picker_mut().fail(generation);
-                }
-            }
+            finish_session_page(persistence.session_picker_mut(), generation, outcome, now, rows);
         }
         self.record_lifecycle("open_session_menu");
         Ok(())
     }
 
     fn search_session_menu(&self, query: &str) -> Result<(), String> {
-        let rows = self
-            .window
-            .size(TerminalStream::StandardOutput)
-            .map(|size| size.rows())
-            .unwrap_or(24);
+        let rows = self.terminal_rows();
         let now = self.clock.elapsed();
         let request = {
             let mut persistence = self
@@ -9556,36 +9777,34 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         let Some(request) = request else {
             return Ok(());
         };
-        let host = SessionHost {
-            clock: &self.clock_handle,
-            timer: self.timer.as_ref(),
-            entropy: self.entropy.as_ref(),
-            cancel: &self.cancel,
-            tracer: &self.tracer,
-        };
+        let host = self.session_host();
         let generation = request.generation();
         let outcome = block_on(list_resumable_page_for_scope(&self.session_store, &request, &host));
         let mut persistence = self
             .session_persistence
             .lock()
             .map_err(|_| "session persistence lock poisoned".to_owned())?;
-        match outcome {
-            Ok(page) => {
-                persistence.session_picker_mut().complete(generation, &page, now, rows);
-            }
-            Err(_) => {
-                persistence.session_picker_mut().fail(generation);
-            }
-        }
+        finish_session_page(persistence.session_picker_mut(), generation, outcome, now, rows);
         Ok(())
     }
 
+    async fn load_more_session_picker(&self) -> Result<bool, String> {
+        let chosen = self
+            .session_persistence
+            .lock()
+            .map_err(|_| "session persistence lock poisoned".to_owned())?
+            .session_picker_mut()
+            .load_more();
+        self.dispatch_session_page_request();
+        if chosen && let Ok(mut transcript) = self.transcript.lock() {
+            transcript.render_requests.request(Reason::Footer);
+        }
+        self.record_lifecycle("load_more_session_picker");
+        Ok(chosen)
+    }
+
     fn move_session_menu(&self, step: trogonai_harness_types::MenuStep) -> bool {
-        let rows = self
-            .window
-            .size(TerminalStream::StandardOutput)
-            .map(|size| size.rows())
-            .unwrap_or(24);
+        let rows = self.terminal_rows();
         let stream_active = self
             .stream
             .lock()
@@ -9595,8 +9814,12 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             .session_persistence
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let moved = route_session_picker_move(persistence.session_picker_mut(), stream_active, step, rows);
-        sync_session_picker_window_start(persistence.session_picker_mut(), rows);
+        let painted = session_picker_painted_items(persistence.session_picker().picker(), rows);
+        let moved = route_session_picker_move(persistence.session_picker_mut(), stream_active, step, painted);
+        sync_session_picker_to_painted_rows(persistence.session_picker_mut(), rows);
+        drop(persistence);
+        // Moving onto the last loaded session queues the next page.
+        self.dispatch_session_page_request();
         moved
     }
 
@@ -9606,6 +9829,15 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .session_picker_mut()
             .cancel();
+        // A session still opening is detached, not waited on: a reopened picker can choose
+        // again at once, and nothing is left to join the stale open, so its result (and any
+        // session it opens, which its thread drops) never reaches the app (#3250).
+        drop(
+            self.session_menu_choice
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take(),
+        );
         self.record_lifecycle("close_session_menu");
     }
 
@@ -9624,11 +9856,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
     }
 
     fn move_settings_menu(&self, step: trogonai_harness_types::MenuStep) -> bool {
-        let rows = self
-            .window
-            .size(TerminalStream::StandardOutput)
-            .map(|size| size.rows())
-            .unwrap_or(24);
+        let rows = self.terminal_rows();
         let Ok(state) = self.settings_catalog.lock() else {
             return false;
         };
@@ -10097,11 +10325,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
     }
 
     fn move_help_menu(&self, step: trogonai_harness_types::MenuStep) -> bool {
-        let rows = self
-            .window
-            .size(TerminalStream::StandardOutput)
-            .map(|size| size.rows())
-            .unwrap_or(24);
+        let rows = self.terminal_rows();
         let Ok(mut menu) = self.help_menu.lock() else {
             return false;
         };
@@ -10232,11 +10456,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
     }
 
     fn move_model_menu(&self, step: trogonai_harness_types::MenuStep) -> bool {
-        let rows = self
-            .window
-            .size(TerminalStream::StandardOutput)
-            .map(|size| size.rows())
-            .unwrap_or(24);
+        let rows = self.terminal_rows();
         let Ok(mut model_cache) = self.model_cache.lock() else {
             return false;
         };
@@ -10836,6 +11056,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             mutations: file_mutations.as_ref(),
             journal: Some(journal),
             script_replay: None,
+            turn_source: trogonai_harness_types::TurnSource::Process,
             subagent: None,
         };
         let mut result = execute_authorized(&machine, request).await?;
@@ -11426,13 +11647,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
                 .lock()
                 .map_err(|_| "session runtime lock poisoned".to_owned())?;
             let timestamp = UnixMillis::from_system_time(self.clock.now()).unwrap_or(UnixMillis::new(0));
-            let host = SessionHost {
-                clock: &self.clock_handle,
-                timer: self.timer.as_ref(),
-                entropy: self.entropy.as_ref(),
-                cancel: &self.cancel,
-                tracer: &self.tracer,
-            };
+            let host = self.session_host();
             let failure = match block_on(persistence.append_finished_prompt(
                 &mut session,
                 &finished,
@@ -12269,9 +12484,13 @@ fn run_native_interactive(
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(interrupted_hint),
         writable,
-        image_repair: SessionImageRepair::new(writable_sessions, ImageReader::new(machine.files.clone())),
+        image_repair: Arc::new(SessionImageRepair::new(
+            writable_sessions,
+            ImageReader::new(machine.files.clone()),
+        )),
         transcript: interactive_transcript,
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener),
@@ -12370,6 +12589,7 @@ fn run_native_interactive(
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(Some(startup_credential_task)),
         resume_view_admission: std::sync::Mutex::new(None),
+        resume_view_refusal: std::sync::Mutex::new(None),
     };
     let bootstrap_config = BootstrapConfig {
         footer_rows: FOOTER_ROWS,

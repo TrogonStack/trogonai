@@ -182,6 +182,7 @@ impl CredentialHistoryStore<JetStreamStore<CredentialHistorySubjects>> {
             &jetstream,
             kv::Config {
                 bucket: config.snapshot_bucket,
+                history: 1,
                 ..Default::default()
             },
         )

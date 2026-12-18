@@ -291,6 +291,10 @@ fn press_times(trogonai: &TmuxTrogonai, key: &str, times: usize) {
 /// moving past the tenth row scrolls the painted window, and accepting
 /// inserts the highlighted path.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn at_picker_paints_ten_rows_scrolls_and_inserts_the_chosen_path() {
     for no_color in ["", "1"] {
         let Some(trogonai) = TmuxTrogonai::start("tall", 40, no_color) else {
@@ -326,6 +330,10 @@ fn at_picker_paints_ten_rows_scrolls_and_inserts_the_chosen_path() {
 /// Acceptance criterion 3 (short terminal): at six rows, moving back up keeps
 /// the window until the selection passes its top row.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn at_picker_on_a_short_terminal_keeps_its_window_when_moving_back_up() {
     for no_color in ["", "1"] {
         let Some(trogonai) = TmuxTrogonai::start("short", 16, no_color) else {

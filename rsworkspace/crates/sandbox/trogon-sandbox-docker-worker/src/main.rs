@@ -96,6 +96,13 @@ struct Args {
     #[arg(long, env = "SANDBOX_IMAGE", default_value = "sandbox-agent:dev")]
     image: String,
 
+    /// Test harness only: every container this worker creates goes with this test lifeline container (see
+    /// `BollardEngine::with_test_lifeline`). It joins the lifeline's PID namespace, so the kernel kills it when the
+    /// lifeline ends, unless the warm pool is on: recycling a container kills every process but its PID 1, which
+    /// would end the lifeline. Not isolation; never set it in production.
+    #[arg(long, env = "SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER", hide = true)]
+    test_lifeline_container: Option<String>,
+
     #[arg(
         long,
         env = "SANDBOX_DOCKER_COMMAND_SUPERVISOR",
@@ -294,8 +301,11 @@ async fn main() -> anyhow::Result<()> {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     let checkpoint_mount_root = args.state_dir.join(format!("checkpoint-network-{owner_digest}"));
-    let engine =
+    let mut engine =
         trogon_sandbox_providers::BollardEngine::connect()?.with_checkpoint_mount_root(checkpoint_mount_root.clone());
+    if let Some(lifeline) = args.test_lifeline_container.clone() {
+        engine = engine.with_test_lifeline(lifeline, !args.warm_pool_enabled);
+    }
     let cpu_limit = engine
         .enforces_cpu_limit()
         .await
@@ -468,9 +478,6 @@ async fn main() -> anyhow::Result<()> {
         Ok(removed) => info!(removed, "removed checkpoint images left by a previous run"),
         Err(error) => warn!(error = %format!("{error:#}"), "could not sweep checkpoint images"),
     }
-    if let Err(error) = provider.probe_live_checkpoint().await {
-        warn!(error = %format!("{error:#}"), "Docker live checkpoint unavailable");
-    }
     if let Some(ledger) = dispatch_ledger {
         provider = provider.with_dispatch_ledger(ledger)?;
     }
@@ -491,6 +498,10 @@ async fn main() -> anyhow::Result<()> {
         provider = provider.with_rollback_state(store);
     }
     let provider = Arc::new(provider.with_lease_limit(args.max_concurrent_leases));
+
+    // The probe takes about a second on rootless Podman, and nothing else waits on it: the heartbeat reports the
+    // result, and a live fork is refused until it passes.
+    drop(provider.spawn_live_checkpoint_probe());
 
     let provider_trait: Arc<dyn trogon_sandbox_protocol::Provider> =
         Arc::clone(&provider) as Arc<dyn trogon_sandbox_protocol::Provider>;

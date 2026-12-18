@@ -9,6 +9,7 @@ fn lint_memory(fs: &MemoryFileSystem) -> Report {
         fs,
         Path::new("/w"),
         &[],
+        &SymlinkAuthorities::default(),
         Options::default(),
         GatherLimits::default(),
     ))
@@ -88,6 +89,7 @@ fn a_named_skill_directory_is_linted() {
         &fs,
         Path::new("/w"),
         &[PathBuf::from("/w/.agents/skills/x")],
+        &SymlinkAuthorities::default(),
         Options::default(),
         GatherLimits::default(),
     ))
@@ -163,6 +165,7 @@ fn a_named_skill_file_the_loader_would_skip_is_an_error() {
         &fs,
         Path::new("/w"),
         &[PathBuf::from("/w/.agents/skills/x/SKILL.md")],
+        &SymlinkAuthorities::default(),
         Options::default(),
         GatherLimits::default(),
     ))
@@ -239,6 +242,7 @@ fn explicit(fs: &MemoryFileSystem, path: &str) -> Report {
         fs,
         Path::new("/w"),
         &[PathBuf::from(path)],
+        &SymlinkAuthorities::default(),
         Options::default(),
         GatherLimits::default(),
     ))
@@ -369,6 +373,7 @@ fn a_path_that_climbs_out_of_the_workspace_is_refused() {
         &fs,
         Path::new("/w"),
         &[PathBuf::from("../w/.agents/skills/x/SKILL.md")],
+        &SymlinkAuthorities::default(),
         Options::default(),
         GatherLimits::default(),
     ));
@@ -396,6 +401,42 @@ fn a_skill_link_the_loader_refuses_is_not_a_duplicate() {
             .any(|(_, code)| *code == Code::DuplicateSkill),
         "{:?}",
         codes(&lint_memory(&fs))
+    );
+}
+
+#[test]
+fn a_skill_directory_linked_out_of_the_workspace_gets_the_loaders_reason() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/elsewhere/ship/SKILL.md", skill("ship"))
+        .with_directory("/w/.agents/skills")
+        .with_link("/w/.agents/skills/ship", "/elsewhere/ship");
+    let discovery = block_on(trogonai_harness_skills::load_visible_skills(
+        &fs,
+        Some(Path::new("/w")),
+        None,
+        Path::new("/managed"),
+        &trogonai_harness_skills::ROOT_POLICY,
+    ));
+    assert_eq!(
+        discovery
+            .diagnostics
+            .iter()
+            .map(|d| (d.path.clone(), d.cause))
+            .collect::<Vec<_>>(),
+        [(
+            PathBuf::from("/w/.agents/skills/ship"),
+            trogonai_harness_skills::SkillDiagnosticCause::LinkedCandidateUnavailable
+        )]
+    );
+    let report = lint_memory(&fs);
+    assert_eq!(
+        codes(&report),
+        [(".agents/skills/ship/SKILL.md".to_owned(), Code::InvalidSkill)]
+    );
+    assert!(
+        crate::render::text(&report).contains("its linked skill directory could not be resolved"),
+        "{}",
+        crate::render::text(&report)
     );
 }
 
@@ -472,10 +513,13 @@ fn a_dot_dot_inside_a_linked_skill_root_keeps_the_root_spelling() {
         .with_file("/w/shared/a/SKILL.md", skill("a"))
         .with_file("/w/shared/b/SKILL.md", skill("b"))
         .with_link("/w/.agents/skills", "/w/shared");
+    let authorities = SymlinkAuthorities::default();
+    let bounds = block_on(Bounds::new(&fs, Path::new("/w"), &authorities));
     let relative = block_on(relative_to(
         &fs,
-        Path::new("/w"),
+        &bounds,
         Path::new(".agents/skills/a/../b/SKILL.md"),
+        GatherLimits::default().max_entries,
     ));
     assert_eq!(relative, Some(PathBuf::from(".agents/skills/b/SKILL.md")));
 }
@@ -490,6 +534,7 @@ fn a_dot_dot_after_a_link_that_leaves_the_workspace_is_refused() {
         &fs,
         Path::new("/w"),
         &[PathBuf::from("out/../SKILL.md")],
+        &SymlinkAuthorities::default(),
         Options::default(),
         GatherLimits::default(),
     ));
@@ -502,8 +547,17 @@ fn a_catalog_longer_than_the_walk_budget_reports_no_duplicates() {
     for index in 0..5 {
         fs = fs.with_file(format!("/w/skills/s{index}/SKILL.md"), skill("same"));
     }
-    let run =
-        |limits| block_on(lint_workspace(&fs, Path::new("/w"), &[], Options::default(), limits)).expect("readable");
+    let run = |limits| {
+        block_on(lint_workspace(
+            &fs,
+            Path::new("/w"),
+            &[],
+            &SymlinkAuthorities::default(),
+            Options::default(),
+            limits,
+        ))
+        .expect("readable")
+    };
     assert_eq!(duplicate_codes(&run(GatherLimits::default())).len(), 5);
     let tight = run(GatherLimits {
         max_entries: 3,
@@ -512,13 +566,168 @@ fn a_catalog_longer_than_the_walk_budget_reports_no_duplicates() {
     assert_eq!(duplicate_codes(&tight), [] as [&str; 0]);
 }
 
+fn incomplete(report: &Report) -> Vec<(String, String)> {
+    report
+        .findings
+        .iter()
+        .filter(|f| f.code == Code::IncompleteSkillCheck)
+        .map(|f| (f.path.display().to_string(), f.message.clone()))
+        .collect()
+}
+
+#[test]
+fn a_default_run_that_stops_listing_skills_fails_and_says_where() {
+    let mut fs = MemoryFileSystem::new();
+    for index in 0..5 {
+        fs = fs.with_file(format!("/w/skills/s{index}/SKILL.md"), skill(&format!("s{index}")));
+    }
+    let run = |limits| {
+        block_on(lint_workspace(
+            &fs,
+            Path::new("/w"),
+            &[],
+            &SymlinkAuthorities::default(),
+            Options::default(),
+            limits,
+        ))
+        .expect("readable")
+    };
+    let whole = run(GatherLimits::default());
+    assert!(!whole.has_errors(), "{whole:?}");
+    assert_eq!(whole.documents.len(), 5);
+
+    // Exactly as many entries as the budget is a whole listing.
+    let exact = run(GatherLimits {
+        max_entries: 5,
+        ..GatherLimits::default()
+    });
+    assert_eq!(incomplete(&exact), []);
+    assert_eq!(exact.documents.len(), 5);
+
+    let tight = run(GatherLimits {
+        max_entries: 3,
+        ..GatherLimits::default()
+    });
+    assert_eq!(tight.documents.len(), 3);
+    let found = incomplete(&tight);
+    assert_eq!(found.len(), 1, "{tight:?}");
+    assert_eq!(found[0].0, "skills");
+    assert!(found[0].1.contains("more than 3 entries"), "{}", found[0].1);
+    assert!(found[0].1.contains("were not checked"), "{}", found[0].1);
+    assert!(tight.has_errors());
+    let text = crate::render::text(&tight);
+    assert!(text.contains("skills:1:1: error[incomplete-skill-check]"), "{text}");
+}
+
+#[test]
+fn a_named_skill_run_that_cannot_list_every_skill_says_duplicates_went_unchecked() {
+    let mut fs = MemoryFileSystem::new();
+    for index in 0..5 {
+        fs = fs.with_file(format!("/w/skills/s{index}/SKILL.md"), skill("same"));
+    }
+    let report = block_on(lint_workspace(
+        &fs,
+        Path::new("/w"),
+        &[PathBuf::from("skills/s0/SKILL.md")],
+        &SymlinkAuthorities::default(),
+        Options::default(),
+        GatherLimits {
+            max_entries: 3,
+            ..GatherLimits::default()
+        },
+    ))
+    .expect("readable");
+    let found = incomplete(&report);
+    assert_eq!(found.len(), 1, "{report:?}");
+    assert!(found[0].1.contains("duplicate name"), "{}", found[0].1);
+    assert!(!found[0].1.contains("were not checked"), "{}", found[0].1);
+}
+
+fn named(fs: &MemoryFileSystem, path: &str) -> Result<Report, GatherError> {
+    block_on(lint_workspace(
+        fs,
+        Path::new("/w"),
+        &[PathBuf::from(path)],
+        &SymlinkAuthorities::default(),
+        Options::default(),
+        GatherLimits::default(),
+    ))
+}
+
+#[test]
+fn a_named_path_through_a_link_out_of_the_workspace_is_refused() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/AGENTS.md", "# Rules\n")
+        .with_file("/outside/AGENTS.md", "# Elsewhere\n")
+        .with_link("/w/link", "/outside")
+        .with_link("/w/escape.md", "/outside/AGENTS.md")
+        .with_link("/w/docs/AGENTS.md", "/outside/AGENTS.md");
+    for path in [
+        "link/AGENTS.md",
+        "/w/link/AGENTS.md",
+        "link",
+        "escape.md",
+        "docs/AGENTS.md",
+        "/w/docs/AGENTS.md",
+        "link/missing.md",
+    ] {
+        let result = named(&fs, path);
+        assert!(
+            matches!(result, Err(GatherError::OutsideWorkspace(_))),
+            "{path}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn a_link_out_of_the_workspace_after_a_dot_dot_is_refused() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/docs/README.md", "# Docs\n")
+        .with_file("/outside/AGENTS.md", "# Elsewhere\n")
+        .with_link("/w/link", "/outside")
+        .with_link("/w/escape.md", "/outside/AGENTS.md");
+    for path in [
+        "docs/../link/AGENTS.md",
+        "/w/docs/../link/AGENTS.md",
+        "docs/../escape.md",
+        "docs/./../escape.md",
+    ] {
+        let result = named(&fs, path);
+        assert!(
+            matches!(result, Err(GatherError::OutsideWorkspace(_))),
+            "{path}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn a_named_path_through_a_link_that_stays_in_the_workspace_is_read() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/docs/AGENTS.md", "# Rules\n")
+        .with_link("/w/alias", "/w/docs")
+        .with_link("/w/rules.md", "/w/docs/AGENTS.md");
+    for path in ["alias/AGENTS.md", "docs/../alias/AGENTS.md", "/w/alias/AGENTS.md"] {
+        let report = named(&fs, path).unwrap_or_else(|error| panic!("{path}: {error}"));
+        assert_eq!(report.documents.len(), 1, "{path}: {report:?}");
+    }
+    let report = named(&fs, "rules.md").expect("a link inside the workspace is read");
+    assert_eq!(report.documents.len(), 1);
+}
+
 #[test]
 fn a_name_shared_by_many_skills_lists_a_bounded_number_of_peers() {
     let mut fs = MemoryFileSystem::new();
     for index in 0..12 {
         fs = fs.with_file(format!("/w/skills/s{index:02}/SKILL.md"), skill("same"));
     }
-    let (_, facts) = block_on(gather(&fs, Path::new("/w"), &[], GatherLimits::default())).expect("readable");
+    let (_, facts) = block_on(gather(
+        &fs,
+        Path::new("/w"),
+        &[],
+        &SymlinkAuthorities::default(),
+        GatherLimits::default(),
+    ))
+    .expect("readable");
     assert_eq!(facts.duplicate_skills.len(), 12);
     for duplicate in facts.duplicate_skills.values() {
         assert_eq!(duplicate.others.len(), crate::constants::MAX_LISTED_DUPLICATES);
@@ -536,4 +745,454 @@ fn a_peer_path_with_control_characters_is_escaped_in_the_report() {
     let text = crate::render::text(&explicit(&fs, "/w/skills/a/SKILL.md"));
     assert!(text.contains("b\\u{a}forged: error[x]/SKILL.md"), "{text}");
     assert!(!text.contains("b\nforged"), "{text}");
+}
+
+fn report_codes(report: &Report, code: Code) -> Vec<String> {
+    report
+        .findings
+        .iter()
+        .filter(|f| f.code == code)
+        .map(|f| f.path.display().to_string())
+        .collect()
+}
+
+#[test]
+fn walked_guidance_files_that_link_out_of_the_workspace_are_not_read() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/AGENTS.md", "# Rules\n")
+        .with_file("/w/notes/AGENTS.md", "# Inside\n")
+        .with_file("/outside/AGENTS.md", "[gone](missing.md)\n")
+        .with_file("/outside/tree/AGENTS.md", "[gone](missing.md)\n")
+        .with_link("/w/docs/AGENTS.md", "/outside/AGENTS.md")
+        .with_link("/w/vendor", "/outside/tree");
+    let report = lint_memory(&fs);
+    let read: Vec<String> = report.documents.iter().map(|d| d.path.display().to_string()).collect();
+    assert_eq!(read, ["AGENTS.md", "notes/AGENTS.md"], "{report:?}");
+    assert_eq!(report_codes(&report, Code::OutsideWorkspace), ["docs/AGENTS.md"]);
+    assert_eq!(report_codes(&report, Code::BrokenLink), [] as [&str; 0]);
+    assert!(!report.has_errors(), "{report:?}");
+
+    let named = named(&fs, "docs").expect("the directory itself is inside");
+    assert_eq!(named.documents.len(), 0, "{named:?}");
+    assert_eq!(report_codes(&named, Code::OutsideWorkspace), ["docs/AGENTS.md"]);
+}
+
+#[test]
+fn a_walk_that_stops_at_its_budget_fails_and_says_where() {
+    let mut fs = MemoryFileSystem::new().with_file("/w/AGENTS.md", "# Rules\n");
+    for index in 0..4 {
+        fs = fs.with_file(format!("/w/pkg/f{index}.txt"), "");
+    }
+    let run = |max_entries| {
+        block_on(lint_workspace(
+            &fs,
+            Path::new("/w"),
+            &[],
+            &SymlinkAuthorities::default(),
+            Options::default(),
+            GatherLimits {
+                max_entries,
+                ..GatherLimits::default()
+            },
+        ))
+        .expect("readable")
+    };
+    // `AGENTS.md`, `pkg` and its four files: six entries is a whole walk.
+    let exact = run(6);
+    assert_eq!(report_codes(&exact, Code::IncompleteGuidanceCheck), [] as [&str; 0]);
+    assert!(!exact.has_errors(), "{exact:?}");
+
+    let tight = run(4);
+    assert_eq!(
+        report_codes(&tight, Code::IncompleteGuidanceCheck),
+        ["pkg"],
+        "{tight:?}"
+    );
+    assert!(tight.has_errors());
+    let text = crate::render::text(&tight);
+    assert!(text.contains("pkg:1:1: error[incomplete-guidance-check]"), "{text}");
+    assert!(text.contains("more than 4 entries"), "{text}");
+
+    let named = block_on(lint_workspace(
+        &fs,
+        Path::new("/w"),
+        &[PathBuf::from("pkg")],
+        &SymlinkAuthorities::default(),
+        Options::default(),
+        GatherLimits {
+            max_entries: 2,
+            ..GatherLimits::default()
+        },
+    ))
+    .expect("readable");
+    assert_eq!(
+        report_codes(&named, Code::IncompleteGuidanceCheck),
+        ["pkg"],
+        "{named:?}"
+    );
+}
+
+#[test]
+fn a_skill_linked_into_an_authorized_directory_is_linted_the_way_the_loader_loads_it() {
+    let fs = MemoryFileSystem::new()
+        .with_file(
+            "/shared/ship/SKILL.md",
+            "---\nname: ship\ndescription: ships\n---\nbody\n",
+        )
+        .with_directory("/w/.agents/skills")
+        .with_link("/w/.agents/skills/ship", "/shared/ship");
+    let authorized = SymlinkAuthorities::from_directories([PathBuf::from("/shared")]);
+    let loaded = |authorities: &SymlinkAuthorities| {
+        block_on(trogonai_harness_skills::load_visible_skills_with_authorities(
+            &fs,
+            Some(Path::new("/w")),
+            None,
+            Path::new("/managed"),
+            &trogonai_harness_skills::ROOT_POLICY,
+            authorities,
+        ))
+        .skills
+        .len()
+    };
+    let run = |explicit: &[PathBuf], authorities: &SymlinkAuthorities| {
+        block_on(lint_workspace(
+            &fs,
+            Path::new("/w"),
+            explicit,
+            authorities,
+            Options::default(),
+            GatherLimits::default(),
+        ))
+    };
+    let named = [PathBuf::from(".agents/skills/ship/SKILL.md")];
+
+    // Authorized: the loader loads it, and lint checks it named or not.
+    assert_eq!(loaded(&authorized), 1);
+    for explicit in [&[][..], &named[..]] {
+        let report = run(explicit, &authorized).expect("readable");
+        assert_eq!(report.documents.len(), 1, "{report:?}");
+        assert!(report.findings.is_empty(), "{report:?}");
+    }
+
+    // Not authorized: the loader skips it, a default run says why, and a
+    // named run refuses the path.
+    assert_eq!(loaded(&SymlinkAuthorities::default()), 0);
+    let report = run(&[], &SymlinkAuthorities::default()).expect("readable");
+    assert_eq!(
+        report_codes(&report, Code::InvalidSkill),
+        [".agents/skills/ship/SKILL.md"],
+        "{report:?}"
+    );
+    assert!(report.findings[0].message.contains("authorized"), "{report:?}");
+    let refused = run(&named, &SymlinkAuthorities::default());
+    assert!(matches!(refused, Err(GatherError::OutsideWorkspace(_))), "{refused:?}");
+
+    // Authorities never widen what an instruction file may read.
+    let outside = MemoryFileSystem::new()
+        .with_file("/shared/AGENTS.md", "# Elsewhere\n")
+        .with_link("/w/AGENTS.md", "/shared/AGENTS.md");
+    let result = block_on(lint_workspace(
+        &outside,
+        Path::new("/w"),
+        &[PathBuf::from("AGENTS.md")],
+        &authorized,
+        Options::default(),
+        GatherLimits::default(),
+    ));
+    assert!(matches!(result, Err(GatherError::OutsideWorkspace(_))), "{result:?}");
+}
+
+/// The in-memory filesystem, except that listing a linked directory lists
+/// what it points at, as a real filesystem does, so a walk can be led out of
+/// the workspace by a linked directory.
+struct ListsThroughLinks(MemoryFileSystem);
+
+type Boxed<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, FsError>> + Send + 'a>>;
+
+macro_rules! delegate {
+    ($($name:ident($($arg:ident: $ty:ty),*) -> $out:ty;)*) => {
+        $(
+            fn $name<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                $($arg: $ty),*
+            ) -> Boxed<'async_trait, $out>
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                Box::pin(self.0.$name($($arg),*))
+            }
+        )*
+    };
+}
+
+macro_rules! delegate_two {
+    ($($name:ident($first:ident: $a:ty, $second:ident: $b:ty);)*) => {
+        $(
+            fn $name<'life0, 'life1, 'life2, 'async_trait>(
+                &'life0 self,
+                $first: &'life1 $a,
+                $second: &'life2 $b,
+            ) -> Boxed<'async_trait, ()>
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                'life2: 'async_trait,
+                Self: 'async_trait,
+            {
+                Box::pin(self.0.$name($first, $second))
+            }
+        )*
+    };
+}
+
+impl FileSystem for ListsThroughLinks {
+    delegate! {
+        read(path: &'life1 Path) -> Vec<u8>;
+        metadata(path: &'life1 Path) -> trogonai_harness_host::fs::Metadata;
+        remove(path: &'life1 Path) -> ();
+        remove_dir(path: &'life1 Path) -> ();
+        create_dir_all(path: &'life1 Path) -> ();
+        canonicalize(path: &'life1 Path) -> PathBuf;
+        read_link(path: &'life1 Path) -> Option<PathBuf>;
+        entry_identity(path: &'life1 Path) -> trogonai_harness_types::FileIdentity;
+    }
+    delegate_two! {
+        write(path: Path, contents: [u8]);
+        rename(from: Path, to: Path);
+    }
+
+    fn read_dir<'life0, 'life1, 'async_trait>(&'life0 self, path: &'life1 Path) -> Boxed<'async_trait, Vec<PathBuf>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let resolved = self.0.canonicalize(path).await?;
+            let children = self.0.read_dir(&resolved).await?;
+            Ok(children
+                .iter()
+                .filter_map(|child| child.file_name().map(|name| path.join(name)))
+                .collect())
+        })
+    }
+}
+
+fn gather_from(fs: &dyn FileSystem, explicit: &[PathBuf], limits: GatherLimits) -> WorkspaceFacts {
+    block_on(gather(
+        fs,
+        Path::new("/w"),
+        explicit,
+        &SymlinkAuthorities::default(),
+        limits,
+    ))
+    .expect("readable")
+    .1
+}
+
+#[test]
+fn a_walk_that_stops_at_its_depth_limit_fails_and_says_where() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/AGENTS.md", "# Rules\n")
+        .with_file("/w/a/b/AGENTS.md", "# Two deep\n")
+        .with_file("/w/a/b/c/AGENTS.md", "[gone](missing.md)\n");
+    let run = |explicit: &[PathBuf], max_depth| {
+        block_on(lint_workspace(
+            &fs,
+            Path::new("/w"),
+            explicit,
+            &SymlinkAuthorities::default(),
+            Options::default(),
+            GatherLimits {
+                max_depth,
+                ..GatherLimits::default()
+            },
+        ))
+        .expect("readable")
+    };
+    // `a/b/c` is three levels below the root: a limit of three walks it.
+    let whole = run(&[], 3);
+    assert_eq!(report_codes(&whole, Code::IncompleteGuidanceCheck), [] as [&str; 0]);
+    assert_eq!(whole.documents.len(), 3, "{whole:?}");
+
+    let cut = run(&[], 2);
+    assert_eq!(cut.documents.len(), 2, "{cut:?}");
+    assert_eq!(report_codes(&cut, Code::IncompleteGuidanceCheck), ["a/b/c"], "{cut:?}");
+    assert!(cut.has_errors());
+    let text = crate::render::text(&cut);
+    assert!(text.contains("a/b/c:1:1: error[incomplete-guidance-check]"), "{text}");
+    assert!(text.contains("more than 2 levels deep"), "{text}");
+
+    // Naming the directory the walk did not enter checks it.
+    let named = run(&[PathBuf::from("a/b/c")], 2);
+    assert_eq!(named.documents.len(), 1, "{named:?}");
+    assert_eq!(report_codes(&named, Code::IncompleteGuidanceCheck), [] as [&str; 0]);
+}
+
+#[test]
+fn an_instruction_link_out_of_its_own_directory_is_not_read_as_the_agent_does_not_load_it() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/other/AGENTS.md", "# Other\n")
+        .with_file("/w/same/RULES.md", "# Same\n")
+        .with_file("/w/shared/RULES.md", "[gone](missing.md)\n")
+        .with_link("/w/docs/AGENTS.md", "/w/shared/RULES.md")
+        .with_link("/w/same/AGENTS.md", "/w/same/RULES.md");
+    // The agent's own rule: a link is followed only into its own directory.
+    for (path, followed) in [("/w/docs/AGENTS.md", false), ("/w/same/AGENTS.md", true)] {
+        let target = block_on(contained_link_target(&fs, Path::new(path), None));
+        assert_eq!(target.is_some(), followed, "{path}");
+    }
+
+    let report = lint_memory(&fs);
+    let read: Vec<String> = report.documents.iter().map(|d| d.path.display().to_string()).collect();
+    assert_eq!(read, ["other/AGENTS.md", "same/AGENTS.md"], "{report:?}");
+    assert_eq!(
+        report_codes(&report, Code::UnloadedInstructions),
+        ["docs/AGENTS.md"],
+        "{report:?}"
+    );
+    assert_eq!(report_codes(&report, Code::BrokenLink), [] as [&str; 0]);
+
+    let named = named(&fs, "docs/AGENTS.md").expect("the link is inside the workspace");
+    assert_eq!(named.documents.len(), 0, "{named:?}");
+    assert_eq!(report_codes(&named, Code::UnloadedInstructions), ["docs/AGENTS.md"]);
+}
+
+#[test]
+fn a_named_skill_path_that_steps_up_out_of_an_authorized_link_is_judged_where_it_resolves() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/shared/ship/SKILL.md", skill("ship"))
+        .with_file("/shared/other/SKILL.md", skill("other"))
+        .with_directory("/w/.agents/skills")
+        .with_link("/w/.agents/skills/ship", "/shared/ship");
+    let authorized = SymlinkAuthorities::from_directories([PathBuf::from("/shared")]);
+    let run = |path: &str, authorities: &SymlinkAuthorities| {
+        block_on(lint_workspace(
+            &fs,
+            Path::new("/w"),
+            &[PathBuf::from(path)],
+            authorities,
+            Options::default(),
+            GatherLimits::default(),
+        ))
+    };
+
+    // `ship/..` is `/shared`, so this is the skill the loader loads as
+    // `.agents/skills/ship`, and lint checks it under that name.
+    let back = ".agents/skills/ship/../ship/SKILL.md";
+    let report = run(back, &authorized).unwrap_or_else(|error| panic!("{back}: {error}"));
+    let read: Vec<String> = report.documents.iter().map(|d| d.path.display().to_string()).collect();
+    assert_eq!(read, [".agents/skills/ship/SKILL.md"], "{report:?}");
+
+    // The loader never loads `/shared/other`: no link under a skill root
+    // leads there.
+    let sideways = ".agents/skills/ship/../other/SKILL.md";
+    let refused = run(sideways, &authorized);
+    assert!(matches!(refused, Err(GatherError::OutsideWorkspace(_))), "{refused:?}");
+
+    // Without the authority the loader skips the linked skill too.
+    let refused = run(back, &SymlinkAuthorities::default());
+    assert!(matches!(refused, Err(GatherError::OutsideWorkspace(_))), "{refused:?}");
+}
+
+#[test]
+fn package_and_mise_walks_do_not_follow_links_out_of_the_workspace() {
+    let memory = MemoryFileSystem::new()
+        .with_file("/w/AGENTS.md", "Run `npm run build` and `mise run deploy`.\n")
+        .with_file("/w/package.json", "{\"scripts\": {\"build\": \"x\"}}\n")
+        .with_file("/w/mise.toml", "[tasks.build]\nrun = \"x\"\n")
+        .with_file("/w/mise-tasks/lint", "")
+        .with_file("/outside/pkg/package.json", "{\"scripts\": {\"build\": \"x\"}}\n")
+        .with_file("/outside/package.json", "{\"scripts\": {\"build\": \"x\"}}\n")
+        .with_file("/outside/tasks/deploy", "")
+        .with_link("/w/vendor", "/outside/pkg")
+        .with_link("/w/app/package.json", "/outside/package.json")
+        .with_link("/w/mise-tasks/more", "/outside/tasks")
+        .with_link("/w/.mise/tasks", "/outside/tasks");
+    let fs = ListsThroughLinks(memory);
+    // The default run, and a named run that walks for manifests on its own.
+    for explicit in [&[][..], &[PathBuf::from("AGENTS.md")][..]] {
+        let facts = gather_from(&fs, explicit, GatherLimits::default());
+        let manifests: Vec<String> = facts
+            .package_scripts
+            .keys()
+            .map(|dir| dir.display().to_string())
+            .collect();
+        assert_eq!(manifests, [""], "{explicit:?}: {facts:?}");
+        assert_eq!(
+            facts.mise_tasks,
+            Known::Names(["build".to_owned(), "lint".to_owned()].into()),
+            "{explicit:?}"
+        );
+    }
+}
+
+fn named_run(fs: &MemoryFileSystem, limits: GatherLimits) -> Report {
+    block_on(lint_workspace(
+        fs,
+        Path::new("/w"),
+        &[PathBuf::from("AGENTS.md")],
+        &SymlinkAuthorities::default(),
+        Options::default(),
+        limits,
+    ))
+    .expect("readable")
+}
+
+#[test]
+fn a_named_runs_manifest_walk_that_stops_short_fails_and_says_where() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/AGENTS.md", "Run `npm run build`.\n")
+        .with_file("/w/app/web/package.json", "{\"scripts\": {\"build\": \"x\"}}\n");
+    let depth = |max_depth| GatherLimits {
+        max_depth,
+        ..GatherLimits::default()
+    };
+    let whole = named_run(&fs, depth(2));
+    assert_eq!(report_codes(&whole, Code::IncompleteGuidanceCheck), [] as [&str; 0]);
+
+    let cut = named_run(&fs, depth(1));
+    assert_eq!(
+        report_codes(&cut, Code::IncompleteGuidanceCheck),
+        ["app/web"],
+        "{cut:?}"
+    );
+    let text = crate::render::text(&cut);
+    assert!(
+        text.contains(
+            "more than 1 levels deep, the deepest one run walks; `package.json` files from here on were not read"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_named_runs_mise_task_walk_that_stops_short_fails_and_says_where() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/AGENTS.md", "Run `mise run lint:fix`.\n")
+        .with_file("/w/mise-tasks/a.sh", "#!/bin/sh\n")
+        .with_file("/w/mise-tasks/b.sh", "#!/bin/sh\n")
+        .with_file("/w/mise-tasks/lint/fix.sh", "#!/bin/sh\n");
+    let entries = |max_entries| GatherLimits {
+        max_entries,
+        ..GatherLimits::default()
+    };
+    // `a.sh`, `b.sh`, `lint` and `lint/fix.sh`: four entries is a whole walk.
+    let whole = named_run(&fs, entries(4));
+    assert_eq!(report_codes(&whole, Code::IncompleteGuidanceCheck), [] as [&str; 0]);
+    assert!(!whole.has_errors(), "{whole:?}");
+
+    let cut = named_run(&fs, entries(2));
+    assert_eq!(
+        report_codes(&cut, Code::IncompleteGuidanceCheck),
+        ["mise-tasks"],
+        "{cut:?}"
+    );
+    let text = crate::render::text(&cut);
+    assert!(
+        text.contains("more than 2 entries, the most one run walks; mise task files from here on were not read"),
+        "{text}"
+    );
 }

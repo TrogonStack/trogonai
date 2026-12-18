@@ -6,6 +6,12 @@ envelopes and its actual terminal position. This project connects Lean
 properties to compiler output from the existing Rust implementation.
 The scheduler Decider remains unchanged.
 
+The [direct Rust constructor lane](../scheduler-journal-rust-proof/README.md)
+separately checks the unchanged journal constructor on an explicit bounded
+event fixture. Its implementation evidence does not discharge the general
+Rust-to-Lean projection correspondence or the codec and persistence premises
+below.
+
 ## Run the gate
 
 Prepare the [pinned verification tools](../scheduler-proof/SETUP.md), then

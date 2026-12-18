@@ -16,7 +16,7 @@ use base64::engine::general_purpose::STANDARD;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use trogonai_proto::connections::catalog::v1alpha1::{ProxyProfile, credential_injection::Placement};
 use trogonai_proto::connections::types::v1alpha1::{
-    CredentialRoleName, HttpRequestRestrictions, HttpTransportProfile, ProxyBinding,
+    ConnectionGrantRef, CredentialRoleName, HttpRequestRestrictions, HttpTransportProfile, InvocationId, ProxyBinding,
 };
 use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use zeroize::Zeroizing;
@@ -202,12 +202,31 @@ struct BindingProfile {
     profile: ProxyProfile,
 }
 
+/// Observe only the admitted request identity and validated method. The
+/// completion receives the upstream status even if response policy rejects
+/// the reply, or None when no response headers arrived.
+pub trait HttpSendObserver: Send + Sync {
+    fn start(
+        &self,
+        grant: &ConnectionGrantRef,
+        invocation: &InvocationId,
+        method: &str,
+    ) -> Option<Box<dyn FnOnce(Option<u16>) + Send>>;
+}
+
+impl std::fmt::Debug for dyn HttpSendObserver {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("HttpSendObserver")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct HttpEffect {
     transport: HttpTransport,
     profiles: HashMap<String, BindingProfile>,
     restrictions: Vec<HttpRequestRestrictions>,
     concurrency: Arc<ConcurrencyBudget>,
+    observer: Option<Arc<dyn HttpSendObserver>>,
     #[cfg(test)]
     grant_expiry_override: Option<SystemTime>,
 }
@@ -325,9 +344,21 @@ impl HttpEffect {
             profiles,
             restrictions,
             concurrency,
+            observer: None,
             #[cfg(test)]
             grant_expiry_override: None,
         })
+    }
+
+    /// Allow bounded native replies before a stream starts on the approved Responses route.
+    pub fn enable_native_responses(&mut self) {
+        self.transport.native_responses = true;
+    }
+
+    #[must_use]
+    pub fn with_send_observer(mut self, observer: impl HttpSendObserver + 'static) -> Self {
+        self.observer = Some(Arc::new(observer));
+        self
     }
 
     #[cfg(test)]
@@ -434,25 +465,47 @@ impl HttpEffect {
         Ok((request, InjectedSecret { values: secrets }))
     }
 
+    #[cfg(test)]
     async fn dispatch(
         &self,
         binding: &AdmittedHttpBinding,
         request: HttpAdmissionRequest<'_>,
         credential: &VerifiedCredential,
     ) -> Result<HttpEffectResponse, HttpEffectError> {
+        self.dispatch_authorized(binding, request, credential, &InvocationId::default())
+            .await
+    }
+
+    async fn dispatch_authorized(
+        &self,
+        binding: &AdmittedHttpBinding,
+        request: HttpAdmissionRequest<'_>,
+        credential: &VerifiedCredential,
+        invocation: &InvocationId,
+    ) -> Result<HttpEffectResponse, HttpEffectError> {
         let prepared = self.prepare_request(binding, &request)?;
         let (prepared, secrets) = self.inject_credential(binding, &prepared, credential)?;
         let _permit = self
             .concurrency
             .try_acquire(binding.grant_id(), self.transport.limits().max_in_flight_per_grant)?;
-        let deadline = self.effective_deadline(binding, credential)?;
         let secret_refs: Vec<&[u8]> = secrets.values.iter().map(|value| value.as_slice()).collect();
         let mut observation = None;
-        let response = match self
+        let finish = if let Some(observer) = &self.observer {
+            self.effective_deadline(binding, credential)?;
+            observer.start(binding.grant(), invocation, request.method())
+        } else {
+            None
+        };
+        // Time spent starting telemetry must never extend a grant or credential deadline.
+        let deadline = self.effective_deadline(binding, credential)?;
+        let result = self
             .transport
             .send_observed(&prepared, &secret_refs, deadline, &mut observation)
-            .await
-        {
+            .await;
+        if let Some(finish) = finish {
+            finish(observation.map(|value| value.status));
+        }
+        let response = match result {
             Ok(response) => response,
             Err(source) => match observation {
                 Some(observation) => return Err(HttpEffectError::ProviderResponse { source, observation }),
@@ -461,7 +514,12 @@ impl HttpEffect {
         };
         Ok(match response {
             ProviderReply::Buffered(response) => {
-                HttpEffectResponse::from_provider(response.status, response.headers, response.body)
+                let mut reply = HttpEffectResponse::from_provider(response.status, response.headers, response.body);
+                // A filtered diagnostic can be shorter than the provider reply.
+                reply.provider_bytes_read = observation
+                    .map(|value| value.response_bytes)
+                    .filter(|bytes| *bytes != reply.body().len() as u64);
+                reply
             }
             ProviderReply::Streamed(bytes) => HttpEffectResponse::from_stream(bytes),
         })
@@ -556,7 +614,8 @@ impl<'request> HttpEffectPort<HttpAdmissionRequest<'request>> for HttpEffect {
         }
         let binding = request.binding().clone();
         let (request, credential) = request.into_parts();
-        self.dispatch(&binding, request, &credential).await
+        self.dispatch_authorized(&binding, request, &credential, authorization.invocation_id())
+            .await
     }
 }
 

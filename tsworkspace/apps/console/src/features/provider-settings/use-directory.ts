@@ -246,6 +246,7 @@ export function useDirectory() {
   const [reference, setReference] = useState('');
   const [connectionId, setConnectionId] = useState('');
   const [state, setState] = useState<State>(initialView);
+  const awaitingConsent = useRef(false);
   const current = useRef<AbortController | null>(null);
   const channel = useRef<BroadcastChannel | null>(null);
   const parentNodeId = project.trim();
@@ -314,7 +315,8 @@ export function useDirectory() {
       if (event.persisted) hide();
     };
     const onVisibility = () => {
-      if (document.hidden) hide();
+      // A provider opens in a separate tab. Only its waiting screen may survive the tab switch.
+      if (document.hidden && !awaitingConsent.current) hide();
     };
     window.addEventListener('pagehide', hide);
     window.addEventListener('pageshow', restore);
@@ -323,8 +325,11 @@ export function useDirectory() {
     // A login callback can replace the HttpOnly session in a different tab.
     if (typeof BroadcastChannel !== 'undefined') {
       channel.current = new BroadcastChannel('trogonai-provider-settings');
-      channel.current.onmessage = () => clear();
-      channel.current.postMessage('invalidate');
+      channel.current.onmessage = (message) => {
+        if (message?.data === 'provider-returned' && awaitingConsent.current) return;
+        clear();
+      };
+      channel.current.postMessage(returnedAccountSlot() ? 'provider-returned' : 'invalidate');
     }
     return () => {
       current.current?.abort();
@@ -639,6 +644,7 @@ export function useDirectory() {
     invalidReference: !!reference && !secretRef,
     signedOut,
     openPersonal,
+    awaitingConsent,
     requireSignIn,
     startSignIn,
     busy,

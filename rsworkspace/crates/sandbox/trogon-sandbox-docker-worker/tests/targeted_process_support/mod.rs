@@ -48,6 +48,10 @@ pub const DISPATCH_REPLY_LIMIT: Duration = Duration::from_secs(60);
 pub const IMAGE: &str = "docker.io/library/node:22-bookworm-slim";
 const OWNER_LABEL: &str = "sandbox.trogon.live/owner";
 const LEASE_LABEL: &str = "sandbox.trogon.live/lease-id";
+const ROLE_LABEL: &str = "sandbox.trogon.live/role";
+/// The worker runs its live checkpoint probe after it starts serving, so a probe container can exist while a test
+/// counts native allocations. It is not an allocation.
+const PROBE_ROLE: &str = "checkpoint-probe";
 
 /// A fresh identifier in the ULID shape.
 /// Removes a fixture container at once. Node as PID 1 ignores SIGTERM, and Podman's forced removal waits out the 10 s
@@ -212,6 +216,9 @@ pub struct Nats {
     pub url: String,
     monitor: String,
     pub client: async_nats::Client,
+    /// The container the test process is tied to; workers started with this server put their containers in its PID
+    /// namespace, so a killed run takes them along.
+    pub lifeline: &'static str,
 }
 
 #[derive(Deserialize)]
@@ -234,6 +241,7 @@ impl Nats {
             url,
             monitor,
             client,
+            lifeline: trogon_nats::test_support::process_lifeline().await,
         })
     }
 
@@ -406,6 +414,7 @@ fn configured_worker(
     let child = command
         .env("SANDBOX_NATS_URL", &nats.url)
         .env("SANDBOX_DOCKER_WORKER_OWNER", owner)
+        .env("SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER", nats.lifeline)
         .env("SANDBOX_DOCKER_STATE_DIR", state)
         .env("SANDBOX_IMAGE", IMAGE)
         .env("SANDBOX_EGRESS_PROXY_IMAGE", IMAGE)
@@ -482,6 +491,14 @@ impl Native {
         .await?;
         containers
             .into_iter()
+            .filter(|container| {
+                container
+                    .labels
+                    .as_ref()
+                    .and_then(|labels| labels.get(ROLE_LABEL))
+                    .map(String::as_str)
+                    != Some(PROBE_ROLE)
+            })
             .map(|container| container.id.context("owned container has no canonical ID"))
             .collect()
     }

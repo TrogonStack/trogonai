@@ -308,6 +308,35 @@ fn session_doctor_renders_precise_watermark_and_compaction_diagnostics() {
 }
 
 #[test]
+fn a_staged_leftover_that_cannot_be_removed_is_reported_as_report_only() {
+    let store = empty_store();
+    let harness = Harness::new();
+    let host = harness.host();
+    let cleanup_root = SessionsRoot::absent("/home/ada/.trogonai-agent/sessions");
+    let inspection = Inspection {
+        options: DoctorInspectionOptions::default(),
+        host: &host,
+    };
+    let sessions = SessionDiagnostics {
+        store: &store,
+        inspection: &inspection,
+        cleanup_root: &cleanup_root,
+    };
+    let leftovers = vec![trogonai_harness_host::LeafName::new("creating+abc").expect("a plain name")];
+
+    let mut checks = Vec::new();
+    futures_executor::block_on(append_staged_leftover_checks(&mut checks, &sessions, &leftovers));
+
+    assert_eq!(checks.len(), 1);
+    assert_eq!(checks[0].status(), CheckStatus::Warn);
+    assert!(
+        checks[0]
+            .detail()
+            .contains("staged session creating+abc: leftover from a start that died; report_only=true")
+    );
+}
+
+#[test]
 fn has_git_metadata_detects_git_file_or_directory() {
     let files = MemoryFileSystem::new().with_directory("/projects/trogonai/.git");
     assert!(futures_executor::block_on(has_git_metadata(

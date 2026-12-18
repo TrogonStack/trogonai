@@ -227,6 +227,13 @@ impl ParsedPromptInput {
         self.retain_image_snapshots = true;
     }
 
+    /// Whether this prompt's capture already opened the directory its
+    /// snapshots live in, which the earlier turns' images are read from too.
+    #[must_use]
+    pub const fn holds_snapshot_directory(&self) -> bool {
+        self.snapshot_dir.is_some()
+    }
+
     /// Deletes snapshots that were captured but not retained.
     pub async fn discard_unretained_snapshots(&mut self) {
         if self.retain_image_snapshots {
@@ -276,7 +283,7 @@ impl ParsedPromptInput {
         };
         held.retain(|attachment| earlier_images().any(|user| user.images.contains(attachment)));
         let budget = CaptureBudget::unbounded().cancelled_by(cancel.clone());
-        if let Some(snapshots) = earlier_snapshots {
+        if let Some(snapshots) = self.snapshot_dir.as_ref().or(earlier_snapshots) {
             for user in earlier_images() {
                 if user
                     .images
@@ -320,7 +327,8 @@ impl ParsedPromptInput {
 pub struct ConversationImages<'a> {
     /// The turns the prompt follows, whose images the request shows again.
     pub earlier: &'a [HistoryTurn],
-    /// Where those turns' snapshots live, when the session keeps them.
+    /// Where those turns' snapshots live, when the prompt's own capture did
+    /// not already open that directory.
     pub earlier_snapshots: Option<&'a SnapshotDirectory>,
     /// The bytes already fitted, which this adds to and prunes to the
     /// conversation.

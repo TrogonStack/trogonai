@@ -147,6 +147,7 @@ pub struct ProviderTokens {
     pub refresh_token: Option<SecretString>,
     pub access_expiry: AccessExpiry,
     pub refresh_token_expires_at: Option<SystemTime>,
+    pub earliest_refresh_at: Option<SystemTime>,
     /// `None` means the provider omitted scope; custody applies the release's
     /// omission rule. It never means "no scope".
     pub granted_scope: Option<Vec<String>>,

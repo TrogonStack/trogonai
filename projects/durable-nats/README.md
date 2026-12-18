@@ -374,7 +374,7 @@ cargo test -- --include-ignored --skip regenerate_conformance_fixtures --test-th
 | `repair` | Inspect or republish a request quarantined at max-deliveries |
 | `status` | Read-only readiness and retained-origin progress status, with bounded `--all` aggregation |
 
-Run any subcommand with `--help` for full flag documentation. To look at a run before replaying it, see [docs/inspect-a-run.md](docs/inspect-a-run.md). To compare a Wasm patch without a broker, see [Replay a Wasm run offline](docs/how-to/replay-a-wasm-run.md).
+Run any subcommand with `--help` for full flag documentation. To look at a run before replaying it, see [docs/inspect-a-run.md](docs/inspect-a-run.md). To build a guest from the [WIT interface](runtimes/wasm-worker/wit/worker.wit), see [Build and test the Rust component](docs/wasm-runtime.md#build-and-test-the-rust-component). To compare a Wasm patch without a broker, see [Replay a Wasm run offline](docs/how-to/replay-a-wasm-run.md).
 
 ## License
 

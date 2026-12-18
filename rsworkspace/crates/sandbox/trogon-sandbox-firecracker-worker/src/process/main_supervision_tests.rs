@@ -1,5 +1,7 @@
 use trogon_sandbox_contract::LeaseId;
 
+use tokio::io::AsyncReadExt;
+
 use super::*;
 use crate::config::StateDir;
 
@@ -26,8 +28,6 @@ fn holding_shell() -> Command {
 
 #[tokio::test]
 async fn killing_a_holding_shell_closes_its_inherited_pipes() -> Result<(), Box<dyn std::error::Error>> {
-    use tokio::io::AsyncReadExt;
-
     let mut shell = holding_shell().stdout(Stdio::piped()).spawn()?;
     let mut stdout = shell.stdout.take().ok_or("stdout missing")?;
     tokio::time::sleep(Duration::from_millis(100)).await;

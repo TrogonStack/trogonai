@@ -29,6 +29,10 @@ use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
+#[cfg(feature = "connector-authority")]
+use trogon_connector_control::admin::{AdminAction, AdminContext, AdminParent};
+#[cfg(feature = "connector-authority")]
+use trogon_connector_control::operator_admission::{ActionAuthority, AuthorityError, AuthorityFacts};
 use trogon_credential_aggregate::proto::revoked_to_proto;
 use trogon_credential_aggregate::{CREDENTIAL_EVENT_SUBJECT_PREFIX, CREDENTIAL_STREAM, credential_event_subject};
 use trogon_credential_domain::{
@@ -51,14 +55,22 @@ use trogon_secrets_service::authorization_code_custody::{
     XkeySealedCodeOpener, XkeySealedVerifierOpener,
 };
 use trogon_secrets_service::broker::admission::{NativeAdmission, UnavailableFacts};
+#[cfg(feature = "connector-authority")]
+use trogon_secrets_service::broker::startup::{BrokerStartupError, NativeConnectorExchangeRoute};
 use trogon_secrets_service::broker::store::RESTORE_FENCE_BUCKET;
 use trogon_secrets_service::broker::{BrokerStoreConfig, NativeBroker, NativeBrokerPorts, RestoreFence};
 use trogon_secrets_service::broker_credential_history::CredentialHistoryStoreConfig;
+#[cfg(feature = "connector-authority")]
+use trogon_secrets_service::broker_material::ValidityPolicy;
 use trogon_secrets_service::capsule::{
     CAPSULE_BUCKET, CAPSULE_BUCKET_MIN_MAX_AGE, CapsuleCaller, UnavailableCapsuleRegistry,
 };
 use trogon_secrets_service::custody_startup::{NativeCustody, NativeCustodyError, NativeCustodyPorts};
 use trogon_secrets_service::provider_grants::{ProviderGrantError, ProviderTokens};
+#[cfg(feature = "connector-authority")]
+use trogon_secrets_service::stage_custody::material_adapter::{
+    StageDestroyContext, StageMaterialAdapterError, StagePromotionContext, StagePromotionContextSource,
+};
 use trogon_secrets_service::stage_custody::{
     AttemptStageFacts, CommittedActivation, PromotedStageMaterial, StageAuthority, StageCaller, StageError,
     StageMaterial, StageMaterialPromotion,
@@ -979,4 +991,60 @@ async fn a_revocation_appended_while_the_service_runs_reaches_its_holder_as_one_
     );
     assert_eq!(source_sequence, appended.sequence);
     assert_eq!(invalidations.info().await.unwrap().state.messages, 1);
+}
+
+#[cfg(feature = "connector-authority")]
+#[tokio::test]
+async fn personal_gateway_refuses_disabled_broker_before_opening_provider_or_custody() {
+    #[derive(Clone)]
+    struct Unreachable;
+    impl ActionAuthority for Unreachable {
+        fn action_facts(
+            &self,
+            _: &AdminContext,
+            _: AdminAction,
+            _: &AdminParent,
+        ) -> Result<AuthorityFacts, AuthorityError> {
+            panic!("disabled broker queried project authority")
+        }
+    }
+    impl StagePromotionContextSource for Unreachable {
+        async fn promotion_context(
+            &self,
+            _: &StageMaterialPromotion,
+        ) -> Result<StagePromotionContext, StageMaterialAdapterError> {
+            panic!("disabled broker tried to promote a grant")
+        }
+
+        async fn destroy_context(
+            &self,
+            _: &SecretVersionRef,
+        ) -> Result<StageDestroyContext, StageMaterialAdapterError> {
+            panic!("disabled broker tried to destroy a grant")
+        }
+    }
+
+    let tenant = KeyPair::new_account().public_key();
+    let route = NativeConnectorExchangeRoute {
+        tenant: TenantAccount::parse(&tenant).unwrap(),
+        parent: ProjectResourceParent {
+            project_id: ProjectId { value: OWNER.into() }.into(),
+        },
+        provider_app: Default::default(),
+    };
+    let service = service_for(&environment(UNREACHABLE_NATS, "http://127.0.0.1:1"), &tenant);
+    let running = service.run_with_gateway_public_oauth(
+        route,
+        Arc::new(Unreachable),
+        Unreachable,
+        XkeyAccountIdentityProbeSealer::from_xkey(XKey::new()),
+        ValidityPolicy::new(Duration::from_secs(3600), Duration::from_secs(30)),
+        CancellationToken::new(),
+    );
+    assert!(matches!(
+        Box::pin(running).await,
+        Err(SecretsServiceError::BrokerStartup(
+            BrokerStartupError::GatewayBrokerDisabled
+        ))
+    ));
 }

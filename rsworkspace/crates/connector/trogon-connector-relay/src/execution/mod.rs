@@ -25,10 +25,12 @@ pub use http_admission::{
     HttpGrantResolver, HttpProofError, ResolvedHttpGrant, StaticHttpGrantResolver, VerifiedHttpInvocation,
     WorkloadConfirmationKeyError, WorkloadConfirmationKeyFuture, WorkloadConfirmationKeySource,
 };
-pub use http_effect::{ConcurrencyBudget, HttpEffect, HttpEffectBinding, HttpEffectError};
+pub use http_effect::{ConcurrencyBudget, HttpEffect, HttpEffectBinding, HttpEffectError, HttpSendObserver};
 pub use http_ingress::*;
 pub use http_relay::{HttpRelayExecutionError, HttpRelayExecutor};
-pub use http_transport::{EgressPolicy, TransportError, TransportLimits};
+pub use http_transport::{
+    EgressPolicy, MAX_NATIVE_RESPONSES_ERROR_BYTES, TransportError, TransportLimits, is_native_responses_content_type,
+};
 pub use ingress_admission::{
     AuditReceipt, ConnectionAuditSink, ConnectionGrantSource, ConnectionPermitSource, ConnectorBindingSource,
     ConnectorHttpGrantResolver, ConnectorHttpGrantResolverError, ConnectorIngressAdmission, LiveConnection,

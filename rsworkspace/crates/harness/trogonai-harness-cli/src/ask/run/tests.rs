@@ -10512,3 +10512,76 @@ fn tool_progress_on_a_colour_terminal_stderr_keeps_its_styling() {
 
     assert!(stderr.contains("● Reading\x1b[0m"), "stderr: {stderr:?}");
 }
+
+#[test]
+fn a_turn_the_tracer_numbers_is_the_process_s_alone() {
+    let tracer = trogonai_harness_host::trace::Tracer::disabled();
+
+    let first = super::turn_of_ask(None, None, &tracer).expect("a turn");
+    let second = super::turn_of_ask(None, None, &tracer).expect("a turn");
+
+    assert_eq!(first.source(), trogonai_harness_types::TurnSource::Process);
+    assert_eq!(second.source(), trogonai_harness_types::TurnSource::Process);
+    assert_ne!(first.id(), second.id(), "the counter moves within a run");
+}
+
+#[test]
+fn a_recovery_checkpoint_s_turn_is_durable_and_keeps_its_number() {
+    let tracer = trogonai_harness_host::trace::Tracer::disabled();
+
+    let turn = super::turn_of_ask(None, Some(trogonai_harness_types::TurnId::new(7)), &tracer).expect("a turn");
+
+    assert_eq!(
+        (turn.id(), turn.source()),
+        (
+            trogonai_harness_types::TurnId::new(7),
+            trogonai_harness_types::TurnSource::Durable
+        )
+    );
+    assert_eq!(
+        tracer.next_turn().get(),
+        1,
+        "a recovery turn does not spend a number from the counter"
+    );
+}
+
+#[test]
+fn an_admitted_worker_turn_is_durable_and_wins_over_a_matching_checkpoint() {
+    let tracer = trogonai_harness_host::trace::Tracer::disabled();
+
+    let turn = super::turn_of_ask(
+        Some(trogonai_harness_types::TurnId::new(3)),
+        Some(trogonai_harness_types::TurnId::new(3)),
+        &tracer,
+    )
+    .expect("a turn");
+    let alone = super::turn_of_ask(Some(trogonai_harness_types::TurnId::new(3)), None, &tracer).expect("a turn");
+
+    assert_eq!(
+        (turn.id(), turn.source()),
+        (
+            trogonai_harness_types::TurnId::new(3),
+            trogonai_harness_types::TurnSource::Durable
+        )
+    );
+    assert_eq!(
+        (alone.id(), alone.source()),
+        (
+            trogonai_harness_types::TurnId::new(3),
+            trogonai_harness_types::TurnSource::Durable
+        )
+    );
+}
+
+#[test]
+fn a_checkpoint_that_names_another_turn_than_the_admitted_one_is_refused() {
+    let tracer = trogonai_harness_host::trace::Tracer::disabled();
+
+    let refused = super::turn_of_ask(
+        Some(trogonai_harness_types::TurnId::new(3)),
+        Some(trogonai_harness_types::TurnId::new(4)),
+        &tracer,
+    );
+
+    assert!(refused.is_err());
+}

@@ -16,7 +16,9 @@ use bytes::Bytes;
 use futures::StreamExt;
 use trogon_std::env::{ReadEnv, SystemEnv};
 
-use crate::docker::constants::{CPU_LIMIT_PROBE_IMAGE, DEFAULT_DOCKER_SOCKET, REQUEST_TIMEOUT_SECS};
+use crate::docker::constants::{
+    CPU_LIMIT_PROBE_IMAGE, DEFAULT_DOCKER_SOCKET, REQUEST_TIMEOUT_SECS, TEST_LIFELINE_LABEL,
+};
 use crate::{
     CheckpointCreateSpec, CheckpointRestoreSpec, ContainerRunSpec, ContainerStartResult, DockerEngine, DockerError,
     InspectStatus, is_missing_container,
@@ -45,12 +47,35 @@ where
     if items.is_empty() { None } else { Some(items.to_vec()) }
 }
 
+/// The test process lifeline an engine ties its containers to; see [`BollardEngine::with_test_lifeline`].
+struct TestLifeline {
+    container: String,
+    share_pid_namespace: bool,
+}
+
+impl TestLifeline {
+    /// Labels the container with the lifeline and, when `share_pid_namespace` allows it, puts it in the lifeline's
+    /// PID namespace.
+    fn tie(&self, config: &mut ContainerCreateBody, share_pid_namespace: bool) {
+        config
+            .labels
+            .get_or_insert_with(Default::default)
+            .insert(TEST_LIFELINE_LABEL.to_owned(), self.container.clone());
+        if share_pid_namespace && self.share_pid_namespace {
+            config.host_config.get_or_insert_with(Default::default).pid_mode =
+                Some(format!("container:{}", self.container));
+        }
+    }
+}
+
 pub struct BollardEngine {
     client: Docker,
     socket_path: Option<PathBuf>,
     checkpoint_mount_root: PathBuf,
     /// Whether the daemon accepts `NanoCPUs`, probed once on first need.
     cpu_limit: tokio::sync::OnceCell<bool>,
+    /// See [`Self::with_test_lifeline`].
+    test_lifeline: Option<TestLifeline>,
 }
 
 impl BollardEngine {
@@ -66,6 +91,7 @@ impl BollardEngine {
             socket_path,
             checkpoint_mount_root: std::env::temp_dir(),
             cpu_limit: tokio::sync::OnceCell::new(),
+            test_lifeline: None,
         })
     }
 
@@ -83,12 +109,29 @@ impl BollardEngine {
             socket_path: Some(socket_path),
             checkpoint_mount_root: std::env::temp_dir(),
             cpu_limit: tokio::sync::OnceCell::new(),
+            test_lifeline: None,
         })
     }
 
     /// The worker can keep restore mounts under its own private state directory.
     pub fn with_checkpoint_mount_root(mut self, root: PathBuf) -> Self {
         self.checkpoint_mount_root = root;
+        self
+    }
+
+    /// Ties every container this engine creates to the test process lifeline `container`, so a killed test run
+    /// leaves none behind. Each is labelled with the lifeline, and the next test process to start one removes the
+    /// containers of a lifeline that ended (`trogon_nats::test_support` docs). With `share_pid_namespace`, a
+    /// container also joins the lifeline's PID namespace, so the kernel kills it the moment the lifeline ends.
+    /// Restore targets never join: a restored process needs a PID namespace of its own. Nor may the containers of a
+    /// worker with a warm pool: recycling resets a container by killing every process but its PID 1, which in the
+    /// lifeline's namespace would end the lifeline. Production never sets this: a shared PID namespace is not
+    /// isolation.
+    pub fn with_test_lifeline(mut self, container: String, share_pid_namespace: bool) -> Self {
+        self.test_lifeline = Some(TestLifeline {
+            container,
+            share_pid_namespace,
+        });
         self
     }
 
@@ -127,6 +170,22 @@ impl BollardEngine {
                 Ok(true)
             }
         }
+    }
+
+    /// Creates a container without starting it. `share_pid_namespace` says whether it may join the PID namespace of
+    /// the test lifeline, when there is one.
+    async fn create_stopped(&self, spec: ContainerRunSpec, share_pid_namespace: bool) -> Result<String, DockerError> {
+        let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
+        let mut config = Self::container_config(&spec, self.enforces_cpu_limit().await?);
+        if let Some(lifeline) = &self.test_lifeline {
+            lifeline.tie(&mut config, share_pid_namespace);
+        }
+        let create = self
+            .client
+            .create_container(Some(options), config)
+            .await
+            .map_err(DockerError::api("create_container"))?;
+        Ok(create.id)
     }
 
     /// `cpu_limit` is whether the daemon accepts `NanoCPUs`; without it the container runs unlimited, and the caller
@@ -292,18 +351,7 @@ impl DockerEngine for BollardEngine {
     }
 
     async fn create_container_stopped(&self, spec: ContainerRunSpec) -> Result<String, DockerError> {
-        let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
-
-        let create = self
-            .client
-            .create_container(
-                Some(options),
-                Self::container_config(&spec, self.enforces_cpu_limit().await?),
-            )
-            .await
-            .map_err(DockerError::api("create_container"))?;
-
-        Ok(create.id)
+        self.create_stopped(spec, true).await
     }
 
     async fn create_checkpoint_target(&self, spec: ContainerRunSpec) -> Result<String, DockerError> {

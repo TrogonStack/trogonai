@@ -1,7 +1,17 @@
 use std::process::Command;
 
+use std::collections::HashMap;
+
 use testcontainers_modules::testcontainers::{
-    bollard::{body_full, errors::Error as DockerError, query_parameters::UploadToContainerOptionsBuilder},
+    bollard::{
+        Docker, body_full,
+        errors::Error as DockerError,
+        models::ContainerCreateBody,
+        query_parameters::{
+            CreateContainerOptions, RemoveContainerOptionsBuilder, StartContainerOptions,
+            UploadToContainerOptionsBuilder,
+        },
+    },
     core::{WaitFor, client::docker_client_instance},
 };
 
@@ -256,4 +266,56 @@ async fn a_publish_from_another_connection_reaches_a_subscription_that_was_confi
         lost, 0,
         "{lost} of {ROUNDS} messages published after a confirmed subscription were lost"
     );
+}
+
+/// What a killed test process leaves behind: containers labelled with a lifeline that no longer runs, and, on
+/// rootless Podman, the exited lifeline itself. The reclaim removes those and keeps a live lifeline's containers.
+#[tokio::test]
+async fn the_reclaim_removes_the_containers_of_ended_lifelines_only() {
+    let docker = docker_client_instance().await.expect("connect to the engine");
+    let live = process_lifeline().await;
+    let ended = uuid::Uuid::new_v4().to_string();
+    let orphan = reclaim_test_container(&docker, LIFELINE_LABEL, &ended, "sleep").await;
+    let kept = reclaim_test_container(&docker, LIFELINE_LABEL, live, "sleep").await;
+    let exited_lifeline = reclaim_test_container(&docker, lifeline::LISTENER_LABEL, "true", "true").await;
+    let _ = futures::StreamExt::next(&mut docker.wait_container(&exited_lifeline, None)).await;
+
+    lifeline::reclaim().await.expect("reclaim");
+
+    let exists = async |id: &str| docker.inspect_container(id, None).await.is_ok();
+    let (orphan_left, exited_lifeline_left, kept_left) = (
+        exists(&orphan).await,
+        exists(&exited_lifeline).await,
+        exists(&kept).await,
+    );
+    let _ = docker
+        .remove_container(
+            &kept,
+            Some(RemoveContainerOptionsBuilder::default().force(true).build()),
+        )
+        .await;
+    assert!(!orphan_left, "the container of an ended lifeline is still there");
+    assert!(!exited_lifeline_left, "the exited lifeline is still there");
+    assert!(kept_left, "the reclaim removed a container of a live lifeline");
+}
+
+/// Starts a container carrying `key=value` that runs `entrypoint` (`sleep 300` or `true`).
+async fn reclaim_test_container(docker: &Docker, key: &str, value: &str, entrypoint: &str) -> String {
+    let body = ContainerCreateBody {
+        image: Some(format!("nats:{NATS_IMAGE_TAG}")),
+        entrypoint: Some(vec![entrypoint.to_owned()]),
+        cmd: Some(vec!["300".to_owned()]),
+        labels: Some(HashMap::from([(key.to_owned(), value.to_owned())])),
+        ..Default::default()
+    };
+    let id = docker
+        .create_container(None::<CreateContainerOptions>, body)
+        .await
+        .expect("create a reclaim test container")
+        .id;
+    docker
+        .start_container(&id, None::<StartContainerOptions>)
+        .await
+        .expect("start a reclaim test container");
+    id
 }

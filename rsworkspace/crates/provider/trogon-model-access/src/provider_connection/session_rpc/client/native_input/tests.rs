@@ -140,3 +140,53 @@ fn rejects_unsafe_headers_and_ambiguous_beta_capabilities() {
         .append("anthropic-beta", HeaderValue::from_static("two"));
     rejects(&request, MINIMAL);
 }
+
+#[test]
+fn responses_accepts_strict_stream_requests_only_and_preserves_the_wire_body() {
+    let body = r#" {"model":"gpt-6.3-astra", "stream":true, "store":false, "input":"hello", "future":1.00} "#;
+    let mut req = parts(RESPONSES);
+    rejects(&req, body);
+    req.headers.remove("anthropic-version");
+    let parsed = parse(&req, AUTHORITY, Bytes::from_static(body.as_bytes())).unwrap();
+    assert_eq!(parsed.protocol, PersonalProtocol::Responses);
+    assert_eq!(parsed.body, body.as_bytes());
+    assert_eq!(parsed.model, "gpt-6.3-astra");
+    assert!(parsed.stream && !parsed.count && !parsed.beta_query && parsed.beta.is_none());
+    for invalid in [
+        r#"{"model":"m","input":"test"}"#,
+        r#"{"model":"m","stream":false}"#,
+        r#"{"model":"m","stream":null}"#,
+        r#"{"model":"m","stream":true,"mo\u0064el":"n"}"#,
+        r#"{"stream":true,"model":""}"#,
+    ] {
+        rejects(&req, invalid);
+    }
+    req.headers.insert("anthropic-beta", HeaderValue::from_static("flag"));
+    rejects(&req, body);
+    req.headers.remove("anthropic-beta");
+    req.uri = "/v1/responses?beta=true".parse().unwrap();
+    rejects(&req, body);
+}
+
+#[test]
+fn native_responses_model_requires_an_unambiguous_streaming_envelope() {
+    let body = br#" { "model": "gpt-6.3-astra", "stream":true, "input":"hello", "future":1.00 } "#;
+    assert_eq!(native_responses_model(body).as_deref(), Some("gpt-6.3-astra"));
+    for invalid in [
+        r#"["gpt-6",true]"#,
+        r#"{"model":"gpt-6","stream":false}"#,
+        r#"{"model":"gpt-6","stream":"true"}"#,
+        r#"{"model":"gpt-6","stream":true,"mo\u0064el":"gpt-6"}"#,
+        r#"{"model":"gpt-6","stream":true,"metadata":{"first":1,"first":2}}"#,
+        r#"{"model":"gpt 6","stream":true}"#,
+        r#"{"model":"gpt-6","stream":true}{}"#,
+    ] {
+        assert!(native_responses_model(invalid.as_bytes()).is_none());
+    }
+    let mut oversized = body.to_vec();
+    oversized.resize(
+        trogon_connector_relay::TransportLimits::platform().max_request_content + 1,
+        b' ',
+    );
+    assert!(native_responses_model(&oversized).is_none());
+}

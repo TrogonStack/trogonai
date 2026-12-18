@@ -88,37 +88,62 @@ pub(crate) struct PendingReadResult {
 }
 
 pub(crate) fn contains_projection(text: &str, length: u64) -> Result<bool, ConversationEventError> {
+    contains_projection_in(&crate::log_frames::LogFrames::lazy(text), text, length)
+}
+
+/// [`contains_projection`] over `text`, the log `frames` decoded.
+pub(crate) fn contains_projection_in(
+    frames: &crate::log_frames::LogFrames<'_>,
+    text: &str,
+    length: u64,
+) -> Result<bool, ConversationEventError> {
     let prefix = text
         .get(..usize::try_from(length).map_err(|_| invalid())?)
         .ok_or_else(invalid)?;
     Ok(prefix
         .split_inclusive('\n')
-        .any(|line| crate::canonical_checkpoint::is_read_projection_frame(line.trim_end_matches('\n'))))
+        .any(|line| frames.read_projection(line.trim_end_matches('\n'))))
 }
 
-pub(crate) fn contains_text_projection(text: &str, length: u64) -> Result<bool, ConversationEventError> {
+/// Which kinds of projection frame a log holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ProjectionFrames {
+    /// A frame a reader of any projection version has to understand.
+    pub(crate) any: bool,
+    /// A frame only a reader that supports text projections understands.
+    pub(crate) text: bool,
+    /// A frame only a reader that supports image projections understands.
+    pub(crate) image: bool,
+}
+
+/// Which kinds of projection frame the first `length` bytes of `text`, the
+/// log `frames` decoded, hold, from one look at each frame.
+///
+/// Both the text and the image schema are projection schemas, so a frame is
+/// only decoded for its schema once the first look has found it to be a
+/// projection frame.
+pub(crate) fn projection_frames(
+    frames: &crate::log_frames::LogFrames<'_>,
+    text: &str,
+    length: u64,
+) -> Result<ProjectionFrames, ConversationEventError> {
     let prefix = text
         .get(..usize::try_from(length).map_err(|_| invalid())?)
         .ok_or_else(invalid)?;
-    Ok(prefix.split_inclusive('\n').any(|line| {
-        crate::canonical_checkpoint::decode_json(line.trim_end_matches('\n')).is_ok_and(|value| {
-            value
-                .get("schema_version")
-                .and_then(Value::as_u64)
-                .is_some_and(|schema| schema == u64::from(TEXT_FRAME_SCHEMA) || schema == u64::from(IMAGE_FRAME_SCHEMA))
-        })
-    }))
-}
-
-pub(crate) fn contains_image_projection(text: &str, length: u64) -> Result<bool, ConversationEventError> {
-    let prefix = text
-        .get(..usize::try_from(length).map_err(|_| invalid())?)
-        .ok_or_else(invalid)?;
-    Ok(prefix.lines().any(|line| {
-        crate::canonical_checkpoint::decode_json(line).is_ok_and(|value| {
-            value.get("schema_version").and_then(Value::as_u64) == Some(u64::from(IMAGE_FRAME_SCHEMA))
-        })
-    }))
+    let mut found = ProjectionFrames::default();
+    for line in prefix.split_inclusive('\n') {
+        let line = line.trim_end_matches('\n');
+        if !frames.read_projection(line) {
+            continue;
+        }
+        found.any = true;
+        let schema = crate::canonical_checkpoint::decode_json(line)
+            .ok()
+            .and_then(|value| value.get("schema_version").and_then(Value::as_u64));
+        found.text |= schema == Some(u64::from(TEXT_FRAME_SCHEMA)) || schema == Some(u64::from(IMAGE_FRAME_SCHEMA));
+        found.image |= schema == Some(u64::from(IMAGE_FRAME_SCHEMA));
+    }
+    Ok(found)
 }
 
 fn has_images(memory: &ToolResultMemory) -> bool {
@@ -691,17 +716,20 @@ pub(crate) fn decode_projection(
     Ok(Some(projection))
 }
 
+/// The line `bytes` of the log `frames` decoded, with its read-result
+/// projection when it is a projection frame.
 pub(crate) fn decode_frame(
+    frames: &crate::log_frames::LogFrames<'_>,
     bytes: &str,
 ) -> Result<(ConversationEnvelope, Option<ReadResultProjection>), ConversationEventError> {
-    let envelope = crate::conversation_event::decode_conversation_envelope(bytes)?;
+    let envelope = frames.envelope(bytes)?;
     let projection = if is_projection_schema(envelope.schema_version) {
         let value = crate::canonical_checkpoint::strict_json(bytes.trim_end_matches('\n'))?;
         decode_projection(&value, &envelope.event)?
     } else {
         None
     };
-    Ok((envelope, projection))
+    Ok((envelope.into_owned(), projection))
 }
 
 pub(crate) fn encode_frame(

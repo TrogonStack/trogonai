@@ -57,6 +57,7 @@ pub mod legacy_background_migration;
 pub mod listing;
 pub mod loaded_writable;
 pub mod log;
+mod log_frames;
 pub mod log_markers;
 mod logical_read;
 pub mod migration;

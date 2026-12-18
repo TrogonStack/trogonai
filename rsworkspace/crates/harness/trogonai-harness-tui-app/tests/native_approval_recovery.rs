@@ -20,6 +20,10 @@ use terminal_acceptance::{Profile, Provider, Reply};
 const DELEGATION_BUDGET: Duration = Duration::from_secs(30);
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen() {
     const TEST: &str = "a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -180,6 +184,10 @@ fn a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn an_interactive_managed_child_is_refused_without_answer_delivery_on_reopen() {
     const TEST: &str = "an_interactive_managed_child_is_refused_without_answer_delivery_on_reopen";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -266,6 +274,10 @@ fn committed(profile: &Profile, terminal: &AcceptancePty, count: usize) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_fresh_resume_retires_an_interrupted_approval_and_accepts_each_new_answer_once() {
     const TEST: &str = "a_fresh_resume_retires_an_interrupted_approval_and_accepts_each_new_answer_once";
     const COMMAND: &str = "printf 'once\\n' >> approval-recovery.executions; printf 'APPROVAL_%s\\n' 'RECOVERY_EFFECT'";

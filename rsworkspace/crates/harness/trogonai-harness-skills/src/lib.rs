@@ -56,8 +56,9 @@ pub use diagnostic::{
     resource_is_skill_file, skill_resource_segments, trace_diagnostics,
 };
 pub use discovery::{
-    SkillCandidateOpening, SkillDiscovery, load_visible_skills, load_visible_skills_with_authorities,
-    open_validated_skill_candidate, open_validated_skill_candidate_with_authorities, skill_file_refusal,
+    SkillCandidateOpening, SkillDiscovery, linked_candidate_refusal, load_visible_skills,
+    load_visible_skills_with_authorities, open_validated_skill_candidate,
+    open_validated_skill_candidate_with_authorities, skill_file_refusal,
 };
 pub use display::{CONTENT_NAME_PREFIX, display_name_from_output};
 pub use install::{
@@ -92,7 +93,7 @@ pub use resource_limit::{
 };
 pub use roots::{
     GLOBAL_ROOTS, ROOT_POLICY, SkillRoot, WORKSPACE_ROOTS, visible_skill_roots, visible_skill_roots_within,
-    workspace_skill_file_source,
+    workspace_skill_file_source, workspace_skill_root_of,
 };
 pub use runtime::SkillRuntime;
 pub use skill::{Skill, SkillGroup, SkillName, SkillResolution, display_source, resolve_skill};

@@ -703,8 +703,9 @@ fn a_conversation_session_is_admitted_with_the_screen_it_cached() {
         &harness.host(),
     ))
     .expect("a fresh session");
-    block_on(session.write_resume_view(painted(), "hello".to_owned())).expect("the screen is cached");
-    drop(session);
+    let native = crate::NativeWritableSession::from_conversation(session);
+    block_on(native.write_resume_view(painted(), "hello".to_owned())).expect("the screen is cached");
+    drop(native);
 
     let admission = block_on(store.admit_resume_view(&ResumeTarget::Last, &harness.host()))
         .expect("the session this project was last in")

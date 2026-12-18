@@ -269,6 +269,7 @@ fn with_evidence_tools<T>(
         mutations: None,
         journal: None,
         script_replay: None,
+        turn_source: trogonai_harness_types::TurnSource::Process,
         subagent: None,
     });
     crate::step_dispatch::tests::with_permissive_tools(&config.cancel, |baseline| {

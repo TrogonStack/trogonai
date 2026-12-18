@@ -1,6 +1,6 @@
 use super::{
     HttpAdmissionRequest, ProviderReply, ProviderResponseObservation, Sender, TransportError, classify_response_error,
-    contains_secret,
+    contains_secret, native_responses,
 };
 
 #[derive(serde::Deserialize)]
@@ -58,6 +58,22 @@ pub(super) fn validate_request(
             .iter()
             .any(|(key, field)| key.eq_ignore_ascii_case(name) && field.trim_ascii().eq_ignore_ascii_case(value))
     };
+    if matches!(path_query, "/v1/models" | "/api/v1/key") {
+        if request.method() != "GET"
+            || !request.body().is_empty()
+            || request.stream_sender().is_some()
+            || !has("accept", "application/json")
+            || !has("content-type", "application/json")
+            || headers.iter().any(|(key, _)| {
+                !["accept", "accept-encoding", "content-type"]
+                    .iter()
+                    .any(|name| key.eq_ignore_ascii_case(name))
+            })
+        {
+            return Err(TransportError::RestrictionDenied);
+        }
+        return Ok(None);
+    }
     if request.method() != "POST"
         || !has("content-type", "application/json")
         || request.body().trim_ascii_start().first() != Some(&b'{')
@@ -65,6 +81,13 @@ pub(super) fn validate_request(
         return Err(TransportError::RestrictionDenied);
     }
     if path_query == "/v1/responses" {
+        if headers.iter().any(|(key, _)| {
+            !["accept", "accept-encoding", "content-type"]
+                .iter()
+                .any(|name| key.eq_ignore_ascii_case(name))
+        }) {
+            return Err(TransportError::RestrictionDenied);
+        }
         if !serde_json::from_slice::<StreamRequest>(request.body()).is_ok_and(|body| body.stream) {
             return Err(TransportError::RestrictionDenied);
         }
@@ -119,6 +142,7 @@ pub(super) async fn forward(
     secrets: &[&[u8]],
     limit: usize,
     observation: &mut ProviderResponseObservation,
+    mut fallback: Option<native_responses::ContentType>,
 ) -> Result<ProviderReply, TransportError> {
     // A reviewed bearer literal cannot contain a line ending. Holding the
     // incomplete line prevents even a split echo from reaching the listener.
@@ -126,6 +150,7 @@ pub(super) async fn forward(
         return Err(TransportError::ResponseUnsupported);
     }
     let mut pending = Vec::new();
+    let mut probe = native_responses::StreamProbe::default();
     let mut total = 0;
     while let Some(chunk) = response.chunk().await.map_err(classify_response_error)? {
         if chunk.len() > limit - total {
@@ -135,12 +160,21 @@ pub(super) async fn forward(
         total += chunk.len();
         observation.response_bytes = total as u64;
         if let Some(end) = chunk.iter().rposition(|byte| matches!(byte, b'\r' | b'\n')) {
+            let previous = pending.len();
             pending.extend_from_slice(&chunk[..=end]);
-            emit(sender, std::mem::take(&mut pending), secrets).await?;
+            if fallback.is_some() && probe.recognizes(&pending, previous) {
+                fallback = None;
+            }
+            if fallback.is_none() {
+                emit(sender, std::mem::take(&mut pending), secrets).await?;
+            }
             pending.extend_from_slice(&chunk[end + 1..]);
         } else {
             pending.extend_from_slice(&chunk);
         }
+    }
+    if let Some(content_type) = fallback {
+        return content_type.reply(200, pending, secrets);
     }
     if total == 0 {
         return Err(TransportError::ResponseIncomplete);

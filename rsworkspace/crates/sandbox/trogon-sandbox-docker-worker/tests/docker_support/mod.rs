@@ -53,6 +53,19 @@ pub async fn engine_has_checkpoint_endpoint() -> TestResult<bool> {
     Ok(true)
 }
 
+/// A Docker engine whose containers go with this test process however it ends: each is labelled with the process
+/// lifeline, so if this process is killed the next test process removes them (`trogon_nats::test_support`). They
+/// keep their own PID namespaces, which restore targets and warm-pool recycling need.
+pub async fn engine() -> TestResult<BollardEngine> {
+    let lifeline = trogon_nats::test_support::process_lifeline().await;
+    Ok(BollardEngine::connect()?.with_test_lifeline(lifeline.to_owned(), false))
+}
+
+/// A provider on [`engine`].
+pub async fn local_provider(egress_proxy_image: String) -> TestResult<LocalDockerProvider> {
+    Ok(LocalDockerProvider::new(Arc::new(engine().await?), egress_proxy_image))
+}
+
 /// A fresh identifier in the ULID shape.
 pub fn fresh_id() -> String {
     const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -205,7 +218,8 @@ async fn start_nats() -> JetStreamTestServer {
 pub async fn build_provider(worker: &str) -> TestResult<Rig> {
     let server = start_nats().await;
     let nats_url = server.address().to_string();
-    let inner = LocalDockerProvider::with_default_engine(EGRESS_PROXY_IMAGE.to_string())?
+    let inner = local_provider(EGRESS_PROXY_IMAGE.to_string())
+        .await?
         .with_owner(format!("command-test-{}", fresh_id()));
     // The worker binary probes CPU limit support once at startup, before it serves a lease; do the same here so the
     // probe does not run inside the first lease and shift the timing the tests sample against.
@@ -270,7 +284,8 @@ where
 }
 
 /// Counts the processes in the lease's container whose command line matches the `grep` pattern `cmdline_pattern`.
-/// Each call is one exec, so it takes as long as the engine takes to start one.
+/// Each call is one exec, so it takes as long as the engine takes to run one: on a loaded rootless Podman engine an
+/// exec's first output arrived up to 44 s after creation (#3123), and a shorter timeout failed the count, not the test.
 pub async fn count_processes(
     provider: &DockerWorkerProvider,
     lease_id: &LeaseId,
@@ -288,7 +303,7 @@ pub async fn count_processes(
             ],
             None,
             &trogon_sandbox_contract::CommandEnv::default(),
-            10,
+            60,
             None,
             trogon_sandbox_contract::StreamedOutput::Disabled,
             usize::MAX,

@@ -498,15 +498,6 @@ async fn settled_cancel(
     .context("named launch cancellation did not settle")?
 }
 
-async fn remove_container(docker: &Docker, id: &str) {
-    let _ = docker
-        .remove_container(
-            id,
-            Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-        )
-        .await;
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires SANDBOX_DOCKER_COMPOSED_NAMED=1, SANDBOX_DOCKER_COMMAND_SUPERVISOR, actual Docker, cached node:22, SpiceDB and egress proxy images, grpcurl and a built trogon-sandbox-broker; run with --ignored"]
 async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -> anyhow::Result<()> {
@@ -602,11 +593,14 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
         redaction_secrets = secrets.clone();
 
         report["phase"] = "real_spicedb".into();
+        let lifeline_label = trogon_nats::test_support::process_lifeline_label().await;
         let created = successful(
             Command::new("docker").env("SPICEDB_GRPC_PRESHARED_KEY", &token).args([
                 "run",
                 "--detach",
                 "--rm",
+                "--label",
+                &lifeline_label,
                 "--pull",
                 "never",
                 "--publish",
@@ -750,6 +744,10 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
         inherit_runtime(&mut command);
         command
             .env("SANDBOX_NATS_URL", &nats_url)
+            .env(
+                "SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER",
+                trogon_nats::test_support::process_lifeline().await,
+            )
             .env("SANDBOX_DOCKER_WORKER_OWNER", &owner)
             .env("SANDBOX_DOCKER_STATE_DIR", &state_dir)
             .env("SANDBOX_DOCKER_COMMAND_SUPERVISOR", &supervisor)

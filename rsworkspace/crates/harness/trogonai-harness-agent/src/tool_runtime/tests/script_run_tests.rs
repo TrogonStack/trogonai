@@ -1226,8 +1226,17 @@ fn a_programs_mcp_call_in_a_later_turn_gets_another_idempotency_key() {
     assert_ne!(first, script_mcp_key_in_turn(2));
 }
 
-/// The key the server sees for the program's one MCP call, run in turn 1 with or without a journal.
-fn script_mcp_key_with_journal(journaled: bool) -> String {
+/// The key the server sees for the program's one MCP call, run in turn 1 numbered by `source`.
+fn script_mcp_key_from(source: trogonai_harness_types::TurnSource) -> String {
+    script_mcp_key_in(source, None)
+}
+
+/// The key the server sees for the program's one MCP call, run in turn 1 numbered by `source`,
+/// in the child turn `child` when there is one.
+fn script_mcp_key_in(
+    source: trogonai_harness_types::TurnSource,
+    child: Option<&trogonai_harness_tooling::mcp_registry::ChildTurn>,
+) -> String {
     let mut fixtures = scripting(vec![call_mcp("mcp__docs__list"), ScriptedAction::ReturnAnswers]).listing();
     let keys = Arc::new(KeyRecording::default());
     fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
@@ -1240,11 +1249,12 @@ fn script_mcp_key_with_journal(journaled: bool) -> String {
         8_000,
     );
     request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(1), call.id));
-    let recorder = Recorder::default();
     let mut machine = fixtures.machine();
-    if journaled {
-        machine.script_replay = Some(&recorder);
-    }
+    machine.turn_source = source;
+    machine.subagent = child.map(|turn| ChildCalls {
+        ordinal: std::num::NonZeroU64::MIN,
+        turn: Some(turn),
+    });
     block_on(execute_authorized(&machine, request)).expect("a result");
     let keys = keys.0.lock().expect("not poisoned");
     assert_eq!(keys.len(), 1, "the program's one MCP call reached the server");
@@ -1252,32 +1262,101 @@ fn script_mcp_key_with_journal(journaled: bool) -> String {
 }
 
 #[test]
-fn a_programs_mcp_key_names_the_run_only_when_no_journal_keeps_its_turns() {
-    // Without a journal the turn number starts over after a restart, so the run is in the key; a
-    // journaled session keeps its turn and call ids, and its recovery has to keep its key.
-    let without = script_mcp_key_with_journal(false);
-    let with = script_mcp_key_with_journal(true);
-    assert_ne!(without, with, "the unjournaled key carries the run");
+fn a_programs_mcp_call_in_a_child_turn_names_the_child_and_its_work() {
+    let child_turn = |child: &str, work: &str| {
+        trogonai_harness_tooling::mcp_registry::ChildTurn::new(
+            trogonai_harness_types::SessionId::new(child).expect("child id"),
+            trogonai_harness_types::WorkId::new(work).expect("work id"),
+        )
+    };
+    let source = crate::subagent_adapter::CHILD_TURN_SOURCE;
+    let first = script_mcp_key_in(source, Some(&child_turn("child-a", "work-1")));
+
     assert_eq!(
-        with,
-        script_mcp_key_with_journal(true),
-        "a journaled rerun keeps its key"
+        first,
+        script_mcp_key_in(source, Some(&child_turn("child-a", "work-1"))),
+        "a rerun keeps its key"
+    );
+    assert_ne!(first, script_mcp_key_in(source, Some(&child_turn("child-a", "work-2"))));
+    assert_ne!(first, script_mcp_key_in(source, Some(&child_turn("child-b", "work-1"))));
+    assert_ne!(
+        first,
+        script_mcp_key_in(source, None),
+        "the parent's turn 1 is another call"
+    );
+}
+
+#[test]
+fn a_programs_mcp_key_names_the_run_only_when_the_turn_is_numbered_by_the_process() {
+    // A turn the process numbered starts over after a restart, so the run is in the key; a
+    // durable turn keeps its turn and call ids, and its recovery has to keep its key.
+    let process = script_mcp_key_from(trogonai_harness_types::TurnSource::Process);
+    let durable = script_mcp_key_from(trogonai_harness_types::TurnSource::Durable);
+    assert_ne!(process, durable, "a process-numbered turn's key carries the run");
+    assert_eq!(
+        durable,
+        script_mcp_key_from(trogonai_harness_types::TurnSource::Durable),
+        "a durable rerun keeps its key"
     );
     assert_eq!(
-        without,
-        script_mcp_key_with_journal(false),
+        process,
+        script_mcp_key_from(trogonai_harness_types::TurnSource::Process),
         "within one run a call keeps its key"
     );
 }
 
 #[test]
-fn a_plain_mcp_calls_key_names_the_run_only_when_no_journal_keeps_its_turns() {
+fn a_journaled_session_whose_turn_the_tracer_numbered_still_names_the_run() {
+    // The recovery checkpoint's journal records a program's calls whatever numbered the turn, so
+    // a journal being there says nothing about whether the turn's number survives a restart.
+    let mut fixtures = scripting(vec![call_mcp("mcp__docs__list"), ScriptedAction::ReturnAnswers]).listing();
+    let keys = Arc::new(KeyRecording::default());
+    fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
+    let key_with = |source: trogonai_harness_types::TurnSource| {
+        // A fresh journal each run: a shared one would replay the first run's program.
+        let recorder = Recorder::default();
+        let call = call("mcp_run_script", r#"{"code":"return 1"}"#);
+        let mut request = ToolExecutionRequest::new(
+            call.clone(),
+            ToolExecutionAuthority::Ordinary,
+            &NOTHING_GRANTED,
+            &[],
+            8_000,
+        );
+        request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(1), call.id));
+        let mut machine = fixtures.machine();
+        machine.script_replay = Some(&recorder);
+        machine.turn_source = source;
+        block_on(execute_authorized(&machine, request)).expect("a result");
+        keys.0
+            .lock()
+            .expect("not poisoned")
+            .last()
+            .expect("reached the server")
+            .clone()
+    };
+
+    let process = key_with(trogonai_harness_types::TurnSource::Process);
+    let durable = key_with(trogonai_harness_types::TurnSource::Durable);
+
+    assert_ne!(process, durable, "the replay journal does not decide the nonce");
+    assert_eq!(
+        durable,
+        script_mcp_key_from(trogonai_harness_types::TurnSource::Durable)
+    );
+    assert_eq!(
+        process,
+        script_mcp_key_from(trogonai_harness_types::TurnSource::Process)
+    );
+}
+
+#[test]
+fn a_plain_mcp_calls_key_names_the_run_only_when_the_turn_is_numbered_by_the_process() {
     let mut fixtures = Fixtures::new();
     let keys = Arc::new(KeyRecording::default());
     fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
     let advertised = ["mcp_fs_read".to_owned()];
-    let recorder = Recorder::default();
-    let key_of = |journaled: bool| {
+    let key_of = |source: trogonai_harness_types::TurnSource| {
         let call = call("mcp_fs_read", "{}");
         let mut request = ToolExecutionRequest::new(
             call.clone(),
@@ -1288,9 +1367,7 @@ fn a_plain_mcp_calls_key_names_the_run_only_when_no_journal_keeps_its_turns() {
         );
         request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(1), call.id));
         let mut machine = fixtures.machine();
-        if journaled {
-            machine.script_replay = Some(&recorder);
-        }
+        machine.turn_source = source;
         block_on(execute_authorized(&machine, request)).expect("a result");
         keys.0
             .lock()
@@ -1300,9 +1377,13 @@ fn a_plain_mcp_calls_key_names_the_run_only_when_no_journal_keeps_its_turns() {
             .clone()
     };
 
-    let without = key_of(false);
-    let with = key_of(true);
+    let process = key_of(trogonai_harness_types::TurnSource::Process);
+    let durable = key_of(trogonai_harness_types::TurnSource::Durable);
 
-    assert_ne!(without, with, "the unjournaled key carries the run");
-    assert_eq!(with, key_of(true), "a journaled rerun keeps its key");
+    assert_ne!(process, durable, "a process-numbered turn's key carries the run");
+    assert_eq!(
+        durable,
+        key_of(trogonai_harness_types::TurnSource::Durable),
+        "a durable rerun keeps its key"
+    );
 }

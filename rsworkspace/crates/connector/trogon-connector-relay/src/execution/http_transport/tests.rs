@@ -19,6 +19,31 @@ use super::*;
 const RELAY_ORIGIN: &str = "https://relay.example.invalid";
 const UPSTREAM_HOST: &str = "api.example.invalid";
 
+#[test]
+fn generic_stream_requires_one_complete_responses_object_within_the_probe_limit() {
+    let valid = "data: {\"type\":\"response.created\"}\n\n";
+    for (prefix, expected) in [
+        ("", true),
+        (": keepalive\n\nid: 1\nevent: response.created\n", true),
+        ("event: response.completed\n", false),
+        ("data: [\"response.created\"]\n\n", false),
+        ("data: unrelated\n\n", false),
+        ("unrelated\n\n", false),
+        ("data: {\"type\":\"response.created\"}\n", false),
+    ] {
+        let input = format!("{prefix}{valid}");
+        let mut probe = native_responses::StreamProbe::default();
+        for i in 1..=input.len() {
+            assert_eq!(
+                probe.recognizes(&input.as_bytes()[..i], i - 1),
+                expected && i == input.len()
+            );
+        }
+    }
+    let long = format!(":{}\n\n{valid}", "x".repeat(64 * 1024));
+    assert!(!native_responses::StreamProbe::default().recognizes(long.as_bytes(), 0));
+}
+
 fn grant_ref() -> ConnectionGrantRef {
     ConnectionGrantRef {
         grant_id: ConnectionGrantId {

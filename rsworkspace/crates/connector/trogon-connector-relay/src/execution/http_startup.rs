@@ -554,6 +554,31 @@ pub struct RelayIngressFactory<J, P, A, Q, G> {
     clock: Option<Arc<dyn TimeSource>>,
 }
 
+#[cfg(feature = "test-support")]
+impl<J, P, A, Q, G> RelayIngressFactory<J, P, A, Q, G> {
+    /// Build the ordinary ingress on an already bound, ephemeral fixture listener.
+    pub fn for_fixture(
+        tenant: String,
+        journal: J,
+        acquisition: P,
+        authority: LiveAuthorityInputs<Q, A, G>,
+        effect: HttpEffect,
+    ) -> Self {
+        Self {
+            journal,
+            acquisition: Arc::new(acquisition),
+            revalidator: authority.revalidator,
+            authority: authority.admission,
+            resolver: authority.resolver,
+            tenant,
+            budget: Arc::new(IngressBudget::default()),
+            limits: IngressLimits::default(),
+            effect,
+            clock: None,
+        }
+    }
+}
+
 type RelayIngress<J, P, A, Q, G> = HttpIngress<J, Arc<P>, A, HttpEffect, Q, G>;
 
 impl<J, P, A, Q, G> std::fmt::Debug for RelayIngressFactory<J, P, A, Q, G> {
