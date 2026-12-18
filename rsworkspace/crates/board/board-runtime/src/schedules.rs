@@ -378,6 +378,8 @@ impl Schedules {
                 .await?;
         }
         if !attachment_ids.is_empty() {
+            // A schedule persists only the attachment identity; delivery re-resolves the
+            // rest from the current upload, so claim-only fields must not affect retries.
             spec.content.attachments = self
                 .store
                 .attachments_for_message(
@@ -389,7 +391,16 @@ impl Schedules {
                         same_channel_only: vercel.is_none() || scope.is_some(),
                     },
                 )
-                .await?;
+                .await?
+                .into_iter()
+                .map(|attachment| board_domain::thread::Attachment {
+                    id: attachment.id,
+                    name: attachment.name,
+                    content_type: attachment.content_type,
+                    size: attachment.size,
+                    ..Default::default()
+                })
+                .collect();
         }
         let owner = caller.owner();
         // An interrupted timer registration can be completed by resubmitting the same definition.
