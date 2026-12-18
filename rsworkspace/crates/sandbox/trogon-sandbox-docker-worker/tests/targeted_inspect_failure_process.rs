@@ -147,7 +147,7 @@ async fn a_failed_post_allocation_inspection_retains_the_real_native_receipt_dur
         ))
         .await?;
     trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
-    let mut worker = Worker::start(&nats.url, &state, &owner, &signer, Some(&proxy))?;
+    let mut worker = Worker::start(&nats, &state, &owner, &signer, Some(&proxy))?;
     let mut restarted = None;
     let mut stage = "unfaulted_proxy_control";
     let observation = async {
@@ -201,7 +201,7 @@ async fn a_failed_post_allocation_inspection_retains_the_real_native_receipt_dur
         sub = nats.client.subscribe(trogon_sandbox_protocol::subjects::worker_heartbeat_filter(ProviderKind::LocalDocker)).await?;
         trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
         stage = "actual_worker_restart";
-        restarted = Some(Worker::start(&nats.url, &state, &owner, &signer, None)?);
+        restarted = Some(Worker::start(&nats, &state, &owner, &signer, None)?);
         let recovered = heartbeat(&nats, &mut sub, restarted.as_mut().context("fixture state not prepared")?).await?;
         ensure!(recovered.worker_id == initial.worker_id, "actual restart changed durable assigned worker identity");
         native.wait_absent(&id).await?;

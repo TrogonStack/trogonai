@@ -212,6 +212,9 @@ pub struct Nats {
     pub url: String,
     monitor: String,
     pub client: async_nats::Client,
+    /// The container the test process is tied to; workers started with this server put their containers in its PID
+    /// namespace, so a killed run takes them along.
+    pub lifeline: &'static str,
 }
 
 #[derive(Deserialize)]
@@ -234,6 +237,7 @@ impl Nats {
             url,
             monitor,
             client,
+            lifeline: trogon_nats::test_support::process_lifeline().await,
         })
     }
 
@@ -406,6 +410,7 @@ fn configured_worker(
     let child = command
         .env("SANDBOX_NATS_URL", &nats.url)
         .env("SANDBOX_DOCKER_WORKER_OWNER", owner)
+        .env("SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER", nats.lifeline)
         .env("SANDBOX_DOCKER_STATE_DIR", state)
         .env("SANDBOX_IMAGE", IMAGE)
         .env("SANDBOX_EGRESS_PROXY_IMAGE", IMAGE)

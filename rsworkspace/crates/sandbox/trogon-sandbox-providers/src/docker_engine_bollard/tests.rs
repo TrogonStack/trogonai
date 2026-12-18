@@ -4,7 +4,7 @@ use bollard::models::{PortBinding, PortMap};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixListener;
 
-use super::{BollardEngine, container_cpus, host_cpus, non_empty};
+use super::{BollardEngine, container_cpus, host_cpus, join_pid_namespace, non_empty};
 use crate::{ContainerHardening, ContainerRunSpec, DockerEngine, DockerError};
 
 fn spec() -> ContainerRunSpec {
@@ -264,4 +264,17 @@ async fn a_kill_the_daemon_could_not_run_fails() -> Result<(), Box<dyn std::erro
         })
     ));
     Ok(())
+}
+
+#[test]
+fn a_tied_container_joins_the_pid_namespace_of_its_lifeline() {
+    let mut config = BollardEngine::container_config(&spec(), true);
+    assert_eq!(
+        config.host_config.as_ref().and_then(|host| host.pid_mode.as_deref()),
+        None
+    );
+    join_pid_namespace(&mut config, "lifeline-1");
+    let host = config.host_config.unwrap_or_default();
+    assert_eq!(host.pid_mode.as_deref(), Some("container:lifeline-1"));
+    assert_eq!(host.auto_remove, Some(true));
 }
