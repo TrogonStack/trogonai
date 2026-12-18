@@ -1196,3 +1196,32 @@ fn the_script_tool_is_unavailable_without_an_mcp_runtime() {
         result.model_output
     );
 }
+
+/// Runs one program that makes an MCP call, as turn `turn`, and returns the key its server saw.
+fn script_mcp_key_in_turn(turn: u64) -> String {
+    let mut fixtures = scripting(vec![call_mcp("mcp__docs__list"), ScriptedAction::ReturnAnswers]).listing();
+    let keys = Arc::new(KeyRecording::default());
+    fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
+    let call = call("mcp_run_script", r#"{"code":"return 1"}"#);
+    let mut request = ToolExecutionRequest::new(
+        call.clone(),
+        ToolExecutionAuthority::Ordinary,
+        &NOTHING_GRANTED,
+        &[],
+        8_000,
+    );
+    request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(turn), call.id));
+    block_on(execute_authorized(&fixtures.machine(), request)).expect("a result");
+    let keys = keys.0.lock().expect("not poisoned");
+    assert_eq!(keys.len(), 1, "the program's one MCP call reached the server");
+    keys[0].clone()
+}
+
+#[test]
+fn a_programs_mcp_call_in_a_later_turn_gets_another_idempotency_key() {
+    // The program's calls are named after the call that runs it, which a provider that numbers ids
+    // per response reuses every turn.
+    let first = script_mcp_key_in_turn(1);
+    assert_eq!(first, script_mcp_key_in_turn(1), "a rerun keeps its key");
+    assert_ne!(first, script_mcp_key_in_turn(2));
+}

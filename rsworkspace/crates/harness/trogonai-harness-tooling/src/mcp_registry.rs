@@ -18,7 +18,7 @@ use trogonai_harness_mcp::runtime::{
     Access, CallMeta, DynamicToolCaller, RuntimeError, is_advertised_dynamic_tool_name,
 };
 use trogonai_harness_types::hash::ContentHasher;
-use trogonai_harness_types::{ToolActivityKind, ToolName};
+use trogonai_harness_types::{ToolActivityKind, ToolName, TurnId};
 
 mod constants;
 pub use constants::DYNAMIC_TOOL_DESCRIPTION;
@@ -84,6 +84,7 @@ fn empty_object_schema() -> serde_json::Value {
 pub struct DynamicMcpTool {
     spec: ToolSpec,
     caller: Arc<dyn DynamicToolCaller>,
+    turn: Option<TurnId>,
 }
 
 impl DynamicMcpTool {
@@ -100,7 +101,20 @@ impl DynamicMcpTool {
                 permission_category: None,
             },
             caller,
+            turn: None,
         }
+    }
+
+    /// The same tool, serving a call made in `turn`.
+    ///
+    /// The turn is part of the idempotency key: a provider that numbers call
+    /// ids per response reuses `call_0` in every turn, and the key must still
+    /// tell those calls apart. `None` is a call whose turn is not known, which
+    /// keeps the key to the session and call id alone.
+    #[must_use]
+    pub const fn in_turn(mut self, turn: Option<TurnId>) -> Self {
+        self.turn = turn;
+        self
     }
 }
 
@@ -136,13 +150,22 @@ impl Tool for DynamicMcpTool {
 
 /// The key an MCP server can deduplicate this tool call by.
 ///
-/// It digests the session and the call, so it stays the same when the journal
-/// reruns the call after a restart, differs between sessions whose models
-/// reuse a call id, and does not tell a third-party server the session id.
-fn idempotency_key(context: &ToolContext) -> String {
+/// It digests the session, the turn and the call id. A call id is unique within
+/// a turn (the turn refuses a reused one), but a provider that numbers ids per
+/// response hands out `call_0` again in the next turn, so the turn belongs in
+/// the key. It stays the same when the journal reruns the call after a
+/// restart, because the rerun keeps its turn and call id; it differs between
+/// sessions whose models reuse a call id, and it does not tell a third-party
+/// server the session id.
+fn idempotency_key(context: &ToolContext, turn: Option<TurnId>) -> String {
     let mut hasher = ContentHasher::new();
-    hasher.update(b"trogonai.mcp.idempotency-key.v1\0");
+    hasher.update(b"trogonai.mcp.idempotency-key.v2\0");
     hasher.update(context.session_id.as_str().as_bytes());
+    hasher.update(b"\0");
+    match turn {
+        Some(turn) => hasher.update(turn.get().to_string().as_bytes()),
+        None => hasher.update(b"-"),
+    }
     hasher.update(b"\0");
     hasher.update(context.call_id.as_str().as_bytes());
     hasher.finish().to_string()
@@ -165,7 +188,7 @@ impl DynamicMcpTool {
         // turn's trace when it is traced itself, and so it can recognise a
         // rerun of the same call.
         let traceparent = context.trace_parent.map(|span| span.traceparent());
-        let idempotency_key = idempotency_key(context);
+        let idempotency_key = idempotency_key(context, self.turn);
         let answer = self
             .caller
             .call_with_meta(

@@ -1326,3 +1326,70 @@ fn a_lease_without_its_contents_is_reported_in_the_hosts_words() {
 /// turn's dispatcher. The sandbox is the memory host's scripted one, so each
 /// test states exactly which calls the program makes.
 mod script_run_tests;
+
+/// An MCP runtime that keeps the idempotency key each call arrived with.
+#[derive(Default)]
+struct KeyRecording(Mutex<Vec<String>>);
+
+#[async_trait::async_trait(?Send)]
+impl DynamicToolCaller for KeyRecording {
+    async fn call(&self, _name: &str, _arguments_json: &str) -> Result<Option<CallResult>, RuntimeError> {
+        unreachable!("a tool calls through call_with_meta")
+    }
+
+    async fn call_with_meta(
+        &self,
+        _name: &str,
+        _arguments_json: &str,
+        _access: Access<'_>,
+        meta: trogonai_harness_mcp::runtime::CallMeta<'_>,
+    ) -> Result<Option<CallResult>, RuntimeError> {
+        self.0
+            .lock()
+            .expect("not poisoned")
+            .push(meta.idempotency_key.expect("every MCP call has a key").to_owned());
+        Ok(Some(CallResult {
+            model_output: "mcp ok".to_owned(),
+            ..CallResult::default()
+        }))
+    }
+}
+
+/// Runs the MCP call `c1` as turn `turn` of the session and returns the key its server saw.
+fn mcp_key_in_turn(fixtures: &Fixtures, keys: &KeyRecording, turn: u64) -> String {
+    let advertised = ["mcp_fs_read".to_owned()];
+    let call = call("mcp_fs_read", "{}");
+    let mut request = ToolExecutionRequest::new(
+        call.clone(),
+        ToolExecutionAuthority::Ordinary,
+        &NOTHING_GRANTED,
+        &advertised,
+        8_000,
+    );
+    request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(turn), call.id));
+    let result = block_on(execute_authorized(&fixtures.machine(), request)).expect("a result");
+    assert_eq!(result.model_output, "mcp ok");
+    keys.0
+        .lock()
+        .expect("not poisoned")
+        .last()
+        .expect("the call reached the server")
+        .clone()
+}
+
+#[test]
+fn an_mcp_call_in_a_later_turn_with_the_same_call_id_gets_another_idempotency_key() {
+    let mut fixtures = Fixtures::new();
+    let keys = Arc::new(KeyRecording::default());
+    fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
+
+    let first_turn = mcp_key_in_turn(&fixtures, &keys, 1);
+    let retried = mcp_key_in_turn(&fixtures, &keys, 1);
+    let second_turn = mcp_key_in_turn(&fixtures, &keys, 2);
+
+    assert_eq!(first_turn, retried, "a rerun of the same call keeps its key");
+    assert_ne!(
+        first_turn, second_turn,
+        "the same call id in the next turn is another call"
+    );
+}
