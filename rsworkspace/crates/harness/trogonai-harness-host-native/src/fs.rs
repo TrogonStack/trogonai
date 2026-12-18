@@ -461,6 +461,10 @@ impl FileSystem for NativeFileSystem {
 #[path = "fs_bounded_tests.rs"]
 mod bounded_tests;
 
+#[cfg(all(test, unix))]
+#[path = "fs_memory_parity_tests.rs"]
+mod memory_parity_tests;
+
 #[cfg(test)]
 #[path = "fs_prefix_tests.rs"]
 mod prefix_tests;

@@ -14,3 +14,6 @@ pub(super) const MAX_LINK_HOPS: usize = 40;
 
 /// The lock file that serializes private-file mutations in one directory.
 pub(super) const MUTATION_LOCK: LeafName = LeafName::from_static(".trogonai-private-mutation.lock");
+
+/// How the link walk spells a step up, so it can be applied where the walk has reached.
+pub(super) const PARENT_NAME: &str = "..";
