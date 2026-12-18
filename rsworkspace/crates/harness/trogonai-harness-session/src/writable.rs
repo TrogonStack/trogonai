@@ -1155,17 +1155,27 @@ impl SessionsRoot {
     /// The directory is taken without waiting: a screen worth painting first is
     /// only worth painting if this run is going to get the session at all.
     ///
+    /// A conversation-format session is admitted with no screen: nothing caches
+    /// one beside a conversation log yet, and the event log's watermark a screen
+    /// is matched against is not there to read.
+    ///
     /// # Errors
     ///
     /// Whatever opening and taking the directory refuses, and
-    /// [`MarkerError::NotFound`] when the log has no watermark to match a screen
-    /// against.
+    /// [`MarkerError::NotFound`] when an event log has no watermark to match a
+    /// screen against.
     pub async fn admit_resume_view(
         &self,
         session_id: &SessionId,
         host: &SessionHost<'_>,
     ) -> Result<ResumeViewAdmission, SessionResumeError> {
         let writable = self.open_writable_session_dir(session_id, Duration::ZERO, host).await?;
+        if crate::conversation_storage::has_conversation_metadata(writable.store()).await? {
+            return Ok(ResumeViewAdmission {
+                writable,
+                view: LoadOutcome::Missing,
+            });
+        }
         let position =
             load_current_position_reference(writable.store().handle().as_ref(), writable.session_id()).await?;
         let view = resume_view::load_matching(
@@ -1187,7 +1197,7 @@ impl SessionsRoot {
 /// only then is anything past the boundary cut off: a tail written but never
 /// published is not part of the session, and leaving it there would let the next
 /// commit be appended after frames nobody agreed to.
-async fn open_writable_session(
+pub(crate) async fn open_writable_session(
     writable: WritableSessionDir,
     options: &Options,
     host: &SessionHost<'_>,

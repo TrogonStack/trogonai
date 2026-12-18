@@ -656,6 +656,33 @@ fn an_admitted_session_is_taken_up_where_it_was_left() {
 }
 
 #[test]
+fn a_session_in_the_conversation_format_is_admitted_with_no_screen_and_taken_up() {
+    let (home, _sessions) = home();
+    let store = store_in(&home, "/projects/trogonai");
+    let harness = Harness::new();
+    started(&store, &harness, "s1");
+    let id = SessionId::new("s1").expect("a session id");
+
+    let admission = block_on(store.admit_resume_view(&ResumeTarget::Last, &harness.host()))
+        .expect("the session this project was last in")
+        .expect("there is a session to admit");
+    assert_eq!(admission.session_id(), &id);
+    assert!(matches!(admission.view(), crate::resume_view::LoadOutcome::Missing));
+
+    let session = block_on(store.resume_admitted_for_write(
+        admission,
+        &id,
+        &ResumeOptions::default(),
+        &Recorder::default(),
+        &harness.wait(),
+        &harness.host(),
+    ))
+    .expect("the session that was admitted");
+
+    assert_eq!(session.state().id, id);
+}
+
+#[test]
 fn a_session_written_by_an_older_trogonai_is_carried_over_without_being_handed_back() {
     let (home, sessions) = home();
     legacy(&sessions);
