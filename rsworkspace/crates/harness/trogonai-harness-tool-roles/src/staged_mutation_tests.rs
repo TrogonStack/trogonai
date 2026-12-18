@@ -639,6 +639,92 @@ async fn a_change_inside_the_commit_window_is_refused_as_stale() {
     }
 }
 
+/// Fails the way a component does, either before it stages anything or after
+/// it ran the real write.
+struct Fails {
+    roles: Rc<NativeToolRoles>,
+    after_running: bool,
+}
+
+#[async_trait(?Send)]
+impl StagedMutationRunner for Fails {
+    async fn run_staged(
+        &self,
+        request: RoleCallRequest,
+        context: HostToolCallContext,
+        approval: Arc<ComponentMutationApproval>,
+    ) -> Result<Outcome, RoleCallError> {
+        if self.after_running {
+            self.roles.run_staged(request, context, approval).await?;
+        }
+        Err(RoleCallError::Role(Box::new(
+            crate::tool_types::trogonstack::trogonai_tool::types::CallError::Failed("the component broke".to_owned()),
+        )))
+    }
+}
+
+// A component only reaches the file through a write accepted for staging, so
+// one that fails without any wrote nothing: a definite failure that keeps the
+// component's own words, not "indeterminate".
+#[tokio::test]
+async fn a_component_failure_before_staging_a_write_is_not_applied() {
+    let Some(session) = Serving::new().await else {
+        return;
+    };
+    session.roots.write("untouched.txt", "previewed");
+    let runner = Rc::new(Fails {
+        roles: session.roles.clone(),
+        after_running: false,
+    });
+    let lease = session
+        .lease_through(
+            runner,
+            session.roles.clone(),
+            "edit_file",
+            &serde_json::json!({"path":"untouched.txt","old_string":"previewed","new_string":"edited"}),
+        )
+        .await;
+
+    let failed = commit(&lease).await;
+
+    assert!(
+        matches!(&failed, Err(ToolError::Failed(message)) if message
+            == "file mutation not applied: the component broke"),
+        "{failed:?}"
+    );
+    assert_eq!(session.roots.read("untouched.txt"), "previewed");
+}
+
+// A write that was staged may have landed before the failure, so that stays
+// indeterminate.
+#[tokio::test]
+async fn a_component_failure_after_staging_a_write_stays_indeterminate() {
+    let Some(session) = Serving::new().await else {
+        return;
+    };
+    session.roots.write("staged.txt", "previewed");
+    let runner = Rc::new(Fails {
+        roles: session.roles.clone(),
+        after_running: true,
+    });
+    let lease = session
+        .lease_through(
+            runner,
+            session.roles.clone(),
+            "edit_file",
+            &serde_json::json!({"path":"staged.txt","old_string":"previewed","new_string":"edited"}),
+        )
+        .await;
+
+    let failed = commit(&lease).await;
+
+    assert!(
+        matches!(&failed, Err(ToolError::Failed(message)) if message
+            == "file mutation outcome is indeterminate: the component broke; inspect target before a new call"),
+        "{failed:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_previewed_file_that_can_no_longer_be_reached_is_refused_as_stale() {
     let Some(session) = Serving::new().await else {
