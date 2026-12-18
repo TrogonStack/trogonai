@@ -9,10 +9,10 @@ use testcontainers_modules::{
     testcontainers::{
         GenericImage, ImageExt,
         core::{IntoContainerPort, WaitFor},
-        runners::AsyncRunner,
     },
 };
 use tokio::io::AsyncReadExt;
+use trogon_nats::test_support::StartTied;
 
 #[test]
 fn invalid_startup_reports_only_safe_failure() {
@@ -35,7 +35,7 @@ fn invalid_startup_reports_only_safe_failure() {
 
 #[tokio::test]
 async fn configured_binary_authenticates_http_and_stops_on_termination() {
-    let postgres = Postgres::default().with_tag("18.3-alpine").start().await.unwrap();
+    let postgres = Postgres::default().with_tag("18.3-alpine").start_tied().await.unwrap();
     let spicedb = GenericImage::new("authzed/spicedb", "v1.53.0")
         .with_exposed_port(50051.tcp())
         .with_wait_for(WaitFor::message_on_either_std("grpc server started serving"))
@@ -46,7 +46,7 @@ async fn configured_binary_authenticates_http_and_stops_on_termination() {
             "--grpc-preshared-key",
             "startup-test-token",
         ])
-        .start()
+        .start_tied()
         .await
         .unwrap();
     let endpoint = format!(

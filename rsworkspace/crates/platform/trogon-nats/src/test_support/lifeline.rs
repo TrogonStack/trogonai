@@ -14,7 +14,8 @@
 use std::time::Duration;
 
 use testcontainers_modules::testcontainers::{
-    ContainerAsync, ContainerRequest, GenericImage, Image, ImageExt, core::IntoContainerPort, runners::AsyncRunner,
+    ContainerAsync, ContainerRequest, GenericImage, Image, ImageExt, TestcontainersError, core::IntoContainerPort,
+    runners::AsyncRunner,
 };
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
@@ -49,12 +50,21 @@ pub async fn process_lifeline() -> &'static str {
     &LIFELINE.get_or_init(start).await.id
 }
 
+/// Starts a container of any image tied to the process lifeline, so it goes with the test process however that
+/// process ends, and Docker removes it once it stops. A test that starts its own container calls `.start_tied()`
+/// where it would call `.start()`. Not for a container that is stopped and started again: Docker would remove it at
+/// the first stop.
+pub trait StartTied<I: Image>: Into<ContainerRequest<I>> + Send {
+    fn start_tied(self) -> impl Future<Output = Result<ContainerAsync<I>, TestcontainersError>> + Send {
+        async move { tie(self.into(), true).await.start().await }
+    }
+}
+
+impl<I: Image, R: Into<ContainerRequest<I>> + Send> StartTied<I> for R {}
+
 /// Joins the request to the process lifeline. With `remove_on_exit`, Docker also removes the container once it
 /// stops, which a container that is stopped and started again must not ask for.
-pub(super) async fn tie_to_process<I: Image>(
-    request: ContainerRequest<I>,
-    remove_on_exit: bool,
-) -> ContainerRequest<I> {
+pub(super) async fn tie<I: Image>(request: ContainerRequest<I>, remove_on_exit: bool) -> ContainerRequest<I> {
     let lifeline = process_lifeline().await;
     let previous = request.host_config_modifier().cloned();
     request

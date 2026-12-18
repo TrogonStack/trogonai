@@ -1,7 +1,7 @@
 use testcontainers_modules::postgres::Postgres;
 use testcontainers_modules::testcontainers::core::Mount;
-use testcontainers_modules::testcontainers::runners::AsyncRunner;
 use testcontainers_modules::testcontainers::{ContainerAsync, ImageExt};
+use trogon_nats::test_support::StartTied;
 use trogon_std::env::InMemoryEnv;
 
 use super::{PostgresSchedulesProjection, PostgresUrl};
@@ -11,7 +11,7 @@ pub async fn start_server() -> (ContainerAsync<Postgres>, String) {
     // initdb fsync independent of the shared container daemon's disk contention.
     let container = Postgres::default()
         .with_mount(Mount::tmpfs_mount("/var/lib/postgresql/data").with_size_bytes(256 * 1024 * 1024))
-        .start()
+        .start_tied()
         .await
         .expect("start postgres container");
     let host = container.get_host().await.expect("container host");

@@ -11,7 +11,6 @@ use buffa::MessageField;
 use testcontainers_modules::testcontainers::{
     GenericImage, ImageExt,
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
 };
 use trogon_decider_runtime::{CommandId, ReadFrom, ReadStreamRequest, StreamRead};
 use trogon_key_custody::default_key::SetDefaultKeyRequest;
@@ -31,6 +30,7 @@ use trogon_key_management::{
 };
 use trogon_key_management_openbao::{AdapterError, ClientIdentity, no_redirect_client};
 use trogon_nats::test_support::JetStreamTestServer;
+use trogon_nats::test_support::StartTied;
 use trogonai_proto::platform::key_custody::v1alpha1 as pb;
 use zeroize::Zeroizing;
 
@@ -133,7 +133,7 @@ async fn assembled_custody_fixture() -> Result<(), Box<dyn std::error::Error>> {
         .with_wait_for(WaitFor::message_on_stdout("Root Token:"))
         .with_env_var("BAO_DEV_ROOT_TOKEN_ID", "fixture-token")
         .with_cmd(["server", "-dev", "-dev-listen-address=0.0.0.0:8200"])
-        .start()
+        .start_tied()
         .await?;
     let endpoint = format!(
         "http://{}:{}",
