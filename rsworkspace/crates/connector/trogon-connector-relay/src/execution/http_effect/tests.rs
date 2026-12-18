@@ -1,7 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use crate::execution::http_ingress::IngressFailure;
-use crate::execution::linear_response_policy::{LINEAR_RESPONSE_POLICY_ID, LINEAR_RESPONSE_POLICY_SHA256};
+use crate::execution::response_policy::{LINEAR_RESPONSE_POLICY_ID, LINEAR_RESPONSE_POLICY_SHA256};
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::sync::mpsc;
@@ -489,7 +489,7 @@ fn response_policy_applies_only_to_the_binding_that_requires_it() {
     let effect = HttpEffect::for_binding_profiles(
         vec![
             HttpEffectBinding::new(linear_binding.binding().clone(), linear_profile)
-                .with_response_policy(LinearResponsePolicy::pinned()),
+                .with_response_policy(ResponsePolicy::pinned()),
             HttpEffectBinding::new(other_binding.binding().clone(), other_profile),
         ],
         Vec::new(),
@@ -548,7 +548,7 @@ async fn pinned_linear_policy_rejects_encoded_echo_in_a_filtered_header() {
     let error = effect.validate_request(&binding, &wrong_path).unwrap_err();
     assert!(matches!(
         error,
-        HttpEffectError::Transport(TransportError::ResponsePolicy(LinearResponsePolicyError::RequestPath))
+        HttpEffectError::Transport(TransportError::ResponsePolicy(ResponsePolicyError::RequestPath))
     ));
     assert!(error.is_pre_dispatch());
 
