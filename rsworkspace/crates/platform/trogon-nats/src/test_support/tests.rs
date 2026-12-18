@@ -19,6 +19,41 @@ use super::*;
 use trogon_std::env::ReadEnv;
 
 #[test]
+fn a_startup_timeout_says_the_fixtures_budget_ran_out_not_that_the_broker_failed() {
+    let message = start_failure(
+        "start NATS testcontainer",
+        &TestcontainersError::WaitContainer(WaitContainerError::StartupTimeout),
+    );
+    assert!(
+        message.contains(&format!(
+            "container startup timed out after {}s",
+            START_TIMEOUT.as_secs()
+        )),
+        "{message}"
+    );
+    assert!(message.contains("not a product failure"), "{message}");
+    let other = start_failure("start NATS testcontainer", &TestcontainersError::other("no id"));
+    assert!(!other.contains("timed out"), "{other}");
+}
+
+#[tokio::test]
+async fn every_fixture_request_gets_the_startup_budget_unless_it_chose_its_own() {
+    let default = image(&NatsServerCmd::default());
+    assert_eq!(
+        default.startup_timeout(),
+        None,
+        "the budget is set where the request is started"
+    );
+    let tied = lifeline::tie(default, true).await;
+    assert_eq!(tied.startup_timeout(), Some(START_TIMEOUT));
+    let own = image(&NatsServerCmd::default()).with_startup_timeout(Duration::from_secs(60));
+    assert_eq!(
+        lifeline::tie(own, true).await.startup_timeout(),
+        Some(Duration::from_secs(60))
+    );
+}
+
+#[test]
 fn default_jetstream_request_enables_failure_diagnostics() {
     let request = image(&NatsServerCmd::default().with_jetstream());
     assert!(FixtureDiagnostics::for_request(&request).is_some());
@@ -155,11 +190,13 @@ async fn startup_failure_child() {
     if SystemEnv.var_os("NATS_DIAGNOSTIC_FAILURE_CHILD").is_none() {
         return;
     }
-    // The library's existing 60-second startup timeout is unchanged. Only a Docker server error is retried,
-    // so the readiness timeout under test still fails the first attempt that reaches it.
+    // The request keeps testcontainers' 60-second budget instead of the fixtures' longer one, so the test does
+    // not wait out the longer one. Only a Docker server error is retried, so the readiness timeout under test
+    // still fails the first attempt that reaches it.
     TestServer::start_retrying(|| {
         Nats::default()
             .with_tag(ATOMIC_BATCH_NATS_IMAGE_TAG)
+            .with_startup_timeout(Duration::from_secs(60))
             .with_cmd(&NatsServerCmd::default().with_jetstream())
             .with_log_consumer(|_: &testcontainers_modules::testcontainers::core::logs::LogFrame| {})
             .with_ready_conditions(vec![WaitFor::message_on_stderr(

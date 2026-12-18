@@ -20,7 +20,9 @@ use trogon_std::secret_string::SecretString;
 
 use crate::{NatsAuth, NatsConfig, NatsTls, connect_once};
 
-use super::{CONNECT_TIMEOUT, ConfiguredFixtureStartupError, NATS_CLIENT_PORT, NATS_IMAGE_TAG, TestServer, image};
+use super::{
+    CONNECT_TIMEOUT, ConfiguredFixtureStartupError, NATS_CLIENT_PORT, NATS_IMAGE_TAG, START_TIMEOUT, TestServer, image,
+};
 
 const LABEL: &str = "trogonai.fixture";
 #[cfg(unix)]
@@ -167,6 +169,7 @@ pub(super) async fn start(
         environment_names: names.into_iter().collect(),
     };
     let mut request = image(["--jetstream", "--config", "/etc/nats/role.conf"])
+        .with_startup_timeout(START_TIMEOUT)
         .with_container_name(fixture_name)
         .with_label(LABEL, fixture_name)
         .with_copy_to("/etc/nats/role.conf", configuration.as_bytes().to_vec())
