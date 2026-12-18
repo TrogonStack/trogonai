@@ -177,7 +177,7 @@ else:
         self.assertEqual(result.comparison['current'], {'statements': 100, 'misses': 4})
         self.assertEqual(result.comparison['changed'], {'statements': 100, 'uncovered': 4,
                                                         'lines': [['rsworkspace/src/lib.rs', n] for n in range(1, 5)],
-                                                        'unmeasured': [], 'drops': []})
+                                                        'unmeasured': [], 'drops': [], 'lost': 0})
         self.no_writes(result)
         published = self.invoke('publish', comparison=result.comparison)
         self.assertEqual(published.returncode, 0, published.stderr)
@@ -211,7 +211,7 @@ else:
         self.assertEqual(result.comparison['current'], {'statements': 200, 'misses': 30})
         # 20 lines lost in the untouched file stay within run-to-run noise.
         self.assertEqual(result.comparison['changed'], {'statements': 100, 'uncovered': 0, 'lines': [], 'unmeasured': [],
-                                                        'drops': [['rsworkspace/src/other.rs', 20]]})
+                                                        'drops': [['rsworkspace/src/other.rs', 20]], 'lost': 20})
         published = self.invoke('publish', comparison=result.comparison)
         self.assertEqual(published.returncode, 0, published.stderr)
         body = json.loads((self.root / 'request.json').read_text())['body']
@@ -305,7 +305,7 @@ else:
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.comparison['diff_status'], 0)
         self.assertEqual(result.comparison['changed'], {'statements': 0, 'uncovered': 0, 'lines': [], 'unmeasured': [],
-                                                        'drops': [['rsworkspace/src/lib.rs', 1]]})
+                                                        'drops': [['rsworkspace/src/lib.rs', 1]], 'lost': 1})
         self.assertTrue(result.comparison['policy_passed'])
 
     def test_aggregate_improvement_does_not_hide_a_per_file_regression(self):
@@ -429,7 +429,7 @@ else:
         lines = comparison['changed']['lines']
         for changed in [{**comparison, 'destination': 'elsewhere'}, {**comparison, 'policy_passed': True},
                         {**comparison, 'binding': {**comparison['binding'], 'pr': 8}},
-                        {**comparison, 'version': 1},
+                        {**comparison, 'version': 3},
                         {**comparison, 'diff_status': 1},
                         {**comparison, 'changed': {'statements': 100, 'uncovered': 0, 'lines': lines}},
                         {**comparison, 'changed': {'statements': 3, 'uncovered': 4, 'lines': lines}},
@@ -437,8 +437,14 @@ else:
                         {**comparison, 'changed': {**comparison['changed'], 'lines': [['rsworkspace/a\n# b.rs', 1]] + lines[1:]}},
                         {**comparison, 'changed': {**comparison['changed'], 'unmeasured': ['outside/x.rs']}},
                         {**comparison, 'changed': {**comparison['changed'], 'drops': [['rsworkspace/a.rs', 1], ['rsworkspace/b.rs', 30]]}},
-                        {**comparison, 'changed': {**comparison['changed'], 'uncovered': 0, 'lines': [], 'drops': [['rsworkspace/b.rs', 30]]},
-                         'policy_passed': True}]:
+                        {**comparison, 'changed': {**comparison['changed'], 'uncovered': 0, 'lines': [], 'drops': [['rsworkspace/b.rs', 30]], 'lost': 30},
+                         'policy_passed': True},
+                        # Losses spread over many files fail on their total, which no shorter list may hide.
+                        {**comparison, 'changed': {**comparison['changed'], 'uncovered': 0, 'lines': [],
+                                                   'drops': [[f'rsworkspace/{n}.rs', 2] for n in range(50)], 'lost': 100},
+                         'policy_passed': True},
+                        {**comparison, 'changed': {**comparison['changed'], 'drops': [['rsworkspace/b.rs', 20]], 'lost': 10}},
+                        {**comparison, 'changed': {**comparison['changed'], 'lost': True}}]:
             published = self.invoke('publish', comparison=changed)
             self.assertNotEqual(published.returncode, 0)
             self.no_writes(published)

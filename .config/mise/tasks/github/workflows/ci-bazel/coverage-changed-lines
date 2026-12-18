@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-#MISE description="Fail a pull request whose changed Rust statements no test covers, or that drops coverage in unchanged files"
+#MISE description="Fail a pull request whose changed Rust statements no test covers, or that drops coverage on lines it leaves unchanged"
 import os
 from pathlib import Path
 import sys
@@ -8,6 +8,6 @@ sys.path.insert(0, str(Path(os.environ['MISE_PROJECT_ROOT']) / '.config/mise/lib
 from coverage_changed_lines import main
 
 # main's report on the Bazel storage branch is the baseline for coverage lost
-# in files the pull request does not change. Without GITHUB_REPOSITORY there is
+# on lines the pull request does not change. Without GITHUB_REPOSITORY there is
 # nothing to fetch, and that check is skipped.
 sys.exit(main(['--baseline-storage', '_xml_coverage_reports_bazel', *sys.argv[1:]]))
