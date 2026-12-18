@@ -2,20 +2,22 @@
 //!
 //! Everything here reads through [`FileSystem`], so a native run, a wasm guest
 //! and an in-memory test all walk the same code. The walk is bounded: a
-//! workspace with more entries than [`GatherLimits::max_entries`] is checked as
-//! far as the walk got rather than taking minutes, and the report says where
-//! the walk stopped, as it does for skill roots that hold more entries than
-//! that: a run that passes promises to have checked every guidance file.
+//! workspace with more entries than [`GatherLimits::max_entries`], or deeper
+//! than [`GatherLimits::max_depth`], is checked as far as the walk got rather
+//! than taking minutes, and the report says where the walk stopped, as it does
+//! for skill roots that hold more entries than that: a run that passes promises
+//! to have checked every guidance file.
 //!
 //! Every file is read only when it resolves inside the workspace, or, for a
 //! file under a skill root, inside a directory the skill loader lets linked
-//! skills resolve into. That holds for named paths, walked files and listed
-//! skills alike.
+//! skills resolve into. That holds for named paths, walked files, listed
+//! skills and the manifests facts are read from alike. An `AGENTS.md` that is
+//! a link is read only when the agent's instruction loader would follow it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
-use trogonai_harness_host::fs::{FileSystem, FsError};
+use trogonai_harness_host::fs::{FileSystem, FsError, contained_link_target};
 use trogonai_harness_skills::roots::WORKSPACE_ROOTS;
 use trogonai_harness_skills::{
     DEFAULT_SKILL_RESOURCE, RootPolicy, SkillDiagnosticCause, SymlinkAuthorities, canonical_path_has_read_authority,
@@ -25,7 +27,7 @@ use trogonai_harness_skills::{
 use crate::check::{Options, Report, fold, lint, probes};
 use crate::constants::{ALWAYS_IGNORED, MAX_LISTED_DUPLICATES, MISE_CONFIGS, MISE_TASK_DIRS};
 use crate::facts::{
-    DuplicateSkill, Known, PackageManager, SkillCatalogCut, WalkCut, WorkspaceFacts, cargo_package_name,
+    DuplicateSkill, Known, PackageManager, SkillCatalogCut, WalkCut, WalkLimit, WorkspaceFacts, cargo_package_name,
     cargo_workspace_members, gitignore_roots, mise_config_tasks, mise_file_task_name, package_scripts,
 };
 use crate::scan::{Document, DocumentKind, Reference, Runner};
@@ -137,7 +139,7 @@ pub async fn gather(
         catalog = Some(listed);
     } else {
         for path in explicit {
-            let relative = relative_to(fs, &bounds, path)
+            let relative = relative_to(fs, &bounds, path, limits.max_entries)
                 .await
                 .ok_or_else(|| GatherError::OutsideWorkspace(path.clone()))?;
             let unreadable = |source| GatherError::Unreadable {
@@ -153,16 +155,7 @@ pub async fn gather(
             }
         }
     }
-    if let Some(at) = walker.cut_at.take() {
-        facts.walk_cut = Some(WalkCut {
-            at: if at.as_os_str().is_empty() {
-                PathBuf::from(".")
-            } else {
-                at
-            },
-            limit: limits.max_entries,
-        });
-    }
+    facts.walk_cuts = walker.cuts(limits);
 
     let named_skills: Vec<PathBuf> = files
         .iter()
@@ -206,6 +199,12 @@ pub async fn gather(
             } else {
                 facts.outside_workspace.insert(relative);
             }
+            continue;
+        }
+        // The agent follows an `AGENTS.md` link only into the directory
+        // holding it, so lint reads no more than that.
+        if kind == DocumentKind::Instructions && !loader_follows(fs, root, &relative).await {
+            facts.unloaded_instructions.insert(relative);
             continue;
         }
         // A `SKILL.md` the loader never opens has no loader verdict.
@@ -259,11 +258,15 @@ pub async fn gather(
         let tree = match tree {
             Some(tree) => tree,
             None => Walker::new(fs, root, &facts.ignored_names, limits)
+                .bounded_by(&bounds)
                 .files_under(Path::new(""))
                 .await
                 .unwrap_or_default(),
         };
         for manifest in tree.iter().filter(|p| file_name(p) == "package.json") {
+            if !bounds.admits(fs, manifest).await {
+                continue;
+            }
             if let Ok(text) = fs.read_to_string(&root.join(manifest)).await {
                 let dir = manifest.parent().unwrap_or(Path::new("")).to_path_buf();
                 facts.package_scripts.insert(dir, package_scripts(&text));
@@ -271,8 +274,8 @@ pub async fn gather(
         }
     }
     if mise {
-        let mut walker = Walker::new(fs, root, &facts.ignored_names, limits);
-        facts.mise_tasks = mise_facts(fs, root, &mut walker).await;
+        let mut walker = Walker::new(fs, root, &facts.ignored_names, limits).bounded_by(&bounds);
+        facts.mise_tasks = mise_facts(fs, root, &bounds, &mut walker).await;
     }
     if cargo {
         facts.cargo_packages = cargo_facts(fs, root).await;
@@ -292,17 +295,27 @@ pub async fn gather(
 ///
 /// A `..` is applied to where the path has got to on the filesystem, not to
 /// its spelling: `link/..` is the parent of what `link` points at, which is
-/// not the directory holding `link` when it is a symlink. `None` when the path
-/// ends up outside what [`Bounds`] admits, by its spelling or through a link
-/// anywhere on it, the last component included.
-async fn relative_to(fs: &dyn FileSystem, bounds: &Bounds<'_>, path: &Path) -> Option<PathBuf> {
+/// not the directory holding `link` when it is a symlink. A path that ends up
+/// outside the workspace that way is judged by where it resolves, as the skill
+/// loader judges a linked skill: a `SKILL.md` in a directory its read
+/// authorities admit is taken as the loader's own spelling of that skill. `None`
+/// when the path ends up outside what [`Bounds`] admits, by its spelling or
+/// through a link anywhere on it, the last component included.
+async fn relative_to(fs: &dyn FileSystem, bounds: &Bounds<'_>, path: &Path, budget: usize) -> Option<PathBuf> {
     let relative = if path.is_absolute() {
         path.strip_prefix(bounds.root).ok()?
     } else {
         path
     };
     let folded = if relative.components().any(|c| matches!(c, Component::ParentDir)) {
-        fold_through_links(fs, bounds.root, &bounds.canonical_root, relative).await?
+        let at = fold_through_links(fs, bounds.root, &bounds.canonical_root, relative).await?;
+        match at
+            .strip_prefix(bounds.root)
+            .or_else(|_| at.strip_prefix(&bounds.canonical_root))
+        {
+            Ok(inside) => inside.to_path_buf(),
+            Err(_) => loader_spelling(fs, bounds.root, &at, budget).await?,
+        }
     } else {
         fold(relative)?
     };
@@ -349,15 +362,17 @@ impl<'a> Bounds<'a> {
     }
 }
 
-/// `relative` with each `..` stepping up from where the path has got to on
-/// the filesystem.
+/// `root` joined with `relative`, each `..` stepping up from where the path
+/// has got to on the filesystem. The result lies outside the workspace only
+/// when a link led there: a `..` that climbs above the workspace root itself
+/// is `None`.
 async fn fold_through_links(
     fs: &dyn FileSystem,
     root: &Path,
     canonical_root: &Path,
     relative: &Path,
 ) -> Option<PathBuf> {
-    let mut out = PathBuf::new();
+    let mut out = root.to_path_buf();
     for component in relative.components() {
         match component {
             Component::Normal(part) => out.push(part),
@@ -370,15 +385,13 @@ async fn fold_through_links(
                 // follow it. A path that cannot be resolved yet is stepped
                 // up lexically.
                 let parent = out.parent()?.to_path_buf();
-                if let (Ok(here), Ok(holder)) = (
-                    fs.canonicalize(&root.join(&out)).await,
-                    fs.canonicalize(&root.join(&parent)).await,
-                ) && here.parent() != Some(holder.as_path())
+                if let (Ok(here), Ok(holder)) = (fs.canonicalize(&out).await, fs.canonicalize(&parent).await)
+                    && here.parent() != Some(holder.as_path())
                 {
-                    out = here.parent()?.strip_prefix(canonical_root).ok()?.to_path_buf();
+                    out = here.parent()?.to_path_buf();
                     continue;
                 }
-                if !out.pop() {
+                if out == root || out == canonical_root || !out.pop() {
                     return None;
                 }
             }
@@ -386,6 +399,37 @@ async fn fold_through_links(
         }
     }
     Some(out)
+}
+
+/// The workspace spelling the skill loader lists for the `SKILL.md` at
+/// `resolved`, a path outside the workspace: the loader reads a skill there
+/// only through a link under one of its roots, so lint reads it the same
+/// way, under that link's name, or not at all.
+async fn loader_spelling(fs: &dyn FileSystem, root: &Path, resolved: &Path, budget: usize) -> Option<PathBuf> {
+    if file_name(resolved) != DEFAULT_SKILL_RESOURCE {
+        return None;
+    }
+    let directory = fs.canonicalize(resolved.parent()?).await.ok()?;
+    for spelling in loader_skill_files(fs, root, budget).await.files {
+        let Some(skill_dir) = spelling.parent() else {
+            continue;
+        };
+        if fs.canonicalize(&root.join(skill_dir)).await.ok().as_ref() == Some(&directory) {
+            return Some(spelling);
+        }
+    }
+    None
+}
+
+/// Whether the agent's instruction loader reads the `AGENTS.md` at
+/// `relative`: a regular file always, a link only into the directory holding
+/// it, by the loader's own rule.
+async fn loader_follows(fs: &dyn FileSystem, root: &Path, relative: &Path) -> bool {
+    let path = root.join(relative);
+    match fs.read_link(&path).await {
+        Ok(Some(_)) => contained_link_target(fs, &path, None).await.is_some(),
+        _ => true,
+    }
 }
 
 /// Whether `relative`, with every link on it followed, is inside the
@@ -444,6 +488,8 @@ struct Walker<'a> {
     bounds: Option<&'a Bounds<'a>>,
     /// The directory being listed when the budget ran out with entries left.
     cut_at: Option<PathBuf>,
+    /// The first directory not entered because it is deeper than the limit.
+    too_deep: Option<PathBuf>,
 }
 
 impl<'a> Walker<'a> {
@@ -456,6 +502,7 @@ impl<'a> Walker<'a> {
             budget: limits.max_entries,
             bounds: None,
             cut_at: None,
+            too_deep: None,
         }
     }
 
@@ -497,12 +544,16 @@ impl<'a> Walker<'a> {
                     continue;
                 }
                 match self.fs.metadata(&entry).await {
-                    Ok(meta) if meta.is_dir && depth < self.max_depth => {
+                    Ok(meta) if meta.is_dir => {
                         let relative = dir.join(&name);
                         if let Some(bounds) = self.bounds
                             && self.fs.read_link(&entry).await.ok().flatten().is_some()
                             && !bounds.admits(self.fs, &relative).await
                         {
+                            continue;
+                        }
+                        if depth >= self.max_depth {
+                            self.too_deep.get_or_insert(relative);
                             continue;
                         }
                         stack.push((relative, depth + 1));
@@ -518,6 +569,26 @@ impl<'a> Walker<'a> {
             dir = next;
             depth = next_depth;
         }
+    }
+
+    /// Where the walks stopped short, by which of `limits`.
+    fn cuts(&mut self, limits: GatherLimits) -> Vec<WalkCut> {
+        let found = [
+            (self.cut_at.take(), WalkLimit::Entries(limits.max_entries)),
+            (self.too_deep.take(), WalkLimit::Depth(limits.max_depth)),
+        ];
+        found
+            .into_iter()
+            .filter_map(|(at, limit)| {
+                let at = at?;
+                let at = if at.as_os_str().is_empty() {
+                    PathBuf::from(".")
+                } else {
+                    at
+                };
+                Some(WalkCut { at, limit })
+            })
+            .collect()
     }
 }
 
@@ -678,7 +749,7 @@ async fn linked_out_cause(fs: &dyn FileSystem, bounds: &Bounds<'_>, relative: &P
 
 /// Every mise task the root defines, inline or as a file. Unknown when there
 /// is no mise config at all, or one that pulls tasks in from elsewhere.
-async fn mise_facts(fs: &dyn FileSystem, root: &Path, walker: &mut Walker<'_>) -> Known {
+async fn mise_facts(fs: &dyn FileSystem, root: &Path, bounds: &Bounds<'_>, walker: &mut Walker<'_>) -> Known {
     let mut names = BTreeSet::new();
     let mut any = false;
     for config in MISE_CONFIGS {
@@ -692,6 +763,11 @@ async fn mise_facts(fs: &dyn FileSystem, root: &Path, walker: &mut Walker<'_>) -
         }
     }
     for dir in MISE_TASK_DIRS {
+        // A task directory that is itself a link out is not walked, as a
+        // linked directory under it would not be.
+        if !bounds.admits(fs, Path::new(dir)).await {
+            continue;
+        }
         let Ok(found) = walker.files_under(Path::new(dir)).await else {
             continue;
         };
