@@ -2,13 +2,16 @@ load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 # The one list of the file-tool component names, `include!`d by this crate's
-# library and by the build scripts of this crate, trogonai-harness-agent and
-# trogonai-harness-tui-app.
+# library, by the build scripts of this crate, trogonai-harness-agent and
+# trogonai-harness-tui-app, and by the unit tests of trogonai-harness-tool-roles
+# and trogonai-harness-wasmtime-host that check their own lists against it.
 exports_files(
     ["tool_components/constants.rs"],
     visibility = [
         "//rsworkspace/crates/harness/trogonai-harness-agent:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-tool-roles:__pkg__",
         "//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-wasmtime-host:__pkg__",
     ],
 )
 
