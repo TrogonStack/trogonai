@@ -54,7 +54,8 @@ pub(crate) const META_WORKSPACE_VOLUME: &str = "fly_worker_workspace_volume";
 
 pub(crate) const MIN_MIB_PER_CPU: u32 = 256;
 
-pub(crate) const MIN_VCPU_MILLIS: u32 = 1000;
+/// The smallest request the worker accepts: `MachineSize::fit` rounds any request up to whole shared CPUs.
+pub(crate) const MIN_VCPU_MILLIS: u32 = 1;
 
 pub(crate) const OPERATIONS_SUBJECT: &str = "sandbox.provider.fly.*.*";
 

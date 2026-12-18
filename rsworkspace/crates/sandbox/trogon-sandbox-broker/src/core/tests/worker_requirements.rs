@@ -9,7 +9,7 @@ use super::*;
 
 use crate::core::capability_inference::infer_capability_requirements;
 use crate::placement_gate::egress_requirements_only;
-use crate::profile_satisfaction::ProfileSatisfies;
+use trogon_sandbox_protocol::ProfileSatisfies;
 
 #[tokio::test]
 async fn no_legacy_worker_refunds_the_initial_quota_reservation() -> TestResult {

@@ -1,7 +1,8 @@
 use trogon_sandbox_contract::{
-    DriveMountMode, LeasePersistence, LeasePrewarm, LeaseRequest, NetworkPolicy, PrivilegedAccess, ProviderKind,
-    SandboxImage, WorkspaceSource,
+    DriveMountMode, LeasePersistence, LeasePrewarm, LeaseRequest, NetworkPolicy, ProviderKind, SandboxImage,
+    WorkspaceSource,
 };
+use trogon_sandbox_protocol::reject_unsupported_privileged;
 
 use crate::check::ensure;
 use crate::{FlyProvider, FlyProviderError, FlySnapshotRef, FlyVolumeBinding};
@@ -11,10 +12,9 @@ impl FlyProvider {
     pub(crate) fn validate_lease(&self, request: &LeaseRequest) -> Result<Option<&FlyVolumeBinding>, FlyProviderError> {
         let spec = &request.spec;
         self.restore_source(spec.image())?;
-        ensure(
-            spec.privileged() == PrivilegedAccess::Denied,
-            FlyProviderError::Rejected("privileged access is unavailable on Fly"),
-        )?;
+        let profile = self.profile();
+        reject_unsupported_privileged(spec, &profile)?;
+        trogon_sandbox_protocol::reject_unsupported_resources(spec, &profile)?;
         ensure(
             matches!(spec.workspace(), WorkspaceSource::Empty(_)) && spec.mounts().is_empty(),
             FlyProviderError::Rejected("workspace sources and remote mounts are unavailable on Fly"),

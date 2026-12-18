@@ -503,7 +503,7 @@ async fn a_dispatch_is_validated_like_a_direct_lease() -> TestResult {
     let mut payload = dispatch_payload(&env, "bad", None, request_json(), vec![])?;
     payload.request = privileged;
     let denied = env.provider.lease_dispatch(&payload).await;
-    assert!(denied.as_ref().err().is_some_and(rejected));
+    assert!(matches!(denied, Err(FlyProviderError::Privileged(_))));
     assert!(env.fly.calls().is_empty());
     Ok(())
 }

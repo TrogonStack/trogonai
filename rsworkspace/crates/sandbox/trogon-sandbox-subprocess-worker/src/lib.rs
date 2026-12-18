@@ -2,7 +2,6 @@ pub mod constants;
 pub mod file_ops;
 pub mod network_policy_needs;
 mod profile;
-pub mod profile_satisfaction;
 
 pub use constants::PROFILE;
 pub use file_ops::WorkspaceRegistry;

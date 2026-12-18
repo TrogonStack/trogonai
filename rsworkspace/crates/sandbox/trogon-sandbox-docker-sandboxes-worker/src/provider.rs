@@ -83,7 +83,7 @@ impl DockerSandboxesProvider {
         if !dispatch.resolved_drives.is_empty() {
             return Err(ProviderError::Unsupported("resolved drives are unavailable"));
         }
-        let create = prepare_create(&dispatch.request)?;
+        let create = prepare_create(&dispatch.request, &self.profile())?;
         let identity = LeaseAttemptIdentity {
             lease_id: dispatch.lease_id.clone(),
             provider: ProviderKind::DockerSandboxes,

@@ -83,10 +83,10 @@ use trogon_sandbox_oci::ImageReadiness;
 
 use crate::image_labels::SandboxImageLabels;
 use crate::placement_gate::{derive_env_digest, egress_requirements_only};
-use crate::profile_satisfaction::ProfileSatisfies;
 use trogon_sandbox_contract::{
     CapabilityNeed, FreezeAction, LeaseCreation, LeasePersistence, LeasePrewarm, LeaseRequestKey, SandboxId,
 };
+use trogon_sandbox_protocol::ProfileSatisfies;
 
 mod broker_config;
 mod constants;
