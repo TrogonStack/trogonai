@@ -319,3 +319,88 @@ fn an_mcp_tool_gives_its_server_one_idempotency_key_per_call() {
         "the key does not reveal the session"
     );
 }
+
+fn keys_of(remembering: &Remembering) -> Vec<String> {
+    remembering
+        .0
+        .lock()
+        .expect("not poisoned")
+        .iter()
+        .map(|(_, key)| key.clone().expect("every call has a key"))
+        .collect()
+}
+
+fn tool_for(shared: &Arc<dyn DynamicToolCaller>) -> super::DynamicMcpTool {
+    let Resolution::Registered(tool) = resolve(&["mcp_fs_read"], Some(shared), "mcp_fs_read") else {
+        panic!("a registered tool");
+    };
+    tool
+}
+
+#[test]
+fn two_turns_of_one_session_that_reuse_a_call_id_get_distinct_keys() {
+    use trogonai_harness_types::TurnId;
+
+    let remembering = Arc::new(Remembering::default());
+    let shared: Arc<dyn DynamicToolCaller> = remembering.clone();
+    // A provider that numbers ids per response names the first call of every turn `call_0`.
+    let context = context().for_call(ToolCallId::new("call_0").expect("static call id"));
+
+    block_on(
+        tool_for(&shared)
+            .in_turn(Some(TurnId::new(1)))
+            .call(serde_json::json!({}), &context),
+    )
+    .expect("the first turn's call succeeds");
+    block_on(
+        tool_for(&shared)
+            .in_turn(Some(TurnId::new(2)))
+            .call(serde_json::json!({}), &context),
+    )
+    .expect("the second turn's call succeeds");
+
+    let keys = keys_of(&remembering);
+    assert_ne!(keys[0], keys[1], "the same call id in another turn is another call");
+}
+
+#[test]
+fn a_retried_call_keeps_its_key_across_a_fresh_tool_value() {
+    use trogonai_harness_types::TurnId;
+
+    let remembering = Arc::new(Remembering::default());
+    let shared: Arc<dyn DynamicToolCaller> = remembering.clone();
+    let context = context().for_call(ToolCallId::new("call_0").expect("static call id"));
+
+    // A recovery rebuilds the tool for the rerun; the turn and call id it carries are the same.
+    for _ in 0..2 {
+        block_on(
+            tool_for(&shared)
+                .in_turn(Some(TurnId::new(7)))
+                .call(serde_json::json!({}), &context),
+        )
+        .expect("the call succeeds");
+    }
+
+    let keys = keys_of(&remembering);
+    assert_eq!(keys[0], keys[1], "a rerun of one call in one turn keeps its key");
+}
+
+#[test]
+fn a_call_with_no_known_turn_is_not_confused_with_one_in_turn_zero() {
+    use trogonai_harness_types::TurnId;
+
+    let remembering = Arc::new(Remembering::default());
+    let shared: Arc<dyn DynamicToolCaller> = remembering.clone();
+    let context = context();
+
+    block_on(tool_for(&shared).call(serde_json::json!({}), &context)).expect("the call succeeds");
+    block_on(
+        tool_for(&shared)
+            .in_turn(Some(TurnId::new(0)))
+            .call(serde_json::json!({}), &context),
+    )
+    .expect("the call succeeds");
+
+    let keys = keys_of(&remembering);
+    assert_ne!(keys[0], keys[1]);
+}
