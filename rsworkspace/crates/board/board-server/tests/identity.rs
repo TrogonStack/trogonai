@@ -1339,6 +1339,24 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
             .code,
         ErrorCode::Unauthenticated | ErrorCode::PermissionDenied
     ));
+    // The tenant-wide board list is as closed to a one-board credential as issue discovery.
+    assert!(
+        sdk.list_boards(api::ListBoardsRequest::default())
+            .await?
+            .into_owned()
+            .boards
+            .iter()
+            .any(|listed| listed.id == board),
+        "the full credential lists the board"
+    );
+    assert!(matches!(
+        scoped
+            .list_boards(api::ListBoardsRequest::default())
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::Unauthenticated | ErrorCode::PermissionDenied
+    ));
     assert_eq!(scoped.get_board(get.clone()).await?.into_owned().name, "Access");
     let explicit = board_client::connect(
         &endpoint,
