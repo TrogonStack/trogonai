@@ -445,29 +445,20 @@ impl DockerWorkerProvider {
     }
 
     pub(super) async fn confirm_container_absence(&self, container_id: &str) -> anyhow::Result<()> {
-        let confirmation = async {
-            loop {
+        self.removals
+            .wait_until_absent(container_id, || async {
                 match self.docker.inspect_container(container_id, None).await {
-                    Err(error) if is_missing_container(&error, container_id) => return Ok(()),
+                    Err(error) if is_missing_container(&error, container_id) => Ok(true),
                     Ok(container) => {
                         anyhow::ensure!(
                             container.id.as_deref() == Some(container_id),
                             "container cleanup inspection returned another identity"
                         );
+                        Ok(false)
                     }
-                    Err(error) => {
-                        return Err(anyhow::Error::new(error).context("container absence could not be confirmed"));
-                    }
+                    Err(error) => Err(anyhow::Error::new(error).context("container absence could not be confirmed")),
                 }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-        };
-        tokio::time::timeout(disposal_deadline::removal_wait_limit(), confirmation)
+            })
             .await
-            .map_err(|_| {
-                anyhow::anyhow!(
-                    "container {container_id} cleanup was accepted, but exact resource absence is unconfirmed"
-                )
-            })?
     }
 }

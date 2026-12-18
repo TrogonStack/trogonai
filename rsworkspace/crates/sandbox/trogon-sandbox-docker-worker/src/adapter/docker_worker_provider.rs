@@ -42,6 +42,8 @@ pub struct DockerWorkerProvider {
     /// worker asked for is not reported as a crash.
     pub(super) tearing_down: Arc<Mutex<HashSet<String>>>,
     pub(super) native_custody: Arc<Mutex<native_birth::Registry>>,
+    /// Removal waits in flight, so each one allows for the removals ahead of it.
+    pub(super) removals: removal_queue::RemovalQueue,
     pub(super) fuse_manager: Arc<FuseMountManager>,
     pub(super) fuse_handles: Arc<Mutex<HashMap<String, Vec<FuseMountHandle>>>>,
     pub(crate) warm_grab_count: Arc<AtomicU32>,
@@ -111,6 +113,7 @@ impl DockerWorkerProvider {
             command_custody: command_custody::Custody::new(js.clone()),
             controlled_executions: Mutex::new(HashMap::new()),
             native_custody: Arc::new(Mutex::new(HashMap::new())),
+            removals: removal_queue::RemovalQueue::default(),
             authority_gates: std::sync::Mutex::new(HashMap::new()),
             authority_paused: Mutex::new(HashSet::new()),
             terminals: Arc::new(crate::terminal::DockerTerminals::from_env(&trogon_std::env::SystemEnv)?),
