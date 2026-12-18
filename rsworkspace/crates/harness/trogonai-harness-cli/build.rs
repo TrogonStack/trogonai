@@ -64,7 +64,8 @@ mod constants;
 
 use constants::{
     CHECK_TOOL_COMPONENT, EMBED_APPROVER_VARIABLE, EMBED_CHECKER_VARIABLE, EMBED_PRECOMPILED_TOOLS_VARIABLE,
-    EMBED_TOOLS_VARIABLE, EMBED_VARIABLE, OTLP_EXPORTER_VARIABLE, TOOL_COMPONENTS,
+    EMBED_TOOLS_VARIABLE, EMBED_VARIABLE, OTLP_EXPORTER_VARIABLE, TOOL_COMPONENTS, missing_tool_components,
+    missing_tool_components_message,
 };
 
 #[cfg_attr(
@@ -190,11 +191,12 @@ fn main() -> io::Result<()> {
     )?;
     let test_components =
         std::env::var_os("TROGONAI_HARNESS_COMPONENTS_DIR").map_or(workspace_components, std::path::PathBuf::from);
-    let mut test_components_built = true;
     for name in TOOL_COMPONENTS {
-        let path = test_components.join(name);
-        writeln!(directives, "cargo:rerun-if-changed={}", path.display())?;
-        test_components_built &= path.is_file();
+        writeln!(
+            directives,
+            "cargo:rerun-if-changed={}",
+            test_components.join(name).display()
+        )?;
     }
     // A run that must not skip those tests sets this, and then a missing
     // component fails the build instead.
@@ -202,11 +204,12 @@ fn main() -> io::Result<()> {
         directives,
         "cargo:rerun-if-env-changed=TROGONAI_REQUIRE_TOOL_COMPONENTS"
     )?;
-    if !test_components_built {
+    let missing = missing_tool_components(&test_components);
+    if !missing.is_empty() {
         assert!(
             std::env::var_os("TROGONAI_REQUIRE_TOOL_COMPONENTS").is_none(),
-            "TROGONAI_REQUIRE_TOOL_COMPONENTS is set but {} lacks a file-tool component; run mise run harness:file-tool-components",
-            test_components.display()
+            "{}",
+            missing_tool_components_message(&test_components, &missing)
         );
         writeln!(directives, "cargo:rustc-cfg=trogonai_missing_tool_components")?;
     }

@@ -7,6 +7,8 @@ cargo_build_script(
     srcs = [
         "build.rs",
         "build/constants.rs",
+        # The list of component names `build/constants.rs` includes.
+        "//rsworkspace/crates/harness/trogonai-harness-cli:tool_components/constants.rs",
     ],
     edition = "2024",
 )

@@ -1,6 +1,17 @@
 load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
+# The one list of the file-tool component names, `include!`d by this crate's
+# library and by the build scripts of this crate, trogonai-harness-agent and
+# trogonai-harness-tui-app.
+exports_files(
+    ["tool_components/constants.rs"],
+    visibility = [
+        "//rsworkspace/crates/harness/trogonai-harness-agent:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__",
+    ],
+)
+
 # The interactive binary in trogonai-harness-tui-app compiles these binary
 # modules into itself by path.
 filegroup(
@@ -41,11 +52,15 @@ _RELEASE_COMPONENTS = "//rsworkspace/crates/harness:release_tool_components"
 
 _RELEASE_PRECOMPILED = "//rsworkspace/crates/harness:release_precompiled_tool_components"
 
+# The list of component names `src/constants.rs` includes.
+_TOOL_COMPONENT_NAMES = ":tool_components/constants.rs"
+
 cargo_build_script(
     name = "trogonai-harness-cli_bs",
     srcs = [
         "build.rs",
         "src/constants.rs",
+        _TOOL_COMPONENT_NAMES,
     ],
     build_script_env = select({
         ":release_build": {
@@ -67,7 +82,7 @@ cargo_build_script(
 
 workspace_crate(
     build_script = ":trogonai-harness-cli_bs",
-    compile_data = select({
+    compile_data = [_TOOL_COMPONENT_NAMES] + select({
         ":release_build": [
             _RELEASE_COMPONENTS,
             _RELEASE_PRECOMPILED,
