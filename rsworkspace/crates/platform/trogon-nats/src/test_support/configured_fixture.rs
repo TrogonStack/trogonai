@@ -255,7 +255,10 @@ pub(super) async fn ownership(
     let selected_config = inspected.config.as_ref().ok_or(ConfiguredFixtureError::Ownership)?;
     if inspected.id.as_deref() != Some(container.id())
         || inspected.name.as_deref().and_then(|name| name.strip_prefix('/')) != Some(configured.fixture.as_str())
-        || selected_config.image.as_deref() != Some(expected_image.as_str())
+        || !selected_config
+            .image
+            .as_deref()
+            .is_some_and(|image| is_requested_image(image, &expected_image))
         || selected_config.labels.as_ref().and_then(|labels| labels.get(LABEL)) != Some(&configured.fixture)
         || inspected.state.as_ref().and_then(|state| state.running) != Some(true)
     {
@@ -301,6 +304,12 @@ pub(super) async fn ownership(
         config_sha256: configured.config_sha256.clone(),
         environment_names: configured.environment_names.clone(),
     })
+}
+
+/// Docker records the image reference as requested; Podman records the short name it resolved, which for an
+/// official Docker Hub image is the fully qualified `docker.io/library/` form. Both name the same image.
+fn is_requested_image(recorded: &str, requested: &str) -> bool {
+    recorded == requested || recorded.strip_prefix("docker.io/library/") == Some(requested)
 }
 
 #[cfg(unix)]
