@@ -2,17 +2,26 @@
 #MISE description="Run the subprocess worker's real-bubblewrap tests with bubblewrap required"
 set -euo pipefail
 
-# Hosted Ubuntu 24.04 runners restrict unprivileged user namespaces through
-# AppArmor, which is what bubblewrap needs, so the restriction is lifted for
-# this job's VM only. Bubblewrap, python3 and curl are installed because the
-# tests drive all three; TROGONAI_REQUIRE_BWRAP=1 then makes a missing or
-# unusable one fail a test instead of skipping it (#3236).
+# Bubblewrap, python3 and curl are installed because the tests drive all
+# three; TROGONAI_REQUIRE_BWRAP=1 then makes a missing or unusable one fail a
+# test instead of skipping it (#3236).
+#
+# Hosted Ubuntu runners confine bubblewrap with AppArmor twice: the
+# apparmor_restrict_unprivileged_userns sysctl, and the `bwrap-userns-restrict`
+# profile, whose `unpriv_bwrap` child denies CAP_SYS_ADMIN inside the user
+# namespace bubblewrap makes. The nested PID-namespace helper needs that
+# capability to make a user namespace of its own (it writes
+# /proc/self/setgroups), so with the profile loaded every test that starts it
+# failed with EACCES. Both are lifted for this job's VM only.
 if ! command -v bwrap >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
   sudo apt-get update -qq
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends bubblewrap python3 curl
 fi
 if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
   sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+fi
+if [[ -e /etc/apparmor.d/bwrap-userns-restrict ]]; then
+  sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
 fi
 
 bwrap --version
