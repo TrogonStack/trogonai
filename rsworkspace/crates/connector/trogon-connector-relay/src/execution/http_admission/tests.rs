@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use crate::execution::linear_response_policy::{LINEAR_RESPONSE_POLICY_ID, LINEAR_RESPONSE_POLICY_SHA256};
+use crate::execution::response_policy::{LINEAR_RESPONSE_POLICY_ID, LINEAR_RESPONSE_POLICY_SHA256};
 use crate::execution::{ConcurrencyBudget, EgressPolicy, HttpEffect, TransportLimits};
 use crate::journal::{RelayJournal, TerminalOutcome};
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -182,12 +182,12 @@ fn profile(provider_port: u16) -> ProxyProfile {
 fn response_policy_ref() -> ResponsePolicyRef {
     ResponsePolicyRef {
         policy_id: ResponsePolicyId {
-            value: super::super::linear_response_policy::LINEAR_RESPONSE_POLICY_ID.to_owned(),
+            value: super::super::response_policy::LINEAR_RESPONSE_POLICY_ID.to_owned(),
         }
         .into(),
         policy_digest: Digest {
             algorithm: "sha256".to_owned(),
-            value: super::super::linear_response_policy::LINEAR_RESPONSE_POLICY_SHA256.to_vec(),
+            value: super::super::response_policy::LINEAR_RESPONSE_POLICY_SHA256.to_vec(),
         }
         .into(),
     }
@@ -591,7 +591,7 @@ fn response_policy_registration_is_required_and_digest_pinned() {
     .with_registered_response_policy(RegisteredResponsePolicy::new(b"not the reviewed policy".to_vec()));
     assert!(matches!(
         wrong_bytes.validate().unwrap_err(),
-        RelayStartupError::ResponsePolicy(LinearResponsePolicyError::DigestMismatch)
+        RelayStartupError::ResponsePolicy(ResponsePolicyError::DigestMismatch)
     ));
 
     let validated = RelayStartupConfig::new(
@@ -603,7 +603,7 @@ fn response_policy_registration_is_required_and_digest_pinned() {
         profile,
     )
     .with_registered_response_policy(RegisteredResponsePolicy::new(
-        super::super::linear_response_policy::LINEAR_RESPONSE_POLICY_BYTES.to_vec(),
+        super::super::response_policy::LINEAR_RESPONSE_POLICY_BYTES.to_vec(),
     ))
     .validate()
     .unwrap();
@@ -638,7 +638,7 @@ fn startup_keeps_response_policy_with_its_pinned_binding() {
     )
     .with_binding_profiles(vec![
         RelayBindingProfile::new(first_binding, first_profile).with_registered_response_policy(
-            RegisteredResponsePolicy::new(super::super::linear_response_policy::LINEAR_RESPONSE_POLICY_BYTES.to_vec()),
+            RegisteredResponsePolicy::new(super::super::response_policy::LINEAR_RESPONSE_POLICY_BYTES.to_vec()),
         ),
         RelayBindingProfile::new(second_binding, second_profile),
     ])
@@ -668,7 +668,7 @@ fn startup_rejects_unregistered_policy_and_destination_mismatch() {
         profile(9),
     )
     .with_registered_response_policy(RegisteredResponsePolicy::new(
-        super::super::linear_response_policy::LINEAR_RESPONSE_POLICY_BYTES.to_vec(),
+        super::super::response_policy::LINEAR_RESPONSE_POLICY_BYTES.to_vec(),
     ));
     assert!(matches!(
         unexpected.validate().unwrap_err(),
