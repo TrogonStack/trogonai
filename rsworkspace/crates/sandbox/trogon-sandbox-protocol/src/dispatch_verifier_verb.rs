@@ -328,32 +328,39 @@ impl DispatchVerifier {
         payload: &[u8],
     ) -> Result<Option<VerifiedVerbScope>, Option<DispatchAuthRefusal>> {
         self.admit_message_scope(subject, headers, payload).map_err(|error| {
-            self.answers_refusal(subject, headers)
+            self.answers_refusal(subject, headers, &error)
                 .then(|| DispatchAuthRefusal::new(error.to_string()))
         })
     }
 
     /// Whether this worker answers a refused request on `subject` with a refusal. Every worker for a provider hears
-    /// a per-lease verb, and the sender takes the first reply, so a worker that knows the request is addressed to
-    /// another worker stays silent: its refusal could otherwise win the race against the owner's real reply. It
-    /// knows this when it recorded the lease as dispatched to itself and the envelope names a different worker. The
-    /// envelope is read unverified, which is safe because it only decides whether a refused request gets an
-    /// answer.
-    fn answers_refusal(&self, subject: &str, headers: Option<&HeaderMap>) -> bool {
+    /// a per-lease verb, and the sender takes the first reply, so a worker that is not the lease's owner stays
+    /// silent: its refusal could otherwise win the race against the owner's real reply. A worker stays silent when
+    /// it recorded the lease as dispatched to itself and the envelope names a different worker, and on a stale
+    /// attempt unless the envelope names the worker it recorded itself as. The broker only sends a lease's live
+    /// attempt, so a worker holding another attempt is not its owner, even when the lease was dispatched without
+    /// naming a worker. The trade-off: an outdated attempt sent to the real owner with no worker named now times
+    /// out at the sender instead of being refused. The envelope is read unverified, which is safe because it only
+    /// decides whether a refused request gets an answer.
+    fn answers_refusal(&self, subject: &str, headers: Option<&HeaderMap>, error: &DispatchAuthError) -> bool {
         let Some(SignedSubject::LeaseVerb { lease }) = classify_subject(subject) else {
             return true;
         };
-        let Some(named) = headers
+        let named = headers
             .and_then(|headers| headers.get(AUTH_HEADER))
             .and_then(|value| serde_json::from_str::<DispatchAuth>(value.as_str()).ok())
-            .and_then(|auth| auth.worker_id)
-        else {
+            .and_then(|auth| auth.worker_id);
+        let fence = self.fence();
+        let held = fence.dispatched_worker(&lease);
+        if let (Some(held), Some(named)) = (held, named.as_ref()) {
+            if held != named.as_str() {
+                tracing::debug!(%lease, held, %named, %error, "not answering a refused verb addressed to another worker");
+                return false;
+            }
             return true;
-        };
-        if let Some(held) = self.fence().dispatched_worker(&lease)
-            && held != named.as_str()
-        {
-            tracing::debug!(%lease, held, named = %named, "not answering a refused verb addressed to another worker");
+        }
+        if matches!(error, DispatchAuthError::StaleAttempt) {
+            tracing::debug!(%lease, held, named = ?named, %error, "not answering a stale attempt that names no worker it owns");
             return false;
         }
         true
