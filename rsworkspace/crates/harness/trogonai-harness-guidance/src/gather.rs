@@ -21,7 +21,8 @@ use trogonai_harness_host::fs::{FileSystem, FsError, contained_link_target};
 use trogonai_harness_skills::roots::WORKSPACE_ROOTS;
 use trogonai_harness_skills::{
     DEFAULT_SKILL_RESOURCE, RootPolicy, SkillDiagnosticCause, SymlinkAuthorities, canonical_path_has_read_authority,
-    load_visible_skills_with_authorities, skill_file_refusal, workspace_skill_file_source,
+    linked_candidate_refusal, load_visible_skills_with_authorities, skill_file_refusal, workspace_skill_file_source,
+    workspace_skill_root_of,
 };
 
 use crate::check::{Options, Report, fold, lint, probes};
@@ -356,13 +357,10 @@ impl<'a> Bounds<'a> {
     /// Whether `relative`, with every link on it followed, may be read.
     async fn admits(&self, fs: &dyn FileSystem, relative: &Path) -> bool {
         let none = SymlinkAuthorities::default();
-        let mut authorities = &none;
-        if WORKSPACE_ROOTS
-            .iter()
-            .any(|spec| relative.starts_with(spec.path.as_path()))
-        {
-            authorities = self.authorities;
-        }
+        let authorities = match workspace_skill_root_of(relative) {
+            Some(_) => self.authorities,
+            None => &none,
+        };
         resolves_inside(fs, self.root, &self.canonical_root, authorities, relative).await
     }
 }
@@ -743,14 +741,13 @@ async fn skill_refusal(fs: &dyn FileSystem, root: &Path, relative: &Path) -> Opt
 }
 
 /// The loader's reason for skipping a skill file that leads out of what it may
-/// read: a `SKILL.md` that is itself a link out is not a regular file, and any
-/// other is reached through a linked skill directory or root it refuses.
+/// read: a skill directory it refuses, else a `SKILL.md` that is itself a link
+/// out, which is not a regular file.
 async fn linked_out_cause(fs: &dyn FileSystem, bounds: &Bounds<'_>, relative: &Path) -> SkillDiagnosticCause {
-    if bounds.admits(fs, relative.parent().unwrap_or(Path::new(""))).await {
-        SkillDiagnosticCause::Unreadable
-    } else {
-        SkillDiagnosticCause::LinkedCandidateUnavailable
-    }
+    let skill_dir = bounds.root.join(relative.parent().unwrap_or(Path::new("")));
+    linked_candidate_refusal(fs, bounds.authorities, &bounds.canonical_root, &skill_dir)
+        .await
+        .unwrap_or(SkillDiagnosticCause::Unreadable)
 }
 
 /// Every mise task the root defines, inline or as a file. Unknown when there
