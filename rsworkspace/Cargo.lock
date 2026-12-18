@@ -15343,6 +15343,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-verification"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "bytes",
+ "futures-util",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "testcontainers-modules",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-nats",
+ "uuid",
+]
+
+[[package]]
 name = "trogon-wag-issuer"
 version = "0.1.0"
 dependencies = [
