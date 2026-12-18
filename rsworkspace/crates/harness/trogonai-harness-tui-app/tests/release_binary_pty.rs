@@ -1049,6 +1049,18 @@ fn wait_for_prompt_rows(
     }
 }
 
+/// Waits until the terminal history holds `expected` "MCP reloaded." notices, one per finished reload.
+///
+/// Matching the notice text in the raw output cannot tell reloads apart: the TUI repaints earlier notices, so
+/// the text can come from a previous reload while the next one is still running. The terminal model counts
+/// rows, and a repaint rewrites rows it already has instead of adding new ones, so the count only grows when a
+/// reload prints its own notice. Feed it every byte read since the terminal started.
+fn wait_for_reload_notices(terminal: &AcceptancePty, vt: &mut prompt_vt::TerminalHistory, expected: usize) {
+    wait_for_prompt_rows(terminal, vt, &format!("{expected} MCP reload notices"), |rows| {
+        rows.iter().filter(|row| row.contains("MCP reloaded.")).count() >= expected
+    });
+}
+
 fn paste_prompt(terminal: &AcceptancePty, text: &str) {
     write_master(&terminal.master, format!("\x1b[200~{text}\x1b[201~").as_bytes());
 }
@@ -2196,6 +2208,8 @@ fn native_workspace_mcp_reload_preserves_profile_sessions_and_saved_trust() {
         serde_json::json!({"enabledMcpjsonServers":["workspace"], "disabledMcpjsonServers":["rejected"]});
     std::fs::write(&settings_path, settings.to_string()).unwrap();
     let terminal = AcceptancePty::start(TEST, &profile, &["tui"]);
+    let mut vt = prompt_vt::TerminalHistory::new(24, 80);
+    vt.feed(&terminal.startup);
     assert_eq!(primary.initializations(), 1);
     assert_eq!(
         workspace.initializations(),
@@ -2207,7 +2221,7 @@ fn native_workspace_mcp_reload_preserves_profile_sessions_and_saved_trust() {
     workspace_configuration["mcpServers"]["workspace"] = replacement.configuration();
     std::fs::write(&workspace_path, workspace_configuration.to_string()).unwrap();
     terminal.submit("/mcp reload");
-    terminal.until("MCP reloaded.");
+    wait_for_reload_notices(&terminal, &mut vt, 1);
     wait_for_count("the reload retires the replaced workspace connection", 1, || {
         workspace.deletes()
     });
@@ -2219,7 +2233,7 @@ fn native_workspace_mcp_reload_preserves_profile_sessions_and_saved_trust() {
     settings["workspaces"][&workspace_key]["enabledMcpjsonServers"] = serde_json::json!([]);
     std::fs::write(&settings_path, settings.to_string()).unwrap();
     terminal.submit("/mcp reload");
-    terminal.until("MCP reloaded.");
+    wait_for_reload_notices(&terminal, &mut vt, 2);
     wait_for_count("saved trust withdrawal retires the approved connection", 1, || {
         replacement.deletes()
     });
@@ -2228,7 +2242,7 @@ fn native_workspace_mcp_reload_preserves_profile_sessions_and_saved_trust() {
     settings["workspaces"][&workspace_key]["enabledMcpjsonServers"] = serde_json::json!(["workspace"]);
     std::fs::write(&settings_path, settings.to_string()).unwrap();
     terminal.submit("/mcp reload");
-    terminal.until("MCP reloaded.");
+    wait_for_reload_notices(&terminal, &mut vt, 3);
     wait_for_count("explicit reapproval grants a fresh connection", 2, || {
         replacement.initializations()
     });
