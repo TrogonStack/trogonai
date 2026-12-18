@@ -4,6 +4,13 @@ port = 8080
 [sources.github.integrations.local.webhook]
 webhook_secret = { env = "TROGON_GATEWAY_LOCAL_GITHUB_WEBHOOK_SECRET" }
 
+# Enroute reports every push here before it accepts it. The URL is the one
+# Enroute's hooks.endpoint_url names, and the key is the public half of the key
+# enroute-bootstrap issued; compose sets both variables.
+[sources.enroute.integrations.local.webhook]
+endpoint_url = { env = "ENROUTE_LOCAL_HOOKS_URL" }
+public_keys = [{ env = "ENROUTE_LOCAL_PUBLIC_KEY" }]
+
 # Source configuration lives in this TOML file. Put secrets in
 # devops/docker/compose/.env and reference them with `{ env = "..." }`.
 #
