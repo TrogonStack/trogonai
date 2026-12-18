@@ -7,6 +7,8 @@ import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import viteReact from '@vitejs/plugin-react';
 import { configDefaults, defineConfig } from 'vitest/config';
 
+import { gatewayStatus } from './src/server/llm-gateway.ts';
+
 // Vite and Node must load dependencies through the same canonical tree.
 const bazelRoot = process.env.VITE_BAZEL_RUNFILES === '1' ? dirname(realpathSync('vite.config.ts')) : undefined;
 
@@ -35,7 +37,18 @@ const config = defineConfig({
   root: bazelRoot,
   resolve: { tsconfigPaths: true },
   server: { fs: { strict: !allowOutsideRoot } },
-  plugins: [devtools(), tailwindcss(), tanstackRouter({ target: 'react', autoCodeSplitting }), viteReact()],
+  plugins: [
+    {
+      name: 'local-llm-gateway',
+      configureServer(server) {
+        server.middlewares.use(gatewayStatus(process.env.TROGONAI_LLM_GATEWAY_PORT));
+      },
+    },
+    devtools(),
+    tailwindcss(),
+    tanstackRouter({ target: 'react', autoCodeSplitting }),
+    viteReact(),
+  ],
   test: {
     environment: 'jsdom',
     include: declaredTests ?? configDefaults.include,

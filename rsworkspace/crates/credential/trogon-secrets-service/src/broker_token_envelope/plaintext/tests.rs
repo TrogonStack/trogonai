@@ -25,6 +25,7 @@ fn plaintext(generation: u64) -> TokenSetPlaintext {
             }))),
         },
         refresh_token_expires_at: Some(UNIX_EPOCH + Duration::from_secs(3_000)),
+        earliest_refresh_at: None,
         granted_scope: Some(vec!["read".to_owned()]),
         issuer: "https://issuer.example".to_owned(),
         resource: Some("https://mcp.example".to_owned()),
@@ -43,6 +44,14 @@ fn plaintext_round_trips_through_json() {
         opened.refresh_token.as_ref().map(SecretString::as_str),
         Some("refresh-token")
     );
+    assert!(
+        !serde_json::from_slice::<serde_json::Value>(&encoded)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("earliest_refresh_at")
+    );
+    assert_eq!(opened.earliest_refresh_at, None);
     assert_eq!(opened.bundle_generation, 1);
     assert_eq!(opened.operation_id, "op-1");
     assert_eq!(opened.fence, 1);

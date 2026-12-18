@@ -174,7 +174,7 @@ swings totals 2–3x, so compare steps, not totals). What is left after the fixt
 | Step | Time | Why it stays |
 | --- | --- | --- |
 | NATS testcontainer start | 1.0–1.7 s (up to 4.4 s under load) | The container is the price of [ADR 0010](../../../../docs/adr/0010-testcontainers-for-infrastructure-tests.md); each test is its own process, so nothing shares it. |
-| First worker heartbeat | 1.7 s | 1.6 s of it is the worker's live checkpoint probe, which runs before it serves ([#3151](https://github.com/TrogonStack/trogonai/issues/3151)). |
+| First worker heartbeat | 0.2–1.0 s | The live checkpoint probe runs after the worker starts serving, so the heartbeat no longer waits for it (it was 1.7 s, up to 4.3 s under load, [#3151](https://github.com/TrogonStack/trogonai/issues/3151)). The heartbeat reports no live checkpoint support until the probe passes. |
 | Snapshot fixture prepare | 4.2–4.3 s | Export of the ~200 MB Node rootfs plus fast gzip (1.7 s). The fixture drops the package managers, headers and docs from the rootfs; the `node` binary is half of what remains. |
 | First snapshot dispatch | 7.2 s | Pull 1.0 s, gunzip 0.8 s, Podman import 3.3 s; the layer is pulled twice per lease ([#3152](https://github.com/TrogonStack/trogonai/issues/3152)). |
 | `zot_support` / `snapshot_roundtrip` gzip | 0.45 s | Their rootfs is Alpine (8 MB), not the Node rootfs, so default-level gzip is under 5% of a test. `snapshot_roundtrip` keeps the product's `gzip_tar` on purpose. |

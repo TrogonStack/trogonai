@@ -494,6 +494,13 @@ pub struct ConnectionPermissionWriter<B, R, O, S> {
     scope_administration: S,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Change {
+    Initialize,
+    DirectOwner,
+    Update,
+}
+
 impl<B, R, O, S> ConnectionPermissionWriter<B, R, O, S>
 where
     B: PolicySubjectBindingAuthority,
@@ -529,16 +536,87 @@ where
         command_id: CommandId,
         command: v1::InitializeConnectionPermission,
     ) -> Result<u64, ConnectionPermissionWriteError> {
+        self.create(actor, command_id, command, Change::Initialize).await
+    }
+
+    /// Direct owner action for an already registered agent without a permission
+    /// history. Provisioning must still go through initialize and cannot install
+    /// a personal delegation. NoStream makes concurrent first grants exclusive.
+    pub async fn delegate_personal_http(
+        &self,
+        actor: &AdminContext,
+        command_id: CommandId,
+        command: v1::SetConnectionPermission,
+    ) -> Result<u64, ConnectionPermissionWriteError> {
+        let [permit] = command.policy.permitted.as_slice() else {
+            return Err(ConnectionPermissionWriteError::MalformedPermitTarget);
+        };
+        let rules = &permit.ceiling.http_requests.rules;
+        if !matches!(command.subject.subject, Some(policy_subject::Subject::AgentId(_)))
+            || !matches!(permit_target(permit)?, PermitTarget::Connection(_))
+            || permit.modes.len() != 1
+            || permit.modes[0].as_known() != Some(ConnectionUseMode::HttpProxy)
+            || !permit.ceiling.scopes.is_empty()
+            || !permit.ceiling.mcp_tools.is_empty()
+            || rules.is_empty()
+            || rules.iter().any(|rule| {
+                rule.host != rules[0].host
+                    || rule.host.host.is_empty()
+                    || rule.host.port != 443
+                    || rule.host.host.contains('*')
+                    || rule.methods.is_empty()
+                    || rule
+                        .methods
+                        .iter()
+                        .any(|m| matches!(m.as_known(), None | Some(types::HttpMethod::Unspecified)))
+                    || !rule.path_prefix.starts_with('/')
+                    || rule.path_prefix.contains(['?', '#', '\\', '%'])
+                    || rule.path_prefix[1..]
+                        .split('/')
+                        .any(|part| matches!(part, "" | "." | ".."))
+            })
+        {
+            return Err(ConnectionPermissionWriteError::PersonalDelegationNotInstallable);
+        }
+        let direct_id = CommandId::derive(&command_id.as_uuid(), b"delegate-personal-http");
+        self.create(
+            actor,
+            direct_id,
+            v1::InitializeConnectionPermission {
+                subject: command.subject,
+                policy: command.policy,
+                resource_parent: command.resource_parent,
+                provisioning_id: None,
+            },
+            Change::DirectOwner,
+        )
+        .await
+    }
+
+    async fn create(
+        &self,
+        actor: &AdminContext,
+        command_id: CommandId,
+        command: v1::InitializeConnectionPermission,
+        origin: Change,
+    ) -> Result<u64, ConnectionPermissionWriteError> {
         let command = InitializeConnectionPermissionCommand::try_from(command)?;
         let subject = command.subject().clone();
         let stream_id = ConnectionPermissionStreamId::from_subject(&subject)?;
         self.authorize_subject(actor, &subject).await?;
-        if let Some(revision) = self.recover_command(&stream_id, command_id, &command, None).await? {
+        if origin == Change::Initialize
+            && let Some(revision) = self.recover_command(&stream_id, command_id, &command, None).await?
+        {
             return Ok(revision);
         }
         decide_event(&ConnectionPermissionWriteState::default(), &command)?;
-        self.authorize_policy_changes(actor, &subject, None, Some(command.policy()?), true)
+        self.authorize_policy_changes(actor, &subject, None, Some(command.policy()?), origin)
             .await?;
+        if origin == Change::DirectOwner
+            && let Some(revision) = self.recover_command(&stream_id, command_id, &command, None).await?
+        {
+            return Ok(revision);
+        }
         let scoped_command_id = self.scoped_command_id(command_id, &stream_id);
         match CommandExecution::new(&self.store, &command)
             .with_command_id(scoped_command_id)
@@ -586,7 +664,7 @@ where
         decide_event(&ConnectionPermissionWriteState(read.state.clone()), &command)?;
         let previous_policy = read.policy();
         let next_policy = command.policy()?;
-        self.authorize_policy_changes(actor, &subject, previous_policy, Some(next_policy), false)
+        self.authorize_policy_changes(actor, &subject, previous_policy, Some(next_policy), Change::Update)
             .await?;
         if read.stream_revision != expected_revision {
             return Err(ConnectionPermissionWriteError::RevisionConflict);
@@ -644,7 +722,7 @@ where
         }
         decide_event(&ConnectionPermissionWriteState(read.state.clone()), &command)?;
         let previous_policy = read.policy();
-        self.authorize_policy_changes(actor, &subject, previous_policy, None, false)
+        self.authorize_policy_changes(actor, &subject, previous_policy, None, Change::Update)
             .await?;
         if read.stream_revision != expected_revision {
             return Err(ConnectionPermissionWriteError::RevisionConflict);
@@ -710,7 +788,7 @@ where
         subject: &PolicySubject,
         previous: Option<&v1::ConnectionPermissionPolicy>,
         next: Option<&v1::ConnectionPermissionPolicy>,
-        initialization: bool,
+        change: Change,
     ) -> Result<(), ConnectionPermissionWriteError> {
         for target in changed_targets(previous, next)? {
             let operation = if next.is_some_and(|policy| policy_has_target(policy, &target)) {
@@ -722,8 +800,7 @@ where
                 .and_then(|policy| permit_for_target(policy, &target))
                 .or_else(|| previous.and_then(|policy| permit_for_target(policy, &target)))
                 .ok_or(ConnectionPermissionWriteError::MalformedPermitTarget)?;
-            self.authorize_target(actor, subject, permit, operation, initialization)
-                .await?;
+            self.authorize_target(actor, subject, permit, operation, change).await?;
         }
         Ok(())
     }
@@ -734,7 +811,7 @@ where
         subject: &PolicySubject,
         permit: &v1::ConnectionPermit,
         operation: OwnerAdministrationOperation,
-        initialization: bool,
+        change: Change,
     ) -> Result<(), ConnectionPermissionWriteError> {
         match permit_target(permit)? {
             PermitTarget::Connection(connection_id) => {
@@ -748,7 +825,7 @@ where
                 if facts.connection_id != connection_id {
                     return Err(ConnectionPermissionWriteError::ConnectionOwnerIdentityMismatch);
                 }
-                self.validate_owner(actor, subject, permit, &facts.authority, operation, initialization)?;
+                self.validate_owner(actor, subject, permit, &facts.authority, operation, change)?;
                 match self
                     .owner_administration
                     .authorize_owner(actor, &facts.authority, operation)
@@ -781,14 +858,16 @@ where
         permit: &v1::ConnectionPermit,
         authority: &ConnectionAuthority,
         operation: OwnerAdministrationOperation,
-        initialization: bool,
+        change: Change,
     ) -> Result<(), ConnectionPermissionWriteError> {
         let gateway = matches!(
             subject.subject,
             Some(policy_subject::Subject::Workload(role))
                 if role.as_known().and_then(crate::connection_permissions::workload_purpose) == Some(v1::WorkloadPurpose::ModelInference)
         );
-        if gateway && !matches!(authority.owner.owner, Some(types::connection_owner::Owner::Person(_))) {
+        if (gateway || change == Change::DirectOwner)
+            && !matches!(authority.owner.owner, Some(types::connection_owner::Owner::Person(_)))
+        {
             return Err(ConnectionPermissionWriteError::ConnectionOwnerMismatch);
         }
         match authority.owner.owner.as_ref() {
@@ -810,7 +889,7 @@ where
                 }
                 // A direct owner action may create the first inference permit.
                 // The Decider rejects provisioning IDs for every workload subject.
-                if initialization && !gateway {
+                if change == Change::Initialize && !gateway {
                     return Err(ConnectionPermissionWriteError::PersonalDelegationNotInstallable);
                 }
                 if operation == OwnerAdministrationOperation::Grant {

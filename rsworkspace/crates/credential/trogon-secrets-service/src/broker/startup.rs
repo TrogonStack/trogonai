@@ -417,6 +417,12 @@ pub enum BrokerStartupError {
     #[error("could not load the Key Custody workload JWT")]
     KeyCustodyWorkloadJwt(#[from] trogon_key_custody::data_plane::FileJwtAssertionError),
     #[cfg(feature = "connector-authority")]
+    #[error("gateway OAuth requires the credential broker to be enabled")]
+    GatewayBrokerDisabled,
+    #[cfg(feature = "connector-authority")]
+    #[error("could not prepare the public OAuth provider transport")]
+    OAuthTransport(#[source] crate::provider_grants::EgressError),
+    #[cfg(feature = "connector-authority")]
     #[error("native OAuth token material requires explicit OpenBao read and write child scopes")]
     MissingTokenSetChildScopes,
     #[cfg(feature = "connector-authority")]

@@ -51,6 +51,10 @@ fn assert_paired_calls(request: &Value) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_crash_during_a_tool_call_does_not_poison_fresh_native_resume_or_replay_effects() {
     const TEST: &str = "a_crash_during_a_tool_call_does_not_poison_fresh_native_resume_or_replay_effects";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -175,6 +179,10 @@ fn collect_hint_output(
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn plain_launch_points_at_the_crashed_session_without_resending_it() {
     const TEST: &str = "plain_launch_points_at_the_crashed_session_without_resending_it";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -232,6 +240,10 @@ fn plain_launch_points_at_the_crashed_session_without_resending_it() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn plain_launch_does_not_call_a_completed_session_interrupted() {
     const TEST: &str = "plain_launch_does_not_call_a_completed_session_interrupted";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -256,6 +268,10 @@ fn plain_launch_does_not_call_a_completed_session_interrupted() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn plain_launch_after_a_real_tool_crash_only_offers_guidance() {
     const TEST: &str = "plain_launch_after_a_real_tool_crash_only_offers_guidance";
     if pty_harness::acceptance_child_or_skip(TEST) {

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+#MISE description="Assign or withdraw a local worker's access to a specific saved ChatGPT connection"
+set -euo pipefail
+
+if [[ $# -lt 2 || $# -gt 4 || ! "$1" =~ ^worker-[abc]$ ]]; then
+  echo 'Usage: mise run provider-demo:service <worker-a|worker-b|worker-c> <personal|work> models|responses|both [model]' >&2
+  echo '       mise run provider-demo:service <worker-a|worker-b|worker-c> off' >&2
+  exit 2
+fi
+
+demo="$MISE_PROJECT_ROOT/devops/docker/compose/provider-demo"
+status="$(docker compose -f "$demo/compose.yaml" exec -T backend node --input-type=module - service "$@" < "$demo/owner.mjs")"
+case "$status" in
+  204) echo 'Worker policy saved.' ;;
+  409) echo 'No saved connection for this account.' >&2; exit 1 ;;
+  *) echo 'Unable to update service access. Check the registered worker, operation and model.' >&2; exit 1 ;;
+esac

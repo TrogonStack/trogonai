@@ -142,6 +142,15 @@ impl std::fmt::Debug for RelayTlsConfig {
 }
 
 impl RelayTlsConfig {
+    /// A loopback fixture can hold its ephemeral TLS key entirely in memory.
+    #[cfg(feature = "test-support")]
+    pub fn for_fixture(mut config: rustls::ServerConfig) -> Self {
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        Self {
+            server: Arc::new(config),
+        }
+    }
+
     /// Loads the certificate chain and key, and optionally requires callers to
     /// present a certificate chaining to the configured anchors.
     pub fn from_pem_files(files: &RelayTlsFiles) -> Result<Self, TlsConfigError> {

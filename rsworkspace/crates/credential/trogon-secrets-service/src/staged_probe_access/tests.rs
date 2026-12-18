@@ -874,6 +874,7 @@ async fn token_set_material_uses_the_staged_locator_and_ksm_opener() {
             refresh_token: None,
             access_expiry,
             refresh_token_expires_at: None,
+            earliest_refresh_at: None,
             granted_scope: None,
             bundle_generation: STAGED_PROBE_BUNDLE_GENERATION,
             operation_id: "operation-1".to_owned(),

@@ -15,6 +15,7 @@ pub(super) const CAPSULE_REF_LEN: usize = 43;
 pub const DEFAULT_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(15);
 pub(super) const MAX_QUERY_LEN: usize = 8 * 1024;
 pub(super) const MAX_STATE_LEN: usize = 4096;
+pub(super) const MAX_CLIENT_ID_LEN: usize = 256;
 pub(super) const MAX_CODE_LEN: usize = 4096;
 pub(super) const MAX_ERROR_LEN: usize = 256;
 pub(super) const MAX_ISSUER_LEN: usize = 2048;

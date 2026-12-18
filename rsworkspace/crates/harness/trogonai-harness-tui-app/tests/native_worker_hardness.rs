@@ -96,6 +96,10 @@ fn managed_registry(profile: &Profile) -> Option<Value> {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_fresh_native_resume_registers_a_remembered_tool_before_its_first_call() {
     const TEST: &str = "a_fresh_native_resume_registers_a_remembered_tool_before_its_first_call";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -432,6 +436,10 @@ impl Drop for FirstReplyDelay {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_native_parent_observes_a_child_failure_and_can_finish_its_turn() {
     const TEST: &str = "a_native_parent_observes_a_child_failure_and_can_finish_its_turn";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -441,6 +449,10 @@ fn a_native_parent_observes_a_child_failure_and_can_finish_its_turn() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn parent_child_failure_observation_waits_for_a_valid_first_reply() {
     const TEST: &str = "parent_child_failure_observation_waits_for_a_valid_first_reply";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -499,6 +511,10 @@ fn child_failure_observation_case(test: &str, first_reply: FirstReply) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn cancelling_a_native_child_publishes_its_terminal_state_and_releases_the_parent() {
     const TEST: &str = "cancelling_a_native_child_publishes_its_terminal_state_and_releases_the_parent";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -558,6 +574,10 @@ fn cancelling_a_native_child_publishes_its_terminal_state_and_releases_the_paren
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_native_parent_reopen_recovers_a_child_interrupted_by_a_process_crash() {
     const TEST: &str = "a_native_parent_reopen_recovers_a_child_interrupted_by_a_process_crash";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -648,6 +668,10 @@ fn a_native_parent_reopen_recovers_a_child_interrupted_by_a_process_crash() {
         std_env_access,
         reason = "A test re-executes its own binary to run the shepherd half, and the parent marks that child through its process environment, so the marker can only be read from the real environment."
     )
+)]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
 )]
 fn failed_acceptance_retains_real_shepherd_panic_stderr() {
     const TEST: &str = "failed_acceptance_retains_real_shepherd_panic_stderr";

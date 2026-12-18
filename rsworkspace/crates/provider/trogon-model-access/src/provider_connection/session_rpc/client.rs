@@ -4,11 +4,14 @@ mod events;
 mod input;
 mod native;
 mod native_input;
+pub use native_input::native_responses_model;
 mod observe;
 mod standalone;
 
 use super::*;
-use crate::provider_connection::validation::session::{NativeReply, NativeRequest, NativeTarget};
+use crate::provider_connection::validation::session::{
+    NativeReply, NativeRequest, NativeTarget, oauth::PersonalProtocol,
+};
 use axum::{
     Json, Router,
     body::to_bytes,
@@ -17,7 +20,7 @@ use axum::{
     response::{IntoResponse, Response as HttpResponse},
     routing::post,
 };
-use constants::{COUNT, MAX_READERS, MESSAGES, READ_LIMIT, READ_TIMEOUT, REQUEST_TIMEOUT};
+use constants::{COUNT, MAX_READERS, MESSAGES, READ_LIMIT, READ_TIMEOUT, REQUEST_TIMEOUT, RESPONSES};
 use input::Selection;
 use observe::Observed;
 use std::net::Ipv4Addr;
@@ -55,6 +58,7 @@ enum Mode {
 
 struct Identity {
     mode: Mode,
+    standalone: Option<(PersonalProtocol, String)>,
     caller: Caller,
     digest: [u8; 32],
     expires: Instant,
@@ -81,6 +85,7 @@ impl MessagesEndpoint {
             listener,
             identity: Identity {
                 mode: Mode::Native,
+                standalone: None,
                 caller,
                 digest: bearer_sha256,
                 expires,
@@ -112,12 +117,15 @@ impl MessagesEndpoint {
             turns,
             identity: self.identity,
         });
-        let router = Router::new()
-            .route("/api/hello", axum::routing::head(|| async { StatusCode::NO_CONTENT }))
-            .route(MESSAGES, post(handle::<W, L>))
-            .route(COUNT, post(handle::<W, L>))
-            .with_state(state);
-        (self.listener, router)
+        let router = Router::new().route("/api/hello", axum::routing::head(|| async { StatusCode::NO_CONTENT }));
+        let router = if matches!(state.identity.standalone, Some((PersonalProtocol::Responses, _))) {
+            router.route(RESPONSES, post(handle::<W, L>))
+        } else {
+            router
+                .route(MESSAGES, post(handle::<W, L>))
+                .route(COUNT, post(handle::<W, L>))
+        };
+        (self.listener, router.with_state(state))
     }
 }
 
@@ -225,6 +233,13 @@ impl<W: Account, L: SessionAdmissionLease + 'static> Client<W, L> {
         let auth = &self.identity;
         if auth.expires <= Instant::now() || !input::authenticated(&parts.headers, &auth.digest) {
             return Err(StatusCode::UNAUTHORIZED);
+        }
+        const PIN: &str = "x-trogonai-connection-sha256";
+        if parts.headers.contains_key(PIN) {
+            let (_, expected) = auth.standalone.as_ref().ok_or(StatusCode::FORBIDDEN)?;
+            if input::one(&parts.headers, PIN) != Some(expected.as_str()) {
+                return Err(StatusCode::FORBIDDEN);
+            }
         }
         if auth.mode == Mode::Native {
             return self.forward(parts, body).await;

@@ -3,6 +3,8 @@
 //! A terminal opened through the platform's sandboxing backend, so the
 //! pseudo-terminal survives whatever that backend does to the payload.
 
+mod support;
+
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -97,7 +99,7 @@ fn backend() -> Option<Arc<dyn IsolationBackend>> {
 
 #[cfg(target_os = "linux")]
 fn backend() -> Option<Arc<dyn IsolationBackend>> {
-    let bwrap = which::which("bwrap").ok()?;
+    let bwrap = support::bwrap()?;
     Some(Arc::new(
         trogon_sandbox_subprocess_worker::isolation::BubblewrapBackend::new(bwrap),
     ))

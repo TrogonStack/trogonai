@@ -815,3 +815,9 @@ pub(crate) const HISTORY_TRIM_HEADROOM_DIVISOR: usize = 4;
 /// it, because `+` is not a byte a `SessionId` allows, so the sessions directory never confuses
 /// the two; `doctor` sweeps what a start that died left under it.
 pub(crate) const STAGED_SESSION_PREFIX: &str = "creating+";
+
+/// The lock, beside the sessions, a start holds from before it makes its staging directory until
+/// it has taken that directory's own lock. `doctor` holds it too while it judges staging
+/// directories, so a staging directory with no lock in it is never one a live start is still
+/// making. The `+` keeps it from ever being read as a session id.
+pub(crate) const STAGED_SESSION_LOCK: &str = "staging+sessions.lock";

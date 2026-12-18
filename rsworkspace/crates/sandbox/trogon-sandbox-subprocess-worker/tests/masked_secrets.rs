@@ -82,7 +82,7 @@ os.rename("/workspace/report.json.tmp", "/workspace/report.json")
 "#;
 
 fn tools_available() -> bool {
-    ["bwrap", "bash"].iter().all(|tool| which::which(tool).is_ok())
+    support::bwrap().is_some() && which::which("bash").is_ok()
 }
 
 struct TestPki {
