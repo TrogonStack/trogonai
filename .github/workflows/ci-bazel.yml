@@ -298,7 +298,10 @@ jobs:
       # rewrites must run under some test. It runs after the report so a
       # failure still posts the comment. The whole-workspace comparison
       # above cannot gate, because consecutive main runs already disagree by a
-      # few missed lines in files no commit between them touched (#3025).
+      # few missed lines in files no commit between them touched (#3025), so
+      # the step fails only when one unchanged file loses more covered lines
+      # against main's stored report than that noise reaches (#3029). It also
+      # warns about changed Rust files the report does not contain.
       # The rust:coverage-baseline-reset label turns failures into warnings.
       - name: Gate changed lines
         if: ${{ github.event_name == 'pull_request' }}
