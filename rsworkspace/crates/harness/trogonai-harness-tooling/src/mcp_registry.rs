@@ -4,7 +4,8 @@
 //! not selected that tool yet" are different things to tell a model that is
 //! about to try again, and only the second one has a next move behind it.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::UNIX_EPOCH;
 
 use async_trait::async_trait;
 use serde::Serialize;
@@ -13,6 +14,7 @@ use trogonai_harness_contracts::{
     CallPresentation, ExecutionFailure, PermissionTarget, Tool, ToolContext, ToolError, ToolObservations, ToolOutcome,
     ToolRisk, ToolSpec, TurnEnding,
 };
+use trogonai_harness_host::Clock;
 use trogonai_harness_mcp::call_result::CallStatus;
 use trogonai_harness_mcp::runtime::{
     Access, CallMeta, DynamicToolCaller, RuntimeError, is_advertised_dynamic_tool_name,
@@ -80,11 +82,41 @@ fn empty_object_schema() -> serde_json::Value {
     .expect("an object schema of fixed strings always serializes")
 }
 
+/// Names one run of this process, so a key can tell it from the run before a restart.
+///
+/// A session with no journal numbers its turns from a per-process counter, so a restart that
+/// keeps the session id starts them again from the beginning and a turn and call id repeat.
+/// This is what stays different across that restart; it is the same for the life of the
+/// process, so a call that is dispatched twice within one run keeps its key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestartNonce(u64);
+
+impl RestartNonce {
+    /// A nonce with this value, for a caller that names a run itself.
+    #[must_use]
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    /// The nonce of this process, fixed by the first time `clock` is read for it.
+    #[must_use]
+    pub fn of_process(clock: &dyn Clock) -> Self {
+        static PROCESS: OnceLock<u64> = OnceLock::new();
+        Self(*PROCESS.get_or_init(|| {
+            clock
+                .now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |elapsed| u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX))
+        }))
+    }
+}
+
 /// One dynamic MCP tool, standing in front of the runtime that runs it.
 pub struct DynamicMcpTool {
     spec: ToolSpec,
     caller: Arc<dyn DynamicToolCaller>,
     turn: Option<TurnId>,
+    restart: Option<RestartNonce>,
 }
 
 impl DynamicMcpTool {
@@ -102,6 +134,7 @@ impl DynamicMcpTool {
             },
             caller,
             turn: None,
+            restart: None,
         }
     }
 
@@ -114,6 +147,18 @@ impl DynamicMcpTool {
     #[must_use]
     pub const fn in_turn(mut self, turn: Option<TurnId>) -> Self {
         self.turn = turn;
+        self
+    }
+
+    /// The same tool, for a session whose turn ids do not survive a restart.
+    ///
+    /// Without a journal the turn id comes from a counter that starts over with the
+    /// process, so the key also names the run. A session with a journal keeps its turn
+    /// and call ids across a restart and a recovery has to keep its key, so it passes
+    /// `None`.
+    #[must_use]
+    pub const fn across_restarts(mut self, restart: Option<RestartNonce>) -> Self {
+        self.restart = restart;
         self
     }
 }
@@ -156,8 +201,9 @@ impl Tool for DynamicMcpTool {
 /// the key. It stays the same when the journal reruns the call after a
 /// restart, because the rerun keeps its turn and call id; it differs between
 /// sessions whose models reuse a call id, and it does not tell a third-party
-/// server the session id.
-fn idempotency_key(context: &ToolContext, turn: Option<TurnId>) -> String {
+/// server the session id. A session with no journal also puts the run in the
+/// key, because its turn numbers start over after a restart.
+fn idempotency_key(context: &ToolContext, turn: Option<TurnId>, restart: Option<RestartNonce>) -> String {
     let mut hasher = ContentHasher::new();
     hasher.update(b"trogonai.mcp.idempotency-key.v2\0");
     hasher.update(context.session_id.as_str().as_bytes());
@@ -168,6 +214,10 @@ fn idempotency_key(context: &ToolContext, turn: Option<TurnId>) -> String {
     }
     hasher.update(b"\0");
     hasher.update(context.call_id.as_str().as_bytes());
+    if let Some(RestartNonce(run)) = restart {
+        hasher.update(b"\0run\0");
+        hasher.update(run.to_string().as_bytes());
+    }
     hasher.finish().to_string()
 }
 
@@ -188,7 +238,7 @@ impl DynamicMcpTool {
         // turn's trace when it is traced itself, and so it can recognise a
         // rerun of the same call.
         let traceparent = context.trace_parent.map(|span| span.traceparent());
-        let idempotency_key = idempotency_key(context, self.turn);
+        let idempotency_key = idempotency_key(context, self.turn, self.restart);
         let answer = self
             .caller
             .call_with_meta(

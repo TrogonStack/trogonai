@@ -132,6 +132,20 @@ pub struct ToolMachine<'a> {
     pub subagent: Option<NonZeroU64>,
 }
 
+impl ToolMachine<'_> {
+    /// What keeps an MCP call's idempotency key from repeating after a restart, when this
+    /// session has no journal to keep its turn ids stable.
+    ///
+    /// A session with a journal keeps its turn and call ids across a restart, so a recovery's
+    /// rerun must keep its key and gets none. Without one the turn id comes from a
+    /// per-process counter that starts over, and the run goes into the key.
+    pub(crate) fn restart_nonce(&self) -> Option<trogonai_harness_tooling::mcp_registry::RestartNonce> {
+        self.script_replay
+            .is_none()
+            .then(|| trogonai_harness_tooling::mcp_registry::RestartNonce::of_process(self.clock))
+    }
+}
+
 /// What the model is told about a call that names something registered here.
 ///
 /// A dynamic MCP tool the model selected is checked against `machine.admission`, the same
@@ -421,7 +435,7 @@ async fn execute_resolved_call(
             }
         },
         DispatchPrelude::RegisteredDynamic(tool) => {
-            let tool = tool.in_turn(turn);
+            let tool = tool.in_turn(turn).across_restarts(machine.restart_nonce());
             match dispatch_dynamic(machine.dispatcher, call, machine.context, tool, access, invocation).await {
                 Some(outcome) => execution_result_from_dispatch(outcome),
                 None => ToolExecutionResult::failure(unsupported_tool_message(call.name.as_str())),

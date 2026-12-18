@@ -398,3 +398,45 @@ fn a_call_with_no_known_turn_is_not_confused_with_one_in_turn_zero() {
     let keys = keys_of(&remembering);
     assert_ne!(keys[0], keys[1]);
 }
+
+/// The key one call of session `s1` in turn 7 reaches its server with, from a process named `run`.
+fn key_from_run(run: Option<super::RestartNonce>) -> String {
+    let remembering = Arc::new(Remembering::default());
+    let shared: Arc<dyn DynamicToolCaller> = remembering.clone();
+    let context = context().for_call(ToolCallId::new("call_0").expect("static call id"));
+    block_on(
+        tool_for(&shared)
+            .in_turn(Some(TurnId::new(7)))
+            .across_restarts(run)
+            .call(serde_json::json!({}), &context),
+    )
+    .expect("the call succeeds");
+    keys_of(&remembering).remove(0)
+}
+
+#[test]
+fn two_runs_of_a_session_with_no_journal_get_distinct_keys_for_the_same_turn_and_call() {
+    // A restart numbers the turns again from the start, so turn 7 and `call_0` come round twice.
+    let before = key_from_run(Some(super::RestartNonce::new(1)));
+    let after = key_from_run(Some(super::RestartNonce::new(2)));
+
+    assert_ne!(before, after, "a call after a restart is not a retry of one before it");
+    assert_eq!(
+        before,
+        key_from_run(Some(super::RestartNonce::new(1))),
+        "within one run a call keeps its key"
+    );
+}
+
+#[test]
+fn a_journaled_recovery_keeps_its_key_across_a_restart() {
+    // A journal keeps the turn and call ids, so the rerun after a restart is the same call; it
+    // names no run, and its key is the one it had before the nonce existed.
+    let tool_without_nonce = key_from_run(None);
+    assert_eq!(tool_without_nonce, key_from_run(None));
+    assert_ne!(
+        tool_without_nonce,
+        key_from_run(Some(super::RestartNonce::new(1))),
+        "a nonce is what tells an unjournaled run apart"
+    );
+}
