@@ -34,7 +34,9 @@ use trogonai_harness_config::context_limits::Limits;
 use trogonai_harness_config::{ConfigPaths, ConfigSource, OpenMode, PathsError, Store, StoreError, StoreHost};
 use trogonai_harness_contracts::permission::PermissionMode;
 use trogonai_harness_contracts::provider::{StreamProvider, ToolChoice};
-use trogonai_harness_contracts::{ExecutionAdmission, ExecutionPolicyDisposition, ExecutionTerminal, OperationId};
+use trogonai_harness_contracts::{
+    ExecutionAdmission, ExecutionPolicy, ExecutionPolicyDisposition, ExecutionTerminal, OperationId,
+};
 use trogonai_harness_gateway::model_catalog::{CatalogEntry, CatalogOutcome};
 use trogonai_harness_gateway::{
     CatalogCapabilities, CatalogLoader, CatalogRequest, CatalogView, FailureCategory, capabilities::Cancelled,
@@ -3216,11 +3218,20 @@ pub(crate) async fn start_prompt<Transport: 'static>(
     // The images are snapshotted once, here, before the operation is admitted
     // and the input journaled: a refusal binds no operation and journals
     // nothing, so the same request id and operation can be sent again and run.
-    // A prompt that arrives while a turn runs is never run, and its images
-    // could take the running turn's snapshot names, so it snapshots none.
-    if state.active_prompt.is_none()
-        && let Err(failure) = crate::prompt::image_capture::capture_prompt_images(&handles, &mut input).await
-    {
+    // A prompt that will be answered without a turn snapshots none: one that
+    // arrives while a turn runs could take the running turn's snapshot names,
+    // and a retry of a finished, running or conflicting operation would write
+    // its snapshots only to discard them (names a first attempt kept included).
+    // `would_run` binds nothing, and `admit` follows with nothing awaited in
+    // between, so a skip cannot go stale.
+    let captures = state.active_prompt.is_none()
+        && operation.as_ref().is_none_or(|operation| {
+            handles
+                .session
+                .execution_policy
+                .would_run(&operation.id, operation.fingerprint)
+        });
+    if captures && let Err(failure) = crate::prompt::image_capture::capture_prompt_images(&handles, &mut input).await {
         return write_error(state, msg, error_code::INVALID_PARAMS, failure.to_string());
     }
     if let Some(operation) = &operation
@@ -3229,6 +3240,10 @@ pub(crate) async fn start_prompt<Transport: 'static>(
         input.discard_unretained_snapshots().await;
         return answered;
     }
+    debug_assert!(
+        captures || input.pending_images.is_empty(),
+        "an admitted turn has its images captured"
+    );
     if let Some(id) = journal_input_id {
         let params = msg.params.clone().unwrap_or(serde_json::Value::Null);
         if let Err(error) = handles.session.journal.begin(&id, &params).await {

@@ -70,3 +70,38 @@ fn a_remembered_operation_replays_its_answer_and_one_without_an_answer_resumes()
         "the oldest beyond the limit is forgotten"
     );
 }
+
+#[test]
+fn would_run_agrees_with_admit_without_claiming() {
+    let policy = MemoryExecutionPolicy::default();
+    let id = OperationId::new("r-turn").expect("id");
+    let fingerprint = ContentHash::of(b"prompt");
+    let other = ContentHash::of(b"other");
+    let runs = |admission: &Result<ExecutionAdmission, _>| {
+        matches!(admission, Ok(ExecutionAdmission::Execute | ExecutionAdmission::Resume))
+    };
+
+    // Asking binds nothing: an unknown operation still executes after it.
+    assert!(policy.would_run(&id, fingerprint));
+    assert!(policy.would_run(&id, fingerprint));
+    let admission = block_on(policy.admit(&id, fingerprint));
+    assert_eq!(admission, Ok(ExecutionAdmission::Execute));
+
+    // Running, then bound to other input.
+    assert!(!policy.would_run(&id, fingerprint));
+    assert!(!runs(&block_on(policy.admit(&id, fingerprint))));
+    assert!(!policy.would_run(&id, other));
+    assert!(!runs(&block_on(policy.admit(&id, other))));
+
+    // Released: it resumes, and asking did not claim it.
+    block_on(policy.release(&id));
+    assert!(policy.would_run(&id, fingerprint));
+    assert!(policy.would_run(&id, fingerprint));
+    assert!(runs(&block_on(policy.admit(&id, fingerprint))));
+
+    // Finished.
+    block_on(policy.complete(&id, fingerprint, ExecutionTerminal::Result(serde_json::json!({})))).expect("complete");
+    assert!(!policy.would_run(&id, fingerprint));
+    assert!(!runs(&block_on(policy.admit(&id, fingerprint))));
+    assert!(!policy.would_run(&id, other));
+}
