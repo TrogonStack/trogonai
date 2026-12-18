@@ -224,6 +224,59 @@ fn gzip_fast(raw_tar: &[u8]) -> anyhow::Result<Vec<u8>> {
     encoder.finish().context("finish the snapshot rootfs gzip")
 }
 
+/// Paths the fixture's commands never run: the Node image's package managers, headers, docs and locale data. Dropping
+/// them shrinks the rootfs the worker pulls, gunzips and imports, which is where the first snapshot dispatch spends
+/// its time. The `node` binary and the base libraries stay.
+const PRUNED_PREFIXES: [&str; 8] = [
+    "usr/local/lib/node_modules/",
+    "usr/local/include/",
+    "usr/local/share/",
+    "opt/",
+    "usr/share/doc/",
+    "usr/share/man/",
+    "usr/share/info/",
+    "usr/share/locale/",
+];
+
+fn is_pruned(path: &std::path::Path) -> bool {
+    let path = path.to_string_lossy();
+    let path = path.trim_start_matches("./");
+    PRUNED_PREFIXES.iter().any(|prefix| path.starts_with(prefix))
+}
+
+/// Copies `raw_tar` without the [`PRUNED_PREFIXES`] entries. The exported rootfs holds regular files, directories
+/// and symlinks; a hard link to a dropped entry would break the import, so it fails here instead.
+fn prune_rootfs(raw_tar: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let mut archive = tar::Archive::new(raw_tar);
+    let mut builder = tar::Builder::new(Vec::with_capacity(raw_tar.len()));
+    for entry in archive.entries().context("read the snapshot rootfs entries")? {
+        let mut entry = entry.context("read a snapshot rootfs entry")?;
+        let path = entry.path().context("snapshot rootfs entry path")?.into_owned();
+        if is_pruned(&path) {
+            continue;
+        }
+        let mut header = entry.header().clone();
+        let kind = header.entry_type();
+        if kind.is_hard_link() {
+            let target = entry.link_name().context("snapshot rootfs link name")?;
+            let target = target.context("snapshot rootfs hard link without a target")?;
+            ensure!(
+                !is_pruned(&target),
+                "a kept entry hard-links the pruned {}",
+                target.display()
+            );
+            builder.append_link(&mut header, &path, &target)?;
+        } else if kind.is_symlink() {
+            let target = entry.link_name().context("snapshot rootfs link name")?;
+            let target = target.context("snapshot rootfs symlink without a target")?;
+            builder.append_link(&mut header, &path, &target)?;
+        } else {
+            builder.append_data(&mut header, &path, &mut entry)?;
+        }
+    }
+    builder.into_inner().context("finish the pruned snapshot rootfs")
+}
+
 impl SnapshotFixture {
     pub async fn prepare(docker: &Docker, native: &mut Native, owner: &str) -> anyhow::Result<Self> {
         let base_id = crate::image_support::ensure_image(docker, IMAGE)
@@ -302,7 +355,7 @@ impl SnapshotFixture {
             native.absent(&created.id).await?,
             "exact snapshot source native absence unconfirmed"
         );
-        let compressed = tokio::task::spawn_blocking(move || gzip_fast(&raw)).await??;
+        let compressed = tokio::task::spawn_blocking(move || gzip_fast(&prune_rootfs(&raw)?)).await??;
         ensure!(
             compressed.len() <= COMPRESSED_BOUND,
             "snapshot compressed rootfs exceeds fixture bound"
