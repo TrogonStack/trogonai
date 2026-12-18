@@ -2402,6 +2402,10 @@ impl Drop for NativeWorkerFixtureGuard<'_, '_> {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn native_runtime_composition_owns_a_worker_and_forwards_queued_prompts() {
     let clock = Arc::new(FixedClock::new());
     let catalog_probe = Arc::new(CatalogProbe::default());

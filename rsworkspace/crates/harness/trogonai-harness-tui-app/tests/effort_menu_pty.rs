@@ -635,6 +635,10 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn public_model_selection_reaches_next_request_and_preserves_held_request() {
     if !tmux_runs() {
         return;
@@ -719,6 +723,10 @@ fn shell_argument(value: &str) -> String {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_failed_effort_pane_retains_startup_stderr_scrollback_and_profile() {
     if !tmux_runs() {
         return;
@@ -814,6 +822,10 @@ fn a_failed_effort_pane_retains_startup_stderr_scrollback_and_profile() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn effort_changes_only_depth_persists_and_reloads_through_the_native_profile() {
     if !tmux_runs() {
         return;
@@ -869,6 +881,10 @@ fn effort_changes_only_depth_persists_and_reloads_through_the_native_profile() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn effort_completion_filters_current_model_wraps_and_commits_with_tab_and_enter() {
     if !tmux_runs() {
         return;
@@ -913,6 +929,10 @@ fn effort_completion_filters_current_model_wraps_and_commits_with_tab_and_enter(
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn filtered_effort_enter_and_tab_follow_the_visible_highlight_instead_of_the_exact_query() {
     if !tmux_runs() {
         return;
@@ -1001,6 +1021,10 @@ fn filtered_effort_enter_and_tab_follow_the_visible_highlight_instead_of_the_exa
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn inline_effort_relinquishes_removed_empty_and_altered_command_drafts() {
     if !tmux_runs() {
         return;
@@ -1064,6 +1088,10 @@ fn inline_effort_relinquishes_removed_empty_and_altered_command_drafts() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn busy_effort_changes_apply_next_turn_and_escape_closes_only_the_picker() {
     if !tmux_runs() {
         return;
@@ -1095,6 +1123,10 @@ fn busy_effort_changes_apply_next_turn_and_escape_closes_only_the_picker() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn effort_menu_resizes_keeps_the_transcript_tail_and_printable_edits_dismiss_it() {
     if !tmux_runs() {
         return;
@@ -1138,6 +1170,10 @@ fn effort_menu_resizes_keeps_the_transcript_tail_and_printable_edits_dismiss_it(
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn loading_unavailable_and_no_levels_never_change_effort_or_open_a_menu() {
     if !tmux_runs() {
         return;
@@ -1171,6 +1207,10 @@ fn loading_unavailable_and_no_levels_never_change_effort_or_open_a_menu() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn native_questions_and_approvals_keep_input_ownership_over_an_open_effort_menu() {
     if !tmux_runs() {
         return;
