@@ -81,7 +81,9 @@ impl NamedLease {
         let reply = tokio::time::timeout(REPLY_LIMIT, replies.next())
             .await
             .with_context(|| {
-                format!("no run_command reply within {REPLY_LIMIT:?} after the handler returned, launch_key={launch_key:?}")
+                format!(
+                    "no run_command reply within {REPLY_LIMIT:?} after the handler returned, launch_key={launch_key:?}"
+                )
             })?
             .with_context(|| format!("named launch reply subscription closed, launch_key={launch_key:?}"))?;
         Ok(serde_json::from_slice(&reply.payload)?)
