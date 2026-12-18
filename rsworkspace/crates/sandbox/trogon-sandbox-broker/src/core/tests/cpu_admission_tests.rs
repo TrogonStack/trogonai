@@ -234,6 +234,15 @@ struct AdmissionBus;
 #[async_trait::async_trait]
 impl crate::bus::BrokerBus for AdmissionBus {
     async fn request(&self, _subject: &str, payload: Bytes) -> anyhow::Result<Bytes> {
+        if let Ok(cleanup) = serde_json::from_slice::<trogon_sandbox_contract::ProviderCleanupRequest>(&payload) {
+            return Ok(
+                serde_json::to_vec(&trogon_sandbox_contract::ProviderCleanupResponse::Cleaned {
+                    identity: cleanup.identity,
+                    intent: cleanup.intent,
+                })?
+                .into(),
+            );
+        }
         let dispatch: trogon_sandbox_contract::ProviderDispatchPayload = serde_json::from_slice(&payload)?;
         let target = dispatch
             .target
@@ -338,6 +347,46 @@ async fn broker_restart_without_active_projection_does_not_invent_cpu_enforcemen
             .get_attempt(&request.tenant, &request.idempotency_key)
             .await?,
         Some(record)
+    );
+    Ok(())
+}
+
+/// A strict cpu requirement sends a provider that is never targeted by
+/// preference to a targeted worker. The create reserves its quota before
+/// that pick, so the targeted attempt must not charge it a second time.
+#[tokio::test]
+async fn strict_cpu_targeted_pick_of_an_untargeted_provider_charges_quota_once() -> TestResult {
+    let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+    let mut request = make_request(vec![ProviderKind::Mock])?;
+    strict(&mut request);
+    let mut profile = default_capability_profile();
+    profile.provider = ProviderKind::Mock;
+    profile.resources.enforces_cpu_time_limit = CapabilitySupport::Supported;
+    let mut heartbeat = worker_heartbeat("strict-owner", ProviderKind::Mock, profile)?;
+    heartbeat.dispatch_protocol = trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1;
+    heartbeat.supports_lease_epoch = CapabilitySupport::Supported;
+    registry.inject(heartbeat).await;
+    let mut core = make_core_with_registry(mock_provider_response()?, registry, true)?;
+    core.bus = Arc::new(AdmissionBus);
+
+    let response = core.handle_lease_request(request.clone()).await;
+    let LeaseResponse::Granted(grant) = response else {
+        return Err(format!("strict create failed: {response:?}").into());
+    };
+    let record = core.active_leases.get(&grant.lease_id).await?.ok_or("record missing")?;
+    assert_eq!(record.worker_id.as_ref().map(WorkerId::as_str), Some("strict-owner"));
+    assert_eq!(
+        quota_usage(&core, &request.tenant).await?,
+        (request.spec.cpu_seconds().get(), 1),
+        "one create holds one reservation"
+    );
+
+    core.release_lease(grant.lease_id, CancelIntent::Release, LeaseReleasedReason::Cancelled)
+        .await?;
+    assert_eq!(
+        quota_usage(&core, &request.tenant).await?,
+        (0, 0),
+        "release frees all of it"
     );
     Ok(())
 }
