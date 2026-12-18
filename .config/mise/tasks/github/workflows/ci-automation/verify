@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-#MISE description="Validate CI selection, container artifact helpers, and mise task shell syntax, which Bazel does not run"
+#MISE description="Validate CI selection, container artifact helpers, Rust mise task tests, and mise task shell syntax, which Bazel does not run"
+#MISE depends=["check:rust-lib"]
 set -euo pipefail
 
 cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
