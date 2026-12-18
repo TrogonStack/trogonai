@@ -169,19 +169,51 @@ else:
         self.assertIsNone(result.comparison)
         self.no_writes(result)
 
-    def test_new_misses_above_threshold_fail_and_publish_only_in_separate_task(self):
+    def test_uncovered_changed_lines_fail_and_publish_only_in_separate_task(self):
         result = self.invoke()
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIsNotNone(result.comparison, result.stderr)
         self.assertFalse(result.comparison['policy_passed'])
         self.assertEqual(result.comparison['current'], {'statements': 100, 'misses': 4})
+        self.assertEqual(result.comparison['changed'], {'statements': 100, 'uncovered': 4,
+                                                        'lines': [['rsworkspace/src/lib.rs', n] for n in range(1, 5)]})
         self.no_writes(result)
         published = self.invoke('publish', comparison=result.comparison)
         self.assertEqual(published.returncode, 0, published.stderr)
         body = json.loads((self.root / 'request.json').read_text())['body']
+        self.assertIn('96 of 100 changed statements are covered', body)
+        self.assertIn('<code>rsworkspace/src/lib.rs:4</code>', body)
         self.assertIn('96.00000000%', body)
+        self.assertIn('shown, not enforced', body)
         self.assertIn(self.head, body)
         self.assertIn('FAIL', body)
+
+    def test_uncovered_list_is_bounded_but_counts_every_line(self):
+        self.archive(misses=60)
+        result = self.invoke()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.comparison['changed']['uncovered'], 60)
+        self.assertEqual(len(result.comparison['changed']['lines']), 50)
+        published = self.invoke('publish', comparison=result.comparison)
+        self.assertEqual(published.returncode, 0, published.stderr)
+        self.assertIn('and 10 more', json.loads((self.root / 'request.json').read_text())['body'])
+
+    def test_noise_in_untouched_files_and_low_workspace_coverage_do_not_fail(self):
+        # The change covers every line it touches; an untouched file gains
+        # misses and the workspace sits far below 95%, as main does (#3028).
+        self.baseline(self.aggregate_xml(0, 10))
+        self.archive(files={'coverage-bazel.xml': self.aggregate_xml(0, 30), 'coverage-context.json': json.dumps(self.context)})
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.comparison['policy_passed'])
+        self.assertEqual(result.comparison['diff_status'], 2)
+        self.assertEqual(result.comparison['current'], {'statements': 200, 'misses': 30})
+        self.assertEqual(result.comparison['changed'], {'statements': 100, 'uncovered': 0, 'lines': []})
+        published = self.invoke('publish', comparison=result.comparison)
+        self.assertEqual(published.returncode, 0, published.stderr)
+        body = json.loads((self.root / 'request.json').read_text())['body']
+        self.assertIn('PASS', body)
+        self.assertIn('85.00000000%', body)
 
     def test_covered_change_passes_without_remote_writes(self):
         self.archive(misses=0)
@@ -202,10 +234,12 @@ else:
         result.calls = json.loads((self.root / 'calls.json').read_text())
         return result
 
-    def test_original_fork_cli_gates_new_misses_and_accepts_a_covered_change(self):
+    def test_original_fork_cli_gates_changed_lines_and_accepts_a_covered_change(self):
         regression = self.local_gate()
         self.assertEqual(regression.returncode, 1, regression.stderr)
-        self.assertIn('FAIL', (self.root / 'summary').read_text())
+        summary = (self.root / 'summary').read_text()
+        self.assertIn('FAIL', summary)
+        self.assertIn('rsworkspace/src/lib.rs:1', summary)
         self.no_writes(regression)
         covered = self.local_gate(misses=0)
         self.assertEqual(covered.returncode, 0, covered.stderr)
@@ -227,7 +261,7 @@ else:
         self.assertEqual(result.comparison['diff_status'], 3)
         self.assertEqual(result.comparison['current']['misses'], result.comparison['baseline']['misses'])
 
-    def test_rate_reduction_fails_even_when_diff_finds_no_new_misses(self):
+    def test_rate_reduction_without_a_rust_change_is_shown_not_enforced(self):
         self.head = self.git('commit-tree', self.git('rev-parse', self.base + '^{tree}'), '-p', self.base, '-m', 'unchanged source fixture')
         self.merge = self.git('commit-tree', self.git('rev-parse', self.base + '^{tree}'), '-p', self.base, '-p', self.head, '-m', 'merge fixture')
         self.pr['head']['sha'] = self.run['head_sha'] = self.context['head_sha'] = self.artifact['workflow_run']['head_sha'] = self.head
@@ -235,9 +269,10 @@ else:
         self.baseline(self.xml(misses=4))
         self.archive(files={'coverage-bazel.xml': self.xml(misses=4, lines=99), 'coverage-context.json': json.dumps(self.context)})
         result = self.invoke()
-        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.comparison['diff_status'], 0)
-        self.assertFalse(result.comparison['policy_passed'])
+        self.assertEqual(result.comparison['changed'], {'statements': 0, 'uncovered': 0, 'lines': []})
+        self.assertTrue(result.comparison['policy_passed'])
 
     def test_aggregate_improvement_does_not_hide_a_per_file_regression(self):
         self.baseline(self.aggregate_xml(0, 10))
@@ -245,6 +280,7 @@ else:
         result = self.invoke()
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.comparison['diff_status'], 2)
+        self.assertEqual(result.comparison['changed']['uncovered'], 4)
         self.assertLess(result.comparison['current']['misses'], result.comparison['baseline']['misses'])
 
     def test_failed_source_coverage_can_be_published_but_failed_verify_cannot(self):
@@ -256,14 +292,15 @@ else:
         endpoint = 'repos/example/project/actions/runs/100/attempts/1/jobs?per_page=100&page=1'
         self.refused(self.invoke(overrides={endpoint: {'total_count': 1, 'jobs': [{'id': 99, 'name': 'verify', 'status': 'completed', 'conclusion': 'failure'}]}}))
 
-    def test_reset_label_waives_diff_policy_but_never_threshold(self):
+    def test_reset_label_waives_uncovered_changed_lines(self):
         self.pr['labels'] = [{'name': 'rust:coverage-baseline-reset'}]
-        self.assertEqual(self.invoke().returncode, 0)
-        self.archive(misses=6)
         result = self.invoke()
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIsNotNone(result.comparison)
-        self.assertFalse(result.comparison['policy_passed'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.comparison['policy_passed'])
+        self.assertEqual(result.comparison['changed']['uncovered'], 4)
+        published = self.invoke('publish', comparison=result.comparison)
+        self.assertEqual(published.returncode, 0, published.stderr)
+        self.assertIn('label waives this gate', json.loads((self.root / 'request.json').read_text())['body'])
 
     def test_wrong_repository_workflow_attempt_head_and_closed_pr_fail_closed(self):
         prefix = 'repos/example/project'
@@ -355,8 +392,15 @@ else:
     def test_publisher_rejects_supplied_destination_or_forged_pass(self):
         comparison = self.invoke().comparison
         self.assertIsNotNone(comparison)
+        lines = comparison['changed']['lines']
         for changed in [{**comparison, 'destination': 'elsewhere'}, {**comparison, 'policy_passed': True},
-                        {**comparison, 'binding': {**comparison['binding'], 'pr': 8}}]:
+                        {**comparison, 'binding': {**comparison['binding'], 'pr': 8}},
+                        {**comparison, 'version': 1},
+                        {**comparison, 'diff_status': 1},
+                        {**comparison, 'changed': {'statements': 100, 'uncovered': 0, 'lines': lines}},
+                        {**comparison, 'changed': {'statements': 3, 'uncovered': 4, 'lines': lines}},
+                        {**comparison, 'changed': {**comparison['changed'], 'lines': [['outside/x.rs', 1]] + lines[1:]}},
+                        {**comparison, 'changed': {**comparison['changed'], 'lines': [['rsworkspace/a\n# b.rs', 1]] + lines[1:]}}]:
             published = self.invoke('publish', comparison=changed)
             self.assertNotEqual(published.returncode, 0)
             self.no_writes(published)
@@ -364,12 +408,15 @@ else:
     def test_publisher_escapes_untrusted_text_and_updates_only_an_unambiguous_bot_comment(self):
         comparison = self.invoke().comparison
         comparison['detail'] = '<script>bad()</script> ``` @everyone\n::error::untrusted'
+        comparison['changed']['lines'][0][0] = 'rsworkspace/<img src=x>@team.rs'
         published = self.invoke('publish', comparison=comparison)
         self.assertEqual(published.returncode, 0, published.stderr)
         body = json.loads((self.root / 'request.json').read_text())['body']
         self.assertIn('&lt;script&gt;', body)
         self.assertIn('&#64;everyone', body)
+        self.assertIn('&lt;img src=x&gt;&#64;team.rs', body)
         self.assertNotIn('<script>', body)
+        self.assertNotIn('<img', body)
         comment = {'id': 400, 'body': body, 'user': {'login': 'github-actions[bot]', 'type': 'Bot'}}
         endpoint = 'repos/example/project/issues/7/comments?per_page=100&page=1'
         patch = 'repos/example/project/issues/comments/400'

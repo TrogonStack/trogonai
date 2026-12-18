@@ -15,6 +15,8 @@ import sys
 import tempfile
 import zipfile
 
+import coverage_changed_lines
+
 WORKFLOW = '.github/workflows/ci-bazel.yml'
 STORAGE = '_xml_coverage_reports_bazel'
 MARKER = '<!-- bazel-fork-coverage -->'
@@ -22,6 +24,7 @@ MAX_REPORT = 128 * 1024 * 1024
 MAX_ARCHIVE = 16 * 1024 * 1024
 MAX_RESULT = 64000
 MAX_DETAIL = 4000
+MAX_LINES = 50
 
 
 def require(condition):
@@ -235,14 +238,40 @@ def report_artifact(github, binding, directory):
                         'head_sha': binding.head_sha, 'base_sha': binding.base_sha, 'base_ref': binding.base_ref, 'measured_sha': binding.measured_sha})
 
 
-def policy(current, baseline, status, reset):
-    def percentage(counts):
-        require(set(counts) == {'statements', 'misses'} and type(counts['statements']) is int and type(counts['misses']) is int)
-        require(0 < counts['statements'] < 2**53 and 0 <= counts['misses'] <= counts['statements'])
-        return Fraction(100 * (counts['statements'] - counts['misses']), counts['statements'])
-    now, previous = percentage(current), percentage(baseline)
-    require(type(status) is int and status in (0, 2, 3) and type(reset) is bool)
-    return now >= 95 and (reset or (status == 0 and now >= previous))
+def percentage(counts):
+    require(isinstance(counts, dict) and set(counts) == {'statements', 'misses'})
+    require(type(counts['statements']) is int and type(counts['misses']) is int)
+    require(0 < counts['statements'] < 2**53 and 0 <= counts['misses'] <= counts['statements'])
+    return Fraction(100 * (counts['statements'] - counts['misses']), counts['statements'])
+
+
+def policy(changed, reset):
+    """Pass when every changed Rust statement ran under some test, or the reset label waives it.
+
+    The whole-workspace comparison is shown, never enforced: consecutive main
+    runs already disagree by a few missed lines in files no commit touched, so
+    any rule about missed lines growing fails on noise (#3025, #3028).
+    """
+    require(isinstance(changed, dict) and set(changed) == {'statements', 'uncovered', 'lines'} and type(reset) is bool)
+    total, missed, lines = changed['statements'], changed['uncovered'], changed['lines']
+    require(type(total) is int and type(missed) is int and 0 <= missed <= total < 2**53)
+    require(isinstance(lines, list) and len(lines) == min(missed, MAX_LINES))
+    for row in lines:
+        require(isinstance(row, list) and len(row) == 2 and type(row[1]) is int and 0 < row[1] < 2**53)
+        require(isinstance(row[0], str) and len(row[0]) <= 1024 and re.fullmatch(r'rsworkspace/[^\x00-\x1f\x7f]+', row[0]))
+    return reset or missed == 0
+
+
+def changed_coverage(root, binding, report):
+    """Measure the changed lines of the merge, whose first parent is the base.
+
+    The diff reads Git objects only; nothing from the measured tree is checked
+    out or run. Call it after the report passed the shared helper's validation.
+    """
+    lines = coverage_changed_lines.changed_lines(coverage_changed_lines.git_diff(binding.base_sha, binding.measured_sha, cwd=root))
+    measured = coverage_changed_lines.statements(report, 'rsworkspace', lines.keys())
+    total, uncovered = coverage_changed_lines.evaluate(lines, measured)
+    return {'statements': total, 'uncovered': len(uncovered), 'lines': [[path, number] for path, number in uncovered[:MAX_LINES]]}
 
 
 def compare_reports(github, binding, directory):
@@ -275,6 +304,7 @@ def compare_reports(github, binding, directory):
     paths = {name: 'rsworkspace/' + sources.relative_path(name) for name in names}
     sources.make_pair(directory / 'coverage-bazel.xml', current / 'sources.json', binding.repository,
                       sources.GitObjects(root, binding.measured_sha), paths)
+    changed = changed_coverage(root, binding, directory / 'coverage-bazel.xml')
     os.environ.update(GITHUB_SHA=binding.measured_sha, COVERAGE_BASE_SHA=binding.base_sha)
     status = report.diff(baseline / 'coverage.xml', current / 'coverage.xml', current / 'sources.json', directory / 'diff')
     require(status in (0, 2, 3))
@@ -284,18 +314,11 @@ def compare_reports(github, binding, directory):
         require(result.returncode == 0)
     now = asdict(report.CoverageCounts.read('.coverage-output'))
     previous = asdict(report.CoverageCounts.read('.coverage-output.diff-branch'))
-    passed = policy(now, previous, status, binding.reset)
-    # Apply the shared helper's exact policy contract as well as its diff.
-    os.environ.update(COVERAGE_INPUTS_THRESHOLD='95', COVERAGE_CAPTURE_STATUS='0', COVERAGE_BASELINE_STATUS='0',
-                      COVERAGE_ENV_PYCOBERTURA_STATUS=str(status), COVERAGE_INPUTS_PYCOBERTURA_EXCEPTION_FAILURE='true')
-    for name in ('UNCOVERED_STATEMENTS_INCREASE_FAILURE', 'NEW_UNCOVERED_STATEMENTS_FAILURE', 'COVERAGE_RATE_REDUCTION_FAILURE'):
-        os.environ['COVERAGE_INPUTS_' + name] = str(not binding.reset).lower()
-    shared_passed = all(subprocess.run([sys.executable, str(tools / 'report.py'), command], capture_output=True, timeout=120).returncode == 0 for command in ('threshold', 'gate'))
-    require(shared_passed == passed)
+    passed = policy(changed, binding.reset)
     detail = sources.bounded_read(directory / 'diff').decode('utf-8')
     detail = detail[:MAX_DETAIL] + ('\n[Diff truncated.]' if len(detail) > MAX_DETAIL else '')
     return {'baseline_storage_sha': storage_sha, 'baseline_source_sha': manifest['commit'], 'current': now, 'baseline': previous,
-            'diff_status': status, 'policy_passed': passed, 'detail': detail}
+            'diff_status': status, 'changed': changed, 'policy_passed': passed, 'detail': detail}
 
 
 def compare(github):
@@ -303,7 +326,7 @@ def compare(github):
     with tempfile.TemporaryDirectory(prefix='bazel-fork-coverage-') as temporary:
         directory = Path(temporary)
         report_artifact(github, binding, directory)
-        comparison = {'version': 1, 'binding': asdict(binding), **compare_reports(github, binding, directory)}
+        comparison = {'version': 2, 'binding': asdict(binding), **compare_reports(github, binding, directory)}
         require(bind(github) == binding)
         encoded = json.dumps(comparison, ensure_ascii=True, separators=(',', ':'))
         require(len(encoded) <= MAX_RESULT)
@@ -347,35 +370,49 @@ def fork_gate(github):
         comparison = compare_reports(github, binding, directory)
         require(local_binding(github) == binding)
         with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as summary:
-            summary.write(f'Bazel fork coverage: {"PASS" if comparison["policy_passed"] else "FAIL"}. Minimum coverage: 95%.\n\n'
+            summary.write(f'## Bazel fork coverage: {"PASS" if comparison["policy_passed"] else "FAIL"}\n\n'
+                          f'{changed_text(comparison["changed"], binding.reset)}\n'
                           f'Measured merge: `{binding.measured_sha}`.\n\n'
-                          f'Counts: `{comparison["current"]}`. Main baseline counts: `{comparison["baseline"]}`.\n\n'
-                          f'Baseline source: `{comparison["baseline_source_sha"]}`; storage: `{comparison["baseline_storage_sha"]}`.\n')
+                          f'{workspace_text(comparison)}')
         return 0 if comparison['policy_passed'] else 1
+
+
+def escape(text):
+    return html.escape(text).replace('@', '&#64;')
+
+
+def changed_text(changed, reset):
+    # File names come from the fork, so they are escaped inside HTML code tags.
+    return coverage_changed_lines.summary(changed['statements'], changed['lines'], reset, missed=changed['uncovered'],
+                                          item=lambda path, number: f'<code>{escape(path)}:{number}</code>')
+
+
+def workspace_text(comparison):
+    return (f'### Whole-workspace comparison (shown, not enforced)\n\n'
+            f'Coverage: **{float(percentage(comparison["current"])):.8f}%** (target 95%). '
+            f'Main baseline: **{float(percentage(comparison["baseline"])):.8f}%**. '
+            f'Diff status: `{comparison["diff_status"]}`.\n\n'
+            f'Baseline source: `{comparison["baseline_source_sha"]}`; storage: `{comparison["baseline_storage_sha"]}`.\n')
 
 
 def comment_body(comparison):
     binding = comparison['binding']
-    def percent(counts):
-        return float(Fraction(100 * (counts['statements'] - counts['misses']), counts['statements']))
-    detail = html.escape(comparison['detail']).replace('@', '&#64;')
     return (f'{MARKER}\n<!-- source:{binding["run_number"]}:{binding["run_attempt"]} -->\n'
             f'## Bazel fork coverage: {"PASS" if comparison["policy_passed"] else "FAIL"}\n\n'
-            f'Coverage: **{percent(comparison["current"]):.8f}%** (minimum 95%). '
-            f'Main baseline: **{percent(comparison["baseline"]):.8f}%**.\n\n'
+            f'{changed_text(comparison["changed"], binding["reset"])}\n'
             f'PR head: `{binding["head_sha"]}`. Measured merge: `{binding["measured_sha"]}`.\n\n'
-            f'Baseline source: `{comparison["baseline_source_sha"]}`; storage: `{comparison["baseline_storage_sha"]}`.\n\n'
             f'[Source run](https://github.com/{binding["repository"]}/actions/runs/{binding["run_id"]}/attempts/{binding["run_attempt"]}). '
             f'Baseline reset: `{str(binding["reset"]).lower()}`.\n\n'
-            f'<details><summary>Diff against main</summary><pre>{detail}</pre></details>\n')
+            f'{workspace_text(comparison)}\n'
+            f'<details><summary>Diff against main</summary><pre>{escape(comparison["detail"])}</pre></details>\n')
 
 
 def publish(github):
     encoded = os.environ['COVERAGE_COMPARISON']
     require(len(encoded) <= MAX_RESULT)
     comparison = unique_json(encoded)
-    require(set(comparison) == {'version', 'binding', 'baseline_storage_sha', 'baseline_source_sha', 'current', 'baseline', 'diff_status', 'policy_passed', 'detail'})
-    require(type(comparison['version']) is int and comparison['version'] == 1)
+    require(set(comparison) == {'version', 'binding', 'baseline_storage_sha', 'baseline_source_sha', 'current', 'baseline', 'diff_status', 'changed', 'policy_passed', 'detail'})
+    require(type(comparison['version']) is int and comparison['version'] == 2)
     binding = bind(github)
     require(isinstance(comparison['binding'], dict))
     for name in ('repository_id', 'consumer_run', 'consumer_attempt', 'run_id', 'run_attempt', 'run_number', 'workflow_id', 'pr', 'pr_id', 'head_repository_id'):
@@ -384,7 +421,10 @@ def publish(github):
     require(comparison['binding'] == asdict(binding))
     sha(comparison['baseline_storage_sha'])
     sha(comparison['baseline_source_sha'])
-    require(type(comparison['policy_passed']) is bool and comparison['policy_passed'] == policy(comparison['current'], comparison['baseline'], comparison['diff_status'], binding.reset))
+    percentage(comparison['current'])
+    percentage(comparison['baseline'])
+    require(type(comparison['diff_status']) is int and comparison['diff_status'] in (0, 2, 3))
+    require(type(comparison['policy_passed']) is bool and comparison['policy_passed'] == policy(comparison['changed'], binding.reset))
     require(isinstance(comparison['detail'], str) and len(comparison['detail']) <= MAX_DETAIL + 100)
     comments = github.pages(f'/issues/{binding.pr}/comments')
     matches = [row for row in comments if row['user']['login'] == 'github-actions[bot]' and row['user']['type'] == 'Bot' and row['body'].startswith(MARKER + '\n')]
@@ -403,6 +443,7 @@ def publish(github):
 def main(command):
     try:
         return {'compare': compare, 'publish': publish, 'fork-gate': fork_gate}[command](GitHub())
-    except (KeyError, ValueError, TypeError, AttributeError, IndexError, OSError, UnicodeError, subprocess.SubprocessError, zipfile.BadZipFile, RuntimeError):
+    # SyntaxError covers ElementTree.ParseError from the changed-line report scan.
+    except (KeyError, ValueError, TypeError, AttributeError, IndexError, OSError, UnicodeError, subprocess.SubprocessError, zipfile.BadZipFile, RuntimeError, SyntaxError):
         print('Fork coverage refused malformed, unavailable, or stale input.', file=sys.stderr)
         return 1
