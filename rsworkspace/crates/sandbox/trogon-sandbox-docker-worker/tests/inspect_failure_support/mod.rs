@@ -460,7 +460,7 @@ pub struct Worker(Option<Child>);
 
 impl Worker {
     pub fn start(
-        nats: &str,
+        nats: &super::targeted_process_support::Nats,
         state: &Path,
         owner: &str,
         signer: &DispatchSigner,
@@ -491,7 +491,8 @@ impl Worker {
             command.env("DOCKER_HOST", proxy.docker_host());
         }
         let child = command
-            .env("SANDBOX_NATS_URL", nats)
+            .env("SANDBOX_NATS_URL", &nats.url)
+            .env("SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER", nats.lifeline)
             .env("SANDBOX_DOCKER_STATE_DIR", state)
             .env("SANDBOX_DOCKER_WORKER_OWNER", owner)
             .env("SANDBOX_IMAGE", super::targeted_process_support::IMAGE)

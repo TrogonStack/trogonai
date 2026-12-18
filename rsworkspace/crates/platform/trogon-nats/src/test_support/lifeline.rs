@@ -11,6 +11,14 @@
 //! kernel kills those containers' processes with it. Docker then removes every container started to be removed
 //! on exit, the lifeline included.
 //!
+//! Containers a process other than the test starts join the lifeline the same way: the Docker worker under test
+//! takes the lifeline id in `SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER` and puts its workloads in that PID namespace
+//! (`killed_run_workloads` in `trogon-sandbox-docker-worker` kills a run and checks this).
+//!
+//! Observed: rootless Podman leaves the lifeline as an exited container after a SIGKILL (still there 15 s later)
+//! although it was started to be removed on exit; Docker removes it. It holds nothing, so a `podman container
+//! prune` clears it.
+//!
 //! The testcontainers 0.27 watchdog panics on a tied container, which Docker already removes, and so never ends
 //! the process on SIGTERM, SIGINT or SIGQUIT. The lifeline ends it `WATCHDOG_GRACE` after the signal instead.
 

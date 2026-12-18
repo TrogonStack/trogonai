@@ -96,6 +96,12 @@ struct Args {
     #[arg(long, env = "SANDBOX_IMAGE", default_value = "sandbox-agent:dev")]
     image: String,
 
+    /// Test harness only: every container this worker creates joins the PID namespace of this container, so the
+    /// kernel kills them when it ends. Not isolation; never set it in production. Ignored while the warm pool is
+    /// on: recycling a container kills every process but its PID 1, which would kill the lifeline.
+    #[arg(long, env = "SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER", hide = true)]
+    test_lifeline_container: Option<String>,
+
     #[arg(
         long,
         env = "SANDBOX_DOCKER_COMMAND_SUPERVISOR",
@@ -294,8 +300,11 @@ async fn main() -> anyhow::Result<()> {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     let checkpoint_mount_root = args.state_dir.join(format!("checkpoint-network-{owner_digest}"));
-    let engine =
+    let mut engine =
         trogon_sandbox_providers::BollardEngine::connect()?.with_checkpoint_mount_root(checkpoint_mount_root.clone());
+    if let Some(lifeline) = args.test_lifeline_container.clone().filter(|_| !args.warm_pool_enabled) {
+        engine = engine.with_pid_namespace_of(lifeline);
+    }
     let cpu_limit = engine
         .enforces_cpu_limit()
         .await
