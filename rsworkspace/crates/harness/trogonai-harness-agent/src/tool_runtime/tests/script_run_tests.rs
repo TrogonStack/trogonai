@@ -1221,10 +1221,7 @@ fn script_mcp_key_in_turn(turn: u64) -> String {
 fn a_programs_mcp_call_in_a_later_turn_gets_another_idempotency_key() {
     // The program's calls are named after the call that runs it, which a provider that numbers ids
     // per response reuses every turn.
-    assert_eq!(
-        script_mcp_key_in_turn(1),
-        script_mcp_key_in_turn(1),
-        "a rerun keeps its key"
-    );
-    assert_ne!(script_mcp_key_in_turn(1), script_mcp_key_in_turn(2));
+    let first = script_mcp_key_in_turn(1);
+    assert_eq!(first, script_mcp_key_in_turn(1), "a rerun keeps its key");
+    assert_ne!(first, script_mcp_key_in_turn(2));
 }

@@ -8,7 +8,7 @@ use trogonai_harness_contracts::{
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
 use trogonai_harness_mcp::call_result::{CallResult, CallStatus};
 use trogonai_harness_mcp::runtime::{DynamicToolCaller, RuntimeError};
-use trogonai_harness_types::{SessionId, ToolCall, ToolCallId, ToolImage, ToolName, ToolStatus};
+use trogonai_harness_types::{SessionId, ToolCall, ToolCallId, ToolImage, ToolName, ToolStatus, TurnId};
 
 use super::{Resolution, resolve, unsupported_tool_message};
 use crate::dispatch::Dispatcher;
@@ -339,7 +339,6 @@ fn tool_for(shared: &Arc<dyn DynamicToolCaller>) -> super::DynamicMcpTool {
 
 #[test]
 fn two_turns_of_one_session_that_reuse_a_call_id_get_distinct_keys() {
-    use trogonai_harness_types::TurnId;
 
     let remembering = Arc::new(Remembering::default());
     let shared: Arc<dyn DynamicToolCaller> = remembering.clone();
@@ -365,7 +364,6 @@ fn two_turns_of_one_session_that_reuse_a_call_id_get_distinct_keys() {
 
 #[test]
 fn a_retried_call_keeps_its_key_across_a_fresh_tool_value() {
-    use trogonai_harness_types::TurnId;
 
     let remembering = Arc::new(Remembering::default());
     let shared: Arc<dyn DynamicToolCaller> = remembering.clone();
@@ -387,7 +385,6 @@ fn a_retried_call_keeps_its_key_across_a_fresh_tool_value() {
 
 #[test]
 fn a_call_with_no_known_turn_is_not_confused_with_one_in_turn_zero() {
-    use trogonai_harness_types::TurnId;
 
     let remembering = Arc::new(Remembering::default());
     let shared: Arc<dyn DynamicToolCaller> = remembering.clone();

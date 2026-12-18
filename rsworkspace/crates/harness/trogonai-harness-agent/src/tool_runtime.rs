@@ -374,6 +374,8 @@ async fn execute_resolved_call(
     access: Access<'_>,
     scoped_tool: Option<&dyn trogonai_harness_contracts::Tool>,
 ) -> ToolExecutionResult {
+    // The turn goes into the MCP idempotency key: the call id alone repeats across turns.
+    let turn = invocation.map(|invocation| invocation.turn_id);
     match resolve_dispatch_prelude(machine, advertised_dynamic_tool_names, call, classification_complete) {
         DispatchPrelude::Completed(result) => *result,
         DispatchPrelude::RegisteredStatic => match command_authority {
@@ -396,8 +398,7 @@ async fn execute_resolved_call(
                 if call.name.as_str() == trogonai_harness_tools::mcp_run_script::MCP_RUN_SCRIPT
                     && let Some(registered) = machine.dispatcher.registry().get(&call.name)
                 {
-                    let script = crate::script_run::ScriptRunTool::new(registered.as_ref(), machine, access)
-                        .in_turn(invocation.map(|invocation| invocation.turn_id));
+                    let script = crate::script_run::ScriptRunTool::new(registered.as_ref(), machine, access).in_turn(turn);
                     let mut result = execution_result_from_dispatch(
                         machine
                             .dispatcher
@@ -419,8 +420,7 @@ async fn execute_resolved_call(
             }
         },
         DispatchPrelude::RegisteredDynamic(tool) => {
-            // The turn goes into the MCP idempotency key: the call id alone repeats across turns.
-            let tool = tool.in_turn(invocation.map(|invocation| invocation.turn_id));
+            let tool = tool.in_turn(turn);
             match dispatch_dynamic(machine.dispatcher, call, machine.context, tool, access, invocation).await {
                 Some(outcome) => execution_result_from_dispatch(outcome),
                 None => ToolExecutionResult::failure(unsupported_tool_message(call.name.as_str())),
