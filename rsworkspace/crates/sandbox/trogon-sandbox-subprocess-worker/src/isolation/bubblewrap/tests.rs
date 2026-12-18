@@ -1,6 +1,9 @@
 use super::*;
+use crate::isolation::constants::{GUEST_INIT_BINARY, GUEST_PROXY_SOCKET};
 use crate::isolation::limits::ResourceLimits;
 use crate::subprocess::{EgressPolicy, ExtraBind};
+use std::io::Read as _;
+use std::os::unix::fs::PermissionsExt as _;
 use trogon_sandbox_contract::LinuxOptions;
 use trogon_sandbox_protocol::LiteralPathExt;
 
@@ -117,10 +120,7 @@ fn argument_file_layout_starts_a_new_session_and_drops_every_capability() -> Res
         &[],
         Some(5),
         None,
-        None,
-        None,
-        None,
-        None,
+        &LaunchInputs::default(),
         &NamespaceGuard::decide(&LinuxOptions::default(), true),
     )?;
     assert!(args.windows(2).any(|p| p[0] == "--args" && p[1] == "5"));
@@ -138,10 +138,10 @@ fn the_guest_init_is_the_first_process_and_starts_the_payload() -> Result<(), Bo
         &[],
         None,
         None,
-        None,
-        None,
-        Some(&init),
-        None,
+        &LaunchInputs {
+            init: Some(init),
+            ..LaunchInputs::default()
+        },
         &NamespaceGuard::decide(&LinuxOptions::default(), true),
     )?;
     let separator = args.iter().position(|a| a == "--").ok_or("separator")?;
@@ -409,5 +409,108 @@ fn host_view_layout_places_a_masked_file_over_the_host_root() -> Result<(), Box<
         Some(crate::isolation::mount_plan::LayoutEntry::Bind { dest, host, .. })
             if dest.as_str() == "/home/user/.token" && host == &fake.canonicalize()?
     ));
+    Ok(())
+}
+
+/// The `flag fd destination` mounts of the fd-backed inputs, in argument order.
+fn fd_mounts(args: &[String]) -> Vec<String> {
+    let inputs = [
+        "/etc/passwd",
+        "/etc/group",
+        GUEST_RELAY_BINARY,
+        GUEST_PROXY_SOCKET,
+        GUEST_INIT_BINARY,
+    ];
+    args.windows(3)
+        .filter(|w| (w[0] == "--ro-bind-data" || w[0] == "--ro-bind-fd") && inputs.contains(&w[2].as_str()))
+        .map(|w| w.join(" "))
+        .collect()
+}
+
+fn relay_with_a_private_socket(dir: &Path) -> Result<RelayWiring, Box<dyn std::error::Error>> {
+    let path = dir.join("proxy.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&path)?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    // The listener only has to exist while the wiring opens the socket.
+    let wiring = RelayWiring::open(&crate::isolation::relay::RelayEgress {
+        proxy_socket: path,
+        relay_binary: std::env::current_exe()?,
+    })?;
+    drop(listener);
+    Ok(wiring)
+}
+
+/// Relay, init and account files, with the descriptor numbers the mounts must
+/// name: the two account files, the relay binary and socket, then the init.
+fn relay_init_and_accounts(dir: &Path) -> Result<(LaunchInputs, Vec<String>), Box<dyn std::error::Error>> {
+    let relay = relay_with_a_private_socket(dir)?;
+    let init = InitWiring::open(Path::new("/proc/self/exe"))?;
+    let accounts = AccountFiles::open(1000, 100, Path::new("/workspace"))?;
+    let [passwd, group] = <[i32; 2]>::try_from(accounts.inherited_fds())
+        .map_err(|fds| format!("expected two account fds, got {fds:?}"))?;
+    let [relay_binary, relay_socket] = relay.inherited_fds();
+    let expected = vec![
+        format!("--ro-bind-data {passwd} /etc/passwd"),
+        format!("--ro-bind-data {group} /etc/group"),
+        format!("--ro-bind-fd {relay_binary} {GUEST_RELAY_BINARY}"),
+        format!("--ro-bind-fd {relay_socket} {GUEST_PROXY_SOCKET}"),
+        format!("--ro-bind-fd {} {GUEST_INIT_BINARY}", init.inherited_fd()),
+    ];
+    let inputs = LaunchInputs {
+        relay: Some(relay),
+        observer: None,
+        init: Some(init),
+        accounts: Some(accounts),
+    };
+    Ok((inputs, expected))
+}
+
+#[test]
+fn the_fixed_layout_mounts_the_fd_backed_inputs_in_a_fixed_order() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let (inputs, expected) = relay_init_and_accounts(dir.path())?;
+    let args = BubblewrapBackend::assemble(
+        &sample_spec(EgressPolicy::DenyAll),
+        &[],
+        None,
+        None,
+        &inputs,
+        &NamespaceGuard::decide(&LinuxOptions::default(), true),
+    )?;
+    assert_eq!(fd_mounts(&args), expected);
+    let position = |needle: &str| args.iter().position(|a| a == needle);
+    assert!(position("/etc/group") < position("/workspace"));
+    assert!(position("/dev") < position(GUEST_RELAY_BINARY));
+    Ok(())
+}
+
+#[test]
+fn a_policy_lease_mounts_the_fd_backed_inputs_in_a_fixed_order() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let (inputs, expected) = relay_init_and_accounts(dir.path())?;
+    let backend = BubblewrapBackend::new(PathBuf::from("bwrap"));
+    let mut spec = sample_spec(EgressPolicy::DenyAll);
+    spec.workspace_host_path = dir.path().to_path_buf();
+    let mounts = PolicyMounts::prepare(&spec, &FsPolicy::default(), &inputs, &backend.second_layer, None)?;
+    let mut raw = String::new();
+    File::open(format!("/proc/self/fd/{}", mounts.args_fd.as_raw_fd()))?.read_to_string(&mut raw)?;
+    let args: Vec<String> = raw.split_terminator('\0').map(str::to_string).collect();
+    assert_eq!(fd_mounts(&args), expected);
+    let position = |needle: &str| args.iter().position(|a| a == needle);
+    assert!(position("/etc/group") < position("/dev"));
+    assert!(position("/dev") < position(GUEST_RELAY_BINARY));
+    Ok(())
+}
+
+#[test]
+fn the_inherited_descriptors_follow_the_order_of_the_inputs() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let (inputs, _) = relay_init_and_accounts(dir.path())?;
+    let relay = inputs.relay.as_ref().ok_or("relay")?.inherited_fds();
+    let init = inputs.init.as_ref().ok_or("init")?.inherited_fd();
+    let accounts = inputs.accounts.as_ref().ok_or("accounts")?.inherited_fds();
+    let expected: Vec<i32> = relay.into_iter().chain([init]).chain(accounts).collect();
+    assert_eq!(inputs.inherited_fds(), expected);
+    assert!(LaunchInputs::default().inherited_fds().is_empty());
     Ok(())
 }
