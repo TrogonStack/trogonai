@@ -9,7 +9,7 @@ use trogonai_harness_types::TokenCount;
 
 use trogonai_harness_skills::{WORKSPACE_ROOTS, workspace_skill_file_source};
 
-use crate::facts::{PackageManager, WorkspaceFacts};
+use crate::facts::{PackageManager, WalkLimit, WorkspaceFacts};
 use crate::scan::{Document, DocumentKind, Position, Reference, Runner, Stance};
 
 /// How much a finding should stop someone.
@@ -68,6 +68,9 @@ pub enum Code {
     /// A guidance file found by walking that links out of the workspace, so
     /// lint did not read it.
     OutsideWorkspace,
+    /// An `AGENTS.md` link whose target leaves the directory holding it, which
+    /// the agent refuses to load, so lint did not read it either.
+    UnloadedInstructions,
 }
 
 impl Code {
@@ -89,6 +92,7 @@ impl Code {
             Self::IncompleteSkillCheck => "incomplete-skill-check",
             Self::IncompleteGuidanceCheck => "incomplete-guidance-check",
             Self::OutsideWorkspace => "outside-workspace",
+            Self::UnloadedInstructions => "unloaded-instructions",
         }
     }
 
@@ -109,7 +113,8 @@ impl Code {
             | Self::UnreadInstructions
             | Self::UnreadSkill
             | Self::DuplicateSkill
-            | Self::OutsideWorkspace => Severity::Warning,
+            | Self::OutsideWorkspace
+            | Self::UnloadedInstructions => Severity::Warning,
         }
     }
 }
@@ -458,22 +463,29 @@ fn catalog_cut_finding(facts: &WorkspaceFacts, findings: &mut Vec<Finding>) {
 
 /// A run whose walk stopped early cannot pass as if it had checked every file.
 fn walk_cut_finding(facts: &WorkspaceFacts, findings: &mut Vec<Finding>) {
-    let Some(cut) = &facts.walk_cut else {
-        return;
-    };
-    findings.push(Finding {
-        path: cut.at.clone(),
-        at: Position { line: 1, column: 1 },
-        code: Code::IncompleteGuidanceCheck,
-        message: format!(
-            "the workspace holds more than {} entries, the most one run walks; guidance files from here on were not checked",
-            cut.limit
-        ),
-        hint: Some(
-            "ignore large generated directories in `.gitignore`, or lint the rest by naming their directories"
-                .to_owned(),
-        ),
-    });
+    for cut in &facts.walk_cuts {
+        let (message, hint) = match cut.limit {
+            WalkLimit::Entries(limit) => (
+                format!(
+                    "the workspace holds more than {limit} entries, the most one run walks; guidance files from here on were not checked"
+                ),
+                "ignore large generated directories in `.gitignore`, or lint the rest by naming their directories",
+            ),
+            WalkLimit::Depth(limit) => (
+                format!(
+                    "this directory is more than {limit} levels deep, the deepest one run walks; guidance files in it and in other directories that deep were not checked"
+                ),
+                "lint them by naming this directory",
+            ),
+        };
+        findings.push(Finding {
+            path: cut.at.clone(),
+            at: Position { line: 1, column: 1 },
+            code: Code::IncompleteGuidanceCheck,
+            message,
+            hint: Some(hint.to_owned()),
+        });
+    }
 }
 
 fn outside_findings(facts: &WorkspaceFacts, findings: &mut Vec<Finding>) {
@@ -487,6 +499,16 @@ fn outside_findings(facts: &WorkspaceFacts, findings: &mut Vec<Finding>) {
                 "the agent does not load an instruction file that links out of its directory either; copy the file into the workspace"
                     .to_owned(),
             ),
+        });
+    }
+    for path in &facts.unloaded_instructions {
+        findings.push(Finding {
+            path: path.clone(),
+            at: Position { line: 1, column: 1 },
+            code: Code::UnloadedInstructions,
+            message: "this file links out of its own directory, so the agent does not load it and lint did not read it"
+                .to_owned(),
+            hint: Some("replace the link with a regular file, or link to a file in the same directory".to_owned()),
         });
     }
 }
