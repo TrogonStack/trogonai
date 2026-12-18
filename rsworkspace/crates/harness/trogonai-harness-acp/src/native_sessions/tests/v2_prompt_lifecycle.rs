@@ -808,7 +808,12 @@ fn a_version_two_prompt_refused_before_acceptance_leaves_its_key_free_to_run_aga
             .expect("a session is open")
             .execution_policy,
     );
-    let admission = block_on(policy.admit(&operation.id, operation.fingerprint)).expect("the policy answers");
+    let admission = block_on(trogonai_harness_contracts::ExecutionPolicy::admit(
+        &*policy,
+        &operation.id,
+        operation.fingerprint,
+    ))
+    .expect("the policy answers");
     assert!(
         matches!(admission, trogonai_harness_contracts::ExecutionAdmission::Execute),
         "the refusal never admitted the key, so the same prompt runs as a first attempt: {admission:?}"
@@ -1521,5 +1526,68 @@ fn an_image_whose_snapshot_cannot_be_written_is_refused_before_it_is_journaled_a
         assert!(retried[0]["error"].is_null(), "{version:?} id {retry_id}: {frames:#?}");
         assert_eq!(journaled_inputs(&state), 1, "{version:?} id {retry_id}");
         assert_eq!(provider.requests.load(Ordering::SeqCst), 1, "{version:?} id {retry_id}");
+    }
+}
+
+/// The names of every file under `dir`, by path, in order.
+fn files_under(dir: &trogonai_harness_host::private_state::memory::MemoryPrivateDir) -> Vec<String> {
+    let mut found = Vec::new();
+    for name in dir.names() {
+        match dir.dir(&name) {
+            Some(child) => found.extend(files_under(&child).into_iter().map(|path| format!("{name}/{path}"))),
+            None => found.push(name),
+        }
+    }
+    found
+}
+
+#[test]
+fn a_terminal_retry_of_an_image_prompt_writes_no_snapshot() {
+    for version in [ProtocolVersion::V1, ProtocolVersion::V2] {
+        let provider = Arc::new(CountsRequests::default());
+        let dir = empty_home_dir();
+        let (mut state, sink, backend) = journaled_connection_over(version, provider.clone(), home_over(dir.clone()));
+        let image = json!([{"type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png"}]);
+        // Version 1 names an operation in `_meta`; version 2 sends a key.
+        let mut send_prompt = |state: &mut ServerState<OfflineTransport>| {
+            let session = session_id(state);
+            let mut params = json!({"sessionId": session, "prompt": image});
+            match version {
+                ProtocolVersion::V1 => params["_meta"] = json!({"trogonai": {"operationId": "op-1"}}),
+                ProtocolVersion::V2 => params["idempotencyKey"] = json!("op-1"),
+            }
+            let before = sink.frames().len();
+            send(state, &backend, &request(9, "session/prompt", params));
+            block_on(state.reap_active_prompt()).expect("the turn's end reaches the client");
+            frames_from(&sink, before)
+        };
+
+        let first = send_prompt(&mut state);
+        assert!(
+            answers_to_prompt(&first)[0]["error"].is_null(),
+            "{version:?}: {first:#?}"
+        );
+        let after_first = files_under(&dir);
+        assert!(
+            after_first.iter().any(|path| path.contains("image-")),
+            "{version:?}: the first attempt keeps its snapshot: {after_first:?}"
+        );
+
+        let retry = send_prompt(&mut state);
+
+        assert!(
+            answers_to_prompt(&retry)[0]["error"].is_null(),
+            "{version:?}: {retry:#?}"
+        );
+        assert_eq!(
+            provider.requests.load(Ordering::SeqCst),
+            1,
+            "{version:?}: no second turn"
+        );
+        assert_eq!(
+            files_under(&dir),
+            after_first,
+            "{version:?}: answering the retry neither wrote nor deleted a snapshot"
+        );
     }
 }
