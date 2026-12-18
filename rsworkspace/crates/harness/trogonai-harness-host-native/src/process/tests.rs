@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_executor::block_on;
@@ -8,9 +10,10 @@ use trogonai_harness_host::{
 };
 
 use super::{
-    DrainStop, NATURAL_COMPLETION_DRAIN_MAX_BYTES, NATURAL_COMPLETION_WAIT, NativeProcessSpawn, NaturalDrain,
-    TERMINATION_GRACE,
+    DrainStop, NATURAL_COMPLETION_DRAIN_MAX_BYTES, NATURAL_COMPLETION_WAIT, NativeProcessSpawn, NaturalDrain, Outlet,
+    RunningPipeline, TERMINATION_GRACE, reader,
 };
+use crate::bounded::EVENT_BACKLOG;
 use crate::scratch::TempTree;
 use rustix::process::{Pid, Signal, getpgid, getpgrp, kill_process_group};
 
@@ -715,6 +718,141 @@ fn natural_completion_delivers_all_leftover_output_to_a_slow_consumer() {
             })
         ),
         "the run ended last"
+    );
+}
+
+/// A door a reader waits at until a test opens it.
+#[derive(Default)]
+struct Gate {
+    open: std::sync::Mutex<bool>,
+    opened: std::sync::Condvar,
+}
+
+impl Gate {
+    fn open(&self) {
+        *self.open.lock().expect("the gate lock") = true;
+        self.opened.notify_all();
+    }
+
+    fn wait(&self) {
+        let mut open = self.open.lock().expect("the gate lock");
+        while !*open {
+            open = self.opened.wait(open).expect("the gate lock");
+        }
+    }
+}
+
+/// Opens its gate when dropped, so a failed assertion never leaves a reader
+/// thread waiting for good.
+struct OpensOnDrop(std::sync::Arc<Gate>);
+
+impl Drop for OpensOnDrop {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
+/// A stream whose first read waits until the gate is open.
+struct HeldBack<R> {
+    source: R,
+    gate: std::sync::Arc<Gate>,
+}
+
+impl<R: std::io::Read> std::io::Read for HeldBack<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.gate.wait();
+        self.source.read(buffer)
+    }
+}
+
+#[test]
+fn natural_completion_counts_only_what_is_left_in_the_pipes_against_the_drain_budget() {
+    // The command writes more than the drain's budget to standard output while
+    // it runs, then a line to standard error. Standard error is read by a
+    // reader held back until the supervisor has polled the drain once and gone
+    // on, so its line is still in the pipe when the drain starts. A budget that
+    // counted what was read while the command ran would end the drain at that
+    // first poll, and the line would be dropped.
+    let spawn = NativeProcessSpawn::new();
+    let written = NATURAL_COMPLETION_DRAIN_MAX_BYTES + NATURAL_COMPLETION_DRAIN_MAX_BYTES / 2;
+    let pipeline = Pipeline::of(vec![shell(&format!(
+        "head -c {written} /dev/zero; printf 'err\\n' >&2"
+    ))]);
+    let mut child = spawn
+        .stage(&pipeline.stages[0], None, None, false)
+        .expect("the stage started");
+    let leader = Some(child.id());
+    let stdout = child.stdout.take().expect("standard output is piped");
+    let stderr = child.stderr.take().expect("standard error is piped");
+
+    let gate = Arc::new(Gate::default());
+    let _opens = OpensOnDrop(Arc::clone(&gate));
+    let polls = Arc::new(AtomicUsize::new(0));
+    let (sender, receiver) = futures_channel::mpsc::channel(EVENT_BACKLOG);
+    let outlet = Outlet::watched(sender, {
+        let gate = Arc::clone(&gate);
+        let polls = Arc::clone(&polls);
+        // The first poll finds nothing yet to stop for under either budget;
+        // the second one is reached only if the first left the drain going.
+        move || {
+            if polls.fetch_add(1, Ordering::AcqRel) + 1 == 2 {
+                gate.open();
+            }
+        }
+    });
+    let readers = vec![
+        reader(stdout, 0, PipelineStream::Stdout, outlet.clone()),
+        reader(
+            HeldBack {
+                source: stderr,
+                gate: Arc::clone(&gate),
+            },
+            0,
+            PipelineStream::Stderr,
+            outlet.clone(),
+        ),
+    ];
+    let dropped = Arc::new(AtomicBool::new(false));
+    let supervisor = spawn.supervise(pipeline, vec![child], leader, readers, outlet, &dropped);
+    let events: PipelineEvents = Box::pin(RunningPipeline {
+        events: receiver,
+        dropped,
+        supervisor: Some(supervisor),
+    });
+
+    let seen = Mutex::new(Vec::new());
+    block_on(async {
+        let mut events = events;
+        while let Some(event) = events.next().await {
+            seen.lock()
+                .expect("the event lock")
+                .push(event.expect("the pipeline reported an event"));
+        }
+    });
+
+    let seen = seen.into_inner().expect("the event lock");
+    let mut out = 0;
+    let mut err = Vec::new();
+    for event in &seen {
+        if let PipelineEvent::Wrote { stream, bytes, .. } = event {
+            match stream {
+                PipelineStream::Stdout => out += bytes.len(),
+                PipelineStream::Stderr => err.extend_from_slice(bytes),
+            }
+        }
+    }
+    assert_eq!(err, b"err\n", "the line left in standard error was dropped");
+    assert_eq!(out, written);
+    assert!(
+        matches!(
+            seen.last(),
+            Some(PipelineEvent::Ended {
+                status: ExitStatus::Code(0),
+                completeness: OutputCompleteness::Complete,
+            })
+        ),
+        "the run ended last, complete: {:?}",
+        seen.last()
     );
 }
 

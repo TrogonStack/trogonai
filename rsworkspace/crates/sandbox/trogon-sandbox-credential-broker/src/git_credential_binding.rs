@@ -30,8 +30,7 @@ impl GitCredentialBinding {
             && record.dispatch_attempt.as_ref().is_some_and(|attempt| {
                 attempt.id == target.attempt_id
                     && attempt.epoch == target.epoch
-                    && attempt.cleanup_started_at.is_none()
-                    && attempt.cleanup_reason.is_none()
+                    && !attempt.cleanup_started()
                     && !attempt.sandbox_lost
             })
     }

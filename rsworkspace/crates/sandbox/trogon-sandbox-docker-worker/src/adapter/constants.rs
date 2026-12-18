@@ -28,9 +28,6 @@ pub(crate) const STDIN_WRITE_DEADLINE: Duration = Duration::from_secs(5);
 /// stdin is declared broken.
 pub(crate) const STDIN_STARTED_WRITE_DEADLINE: Duration = Duration::from_secs(30);
 
-/// How long kill waits for a just-started exec to record its Docker exec id.
-pub(crate) const EXEC_ID_WAIT: Duration = Duration::from_secs(2);
-
 pub(crate) const EXEC_ID_POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 /// Writes queued toward the exec's stdin before callers see backpressure.
@@ -46,8 +43,18 @@ pub(crate) const SIGNAL_EXEC_USER: &str = "0";
 
 pub(crate) const OUTPUT_SETTLE_GRACE: Duration = Duration::from_secs(5);
 
-// Docker auto-removal can continue for several seconds after a batch of desktop tasks exits.
+/// How long a wait outside a targeted cleanup gives a killed container to
+/// disappear while the engine removes no container at all. Removal of a single
+/// container on a loaded rootless Podman engine took up to 7 s.
 pub(crate) const CONTAINER_DISPOSAL_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The longest a removal wait outside a targeted cleanup runs, however much
+/// progress the engine makes removing other containers.
+pub(crate) const REMOVAL_WAIT_CEILING: Duration = Duration::from_secs(300);
+
+/// How long removal waits pause before subscribing again to the engine's
+/// removal events after the subscription ends or fails.
+pub(crate) const ENGINE_EVENTS_RETRY: Duration = Duration::from_secs(1);
 
 /// How much of the broker's reply window a targeted cleanup may spend on
 /// removal waits. The rest covers the reply itself and the ledger write after

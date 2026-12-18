@@ -18,6 +18,10 @@ fn cli_supports_scoped_handles_and_reference_entry_points() {
     .unwrap();
     assert_eq!(request.can.len(), 2);
     assert!(Cli::try_parse_from(["board", "--can", "read", "channels"]).is_err());
+    assert!(matches!(
+        Cli::try_parse_from(["board", "boards"]).unwrap().command,
+        Command::Boards
+    ));
     assert!(Cli::try_parse_from(["board", "wait", "msg-anchor"]).is_ok());
 }
 

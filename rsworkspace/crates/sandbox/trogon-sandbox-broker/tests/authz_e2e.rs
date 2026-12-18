@@ -210,7 +210,7 @@ async fn a_key_for_one_tenant_is_refused_on_another_tenants_lease_and_account() 
     assert_eq!(unauthorized_reason(&error), Some("MissingHeader"), "{error:?}");
 
     let mut worker_cancels = client.subscribe("sandbox.provider.*.cancel_command_launch.*").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let cancel = serde_json::to_vec(&CancelCommandLaunchRequest {
         lease_id: lease_b.clone(),
         launch_key: LaunchKey::new("owned-launch")?,

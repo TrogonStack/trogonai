@@ -10,10 +10,10 @@ use futures::StreamExt;
 use serde_json::{json, Value};
 use testcontainers::{
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
     GenericImage, ImageExt,
 };
 use tokio::sync::{oneshot, watch};
+use trogon_nats::test_support::StartTied;
 
 fn new_corr_id() -> String {
     use rand::RngCore;
@@ -56,7 +56,7 @@ async fn engine_info_matches_over_nats_and_connect_for_one_responding_instance(
         .with_exposed_port(4222.tcp())
         .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
         .with_cmd(["-js"])
-        .start()
+        .start_tied()
         .await?;
     let port = container.get_host_port_ipv4(4222).await?;
     let nats_url = format!("nats://127.0.0.1:{port}");

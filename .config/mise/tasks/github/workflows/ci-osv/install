@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Install the checksum-pinned OSV-Scanner CLI"
+set -euo pipefail
+
+cd "$GITHUB_WORKSPACE"
+curl --fail --silent --show-error --location --retry 3 \
+  "https://github.com/google/osv-scanner/releases/download/v$VERSION/osv-scanner_linux_amd64" -o osv-scanner
+echo "$SHA256  osv-scanner" | sha256sum -c -
+chmod +x osv-scanner

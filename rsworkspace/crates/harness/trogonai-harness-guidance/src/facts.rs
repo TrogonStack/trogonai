@@ -107,6 +107,26 @@ pub struct WorkspaceFacts {
     /// Skill files the skill loader would skip, and why, keyed by the
     /// workspace-relative `SKILL.md` path.
     pub skipped_skills: BTreeMap<PathBuf, SkillDiagnosticCause>,
+    /// Skills that share a name with another skill the loader reads, keyed by
+    /// the workspace-relative `SKILL.md` path.
+    pub duplicate_skills: BTreeMap<PathBuf, DuplicateSkill>,
+}
+
+/// A skill whose name another skill under the workspace's skill roots also
+/// resolves to.
+///
+/// The loader keeps every one of them in its catalog and lists them all, but
+/// a request by name matches none of them: it is refused as ambiguous and the
+/// caller must name a location.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuplicateSkill {
+    /// The shared name.
+    pub name: String,
+    /// The other `SKILL.md` files with that name, in the order the loader
+    /// lists them, at most `MAX_LISTED_DUPLICATES` of them.
+    pub others: Vec<PathBuf>,
+    /// How many more there are beyond `others`.
+    pub omitted: usize,
 }
 
 impl WorkspaceFacts {

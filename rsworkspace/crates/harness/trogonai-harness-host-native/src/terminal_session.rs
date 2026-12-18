@@ -1,6 +1,7 @@
 //! Running terminal-attached commands over an owned pseudo-terminal.
 //!
-//! Direct spawning wires all child standard streams to duplicates of the pty slave. It has no
+//! Direct spawning wires all child standard streams to duplicates of the pty slave and makes the
+//! child a session leader with that slave as its controlling terminal. It has no
 //! separate launcher/bootstrap boundary: successful spawn publishes [`TerminalLifecycle::Prepared`]
 //! and [`TerminalLifecycle::ShellReady`] with the child pid, followed by
 //! [`TerminalLifecycle::CommandStarted`] when [`TerminalLaunch::names_a_distinct_command`] applies.
@@ -79,7 +80,7 @@ impl TerminalSessions for NativeTerminalSessions {
         os.stdin(Stdio::from(child_stdin));
         os.stdout(Stdio::from(child_stdout));
         os.stderr(Stdio::from(child_stderr));
-        crate::process::own_group(&mut os);
+        pty::lead_session_on_pty(&mut os);
         let child = crate::process::started(os, &launch.command)
             .map_err(|error| TerminalSessionError::Refused(error.to_string()))?;
         let pid = process_id(&child);

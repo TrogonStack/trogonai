@@ -109,7 +109,9 @@ impl DockerWorkerProvider {
             tokio::pin!(fut);
             let output = match tokio::time::timeout(Duration::from_secs(u64::from(timeout_seconds)), &mut fut).await {
                 Ok(result) => result,
-                Err(_) => match Self::kill_timed_out_exec(&docker, &container_id, &executions, &id).await {
+                Err(_) => match Self::kill_timed_out_exec(&docker, &container_id, &executions, &id, fut.as_mut()).await
+                {
+                    Ok(TimeoutCleanup::Finished(output)) => output,
                     Ok(TimeoutCleanup::Killed) => {
                         completed_by_cleanup = true;
                         Ok(Self::timeout_output(timeout_seconds))
@@ -446,7 +448,16 @@ impl DockerWorkerProvider {
             let output = match result {
                 Ok(result) => result,
                 Err(_) => {
-                    match Self::kill_timed_out_exec(&docker, &container_id, &executions, &exec_execution_id).await {
+                    match Self::kill_timed_out_exec(
+                        &docker,
+                        &container_id,
+                        &executions,
+                        &exec_execution_id,
+                        fut.as_mut(),
+                    )
+                    .await
+                    {
+                        Ok(TimeoutCleanup::Finished(output)) => output,
                         Ok(TimeoutCleanup::Killed) => {
                             completed_by_cleanup = true;
                             Ok(Self::timeout_output(timeout_seconds))

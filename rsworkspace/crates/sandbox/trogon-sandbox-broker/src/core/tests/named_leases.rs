@@ -1,4 +1,6 @@
 use super::*;
+use crate::active_lease::{ActiveLeaseStore, ActiveLeaseStoreError};
+use std::time::SystemTime;
 
 #[tokio::test]
 async fn racing_named_creates_provision_one_lease() -> TestResult {
@@ -549,6 +551,70 @@ async fn a_cached_grant_replayed_while_paused_keeps_the_verified_provider_featur
         .collect();
     assert!(expected.iter().any(|feature| feature == "pause_resume"), "{expected:?}");
     assert_eq!(replayed.capabilities, expected);
+    Ok(())
+}
+
+/// Counts the reads of the wrapped store.
+struct CountingLeases {
+    inner: Arc<dyn ActiveLeaseStore>,
+    gets: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl ActiveLeaseStore for CountingLeases {
+    async fn get_or_insert(&self, record: &LeaseRecord) -> Result<LeaseRecord, ActiveLeaseStoreError> {
+        self.inner.get_or_insert(record).await
+    }
+    async fn put(&self, record: &LeaseRecord) -> Result<(), ActiveLeaseStoreError> {
+        self.inner.put(record).await
+    }
+    async fn get(&self, lease_id: &LeaseId) -> Result<Option<LeaseRecord>, ActiveLeaseStoreError> {
+        self.gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.get(lease_id).await
+    }
+    async fn delete(&self, lease_id: &LeaseId) -> Result<bool, ActiveLeaseStoreError> {
+        self.inner.delete(lease_id).await
+    }
+    async fn all(&self) -> Result<Vec<LeaseRecord>, ActiveLeaseStoreError> {
+        self.inner.all().await
+    }
+    async fn touch(&self, lease_id: &LeaseId, at: SystemTime) -> Result<bool, ActiveLeaseStoreError> {
+        self.inner.touch(lease_id, at).await
+    }
+    async fn replace_if_unchanged(
+        &self,
+        expected: &LeaseRecord,
+        next: &LeaseRecord,
+    ) -> Result<bool, ActiveLeaseStoreError> {
+        self.inner.replace_if_unchanged(expected, next).await
+    }
+}
+
+#[tokio::test]
+async fn a_replayed_cached_grant_reads_the_active_record_once() -> TestResult {
+    let mut core = make_core(mock_provider_response()?)?;
+    let mut request = make_request(vec![ProviderKind::LocalDocker])?;
+    request.idempotency_key = LeaseRequestKey::new("same-key")?;
+    let LeaseResponse::Granted(first) = core.handle_lease_request(request.clone()).await else {
+        return Err("first create must be granted".into());
+    };
+    let counting = Arc::new(CountingLeases {
+        inner: core.active_leases.clone(),
+        gets: std::sync::atomic::AtomicUsize::new(0),
+    });
+    core.active_leases = counting.clone();
+
+    let response = core.handle_lease_request(request).await;
+    let LeaseResponse::Granted(replayed) = response else {
+        return Err(format!("the cached grant must be replayed: {response:?}").into());
+    };
+    assert_eq!(replayed.lease_id, first.lease_id);
+    assert!(!replayed.created.is_created());
+    assert_eq!(
+        counting.gets.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the replay's liveness read also serves the provider features"
+    );
     Ok(())
 }
 

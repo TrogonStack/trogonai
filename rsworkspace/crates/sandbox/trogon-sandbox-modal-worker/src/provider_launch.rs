@@ -6,7 +6,7 @@ use trogon_sandbox_protocol::{LifecycleEmitter, PhaseTimer, ProviderError, rejec
 use crate::{AttemptLabel, ModalProvider};
 
 impl ModalProvider {
-    /// Leases a sandbox for `request`, refusing privileged requests Modal cannot honour first. `label` names a
+    /// Leases a sandbox for `request`, refusing privileged and sized requests Modal cannot honour first. `label` names a
     /// targeted attempt's sandbox.
     pub(crate) async fn lease_labeled(
         &self,
@@ -15,6 +15,7 @@ impl ModalProvider {
         label: Option<&AttemptLabel>,
     ) -> Result<ProviderLease, ProviderError> {
         reject_unsupported_privileged(&request.spec, &self.profile)?;
+        trogon_sandbox_protocol::reject_unsupported_resources(&request.spec, &self.profile)?;
         self.lease_inner(request, lease_id, label)
             .await
             .map_err(ProviderError::backend)

@@ -23,6 +23,11 @@ pub struct GatewayArgs {
     #[arg(long, env = "NATS_URL")]
     pub nats_url: String,
 
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "SANDBOX_NATS_CREDS_FILE")]
+    pub nats_creds_file: Option<std::path::PathBuf>,
+
     /// Where the credential broker listens, when it is not on the NATS server of `--nats-url`.
     #[arg(long, env = "SANDBOX_CREDENTIAL_BROKER_URL")]
     pub credential_broker_url: Option<String>,

@@ -4,7 +4,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct SandboxFileWriteInput {
     pub path: String,
-    pub content_base64: String,
+    /// The file's content as UTF-8 text, written byte for byte. Set this or `content_base64`, not both.
+    #[serde(default)]
+    pub content: Option<String>,
+    /// The file's content as base64, for binary data. Set this or `content`, not both.
+    #[serde(default)]
+    pub content_base64: Option<String>,
     pub mode: Option<u32>,
 }
 

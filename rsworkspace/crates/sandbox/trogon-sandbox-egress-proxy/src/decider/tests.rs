@@ -622,7 +622,7 @@ async fn a_transparent_ask_the_decider_refuses_reports_the_reason() -> TestResul
 
 async fn reply_on(client: &async_nats::Client, subject: &str, body: Option<Vec<u8>>) -> TestResult {
     let mut subscriber = client.subscribe(subject.to_string()).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(client).await?;
     let responder = client.clone();
     tokio::spawn(async move {
         while let Some(message) = subscriber.next().await {

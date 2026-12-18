@@ -58,7 +58,7 @@ async fn start(signer: Option<&DispatchSigner>) -> Boxed<Running> {
     let mut beats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Agent37))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let fake = Agent37::start().await;
     let state = tempfile::tempdir()?;
     let mut command = worker(&url, &fake, state.path());
@@ -169,7 +169,7 @@ async fn a_restart_reports_the_lease_it_lost_on_its_authority_check() -> TestRes
         .client
         .subscribe(subjects::worker_authority_check(&target.worker_id))
         .await?;
-    running.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&running.client).await?;
 
     running.child = running.command.spawn()?;
 

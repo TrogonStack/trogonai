@@ -8,10 +8,13 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use board_runtime::{Store, tasks::TaskQueue};
 use board_server::{
-    Gateway, VercelBindings, VercelHttpWakeDelivery, VercelSlackSources, VercelWakeCredential, auth::TenantAuthority,
+    Gateway, VercelBindings, VercelHttpWakeDelivery, VercelSlackSources, VercelWakeCredential,
+    auth::{SpiceDbRoots, TenantAuthority},
+    nats_connection::BoardNatsConnection,
+    sign_in::{BrowserAccess, BrowserRoutes, PreparedSignIn},
 };
 use serde::Deserialize;
-use trogon_std::env::{ReadEnv, SystemEnv};
+use trogon_std::env::{ReadEnv, SystemEnv, non_blank_var};
 
 fn required(env: &impl ReadEnv, name: &str) -> Result<String> {
     env.var(name).with_context(|| format!("missing {name}"))
@@ -21,7 +24,7 @@ mod claim_retention;
 mod constants;
 mod store_routes;
 mod transfer_worker;
-use constants::{TASK_CLAIM_RETENTION_SECS, VERCEL_WAKE_API_TOKEN, VERCEL_WAKE_PROJECTS};
+use constants::{SPICEDB_CA_FILE, TASK_CLAIM_RETENTION_SECS, VERCEL_WAKE_API_TOKEN, VERCEL_WAKE_PROJECTS};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -95,8 +98,8 @@ async fn main() -> Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
     let metrics = board_server::telemetry::init_metrics_with_env(&env)?;
-    let options = async_nats::ConnectOptions::with_credentials_file(required(&env, "BOARD_NATS_CREDS")?).await?;
-    let nc = options.connect(required(&env, "BOARD_NATS_URL")?).await?;
+    let nats = BoardNatsConnection::from_env(&env)?;
+    let nc = trogon_nats::connect_or_fail(&nats.nats_config(), trogon_nats::constants::DEFAULT_TIMEOUT).await?;
     let store = Store::open(async_nats::jetstream::new(nc.clone())).await?;
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let local_worker = tokio::spawn(transfer_worker::run(store.clone(), stopped));
@@ -110,20 +113,48 @@ async fn main() -> Result<()> {
 }
 
 async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<()> {
+    let browser_access = BrowserAccess::from_env(&env)?;
     let audience = required(&env, "BOARD_OIDC_AUDIENCE")?;
+    let issuer = required(&env, "BOARD_OIDC_ISSUER")?;
     let store = store.with_tenant_id(required(&env, "BOARD_TENANT")?);
     let authority = TenantAuthority::discover(
-        &required(&env, "BOARD_OIDC_ISSUER")?,
+        &issuer,
         &audience,
         &required(&env, "BOARD_TENANT")?,
         &required(&env, "BOARD_SPICEDB_ENDPOINT")?,
         required(&env, "BOARD_SPICEDB_TOKEN")?,
     )
     .await?;
+    let authority = match non_blank_var(&env, SPICEDB_CA_FILE) {
+        Some(path) => {
+            let pem = tokio::fs::read(&path)
+                .await
+                .with_context(|| format!("read {SPICEDB_CA_FILE} at {path}"))?;
+            authority
+                .with_spicedb_roots(SpiceDbRoots::from_pem(&pem).with_context(|| format!("parse {SPICEDB_CA_FILE}"))?)?
+        }
+        None => authority,
+    };
     let authority = match env.var("BOARD_GITHUB_OIDC_AUDIENCE") {
         Ok(audience) => authority.discover_github(&audience).await?,
         Err(env::VarError::NotPresent) => authority,
         Err(error) => return Err(error.into()),
+    };
+    let (authority, browser_routes) = match browser_access {
+        BrowserAccess::SignIn(config) => {
+            // Bad settings or an unreadable secret stop startup here. Reaching the IdP and the session buckets does
+            // not: that runs in the background, and the bearer API serves while sign-in is pending.
+            let prepared = PreparedSignIn::prepare(config, &issuer, &required(&env, "BOARD_TENANT")?)
+                .await
+                .context("browser sign-in setup")?;
+            let sign_in = prepared.readiness();
+            tokio::spawn(prepared.run(async_nats::jetstream::new(nc.clone()), sign_in.clone()));
+            (
+                authority.with_browser_sign_in(sign_in.clone()),
+                BrowserRoutes::SignIn(sign_in),
+            )
+        }
+        BrowserAccess::WithoutSignIn(token_entry) => (authority, BrowserRoutes::WithoutSignIn(token_entry)),
     };
     store.provision_starter_definitions().await?;
     let store = Box::pin(store_routes::configure(store, &env))
@@ -223,6 +254,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
             anyhow::bail!("BOARD_VERCEL_COMPAT_BOARD and BOARD_VERCEL_COMPAT_URL must both be set")
         }
     };
+    let router = browser_routes.mount(router);
     let addr = env.var("BOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let worker = async {

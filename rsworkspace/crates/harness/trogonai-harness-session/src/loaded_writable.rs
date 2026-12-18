@@ -30,7 +30,9 @@ use crate::execution_externalization::{ExternalizationError, externalize_convers
 use crate::layout;
 use crate::log::{WritableSessionDir, managed_leaf, open_managed_file};
 use crate::log_markers::{EVENTS_FILE, MANIFEST_FILE, OpenMode};
+use crate::migration::SourceLength;
 use crate::replay::CommitPosition;
+use crate::resume_view::{Capture, View, WriteViewError};
 use crate::session_metadata::SessionMetadataError;
 use crate::writable::{ChildCapabilityUnavailableError, ExternalPrompt, MigrationSource};
 
@@ -99,6 +101,7 @@ pub struct LoadedWritableSession {
     position: CommitPosition,
     migration_source: Option<MigrationSource>,
     external_prompt: ExternalPrompt,
+    resume_view_stale: bool,
 }
 
 impl std::fmt::Debug for LoadedWritableSession {
@@ -132,6 +135,7 @@ impl LoadedWritableSession {
             child_capability: Some(child_capability),
             migration_source: Some(migration_source),
             external_prompt: ExternalPrompt::default(),
+            resume_view_stale: false,
         }
     }
 
@@ -156,6 +160,7 @@ impl LoadedWritableSession {
             child_capability,
             migration_source,
             external_prompt: ExternalPrompt::default(),
+            resume_view_stale: false,
         }
     }
 
@@ -253,14 +258,49 @@ impl LoadedWritableSession {
     /// Whether the view a resume is offered from no longer matches the log.
     #[must_use]
     pub const fn resume_view_stale(&self) -> bool {
-        false
+        self.resume_view_stale
     }
 
     /// Marks that the next complete frame should replace the cached view.
-    pub const fn mark_resume_view_stale(&mut self) {}
+    pub const fn mark_resume_view_stale(&mut self) {
+        self.resume_view_stale = true;
+    }
 
     /// Marks that the cached view now describes the current committed boundary.
-    pub const fn mark_resume_view_current(&mut self) {}
+    pub const fn mark_resume_view_current(&mut self) {
+        self.resume_view_stale = false;
+    }
+
+    /// Caches the screen a person is looking at beside the session, keyed to
+    /// the log's publication instance and committed length.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WriteViewError::Unanchored`] when this run can no longer say
+    /// where the log stands, because a write failed or the lock was released,
+    /// or the log has no publication instance; otherwise whatever storing the
+    /// screen refuses.
+    pub async fn write_resume_view(&self, capture: Capture, text: String) -> Result<(), WriteViewError> {
+        if self.require_writable().is_err() {
+            return Err(WriteViewError::Unanchored);
+        }
+        let boundary = crate::conversation_storage::resume_view_boundary(
+            self.log.store(),
+            Some(self.conversation_writer.committed_bytes()),
+        )
+        .await
+        .ok()
+        .flatten()
+        .ok_or(WriteViewError::Unanchored)?;
+        View {
+            session_id: self.active_id.clone(),
+            boundary,
+            capture,
+            text,
+        }
+        .write(self.log.store())
+        .await
+    }
 
     /// Gives this session the hold it writes what sits beside its log through.
     pub fn install_child_capability(&mut self, capability: SessionChildCapability) {
@@ -815,6 +855,7 @@ impl LoadedWritableSession {
         self.state = state;
         self.state.updated_at = UnixMillis::new(timestamp_ms);
         self.freshly_started = false;
+        self.resume_view_stale = true;
         Ok(())
     }
 }
@@ -838,7 +879,25 @@ pub async fn open_conversation_writable_session(
     entropy: &dyn Entropy,
     tracer: &Tracer,
 ) -> Result<LoadedWritableSession, ConversationStorageError> {
-    crate::conversation_storage::recover_interrupted_legacy_import(&writable).await?;
+    open_conversation_writable_session_settling(writable, timestamp_ms, entropy, tracer)
+        .await
+        .map(|(session, _)| session)
+}
+
+/// Opens a conversation session that is already on disk, and says whether
+/// the open settled anything: an import that stopped part way, a torn tail it
+/// cut back, a turn it closed, or a compaction source it restored.
+pub(crate) async fn open_conversation_writable_session_settling(
+    writable: WritableSessionDir,
+    timestamp_ms: i64,
+    entropy: &dyn Entropy,
+    tracer: &Tracer,
+) -> Result<(LoadedWritableSession, bool), ConversationStorageError> {
+    let mut settled = crate::conversation_storage::recover_interrupted_legacy_import_with_source_length(
+        &writable,
+        SourceLength::OpenedOnItsOwn,
+    )
+    .await?;
     let store = writable.store().clone();
     let metadata = crate::conversation_storage::read_conversation_metadata(&store)
         .await?
@@ -847,9 +906,15 @@ pub async fn open_conversation_writable_session(
         return Err(ConversationStorageError::InvalidMetadata);
     }
     let event_file = open_managed_file(store.handle().as_ref(), EVENTS_FILE, OpenMode::Writable).await?;
+    let found_bytes = event_file
+        .stat()
+        .await
+        .map_err(|failure| ConversationStorageError::Durable(DurableError::Host(failure)))?
+        .size;
     let mut replay_scan = ConversationReplayScan::default();
     let mut conversation_writer =
         ConversationWriter::open_with_replay_scan(event_file, Some(&mut replay_scan), &store).await?;
+    settled |= conversation_writer.committed_bytes() != found_bytes;
     if conversation_writer.turn_open() {
         let recovery =
             crate::conversation_storage::load_conversation_recovery_checkpoint(&store, conversation_writer.last_seq())
@@ -871,6 +936,7 @@ pub async fn open_conversation_writable_session(
             replay_scan
                 .observe(offset, seq, &interrupted)
                 .map_err(|_| ConversationStorageError::InvalidMetadata)?;
+            settled = true;
         }
     }
     let event_bytes = conversation_writer
@@ -925,6 +991,7 @@ pub async fn open_conversation_writable_session(
             writable.session_id().as_str(),
             conversation_writer.last_seq()
         );
+        settled = true;
     }
     let position = CommitPosition {
         log_generation: EventIdentifier::generate(entropy),
@@ -932,15 +999,8 @@ pub async fn open_conversation_writable_session(
         through_event_id: EventIdentifier::generate(entropy),
         through_event_log_bytes: NonZeroU64::new(conversation_writer.committed_bytes()).unwrap_or(NonZeroU64::MIN),
     };
-    Ok(LoadedWritableSession::opened(
-        writable,
-        state,
-        conversation_writer,
-        position,
-        false,
-        None,
-        None,
-    ))
+    let session = LoadedWritableSession::opened(writable, state, conversation_writer, position, false, None, None);
+    Ok((session, settled))
 }
 
 use crate::event_log::EventIdentifier;

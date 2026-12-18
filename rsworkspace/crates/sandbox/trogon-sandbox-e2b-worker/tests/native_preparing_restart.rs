@@ -98,7 +98,7 @@ async fn preparing_cancellation_after_worker_loss_stays_pending_while_the_native
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = worker_process_support::worker_with_epoch_mode(
         &nats.url,
         &api.url,
@@ -257,7 +257,7 @@ async fn preparing_cancellation_after_worker_loss_stays_pending_while_the_native
         drop(heartbeats);
         api.control.recovered_access.store(true, Ordering::SeqCst);
         let mut recovered = nats.client.subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b)).await?;
-        nats.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
         worker = worker_process_support::worker_with_epoch_mode(&nats.url, &api.url, &native.url, &ledger, &signer, 10, EpochMode::Require)?;
         let restarted = worker.id();
         let heartbeat = tokio::time::timeout(WAIT, recovered.next())

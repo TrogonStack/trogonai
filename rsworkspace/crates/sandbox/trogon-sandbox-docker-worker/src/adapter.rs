@@ -11,7 +11,6 @@ pub mod command_runtime;
 mod command_task;
 mod constants;
 mod controlled;
-mod cpu_limit_unsupported_error;
 mod deferred_removal;
 mod disposal_deadline;
 mod docker_worker_provider;
@@ -92,7 +91,9 @@ use crate::digest_cache::DigestCache;
 use crate::nats_lifecycle::NatsLifecycleEmitter;
 use crate::registry_auth::login_for_pull_secret;
 use crate::rollback_state::RollbackStateStore;
-use crate::snapshot::{gunzip_tar, gzip_tar, layer_is_checkpoint, pull_snapshot_layer, push_rootfs_artifact};
+use crate::snapshot::{
+    gunzip_tar, gzip_tar, layer_is_checkpoint, pull_snapshot_layer, push_rootfs_artifact, snapshot_layer_annotations,
+};
 use crate::warm_pool::{WarmContainer, WarmPool, WarmPoolConfig};
 
 use trogon_sandbox_providers::ContainerRunSpec;
@@ -106,17 +107,16 @@ use trogon_sandbox_providers::{
 use command_task::CommandTask;
 use constants::{
     CONTAINER_DISPOSAL_TIMEOUT, DEFAULT_VOLUME_REGION, DEFERRED_REMOVAL_POLL, DEFERRED_REMOVAL_TIMEOUT,
-    EXEC_ID_POLL_INTERVAL, EXEC_ID_WAIT, EXECUTION_ID_ENV, MIN_REMOVAL_WAIT, NATIVE_OPTION_KEYS, OP_CANCELLED,
-    OP_QUEUED, OP_STARTED, OUTPUT_SETTLE_GRACE, PROCESS_OUTPUT_TAIL, READY_POLL_INTERVAL, SIGNAL_EXEC_USER,
-    STDIN_QUEUE_DEPTH, STDIN_STARTED_WRITE_DEADLINE, STDIN_WRITE_DEADLINE, STOP_KILL_SETTLE, STOP_POLL,
-    STOP_POLL_INTERVAL, STREAM_ONLY_STDERR_TAIL, TARGETED_CLEANUP_BUDGET, TCP_LISTEN_SCRIPT,
+    ENGINE_EVENTS_RETRY, EXEC_ID_POLL_INTERVAL, EXECUTION_ID_ENV, MIN_REMOVAL_WAIT, NATIVE_OPTION_KEYS, OP_CANCELLED,
+    OP_QUEUED, OP_STARTED, OUTPUT_SETTLE_GRACE, PROCESS_OUTPUT_TAIL, READY_POLL_INTERVAL, REMOVAL_WAIT_CEILING,
+    SIGNAL_EXEC_USER, STDIN_QUEUE_DEPTH, STDIN_STARTED_WRITE_DEADLINE, STDIN_WRITE_DEADLINE, STOP_KILL_SETTLE,
+    STOP_POLL, STOP_POLL_INTERVAL, STREAM_ONLY_STDERR_TAIL, TARGETED_CLEANUP_BUDGET, TCP_LISTEN_SCRIPT,
 };
 use file_op_class::FileOpClass;
 use provider_failure::into_provider_error;
 
 use active_docker_lease::ActiveDockerLease;
 use chunk_sequencer::ChunkSequencer;
-pub use cpu_limit_unsupported_error::CpuLimitUnsupportedError;
 pub use docker_worker_provider::DockerWorkerProvider;
 use exec_created_callback::ExecCreatedCallback;
 use exec_outcome::{SignalOutcome, TimeoutCleanup};
@@ -143,6 +143,7 @@ mod deadline_tests;
 
 #[cfg(test)]
 mod native_supervisor_tests;
+mod removal_queue;
 
 #[cfg(test)]
 mod tests;

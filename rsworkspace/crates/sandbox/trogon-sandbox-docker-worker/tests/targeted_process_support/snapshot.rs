@@ -2,7 +2,7 @@
 #![allow(dead_code, reason = "shared test support; every binary uses a different subset")]
 
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -11,8 +11,7 @@ use anyhow::{Context, ensure};
 use bollard::Docker;
 use bollard::models::{ContainerCreateBody, HostConfig};
 use bollard::query_parameters::{
-    CreateContainerOptionsBuilder, DownloadFromContainerOptionsBuilder, EventsOptionsBuilder,
-    RemoveContainerOptionsBuilder, RemoveImageOptionsBuilder,
+    CreateContainerOptionsBuilder, DownloadFromContainerOptionsBuilder, EventsOptionsBuilder, RemoveImageOptionsBuilder,
 };
 use futures::StreamExt;
 use sha2::{Digest as _, Sha256};
@@ -20,9 +19,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::{ArtifactType, Digest, OciArtifactRef};
-use trogon_sandbox_docker_worker::snapshot::{ROOTFS_LAYER_MEDIA_TYPE, gzip_tar};
+use trogon_sandbox_docker_worker::snapshot::ROOTFS_LAYER_MEDIA_TYPE;
 
-use crate::targeted_process_support::{IMAGE, Native, fresh_id};
+use crate::targeted_process_support::{IMAGE, Native, bounded, fresh_id, kill_then_remove};
 
 const ROOTFS_BOUND: usize = 512 * 1024 * 1024;
 const COMPRESSED_BOUND: usize = 128 * 1024 * 1024;
@@ -189,7 +188,7 @@ impl NativeEffects {
     pub async fn stop(&mut self) -> anyhow::Result<()> {
         self.cancel.cancel();
         if let Some(task) = self.task.take() {
-            tokio::time::timeout(Duration::from_secs(5), task).await??;
+            bounded("stop the native event task", Duration::from_secs(5), task).await?;
         }
         self.checkpoint()?;
         Ok(())
@@ -217,10 +216,72 @@ pub struct SnapshotFixture {
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
+/// The worker only has to gunzip the layer, so the fixture skips the product's default level, which spends about 10 s
+/// on the ~230 MB Node rootfs.
+fn gzip_fast(raw_tar: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(raw_tar).context("gzip encode the snapshot rootfs")?;
+    encoder.finish().context("finish the snapshot rootfs gzip")
+}
+
+/// Paths the fixture's commands never run: the Node image's package managers, headers, docs and locale data. Dropping
+/// them shrinks the rootfs the worker pulls, gunzips and imports, which is where the first snapshot dispatch spends
+/// its time. The `node` binary and the base libraries stay.
+const PRUNED_PREFIXES: [&str; 8] = [
+    "usr/local/lib/node_modules/",
+    "usr/local/include/",
+    "usr/local/share/",
+    "opt/",
+    "usr/share/doc/",
+    "usr/share/man/",
+    "usr/share/info/",
+    "usr/share/locale/",
+];
+
+fn is_pruned(path: &std::path::Path) -> bool {
+    let path = path.to_string_lossy();
+    let path = path.trim_start_matches("./");
+    PRUNED_PREFIXES.iter().any(|prefix| path.starts_with(prefix))
+}
+
+/// Copies `raw_tar` without the [`PRUNED_PREFIXES`] entries. The exported rootfs holds regular files, directories
+/// and symlinks; a hard link to a dropped entry would break the import, so it fails here instead.
+fn prune_rootfs(raw_tar: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let mut archive = tar::Archive::new(raw_tar);
+    let mut builder = tar::Builder::new(Vec::with_capacity(raw_tar.len()));
+    for entry in archive.entries().context("read the snapshot rootfs entries")? {
+        let mut entry = entry.context("read a snapshot rootfs entry")?;
+        let path = entry.path().context("snapshot rootfs entry path")?.into_owned();
+        if is_pruned(&path) {
+            continue;
+        }
+        let mut header = entry.header().clone();
+        let kind = header.entry_type();
+        if kind.is_hard_link() {
+            let target = entry.link_name().context("snapshot rootfs link name")?;
+            let target = target.context("snapshot rootfs hard link without a target")?;
+            ensure!(
+                !is_pruned(&target),
+                "a kept entry hard-links the pruned {}",
+                target.display()
+            );
+            builder.append_link(&mut header, &path, &target)?;
+        } else if kind.is_symlink() {
+            let target = entry.link_name().context("snapshot rootfs link name")?;
+            let target = target.context("snapshot rootfs symlink without a target")?;
+            builder.append_link(&mut header, &path, &target)?;
+        } else {
+            builder.append_data(&mut header, &path, &mut entry)?;
+        }
+    }
+    builder.into_inner().context("finish the pruned snapshot rootfs")
+}
+
 impl SnapshotFixture {
     pub async fn prepare(docker: &Docker, native: &mut Native, owner: &str) -> anyhow::Result<Self> {
         let base_id = crate::image_support::ensure_image(docker, IMAGE)
-            .await?
+            .await
+            .context("ensure the cached Node image for the snapshot fixture")?
             .id
             .context("cached immutable Node image required")?;
         let marker = fresh_id();
@@ -251,9 +312,13 @@ impl SnapshotFixture {
                     ..Default::default()
                 },
             )
-            .await?;
+            .await
+            .context("create the snapshot source container")?;
         native.register_id(&created.id);
-        docker.start_container(&created.id, None).await?;
+        docker
+            .start_container(&created.id, None)
+            .await
+            .context("start the snapshot source container")?;
         native.running(&created.id, &lease).await?;
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
@@ -283,17 +348,14 @@ impl SnapshotFixture {
         .await
         .context("owned snapshot export deadline")??;
         native.running(&created.id, &lease).await?;
-        docker
-            .remove_container(
-                &created.id,
-                Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-            )
-            .await?;
+        kill_then_remove(docker, &created.id)
+            .await
+            .context("remove the snapshot source container")?;
         ensure!(
             native.absent(&created.id).await?,
             "exact snapshot source native absence unconfirmed"
         );
-        let compressed = tokio::task::spawn_blocking(move || gzip_tar(&raw)).await??;
+        let compressed = tokio::task::spawn_blocking(move || gzip_fast(&prune_rootfs(&raw)?)).await??;
         ensure!(
             compressed.len() <= COMPRESSED_BOUND,
             "snapshot compressed rootfs exceeds fixture bound"
@@ -405,7 +467,10 @@ impl SnapshotFixture {
     }
 
     pub async fn seal_import(&mut self, docker: &Docker) -> anyhow::Result<String> {
-        let image = docker.inspect_image(&self.image_tag).await?;
+        let image = docker
+            .inspect_image(&self.image_tag)
+            .await
+            .context("inspect the imported snapshot image")?;
         let id = image.id.context("snapshot import image identity absent")?;
         ensure!(id != self.base_id, "snapshot control did not import its unique rootfs");
         self.imported_id = Some(id.clone());
@@ -415,11 +480,20 @@ impl SnapshotFixture {
     pub async fn finish(&mut self, docker: &Docker) -> anyhow::Result<()> {
         self.cancel.cancel();
         if let Some(task) = self.task.take() {
-            tokio::time::timeout(Duration::from_secs(5), task).await??;
+            bounded(
+                "stop the snapshot registry fixture server",
+                Duration::from_secs(5),
+                task,
+            )
+            .await?;
         }
         match docker.inspect_image(&self.image_tag).await {
             Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {}
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                return Err(
+                    anyhow::Error::from(error).context("inspect the owned imported snapshot image during cleanup")
+                );
+            }
             Ok(image) => {
                 let id = image.id.context("owned imported image has no canonical ID")?;
                 ensure!(
@@ -436,7 +510,8 @@ impl SnapshotFixture {
                         Some(RemoveImageOptionsBuilder::new().force(false).noprune(true).build()),
                         None,
                     )
-                    .await?;
+                    .await
+                    .context("remove the owned imported snapshot image")?;
                 ensure!(
                     missing(&docker.inspect_image(&id).await) && missing(&docker.inspect_image(&self.image_tag).await),
                     "exact owned snapshot import image absence unconfirmed"
@@ -444,7 +519,13 @@ impl SnapshotFixture {
             }
         }
         ensure!(
-            docker.inspect_image(&self.base_id).await?.id.as_ref() == Some(&self.base_id),
+            docker
+                .inspect_image(&self.base_id)
+                .await
+                .context("inspect the cached base image during cleanup")?
+                .id
+                .as_ref()
+                == Some(&self.base_id),
             "snapshot fixture changed cached base-image custody"
         );
         ensure!(

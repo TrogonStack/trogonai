@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
-use trogon_decider::{Decider, Evolve};
+use trogon_decider::{DecisionError, Evolve, evaluate_decision};
 
 use super::*;
 use crate::board::{AccessContext, Permission, Principal};
@@ -115,9 +115,11 @@ fn run(
     intent: AutomationIntent,
 ) -> Result<(GitHubAutomationState, Vec<GitHubAutomationEvent>), GitHubAutomationError> {
     let command = GitHubAutomationCommand::new("board-1", intent);
-    let decision = GitHubAutomationCommand::decide(state, &command)?;
-    let (state, events) = decision.handle(state.clone(), &command).unwrap();
-    Ok((state, events.into_vec()))
+    match evaluate_decision(state.clone(), &command) {
+        Ok((state, events)) => Ok((state, events.into_vec())),
+        Err(DecisionError::Decide(error)) => Err(error),
+        Err(DecisionError::Evolve(error)) => panic!("evolve failed: {error:?}"),
+    }
 }
 
 fn observed_state() -> GitHubAutomationState {

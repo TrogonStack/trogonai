@@ -34,6 +34,7 @@ fn turn_ctx_with_git_workspace() -> AcpContext<OfflineTransport> {
     AcpContext::new(
         handles,
         CapturedTurnPolicy::captured_from(&PromptRequest {
+            input: Default::default(),
             id: Some(RequestId::Integer(1)),
             params: None,
             mode: ModeId::new("inspect").expect("valid mode id"),

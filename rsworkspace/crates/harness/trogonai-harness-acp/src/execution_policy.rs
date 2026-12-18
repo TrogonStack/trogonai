@@ -50,6 +50,25 @@ impl MemoryExecutionPolicy {
         drop(entries);
         policy
     }
+
+    /// Whether [`ExecutionPolicy::admit`] would let `operation_id` start a
+    /// turn now, without claiming it. `false` means admit answers the retry
+    /// (finished, running, or bound to other input), so nothing needs
+    /// preparing for a turn.
+    ///
+    /// The answer holds only until the next await: call admit right after a
+    /// `false` with nothing awaited between. Admit never awaits and a session's
+    /// connection is single-threaded, so then nothing can change the entry in
+    /// between. A `true` promises nothing: the operation may be bound before
+    /// admit runs, and admit stays the one that decides.
+    #[must_use]
+    pub(crate) fn would_run(&self, operation_id: &OperationId, fingerprint: ContentHash) -> bool {
+        self.entries
+            .borrow()
+            .iter()
+            .find(|entry| entry.id == *operation_id)
+            .is_none_or(|entry| entry.fingerprint == fingerprint && entry.terminal.is_none() && !entry.claimed)
+    }
 }
 
 #[async_trait(?Send)]

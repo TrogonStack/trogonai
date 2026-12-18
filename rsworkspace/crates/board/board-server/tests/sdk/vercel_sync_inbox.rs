@@ -201,6 +201,10 @@ async fn slack_inbox_rechecks_workload_scope_registration_and_exact_channel_opt_
             forbidden(request.bearer_auth(token)).await?;
         }
     }
+    // Claiming work is a GET that changes state, so a browser session cookie never reaches these routes.
+    for request in [inbox.push(), inbox.next(), inbox.history(), inbox.ack(item)?] {
+        forbidden(request.header("cookie", "__Host-board_session=browser-session")).await?;
+    }
     for request in [inbox.push(), inbox.next(), inbox.history(), inbox.ack(item)?] {
         forbidden(request.bearer_auth(&inbox.machine).header("x-board-can", "*=all")).await?;
     }

@@ -88,12 +88,7 @@ impl Fixture {
     }
 
     fn owner(&self) -> anyhow::Result<BoardClient> {
-        Ok(board_client::connect(
-            &self.endpoint,
-            Protocol::Connect,
-            Some(&self.auth.owner),
-            None,
-        )?)
+        board_client::connect(&self.endpoint, Protocol::Connect, Some(&self.auth.owner), None)
     }
 
     async fn restart(&mut self) -> anyhow::Result<()> {

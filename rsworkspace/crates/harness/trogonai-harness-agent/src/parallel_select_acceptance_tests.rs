@@ -138,6 +138,7 @@ fn every_tool_selected_in_one_step_is_offered_on_the_next() {
         mutations: None,
         journal: None,
         script_replay: None,
+        turn_source: trogonai_harness_types::TurnSource::Process,
         subagent: None,
     });
     let provider = Scripted::new(vec![vec![select_each(&SELECTED)], vec![stopped(Some("done"))]]);

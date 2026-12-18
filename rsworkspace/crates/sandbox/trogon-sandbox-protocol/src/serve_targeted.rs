@@ -15,9 +15,18 @@ use crate::{
 };
 
 /// Serves the assignments addressed to this worker alone until `cancel` fires: dispatches on its intake subject and
-/// cleanups on its cleanup subject. A host with no dispatch ledger takes no assignments. Returns once both subjects
-/// are subscribed, so a caller can announce the worker as targeted only after this. The returned [`TargetedServing`]
-/// lets a worker that tears its provider down on shutdown first wait for the assignments still being answered.
+/// cleanups on its cleanup subject. A host with no dispatch ledger takes no assignments.
+///
+/// Returns once both subscriptions have been sent on `client`, not once the server has registered them: the server
+/// reads one connection's commands in order, so anything the caller publishes on `client` afterwards (the worker's
+/// heartbeat, say) is ordered after both subscriptions, and a sender that acts on that is never early. A message
+/// another connection publishes right after this returns can still reach the server first and be lost. A caller that
+/// needs the server's confirmation first makes a round trip on `client`, as
+/// `trogon_nats::test_support::confirm_subscribed` does in tests. A caller should announce the worker as targeted
+/// only after this returns.
+///
+/// The returned [`TargetedServing`] lets a worker that tears its provider down on shutdown first wait for the
+/// assignments still being answered.
 pub async fn serve_targeted<H: TargetedHost>(
     client: &Client,
     host: H,

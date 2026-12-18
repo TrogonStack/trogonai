@@ -51,7 +51,7 @@ case "$check" in
     rust_fmt)
         # Each crate is checked even after one fails, so a run reports them all.
         status=0
-        for dir in . runtimes/wasm-worker sdks/rust/durable-nats-sdk sdks/rust/durable-nats-macros; do
+        for dir in . runtimes/wasm-worker sdks/rust/durable-nats-sdk sdks/rust/durable-nats-macros runtimes/wasm-worker/examples/wit-guest; do
             echo "cargo fmt --check in $dir"
             (cd "$dir" && cargo fmt --check) || status=1
         done
@@ -101,6 +101,12 @@ case "$check" in
         # and its live tests start NATS in Docker, so they are ignored by
         # default and run one at a time here.
         cd runtimes/wasm-worker
+        (
+            cd examples/wit-guest
+            cargo build --release --target wasm32-unknown-unknown
+            mise exec github:bytecodealliance/wasm-tools@1.261.0 -- wasm-tools component new \
+                target/wasm32-unknown-unknown/release/wit_guest.wasm -o target/wit-guest.wasm
+        )
         with_protoc cargo test -- --include-ignored --test-threads=1
         ;;
     typescript)

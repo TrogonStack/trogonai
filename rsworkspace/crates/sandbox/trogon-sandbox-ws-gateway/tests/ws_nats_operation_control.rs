@@ -56,7 +56,7 @@ async fn compensation_and_the_session_bearer_reach_the_nats_boundary() -> TestRe
     let client = server.client().await;
     let mut capabilities = client.subscribe(OPERATION_CAPABILITIES_REQUEST).await?;
     let mut cancellations = client.subscribe(OPERATION_CANCEL_REQUEST).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let key = api_key("operation-wire");
     let mut socket = open_socket(backend(&client), &key, "owner").await?;
 
@@ -103,7 +103,7 @@ async fn launch_cancellation_reaches_nats_while_the_start_reply_is_withheld() ->
     let client = server.client().await;
     let mut launches = client.subscribe(LAUNCH_SUBJECT).await?;
     let mut cancellations = client.subscribe(CANCEL_LAUNCH_SUBJECT).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let key = api_key("launch-wire");
     let mut socket = open_socket(backend(&client), &key, "owner").await?;
 

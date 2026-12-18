@@ -1513,14 +1513,18 @@ fn exported_acp_prompt_once_approval_does_not_authorize_another_selected_call() 
 }
 
 fn request(handles: &PromptHandles<OfflineTransport>) -> PromptRequest {
-    PromptRequest {
-        id: Some(RequestId::Integer(7)),
-        params: Some(
-            json!({"sessionId":handles.session.session_id.as_str(),"prompt":[{"type":"text","text":"Find and select the exact echo tool, then echo."}]}),
-        ),
-        mode: handles.session.settings().mode.clone(),
-        permission_mode: trogonai_harness_contracts::PermissionMode::Ask,
-    }
+    crate::prompt::test_support::read_input(
+        handles,
+        PromptRequest {
+            input: Default::default(),
+            id: Some(RequestId::Integer(7)),
+            params: Some(
+                json!({"sessionId":handles.session.session_id.as_str(),"prompt":[{"type":"text","text":"Find and select the exact echo tool, then echo."}]}),
+            ),
+            mode: handles.session.settings().mode.clone(),
+            permission_mode: trogonai_harness_contracts::PermissionMode::Ask,
+        },
+    )
 }
 
 fn frames(sink: &Collected) -> Vec<Value> {

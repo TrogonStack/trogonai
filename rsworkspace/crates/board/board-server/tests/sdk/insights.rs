@@ -70,7 +70,7 @@ impl Fixture {
     }
 
     fn client(&self, token: &str, protocol: Protocol) -> anyhow::Result<board_client::BoardClient> {
-        Ok(board_client::connect(&self.endpoint, protocol, Some(token), None)?)
+        board_client::connect(&self.endpoint, protocol, Some(token), None)
     }
 
     async fn completed_issue(

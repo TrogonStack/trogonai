@@ -586,6 +586,10 @@ pub(crate) const RESUME_VIEW_MAGIC: &[u8] = b"TROGONAIRV";
 
 pub(crate) const RESUME_VIEW_SCHEMA_VERSION: u8 = 2;
 
+/// What fills the back half of the run a conversation log's cached screen is
+/// keyed to, so it never reads as an event log's random run identifier.
+pub(crate) const RESUME_VIEW_CONVERSATION_TAG: &[u8; 8] = b"conv-log";
+
 pub(crate) const FIXED_HEADER_BYTES: usize = RESUME_VIEW_MAGIC.len() + 1 + 2 + 2 + 2 + 1 + 16 + 8 + 8 + 4;
 
 pub(crate) const RESUME_VIEW_MAX_SIDECAR_BYTES: usize = FIXED_HEADER_BYTES + 255 + MAX_TEXT_BYTES;
@@ -806,3 +810,8 @@ pub(crate) const MODE: DiscoveryMode = DiscoveryMode::WorkspaceWritableLast;
 /// When history trimming has to cut, it cuts this share of the budget more than
 /// it must, so the next turns fit without another cut.
 pub(crate) const HISTORY_TRIM_HEADROOM_DIVISOR: usize = 4;
+
+/// What every staging directory's name starts with. A published session id can never start with
+/// it, because `+` is not a byte a `SessionId` allows, so the sessions directory never confuses
+/// the two; `doctor` sweeps what a start that died left under it.
+pub(crate) const STAGED_SESSION_PREFIX: &str = "creating+";

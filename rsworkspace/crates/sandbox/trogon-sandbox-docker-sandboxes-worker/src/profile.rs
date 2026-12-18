@@ -5,7 +5,7 @@ use trogon_sandbox_contract::{
     SnapshotCapability, VolumeCapability,
 };
 
-use crate::constants::MAX_LEASE_TTL_SECONDS;
+use crate::constants::{MAX_LEASE_TTL_SECONDS, MAX_VCPU_MILLIS, MIN_VCPU_MILLIS};
 
 pub fn capability_profile(max_leases: u32) -> ProviderCapabilityProfile {
     let off = CapabilitySupport::Unsupported;
@@ -85,7 +85,7 @@ pub fn capability_profile(max_leases: u32) -> ProviderCapabilityProfile {
             max_concurrent_sandboxes: Some(max_leases),
         },
         resources: ResourceCapability {
-            vcpu_millis: ResourceRange::new(1000, 16_000).ok(),
+            vcpu_millis: ResourceRange::new(MIN_VCPU_MILLIS, MAX_VCPU_MILLIS).ok(),
             ..ResourceCapability::default()
         },
         placement: PlacementCapability::default(),

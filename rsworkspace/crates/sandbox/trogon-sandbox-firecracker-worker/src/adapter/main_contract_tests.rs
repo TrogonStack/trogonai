@@ -408,7 +408,7 @@ async fn authority_worker_reclaims_its_exact_process_after_a_positive_heartbeat(
     let mut queries = client
         .subscribe(trogon_sandbox_protocol::subjects::worker_authority_check(&owner))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let checks = Arc::new(AtomicUsize::new(0));
     let (confirm_heartbeat, heartbeat_confirmed) = tokio::sync::oneshot::channel::<()>();
     let oracle = tokio::spawn({

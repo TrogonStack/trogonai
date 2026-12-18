@@ -1,6 +1,7 @@
 use axum::{
     Json,
     extract::{RawQuery, State},
+    response::IntoResponse,
 };
 use board_domain::{
     board::{Board, Grantee, Principal, project_workload_id},
@@ -11,7 +12,10 @@ use board_runtime::{
     access::{Caller, actor_id},
     lookup::Lookups,
 };
-use http::{HeaderMap, StatusCode};
+use http::{
+    HeaderMap, StatusCode,
+    header::{CACHE_CONTROL, VARY},
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -40,7 +44,7 @@ struct IdentityResponse<Can> {
     via: Option<Value>,
 }
 
-pub(super) async fn me(State(reads): State<Arc<Reads>>, headers: HeaderMap) -> Result<Json<Value>, ReadError> {
+pub(super) async fn me(State(reads): State<Arc<Reads>>, headers: HeaderMap) -> Result<impl IntoResponse, ReadError> {
     let (caller, scope) = authenticate_scoped(&reads, headers).await?;
     let state = reads
         .gateway
@@ -93,7 +97,11 @@ pub(super) async fn me(State(reads): State<Arc<Reads>>, headers: HeaderMap) -> R
         can,
         via: view.get("via").cloned(),
     };
-    Ok(Json(super::wire::encode(response)?))
+    // The answer depends on the credential, which may be a session cookie, so no cache may keep or share it.
+    Ok((
+        [(CACHE_CONTROL, "private, no-store"), (VARY, "Cookie")],
+        Json(super::wire::encode(response)?),
+    ))
 }
 
 pub(super) fn caller_project<'a>(reads: &'a Reads, caller: &Caller) -> Option<&'a VercelProjectBinding> {

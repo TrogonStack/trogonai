@@ -11,12 +11,13 @@ fi
 volume=$(docker volume create)
 trap 'docker volume rm "$volume" >/dev/null' EXIT
 image=rust@sha256:81a87d0b3d296888fc77f27fa8cd09a17b211a77f029254cbd6e67d148ec4539
-docker run --rm -v "$volume:/build" -v "$PWD:/source:ro" -w /build "$image" sh -ec '
+# The whole repository, because the tests' path dependency on trogon-nats must resolve for cargo to load the package.
+docker run --rm -v "$volume:/build" -v "$(git rev-parse --show-toplevel):/source:ro" -w /build "$image" sh -ec '
     apt-get update -qq
     apt-get install -qq --no-install-recommends protobuf-compiler libfaketime
     cp /usr/lib/*/faketime/libfaketime.so.1 .
-    cp -R /source/Cargo.toml /source/Cargo.lock /source/build.rs /source/proto /source/src .
-    CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -j 2 --bin durable-nats
+    CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -j 2 --bin durable-nats \
+        --manifest-path /source/projects/durable-nats/Cargo.toml --target-dir target
     sha256sum target/debug/durable-nats
 '
 uv run --project sdks/python --frozen --extra dev python scripts/replicated_gate.py "$image" "$volume" "$@"

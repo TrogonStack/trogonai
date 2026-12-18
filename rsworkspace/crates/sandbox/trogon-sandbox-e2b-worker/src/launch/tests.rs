@@ -93,7 +93,7 @@ async fn first_heartbeat(extra: &[&str]) -> Result<Value, Box<dyn std::error::Er
     let mut beats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let url = format!("nats://{}", nats.address());
     let args = args(&url, extra)?;
     let (stop, stopped) = oneshot::channel::<()>();

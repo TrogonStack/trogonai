@@ -44,7 +44,7 @@ async fn exercise(grant: Grant) -> Result<(GrantLedger, Option<(LeaseId, Provide
     let mut dispatch = client.subscribe(provider_dispatch(KIND)).await?;
     let mut run = client.subscribe("sandbox.provider.mock.run_command.*").await?;
     let mut cancel = client.subscribe("sandbox.provider.mock.cancel.*").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let responder = tokio::spawn(async move {
         let request = wire::next(&mut dispatch).await?;
         let payload: ProviderDispatchPayload = wire::body(&request)?;
@@ -137,7 +137,7 @@ async fn divergent_redispatch_grants_remain_available_for_exact_cleanup() -> Res
     let mut dispatch = client.subscribe(provider_dispatch(KIND)).await?;
     let mut write = client.subscribe("sandbox.provider.mock.write_files.*").await?;
     let mut cancel = client.subscribe("sandbox.provider.mock.cancel.*").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let responder = tokio::spawn(async move {
         let mut granted = Vec::new();
         tokio::time::timeout(wire::WAIT, async {

@@ -29,11 +29,11 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_contract::{ProviderLease, SandboxPhase};
 use trogon_sandbox_protocol::ProviderError as ProviderFailure;
-use trogon_sandbox_protocol::{LifecycleEmitter, LostBackend, Provider, run_phase};
+use trogon_sandbox_protocol::{LifecycleEmitter, LostBackend, ProfileSatisfies, Provider, run_phase};
 
 use crate::agent::{DiscardChunks, GuestAgent};
 use crate::api::FirecrackerApi;
-use crate::capability_check::{PolicyRequirements, ProfileSatisfies};
+use crate::capability_check::PolicyRequirements;
 use crate::config::{FirecrackerConfig, MemoryMib};
 use crate::error::ProviderError;
 use crate::process::{VmExit, VmLauncher, VmProcess, reap_orphan};

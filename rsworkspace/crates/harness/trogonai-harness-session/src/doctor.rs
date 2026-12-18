@@ -4,10 +4,12 @@
 //! session and what is wrong with it, and the caller that can write is the one
 //! that repairs.
 
-use crate::constants::CANONICAL_LOG_LARGE_BYTES;
+use crate::constants::{CANONICAL_LOG_LARGE_BYTES, STAGED_SESSION_PREFIX};
 use std::sync::Arc;
+use std::time::Duration;
 
-use trogonai_harness_host::{FileKind, PrivateDirHandle};
+use trogonai_harness_host::private_state::{HostFailureError, PrivateFileLock, PrivateStore};
+use trogonai_harness_host::{FileKind, LeafName, PrivateDirHandle};
 use trogonai_harness_types::SessionId;
 
 use crate::authority::{
@@ -15,24 +17,31 @@ use crate::authority::{
     manifest_schema_version, open_session_file, read_optional_session_file,
 };
 use crate::child_store::{ManagedChildKind, Mode, SessionChildCapability};
+use crate::conversation_storage::{
+    ConversationRead, SessionFormat, has_conversation_metadata, inspect_conversation_state, session_format,
+};
 use crate::discovery::{cleanup_candidate_diagnostic, compaction_growth_diagnostic};
 use crate::latest_pointer::LATEST_SESSIONS_DIR;
 use crate::layout;
-use crate::log::{MarkerError, Options, SessionOpenError, inspect_commit_watermark};
+use crate::loaded_writable::open_conversation_writable_session_settling;
+use crate::log::{
+    LockKind, MarkerError, Options, SessionLockError, SessionOpenError, inspect_commit_watermark, session_lock_name,
+};
 use crate::log_markers::{
     CleanupMode, CleanupReport, CommitWatermarkInspection, CommitWatermarkStatus, EVENTS_FILE, MANIFEST_FILE, OpenMode,
     PUBLICATION_INTENT_FILE,
 };
 use crate::projection::{MANIFEST_MAX_BYTES, Manifest, decode_manifest, is_manifest_stale};
 use crate::read_boundary::ReadBoundaryError;
+use crate::resume::now;
 use crate::root::SessionsRoot;
-use crate::store::{ReadError, SessionStore};
+use crate::store::{ReadError, SessionStore, resolve_snapshot_locators};
 use crate::store_types::{
     AUTOMATIC_LEGACY_MAX_BYTES, DoctorDiagnostic, DoctorInspectionOptions, DoctorInspectionResult, DoctorIssueKind,
     ResumeOptions,
 };
 use crate::writable::commit::CommitError;
-use crate::writable::{SessionHost, SessionResumeError, cleanup::has_validated_compaction_temp};
+use crate::writable::{SessionHost, SessionResumeError, cleanup::has_validated_compaction_temp, open_writable_session};
 
 /// What one `doctor` run reads with, and what it reads through.
 ///
@@ -77,8 +86,112 @@ pub async fn cleanup_for_doctor(
         resolve_authority_intent: false,
         ..Options::default()
     };
-    let mut session = root.resume_for_write(session_id, &options, host).await?;
+    options.crash_points.locking(LockKind::Session);
+    let writable = root
+        .open_writable_session_dir(session_id, options.session_lock_deadline, host)
+        .await?;
+    if has_conversation_metadata(writable.store())
+        .await
+        .map_err(SessionResumeError::Conversation)?
+    {
+        // The open says what it settled, so the count is of this sweep's own
+        // work rather than of what another run may have done since the
+        // report was taken.
+        let (session, settled) =
+            open_conversation_writable_session_settling(writable, now(host).as_millis(), host.entropy, host.tracer)
+                .await
+                .map_err(SessionResumeError::Conversation)?;
+        drop(session);
+        return Ok(CleanupReport {
+            removed: usize::from(settled),
+            ..CleanupReport::default()
+        });
+    }
+    let mut session = open_writable_session(writable, &options, host).await?;
     Ok(session.cleanup_orphans(CleanupMode::Delete, host).await?)
+}
+
+/// Why a leftover staging directory could not be removed.
+#[derive(Debug, thiserror::Error)]
+pub enum StagedLeftoverError {
+    /// The store cannot be written to.
+    #[error(transparent)]
+    Open(#[from] SessionOpenError),
+    /// The directory's lock could not be tried.
+    #[error(transparent)]
+    Lock(#[from] SessionLockError),
+    /// The directory would not be removed.
+    #[error("the staging directory could not be removed: {0}")]
+    Remove(#[from] HostFailureError),
+}
+
+/// Whether a staging directory is one no live start holds.
+///
+/// A start holds the staging directory's session lock from before it builds anything until it
+/// publishes or gives up, and the operating system releases that lock when the run dies, so a
+/// lock that can be taken is the proof that the run which made the directory is gone. Age alone
+/// would remove a slow live start. A directory with no lock file yet is a start that has not
+/// reached its lock, so it is never reported: the lock file is not created here, which keeps
+/// this check from taking anything from a start that is just beginning.
+async fn staging_is_unheld(sessions: &Arc<dyn PrivateDirHandle>, name: &LeafName, host: &SessionHost<'_>) -> bool {
+    let Ok(Some(dir)) = sessions.open_child_dir(name).await else {
+        return false;
+    };
+    matches!(try_hold_staging(dir, host).await, Ok(Some(_)))
+}
+
+/// Takes the lock of a staging directory without waiting. `None` means no lock file exists or a
+/// live run holds it.
+async fn try_hold_staging(
+    dir: Arc<dyn PrivateDirHandle>,
+    host: &SessionHost<'_>,
+) -> Result<Option<PrivateFileLock>, SessionLockError> {
+    match PrivateStore::new(dir)
+        .lock_existing(
+            &session_lock_name(),
+            Duration::ZERO,
+            host.clock.as_ref(),
+            host.timer,
+            host.cancel,
+        )
+        .await
+        .map_err(SessionLockError::from)
+    {
+        Err(SessionLockError::Busy) => Ok(None),
+        other => other,
+    }
+}
+
+/// Removes one staging directory the report named, if no live start holds it.
+///
+/// Returns whether it was removed. A directory a live run holds, one that is gone, or a name that
+/// is not a staging name is left alone and answers `false`: the run that holds it may still
+/// publish it.
+///
+/// # Errors
+///
+/// See [`StagedLeftoverError`].
+pub async fn remove_staged_leftover(
+    root: &SessionsRoot,
+    name: &LeafName,
+    host: &SessionHost<'_>,
+) -> Result<bool, StagedLeftoverError> {
+    if !name.as_str().starts_with(STAGED_SESSION_PREFIX) {
+        return Ok(false);
+    }
+    let sessions = root.require_writable()?;
+    let Some(dir) = sessions.handle().open_child_dir(name).await? else {
+        return Ok(false);
+    };
+    let Some(held) = try_hold_staging(dir, host).await? else {
+        return Ok(false);
+    };
+    sessions.handle().remove_child_tree(name).await?;
+    drop(held);
+    // A failed sync leaves the removal possibly undone after a power cut; the next doctor run
+    // finds the directory again and removes it again, so there is nothing to report.
+    let _ = sessions.sync().await;
+    Ok(true)
 }
 
 /// Every session in the store, and what is wrong with each.
@@ -114,6 +227,11 @@ pub async fn inspect(
             continue;
         }
         let Ok(session_id) = SessionId::new(name.as_str()) else {
+            if name.as_str().starts_with(STAGED_SESSION_PREFIX)
+                && staging_is_unheld(handle, &name, inspection.host).await
+            {
+                result.staged_leftovers.push(name);
+            }
             continue;
         };
         if let Some(limit) = limit
@@ -174,6 +292,22 @@ pub async fn inspect_session(
         Ok(None) => {}
     }
 
+    // A conversation-format session keeps no authority marker, so it is
+    // recognised by its metadata before the marker is asked for. Metadata that
+    // reads as neither format is what resume refuses too.
+    let conversation = PrivateStore::new(Arc::clone(session_dir));
+    match session_format(&conversation).await {
+        SessionFormat::Conversation => {
+            inspect_conversation_session(store, &conversation, session_id, diagnostics).await;
+            return;
+        }
+        SessionFormat::Unreadable(error) => {
+            report(diagnostics, session_id, read_back_issue(&ReadError::from(error), false));
+            return;
+        }
+        SessionFormat::Legacy => {}
+    }
+
     let marker = match load_authority_marker(session_dir.as_ref()).await {
         Ok(marker) => marker,
         Err(error) => {
@@ -195,6 +329,59 @@ pub async fn inspect_session(
     }
 
     inspect_schema_v3_session(store, session_dir, session_id, inspection, diagnostics).await;
+}
+
+/// What is wrong with a session written in the conversation format.
+///
+/// The log is the session, so the questions are whether it can be read back
+/// and whether it ends where a writer left it. A log that ends in a torn frame
+/// or a turn nobody closed, or an import that stopped part way, is what the
+/// next writable open settles, so it is reported as something to sweep.
+async fn inspect_conversation_session(
+    store: &SessionStore,
+    conversation: &PrivateStore,
+    session_id: &SessionId,
+    diagnostics: &mut Vec<DoctorDiagnostic>,
+) {
+    let session_dir = conversation.handle();
+    let event_stat = match event_file_stat(session_dir.as_ref(), EVENTS_FILE).await {
+        Ok(stat) => stat,
+        Err(error) => {
+            report(
+                diagnostics,
+                session_id,
+                unsafe_path_or(&error, DoctorIssueKind::CanonicalStateInvalid),
+            );
+            return;
+        }
+    };
+    if event_stat.size >= CANONICAL_LOG_LARGE_BYTES {
+        diagnostics.push(
+            DoctorDiagnostic::new(session_id.clone(), DoctorIssueKind::CanonicalLogLarge).with_bytes(event_stat.size),
+        );
+        return;
+    }
+
+    inspect_managed_children(store, session_dir, session_id, diagnostics).await;
+
+    match inspect_conversation_state(conversation, session_id).await {
+        Ok(ConversationRead::Unsettled) => report(diagnostics, session_id, DoctorIssueKind::CleanupCandidate),
+        Ok(ConversationRead::State(mut state)) => {
+            let resolved =
+                resolve_snapshot_locators(state.history.turns_mut(), store.root().display_root(), session_id);
+            if let Err(error) = resolved {
+                report(diagnostics, session_id, read_back_issue(&error.into(), false));
+            }
+        }
+        Ok(ConversationRead::Absent) => {
+            report(
+                diagnostics,
+                session_id,
+                read_back_issue(&ReadError::MigrationRequired, false),
+            );
+        }
+        Err(error) => report(diagnostics, session_id, read_back_issue(&error.into(), false)),
+    }
 }
 
 /// What is wrong with a session directory that names no owner.

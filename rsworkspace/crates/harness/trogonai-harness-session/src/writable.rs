@@ -1,6 +1,6 @@
 //! Starting a session, and the handle a run writes one through.
 
-use crate::constants::WRITABLE_TRACE_SCOPE as TRACE_SCOPE;
+use crate::constants::{STAGED_SESSION_PREFIX, WRITABLE_TRACE_SCOPE as TRACE_SCOPE};
 use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::Arc;
@@ -619,7 +619,8 @@ where
     }
 
     let suffix = EventIdentifier::generate(host.entropy);
-    let staging_leaf = LeafName::new(format!("creating+{suffix}")).map_err(|_| SessionStartError::Failed)?;
+    let staging_leaf =
+        LeafName::new(format!("{STAGED_SESSION_PREFIX}{suffix}")).map_err(|_| SessionStartError::Failed)?;
 
     let opened = dir
         .open_or_create_child_dir(&staging_leaf, Mode::PRIVATE_DIR)
@@ -1155,17 +1156,28 @@ impl SessionsRoot {
     /// The directory is taken without waiting: a screen worth painting first is
     /// only worth painting if this run is going to get the session at all.
     ///
+    /// A conversation-format session's screen is matched against its
+    /// publication instance and the log's length on disk instead of the event
+    /// log's watermark; one with no publication instance is admitted with none.
+    ///
     /// # Errors
     ///
     /// Whatever opening and taking the directory refuses, and
-    /// [`MarkerError::NotFound`] when the log has no watermark to match a screen
-    /// against.
+    /// [`MarkerError::NotFound`] when an event log has no watermark to match a
+    /// screen against.
     pub async fn admit_resume_view(
         &self,
         session_id: &SessionId,
         host: &SessionHost<'_>,
     ) -> Result<ResumeViewAdmission, SessionResumeError> {
         let writable = self.open_writable_session_dir(session_id, Duration::ZERO, host).await?;
+        if crate::conversation_storage::has_conversation_metadata(writable.store()).await? {
+            let view = match crate::conversation_storage::resume_view_boundary(writable.store(), None).await? {
+                Some(boundary) => resume_view::load_matching(writable.store(), writable.session_id(), &boundary).await,
+                None => LoadOutcome::Missing,
+            };
+            return Ok(ResumeViewAdmission { writable, view });
+        }
         let position =
             load_current_position_reference(writable.store().handle().as_ref(), writable.session_id()).await?;
         let view = resume_view::load_matching(
@@ -1187,7 +1199,7 @@ impl SessionsRoot {
 /// only then is anything past the boundary cut off: a tail written but never
 /// published is not part of the session, and leaving it there would let the next
 /// commit be appended after frames nobody agreed to.
-async fn open_writable_session(
+pub(crate) async fn open_writable_session(
     writable: WritableSessionDir,
     options: &Options,
     host: &SessionHost<'_>,

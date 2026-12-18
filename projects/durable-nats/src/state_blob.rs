@@ -907,9 +907,9 @@ mod authority_scan_tests {
     ) -> anyhow::Result<()> {
         use testcontainers::{
             core::{IntoContainerPort, WaitFor},
-            runners::AsyncRunner,
             GenericImage, ImageExt,
         };
+        use trogon_nats::test_support::StartTied;
 
         struct MetadataWriter<'a>(NatsBlobKv<'a>);
         impl AuthorityScan for MetadataWriter<'_> {
@@ -937,7 +937,7 @@ mod authority_scan_tests {
             .with_exposed_port(4222.tcp())
             .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
             .with_cmd(["-js"])
-            .start()
+            .start_tied()
             .await?;
         let port = container.get_host_port_ipv4(4222).await?;
         let client = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;

@@ -45,12 +45,18 @@ where
     if items.is_empty() { None } else { Some(items.to_vec()) }
 }
 
+fn join_pid_namespace(config: &mut ContainerCreateBody, container: &str) {
+    config.host_config.get_or_insert_with(Default::default).pid_mode = Some(format!("container:{container}"));
+}
+
 pub struct BollardEngine {
     client: Docker,
     socket_path: Option<PathBuf>,
     checkpoint_mount_root: PathBuf,
     /// Whether the daemon accepts `NanoCPUs`, probed once on first need.
     cpu_limit: tokio::sync::OnceCell<bool>,
+    /// Container whose PID namespace every container created here joins; see [`Self::with_pid_namespace_of`].
+    pid_namespace_of: Option<String>,
 }
 
 impl BollardEngine {
@@ -66,6 +72,7 @@ impl BollardEngine {
             socket_path,
             checkpoint_mount_root: std::env::temp_dir(),
             cpu_limit: tokio::sync::OnceCell::new(),
+            pid_namespace_of: None,
         })
     }
 
@@ -83,12 +90,23 @@ impl BollardEngine {
             socket_path: Some(socket_path),
             checkpoint_mount_root: std::env::temp_dir(),
             cpu_limit: tokio::sync::OnceCell::new(),
+            pid_namespace_of: None,
         })
     }
 
     /// The worker can keep restore mounts under its own private state directory.
     pub fn with_checkpoint_mount_root(mut self, root: PathBuf) -> Self {
         self.checkpoint_mount_root = root;
+        self
+    }
+
+    /// Makes every container this engine creates join the PID namespace of `container`, so the kernel kills them
+    /// when that container's first process exits. A test harness passes its process lifeline here so a killed run
+    /// leaves no workload behind. Production never sets it: a shared PID namespace is not isolation. Restore
+    /// targets are not tied, because a restored process needs its own PID namespace. Not for a worker with a warm
+    /// pool: recycling resets a container by killing every process but its PID 1, which here would kill the lifeline.
+    pub fn with_pid_namespace_of(mut self, container: String) -> Self {
+        self.pid_namespace_of = Some(container);
         self
     }
 
@@ -294,12 +312,13 @@ impl DockerEngine for BollardEngine {
     async fn create_container_stopped(&self, spec: ContainerRunSpec) -> Result<String, DockerError> {
         let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
 
+        let mut config = Self::container_config(&spec, self.enforces_cpu_limit().await?);
+        if let Some(container) = &self.pid_namespace_of {
+            join_pid_namespace(&mut config, container);
+        }
         let create = self
             .client
-            .create_container(
-                Some(options),
-                Self::container_config(&spec, self.enforces_cpu_limit().await?),
-            )
+            .create_container(Some(options), config)
             .await
             .map_err(DockerError::api("create_container"))?;
 

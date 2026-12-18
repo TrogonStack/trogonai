@@ -244,7 +244,7 @@ pub struct ActiveSessionState {
     /// The request id a running prompt will answer, once it finishes.
     pub pending_prompt_id: Rc<RefCell<Option<RequestId>>>,
     /// Admission and terminal replay for caller-identified prompts.
-    pub execution_policy: Rc<dyn ExecutionPolicy>,
+    pub execution_policy: Rc<MemoryExecutionPolicy>,
     /// Textual guidance accepted while this session's turn is running.
     pub steering: SessionSteering,
     /// Host-owned portable persistence for this session.
@@ -553,7 +553,7 @@ impl ActiveSessionState {
 
     /// A policy knowing the operations the history ran, and those of the
     /// turn `open` left unfinished.
-    fn policy_remembering(&self, open: Option<RecoveryCheckpoint>) -> Rc<dyn ExecutionPolicy> {
+    fn policy_remembering(&self, open: Option<RecoveryCheckpoint>) -> Rc<MemoryExecutionPolicy> {
         let mut operations: Vec<TurnOperation> = self
             .runtime
             .borrow()

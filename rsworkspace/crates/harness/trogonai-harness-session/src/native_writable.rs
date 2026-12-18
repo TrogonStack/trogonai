@@ -185,7 +185,7 @@ impl NativeWritableSession {
     pub async fn write_resume_view(&self, capture: Capture, text: String) -> Result<(), WriteViewError> {
         match self {
             Self::EventLog(session) => session.write_resume_view(capture, text).await,
-            Self::Conversation(_) => Ok(()),
+            Self::Conversation(session) => session.write_resume_view(capture, text).await,
         }
     }
 

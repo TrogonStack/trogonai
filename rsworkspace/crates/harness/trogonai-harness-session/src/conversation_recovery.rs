@@ -116,7 +116,8 @@ impl ScanWriterState {
 
 pub(crate) struct ScanResult {
     boundary: ConversationRecoveryBoundary,
-    complete: bool,
+    /// Whether the log already ends on a closed boundary.
+    pub(crate) complete: bool,
 }
 
 async fn read_events_text(store: &PrivateStore) -> Result<(String, u64), ConversationRecoveryError> {

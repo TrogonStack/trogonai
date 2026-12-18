@@ -73,7 +73,7 @@ fn cleanup_request(target: DispatchTarget, lease: &LeaseId) -> ProviderCleanupRe
 
 async fn answer_cleanups(client: Client, subject: String, confirm: bool) -> Outcome {
     let mut subscription = client.subscribe(subject).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     tokio::spawn(async move {
         while let Some(message) = subscription.next().await {
             let Some(reply) = message.reply.clone() else { continue };
@@ -297,7 +297,7 @@ async fn cancelling_an_unassigned_lease_publishes_to_the_cancel_subject() -> Out
     let (_server, mut target) = fixture().await?;
     let lease = LeaseId::new("l1");
     let mut subscription = target.client.subscribe(provider_cancel(KIND, &lease)).await?;
-    target.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&target.client).await?;
     target.cancel(&lease).await;
     let unsigned = tokio::time::timeout(Duration::from_secs(5), subscription.next())
         .await?
@@ -394,7 +394,7 @@ async fn no_key_in_the_environment_leaves_the_target_unsigned() -> Outcome {
 async fn a_reply_the_contract_does_not_describe_is_a_decode_failure() -> Outcome {
     let (_server, target) = fixture().await?;
     let mut subscription = target.client.subscribe("decode.me").await?;
-    target.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&target.client).await?;
     let client = target.client.clone();
     tokio::spawn(async move {
         while let Some(message) = subscription.next().await {

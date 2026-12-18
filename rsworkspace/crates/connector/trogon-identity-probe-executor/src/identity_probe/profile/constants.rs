@@ -8,10 +8,6 @@ pub const LINEAR_IDENTITY_QUERY: &str = "query ConnectorIdentity { viewer { id o
 pub const LINEAR_ACCOUNT_ID_POINTER: &str = "/data/viewer/id";
 pub const LINEAR_ORGANIZATION_ID_POINTER: &str = "/data/viewer/organization/id";
 
-pub(super) const LINEAR_AUTHORIZATION_URL: &str = "https://linear.app/oauth/authorize";
-pub(super) const LINEAR_EXCHANGE_URL: &str = "https://api.linear.app/oauth/token";
-pub(super) const LINEAR_REVOCATION_URL: &str = "https://api.linear.app/oauth/revoke";
-
 pub const REVIEWED_LINEAR_IDENTITY_QUERY: LinearIdentityQuery = LinearIdentityQuery {
     host: LINEAR_GRAPHQL_HOST,
     port: LINEAR_GRAPHQL_PORT,

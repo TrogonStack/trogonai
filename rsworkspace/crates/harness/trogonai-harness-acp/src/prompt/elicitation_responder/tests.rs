@@ -47,6 +47,7 @@ impl Timer for YieldOnceTimer {
 
 fn dispatched() -> PromptRequest {
     PromptRequest {
+        input: Default::default(),
         id: Some(RequestId::Integer(1)),
         params: None,
         mode: ModeId::new("inspect").expect("a mode id"),

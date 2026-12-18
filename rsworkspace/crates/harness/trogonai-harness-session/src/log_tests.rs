@@ -281,8 +281,6 @@ fn every_point_is_spelled_the_way_the_contract_spells_it() {
         Boundary::AfterCompactionNamespaceSync,
         Boundary::AfterCompactionLiveConfirmation,
         Boundary::AfterCompactionIntentRemove,
-        Boundary::AfterLatestCachePending,
-        Boundary::BeforeLatestCacheReady,
         Boundary::BeforeRecoveryProposedValidation,
         Boundary::BeforeRecoveryPriorValidation,
         Boundary::AfterRecoveryLatestSnapshot,
@@ -296,7 +294,7 @@ fn every_point_is_spelled_the_way_the_contract_spells_it() {
         assert!(point.label().is_ascii() && !point.label().is_empty(), "{point}");
         assert!(seen.insert(point.label()), "two points share a name: {point}");
     }
-    assert_eq!(seen.len(), 25);
+    assert_eq!(seen.len(), 23);
 }
 
 fn named(seed: u8) -> EventIdentifier {

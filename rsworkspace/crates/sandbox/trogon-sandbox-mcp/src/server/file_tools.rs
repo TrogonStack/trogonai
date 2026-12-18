@@ -23,6 +23,20 @@ pub(super) fn bounded_watch_wait(wait_ms: Option<u32>) -> Option<u32> {
     wait_ms.map(|ms| ms.min(FileOp::WATCH_MAX_WAIT_MS))
 }
 
+/// The bytes to write, from exactly one of the text or base64 forms.
+fn file_content(content: Option<String>, content_base64: Option<String>) -> Result<Vec<u8>, ToolError> {
+    match (content, content_base64) {
+        (Some(text), None) => Ok(text.into_bytes()),
+        (None, Some(encoded)) => STANDARD
+            .decode(encoded)
+            .map_err(|e| ToolError::invalid("content_base64", e)),
+        _ => Err(ToolError::InvalidCombination {
+            option: "a file entry",
+            requires: "exactly one of content and content_base64",
+        }),
+    }
+}
+
 #[tool_router(router = file_router, vis = "pub(super)")]
 impl SandboxMcpServer {
     #[tool(
@@ -34,9 +48,7 @@ impl SandboxMcpServer {
         let as_user = parse::optional_username(params.0.user)?;
         let mut files = Vec::new();
         for file in params.0.files {
-            let content = STANDARD
-                .decode(file.content_base64)
-                .map_err(|e| ToolError::invalid("content_base64", e))?;
+            let content = file_content(file.content, file.content_base64)?;
             let path = self.confine_path(&lease_id, &as_user, &file.path).await?;
             files.push(SandboxFileWrite {
                 path,

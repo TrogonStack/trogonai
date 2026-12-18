@@ -5,7 +5,8 @@ request and reply messages and maps every answer onto a typed result.
 
 ## Connecting
 
-`SandboxClient::connect` opens a NATS connection, `SandboxClient::from_client` wraps one you already have, and
+`SandboxClient::connect_persistent` opens a NATS connection that authenticates with an optional credentials file and
+reconnects in the background, `SandboxClient::from_client` wraps one you already have, and
 `SandboxClient::from_bus` accepts any `Bus` implementation, which is how tests substitute an in-memory broker.
 `with_api_key` sends an `Authorization: Bearer` header on every request, and `with_default_timeout` sets the reply
 deadline for calls that take no explicit timeout (10 seconds by default).

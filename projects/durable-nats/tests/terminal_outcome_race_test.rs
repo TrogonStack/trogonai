@@ -770,15 +770,15 @@ async fn live_send(nc: &async_nats::Client, request: &RawRequest) -> anyhow::Res
 #[ignore = "requires Docker"]
 async fn live_nats_and_connect_reads_return_the_same_winner() -> anyhow::Result<()> {
     use testcontainers::core::{IntoContainerPort, WaitFor};
-    use testcontainers::runners::AsyncRunner;
     use testcontainers::{GenericImage, ImageExt};
     use tokio::sync::{oneshot, watch};
+    use trogon_nats::test_support::StartTied;
 
     let container = GenericImage::new("nats", "2.14.6")
         .with_exposed_port(4222.tcp())
         .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
         .with_cmd(["-js"])
-        .start()
+        .start_tied()
         .await?;
     let port = container.get_host_port_ipv4(4222).await?;
     let nats_url = format!("nats://127.0.0.1:{port}");
