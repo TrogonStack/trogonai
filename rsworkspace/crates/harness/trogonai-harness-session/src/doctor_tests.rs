@@ -857,19 +857,17 @@ fn doctor_asks_the_directory_no_question_of_a_conversation_session_twice_that_on
     assert_eq!(
         looks,
         Looks {
-            // The format check's read, which the conversation read then uses, and
-            // the one `select_recovery_checkpoint` makes to compare the file's
-            // instance with the log's.
-            manifest_reads: 2,
+            // The format check's read, whose text the conversation read and its
+            // instance and generation checks then use.
+            manifest_reads: 1,
             import_checks: 1,
             // The stat the size limit and the read both use, and the one after
             // the read that proves the name still means the file that was read.
             log_stats: 2,
             log_opens: 1,
-            // What is left is separate consumers, each decoding the frames for its
-            // own purpose: the recovery scan, the replay, the archive, the usage
-            // totals. Fusing them is a change to the loaders, not to doctor.
-            log_passes: 15,
+            // One decode of each frame, which the recovery scan, the replay, the
+            // archive and the usage totals all look up.
+            log_passes: 1,
         }
     );
 }

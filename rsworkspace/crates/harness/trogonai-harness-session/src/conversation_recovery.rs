@@ -5,13 +5,13 @@ use trogonai_harness_host::private_state::PrivateStore;
 
 use crate::authority::{event_file_stat, open_session_file};
 use crate::conversation_event::{
-    ConversationEvent, ConversationInterruption, decode_conversation_envelope, encode_conversation_frame,
-    validate_envelope_transition,
+    ConversationEvent, ConversationInterruption, encode_conversation_frame, validate_envelope_transition,
 };
-use crate::conversation_history::{ConversationHistoryError, ConversationHistoryReader};
+use crate::conversation_history::{ConversationHistoryError, ConversationTurnBuilder};
 use crate::conversation_transition::{ConversationStateView, PendingToolCall};
 use crate::conversation_writer::ConversationProgress;
 use crate::log::{SessionOpenError, open_managed_file};
+use crate::log_frames::LogFrames;
 use crate::log_markers::{EVENTS_FILE, OpenMode};
 use crate::replay::{ReplayError, read_line_at};
 
@@ -186,9 +186,27 @@ async fn read_events_text(store: &PrivateStore) -> Result<(String, u64), Convers
 }
 
 pub(crate) fn scan_conversation_recovery(text: &str, length: u64) -> Result<ScanResult, ConversationRecoveryError> {
-    if crate::logical_read::contains_projection(text, length).map_err(|_| ConversationRecoveryError::BoundaryInvalid)? {
+    scan_conversation_recovery_in(&LogFrames::lazy(text), text, length)
+}
+
+/// [`scan_conversation_recovery`] over `text`, the log `frames` decoded.
+pub(crate) fn scan_conversation_recovery_in(
+    frames: &LogFrames<'_>,
+    text: &str,
+    length: u64,
+) -> Result<ScanResult, ConversationRecoveryError> {
+    if crate::logical_read::contains_projection_in(frames, text, length)
+        .map_err(|_| ConversationRecoveryError::BoundaryInvalid)?
+    {
         return Err(ConversationRecoveryError::BoundaryInvalid);
     }
+    // Each frame must also replay into history. Only the projection check
+    // past `length` and the turn builder can refuse one: the canonical scan
+    // and envelope decode above already passed on the same lines.
+    let text_length = u64::try_from(text.len()).unwrap_or(u64::MAX);
+    let projected_past_length =
+        length != text_length && crate::logical_read::contains_projection_in(frames, text, text_length).unwrap_or(true);
+    let mut history = ConversationTurnBuilder::default();
     let mut state = ScanWriterState {
         last_seq: 0,
         latest_checkpoint_coverage: 0,
@@ -206,8 +224,6 @@ pub(crate) fn scan_conversation_recovery(text: &str, length: u64) -> Result<Scan
     let mut coverage_seq = 0u64;
     let mut ended_on_checkpoint = false;
     let mut coverage_progress = ConversationProgress::default();
-    let mut history_reader = ConversationHistoryReader::over(text);
-    history_reader.set_visible_length(0);
     'scan: while offset < length {
         let line = match read_line_at(text, offset, length) {
             Ok(Some(line)) => line,
@@ -215,11 +231,11 @@ pub(crate) fn scan_conversation_recovery(text: &str, length: u64) -> Result<Scan
             Err(ReplayError::TruncatedEventFrame) | Err(ReplayError::EventFrameTooLarge) => break,
             Err(error) => return Err(error.into()),
         };
-        let decoded = match decode_conversation_envelope(line.bytes) {
+        let decoded = match frames.envelope(line.bytes) {
             Ok(decoded) => decoded,
             Err(_) => break 'scan,
         };
-        if canonical.observe(line.bytes).is_err() {
+        if canonical.observe_in(frames, line.bytes).is_err() {
             break 'scan;
         }
         if validate_envelope_transition(&state.state_view(), &decoded).is_err() {
@@ -232,7 +248,8 @@ pub(crate) fn scan_conversation_recovery(text: &str, length: u64) -> Result<Scan
                 let covered = read_line_at(text, coverage_offset, offset)
                     .map_err(|_| ConversationRecoveryError::BoundaryInvalid)?
                     .ok_or(ConversationRecoveryError::BoundaryInvalid)?;
-                let frame = decode_conversation_envelope(covered.bytes)
+                let frame = frames
+                    .envelope(covered.bytes)
                     .map_err(|_| ConversationRecoveryError::BoundaryInvalid)?;
                 coverage_progress
                     .observe(frame.seq, &frame.event, None)
@@ -247,8 +264,11 @@ pub(crate) fn scan_conversation_recovery(text: &str, length: u64) -> Result<Scan
         if state.apply_replayed_event(decoded.seq, &decoded.event).is_err() {
             break 'scan;
         }
-        history_reader.set_visible_length(line.next_offset);
-        if history_reader.next().is_err() {
+        if projected_past_length
+            || crate::logical_read::is_projection_schema(decoded.schema_version)
+            || history.observe(decoded.event.clone()).is_err()
+            || (line.next_offset == text_length && !canonical.at_boundary())
+        {
             break 'scan;
         }
         offset = line.next_offset;
