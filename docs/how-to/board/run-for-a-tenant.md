@@ -269,7 +269,7 @@ For MCP, configure your host to start the following command from the
 repository root over stdio. Supply `BOARD_ENDPOINT` and `BOARD_TOKEN` to the
 child process through the host's credential configuration.
 `BOARD_PROFILE` is optional. Set `BOARD_ID` to the board the agent works on and every
-board tool uses it when the agent passes no `boardId`; without it, the agent must be told the board ID.
+board tool uses it when the agent passes no `boardId`; without it, the agent calls `board_list_boards` to find the boards it can read, with their IDs and names.
 
 ```sh
 mise exec -- cargo run --manifest-path rsworkspace/Cargo.toml --locked --bin board-mcp

@@ -664,6 +664,12 @@ service BoardService {
   rpc ListSchedules(ListSchedulesRequest) returns (ListSchedulesResponse) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/schedules"};
   }
+  // List the boards you can read, each with its ID and name, so you can find the boardId every other tool
+  // takes. A board is listed when you can read it or any of its channels. Takes no input. A credential
+  // narrowed to one board cannot list: use GetBoard with that board's ID instead.
+  rpc ListBoards(ListBoardsRequest) returns (ListBoardsResponse) {
+    option (google.api.http) = {get: "/v1/boards"};
+  }
   // Read a board: its name, its channel list (the channels board_claim_next and board_write_message
   // take). includeActivity adds each channel's latest activity position and the caller's actor ID.
   rpc GetBoard(GetBoardRequest) returns (Board) {
@@ -833,6 +839,14 @@ message PendingAuthorizationChange {
 }
 message MutateBoardResponse {
   string cursor = 1;
+}
+message ListBoardsRequest {}
+message ListBoardsResponse {
+  repeated BoardSummary boards = 1;
+}
+message BoardSummary {
+  string id = 1;
+  string name = 2;
 }
 message GetBoardRequest {
   string board_id = 1;

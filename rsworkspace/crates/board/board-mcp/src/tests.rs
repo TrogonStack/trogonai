@@ -111,6 +111,20 @@ fn the_dashboard_views_keep_an_empty_board_id_to_mean_the_dashboard() {
 }
 
 #[test]
+fn listing_boards_needs_no_board_so_it_never_takes_the_default() {
+    let (tools, board_tools) = super::tools_and_boards(Some("brd-01hzx3k5m7n9p1q3r5s7t9v0w2")).unwrap();
+    assert!(!board_tools.contains("board_list_boards"));
+    let tool = tools.iter().find(|tool| tool.name == "board_list_boards").unwrap();
+    assert!(
+        tool.description
+            .as_deref()
+            .is_some_and(|d| d.contains("boards you can read")),
+        "{:?}",
+        tool.description
+    );
+}
+
+#[test]
 fn an_optional_board_filter_is_not_a_board_the_tool_works_on() {
     assert!(super::board_pointer(&tool(None, "board_claim_next").input_schema).is_some());
     assert!(super::board_pointer(&tool(None, "board_list_tenant_issue_definitions").input_schema).is_none());
@@ -151,4 +165,6 @@ fn the_instructions_name_the_default_board_or_how_to_set_one() {
         "{without}"
     );
     assert!(without.contains("board_claim_next") && without.contains("board_change_task"));
+    assert!(with.contains("board_list_boards"), "{with}");
+    assert!(without.contains("board_list_boards"), "{without}");
 }

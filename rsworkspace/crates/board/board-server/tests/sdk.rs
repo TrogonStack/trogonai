@@ -41,6 +41,8 @@ mod inspector_task_access_tests;
 mod inspector_tests;
 #[path = "sdk/issues.rs"]
 mod issue_api_tests;
+#[path = "sdk/list_boards.rs"]
+mod list_boards_tests;
 #[path = "sdk/message_reactions.rs"]
 mod message_reactions_tests;
 #[path = "sdk/multi_select.rs"]
