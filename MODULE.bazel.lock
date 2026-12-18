@@ -333,7 +333,7 @@
         "usagesDigest": "1AcrtpoRH7mGowDU3/rHQs5dx/6kJ3H2PKUM7d+GESo=",
         "recordedInputs": [
           "REPO_MAPPING:mise-bazel+,toml.bzl toml.bzl+",
-          "FILE:@@//.config/mise/config.toml bac3843278b9829bd9586d23be9caf2e0b847b5f972ebc3232a88d36ecb6ba40"
+          "FILE:@@//.config/mise/config.toml 17c8c6ce0a4ae82dcc9b00fcf94608037f94722dd58375c3a8e1a036853d5ced"
         ],
         "generatedRepoSpecs": {
           "mise_bazel": {
@@ -511,6 +511,22 @@
               "executable": "cargo-deny"
             }
           },
+          "mise_aqua_nextest_rs_nextest_cargo_nextest": {
+            "repoRuleId": "@@mise-bazel+//mise:repositories.bzl%mise_tool",
+            "attributes": {
+              "tool": "aqua:nextest-rs/nextest/cargo-nextest",
+              "version": "0.9.152",
+              "executable": "cargo-nextest"
+            }
+          },
+          "mise_aqua_taiki_e_cargo_llvm_cov": {
+            "repoRuleId": "@@mise-bazel+//mise:repositories.bzl%mise_tool",
+            "attributes": {
+              "tool": "aqua:taiki-e/cargo-llvm-cov",
+              "version": "0.9.4",
+              "executable": "cargo-llvm-cov"
+            }
+          },
           "mise_github_bytecodealliance_wasm_tools": {
             "repoRuleId": "@@mise-bazel+//mise:repositories.bzl%mise_tool",
             "attributes": {
@@ -610,6 +626,8 @@
                 "protoc-gen-tonic": "mise_cargo_protoc_gen_tonic",
                 "cargo-component": "mise_cargo_cargo_component",
                 "cargo-deny": "mise_cargo_cargo_deny",
+                "cargo-nextest": "mise_aqua_nextest_rs_nextest_cargo_nextest",
+                "cargo-llvm-cov": "mise_aqua_taiki_e_cargo_llvm_cov",
                 "wasm-tools": "mise_github_bytecodealliance_wasm_tools",
                 "wac": "mise_github_bytecodealliance_wac",
                 "wasm32-wasip2-clang": "mise_github_WebAssembly_wasi_sdk",
