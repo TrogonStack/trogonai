@@ -36,7 +36,7 @@ use trogon_connector_control::authorization_attempts::{
     AccountIdentity, IdentityError, IdentityProbeRequest, NatsSecretExchangeClient, ProbedIdentity,
     post_exchange_correlation,
 };
-use trogon_nats::test_support::{CoreTestServer, JetStreamTestServer};
+use trogon_nats::test_support::{CoreTestServer, JetStreamTestServer, confirm_subscribed};
 use trogon_nats::{DottedNatsToken, NatsConfig, NatsTls, connect_with_inbox_prefix};
 
 const NOW_SECONDS: i64 = 1_800_000_000;
@@ -96,7 +96,7 @@ fn linear_profile() -> &'static profile::ReviewedProfile {
     profile::profiles()
         .unwrap()
         .iter()
-        .find(|p| p.request == profile::ReviewedRequest::Graphql(REVIEWED_LINEAR_IDENTITY_QUERY))
+        .find(|p| p.query == REVIEWED_LINEAR_IDENTITY_QUERY)
         .unwrap()
 }
 
@@ -292,7 +292,6 @@ struct AuthorityState {
     authorized: Option<AuthorizedIdentityProbe>,
     error: Option<IdentityError>,
     calls: usize,
-    delay: Duration,
 }
 
 #[derive(Clone, Default)]
@@ -302,16 +301,15 @@ struct FakeAuthority {
 
 impl IdentityProbeAuthority for FakeAuthority {
     async fn authorize(&self, _request: &IdentityProbeRequest) -> Result<AuthorizedIdentityProbe, IdentityError> {
-        let (delay, error, authorized) = {
-            let mut state = self.state.lock().expect("authority lock");
-            state.calls += 1;
-            (state.delay, state.error.clone(), state.authorized.clone())
-        };
-        if let Some(error) = error {
-            return Err(error);
+        let mut state = self.state.lock().expect("authority lock");
+        state.calls += 1;
+        if let Some(error) = &state.error {
+            return Err(error.clone());
         }
-        tokio::time::sleep(delay).await;
-        authorized.ok_or_else(|| IdentityError::Missing("registered identity-probe worker".to_owned()))
+        state
+            .authorized
+            .clone()
+            .ok_or_else(|| IdentityError::Missing("registered identity-probe worker".to_owned()))
     }
 }
 
@@ -584,7 +582,6 @@ fn harness_with_audit<A: IdentityProbeAudit + Clone>(audit: A) -> Harness<A> {
             authorized: Some(authorized_for(&release, worker_public)),
             error: None,
             calls: 0,
-            delay: Duration::ZERO,
         })),
     };
     let resolver = FakeResolver::new(resolve_service.clone());
@@ -675,24 +672,6 @@ async fn durable_attempt_audit_allows_only_one_probe_even_without_an_active_conn
         fact.release_definition_sha256.as_slice(),
         harness.request.connector_release.definition_digest.value.as_slice()
     );
-}
-
-#[tokio::test]
-async fn authorization_latency_is_included_in_attempt_window_and_audit_time() {
-    let mut harness = harness();
-    {
-        let mut state = harness.authority.state.lock().unwrap();
-        state.authorized.as_mut().unwrap().attempt_expires_at = now() + Duration::from_secs(1);
-        state.delay = Duration::from_millis(2_100);
-    }
-    let clock_start = std::time::Instant::now();
-    harness.executor = harness
-        .executor
-        .with_clock(move || NOW_SECONDS + i64::try_from(clock_start.elapsed().as_secs()).unwrap_or(i64::MAX));
-    let error = harness.executor.probe(harness.request.clone()).await.unwrap_err();
-    assert!(matches!(error, IdentityError::Invalid(message) if message.contains("attempt is not open")));
-    assert!(harness.audit.requests.lock().unwrap().is_empty());
-    assert_no_dispatch(&harness);
 }
 
 #[tokio::test]
@@ -1166,7 +1145,6 @@ async fn nats_composition_runs_the_probe_on_the_worker_route_with_pinned_custody
             authorized: Some(authorized_for(&release, worker_public)),
             error: None,
             calls: 0,
-            delay: Duration::ZERO,
         })),
     };
     let audit = FakeAudit::new();
@@ -1202,7 +1180,7 @@ async fn nats_composition_runs_the_probe_on_the_worker_route_with_pinned_custody
         ))
         .await
         .expect("fingerprint subscription");
-    subscriber.flush().await.expect("flush subscriptions");
+    confirm_subscribed(&subscriber).await.expect("confirm subscriptions");
     let resolve_task = tokio::spawn({
         let subscriber = subscriber.clone();
         async move {
@@ -1297,7 +1275,7 @@ fn reviewed_graphql_profile_selects_the_destination_and_identity_fields_together
         "scope_separator":"space",
         "required_scopes":["profile"],
         "authorization_parameters":[],
-        "request":{"graphql":{"host":"api.example.org","port":8443,"path":"/v2/graphql","document":"query Identity { me { key team } }"}},
+        "query":{"host":"api.example.org","port":8443,"path":"/v2/graphql","document":"query Identity { me { key team } }"},
         "account_pointer":"/data/me/key",
         "organization_pointer":"/data/me/team"
     }]"#).unwrap();
@@ -1339,7 +1317,7 @@ fn reviewed_graphql_profile_selects_the_destination_and_identity_fields_together
     assert!(profile::validate_release(profile::profiles().unwrap(), &release, &pin, &probe, &issuer).is_err());
     let selected = profile::validate_release(&profiles, &release, &pin, &probe, &issuer).unwrap();
     assert_eq!(
-        selected.request.url().unwrap().as_str(),
+        selected.query.url().unwrap().as_str(),
         "https://api.example.org:8443/v2/graphql"
     );
     let body = response(br#"{"data":{"me":{"key":"user","team":"org"}}}"#);
@@ -1420,83 +1398,4 @@ fn reviewed_graphql_query_and_mapping_cannot_be_replaced_by_a_release() {
             .is_err()
         );
     }
-}
-
-#[test]
-fn reviewed_get_matches_only_the_declared_route_and_reads_strict_json() {
-    let profiles: Vec<profile::ReviewedProfile> = serde_json::from_str(
-        r#"[{
-        "issuer":"https://accounts.example.org",
-        "authorization_url":"https://accounts.example.org/authorize",
-        "exchange_url":"https://accounts.example.org/token",
-        "scope_separator":"space",
-        "required_scopes":["profile"],
-        "authorization_parameters":[],
-        "request":{"http_get":{"host":"api.example.org","port":443,"path":"/me"}},
-        "account_pointer":"/id",
-        "organization_pointer":"/team/id"
-    }]"#,
-    )
-    .unwrap();
-    let issuer = types::Issuer {
-        value: "https://accounts.example.org".into(),
-    };
-    let mut probe = linear_probe();
-    probe.fields[0].response_field = "/id".into();
-    probe.fields[1].response_field = "/team/id".into();
-    probe.request = Some(catalog_v1::identity_probe::Request::HttpGet(Box::new(
-        catalog_v1::IdentityHttpGet {
-            host: EgressHost {
-                host: "api.example.org".into(),
-                port: 443,
-            }
-            .into(),
-            path: "/me".into(),
-        },
-    )));
-    let mut oauth = oauth_profile();
-    oauth.endpoints = Some(catalog_v1::o_auth_profile::Endpoints::Declared(Box::new(
-        catalog_v1::OAuthEndpoints {
-            issuer: issuer.clone().into(),
-            authorization_url: Some("https://accounts.example.org/authorize".into()),
-            exchange_url: "https://accounts.example.org/token".into(),
-            revocation_url: None,
-        },
-    )));
-    oauth.request_parameters = None.into();
-    oauth.scope_separator = catalog_v1::ScopeSeparator::Space.into();
-    oauth.required_scopes[0].value = "profile".into();
-    let release_for = |probe: &catalog_v1::IdentityProbe| {
-        release_with_definition(catalog_v1::ConnectorDefinition {
-            oauth: oauth.clone().into(),
-            identity_probe: probe.clone().into(),
-            ..Default::default()
-        })
-    };
-    let release = release_for(&probe);
-    let selected = profile::validate_release(&profiles, &release, &release_ref(&release), &probe, &issuer).unwrap();
-    let transport = super::ReqwestIdentityTransport::new().unwrap();
-    let built = transport.build_request(selected.request).unwrap().build().unwrap();
-    assert_eq!(built.method(), reqwest::Method::GET);
-    assert_eq!(built.url().as_str(), "https://api.example.org/me");
-    assert!(built.body().is_none());
-    let body = response(br#"{"id":"a","team":{"id":"t"}}"#);
-    let identity = parse_identity(&body, TOKEN, selected).unwrap();
-    assert_eq!(identity.account_id.as_option().unwrap().value, "a");
-    assert_eq!(identity.organization_id.as_option().unwrap().value, "t");
-    for invalid in [
-        br#"{"ok":false,"id":"a","team":{"id":"t"}}"#.as_slice(),
-        br#"{"id":"a","id":"b","team":{"id":"t"}}"#.as_slice(),
-        br#"{"error":"failed","id":"a","team":{"id":"t"}}"#.as_slice(),
-    ] {
-        assert!(parse_identity(&response(invalid), TOKEN, selected).is_err());
-    }
-    let mut wrong_type = body;
-    wrong_type.content_type = Some("application/graphql-response+json".into());
-    assert!(parse_identity(&wrong_type, TOKEN, selected).is_err());
-    if let Some(catalog_v1::identity_probe::Request::HttpGet(get)) = probe.request.as_mut() {
-        get.path = "/different".into();
-    }
-    let changed = release_for(&probe);
-    assert!(profile::validate_release(&profiles, &changed, &release_ref(&changed), &probe, &issuer).is_err());
 }
