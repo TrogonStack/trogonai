@@ -234,7 +234,7 @@ async fn gateway_uses_only_its_own_protected_egress_policy_without_a_session() {
     let state = crate::broker::admission::tests::gateway_tests::gateway_fixture();
     let subject = state.egress.policy_ref.subject.as_option().unwrap().clone();
     let facts = FakeFacts::new(state);
-    let gateway_only = crate::secrets_service::GatewayOnly;
+    let gateway_only = crate::secrets_service::NoSessionAuthority;
     assert!(gateway_only.context(&session_query(&query()).unwrap()).await.is_err());
     let admission = NativeAdmission::new(
         facts.clone(),
