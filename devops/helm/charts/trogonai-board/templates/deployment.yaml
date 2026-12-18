@@ -85,7 +85,7 @@ spec:
                 secretKeyRef:
                   name: {{ required "board.spicedb.tokenSecret.name is required" .Values.board.spicedb.tokenSecret.name | quote }}
                   key: {{ required "board.spicedb.tokenSecret.key is required" .Values.board.spicedb.tokenSecret.key | quote }}
-            {{- /* The pasted-token browser path is local development only (ADR 0018). An explicit entry wins over
+            {{- /* The pasted-token browser path is local development only (ADR#0018). An explicit entry wins over
             the same name from envFrom, so a ConfigMap or Secret in extraEnvFrom cannot turn it on; empty means off. */}}
             - name: BOARD_BROWSER_TOKEN_ENTRY
               value: ""
