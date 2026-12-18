@@ -112,8 +112,8 @@ pub struct WorkspaceFacts {
     pub duplicate_skills: BTreeMap<PathBuf, DuplicateSkill>,
     /// Where listing the skill roots stopped at the walk budget, when it did.
     pub skill_catalog_cut: Option<SkillCatalogCut>,
-    /// Where the walk for guidance files stopped short of a limit: the entry
-    /// budget, the depth limit, or both.
+    /// Where a walk stopped short of a limit (the entry budget, the depth
+    /// limit, or both), and what it was looking for.
     pub walk_cuts: Vec<WalkCut>,
     /// Guidance files found by walking that resolve outside the workspace
     /// through a link, so they were not read.
@@ -123,8 +123,7 @@ pub struct WorkspaceFacts {
     pub unloaded_instructions: BTreeSet<PathBuf>,
 }
 
-/// The walk for guidance files stopped at a limit, so files past where it
-/// stopped were not checked.
+/// A walk stopped at a limit, so files past where it stopped were not seen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WalkCut {
     /// The workspace-relative directory where the walk stopped; `.` for the
@@ -132,6 +131,19 @@ pub struct WalkCut {
     pub at: PathBuf,
     /// Which limit stopped it.
     pub limit: WalkLimit,
+    /// What the walk was looking for.
+    pub walk: Walk,
+}
+
+/// What one walk of the workspace looks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Walk {
+    /// Guidance files to lint.
+    Guidance,
+    /// `package.json` files, for the scripts package tasks name.
+    PackageManifests,
+    /// mise task files.
+    MiseTasks,
 }
 
 /// A limit on how far one lint run walks.

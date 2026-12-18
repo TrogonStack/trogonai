@@ -27,8 +27,9 @@ use trogonai_harness_skills::{
 use crate::check::{Options, Report, fold, lint, probes};
 use crate::constants::{ALWAYS_IGNORED, MAX_LISTED_DUPLICATES, MISE_CONFIGS, MISE_TASK_DIRS};
 use crate::facts::{
-    DuplicateSkill, Known, PackageManager, SkillCatalogCut, WalkCut, WalkLimit, WorkspaceFacts, cargo_package_name,
-    cargo_workspace_members, gitignore_roots, mise_config_tasks, mise_file_task_name, package_scripts,
+    DuplicateSkill, Known, PackageManager, SkillCatalogCut, Walk, WalkCut, WalkLimit, WorkspaceFacts,
+    cargo_package_name, cargo_workspace_members, gitignore_roots, mise_config_tasks, mise_file_task_name,
+    package_scripts,
 };
 use crate::scan::{Document, DocumentKind, Reference, Runner};
 
@@ -155,7 +156,7 @@ pub async fn gather(
             }
         }
     }
-    facts.walk_cuts = walker.cuts(limits);
+    facts.walk_cuts = walker.cuts(limits, Walk::Guidance);
 
     let named_skills: Vec<PathBuf> = files
         .iter()
@@ -255,13 +256,16 @@ pub async fn gather(
         }
     }
     if package {
+        // A cut in the default run's walk is already reported; a walk of its
+        // own reports its cuts as one for manifests.
         let tree = match tree {
             Some(tree) => tree,
-            None => Walker::new(fs, root, &facts.ignored_names, limits)
-                .bounded_by(&bounds)
-                .files_under(Path::new(""))
-                .await
-                .unwrap_or_default(),
+            None => {
+                let mut walker = Walker::new(fs, root, &facts.ignored_names, limits).bounded_by(&bounds);
+                let tree = walker.files_under(Path::new("")).await.unwrap_or_default();
+                facts.walk_cuts.extend(walker.cuts(limits, Walk::PackageManifests));
+                tree
+            }
         };
         for manifest in tree.iter().filter(|p| file_name(p) == "package.json") {
             if !bounds.admits(fs, manifest).await {
@@ -276,6 +280,7 @@ pub async fn gather(
     if mise {
         let mut walker = Walker::new(fs, root, &facts.ignored_names, limits).bounded_by(&bounds);
         facts.mise_tasks = mise_facts(fs, root, &bounds, &mut walker).await;
+        facts.walk_cuts.extend(walker.cuts(limits, Walk::MiseTasks));
     }
     if cargo {
         facts.cargo_packages = cargo_facts(fs, root).await;
@@ -571,8 +576,9 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Where the walks stopped short, by which of `limits`.
-    fn cuts(&mut self, limits: GatherLimits) -> Vec<WalkCut> {
+    /// Where the walks stopped short, by which of `limits`, for a walk looking
+    /// for `walk`.
+    fn cuts(&mut self, limits: GatherLimits, walk: Walk) -> Vec<WalkCut> {
         let found = [
             (self.cut_at.take(), WalkLimit::Entries(limits.max_entries)),
             (self.too_deep.take(), WalkLimit::Depth(limits.max_depth)),
@@ -586,7 +592,7 @@ impl<'a> Walker<'a> {
                 } else {
                     at
                 };
-                Some(WalkCut { at, limit })
+                Some(WalkCut { at, limit, walk })
             })
             .collect()
     }
