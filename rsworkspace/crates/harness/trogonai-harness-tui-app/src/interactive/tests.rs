@@ -8198,6 +8198,37 @@ fn a_resumed_pause_continues_on_its_own_without_drawing_its_turn_twice() {
 }
 
 #[test]
+fn a_resumed_checkpoint_turn_keeps_its_number_and_no_other_turn_takes_it() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        give_runtime_a_credential(runtime);
+        let checkpoint = paused_checkpoint(trogonai_harness_types::ModelRecoveryCause::NetworkInterrupted);
+        let checkpoint_turn = checkpoint.turn_id;
+        let state = state_pausing_at(runtime, checkpoint);
+
+        runtime.continue_paused_recovery(&state);
+
+        // The checkpoint's rerun keeps its turn across a restart, so its calls must not have
+        // this process's run in their MCP idempotency key.
+        assert_eq!(
+            runtime.tracer.turn_source(TurnId::new(checkpoint_turn.get())),
+            trogonai_harness_types::TurnSource::Durable
+        );
+        assert_eq!(
+            runtime.tracer.turn_source(TurnId::new(checkpoint_turn.get() + 1)),
+            trogonai_harness_types::TurnSource::Process
+        );
+
+        // The counter restarts with the process, so it would reach the checkpoint's number: the
+        // turn that gets it would share the checkpoint's keys.
+        let numbered: Vec<_> = (0..8).map(|_| runtime.tracer.next_turn()).collect();
+        assert!(
+            !numbered.contains(&checkpoint_turn),
+            "an ordinary turn was numbered {checkpoint_turn}, the resumed checkpoint's: {numbered:?}"
+        );
+    });
+}
+
+#[test]
 fn a_queued_recovery_carries_its_checkpoint_and_knows_its_turn_is_already_on_screen() {
     with_native_writable_tool_result_runtime(|runtime| {
         give_runtime_a_credential(runtime);
