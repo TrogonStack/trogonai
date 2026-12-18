@@ -71,6 +71,7 @@ struct TestServer {
 }
 
 impl TestServer {
+    #[cfg(test)]
     async fn start(request: ContainerRequest<Nats>) -> Self {
         let request = std::sync::Mutex::new(Some(request));
         Self::start_attempting(1, true, || {
@@ -567,6 +568,17 @@ impl TlsTestServer {
     }
 
     async fn start_configured(clients: ClientCertificates, extra_flags: &[&str], configuration: Option<&str>) -> Self {
+        Self::start_shaped(clients, extra_flags, configuration, |request| request).await
+    }
+
+    /// [`Self::start_configured`] with `shape` applied to the request of every attempt, which is how a test makes
+    /// an attempt fail.
+    async fn start_shaped(
+        clients: ClientCertificates,
+        extra_flags: &[&str],
+        configuration: Option<&str>,
+        shape: impl Fn(ContainerRequest<Nats>) -> ContainerRequest<Nats>,
+    ) -> Self {
         let certificates = TestCertificates::generate();
         let files = tempfile::tempdir().expect("create a directory for TLS test files");
         for (name, pem) in [
@@ -580,24 +592,28 @@ impl TlsTestServer {
         let mut command = vec!["--tlscert", SERVER_CERT, "--tlskey", SERVER_KEY];
         command.extend(clients.server_flags());
         command.extend(extra_flags.iter().copied());
-        let request = match configuration {
-            None => image(command),
-            Some(configuration) => {
-                let configuration =
-                    format!("{configuration}\ntls {{cert_file: \"{SERVER_CERT}\", key_file: \"{SERVER_KEY}\"}}\n");
-                Nats::default()
-                    .with_tag(ATOMIC_BATCH_NATS_IMAGE_TAG)
-                    .with_cmd(["--config", "/tls/server.conf"])
-                    .with_copy_to("/tls/server.conf", configuration.into_bytes())
-            }
+        // Every attempt builds its own request, as `start_retrying` takes a closure, so the certificate bytes it
+        // copies in are cloned for each one.
+        let build = || {
+            let request = match configuration {
+                None => image(command.clone()),
+                Some(configuration) => {
+                    let configuration =
+                        format!("{configuration}\ntls {{cert_file: \"{SERVER_CERT}\", key_file: \"{SERVER_KEY}\"}}\n");
+                    Nats::default()
+                        .with_tag(ATOMIC_BATCH_NATS_IMAGE_TAG)
+                        .with_cmd(["--config", "/tls/server.conf"])
+                        .with_copy_to("/tls/server.conf", configuration.into_bytes())
+                }
+            };
+            shape(request)
+                .with_copy_to(SERVER_CERT, certificates.server.cert.clone().into_bytes())
+                .with_copy_to(SERVER_KEY, certificates.server.key.clone().into_bytes())
+                .with_copy_to(SERVER_CLIENT_CA, certificates.ca.clone().into_bytes())
         };
-        let request = request
-            .with_copy_to(SERVER_CERT, certificates.server.cert.into_bytes())
-            .with_copy_to(SERVER_KEY, certificates.server.key.into_bytes())
-            .with_copy_to(SERVER_CLIENT_CA, certificates.ca.into_bytes());
 
         Self {
-            server: TestServer::start(request).await,
+            server: TestServer::start_retrying(build).await,
             files,
         }
     }
