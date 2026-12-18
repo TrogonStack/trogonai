@@ -8,6 +8,8 @@ For the complete design, start with [From an Atlas rule to a running Decider](do
 
 [Start a signed release](docs/how-to/workflow.md) to run a local Harness assignment, check the committed source, [build the reviewed component](docs/how-to/build-candidate.md) and use it for Scheduler commands. The reviewer decides whether it can ship. The verifier checks the evidence and the builder signs the artifact. The native Scheduler owns timer execution.
 
+[Package the Scheduler with Docker and Helm](docs/how-to/package-scheduler.md) to recover a signed release from a shared JetStream account. The optional dashboard shows the destination, approved component and readiness of that pod.
+
 [Inspect evidence and input drift](docs/how-to/diagnostics.md) or [practice the review steps](docs/how-to/dashboard.md#start-a-local-rehearsal) with local identities and a scripted Harness provider.
 
 ## Use the catalog

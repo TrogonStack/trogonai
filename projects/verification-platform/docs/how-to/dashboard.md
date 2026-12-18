@@ -2,6 +2,10 @@
 
 Follow one Scheduler change through design checks, implementation, source review, local deployment and two scheduled reports. The dashboard reads the retained project journal. Opening a screen never approves work.
 
+## Inspect a packaged Scheduler
+
+Use the [chart instructions](../../../../devops/helm/charts/trogon-verification/README.md) to enable the read-only sidecar and forward its loopback port. **Runtime** shows the signed destination, generation, merged revision, artifact, qualification digest and expiry. **Ready** requires the active journal grant, the matching verifier file and a readiness marker still locked by the Scheduler. An isolated grant with no matching runtime stays pending. The dashboard cannot sign a decision, reload a route or dispatch work. Actual delivery needs a separate occurrence receipt.
+
 ## Start a signed release
 
 Follow [Run a reviewed Scheduler release](workflow.md#require-separate-reviewers) to prepare a private project, launch the dashboard on port 9151 and load the signed Atlas rule. Choose **Start workflow**. In **Signed release**, the browser can show a pending decision, download its exact bytes and request reconciliation. It cannot sign or approve.

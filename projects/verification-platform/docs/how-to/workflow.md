@@ -55,6 +55,8 @@ After source review, **Build request** exposes the approved request. Wait for `r
 
 ### Use an existing private broker
 
+For a packaged Scheduler, follow [the shared journal and route approval procedure](package-scheduler.md#connect-a-reviewed-change-to-shared-storage) from the start of the release. A loopback project cannot be converted into a shared release by changing its broker URL.
+
 For a manually operated project follow [Run the platform](run-platform.md#register-a-project-over-nats) and [Connect the products](connect-products.md). Use the original journal incarnation. Configure NATS permissions so only the corresponding writer can mutate the journal. Run the CLI from the trusted repository root.
 
 ```sh

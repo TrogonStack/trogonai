@@ -7,6 +7,7 @@
 [Run a signed Scheduler release](how-to/workflow.md) and [follow it on the dashboard](how-to/dashboard.md#start-a-signed-release). [Run the command service](how-to/run-platform.md) to inspect the underlying decisions.
 
 - [Connect Atlas, Board and Harness](how-to/connect-products.md) and [build the approved component](how-to/build-candidate.md).
+- [Check the merged Scheduler source](how-to/merged-source.md) and [package the approved runtime with Docker and Helm](how-to/package-scheduler.md).
 - [Inspect evidence and input changes](how-to/diagnostics.md) and [check scheduled report execution](how-to/report-live.md).
 
 - [Understand the architecture](explanation/system-architecture.md) and the verification gates before code, after integration and on the built artifact.

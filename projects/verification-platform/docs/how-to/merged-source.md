@@ -1,6 +1,6 @@
 # Check the merged Scheduler source
 
-Use [the merged-source runner](../../merged.py) when a reviewed Scheduler change has landed. It checks the exact revision before a reviewer authorizes the source for a [component build](build-candidate.md). The supported change adds identity traits to `ResumeSchedule`. Any other diff requires a new review and a corresponding verification policy.
+Use [the merged-source runner](../../merged.py) when a reviewed Scheduler change has landed. It checks the exact revision before the publisher can [authorize a destination](package-scheduler.md#authorize-the-exact-destination) for the [signed component](build-candidate.md). The supported change adds identity traits to `ResumeSchedule`. Any other diff requires a new review and a corresponding verification policy.
 
 ## Select the revision
 
