@@ -5,10 +5,14 @@ use crate::{
     sign_in::{BrowserAccess, SignInConfigError, constants::*},
 };
 use a2a_auth_callout::credentials::oidc::JwksOidcVerifier;
-use axum::{extract::Query, routing::post};
+use axum::{Json, extract::Query, routing::post};
+use axum_server::tls_rustls::RustlsConfig;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use board_runtime::{Store, test_support::Server};
 use http::{HeaderValue, header};
+use rcgen::PublicKeyData as _;
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use tokio::net::{TcpListener, UnixListener};
 use trogon_std::env::InMemoryEnv;
 
@@ -231,7 +235,10 @@ async fn tailscale_serve_preserves_memberships_and_checks_the_device_on_every_re
     assert!(set_cookie.contains("Secure; HttpOnly; SameSite=Lax"));
     let cookie = set_cookie.split(';').next().unwrap().to_owned();
     let details = response.json::<Value>().await.unwrap();
+    assert_eq!(details["issuer"], ORIGIN);
     assert_eq!(details["subject"], "userid:42");
+    assert_eq!(details["displayName"], "alice");
+    assert!(details["expiresAtMs"].is_u64());
     assert_eq!(details["managedByProxy"], true);
     let read = || get("/v1/boards").headers(alice()).header(COOKIE, &cookie);
     assert_eq!(
@@ -258,10 +265,7 @@ async fn tailscale_serve_preserves_memberships_and_checks_the_device_on_every_re
         .await
         .unwrap();
     assert!(!repeat.headers().contains_key(SET_COOKIE));
-    assert_eq!(
-        repeat.json::<Value>().await.unwrap()["sessionTag"],
-        details["sessionTag"]
-    );
+    assert_eq!(repeat.json::<Value>().await.unwrap(), details);
     for origin in [None, Some("https://other.invalid")] {
         let mut write = http
             .post(format!("{base}/v1/boards"))
@@ -317,11 +321,6 @@ async fn tailscale_serve_preserves_memberships_and_checks_the_device_on_every_re
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires Node, Playwright and Chromium"]
 async fn tailscale_browser_opens_board_and_inspector_without_an_oidc_prompt() {
-    use axum_server::tls_rustls::RustlsConfig;
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use rcgen::PublicKeyData as _;
-    use sha2::{Digest as _, Sha256};
-
     let fixture = start().await;
     trogon_std::tls::install_default_crypto_provider();
     let key = rcgen::KeyPair::generate().unwrap();

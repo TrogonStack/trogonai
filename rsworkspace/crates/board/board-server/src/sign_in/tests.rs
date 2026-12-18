@@ -888,6 +888,7 @@ async fn sign_in_establishes_a_session_that_logout_ends() {
     assert_eq!(view["issuer"], ISSUER);
     assert_eq!(view["subject"], "person-1");
     assert_eq!(view["displayName"], "ada");
+    assert!(view.get("managedByProxy").is_none());
     assert!(view.get("idToken").is_none() && view.get("accessToken").is_none());
 
     let id = SessionId::parse(cookie.split_once('=').unwrap().1).unwrap();

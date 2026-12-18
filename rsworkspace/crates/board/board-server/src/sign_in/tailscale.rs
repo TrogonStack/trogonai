@@ -7,7 +7,7 @@ use std::{
 
 use a2a_auth_callout::{AudienceAccount, CallerId, credentials::oidc::OidcIssuerUrl, jwt::ExternalSubject};
 use axum::{
-    Json, Router,
+    Router,
     extract::{ConnectInfo, Request, State},
     middleware::{self, Next},
     response::{IntoResponse, Redirect, Response},
@@ -22,9 +22,8 @@ use serde::Deserialize;
 use super::{
     BrowserSessions, PublicUrl, SessionIdentity, SessionLifetime,
     constants::{DEFAULT_RETURN_TO, SESSION_COOKIE, SESSION_PATH},
-    cookies,
-    routes::{no_store, same_origin},
-    store,
+    cookies, store,
+    web::{same_origin, session_response},
 };
 
 #[cfg(test)]
@@ -230,32 +229,20 @@ async fn session(
     if single(&headers, "sec-fetch-site") != Some("same-origin") {
         return Err(StatusCode::FORBIDDEN);
     }
-    let (id, expiry, cookie) = match sign_in.current(&headers, &identity).await? {
-        Some((id, expiry)) => (id, expiry, None),
-        None => {
-            let id = sign_in
-                .sessions
-                .create(&identity)
-                .await
-                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-            let cookie =
-                cookies::set(SESSION_COOKIE, id.as_str(), sign_in.lifetime).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-            (id, identity.expires_at_ms, Some(cookie))
-        }
-    };
-    let mut response = no_store(
-        Json(serde_json::json!({
-            "issuer": identity.issuer,
-            "subject": identity.subject,
-            "displayName": identity.display_name,
-            "expiresAtMs": expiry,
-            "sessionTag": id.tag(),
-            "managedByProxy": true,
-        }))
-        .into_response(),
-    );
-    if let Some(cookie) = cookie {
-        response.headers_mut().insert(SET_COOKIE, cookie);
+    if let Some((id, expires_at_ms)) = sign_in.current(&headers, &identity).await? {
+        let session = SessionIdentity {
+            expires_at_ms,
+            ..identity
+        };
+        return Ok(session_response(&id, session, true));
     }
+    let id = sign_in
+        .sessions
+        .create(&identity)
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let cookie = cookies::set(SESSION_COOKIE, id.as_str(), sign_in.lifetime).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let mut response = session_response(&id, identity, true);
+    response.headers_mut().insert(SET_COOKIE, cookie);
     Ok(response)
 }

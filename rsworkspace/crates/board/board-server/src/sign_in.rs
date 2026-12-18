@@ -11,6 +11,7 @@ mod startup;
 mod store;
 #[cfg(unix)]
 mod tailscale;
+mod web;
 
 #[cfg(unix)]
 pub use tailscale::TailscaleSignIn;

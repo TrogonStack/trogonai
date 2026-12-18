@@ -14,9 +14,7 @@ use axum::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use http::{
     HeaderMap, HeaderValue, Method, StatusCode,
-    header::{
-        ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, LOCATION, ORIGIN, REFERRER_POLICY, RETRY_AFTER, SET_COOKIE,
-    },
+    header::{ALLOW, AUTHORIZATION, CONTENT_TYPE, LOCATION, REFERRER_POLICY, RETRY_AFTER, SET_COOKIE},
 };
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +28,7 @@ use super::provider::ProviderMetadata;
 use super::return_to::ReturnTo;
 use super::secrets::{BindingKey, BrowserBinding, CodeVerifier, Nonce, OAuthState};
 use super::store::{self, BrowserSessions, PendingSignIn, Replacement, SessionIdentity, Transactions};
+use super::web::{no_store, same_origin, session_response};
 
 /// Everything the sign-in routes need, already discovered and parsed.
 pub struct SignInSetup {
@@ -230,16 +229,6 @@ struct CallbackQuery {
     error: Option<String>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SessionView {
-    issuer: String,
-    subject: String,
-    display_name: Option<String>,
-    expires_at_ms: u64,
-    session_tag: String,
-}
-
 /// The `aud` claim: one string or a list.
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -268,13 +257,6 @@ struct IdTokenClaims {
     name: Option<String>,
 }
 
-pub(super) fn no_store(mut response: Response) -> Response {
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
-}
-
 fn failure_page(status: StatusCode) -> Response {
     let body = format!(
         "<!doctype html><meta charset=utf-8><title>Sign-in failed</title>\
@@ -289,11 +271,6 @@ fn see_other(location: &str) -> Response {
         response.headers_mut().insert(LOCATION, location);
     }
     no_store(response)
-}
-
-pub(super) fn same_origin(headers: &HeaderMap, public_url: &PublicUrl) -> bool {
-    let mut origins = headers.get_all(ORIGIN).iter();
-    matches!((origins.next(), origins.next()), (Some(origin), None) if origin.as_bytes() == public_url.origin().as_bytes())
 }
 
 /// Rejects a state-changing request that rides on the session cookie from any other origin.
@@ -365,16 +342,7 @@ async fn session(Ready(sign_in): Ready, headers: HeaderMap) -> Response {
         return no_store(StatusCode::UNAUTHORIZED.into_response());
     };
     match sign_in.sessions.resolve(&id).await {
-        Ok(Some(identity)) => no_store(
-            Json(SessionView {
-                session_tag: id.tag(),
-                issuer: identity.issuer,
-                subject: identity.subject,
-                display_name: identity.display_name,
-                expires_at_ms: identity.expires_at_ms,
-            })
-            .into_response(),
-        ),
+        Ok(Some(identity)) => session_response(&id, identity, false),
         Ok(None) => no_store(StatusCode::UNAUTHORIZED.into_response()),
         Err(error) => {
             tracing::warn!(error = %error, "browser session lookup failed");
