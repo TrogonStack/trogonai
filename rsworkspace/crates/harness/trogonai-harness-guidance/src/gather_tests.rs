@@ -404,6 +404,42 @@ fn a_skill_link_the_loader_refuses_is_not_a_duplicate() {
     );
 }
 
+#[test]
+fn a_skill_directory_linked_out_of_the_workspace_gets_the_loaders_reason() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/elsewhere/ship/SKILL.md", skill("ship"))
+        .with_directory("/w/.agents/skills")
+        .with_link("/w/.agents/skills/ship", "/elsewhere/ship");
+    let discovery = block_on(trogonai_harness_skills::load_visible_skills(
+        &fs,
+        Some(Path::new("/w")),
+        None,
+        Path::new("/managed"),
+        &trogonai_harness_skills::ROOT_POLICY,
+    ));
+    assert_eq!(
+        discovery
+            .diagnostics
+            .iter()
+            .map(|d| (d.path.clone(), d.cause))
+            .collect::<Vec<_>>(),
+        [(
+            PathBuf::from("/w/.agents/skills/ship"),
+            trogonai_harness_skills::SkillDiagnosticCause::LinkedCandidateUnavailable
+        )]
+    );
+    let report = lint_memory(&fs);
+    assert_eq!(
+        codes(&report),
+        [(".agents/skills/ship/SKILL.md".to_owned(), Code::InvalidSkill)]
+    );
+    assert!(
+        crate::render::text(&report).contains("its linked skill directory could not be resolved"),
+        "{}",
+        crate::render::text(&report)
+    );
+}
+
 fn skill(name: &str) -> String {
     format!("---\nname: {name}\n---\nbody\n")
 }
