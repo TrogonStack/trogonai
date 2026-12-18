@@ -10,7 +10,7 @@ use trogonai_proto::secrets::exchange::v1alpha1::{
 };
 use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
 
-use super::profile::LinearIdentityQuery;
+use super::profile::IdentityQuery;
 use trogon_connector_control::authorization_attempts::{AccountIdentity, IdentityError, IdentityProbeRequest};
 
 /// Live facts for one registered identity-probe worker and its exact attempt.
@@ -110,12 +110,12 @@ pub struct ProviderIdentityResponse {
     pub body: Vec<u8>,
 }
 
-/// One bounded provider call. The query is always the reviewed constant, and
+/// One bounded provider call. The query is always from the reviewed catalog, and
 /// the bearer token is passed only to this trusted provider-facing port.
 pub trait IdentityProviderTransport: Send + Sync + 'static {
     fn post_graphql(
         &self,
-        query: &'static LinearIdentityQuery,
+        query: &'static IdentityQuery,
         bearer: &[u8],
     ) -> impl Future<Output = Result<ProviderIdentityResponse, IdentityError>> + Send;
 }
