@@ -682,6 +682,66 @@ fn a_session_in_the_conversation_format_is_admitted_with_no_screen_and_taken_up(
     assert_eq!(session.state().id, id);
 }
 
+fn painted() -> crate::resume_view::Capture {
+    crate::resume_view::Capture {
+        terminal_rows: std::num::NonZeroU16::new(24).expect("a terminal has rows"),
+        terminal_cols: std::num::NonZeroU16::new(80).expect("a terminal has columns"),
+        complete: true,
+    }
+}
+
+#[test]
+fn a_conversation_session_is_admitted_with_the_screen_it_cached() {
+    let (home, _sessions) = home();
+    let store = store_in(&home, "/projects/trogonai");
+    let harness = Harness::new();
+    let session = block_on(start_writable_session(
+        &store,
+        state("s1"),
+        &Options::default(),
+        harness.wait(),
+        &harness.host(),
+    ))
+    .expect("a fresh session");
+    block_on(session.write_resume_view(painted(), "hello".to_owned())).expect("the screen is cached");
+    drop(session);
+
+    let admission = block_on(store.admit_resume_view(&ResumeTarget::Last, &harness.host()))
+        .expect("the session this project was last in")
+        .expect("there is a session to admit");
+
+    assert!(matches!(
+        admission.view(),
+        crate::resume_view::LoadOutcome::Exact(view) if view.text == "hello" && view.capture == painted()
+    ));
+}
+
+#[test]
+fn a_conversation_log_written_again_refuses_the_screen_cached_before() {
+    let (home, _sessions) = home();
+    let store = store_in(&home, "/projects/trogonai");
+    let harness = Harness::new();
+    let mut session = block_on(start_writable_session(
+        &store,
+        state("s1"),
+        &Options::default(),
+        harness.wait(),
+        &harness.host(),
+    ))
+    .expect("a fresh session");
+    block_on(session.write_resume_view(painted(), "hello".to_owned())).expect("the screen is cached");
+    let rewritten = session.state().clone();
+    block_on(session.commit_durable_state_replacement(rewritten, 2_000)).expect("the log is written again");
+    assert!(session.resume_view_stale());
+    drop(session);
+
+    let admission = block_on(store.admit_resume_view(&ResumeTarget::Last, &harness.host()))
+        .expect("the session this project was last in")
+        .expect("there is a session to admit");
+
+    assert!(matches!(admission.view(), crate::resume_view::LoadOutcome::Stale));
+}
+
 #[test]
 fn a_session_written_by_an_older_trogonai_is_carried_over_without_being_handed_back() {
     let (home, sessions) = home();

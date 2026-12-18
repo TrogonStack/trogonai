@@ -1033,6 +1033,33 @@ async fn select_recovery_checkpoint(
     ))
 }
 
+/// Where this conversation log stands, as a cached screen beside it is keyed.
+///
+/// `log_bytes` is the committed length the caller knows; with none, the log's
+/// length on disk is used. A session that never reserved a publication instance
+/// has nothing to key a screen to, and neither does a missing log.
+pub(crate) async fn resume_view_boundary(
+    store: &PrivateStore,
+    log_bytes: Option<u64>,
+) -> Result<Option<crate::resume_view::Boundary>, ConversationStorageError> {
+    let Some(instance) = read_publication_counter(store).await? else {
+        return Ok(None);
+    };
+    let log_bytes = match log_bytes {
+        Some(bytes) => bytes,
+        None => match store
+            .handle()
+            .stat_child(&managed_leaf(EVENTS_FILE).map_err(|_| ConversationStorageError::InvalidMetadata)?)
+            .await
+        {
+            Ok(Some(stat)) if stat.is_lone_file() => stat.size,
+            Ok(None) | Err(HostFailureError::NotFound) => return Ok(None),
+            Ok(Some(_)) | Err(_) => return Err(ConversationStorageError::InvalidMetadata),
+        },
+    };
+    Ok(Some(crate::resume_view::Boundary::conversation(instance, log_bytes)))
+}
+
 async fn read_publication_counter(store: &PrivateStore) -> Result<Option<NonZeroU64>, ConversationStorageError> {
     let bytes = read_optional_session_file(store.handle().as_ref(), "component-publication-instance.json", 64)
         .await
