@@ -253,6 +253,19 @@ async fn killing_a_container_that_is_gone_or_not_running_succeeds() -> Result<()
     Ok(())
 }
 
+/// Podman's `kill` waits for a SIGKILLed container to stop by looking it up again; a container that removed itself
+/// in between fails that lookup with a 500.
+#[tokio::test]
+async fn killing_a_container_that_removed_itself_during_the_kill_succeeds() -> Result<(), Box<dyn std::error::Error>> {
+    answered_with(
+        "500 Internal Server Error",
+        r#"no container with name or ID "c1" found: no such container"#,
+        |engine| async move { engine.kill("c1").await },
+    )
+    .await??;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_kill_the_daemon_could_not_run_fails() -> Result<(), Box<dyn std::error::Error>> {
     let killed = kill_answered_with("500 Internal Server Error").await?;

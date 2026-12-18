@@ -3256,6 +3256,199 @@ fn google_pubsub_reports_credentials_and_subscription_errors_together() {
     );
 }
 
+const ENROUTE_PUBLIC_KEY_PEM: &str = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAJrQLj5P/89iXES9+vFgrIy29clF9CC/oPPsw3c5D0bs=\n-----END PUBLIC KEY-----\n";
+const ENROUTE_KEY_ID: &str = "poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";
+
+fn enroute_toml() -> String {
+    format!(
+        r#"
+[sources.enroute.integrations.primary.webhook]
+endpoint_url = "https://gateway.example.com:8443/sources/enroute/primary/webhook"
+public_keys = ["""{ENROUTE_PUBLIC_KEY_PEM}"""]
+"#
+    )
+}
+
+#[test]
+fn enroute_resolves_with_defaults() {
+    let f = write_toml(&enroute_toml());
+    let cfg = load(Some(f.path())).expect("load failed");
+    assert_eq!(cfg.enroute.len(), 1);
+    let enroute = &cfg.enroute[0].config;
+    assert_eq!(enroute.subject_prefix.as_str(), "enroute-primary");
+    assert_eq!(enroute.stream_name.as_str(), "ENROUTE_PRIMARY");
+    assert_eq!(std::time::Duration::from(enroute.timestamp_tolerance).as_secs(), 300);
+    assert_eq!(enroute.endpoint.authority(), "gateway.example.com:8443");
+    assert_eq!(enroute.endpoint.path(), "/sources/enroute/primary/webhook");
+    assert_eq!(enroute.public_keys.len(), 1);
+    assert_eq!(enroute.public_keys[0].key_id(), ENROUTE_KEY_ID);
+}
+
+#[test]
+fn enroute_accepts_custom_timestamp_tolerance() {
+    let toml = format!("{}timestamp_tolerance_secs = 30\n", enroute_toml());
+    let f = write_toml(&toml);
+    let cfg = load(Some(f.path())).expect("load failed");
+    assert_eq!(
+        std::time::Duration::from(cfg.enroute[0].config.timestamp_tolerance).as_secs(),
+        30
+    );
+}
+
+#[test]
+fn enroute_zero_timestamp_tolerance_is_invalid() {
+    let toml = format!("{}timestamp_tolerance_secs = 0\n", enroute_toml());
+    let errs = validation_messages(&toml);
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("enroute/primary: timestamp_tolerance_secs must not be zero")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn enroute_resolves_keys_and_endpoint_from_env_tables() {
+    let toml = r#"
+[sources.enroute.integrations.primary.webhook]
+endpoint_url = { env = "TROGON_GATEWAY_TEST_ENROUTE_ENDPOINT" }
+public_keys = [{ env = "TROGON_GATEWAY_TEST_ENROUTE_KEY" }]
+"#;
+    let f = write_toml(toml);
+    let env = trogon_std::env::InMemoryEnv::new();
+    env.set("TROGON_GATEWAY_TEST_ENROUTE_ENDPOINT", "https://example.com/hooks");
+    env.set("TROGON_GATEWAY_TEST_ENROUTE_KEY", ENROUTE_PUBLIC_KEY_PEM);
+    let gateway_config = load_config::<GatewayConfig>(Some(f.path())).expect("load failed");
+    let cfg = resolve(gateway_config, &NatsArgs::default(), &env).expect("resolve failed");
+    assert_eq!(cfg.enroute[0].config.endpoint.authority(), "example.com");
+    assert_eq!(cfg.enroute[0].config.public_keys[0].key_id(), ENROUTE_KEY_ID);
+}
+
+#[test]
+fn enroute_accepts_several_keys_for_rotation() {
+    let toml = format!(
+        r#"
+[sources.enroute.integrations.primary.webhook]
+endpoint_url = "https://example.com/hooks"
+public_keys = ["""{ENROUTE_PUBLIC_KEY_PEM}""", "MCowBQYDK2VwAyEAJrQLj5P/89iXES9+vFgrIy29clF9CC/oPPsw3c5D0bs="]
+"#
+    );
+    let f = write_toml(&toml);
+    let cfg = load(Some(f.path())).expect("load failed");
+    assert_eq!(cfg.enroute[0].config.public_keys.len(), 2);
+}
+
+#[test]
+fn enroute_missing_endpoint_url_is_invalid() {
+    let toml = format!(
+        r#"
+[sources.enroute.integrations.primary.webhook]
+public_keys = ["""{ENROUTE_PUBLIC_KEY_PEM}"""]
+"#
+    );
+    let errs = validation_messages(&toml);
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("enroute/primary") && e.contains("endpoint_url")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn enroute_invalid_endpoint_url_is_invalid() {
+    let toml = format!(
+        r#"
+[sources.enroute.integrations.primary.webhook]
+endpoint_url = "ftp://example.com/hooks"
+public_keys = ["""{ENROUTE_PUBLIC_KEY_PEM}"""]
+"#
+    );
+    let errs = validation_messages(&toml);
+    assert!(
+        errs.iter().any(|e| e.contains("enroute/primary: invalid endpoint_url")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn enroute_missing_or_empty_public_keys_is_invalid() {
+    for keys in ["", "public_keys = []\n"] {
+        let toml = format!(
+            "[sources.enroute.integrations.primary.webhook]\nendpoint_url = \"https://example.com/hooks\"\n{keys}"
+        );
+        let errs = validation_messages(&toml);
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("enroute/primary") && e.contains("public_keys")),
+            "{errs:?}"
+        );
+    }
+}
+
+#[test]
+fn enroute_invalid_public_key_is_reported_for_each_bad_key() {
+    let toml = r#"
+[sources.enroute.integrations.primary.webhook]
+endpoint_url = "https://example.com/hooks"
+public_keys = ["not-a-key", "AAAA"]
+"#;
+    let errs = validation_messages(toml);
+    let reported = errs
+        .iter()
+        .filter(|e| e.contains("enroute/primary: invalid public_keys"))
+        .count();
+    assert_eq!(reported, 2, "{errs:?}");
+}
+
+#[test]
+fn enroute_missing_public_key_env_is_reported_against_public_keys() {
+    let toml = r#"
+[sources.enroute.integrations.primary.webhook]
+endpoint_url = "https://example.com/hooks"
+public_keys = [{ env = "TROGON_GATEWAY_TEST_ENROUTE_KEY_NOT_SET" }]
+"#;
+    let errs = validation_messages(toml);
+    assert!(
+        errs.iter().any(|e| e.contains("enroute/primary: invalid public_keys")
+            && e.contains("TROGON_GATEWAY_TEST_ENROUTE_KEY_NOT_SET")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn enroute_disabled_returns_none() {
+    let toml = format!("[sources.enroute]\nstatus = \"disabled\"\n{}", enroute_toml());
+    let f = write_toml(&toml);
+    let cfg = load(Some(f.path())).expect("load failed");
+    assert!(cfg.enroute.is_empty());
+}
+
+#[test]
+fn enroute_enabled_integration_without_webhook_is_invalid() {
+    let toml = r#"
+[sources.enroute.integrations.primary]
+subject_prefix = "enroute-primary"
+"#;
+    let errs = validation_messages(toml);
+    assert!(
+        errs.iter().any(|e| e.contains("enroute/primary: missing webhook")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn enroute_invalid_subject_prefix_is_invalid() {
+    let toml = format!(
+        "[sources.enroute.integrations.primary]\nsubject_prefix = \"bad prefix\"\n{}",
+        enroute_toml().trim_start()
+    );
+    let errs = validation_messages(&toml);
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("enroute/primary: invalid subject_prefix")),
+        "{errs:?}"
+    );
+}
+
 fn livekit_toml(secret: &str) -> String {
     format!(
         r#"

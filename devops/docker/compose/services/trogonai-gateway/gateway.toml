@@ -4,6 +4,13 @@ port = 8080
 [sources.github.integrations.local.webhook]
 webhook_secret = { env = "TROGON_GATEWAY_LOCAL_GITHUB_WEBHOOK_SECRET" }
 
+# Enroute reports every push here before it accepts it. The URL is the one
+# Enroute's hooks.endpoint_url names, and the key is the public half of the key
+# enroute-bootstrap issued; compose sets both variables.
+[sources.enroute.integrations.local.webhook]
+endpoint_url = { env = "ENROUTE_LOCAL_HOOKS_URL" }
+public_keys = [{ env = "ENROUTE_LOCAL_PUBLIC_KEY" }]
+
 # Source configuration lives in this TOML file. Put secrets in
 # devops/docker/compose/.env and reference them with `{ env = "..." }`.
 #
@@ -119,6 +126,17 @@ webhook_secret = { env = "TROGON_GATEWAY_LOCAL_GITHUB_WEBHOOK_SECRET" }
 # api_key = "APIxxxxxxxxxxxx"  # LiveKit API key; must match the token issuer
 # api_secret = { env = "LIVEKIT_PRIMARY_API_SECRET" }
 # token_leeway_secs = 60  # optional; clock skew allowed on the token exp and nbf
+#
+# [sources.enroute.integrations.primary]
+# subject_prefix = "enroute-primary"
+# stream_name = "ENROUTE_PRIMARY"
+# stream_max_age_secs = 604800
+# nats_ack_timeout_secs = 10
+#
+# [sources.enroute.integrations.primary.webhook]
+# endpoint_url = "https://gateway.example.com/sources/enroute/primary/webhook"  # must equal Enroute's hooks.endpoint_url
+# public_keys = [{ env = "ENROUTE_PRIMARY_PUBLIC_KEY" }]  # list both keys during a rotation
+# timestamp_tolerance_secs = 300  # optional; max drift of the signature created time
 #
 # [sources.plaid.integrations.primary]
 # subject_prefix = "plaid-primary"

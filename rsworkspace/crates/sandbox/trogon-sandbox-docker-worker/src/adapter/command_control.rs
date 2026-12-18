@@ -136,7 +136,8 @@ impl DockerWorkerProvider {
     /// one owned by another lease) returns [`KillCommandResponse::NotFound`],
     /// and a running one is signaled, returning
     /// [`KillCommandResponse::Signaled`] once the kill exec itself has run
-    /// (regardless of the signaled process's own exit code). This method
+    /// (regardless of the signaled process's own exit code); for SIGKILL,
+    /// only once the engine also reports the exec exited. This method
     /// does not write `ExecutionState::Completed` itself; the original
     /// detached task's `Self::wait_exec_exit_code` polling loop is
     /// expected to observe the process exiting and record completion on its
@@ -213,6 +214,8 @@ impl DockerWorkerProvider {
 
     /// Ends a detached command gracefully: SIGTERM, then SIGKILL when it is
     /// still running after `grace`. The reply names the signal that ended it.
+    /// After SIGKILL the reply waits for the engine to confirm the exit, not
+    /// for the collector to record it, so a poll may still say running.
     /// A completed execution is [`StopCommandResponse::AlreadyCompleted`]; an
     /// unknown one, or one owned by another lease, is
     /// [`StopCommandResponse::NotFound`].
@@ -240,25 +243,19 @@ impl DockerWorkerProvider {
             .kill_command_for_lease(lease_id, execution_id, UnixSignal::Kill)
             .await
         {
-            KillCommandResponse::Signaled => {}
+            // The kill confirmed the command ended: the engine reported its exec exited, or the
+            // supervisor of a controlled command reported its processes gone. The record of its
+            // output may land later; on a loaded engine its collector lags by seconds (#3170).
+            KillCommandResponse::Signaled => StopCommandResponse::Stopped {
+                signal: StopSignal::Kill,
+            },
             // It exited between the two signals, which still counts as ended
             // by the grace-period SIGTERM.
-            KillCommandResponse::AlreadyCompleted => {
-                return StopCommandResponse::Stopped {
-                    signal: StopSignal::Term,
-                };
-            }
-            KillCommandResponse::NotFound => return StopCommandResponse::NotFound,
-            KillCommandResponse::Denied(e) => return StopCommandResponse::Denied(e),
-        }
-        if self.wait_completed(execution_id, STOP_KILL_SETTLE).await {
-            StopCommandResponse::Stopped {
-                signal: StopSignal::Kill,
-            }
-        } else {
-            StopCommandResponse::Denied(LeaseError::Backend {
-                message: "command still running after SIGKILL".to_string(),
-            })
+            KillCommandResponse::AlreadyCompleted => StopCommandResponse::Stopped {
+                signal: StopSignal::Term,
+            },
+            KillCommandResponse::NotFound => StopCommandResponse::NotFound,
+            KillCommandResponse::Denied(e) => StopCommandResponse::Denied(e),
         }
     }
 
