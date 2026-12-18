@@ -7,7 +7,7 @@ use anyhow::{bail, ensure};
 use trogon_sandbox_contract::{LeaseRequest, NetworkPolicy, ProviderCapabilityProfile};
 
 use crate::network_policy_needs::NetworkPolicyNeeds;
-use crate::profile_satisfaction::ProfileSatisfies;
+use trogon_sandbox_protocol::ProfileSatisfies;
 
 /// What network a worker can serve besides none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

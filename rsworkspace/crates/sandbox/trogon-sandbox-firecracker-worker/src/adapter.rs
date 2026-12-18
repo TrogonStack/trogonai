@@ -33,13 +33,14 @@ use trogon_sandbox_protocol::{LifecycleEmitter, LostBackend, Provider, run_phase
 
 use crate::agent::{DiscardChunks, GuestAgent};
 use crate::api::FirecrackerApi;
-use crate::capability_check::{PolicyRequirements, ProfileSatisfies};
+use crate::capability_check::PolicyRequirements;
 use crate::config::{FirecrackerConfig, MemoryMib};
 use crate::error::ProviderError;
 use crate::process::{VmExit, VmLauncher, VmProcess, reap_orphan};
 use crate::spec::{self, AcceptedSpec};
 use crate::vm_dir::{VmDir, stale_dirs};
 use crate::vsock::VsockEndpoint;
+use trogon_sandbox_protocol::ProfileSatisfies;
 
 /// Builds the per-lease lifecycle emitter; the subject carries the lease id.
 #[derive(Clone)]

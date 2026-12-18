@@ -1,5 +1,7 @@
 use trogon_sandbox_contract::{SandboxIdError, TokenError};
-use trogon_sandbox_protocol::{AttemptLedgerError, LedgerFailure};
+use trogon_sandbox_protocol::{
+    AttemptLedgerError, LedgerFailure, PrivilegedUnsupportedError, ResourceUnsupportedError,
+};
 
 use crate::api::ApiError;
 
@@ -21,6 +23,10 @@ pub enum ProviderError {
     CustodyMismatch,
     #[error("this Docker Sandboxes worker cannot serve the request: {0}")]
     Unsupported(&'static str),
+    #[error(transparent)]
+    PrivilegedUnsupported(#[from] PrivilegedUnsupportedError),
+    #[error(transparent)]
+    ResourceUnsupported(#[from] ResourceUnsupportedError),
     #[error("Docker Sandboxes cannot enforce a cumulative CPU budget of {cpu_seconds} seconds")]
     CpuBudgetUnsupported { cpu_seconds: u32 },
     #[error("a targeted Docker Sandboxes dispatch with a lease epoch is required")]

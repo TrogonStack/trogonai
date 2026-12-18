@@ -546,3 +546,21 @@ fn a_restore_cannot_gain_a_network_device() -> anyhow::Result<()> {
     )?;
     Ok(())
 }
+
+#[test]
+fn a_machine_size_the_profile_does_not_advertise_is_refused_not_ignored() -> anyhow::Result<()> {
+    rejected(
+        |parts| {
+            parts.vcpu_millis = Some(2000);
+            Ok(())
+        },
+        "vcpu_millis",
+    )?;
+    rejected(
+        |parts| {
+            parts.disk_mib = Some(4096);
+            Ok(())
+        },
+        "disk_mib",
+    )
+}

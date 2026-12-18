@@ -135,6 +135,7 @@ mod output_join;
 mod phase_timer;
 mod platform_matching;
 mod privileged_unsupported_error;
+mod profile_satisfies;
 mod provider;
 mod provider_error;
 mod provider_phases;
@@ -351,6 +352,7 @@ pub use output_cap::{DEFAULT_MAX_OUTPUT_BYTES, cap_buffered, effective_max_outpu
 pub use phase_timer::PhaseTimer;
 pub use platform_matching::{mach_service_matcher, search_depth_reaches_directory, search_depth_reaches_file};
 pub use privileged_unsupported_error::PrivilegedUnsupportedError;
+pub use profile_satisfies::ProfileSatisfies;
 pub use provider::Provider;
 pub use provider_error::ProviderError;
 pub use provider_phases::phases_supported_by;
