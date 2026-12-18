@@ -645,6 +645,72 @@ fn a_recovery_stopped_before_publishing_its_latest_pointer_leaves_a_whole_sessio
 }
 
 #[test]
+fn the_last_session_after_a_recovery_stopped_before_its_latest_pointer_is_the_recovered_copy() {
+    let (adapter, home) = adapter_with_home();
+    // Named to sort after any minted id, so a tie on `updated_at` would go the source's way.
+    let first = state("zz-torn-source", 200, &[("safe prefix", "answer")]);
+    let envelope = crate::session_envelope::encode_session_envelope(
+        std::str::from_utf8(&encoded(&first)).unwrap(),
+        &std::collections::BTreeMap::new(),
+        &[],
+    );
+    block_on(adapter.commit_component(envelope.as_bytes(), None)).unwrap();
+    tear_events_tail(&home, &first.id);
+    let project = WorkspaceRoot::new("/projects/trogonai").unwrap();
+    let support = crate::recover_copy::RecoverySupport {
+        snapshots: &Snapshots,
+        replay: &Replay,
+    };
+    let entropy = Counting(std::sync::atomic::AtomicU8::new(1));
+    let mut host = adapter.host();
+    host.entropy = &entropy;
+    let source_before = contents_of(&home, &first.id);
+    let stopping = Options {
+        crash_points: Arc::new(StopsAt(crate::log::Boundary::BeforeRecoveryLatestPublication)),
+        ..Options::default()
+    };
+    let stopped = block_on(
+        adapter
+            .store
+            .recover_session_copy(&first.id, &stopping, &support, &adapter.wait(), &host),
+    );
+    assert!(matches!(
+        stopped,
+        Err(crate::recover_copy::SessionRecoveryError::Indeterminate)
+    ));
+    let left = block_on(adapter.list()).unwrap();
+    assert_eq!(left.len(), 1, "{left:?}");
+    let copy = left[0].id.clone();
+    assert!(
+        copy.as_str() < first.id.as_str(),
+        "the source must sort later for this to test the tie"
+    );
+    assert_eq!(block_on(adapter.store.latest_pointer(&project)).unwrap(), None);
+
+    let resumed = block_on(adapter.store.resume_target_for_write(
+        &crate::store_types::ResumeTarget::Last,
+        &ResumeOptions::default(),
+        &NoImageRepair,
+        &adapter.wait(),
+        &host,
+    ))
+    .expect("the project's last session opens");
+
+    assert_eq!(
+        resumed.state().id,
+        copy,
+        "the copy was written after the session it was read from, so it is the later one"
+    );
+    assert_eq!(resumed.state().history.turns()[0].user().unwrap().text, "safe prefix");
+    drop(resumed);
+    assert_eq!(
+        contents_of(&home, &first.id),
+        source_before,
+        "the damaged session is still left as it was found"
+    );
+}
+
+#[test]
 fn failed_component_publication_leaves_no_authoritative_session() {
     let (adapter, home) = adapter_with_home();
     let mut first = state("image-publication-failure", 200, &[]);

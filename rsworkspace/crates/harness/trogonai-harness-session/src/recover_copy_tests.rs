@@ -186,6 +186,26 @@ fn a_sealed_command_replay_that_disagrees_with_its_bytes_is_refused() {
 }
 
 #[test]
+fn a_recovered_session_is_always_later_than_the_session_it_was_read_from() {
+    let at = |millis: u64| std::time::UNIX_EPOCH + std::time::Duration::from_millis(millis);
+
+    assert_eq!(
+        recovered_updated_at(UnixMillis::new(200), at(5_000)),
+        UnixMillis::new(5_000)
+    );
+    assert_eq!(
+        recovered_updated_at(UnixMillis::new(200), at(200)),
+        UnixMillis::new(201),
+        "a recovery in the same millisecond still comes after"
+    );
+    assert_eq!(
+        recovered_updated_at(UnixMillis::new(9_000), at(5_000)),
+        UnixMillis::new(9_001),
+        "a clock behind the source's does not put the copy first"
+    );
+}
+
+#[test]
 fn what_a_recovered_session_starts_as_carries_everything_except_its_turns() {
     let mut recovered = state("s1");
     recovered.history = turned(Vec::new());
