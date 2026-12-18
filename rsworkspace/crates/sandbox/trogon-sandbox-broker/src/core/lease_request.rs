@@ -35,8 +35,7 @@ fn has_cpu_admission(record: &LeaseRecord) -> bool {
         && record.dispatch_attempt.as_ref().is_some_and(|attempt| {
             attempt.required_cpu_time_limit.is_required()
                 && attempt.epoch == record.epoch
-                && attempt.cleanup_reason.is_none()
-                && attempt.cleanup_started_at.is_none()
+                && !attempt_cleanup_started(attempt)
                 && !attempt.sandbox_lost
         })
 }
@@ -74,9 +73,10 @@ impl BrokerCore {
             return LeaseResponse::Denied(LeaseError::InvalidSpec { reason: "durable operations are not enabled; the requested operation cannot fall back to an untracked create".into() });
         }
         if req.operation_id.is_some() && self.operations.is_some() {
-            let response = self.create_operation(req, until).await;
+            let mut replayed = None;
+            let response = self.create_operation(req, until, &mut replayed).await;
             return self
-                .with_provider_capabilities_for(response, Some(&tenant), strict_cpu)
+                .with_provider_capabilities_for(response, Some(&tenant), strict_cpu, replayed)
                 .await;
         }
         let (Some(until), Some(core)) = (until, self.self_handle.get().and_then(std::sync::Weak::upgrade)) else {
@@ -123,12 +123,19 @@ impl BrokerCore {
         {
             warn!(error = %e, tenant = %tenant, name = %name, lease_id = %lease_id, "failed to release named lease claim after denied request");
         }
-        self.with_provider_capabilities_for(response, Some(&tenant), strict_cpu)
+        self.with_provider_capabilities_for(response, Some(&tenant), strict_cpu, ctx.replayed)
             .await
     }
 
-    pub(super) async fn with_provider_capabilities(&self, response: LeaseResponse) -> LeaseResponse {
-        self.with_provider_capabilities_for(response, None, None).await
+    /// `replayed` is the active record a replayed grant was just checked
+    /// against, read again only when it is absent.
+    pub(super) async fn with_provider_capabilities(
+        &self,
+        response: LeaseResponse,
+        replayed: Option<LeaseRecord>,
+    ) -> LeaseResponse {
+        self.with_provider_capabilities_for(response, None, None, replayed)
+            .await
     }
 
     async fn with_provider_capabilities_for(
@@ -136,12 +143,17 @@ impl BrokerCore {
         response: LeaseResponse,
         tenant: Option<&TenantId>,
         strict_cpu: Option<CapabilityRequirements>,
+        replayed: Option<LeaseRecord>,
     ) -> LeaseResponse {
         match response {
             LeaseResponse::Granted(mut granted) => {
                 granted.capabilities.clear();
                 let mut admitted_with_cpu_limit = false;
-                let selected = match self.active_leases.get(&granted.lease_id).await {
+                let current = match replayed.filter(|record| record.lease_id == granted.lease_id) {
+                    Some(record) => Ok(Some(record)),
+                    None => self.active_leases.get(&granted.lease_id).await,
+                };
+                let selected = match current {
                     Ok(Some(record))
                         if tenant.is_none_or(|tenant| record.tenant == *tenant)
                             && record.lease_id == granted.lease_id
@@ -258,14 +270,11 @@ impl BrokerCore {
                 Some(record) if record.tenant != *tenant || record.lease_id != holder => {
                     return Err(backend("named lease index ownership mismatch".into()));
                 }
+                Some(record) if lease_stopped(&record) || self.purge_pending(&holder).await => {}
                 Some(record) => match record.status {
-                    LeaseStatus::Cancelling | LeaseStatus::Released | LeaseStatus::Failed => {}
-                    _ if self.purge_pending(&holder).await => {}
                     LeaseStatus::Pending => return Err(LeaseError::NameConflict { name: name.clone() }),
                     LeaseStatus::Running => return Ok(NameClaimOutcome::Running(Box::new(record))),
-                    LeaseStatus::Paused | LeaseStatus::Suspending | LeaseStatus::Suspended | LeaseStatus::Waking => {
-                        return Err(self.named_holder_not_running(&record).await);
-                    }
+                    _ => return Err(self.named_holder_not_running(&record).await),
                 },
                 None if pending => {
                     return Err(LeaseError::NameConflict { name: name.clone() });

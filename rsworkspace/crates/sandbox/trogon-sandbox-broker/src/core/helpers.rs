@@ -53,13 +53,26 @@ pub(super) fn launching(lease_id: LeaseId) -> LeaseResponse {
 /// or its launch failed. It ignores the deadline, which a dispatch journal
 /// may hold stale after an extension.
 pub(super) fn lease_stopped(record: &LeaseRecord) -> bool {
-    matches!(
-        record.status,
-        LeaseStatus::Cancelling | LeaseStatus::Released | LeaseStatus::Failed
-    ) || record
-        .dispatch_attempt
-        .as_ref()
-        .is_some_and(|attempt| attempt.cleanup_reason.is_some() || attempt.cleanup_started_at.is_some())
+    status_stopped(record.status) || record.dispatch_attempt.as_ref().is_some_and(attempt_cleanup_started)
+}
+
+/// Whether `status` is one a lease only reaches by stopping. Exhaustive, so a
+/// new status has to be placed here.
+pub(super) fn status_stopped(status: LeaseStatus) -> bool {
+    match status {
+        LeaseStatus::Cancelling | LeaseStatus::Released | LeaseStatus::Failed => true,
+        LeaseStatus::Pending
+        | LeaseStatus::Running
+        | LeaseStatus::Paused
+        | LeaseStatus::Suspending
+        | LeaseStatus::Suspended
+        | LeaseStatus::Waking => false,
+    }
+}
+
+/// Whether `attempt` has begun cleanup, which a stopped lease's attempt records.
+pub(super) fn attempt_cleanup_started(attempt: &trogon_sandbox_contract::LeaseDispatchAttempt) -> bool {
+    attempt.cleanup_reason.is_some() || attempt.cleanup_started_at.is_some()
 }
 
 /// Whether `record`'s lease has ended: it stopped, or it is running past its

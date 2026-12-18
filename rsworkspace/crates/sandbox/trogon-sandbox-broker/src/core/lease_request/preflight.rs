@@ -438,7 +438,7 @@ impl BrokerCore {
                     lease_id = %cached.lease_id,
                     "idempotent lease request: replaying the cached grant"
                 );
-                let response = self.replay_cached_grant(cached).await;
+                let response = self.replay_cached_grant(cached, &mut ctx.replayed).await;
                 return Err(response);
             }
             Ok(None) => {}
