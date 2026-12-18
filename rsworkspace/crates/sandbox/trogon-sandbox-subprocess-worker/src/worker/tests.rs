@@ -302,13 +302,15 @@ async fn intake_is_open_for_dispatch_when_the_worker_signals_it_is_ready() -> Te
         client.clone(),
         jetstream::new(client.clone()),
         provider,
-        Registries {
-            workspaces: WorkspaceRegistry::new(),
-            port_forwards: PortForwardRegistry::new(),
+        Startup {
+            registries: Registries {
+                workspaces: WorkspaceRegistry::new(),
+                port_forwards: PortForwardRegistry::new(),
+            },
+            intake_ready,
         },
         cancel.clone(),
         Some(WorkerId::new("intake-order")?),
-        intake_ready,
     ));
 
     tokio::time::timeout(Duration::from_secs(10), intake_open)

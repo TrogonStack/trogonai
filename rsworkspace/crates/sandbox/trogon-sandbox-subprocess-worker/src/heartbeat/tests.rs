@@ -45,7 +45,7 @@ async fn no_heartbeat_is_published_until_intake_is_open() -> Result<(), Box<dyn 
     client.flush().await?;
     let cancel = CancellationToken::new();
     let (intake_ready, intake_open) = tokio::sync::oneshot::channel();
-    spawn_heartbeat_after_intake(
+    let heartbeat_task = spawn_heartbeat_after_intake(
         intake_open,
         client.clone(),
         worker_id,
@@ -63,6 +63,9 @@ async fn no_heartbeat_is_published_until_intake_is_open() -> Result<(), Box<dyn 
         .map_err(|()| "the heartbeat task dropped its receiver")?;
     let first = tokio::time::timeout(Duration::from_secs(10), heartbeats.next()).await;
     cancel.cancel();
+    tokio::time::timeout(Duration::from_secs(10), heartbeat_task)
+        .await
+        .map_err(|_| "the heartbeat task did not stop after cancel")??;
     assert!(
         matches!(first, Ok(Some(_))),
         "no heartbeat followed the intake signal: {first:?}"

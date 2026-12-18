@@ -52,6 +52,9 @@ pub mod relay_egress;
 pub mod resource_limits;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod ssh_bridge;
+
+pub mod startup;
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod subprocess;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
