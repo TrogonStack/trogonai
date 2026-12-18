@@ -6,6 +6,7 @@
 //! bounded call using the reviewed GraphQL identity document. Raw provider
 //! identity exists only long enough to seal it to custody.
 
+mod audit;
 mod composition;
 mod executor;
 mod http;
@@ -15,6 +16,7 @@ mod profile;
 mod response;
 mod worker;
 
+pub use audit::AttemptIdentityProbeAudit;
 pub use composition::{ConnectionsServiceIdentityReceipts, NatsIdentityProbeExecutor};
 pub use executor::{IdentityProbeExecutor, IdentityProbeExecutor as LinearIdentityProbeExecutor};
 pub use http::{
@@ -25,8 +27,8 @@ pub use http::{
 pub use nats::{NatsIdentityProbeConnectError, NatsIdentityProbeExchange, NatsIdentityProbeRoute};
 pub use ports::{
     AuditAcceptanceState, AuthorizedIdentityProbe, IdentityCustody, IdentityProbeAudit, IdentityProbeAuditAcceptance,
-    IdentityProbeAuditRequest, IdentityProbeAuthority, IdentityProviderTransport, IdentityReceiptReader,
-    ProviderIdentityResponse, StagedAccessResolver,
+    IdentityProbeAuditContext, IdentityProbeAuditRequest, IdentityProbeAuthority, IdentityProviderTransport,
+    IdentityReceiptReader, ProviderIdentityResponse, StagedAccessResolver,
 };
 pub use profile::{
     IdentityQuery, LINEAR_ACCOUNT_ID_POINTER, LINEAR_GRAPHQL_HOST, LINEAR_GRAPHQL_PATH, LINEAR_GRAPHQL_PORT,
