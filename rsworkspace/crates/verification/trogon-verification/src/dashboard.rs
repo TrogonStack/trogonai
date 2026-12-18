@@ -29,6 +29,9 @@ pub(super) struct Options {
     /// Display a saved provider result separately from live readback.
     #[arg(long)]
     report_archive: Vec<PathBuf>,
+    /// Inspect a stopped signed integration test. Never authorize new operations from an archive.
+    #[arg(long)]
+    test_archive: Option<PathBuf>,
     #[command(subcommand)]
     mode: Option<Mode>,
 }
@@ -96,6 +99,12 @@ pub(super) async fn serve(
         options.port > 0 && options.report_receipt.len() + options.report_archive.len() <= 32,
         "invalid dashboard options"
     );
+    if let Some(path) = &options.test_archive {
+        ensure!(
+            project == "signed-test" && options.mode.is_none() && path.join("scheduler").is_dir(),
+            "expected the read-only test project and its retained target"
+        );
+    }
     if let Some(Mode::Operate(config)) = &options.mode {
         ensure!(
             config.approve.is_none() && !config.incident,

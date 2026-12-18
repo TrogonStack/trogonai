@@ -232,7 +232,13 @@ async fn read(app: &App) -> Result<Response> {
         }
     }
     let (mode, target) = match &app.options.mode {
-        None => ("observe", Ok(None)),
+        None => (
+            "observe",
+            match &app.options.test_archive {
+                Some(root) => LocalTarget::open(root, "scheduler").and_then(|t| t.readback()),
+                None => Ok(None),
+            },
+        ),
         Some(Mode::Operate(config)) => {
             let target = if config.root.join("scheduler").exists() {
                 LocalTarget::open(&config.root, "scheduler").and_then(|t| t.readback())
@@ -290,6 +296,7 @@ async fn read(app: &App) -> Result<Response> {
             Some(Mode::Operate(config)) if !config.rehearsal => "Atlas · Board · local Harness · signed reviews",
             Some(Mode::Operate(config)) if config.products.is_some() => "Local products · scripted Harness",
             Some(_) => "Simulated product references",
+            None if app.options.test_archive.is_some() => "Signed integration test · disposable identities",
             None => "Journal readback",
         },
         busy: progress.is_none(),

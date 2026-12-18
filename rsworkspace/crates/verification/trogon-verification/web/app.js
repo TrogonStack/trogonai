@@ -52,6 +52,8 @@ const pages = {
   journal: "Event journal",
 };
 const modes = { observe: "Read only", rehearsal: "Local rehearsal", operator: "Signed release" };
+const scopeLabel = () =>
+  view.project === "signed-test" ? "Local test · disposable identities" : modes[view.mode];
 const page = () =>
   Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : "overview";
 const empty = (message) => `<div class="empty">${escape(message)}</div>`;
@@ -305,7 +307,7 @@ function pipeline() {
       <text x="34" y="24">${escape(name)}</text><text x="34" y="39" class="caption">${escape(caption)}</text></g></a>`,
     )
     .join("");
-  return `<section class="flow"><div class="section-heading"><h2>Scheduler · Verification flow</h2><code>${escape(modes[view.mode])}</code></div>
+  return `<section class="flow"><div class="section-heading"><h2>Scheduler · Verification flow</h2><code>${escape(scopeLabel())}</code></div>
     <div class="canvas"><svg viewBox="0 0 1004 222" role="group" aria-label="Recorded Scheduler decisions and separate provider runs">${links}${boxes}</svg></div>
     <div class="legend"><span><i class="dot"></i>Recorded</span><span><i class="dot wait"></i>Pending</span>
       <span><i class="dot held"></i>Held</span><span>${matched.every(Boolean) ? (routed ? "Recorded · Wasm command execution" : "Matched · saved native and Wasm events") : "Dashed · no matching route receipt"}</span><code>Position ${view.position}</code></div></section>`;
@@ -345,18 +347,34 @@ function targetDetails() {
     ${list("Receipt digests", [t.artifact_ref, t.deployment_ref, t.evidence_ref, t.suite_digest].filter(Boolean))}</div>`;
 }
 
+function reviewInstruction(step) {
+  if (step.build)
+    return "The builder compiles the approved commit and signs the resulting Wasm component.";
+  if (!step.review) return step.next;
+  const action = {
+    verifier: "checks the proof and its controls, then signs the result",
+    reviewer: "reviews the claim and signs this decision",
+    "design-reviewer": "decides whether Board can assign the implementation",
+    "code-reviewer": "reviews the candidate and decides whether it can be built",
+    "release-owner": "decides whether this exact component can run locally",
+  }[step.role];
+  return action ? `${step.reviewer} ${action}. Waiting for their signature.` : step.next;
+}
+
 function nextDecision() {
   const step = pending();
   const message =
     view.mode === "observe"
-      ? "This view follows the project journal."
+      ? view.project === "signed-test"
+        ? "This is a saved test run. No human approved a release. The Scheduler and report workers have stopped."
+        : "This view follows the project journal."
       : !step
         ? view.position
           ? "Resume to reconcile the recorded decisions with the current inputs."
           : "Start with the Scheduler design and its evidence."
         : step.role && view.mode === "rehearsal"
           ? "Review the evidence and approve this rehearsal stage explicitly."
-          : step.next;
+          : reviewInstruction(step);
   return panel(
     "Workflow",
     `<div class="body"><h3>${escape(human(step?.stage || (view.position ? "Recorded history" : "Ready to start")))}</h3>
@@ -366,8 +384,8 @@ function nextDecision() {
       ["Candidate commit", step?.build?.commit],
       ["Source proof", step?.build?.source],
       ["Plan", step?.build?.plan_ref],
-      ["Grant", step?.role],
-      ["Scope", modes[view.mode]],
+      ["Review role", step?.role],
+      ["Scope", scopeLabel()],
       ["Inputs", view.product_mode],
       ["Policy", short(view.policy)],
     ])}</div>`,
@@ -538,7 +556,7 @@ function draw() {
   const id = page();
   navigation();
   $("title").innerHTML =
-    `<div><h1>${pages[id]}</h1><p>${escape(modes[view.mode])} · ${escape(view.project)} · JetStream ${view.head}</p></div>${actions()}`;
+    `<div><h1>${pages[id]}</h1><p>${escape(scopeLabel())} · ${escape(view.project)} · JetStream ${view.head}</p></div>${actions()}`;
   $("filters").hidden = id !== "journal";
   if (id === "journal") {
     const kind = $("kind").value;
@@ -751,7 +769,7 @@ function confirmAction(intent) {
       ["Project", view.project],
       ["Position", position],
       ["Stage", stage],
-      ["Scope", modes[view.mode]],
+      ["Scope", scopeLabel()],
     ])}
     ${evidence}<div class="actions"><button class="outline" data-close>Cancel</button><button class="${intent === "incident" ? "outline danger" : "primary"}" id="confirm">${escape(title)}</button></div>`,
   );
