@@ -1,6 +1,4 @@
-use trogon_sandbox_contract::{
-    CapabilityNeed, CapabilityRequirements, CapabilitySupport, ProviderCapabilityProfile, SandboxSpec,
-};
+use trogon_sandbox_contract::{CapabilityNeed, CapabilityRequirements, CapabilitySupport, ProviderCapabilityProfile};
 
 /// Whether a provider capability profile can serve a set of capability requirements.
 pub trait ProfileSatisfies {
@@ -82,15 +80,4 @@ impl ProfileSatisfies for ProviderCapabilityProfile {
         ];
         checks.into_iter().all(|ok| ok)
     }
-}
-
-/// Records the machine size a spec asks for.
-pub fn with_machine_size(mut requirements: CapabilityRequirements, spec: &SandboxSpec) -> CapabilityRequirements {
-    if spec.vcpu_millis().is_some() {
-        requirements.vcpu_millis = spec.vcpu_millis();
-    }
-    if spec.disk_mib().is_some() {
-        requirements.disk_mib = spec.disk_mib();
-    }
-    requirements
 }

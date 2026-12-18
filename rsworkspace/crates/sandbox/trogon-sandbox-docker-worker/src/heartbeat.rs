@@ -39,7 +39,6 @@ pub fn spawn_warm_pool_refiller(provider: Arc<DockerWorkerProvider>, cancel: Can
 pub fn spawn_heartbeat_task(
     client: async_nats::Client,
     worker_id: WorkerId,
-    machine_resources: ResourceCapability,
     max_concurrent_leases: u32,
     provider: Arc<DockerWorkerProvider>,
     cancel: CancellationToken,
@@ -58,7 +57,7 @@ pub fn spawn_heartbeat_task(
             }
             let mut heartbeat = build_heartbeat(
                 &worker_id,
-                machine_resources,
+                provider.resources(),
                 max_concurrent_leases,
                 provider.occupied_lease_slots().await,
                 provider.cached_digests(),

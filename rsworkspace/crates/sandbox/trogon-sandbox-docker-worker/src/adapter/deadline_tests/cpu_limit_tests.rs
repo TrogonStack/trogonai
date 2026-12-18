@@ -1,19 +1,18 @@
 use super::*;
 use trogon_sandbox_contract::SandboxSpec;
+use trogon_sandbox_protocol::{ResourceUnsupportedError, SizedResource};
 
 use crate::support_tests::{lease_request_with, spec_parts};
 
-/// A daemon that cannot set a CPU limit, and counts every container it is asked to create.
+/// A daemon that says it can set a CPU limit, and counts every container it is asked to create. A lease is refused by
+/// the sizes the worker advertises, never by asking the daemon again.
 #[derive(Default)]
-struct NoCpuLimitEngine {
+struct CountingEngine {
     creates: AtomicUsize,
 }
 
 #[async_trait::async_trait]
-impl DockerEngine for NoCpuLimitEngine {
-    async fn enforces_cpu_limit(&self) -> Result<bool, DockerError> {
-        Ok(false)
-    }
+impl DockerEngine for CountingEngine {
     async fn create_and_start(&self, _: ContainerRunSpec) -> Result<ContainerStartResult, DockerError> {
         self.creates.fetch_add(1, Ordering::SeqCst);
         Err(refused("allocation"))
@@ -51,31 +50,45 @@ impl DockerEngine for NoCpuLimitEngine {
     }
 }
 
-#[tokio::test]
-async fn a_sized_lease_is_refused_when_the_engine_cannot_set_a_cpu_limit() -> TestResult {
+/// Leases a 1000 vCPU-millis spec on a worker that advertises `resources`, or the static profile when `None`.
+async fn sized_lease(
+    resources: Option<trogon_sandbox_contract::ResourceCapability>,
+) -> Result<(anyhow::Error, usize), Box<dyn Error>> {
     let nats = JetStreamTestServer::start().await;
     let api = DockerApi::start(SignalReply::Success).await?;
-    let engine = Arc::new(NoCpuLimitEngine::default());
-    let (provider, _) = provider_with(&api, nats.client().await, engine.clone()).await?;
+    let engine = Arc::new(CountingEngine::default());
+    let (mut provider, _) = provider_with(&api, nats.client().await, engine.clone()).await?;
+    if let Some(resources) = resources {
+        provider = provider.with_resources(resources);
+    }
     let mut parts = spec_parts()?;
     parts.vcpu_millis = Some(1000);
-    let req = lease_request_with("sized-without-cpu-limit", SandboxSpec::new(parts)?)?;
-
+    let req = lease_request_with("sized-lease", SandboxSpec::new(parts)?)?;
     let refused = provider
-        .lease_locked(&req, &LeaseId::new("sized-without-cpu-limit"))
+        .lease_locked(&req, &LeaseId::new("sized-lease"))
         .await
         .err()
         .ok_or("a sized lease must be refused")?;
+    api.shutdown().await?;
+    Ok((refused, engine.creates.load(Ordering::SeqCst)))
+}
 
-    assert!(
-        refused.downcast_ref::<CpuLimitUnsupportedError>().is_some(),
-        "{refused:#}"
-    );
-    assert!(refused.to_string().contains("vcpu_millis"));
-    assert_eq!(
-        engine.creates.load(Ordering::SeqCst),
-        0,
-        "nothing is created for a refused lease"
-    );
-    api.shutdown().await
+fn resource_refusal(error: &anyhow::Error) -> Option<SizedResource> {
+    error
+        .downcast_ref::<ResourceUnsupportedError>()
+        .map(ResourceUnsupportedError::resource)
+}
+
+#[tokio::test]
+async fn a_sized_lease_is_refused_when_the_worker_advertises_no_cpu_size() -> TestResult {
+    for resources in [None, Some(crate::profile::resources(4, None, false))] {
+        let (refused, creates) = sized_lease(resources).await?;
+        assert_eq!(
+            resource_refusal(&refused),
+            Some(SizedResource::VcpuMillis),
+            "{refused:#}"
+        );
+        assert_eq!(creates, 0, "nothing is created for a refused lease");
+    }
+    Ok(())
 }
