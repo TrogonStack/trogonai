@@ -3,7 +3,7 @@ mod common;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use common::{LiveServer, Path};
+use common::{guests::rollback_component, LiveServer, Path};
 use durable_nats_sdk::codec;
 use durable_nats_sdk::context::DependencyMap;
 use durable_nats_sdk::network::Transport;
@@ -13,39 +13,6 @@ use durable_nats_sdk::wire::{RetryFailureClass, Task, TaskRetryDecision};
 use durable_nats_sdk::worker::process_task;
 use durable_nats_wasm_worker::{Capture, ModuleHash, Outcome, WasmWorker, MODULE_TAG};
 use serde_json::{json, Value};
-
-// Both releases wait on the same external approval. Their outputs identify
-// which component resumed each run, even though the function name is unchanged.
-fn component(release: i64) -> Vec<u8> {
-    wat::parse_str(format!(
-        r#"
-(component
-  (import "durable:nats/workflow@1.0.0" (instance $host
-    (export "external" (func (param "id" string) (result (result string (error string)))))))
-  (core module $heap
-    (memory (export "memory") 1)
-    (func (export "realloc") (param i32 i32 i32 i32) (result i32) i32.const 128))
-  (core instance $mem (instantiate $heap))
-  (alias core export $mem "memory" (core memory $memory))
-  (alias core export $mem "realloc" (core func $realloc))
-  (core func $external (canon lower (func $host "external")
-    (memory $memory) (realloc $realloc)))
-  (core module $guest
-    (import "m" "memory" (memory 1))
-    (import "m" "external" (func $wait (param i32 i32 i32)))
-    (data (i32.const 0) "gate")
-    (func (export "run") (param i64) (result i64)
-      (call $wait (i32.const 0) (i32.const 4) (i32.const 32))
-      (if (i32.load8_u (i32.const 32)) (then unreachable))
-      (i64.const {release})))
-  (core instance $app (instantiate $guest (with "m" (instance
-    (export "memory" (memory $memory))
-    (export "external" (func $external))))))
-  (func (export "run") (param "input" s64) (result s64)
-    (canon lift (core func $app "run"))))"#
-    ))
-    .unwrap()
-}
 
 async fn task(transport: &Transport, id: &str) -> Task {
     let response = transport.send("task.get", json!({"id": id})).await.unwrap();
@@ -101,8 +68,8 @@ async fn check_mismatch(
 #[ignore = "requires Docker and the engine"]
 async fn rollout_and_rollback_release_mismatched_tasks_for_the_pinned_component() {
     let server = LiveServer::start().await;
-    let old = component(1);
-    let new = component(2);
+    let old = rollback_component(1);
+    let new = rollback_component(2);
     let runs = [("old", &old, &new, 1), ("new", &new, &old, 2)];
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)

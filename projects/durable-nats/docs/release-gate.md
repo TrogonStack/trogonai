@@ -105,7 +105,13 @@ run. Keep failures, skips, unsupported inputs and missing evidence visible.
 - [ ] Compare guest changes separately with offline patch replay. Rehearse
   [deployment and rollback](wasm-runtime.md#roll-out-and-roll-back-a-guest)
   with pending runs from both releases. The [guest rollback test](../runtimes/wasm-worker/tests/guest_rollback_test.rs)
-  controls which worker receives each task. Repeat with the deployment's
+  controls which worker receives each task. The [artifact routing test](../runtimes/wasm-worker/tests/artifact_routing_test.rs)
+  uses real broker delivery and a replacement SDK worker over NATS and
+  Connect. Its local registry selects files by an allowlisted digest,
+  releases work on missing or substituted bytes and retries after atomic
+  restoration. It verifies both pins, zero charged retries and offline
+  replay. The worker selects artifacts locally. The broker only routes
+  the task to a group. Repeat with the deployment's
   artifact store and worker routing. Verify each run resumes on its pinned
   bytes, including runs created by the release being rolled back. Record
   the task versions, retry counts and final results. A matching patch
