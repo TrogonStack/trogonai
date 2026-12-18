@@ -1,15 +1,27 @@
+use std::num::NonZeroU64;
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use futures_executor::block_on;
 use trogonai_harness_host::LeafName;
 use trogonai_harness_host::memory::{FixedClock, FixedTimer};
+use trogonai_harness_host::private_state::PrivateStore;
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{CancelToken, Clock, Entropy, Mode as FileMode, Timer};
 use trogonai_harness_types::config::ReasoningEffort;
-use trogonai_harness_types::{ModelId, Profile, UnixMillis};
+use trogonai_harness_types::execution::{ExecutionMemory, UserTurn};
+use trogonai_harness_types::{ModelId, ModelRecoveryAction, ModelRecoveryCause, Profile, ProviderId, UnixMillis};
 
-use crate::durable_state::{DurableSessionPreferences, DurableSessionState};
+use crate::conversation_event::{ConversationCheckpoint, ConversationEvent, ConversationUser};
+use crate::conversation_storage::write_conversation_recovery_state;
+use crate::durable::DurableBytes;
+use crate::turn_authority::TurnAuthority;
+
+use crate::durable_state::{
+    DurableSessionPreferences, DurableSessionState, ProviderAttempts, RecoveryCheckpoint,
+    RecoveryCheckpointDisposition, RecoveryToolState,
+};
 use crate::latest_publish::HeldCommitWait;
 use crate::layout::WorkspaceRoot;
 use crate::log::{AuthorityResolutionError, Boundary, CrashPoints, InterruptedError, Options};
@@ -378,6 +390,123 @@ fn a_conversation_log_cut_off_mid_frame_is_found_and_swept_back_to_its_last_whol
     let mut torn = dir.read(EVENTS_FILE).expect("the log");
     torn.extend_from_slice(b"{\"torn");
     dir.put_file(EVENTS_FILE, torn, FileMode::PRIVATE_FILE);
+
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CleanupCandidate]);
+
+    let swept = block_on(cleanup_for_doctor(store.root(), &session_id("c1"), &harness.host()))
+        .expect("the sweep the finding asks for");
+
+    assert_eq!(swept.removed, 1);
+    assert!(findings(&store, &harness).is_empty());
+}
+
+/// A conversation session whose last turn was cut off: the log ends after the
+/// user's message, and a recovery checkpoint of the given cause stands for it.
+fn started_with_open_turn(
+    store: &SessionStore,
+    sessions: &MemoryPrivateDir,
+    harness: &Harness,
+    cause: ModelRecoveryCause,
+) -> u64 {
+    started_conversation(store, harness, "c1");
+    let dir = sessions.dir("c1").expect("the session directory");
+    let private = PrivateStore::new(dir);
+    let seq = block_on(async {
+        let file = crate::log::open_managed_file(private.handle().as_ref(), EVENTS_FILE, OpenMode::Writable)
+            .await
+            .expect("the log opens for writing");
+        let mut writer = crate::conversation_writer::ConversationWriter::open_with_replay_scan(file, None, &private)
+            .await
+            .expect("the log is a whole one");
+        let user = writer
+            .append(
+                1,
+                ConversationEvent::User(ConversationUser {
+                    text: "keep going".to_owned(),
+                    images: Vec::new(),
+                    work_id: None,
+                    message_id: None,
+                    operations: Vec::new(),
+                }),
+            )
+            .await
+            .expect("the user's message is written");
+        // The writer keeps an open turn only back to its last context checkpoint.
+        writer
+            .append(
+                2,
+                ConversationEvent::ContextCheckpoint(ConversationCheckpoint {
+                    covers_through_seq: user,
+                    summary: "so far".to_owned(),
+                }),
+            )
+            .await
+            .expect("the checkpoint is written")
+    });
+    let checkpoint = RecoveryCheckpoint {
+        disposition: RecoveryCheckpointDisposition::Continuable,
+        turn_id: NonZeroU64::new(1).expect("a turn id"),
+        user: UserTurn::new("keep going"),
+        assistant_source: DurableBytes::new("partial"),
+        execution: ExecutionMemory::default(),
+        cause,
+        action: ModelRecoveryAction::RetryingRequest,
+        tool_state: RecoveryToolState::None,
+        authority: TurnAuthority::new(ProviderId::Gateway, preferences().model),
+        requested_fast_mode: false,
+        fast_mode: false,
+        attempts: ProviderAttempts::new(NonZeroUsize::new(3).expect("three attempts")),
+    };
+    block_on(write_conversation_recovery_state(&private, Some(&checkpoint), seq))
+        .expect("the checkpoint is bound to the open turn");
+    seq
+}
+
+#[test]
+fn an_open_turn_a_recovery_checkpoint_stands_for_is_not_reported_because_a_sweep_leaves_it() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_with_open_turn(&store, &sessions, &harness, ModelRecoveryCause::NetworkInterrupted);
+
+    let swept = block_on(cleanup_for_doctor(store.root(), &session_id("c1"), &harness.host()))
+        .expect("the sweep settles nothing of it");
+
+    assert_eq!(swept.removed, 0);
+    assert!(
+        findings(&store, &harness).is_empty(),
+        "a finding the sweep cannot clear would be reported on every run"
+    );
+}
+
+#[test]
+fn an_open_turn_nothing_stands_for_is_reported_and_the_sweep_closes_it() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    let seq = started_with_open_turn(&store, &sessions, &harness, ModelRecoveryCause::NetworkInterrupted);
+    block_on(write_conversation_recovery_state(
+        &PrivateStore::new(sessions.dir("c1").expect("the session directory")),
+        None,
+        seq,
+    ))
+    .expect("the checkpoint is cleared");
+
+    assert_eq!(findings(&store, &harness), [DoctorIssueKind::CleanupCandidate]);
+
+    let swept = block_on(cleanup_for_doctor(store.root(), &session_id("c1"), &harness.host()))
+        .expect("the sweep the finding asks for");
+
+    assert_eq!(swept.removed, 1);
+    assert!(findings(&store, &harness).is_empty());
+}
+
+#[test]
+fn an_open_turn_that_is_a_prepared_compaction_is_reported_and_the_sweep_restores_it() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_with_open_turn(&store, &sessions, &harness, ModelRecoveryCause::CompactionPrepared);
 
     assert_eq!(findings(&store, &harness), [DoctorIssueKind::CleanupCandidate]);
 

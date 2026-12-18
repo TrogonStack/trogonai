@@ -17,6 +17,7 @@ use trogonai_harness_types::time::UnixMillis;
 
 use crate::child_store::SessionChildCapability;
 use crate::conversation_event::ConversationEvent;
+use crate::conversation_recovery::OpenTurnFate;
 use crate::conversation_replay::ConversationReplayScan;
 use crate::conversation_storage::{
     ConversationStorageError, create_conversation_storage, load_conversation_state_at_boundary, metadata_from_state,
@@ -906,20 +907,15 @@ pub(crate) async fn open_conversation_writable_session_settling(
         return Err(ConversationStorageError::InvalidMetadata);
     }
     let event_file = open_managed_file(store.handle().as_ref(), EVENTS_FILE, OpenMode::Writable).await?;
-    let found_bytes = event_file
-        .stat()
-        .await
-        .map_err(|failure| ConversationStorageError::Durable(DurableError::Host(failure)))?
-        .size;
     let mut replay_scan = ConversationReplayScan::default();
     let mut conversation_writer =
         ConversationWriter::open_with_replay_scan(event_file, Some(&mut replay_scan), &store).await?;
-    settled |= conversation_writer.committed_bytes() != found_bytes;
+    settled |= conversation_writer.cut_back_tail();
     if conversation_writer.turn_open() {
         let recovery =
             crate::conversation_storage::load_conversation_recovery_checkpoint(&store, conversation_writer.last_seq())
                 .await?;
-        if recovery.is_none() {
+        if OpenTurnFate::of(recovery.as_ref()) == OpenTurnFate::Close {
             let offset = conversation_writer.committed_bytes();
             let interrupted = ConversationEvent::Interrupted(crate::conversation_event::ConversationInterruption {
                 reason: trogonai_harness_types::history::InterruptedTerminalReason::Failed,

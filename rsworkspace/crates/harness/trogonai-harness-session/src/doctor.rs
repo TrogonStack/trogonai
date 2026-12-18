@@ -36,7 +36,7 @@ use crate::projection::{MANIFEST_MAX_BYTES, Manifest, decode_manifest, is_manife
 use crate::read_boundary::ReadBoundaryError;
 use crate::resume::now;
 use crate::root::SessionsRoot;
-use crate::store::{ReadError, SessionStore, resolve_snapshot_locators};
+use crate::store::{ReadError, SessionStore, conversation_state_for_reading};
 use crate::store_types::{
     AUTOMATIC_LEGACY_MAX_BYTES, DoctorDiagnostic, DoctorInspectionOptions, DoctorInspectionResult, DoctorIssueKind,
     ResumeOptions,
@@ -387,23 +387,20 @@ async fn inspect_conversation_session(
 
     inspect_managed_children(store, session_dir, session_id, diagnostics).await;
 
-    match inspect_conversation_state(conversation, session_id).await {
-        Ok(ConversationRead::Unsettled) => report(diagnostics, session_id, DoctorIssueKind::CleanupCandidate),
-        Ok(ConversationRead::State(mut state)) => {
-            let resolved =
-                resolve_snapshot_locators(state.history.turns_mut(), store.root().display_root(), session_id);
-            if let Err(error) = resolved {
-                report(diagnostics, session_id, read_back_issue(&error.into(), false));
-            }
+    let state = match inspect_conversation_state(conversation, session_id).await {
+        Ok(ConversationRead::Unsettled) => {
+            report(diagnostics, session_id, DoctorIssueKind::CleanupCandidate);
+            return;
         }
-        Ok(ConversationRead::Absent) => {
-            report(
-                diagnostics,
-                session_id,
-                read_back_issue(&ReadError::MigrationRequired, false),
-            );
+        Ok(ConversationRead::State(state)) => Some(*state),
+        Ok(ConversationRead::Absent) => None,
+        Err(error) => {
+            report(diagnostics, session_id, read_back_issue(&error.into(), false));
+            return;
         }
-        Err(error) => report(diagnostics, session_id, read_back_issue(&error.into(), false)),
+    };
+    if let Err(error) = conversation_state_for_reading(state, store.root().display_root(), session_id) {
+        report(diagnostics, session_id, read_back_issue(&error, false));
     }
 }
 
