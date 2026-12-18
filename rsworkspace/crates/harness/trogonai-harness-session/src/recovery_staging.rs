@@ -7,8 +7,7 @@
 //! what the sweep at the start of the next one is for.
 
 use crate::constants::RECOVERY_STAGING_TRACE_SCOPE as TRACE_SCOPE;
-use crate::constants::STAGING_DIR;
-use crate::constants::STAGING_LOCK;
+use crate::constants::{STAGED_SESSION_LOCK, STAGING_DIR, STAGING_LOCK};
 use std::time::Duration;
 
 use trogonai_harness_host::private_state::FileKind;
@@ -312,11 +311,18 @@ impl RecoveryStaging {
     /// Only an empty one goes: anything still staged is somebody's half-written
     /// recovery, and leaving the directory is what lets the next sweep find it.
     /// A name that would not go is not reported, because the next recovery will
-    /// open the same directory and carry on.
+    /// open the same directory and carry on. The lock its starts took goes
+    /// first: no start is running once the staging directory is being closed.
     pub async fn close(self, tracer: &Tracer) {
         let Ok(name) = session_leaf(STAGING_DIR) else {
             return;
         };
+        if let (Some(staging), Ok(starts)) = (self.root.sessions(), session_leaf(STAGED_SESSION_LOCK))
+            // A tree removal, because one that is not there is no failure.
+            && staging.handle().remove_child_tree(&starts).await.is_err()
+        {
+            return;
+        }
         if self.parent.handle().remove_child(&name).await.is_err() {
             return;
         }

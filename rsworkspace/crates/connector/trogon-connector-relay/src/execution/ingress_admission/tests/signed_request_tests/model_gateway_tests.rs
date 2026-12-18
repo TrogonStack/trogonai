@@ -1,5 +1,6 @@
 use super::*;
 
+const RESPONSES: &str = "/v1/responses";
 const MESSAGES: &str = "/v1/messages";
 const COUNT: &str = "/v1/messages/count_tokens";
 const SEED: u8 = 44;
@@ -127,10 +128,15 @@ async fn only_the_registered_gateway_replica_can_use_its_model_grant() {
 }
 
 #[tokio::test]
-async fn signed_messages_and_count_require_live_person_delegation_and_each_exact_path() {
+async fn signed_model_requests_require_live_person_delegation_and_each_exact_path() {
     let grant = workload_grant_ref("gateway");
-    for path in [MESSAGES, COUNT] {
-        let terms = gateway_terms(&grant, &[MESSAGES, COUNT]);
+    for path in [MESSAGES, COUNT, RESPONSES] {
+        let paths: &[&str] = if path == RESPONSES {
+            &[RESPONSES]
+        } else {
+            &[MESSAGES, COUNT]
+        };
+        let terms = gateway_terms(&grant, paths);
         let relay = HttpAdmission::with_resolver(
             DeciderJournal::new(InMemoryStore::new()),
             TENANT,
@@ -140,13 +146,19 @@ async fn signed_messages_and_count_require_live_person_delegation_and_each_exact
         .with_clock(Arc::new(FixedClock(1_000)));
         let mut post = fetch(&grant);
         post.method = "POST".to_owned();
-        post.path_and_query = format!("{path}?beta=true");
         post.content_type = "application/json".to_owned();
-        post.headers = vec![
-            ("accept".into(), "application/json".into()),
-            ("anthropic-version".into(), "2023-06-01".into()),
-        ];
-        post.body = br#"{"model":"m","messages":[{"role":"user","content":"hello"}]}"#.to_vec();
+        if path == RESPONSES {
+            post.path_and_query = path.to_owned();
+            post.headers = vec![("accept".into(), "text/event-stream".into())];
+            post.body = br#"{"model":"gpt-6.3-astra","input":"hello","stream":true}"#.to_vec();
+        } else {
+            post.path_and_query = format!("{path}?beta=true");
+            post.headers = vec![
+                ("accept".into(), "application/json".into()),
+                ("anthropic-version".into(), "2023-06-01".into()),
+            ];
+            post.body = br#"{"model":"m","messages":[{"role":"user","content":"hello"}]}"#.to_vec();
+        }
         let wrong = sign(&post, SEED + 1);
         assert!(relay.admit(&request(&wrong), 7).await.is_err());
         let signed = sign(&post, SEED);
@@ -211,4 +223,107 @@ async fn signed_messages_and_count_require_live_person_delegation_and_each_exact
         assert!(matches!(key.authorization(), AuditAuthorization::ModelInference(usage)
             if usage.principal.as_option() == Some(&principal()) && usage.purpose.as_known() == Some(WorkloadPurpose::ModelInference)));
     }
+}
+
+#[test]
+fn discovery_grant_never_combines_with_inference_or_allows_a_prefix() {
+    let grant = workload_grant_ref("gateway");
+    let mut terms = gateway_terms(&grant, &["/v1/models"]);
+    assert!(!valid_model_grant_terms(&terms));
+    let rules = &mut terms
+        .authority_ceiling
+        .get_or_insert_default()
+        .http_requests
+        .get_or_insert_default()
+        .rules;
+    rules[0].methods = vec![HttpMethod::Get.into()];
+    assert!(valid_model_grant_terms(&terms));
+    for path in [MESSAGES, COUNT, RESPONSES] {
+        let mut combined = terms.clone();
+        combined
+            .authority_ceiling
+            .get_or_insert_default()
+            .http_requests
+            .get_or_insert_default()
+            .rules
+            .extend(self::rules(&[path]).rules);
+        assert!(!valid_model_grant_terms(&combined));
+    }
+    for path in ["/v1", "/v1/models/", "/v1/models/other", RESPONSES] {
+        let mut changed = terms.clone();
+        changed
+            .authority_ceiling
+            .get_or_insert_default()
+            .http_requests
+            .get_or_insert_default()
+            .rules[0]
+            .path_prefix = path.into();
+        assert!(!valid_model_grant_terms(&changed));
+    }
+}
+
+#[test]
+fn openrouter_key_check_requires_its_own_exact_https_destination_and_get_only_grant() {
+    let grant = workload_grant_ref("key");
+    let mut terms = gateway_terms(&grant, &["/api/v1/key"]);
+    let rules = &mut terms
+        .authority_ceiling
+        .get_or_insert_default()
+        .http_requests
+        .get_or_insert_default()
+        .rules;
+    rules[0].methods = vec![HttpMethod::Get.into()];
+    assert!(!valid_model_grant_terms(&terms));
+    let set_host = |terms: &mut ConnectionGrantTerms, host: &str, port| {
+        let binding = terms.proxy_binding.get_or_insert_default();
+        binding.upstream = EgressHost {
+            host: host.into(),
+            port,
+        }
+        .into();
+        terms
+            .authority_ceiling
+            .get_or_insert_default()
+            .http_requests
+            .get_or_insert_default()
+            .rules[0]
+            .host = binding.upstream.clone();
+    };
+    set_host(&mut terms, "openrouter.ai", 443);
+    assert!(valid_model_grant_terms(&terms));
+    let allowed = |terms: &ConnectionGrantTerms, method: &str, path: &str| {
+        model_request_allowed(
+            &terms.authority_ceiling.http_requests,
+            method,
+            &terms.proxy_binding.upstream,
+            path,
+        )
+    };
+    assert!(allowed(&terms, "GET", "/api/v1/key"));
+    for (method, path) in [
+        ("POST", "/api/v1/key"),
+        ("GET", "/api/v1/keys"),
+        ("GET", "/api/v1/key/extra"),
+        ("GET", "/v1/models"),
+        ("POST", "/v1/responses"),
+    ] {
+        assert!(!allowed(&terms, method, path));
+    }
+    for (host, port) in [("api.openai.com", 443), ("openrouter.ai", 80)] {
+        let mut changed = terms.clone();
+        set_host(&mut changed, host, port);
+        assert!(!valid_model_grant_terms(&changed));
+        assert!(!allowed(&changed, "GET", "/api/v1/key"));
+    }
+    let rules = &mut terms
+        .authority_ceiling
+        .get_or_insert_default()
+        .http_requests
+        .get_or_insert_default()
+        .rules;
+    let mut models = rules[0].clone();
+    models.path_prefix = "/v1/models".into();
+    rules.push(models);
+    assert!(!valid_model_grant_terms(&terms));
+    assert!(!allowed(&terms, "GET", "/api/v1/key"));
 }

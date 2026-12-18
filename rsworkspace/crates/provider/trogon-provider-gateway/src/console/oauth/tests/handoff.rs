@@ -142,7 +142,9 @@ pub(in crate::console) async fn fixture(
     (
         server,
         Personal {
+            enrollment: None,
             tenant,
+            gateways: Default::default(),
             control,
             edge,
             key: BrowserBindingKey::generate().unwrap(),
@@ -152,4 +154,57 @@ pub(in crate::console) async fn fixture(
         },
         rx,
     )
+}
+
+pub(in crate::console) async fn reload_with_gateway(
+    tenant: &TenantAccount,
+    config: &NatsConfig,
+    person: &str,
+    port: u16,
+    bearer: &str,
+    origin: &str,
+) -> Personal {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let sender = XKey::new();
+    let mut seed = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    seed.write_all(sender.seed().unwrap().as_bytes()).unwrap();
+    let mut binding = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    binding.write_all(&[1; 32]).unwrap();
+    let mut client = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    writeln!(client, "{bearer}").unwrap();
+    let policy = dir.path().join("provider.toml");
+    std::fs::write(
+        &policy,
+        format!(
+            r#"
+label = "Personal"
+project = "project"
+connector_id = "test"
+release_id = "one"
+definition_digest = "{}"
+authorization_endpoint = "https://auth.openai.com/api/accounts/authorize"
+callback_service = "console"
+sender_public_key = "{}"
+receiver_public_key = "{}"
+sender_seed_file = '{}'
+browser_binding_key_file = '{}'
+additional_accounts = [{{slot = "work", label = "Work"}}]
+[[gateway_routes]]
+slot = "default"
+person = "{person}"
+model = "gpt-6"
+port = {port}
+bearer_file = '{}'
+"#,
+            "01".repeat(32),
+            sender.public_key(),
+            XKey::new().public_key(),
+            seed.path().display(),
+            binding.path().display(),
+            client.path().display()
+        ),
+    )
+    .unwrap();
+    Personal::load(&policy, origin, tenant, config).await.unwrap()
 }

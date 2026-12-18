@@ -1,8 +1,9 @@
 //! One run of the demo: queue a Board task and wait for the agent to answer it.
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 #[cfg(unix)]
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -436,7 +437,12 @@ fn write_agent_settings(home: &Path, model_url: &str) -> Result<()> {
             },
         )]),
     };
-    std::fs::write(profile.join("settings.json"), serde_json::to_vec_pretty(&settings)?)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(profile.join("settings.json"))?;
+    file.write_all(&serde_json::to_vec_pretty(&settings)?)?;
     Ok(())
 }
 

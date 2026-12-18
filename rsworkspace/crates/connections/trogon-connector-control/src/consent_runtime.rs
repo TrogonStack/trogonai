@@ -25,15 +25,18 @@ use trogonai_proto::connections::types::v1alpha1 as types;
 
 use crate::admin::AdminStore;
 use crate::authorization_attempts::callback_gateway::{
-    AttemptDirectoryError, KvAttemptProjectDirectory, validate_tenant,
+    AttemptDirectoryError, CallbackIngress, CallbackServicePool, CallbackServicePoolError,
+    GuardedAuthorizationCodeExchanger, HmacCallbackBindings, KvAttemptProjectDirectory, NatsAuthorizationCodeExchanger,
+    SharedStateAuthority, SingleTenantStateAuthority, XkeyCallbackSealer, XkeyRegistration, validate_tenant,
 };
 use crate::authorization_attempts::{
     AttemptStore, AttemptTransition, AuthorizationAttemptState, AuthorizationAttemptStore,
-    AuthorizationAttemptStoreError, BeginAuthorization, ConsentConnection, KvConsentMutations,
+    AuthorizationAttemptStoreError, BeginAuthorization, CallbackService, CallbackStateVerifier, ConsentConnection,
+    KvConsentMutations,
 };
 use crate::connections::{ReserveConnection, UpdateConnection};
 use crate::consent_control::ConsentCatalogSource;
-use crate::consent_redirect::ConsentRedirectAuthority;
+use crate::consent_redirect::{ConsentRedirectAuthority, PinnedAuthorizationMetadata, PinnedConsentRoutes};
 use crate::runtime::{ConnectorRuntime, RuntimeError};
 
 use self::constants::PROJECT_SCOPE_PROBE;
@@ -46,6 +49,10 @@ pub enum ConsentRuntimeError {
     Attempts(#[from] AuthorizationAttemptStoreError),
     #[error("authorization attempt callback routing: {0}")]
     CallbackDirectory(#[from] AttemptDirectoryError),
+    #[error("callback project registration failed: {0}")]
+    CallbackProject(#[from] CallbackServicePoolError),
+    #[error("callback exchange requires the configured consent directory tenant")]
+    CallbackTenantMismatch,
     #[error("connection runtime: {0}")]
     Connections(#[from] RuntimeError),
     #[error("provision authorization attempt history: {0}")]
@@ -233,6 +240,41 @@ impl ConsentRuntime {
             directory: KvAttemptProjectDirectory::new(bucket),
         });
         Ok(self)
+    }
+
+    /// Uses the same tenant directory that consent populates before redirecting.
+    pub fn callback_ingress<V, R>(
+        &self,
+        metadata: PinnedAuthorizationMetadata,
+        state: &SharedStateAuthority<V>,
+        bindings: HmacCallbackBindings,
+        sealer: XkeyCallbackSealer<R>,
+        exchange: NatsAuthorizationCodeExchanger,
+    ) -> Result<CallbackIngress<SingleTenantStateAuthority<V>, KvAttemptProjectDirectory>, ConsentRuntimeError>
+    where
+        V: CallbackStateVerifier + Clone + Send + Sync + 'static,
+        R: XkeyRegistration + Send + Sync + 'static,
+    {
+        let routing = self
+            .callback_routing
+            .as_ref()
+            .filter(|routing| routing.tenant_account_id == exchange.tenant())
+            .ok_or(ConsentRuntimeError::CallbackTenantMismatch)?;
+        let mut services = CallbackServicePool::new();
+        services.insert(CallbackService::new(
+            self.parent.clone(),
+            self.attempts.clone(),
+            state.verifier(),
+            bindings,
+            PinnedConsentRoutes::new(self.clone(), metadata),
+            sealer,
+            GuardedAuthorizationCodeExchanger::new(self.attempts.clone(), self.parent.clone(), exchange),
+        ))?;
+        Ok(CallbackIngress::new(
+            state.tenant_verifier(routing.tenant_account_id.clone()),
+            routing.directory.clone(),
+            services,
+        ))
     }
 
     pub fn parent(&self) -> &types::ProjectResourceParent {

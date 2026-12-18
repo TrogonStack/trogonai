@@ -120,6 +120,8 @@ impl Scope {
         }
         let stopped = Arc::new(AtomicBool::new(false));
         let watching = Arc::clone(&stopped);
+        #[cfg(test)]
+        let (idle, observed_idle) = std::sync::mpsc::sync_channel(1);
         let thread = std::thread::Builder::new()
             .name("trogonai-ask-interrupt".to_owned())
             .spawn(move || {
@@ -129,12 +131,16 @@ impl Scope {
                         return;
                     }
                     std::thread::sleep(FORWARD_POLL_INTERVAL);
+                    #[cfg(test)]
+                    let _ = idle.try_send(());
                 }
             })
             .ok()?;
         Some(InterruptForwarder {
             stopped,
             thread: Some(thread),
+            #[cfg(test)]
+            observed_idle,
         })
     }
 }
@@ -156,6 +162,8 @@ pub(crate) fn redeliver_caught_signal() {
 pub(crate) struct InterruptForwarder {
     stopped: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    #[cfg(test)]
+    observed_idle: std::sync::mpsc::Receiver<()>,
 }
 
 impl Drop for InterruptForwarder {

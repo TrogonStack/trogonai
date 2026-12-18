@@ -78,7 +78,7 @@ pub mod steering;
 pub mod tools;
 
 use crate::constants::VISION_TOOL_NAME;
-pub use crate::constants::{CHILD_TURN_ID, COMMITTED_FILE_HANDOFF_UNPUBLISHED};
+pub use crate::constants::{CHILD_TURN_ID, CHILD_TURN_SOURCE, COMMITTED_FILE_HANDOFF_UNPUBLISHED};
 use crate::subagent_adapter::constants::AGENT_TURN_FAILED;
 
 /// The MCP servers a child may address, as the model is told about them.
@@ -870,7 +870,7 @@ pub async fn run_with_permission_dispatch(
         mutations: world.file_mutations,
         journal: world.journal,
         script_replay: None,
-        turn_source: trogonai_harness_types::TurnSource::Process,
+        turn_source: CHILD_TURN_SOURCE,
         subagent: Some(subagent_ordinal),
     };
     let child_tools = ChildTools::new(&machine, &advertised_dynamic_names)

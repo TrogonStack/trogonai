@@ -61,6 +61,7 @@ struct Shared {
     read: AtomicU64,
     hide_device: bool,
     on_open: Mutex<Option<OpenHook>>,
+    named: Mutex<Vec<OpenedPath>>,
 }
 
 impl Shared {
@@ -70,6 +71,13 @@ impl Shared {
         if let Some(hook) = hook.as_mut() {
             hook(path);
         }
+    }
+
+    fn naming(&self, path: OpenedPath) {
+        self.named
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(path);
     }
 
     fn stat(&self, mut stat: Stat) -> Stat {
@@ -119,6 +127,7 @@ impl CountingPrivateDir {
                 read: AtomicU64::new(0),
                 hide_device,
                 on_open: Mutex::new(None),
+                named: Mutex::new(Vec::new()),
             }),
             path: OpenedPath(String::new()),
         })
@@ -133,10 +142,29 @@ impl CountingPrivateDir {
         }
     }
 
+    /// Every child described by name through this directory and everything under
+    /// it, in order, one entry per [`PrivateDirHandle::stat_child`] call.
+    ///
+    /// A stat is not an open, so it is not in [`Self::tally`]; a reader that
+    /// promises one look at a file is held to it here.
+    #[must_use]
+    pub fn named_stats(&self) -> Vec<OpenedPath> {
+        self.shared
+            .named
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     /// Starts counting again from zero.
     pub fn reset(&self) {
         self.shared.opened.store(0, Ordering::Relaxed);
         self.shared.read.store(0, Ordering::Relaxed);
+        self.shared
+            .named
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
     }
 
     /// Runs `hook` just before each file under this directory is opened.
@@ -239,6 +267,7 @@ impl PrivateDirHandle for CountingPrivateDir {
     }
 
     async fn stat_child(&self, name: &LeafName) -> Result<Option<Stat>, HostFailureError> {
+        self.shared.naming(self.path.child(name));
         Ok(self.inner.stat_child(name).await?.map(|stat| self.shared.stat(stat)))
     }
 

@@ -4,6 +4,8 @@
 //! server against the subprocess worker's bridge: exec and shell sessions end
 //! to end, and a lease the worker does not hold is refused.
 
+mod support;
+
 use std::error::Error;
 
 use std::net::SocketAddr;
@@ -44,7 +46,7 @@ fn backend() -> Option<Arc<dyn IsolationBackend>> {
 
 #[cfg(target_os = "linux")]
 fn backend() -> Option<Arc<dyn IsolationBackend>> {
-    let bwrap = which::which("bwrap").ok()?;
+    let bwrap = support::bwrap()?;
     Some(Arc::new(
         trogon_sandbox_subprocess_worker::isolation::BubblewrapBackend::new(bwrap),
     ))

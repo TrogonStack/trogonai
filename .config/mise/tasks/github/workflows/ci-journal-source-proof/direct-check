@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Run the bounded direct Rust journal lane"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+exec mise run --skip-tools verification:journal-rust-proof

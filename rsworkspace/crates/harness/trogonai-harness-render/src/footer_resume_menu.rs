@@ -15,7 +15,7 @@ use crate::row_text::{
 };
 
 mod constants;
-use constants::{HEADER_ROWS, ITEM_GAP_ROWS, PATH_ROWS, ROOMY_TOP_GAP_ROWS, TITLE_ROWS};
+use constants::{HEADER_ROWS, ITEM_GAP_ROWS, PATH_ROWS, RESUMING_TEXT, ROOMY_TOP_GAP_ROWS, TITLE_ROWS};
 pub use constants::{MAX_INLINE_ROWS, MAX_VISIBLE_ITEMS};
 
 /// Row geometry for one session-resume menu paint pass.
@@ -84,7 +84,7 @@ impl SessionMenuLayout {
                 ..Self::default()
             };
         }
-        if projection.selection_failure.is_some() && row_budget == 2 {
+        if projection.has_selection_feedback() && row_budget == 2 {
             return Self {
                 session_count,
                 navigation_count,
@@ -97,7 +97,7 @@ impl SessionMenuLayout {
                 ..Self::default()
             };
         }
-        if projection.selection_failure.is_some() && row_budget == 3 {
+        if projection.has_selection_feedback() && row_budget == 3 {
             return Self {
                 session_count,
                 navigation_count,
@@ -110,7 +110,7 @@ impl SessionMenuLayout {
                 ..Self::default()
             };
         }
-        if projection.selection_failure.is_some() && projection.has_more && row_budget <= 5 {
+        if projection.has_selection_feedback() && projection.has_more && row_budget <= 5 {
             let compact_item_stride = if row_budget == 4 {
                 TITLE_ROWS
             } else {
@@ -132,7 +132,7 @@ impl SessionMenuLayout {
         }
         if projection.has_more {
             let mut layout = Self::build_paged(session_count, navigation_count, selected, row_budget);
-            if projection.selection_failure.is_some() {
+            if projection.has_selection_feedback() {
                 layout.feedback_row = Some(1);
             }
             return layout;
@@ -175,7 +175,7 @@ impl SessionMenuLayout {
             visible_session_items: visible_items,
             first_item_row,
             item_stride,
-            feedback_row: projection.selection_failure.map(|_| 1),
+            feedback_row: projection.has_selection_feedback().then_some(1),
             row_count: first_item_row + visible_items * item_stride - ITEM_GAP_ROWS,
             ..Self::default()
         }
@@ -276,10 +276,13 @@ pub fn compose_session_menu_row(
         return String::new();
     }
     if layout.feedback_row == Some(row_index) {
+        if projection.resuming {
+            return compose_feedback_row(&theme.dim_style, RESUMING_TEXT, width);
+        }
         let Some(failure) = projection.selection_failure else {
             return String::new();
         };
-        return compose_selection_failure_row(theme, failure, width);
+        return compose_feedback_row(&theme.red_style, selection_failure_text(failure), width);
     }
     if projection.load_state != SessionLoadState::Ready || layout.navigation_count == 0 {
         if row_index < layout.row_count.saturating_sub(1) {
@@ -315,13 +318,14 @@ pub fn compose_session_menu_row(
 
     let columns = metadata_columns(projection, layout, projection.now_ms);
     if layout.feedback_inline {
-        return compose_compact_failure_title_row(
+        return compose_compact_feedback_title_row(
             theme,
             summary,
             display_index == layout.selected,
             projection.now_ms,
             columns,
             width,
+            projection.resuming,
         );
     }
     compose_title_row(
@@ -535,36 +539,44 @@ fn compose_state_row(theme: &RenderTheme, projection: SessionMenuProjection<'_>,
     row
 }
 
-fn compose_selection_failure_row(theme: &RenderTheme, failure: ResumeFailure, width: u16) -> String {
-    let mut row = String::new();
-    let indent_width = if width > 4 { 2 } else { 0 };
-    if indent_width > 0 {
-        row.push_str("  ");
-    }
-    row.push_str(&theme.red_style);
-    let message = match failure {
+fn selection_failure_text(failure: ResumeFailure) -> &'static str {
+    match failure {
         ResumeFailure::OpenElsewhere => {
             "This session is open in another trogonai. Close it there, then press enter to retry."
         }
         ResumeFailure::BeingUpdated => "This session is being updated. Wait a moment, then press enter to retry.",
         ResumeFailure::Unavailable => "Unable to resume this session.",
-    };
+    }
+}
+
+/// The row under the chosen session saying it is opening or why it could not be.
+fn compose_feedback_row(style: &str, message: &str, width: u16) -> String {
+    let mut row = String::new();
+    let indent_width = if width > 4 { 2 } else { 0 };
+    if indent_width > 0 {
+        row.push_str("  ");
+    }
+    row.push_str(style);
     append_single_line_ellipsized(&mut row, message, usize::from(width).saturating_sub(indent_width));
     row.push_str(RESET_STYLE);
     row
 }
 
-fn compose_compact_failure_title_row(
+fn compose_compact_feedback_title_row(
     theme: &RenderTheme,
     summary: &SessionSummary,
     selected: bool,
     now_ms: i64,
     columns: MetadataColumns,
     width: u16,
+    resuming: bool,
 ) -> String {
-    const RETRY_TEXT: &str = " · retry";
-    let retry_width = u16::try_from(visible_width(RETRY_TEXT)).unwrap_or(u16::MAX);
-    let suffix_width = width.min(retry_width);
+    let (suffix, style) = if resuming {
+        (" · opening…", &theme.dim_style)
+    } else {
+        (" · retry", &theme.red_style)
+    };
+    let suffix_width = width.min(u16::try_from(visible_width(suffix)).unwrap_or(u16::MAX));
     let mut row = compose_title_row(
         theme,
         summary,
@@ -573,8 +585,8 @@ fn compose_compact_failure_title_row(
         columns,
         width.saturating_sub(suffix_width),
     );
-    row.push_str(&theme.red_style);
-    append_clipped(&mut row, RETRY_TEXT, suffix_width);
+    row.push_str(style);
+    append_clipped(&mut row, suffix, suffix_width);
     row.push_str(RESET_STYLE);
     row
 }

@@ -65,10 +65,15 @@ def _mise_impl(mctx):
                 name = tag.name,
                 tool = "rust",
                 version = tag.version,
-                targets = [],
+                targets = tag.targets,
                 channel = tag.channel,
             )
-            mise_rust_toolchains(name = tag.name + "_toolchains", rust = tag.name, channel = tag.channel)
+            mise_rust_toolchains(
+                name = tag.name + "_toolchains",
+                rust = tag.name,
+                channel = tag.channel,
+                targets = tag.targets,
+            )
 
 mise = module_extension(
     implementation = _mise_impl,
@@ -79,6 +84,7 @@ mise = module_extension(
             "name": attr.string(mandatory = True),
             "version": attr.string(mandatory = True, doc = "The rustup toolchain name, such as nightly-2026-04-16."),
             "channel": attr.string(mandatory = True, values = ["beta", "nightly"]),
+            "targets": attr.string_list(doc = "Installed cross-compilation targets for this Rust channel."),
         }),
     },
 )

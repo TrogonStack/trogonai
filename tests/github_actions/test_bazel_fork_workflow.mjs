@@ -153,7 +153,7 @@ test('journal proof bootstraps owned routing before conditional verification too
 
 test('journal proof uploads hidden evidence using only the explicit receipt and Lean whitelist', () => {
   const steps = workflows.find((workflow) => workflow.name === 'CI journal source proof').jobs.proof.steps;
-  const uploads = steps.filter((step) => step.uses?.startsWith('actions/upload-artifact@'));
+  const uploads = steps.filter((step) => step.uses?.startsWith('actions/upload-artifact@') && step.with.name.startsWith('journal-source-proof-'));
   assert.equal(uploads.length, 1);
   const [upload] = uploads;
   assert.equal(upload.with['include-hidden-files'], true);
@@ -350,4 +350,22 @@ test('light jobs ask RelayRunner for a runner so they never queue behind a Bazel
       }
     }
   }
+});
+
+
+test('direct journal constructor remains required within the selected journal proof job', () => {
+  const steps = workflows.find((workflow) => workflow.name === 'CI journal source proof').jobs.proof.steps;
+  const setup = steps.find((step) => step.run === 'mise run --skip-tools github:workflows:ci-journal-source-proof:direct-setup');
+  const check = steps.find((step) => step.run === 'mise run --skip-tools github:workflows:ci-journal-source-proof:direct-check');
+  assert.ok(steps.indexOf(setup) > steps.findIndex((step) => step.id === 'scope'));
+  assert.ok(steps.indexOf(check) > steps.indexOf(setup));
+  for (const run of ['false', 'true']) {
+    const context = { steps: { scope: { outputs: { run } } } };
+    assert.equal(evaluate(setup.if, context), run);
+    assert.equal(evaluate(check.if, context), run);
+  }
+  const upload = steps.find((step) => step.with?.name?.startsWith('journal-rust-constructor-'));
+  assert.equal(upload.with.path, 'projects/scheduler-journal-rust-proof/.evidence/result.json');
+  assert.equal(upload.with['include-hidden-files'], true);
+  assert.equal(upload.with['if-no-files-found'], 'error');
 });
