@@ -206,7 +206,7 @@ pub(super) async fn authorize(
             registration: None,
         }
     } else {
-        live::installation(None).await
+        live_tests::installation(None).await
     };
     let https = free_port().await;
     let origin = format!("https://localhost:{https}");
@@ -234,7 +234,7 @@ pub(super) async fn authorize(
     let sessions = app.sessions.clone();
     let mut routes = router(app, stack.relay());
     if fixture.is_none() {
-        routes = live::launch_page(
+        routes = live_tests::launch_page(
             routes,
             sessions,
             stack.person.clone(),
@@ -246,7 +246,7 @@ pub(super) async fn authorize(
     if let Some(fixture) = fixture {
         simulate(&web, stack, fixture).await;
     } else {
-        live::open(&origin).await;
+        live_tests::open(&origin).await;
     }
     let outcome = wait_for_return(result, Duration::from_secs(295)).await;
     if let Err(error) = &outcome {
@@ -260,7 +260,7 @@ pub(super) async fn authorize(
     if let Ok(grant) = &outcome {
         assert!(registration.as_ref() == Some(&grant.registration));
         if fixture.is_none() && installation.registration.is_none() {
-            let saved = live::installation(Some((&installation.host_id, &grant.registration))).await;
+            let saved = live_tests::installation(Some((&installation.host_id, &grant.registration))).await;
             assert!(saved.registration == registration);
         }
     }

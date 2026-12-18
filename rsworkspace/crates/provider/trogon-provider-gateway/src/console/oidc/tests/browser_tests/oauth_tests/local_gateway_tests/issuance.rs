@@ -30,12 +30,12 @@ use trogonai_proto::{
 };
 use uuid::Uuid;
 
-use super::{GatewayIdentity, enrollment::Route, managed::now};
+use super::{GatewayIdentity, enrollment::Route, now};
 
 #[derive(Clone)]
 pub(super) struct Access {
     pub identity: Arc<dyn GatewayIdentity>,
-    pub claim: Option<super::claim::Claim>,
+    pub claim: Option<super::claim_tests::Claim>,
     pub person: SubjectPrincipal,
     scope: ConnectionGrantScope,
     caller: WorkloadCaller,
@@ -98,7 +98,7 @@ impl Issuance {
         terms: &ConnectionGrantTerms,
         permissions: ConnectionPermissionReader,
         until: i64,
-        claim: Option<super::claim::Claim>,
+        claim: Option<super::claim_tests::Claim>,
     ) -> Result<Self, ()> {
         let Some(connection_grant_terms::Holder::Workload(holder)) = &terms.holder else {
             return Err(());

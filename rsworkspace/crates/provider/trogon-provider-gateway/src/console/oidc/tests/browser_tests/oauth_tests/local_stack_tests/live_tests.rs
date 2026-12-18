@@ -25,8 +25,8 @@ button:hover{background:#21614c}p{margin:1.5rem 0}
 <button>Continue with ChatGPT</button></form>
 <p>The temporary backend shuts down after the check. Your local registration stays available.</p></main></html>"#;
 
-pub(super) async fn installation(save: Option<(&str, &Registration)>) -> enroll::Installation {
-    let app = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+pub(super) async fn installation(save: Option<(&str, &Registration)>) -> enroll_tests::Installation {
+    let app = std::path::PathBuf::from(SystemEnv.var_os("CARGO_MANIFEST_DIR").unwrap())
         .join("../../../../tsworkspace/apps/console");
     let mut process = Command::new("node")
         .current_dir(app)
@@ -49,12 +49,12 @@ pub(super) fn launch_page(
     routes: Router,
     sessions: Sessions,
     person: SubjectPrincipal,
-    slot: enroll::Slot,
+    slot: enroll_tests::Slot,
     registered: bool,
 ) -> Router {
     let label = match slot {
-        enroll::Slot::Personal => "Personal",
-        enroll::Slot::Work => "Work",
+        enroll_tests::Slot::Personal => "Personal",
+        enroll_tests::Slot::Work => "Work",
     };
     let instructions = if registered {
         "Select the original account for this saved registration. OpenAI binds each registration to a single workspace."
@@ -134,7 +134,10 @@ pub(super) async fn open(origin: &str) {
 
 #[tokio::test]
 async fn explicit_registration_form_matches_workspace_and_saved_state() {
-    for (slot, profile) in [(enroll::Slot::Work, "work"), (enroll::Slot::Personal, "default")] {
+    for (slot, profile) in [
+        (enroll_tests::Slot::Work, "work"),
+        (enroll_tests::Slot::Personal, "default"),
+    ] {
         for (registered, intent) in [(false, "register"), (true, "reconnect")] {
             let routes = launch_page(
                 Router::new(),

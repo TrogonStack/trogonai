@@ -1,8 +1,6 @@
 use super::*;
 use host::conflict;
 
-const NAMES: [&str; 2] = ["personal", "work"];
-
 #[derive(Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Installation {
@@ -23,7 +21,7 @@ pub(super) async fn metadata(
         .current_dir(console())
         .arg("src/server/integration-registration.ts")
         .env("HOME", home)
-        .env("TROGONAI_CHATGPT_SLOT", NAMES[index])
+        .env("TROGONAI_CHATGPT_SLOT", constants::NAMES[index])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .kill_on_drop(true)
@@ -41,7 +39,7 @@ pub(super) async fn metadata(
         return Err(());
     }
     let data: Installation = serde_json::from_slice(&output.stdout).map_err(|_| ())?;
-    if data.slot != NAMES[index] {
+    if data.slot != constants::NAMES[index] {
         return Err(());
     }
     Ok(data)
@@ -93,7 +91,13 @@ impl Host {
         let account = if compose() {
             let key = ["PROVIDER_PERSONAL_CALLBACK_PORT", "PROVIDER_WORK_CALLBACK_PORT"][index];
             account
-                .published_loopback(std::env::var(key).map_err(|_| ())?.parse().map_err(|_| ())?)
+                .published_loopback(
+                    trogon_std::env::SystemEnv
+                        .var(key)
+                        .map_err(|_| ())?
+                        .parse()
+                        .map_err(|_| ())?,
+                )
                 .map_err(|_| ())?
         } else {
             account
@@ -150,7 +154,9 @@ pub(super) async fn begin(
         return Ok(conflict("busy"));
     }
     if let Some(storage) = &host.storage
-        && durable::occupied(storage, index, plan).await.map_err(|_| DOWN)?
+        && durable::occupied(storage, index, plan)
+            .await
+            .map_err(|_| constants::DOWN)?
     {
         return Ok(conflict("busy"));
     }
@@ -162,13 +168,13 @@ pub(super) async fn begin(
         let Ok(lease) = host.attempts[index].clone().try_lock_owned() else {
             return Ok(conflict("busy"));
         };
-        let (expected, account) = host.enrollment(index).await.map_err(|_| DOWN)?;
+        let (expected, account) = host.enrollment(index).await.map_err(|_| constants::DOWN)?;
         let intent = match (form.get("intent"), expected.registration.is_some()) {
             (Some("register"), false) => Intent::Register,
             (Some("reconnect"), true) => Intent::Reconnect,
             _ => return Ok(conflict("reconnect")),
         };
-        let location = account.begin(binding, intent).await.map_err(|_| DOWN)?;
+        let location = account.begin(binding, intent).await.map_err(|_| constants::DOWN)?;
         (
             Flow::Plan {
                 account: Box::new(account),
@@ -182,7 +188,7 @@ pub(super) async fn begin(
         form.only(&["slot"])?;
         let verifier = Zeroizing::new(random());
         let state = random();
-        let mut url = url::Url::parse("https://openrouter.ai/auth").map_err(|_| DOWN)?;
+        let mut url = url::Url::parse("https://openrouter.ai/auth").map_err(|_| constants::DOWN)?;
         url.query_pairs_mut().extend_pairs([
             (
                 "callback_url",
@@ -268,7 +274,11 @@ async fn exchange(code: &str, verifier: &str) -> Result<Authorization, ()> {
         .map_err(|_| ())?;
     let reply = client
         .post("https://openrouter.ai/api/v1/auth/keys")
-        .json(&json!({"code":code,"code_verifier":verifier,"code_challenge_method":"S256"}))
+        .json(&wire::KeyExchange {
+            code,
+            code_verifier: verifier,
+            code_challenge_method: "S256",
+        })
         .send()
         .await
         .map_err(|_| ())?;
@@ -281,32 +291,40 @@ async fn exchange(code: &str, verifier: &str) -> Result<Authorization, ()> {
 }
 
 pub(super) async fn finish(host: &Host, session: &mut Session, binding: Binding, form: &Form, manual: bool) -> Reply {
-    let pending = session.pending.as_ref().ok_or(BAD)?;
+    let pending = session.pending.as_ref().ok_or(constants::BAD)?;
     let index = pending.index;
     let (result, location) = match &pending.flow {
         Flow::Plan { account, expected, .. } => {
             form.only(&["receipt"])?;
             if manual {
-                return Err(BAD);
+                return Err(constants::BAD);
             }
-            let result = finish_plan(host, index, expected, account, binding, form.get("receipt").ok_or(BAD)?).await;
+            let result = finish_plan(
+                host,
+                index,
+                expected,
+                account,
+                binding,
+                form.get("receipt").ok_or(constants::BAD)?,
+            )
+            .await;
             if matches!(result, Err(Error::Callback)) {
-                return Err(BAD);
+                return Err(constants::BAD);
             }
             (
                 result.map_err(failure),
-                format!("/provider-settings?chatgpt=returned&slot={}", NAMES[index]),
+                format!("/provider-settings?chatgpt=returned&slot={}", constants::NAMES[index]),
             )
         }
         Flow::Router { state, verifier } => {
             form.only(&["code", "state", "error", "error_description"])?;
             if aws_lc_rs::constant_time::verify_slices_are_equal(
                 state.as_bytes(),
-                form.get("state").ok_or(BAD)?.as_bytes(),
+                form.get("state").ok_or(constants::BAD)?.as_bytes(),
             )
             .is_err()
             {
-                return Err(BAD);
+                return Err(constants::BAD);
             }
             let result = match (form.get("error"), form.get("code")) {
                 (Some("access_denied"), None) => Err("denied"),
@@ -315,7 +333,7 @@ pub(super) async fn finish(host: &Host, session: &mut Session, binding: Binding,
                     #[cfg(test)]
                     if host.simulated {
                         Ok(Authorization::Router(
-                            SecretString::new(local_stack::rotated_access().to_owned()).unwrap(),
+                            SecretString::new(local_stack_tests::rotated_access().to_owned()).unwrap(),
                         ))
                     } else {
                         exchange(code, verifier).await.map_err(|_| "failed")
@@ -323,7 +341,7 @@ pub(super) async fn finish(host: &Host, session: &mut Session, binding: Binding,
                     #[cfg(not(test))]
                     exchange(code, verifier).await.map_err(|_| "failed")
                 }
-                _ => return Err(BAD),
+                _ => return Err(constants::BAD),
             };
             (
                 result,

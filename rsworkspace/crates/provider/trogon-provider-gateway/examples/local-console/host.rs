@@ -2,9 +2,6 @@ use super::*;
 
 pub(super) type Binding = [u8; 32];
 pub(super) type Reply = Result<Response, Code>;
-pub(super) const BAD: Code = Code::BAD_REQUEST;
-pub(super) const DOWN: Code = Code::SERVICE_UNAVAILABLE;
-const SESSION: Duration = Duration::from_secs(8 * 3600);
 
 pub(super) struct Host {
     pub origin: String,
@@ -187,7 +184,7 @@ impl Host {
         issue: bool,
     ) -> Result<(Binding, Arc<Mutex<Session>>, Option<String>), Code> {
         let kind = if plan { "plan" } else { "router" };
-        let port = self.origin.rsplit_once(':').ok_or(DOWN)?.1;
+        let port = self.origin.rsplit_once(':').ok_or(constants::DOWN)?.1;
         let name = format!("__Host-trogonai-{kind}-{port}");
         let digest = |v: &str| -> Binding { Sha256::digest(format!("{name}={v}")).into() };
         let mut values = headers
@@ -200,7 +197,7 @@ impl Host {
         let mut sessions = self.sessions.lock().await;
         if let Some((_, value)) = values.next() {
             if values.next().is_some() {
-                return Err(BAD);
+                return Err(constants::BAD);
             }
             let key = digest(value);
             if let Some(entry) = sessions.get(&key) {
@@ -216,7 +213,7 @@ impl Host {
         let id = random();
         let key = digest(&id);
         let session = Arc::new(Mutex::new(Session {
-            expires: Instant::now() + SESSION,
+            expires: Instant::now() + constants::SESSION,
             pending: None,
             slots: Default::default(),
         }));
@@ -237,7 +234,7 @@ impl Form {
         let mut fields = HashMap::new();
         for (k, v) in url::form_urlencoded::parse(body) {
             if fields.insert(k.into_owned(), v.into_owned()).is_some() {
-                return Err(BAD);
+                return Err(constants::BAD);
             }
         }
         Ok(Self(fields))
@@ -247,35 +244,41 @@ impl Form {
     }
     pub fn only(&self, keys: &[&str]) -> Result<(), Code> {
         if self.0.keys().any(|key| !keys.contains(&key.as_str())) {
-            return Err(BAD);
+            return Err(constants::BAD);
         }
         Ok(())
     }
 }
 
 pub(super) fn conflict(reason: &str) -> Response {
-    (Code::CONFLICT, Json(json!({"error":reason}))).into_response()
+    (Code::CONFLICT, Json(wire::ErrorBody { error: reason })).into_response()
 }
 
 async fn handle(State(host): State<Arc<Host>>, uri: Uri, headers: HeaderMap, body: axum::body::Bytes) -> Reply {
     if uri.query().is_some() {
-        return Err(BAD);
+        return Err(constants::BAD);
     }
     if uri.path() == "/ready" {
         let i = &host.installation;
-        return Ok(Json(json!({"origin":host.origin,"organization":i.organization,"environment":i.environment,"displayName":i.display_name})).into_response());
+        return Ok(Json(wire::Ready {
+            origin: &host.origin,
+            organization: &i.organization,
+            environment: &i.environment,
+            display_name: &i.display_name,
+        })
+        .into_response());
     }
     let form = Form::parse(&body)?;
     let (kind, op) = uri
         .path()
         .strip_prefix("/auth/")
         .and_then(|p| p.split_once('/'))
-        .ok_or(BAD)?;
+        .ok_or(constants::BAD)?;
     let callback = kind == "provider" && matches!(op, "callback" | "manual");
     let plan = match kind {
         "chatgpt" if !matches!(op, "callback" | "manual") => true,
         "provider" => callback && form.get("receipt").is_some(),
-        _ => return Err(BAD),
+        _ => return Err(constants::BAD),
     };
     if op == "status" {
         host.reap(false).await;
@@ -311,7 +314,7 @@ async fn handle(State(host): State<Arc<Host>>, uri: Uri, headers: HeaderMap, bod
     let index = match (plan, form.get("slot")) {
         (true, Some("personal")) | (false, None | Some("default")) => 0,
         (_, Some("work")) => 1,
-        _ => return Err(BAD),
+        _ => return Err(constants::BAD),
     };
     if !plan
         && session.slots[index].active.is_none()
@@ -349,7 +352,7 @@ async fn handle(State(host): State<Arc<Host>>, uri: Uri, headers: HeaderMap, bod
             if let Some(cookie) = cookie {
                 response
                     .headers_mut()
-                    .insert(header::SET_COOKIE, cookie.parse().map_err(|_| DOWN)?);
+                    .insert(header::SET_COOKIE, cookie.parse().map_err(|_| constants::DOWN)?);
             }
             Ok(response)
         }

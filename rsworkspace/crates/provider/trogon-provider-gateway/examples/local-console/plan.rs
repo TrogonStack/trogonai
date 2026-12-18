@@ -34,23 +34,23 @@ impl Plan {
                     .as_ref()
                     .is_some_and(|current| current.revision == link.revision)
             {
-                return Err(DOWN);
+                return Err(constants::DOWN);
             }
             if connection.until > Instant::now() + Duration::from_secs(90)
-                && connection.service.active().await.map_err(|_| DOWN)?
+                && connection.service.active().await.map_err(|_| constants::DOWN)?
             {
                 return Ok(());
             }
             self.suspend().await;
         }
-        let storage = host.storage.as_ref().ok_or(DOWN)?;
-        let registration = saved.registration(host).await.map_err(|_| DOWN)?;
-        let until = now().map_err(|_| DOWN)? + PLAN_LEASE;
-        let deadline = UNIX_EPOCH + Duration::from_secs(until.try_into().map_err(|_| DOWN)?);
+        let storage = host.storage.as_ref().ok_or(constants::DOWN)?;
+        let registration = saved.registration(host).await.map_err(|_| constants::DOWN)?;
+        let until = now().map_err(|_| constants::DOWN)? + constants::PLAN_LEASE;
+        let deadline = UNIX_EPOCH + Duration::from_secs(until.try_into().map_err(|_| constants::DOWN)?);
         let auth = DurableAuth::UseChatGpt(registration, deadline);
         let mut c = Box::pin(activate(host, storage, &mut saved, auth, true, until))
             .await
-            .map_err(|_| DOWN)?;
+            .map_err(|_| constants::DOWN)?;
         c.link = Some(link);
         self.runtime.active = Some(Box::new(c));
         Ok(())
@@ -65,21 +65,39 @@ impl Plan {
         view: &mut Slot,
         pending: bool,
     ) -> Reply {
-        if let Some((link, saved)) = read(storage, index).await.map_err(|_| DOWN)? {
-            if saved.until <= now().map_err(|_| DOWN)? {
+        if let Some((link, saved)) = read(storage, index).await.map_err(|_| constants::DOWN)? {
+            if saved.until <= now().map_err(|_| constants::DOWN)? {
                 let request = owner::Request::issue(&mut view.approval, link.revision);
-                return Ok(Json(json!({"state":"locked", "requestId": request})).into_response());
+                return Ok(Json(wire::State {
+                    state: "locked",
+                    request_id: Some(request),
+                    ..Default::default()
+                })
+                .into_response());
             }
             if saved.browser == binding {
                 view.approval = None;
-                saved.registration(host).await.map_err(|_| DOWN)?;
-                if saved.legacy_revision(host, storage).await.map_err(|_| DOWN)?.is_some() {
-                    return Ok(
-                        Json(json!({"state":"active", "connectionId": saved.id, "requiresReconnection":true}))
-                            .into_response(),
-                    );
+                saved.registration(host).await.map_err(|_| constants::DOWN)?;
+                if saved
+                    .legacy_revision(host, storage)
+                    .await
+                    .map_err(|_| constants::DOWN)?
+                    .is_some()
+                {
+                    return Ok(Json(wire::State {
+                        state: "active",
+                        connection_id: Some(&saved.id),
+                        requires_reconnection: Some(true),
+                        ..Default::default()
+                    })
+                    .into_response());
                 }
-                return Ok(Json(json!({"state":"active", "connectionId": saved.id})).into_response());
+                return Ok(Json(wire::State {
+                    state: "active",
+                    connection_id: Some(&saved.id),
+                    ..Default::default()
+                })
+                .into_response());
             }
         }
         view.status(host, index, true, pending).await
@@ -131,12 +149,12 @@ impl Plan {
     }
 
     pub async fn browser_call(&mut self, host: &Host, index: usize, binding: Binding, op: &str, form: &Form) -> Reply {
-        let storage = host.storage.as_ref().ok_or(DOWN)?;
-        let Some((link, saved)) = read(storage, index).await.map_err(|_| DOWN)? else {
+        let storage = host.storage.as_ref().ok_or(constants::DOWN)?;
+        let Some((link, saved)) = read(storage, index).await.map_err(|_| constants::DOWN)? else {
             return Ok(conflict("reconnect"));
         };
         let authorized = saved.browser == binding
-            && saved.until > now().map_err(|_| DOWN)?
+            && saved.until > now().map_err(|_| constants::DOWN)?
             && form.get("connectionId") == Some(saved.id.as_str());
         trogon_provider_gateway::llm::telemetry::Stage::Authorize
             .start()
@@ -144,19 +162,23 @@ impl Plan {
         if !authorized {
             return Ok(conflict("reconnect"));
         }
-        saved.registration(host).await.map_err(|_| DOWN)?;
-        let legacy = saved.legacy_revision(host, storage).await.map_err(|_| DOWN)?.is_some();
+        saved.registration(host).await.map_err(|_| constants::DOWN)?;
+        let legacy = saved
+            .legacy_revision(host, storage)
+            .await
+            .map_err(|_| constants::DOWN)?
+            .is_some();
         match op {
             "ledger" => {
                 form.only(&["slot", "connectionId", "cursor"])?;
                 if !self.ledger.as_ref().is_some_and(|(id, _)| id == &saved.id) {
-                    let (gateway, inputs) = storage.clients(index).await.map_err(|_| DOWN)?;
+                    let (gateway, inputs) = storage.clients(index).await.map_err(|_| constants::DOWN)?;
                     self.ledger = Some((
                         saved.id.clone(),
                         ledger::Ledger::new(gateway, jetstream::new(inputs.broker), saved.ledger_start),
                     ));
                 }
-                let (_, ledger) = self.ledger.as_ref().ok_or(DOWN)?;
+                let (_, ledger) = self.ledger.as_ref().ok_or(constants::DOWN)?;
                 return tokio::time::timeout(
                     Duration::from_secs(10),
                     Box::pin(async {
@@ -168,11 +190,11 @@ impl Plan {
                     }),
                 )
                 .await
-                .map_err(|_| DOWN)?;
+                .map_err(|_| constants::DOWN)?;
             }
             "models" | "disconnect" => form.only(&["slot", "connectionId"])?,
             "test" => form.only(&["slot", "connectionId", "model", "prompt"])?,
-            _ => return Err(BAD),
+            _ => return Err(constants::BAD),
         }
         if legacy {
             if op != "disconnect" {
@@ -180,13 +202,13 @@ impl Plan {
             }
             Box::pin(saved.remove_legacy(host, storage, link))
                 .await
-                .map_err(|_| DOWN)?;
+                .map_err(|_| constants::DOWN)?;
             self.ledger = None;
             return Ok(Code::NO_CONTENT.into_response());
         }
         let deadline = saved.until;
         self.ensure(host, link, saved).await?;
-        if deadline <= now().map_err(|_| DOWN)? {
+        if deadline <= now().map_err(|_| constants::DOWN)? {
             return Ok(conflict("reconnect"));
         }
         Box::pin(self.runtime.operate(op, form, true)).await
@@ -200,13 +222,16 @@ impl Plan {
         id: &str,
         request: service::Operation,
     ) -> Reply {
-        let storage = host.storage.as_ref().ok_or(DOWN)?;
-        let (link, saved) = read(storage, index).await.map_err(|_| DOWN)?.ok_or(Code::FORBIDDEN)?;
+        let storage = host.storage.as_ref().ok_or(constants::DOWN)?;
+        let (link, saved) = read(storage, index)
+            .await
+            .map_err(|_| constants::DOWN)?
+            .ok_or(Code::FORBIDDEN)?;
         if saved.id != id {
             return Err(Code::FORBIDDEN);
         }
         caller.require_live()?;
-        saved.registration(host).await.map_err(|_| DOWN)?;
+        saved.registration(host).await.map_err(|_| constants::DOWN)?;
         let permission = storage
             .permissions
             .authorize(host, caller, index, id, &saved.deployment, &request);
@@ -224,7 +249,7 @@ impl Plan {
         }
         self.ensure(host, link, saved).await?;
         caller.require_live()?;
-        let c = self.runtime.active.as_ref().ok_or(DOWN)?;
+        let c = self.runtime.active.as_ref().ok_or(constants::DOWN)?;
         let inference = matches!(request, service::Operation::Responses { .. });
         let result = match request {
             service::Operation::Models => c.service.models().await,
@@ -236,9 +261,12 @@ impl Plan {
     }
 
     pub async fn pin(&self, host: &Host, index: usize) -> Result<(String, Binding), Code> {
-        let storage = host.storage.as_ref().ok_or(DOWN)?;
-        let (_, saved) = read(storage, index).await.map_err(|_| DOWN)?.ok_or(Code::CONFLICT)?;
-        saved.registration(host).await.map_err(|_| DOWN)?;
+        let storage = host.storage.as_ref().ok_or(constants::DOWN)?;
+        let (_, saved) = read(storage, index)
+            .await
+            .map_err(|_| constants::DOWN)?
+            .ok_or(Code::CONFLICT)?;
+        saved.registration(host).await.map_err(|_| constants::DOWN)?;
         Ok((saved.id, saved.deployment))
     }
 }

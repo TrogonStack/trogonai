@@ -1,12 +1,15 @@
 //! A single local provider connection, carried by one history. Each route gets
 //! a separate, narrowly scoped grant and proof key.
+#[cfg(test)]
+use buffa::Message as _;
+#[cfg(test)]
+use sha2::Digest as _;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::super::managed_broker::GrantPins;
 use super::{
     Endpoint, GatewayIdentity, ManagedRoute, NativeBrokerFixture, Operation, Ready, Recovery, RequestError,
-    inference::Inference, recovery::Attempt, setup,
+    inference::Inference, now, recovery_tests::Attempt, setup,
 };
 use async_nats::jetstream;
 use buffa_types::google::protobuf::Timestamp;
@@ -36,16 +39,7 @@ use trogonai_proto::connections::{
 use trogonai_proto::secrets::broker::v1alpha1::ReplaceRejectedAccess;
 use uuid::Uuid;
 
-const GRANT_SECONDS: i64 = 300;
-
-pub(super) fn now() -> Result<i64, ()> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| ())?
-        .as_secs()
-        .try_into()
-        .map_err(|_| ())
-}
+mod constants;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Provider {
@@ -593,7 +587,7 @@ fn access(endpoint: Endpoint, existing: Option<(i64, u64)>, current: i64, until:
     if current >= until {
         return Err(());
     }
-    let deadline = until.min(current + GRANT_SECONDS);
+    let deadline = until.min(current + constants::GRANT_SECONDS);
     let Some((expires, revision)) = existing.filter(|(end, _)| *end > current) else {
         return Ok(Access::Issue { deadline });
     };
@@ -792,8 +786,6 @@ async fn legacy_history_can_only_be_disconnected_by_its_owner_without_granting_a
     release.release_id.get_or_insert_default().value = "one".into();
     let config = old.configuration.get_or_insert_default();
     config.configuration.get_or_insert_default().connector_release_ref = old.connector_release_ref.clone();
-    use buffa::Message as _;
-    use sha2::Digest as _;
     config.configuration_bytes = config.configuration.encode_to_vec();
     config.configuration_digest.get_or_insert_default().value =
         sha2::Sha256::digest(&config.configuration_bytes).to_vec();

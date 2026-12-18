@@ -4,10 +4,7 @@ use std::{collections::BTreeMap, time::Instant};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-// Match the Console's answer and error budgets. A limit stops observation only.
-const MAX_BYTES: usize = 4 * 1024 * 1024;
-const MAX_ERROR_BYTES: usize = 16 * 1024;
-const MAX_PARTS: usize = 4096;
+mod constants;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Outcome {
@@ -44,7 +41,7 @@ impl Outcome {
             .filter(|n| self.input_tokens.is_none_or(|total| *n <= total));
         self.reasoning_tokens = count(&usage["output_tokens_details"]["reasoning_tokens"])
             .filter(|n| self.output_tokens.is_none_or(|total| *n <= total));
-        self.response_model = response["model"].as_str().and_then(super::safe_model);
+        self.response_model = response["model"].as_str().and_then(super::model::safe_model);
         self
     }
 }
@@ -91,7 +88,11 @@ impl Observer {
         Self {
             status,
             format,
-            remaining: if status == 200 { MAX_BYTES } else { MAX_ERROR_BYTES },
+            remaining: if status == 200 {
+                constants::MAX_BYTES
+            } else {
+                constants::MAX_ERROR_BYTES
+            },
             first: true,
             after_cr: false,
             buffer: Vec::new(),
@@ -483,7 +484,7 @@ impl Answer {
             }
             _ => {}
         }
-        if self.parts.len() + self.items.len() > MAX_PARTS {
+        if self.parts.len() + self.items.len() > constants::MAX_PARTS {
             return Err(());
         }
         let completed = (event == "response.completed")
@@ -545,5 +546,4 @@ impl Answer {
 }
 
 #[cfg(test)]
-#[path = "responses/tests.rs"]
 mod tests;
