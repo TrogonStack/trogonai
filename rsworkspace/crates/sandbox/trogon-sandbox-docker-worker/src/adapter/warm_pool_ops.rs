@@ -446,19 +446,40 @@ impl DockerWorkerProvider {
 
     pub(super) async fn confirm_container_absence(&self, container_id: &str) -> anyhow::Result<()> {
         self.removals
-            .wait_until_absent(container_id, || async {
-                match self.docker.inspect_container(container_id, None).await {
-                    Err(error) if is_missing_container(&error, container_id) => Ok(true),
-                    Ok(container) => {
-                        anyhow::ensure!(
-                            container.id.as_deref() == Some(container_id),
-                            "container cleanup inspection returned another identity"
-                        );
-                        Ok(false)
+            .wait_until_absent(
+                container_id,
+                || async {
+                    match self.docker.inspect_container(container_id, None).await {
+                        Err(error) if is_missing_container(&error, container_id) => Ok(true),
+                        Ok(container) => {
+                            anyhow::ensure!(
+                                container.id.as_deref() == Some(container_id),
+                                "container cleanup inspection returned another identity"
+                            );
+                            Ok(false)
+                        }
+                        Err(error) => {
+                            Err(anyhow::Error::new(error).context("container absence could not be confirmed"))
+                        }
                     }
-                    Err(error) => Err(anyhow::Error::new(error).context("container absence could not be confirmed")),
-                }
-            })
+                },
+                || self.engine_removals(),
+            )
             .await
+    }
+
+    /// One item for each container the engine removes from now on, this worker's or not.
+    fn engine_removals(&self) -> impl futures::Stream<Item = anyhow::Result<()>> {
+        let filters = HashMap::from([("type", vec!["container"])]);
+        let options = bollard::query_parameters::EventsOptionsBuilder::new()
+            .filters(&filters)
+            .build();
+        // Docker reports a removal as `destroy`, Podman as `remove`.
+        self.docker.events(Some(options)).filter_map(|event| {
+            std::future::ready(match event {
+                Ok(event) => matches!(event.action.as_deref(), Some("destroy" | "remove")).then_some(Ok(())),
+                Err(error) => Some(Err(error.into())),
+            })
+        })
     }
 }
