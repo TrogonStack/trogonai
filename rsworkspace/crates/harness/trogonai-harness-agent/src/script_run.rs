@@ -688,7 +688,9 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         };
         let approved = answered.then(|| self.machine.dispatcher.admitting(&context.session_id, &call));
         let dispatcher = approved.as_ref().unwrap_or(self.machine.dispatcher);
-        let tool = DynamicMcpTool::new(call.name.clone(), Arc::clone(caller)).in_turn(self.turn);
+        let tool = DynamicMcpTool::new(call.name.clone(), Arc::clone(caller))
+            .in_turn(self.turn)
+            .across_restarts(self.machine.restart_nonce());
         let Some(outcome) = dispatch_dynamic(dispatcher, &call, &inner_context, tool, self.access, None).await else {
             return ToolAnswer::Refused(format!("{name} could not be dispatched.")).into();
         };
