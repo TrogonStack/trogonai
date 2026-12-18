@@ -388,3 +388,42 @@ async fn assert_resumed_delivery(client: &Client, store: &trogon_scheduler::Stor
             .any(|entry| entry.event.r#type.ends_with(".ScheduleOccurrenceRecorded"))
     );
 }
+
+#[tokio::test]
+async fn withdrawn_authority_stops_timer_intake_before_arming() {
+    use trogon_scheduler::processor::execution::{ExecutionRuntime, ExecutionRuntimeError};
+
+    let (_server, client) = nats::start().await;
+    let store = connect_store(client.clone()).await.unwrap();
+    let principal = CommandPrincipal::new(PrincipalKind::Agent, PrincipalId::new("alice").unwrap());
+    let id = ScheduleOwner::from_principal(&principal).schedule_id(20);
+    let host = ScheduleCommandHost::subscribe(
+        client.clone(),
+        SubjectPrefix::new("scheduler").unwrap(),
+        store.event_store.clone(),
+        |_, access| matches!(access, SubjectAccess::Deliver(route) if route.as_str()=="alice.due"),
+    )
+    .await
+    .unwrap();
+    let task = tokio::spawn(host.serve());
+    client.flush().await.unwrap();
+    accepted(send(&client, ALICE, &create(&id.to_string(), "alice.due", None)).await);
+    let runtime = ExecutionRuntime::provision(client, &store).await.unwrap();
+    let failure = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        runtime.run_with_authority(|| async { false }),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(failure, Err(ExecutionRuntimeError::AuthorityLost)));
+    let history = store
+        .event_store
+        .read_stream(ReadStreamRequest {
+            stream_id: &id,
+            from: ReadFrom::Beginning,
+        })
+        .await
+        .unwrap();
+    assert_eq!(history.events.len(), 1);
+    task.abort();
+}

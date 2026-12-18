@@ -82,10 +82,16 @@ async fn serve(
     let queries = ScheduleQueryHost::subscribe(client.clone(), prefix, store.schedules_bucket).await?;
     client.flush().await?;
     tracing::info!(prefix = PREFIX, "scheduler ready");
+    let current = || async {
+        match &guard {
+            Some(guard) => guard.check().await.is_ok(),
+            None => true,
+        }
+    };
     tokio::select! {
         biased;
-        result = route::monitor(guard) => result.context("lost scheduler route")?,
-        result = Box::pin(execution.run()) => result.context("scheduler execution failed")?,
+        result = route::monitor(guard.clone()) => result.context("lost scheduler route")?,
+        result = Box::pin(execution.run_with_authority(current)) => result.context("scheduler execution failed")?,
         result = Box::pin(commands.serve()) => result.context("command host failed")?,
         result = Box::pin(queries.serve()) => result.context("query host failed")?,
     }
