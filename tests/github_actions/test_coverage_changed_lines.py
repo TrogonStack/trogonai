@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / '.config/mise/lib'))
 import coverage_changed_lines as gate  # noqa: E402
 
 TASK = ROOT / '.config/mise/tasks/github/workflows/ci-bazel/coverage-changed-lines'
+LOCAL_TASK = ROOT / '.config/mise/tasks/rust-coverage-gate'
 
 
 def cobertura(files):
@@ -158,6 +159,50 @@ class TaskTest(unittest.TestCase):
         result = self.run_task({'crates/a/src/lib.rs': {2: 0}}, '--waive')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('label waives this gate', result.stdout)
+
+
+class LocalTaskTest(unittest.TestCase):
+    """The local task applies the same rule to the working tree against its merge base with main."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.repo = Path(self.temporary.name)
+        git(self.repo, 'init', '--quiet')
+        git(self.repo, 'config', 'user.email', 'test@example.com')
+        git(self.repo, 'config', 'user.name', 'test')
+        self.source = self.repo / 'rsworkspace/crates/a/src/lib.rs'
+        self.source.parent.mkdir(parents=True)
+        self.source.write_text('fn a() {\n    one();\n}\n')
+        git(self.repo, 'add', '.')
+        git(self.repo, 'commit', '--quiet', '-m', 'base')
+        git(self.repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+        git(self.repo, 'checkout', '--quiet', '-b', 'feature')
+        self.source.write_text('fn a() {\n    one();\n}\nfn b() {\n    two();\n}\n')
+        git(self.repo, 'commit', '--quiet', '-am', 'committed change')
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def run_task(self, report):
+        (self.repo / 'rsworkspace/coverage.xml').write_text(cobertura(report))
+        env = dict(os.environ)
+        for name in ('GITHUB_STEP_SUMMARY', 'GITHUB_ACTIONS', 'COVERAGE_WAIVE'):
+            env.pop(name, None)
+        return subprocess.run([sys.executable, str(LOCAL_TASK)], cwd=self.repo, env=env, capture_output=True, text=True)
+
+    def test_passes_when_changed_lines_are_covered(self):
+        result = self.run_task({'crates/a/src/lib.rs': {2: 0, 5: 1}})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('1 of 1 changed statements are covered.', result.stdout)
+
+    def test_gates_uncommitted_and_untracked_lines(self):
+        self.source.write_text('fn a() {\n    one();\n}\nfn b() {\n    two();\n    three();\n}\n')
+        (self.repo / 'rsworkspace/crates/a/src/new.rs').write_text('fn c() {\n    four();\n}\n')
+        result = self.run_task({'crates/a/src/lib.rs': {5: 1, 6: 0}, 'crates/a/src/new.rs': {2: 0}})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('1 of 3 changed statements are covered.', result.stdout)
+        self.assertIn('`rsworkspace/crates/a/src/lib.rs:6`', result.stdout)
+        self.assertIn('`rsworkspace/crates/a/src/new.rs:2`', result.stdout)
 
 
 if __name__ == '__main__':
