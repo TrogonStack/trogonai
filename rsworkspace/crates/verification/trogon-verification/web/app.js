@@ -179,7 +179,7 @@ function metrics() {
 }
 
 const routeStatus = () =>
-  view.target_unavailable ? "unknown" : view.route_expired ? "expired" : view.target?.phase;
+  view.runtime_status ?? (view.target_unavailable ? "unknown" : view.route_expired ? "expired" : view.target?.phase);
 
 function matchesRoute(report) {
   const c = report?.comparison,
@@ -259,9 +259,9 @@ function pipeline() {
       "runtime",
       "releases",
       held ? "Held" : human(routeStatus()),
-      !!target,
+      !!target || view.runtime_status === "ready",
       false,
-      held || view.route_expired || target?.phase === "contained",
+      held || view.route_expired || target?.phase === "contained" || tone(view.runtime_status) === "bad",
     ],
     runtime("wasmCloud", 53, provider(/wasm/i)),
     runtime("Kubernetes", 167, provider(/kube|kind/i)),
@@ -326,7 +326,23 @@ function activity(items) {
   );
 }
 
+const routeLabel = () => (view.runtime_status ? "Scheduler runtime" : "Local route");
+
 function targetDetails() {
+  if (view.runtime_status) {
+    const grant = view.route_grant;
+    if (!grant) return empty("Waiting for a signed destination and release.");
+    return `<div class="body">${fields([
+      ["Destination", grant.target],
+      ["Generation", grant.generation],
+      ["Approval expires", date(grant.expires_at)],
+      ["Merged revision", short(grant.merged)],
+      ["Wasm component", short(grant.artifact)],
+      ["Qualification", short(grant.report)],
+    ])}
+      ${list("Release references", [grant.merged, grant.candidate, grant.artifact, grant.deployment, grant.report])}
+      <p>Readiness reflects the route and Scheduler marker in this pod. See scheduled reports for observed deliveries.</p></div>`;
+  }
   const t = view.target;
   if (view.target_unavailable)
     return empty("Readback unavailable. Check the local target before resuming.");
@@ -398,7 +414,7 @@ function overview() {
     pipeline() +
     `<div class="columns">
     ${panel("Recent decisions", activity(events.slice(0, 7)), link("journal", "View journal"))}
-    <div class="stack">${nextDecision()}${panel("Local route", targetDetails(), badge(routeStatus()))}</div></div>`
+    <div class="stack">${nextDecision()}${panel(routeLabel(), targetDetails(), badge(routeStatus()))}</div></div>`
   );
 }
 
@@ -457,11 +473,12 @@ function releases() {
         ]),
       ),
     )}
-    ${panel("Wasmtime readback", targetDetails(), badge(routeStatus()))}</div>`
+    ${panel(view.runtime_status ? routeLabel() : "Wasmtime readback", targetDetails(), badge(routeStatus()))}</div>`
   );
 }
 function runtime() {
   return (
+    (view.runtime_status ? panel(routeLabel(), targetDetails(), badge(routeStatus())) : "") +
     panel(
       "Scheduled reports",
       rows(

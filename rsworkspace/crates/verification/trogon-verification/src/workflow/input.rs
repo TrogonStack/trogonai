@@ -230,6 +230,10 @@ pub(super) struct Trust {
 }
 
 impl Trust {
+    pub fn independent(&self, key: &ssh_key::PublicKey) -> bool {
+        self.reviewer.key_data() != key.key_data() && self.verifier.key_data() != key.key_data()
+    }
+
     pub fn signer(&self, role: &str) -> &ssh_key::PublicKey {
         if role == "verifier" {
             &self.verifier
@@ -238,7 +242,7 @@ impl Trust {
         }
     }
 
-    fn load(dir: &Path, products: &Products) -> Result<(Self, String)> {
+    pub(super) fn load(dir: &Path, products: &Products) -> Result<(Self, String)> {
         let issuer = read_digest(&dir.join("issuer.sha256"))?;
         ensure!(
             products.issuer_digest.as_ref() == Some(&issuer) && products.revision.is_some(),
@@ -285,6 +289,7 @@ pub(super) struct Inputs {
     pub submission: Option<Submission>,
     pub rehearsal: Option<super::build::Artifact>,
     pub policy: String,
+    pub root_digest: Option<String>,
     pub trust: Option<Trust>,
 }
 
@@ -309,7 +314,7 @@ impl Inputs {
             let policy = digest(&serde_json::to_vec(&(
                 "scheduler-signed-v2",
                 reviewer,
-                root,
+                &root,
                 &products,
                 &options.design,
                 keys,
@@ -338,6 +343,7 @@ impl Inputs {
                 submission,
                 policy,
                 trust: Some(trust),
+                root_digest: Some(root),
                 rehearsal: None,
             }
         } else {
@@ -362,7 +368,7 @@ impl Inputs {
             let policy = digest(&serde_json::to_vec(&(
                 "scheduler-workflow-v1",
                 reviewer,
-                root,
+                &root,
                 &products,
                 &options.design,
                 &options.source,
@@ -376,6 +382,7 @@ impl Inputs {
                 submission,
                 policy,
                 trust: None,
+                root_digest: None,
                 rehearsal: Some(artifact),
             }
         };

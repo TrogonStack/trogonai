@@ -65,6 +65,7 @@ mod constants;
 mod evidence;
 mod input;
 mod release;
+pub mod route;
 
 use std::collections::BTreeMap;
 
@@ -213,14 +214,13 @@ impl Run<'_> {
             source_scope: products.source_ref.clone(),
             policy: self.inputs.policy.clone(),
         });
-        self.send(
-            "register",
-            "scope",
-            "owner",
-            registration,
-            vec![self.pin(&serde_json::to_vec(products)?).await?],
-        )
-        .await?;
+        let mut pins = vec![self.pin(&serde_json::to_vec(products)?).await?];
+        if let Some(root) = &self.inputs.root_digest
+            && self.prior.get("wf-register").is_none_or(|row| row.pins.len() > 1)
+        {
+            pins.push(self.pin(root.as_bytes()).await?);
+        }
+        self.send("register", "scope", "owner", registration, pins).await?;
         let start = match self.prior.get("wf-register") {
             Some(original) => original.decided_at,
             None => {
