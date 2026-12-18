@@ -23,6 +23,10 @@ with `mise run harness:file-tool-components`. Without them a cargo run reports t
 tests as ignored; the pull request job sets `TROGONAI_REQUIRE_TOOL_COMPONENTS=1`,
 which fails the build instead.
 
+The real-bubblewrap tests in `trogon-sandbox-subprocess-worker` skip with a message
+when `bwrap` is not on `PATH`. Set `TROGONAI_REQUIRE_BWRAP=1` to make that a
+failure, so a run meant to exercise the sandbox cannot pass without doing so.
+
 When an experiment or benchmark compares conditions, follow the
 [run controlled experiments](.agents/skills/run-controlled-experiments/SKILL.md)
 skill and the Measurements section of `experiments/README.md`.

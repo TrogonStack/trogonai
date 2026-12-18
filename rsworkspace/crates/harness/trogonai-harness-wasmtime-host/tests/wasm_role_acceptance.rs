@@ -1609,6 +1609,39 @@ async fn unpolled_provider_stream_deadline_releases_its_owner_without_losing_the
     ignore = "requires built trogonai-reference role components"
 )]
 #[tokio::test]
+async fn provider_stream_without_a_terminal_outcome_preserves_its_malformed_error() -> anyhow::Result<()> {
+    let cancel = CancelToken::new();
+    let component = provider(lease(), cancel.clone(), RoleLimits::default())?;
+    let stream = component.stream_request(request("content-then-end"))?;
+    let events: Vec<_> = tokio::time::timeout(Duration::from_secs(10), stream.collect()).await?;
+    assert!(matches!(
+        events.first(),
+        Some(Ok(trogonai_harness_contracts::StreamEvent::Content(value))) if value == "offline reference"
+    ));
+    assert!(
+        matches!(events.get(1), Some(Err(ProviderError::Malformed(message)))
+            if message == "provider stream ended without terminal outcome"),
+        "the bounded pipe's missing-terminal error must reach the public stream: {:?}",
+        events.get(1)
+    );
+    assert_eq!(
+        events.len(),
+        2,
+        "partial content must be followed by exactly one terminal error"
+    );
+    assert!(
+        !cancel.is_cancelled(),
+        "an unterminated stream must not become caller cancellation"
+    );
+    assert_eq!(component.active_invocations(), 0);
+    Ok(())
+}
+
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-reference role components"
+)]
+#[tokio::test]
 async fn provider_guest_midstream_authorization_errors_remain_typed_and_terminal() -> anyhow::Result<()> {
     let component = provider(lease(), CancelToken::new(), RoleLimits::default())?;
     let mut stream = component.stream_request(request("item-error"))?;

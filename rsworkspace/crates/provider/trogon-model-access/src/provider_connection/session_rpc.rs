@@ -2,9 +2,32 @@
 //! selects the Session, driver and Wasm release. No request can name them.
 
 mod client;
-pub use client::MessagesEndpoint;
+pub use client::{MessagesEndpoint, native_responses_model};
 mod storage;
 pub use storage::SessionStorage;
+
+/// A host callback after native model admission. Only the selected model is
+/// passed to the observer, never the request, credentials or caller identity.
+#[derive(Clone, Copy)]
+pub struct ObserveResponses(pub fn(&str));
+
+/// A short hash for joining a response to the relay ledger, kept in
+/// process-local response extensions. It confers no access to the invocation.
+#[derive(Clone, Copy)]
+pub struct InvocationReference([u8; 8]);
+
+impl InvocationReference {
+    pub fn from_invocation(id: Uuid) -> Self {
+        use sha2::{Digest, Sha256};
+        let mut bytes = [0; 8];
+        bytes.copy_from_slice(&Sha256::digest(id.to_string().as_bytes())[..8]);
+        Self(bytes)
+    }
+
+    pub fn to_hex(self) -> String {
+        hex::encode(self.0)
+    }
+}
 
 use crate::provider_connection::constants::MAX_TURN_PROMPT_BYTES;
 use std::collections::BTreeMap;

@@ -980,3 +980,67 @@ async fn a_revocation_appended_while_the_service_runs_reaches_its_holder_as_one_
     assert_eq!(source_sequence, appended.sequence);
     assert_eq!(invalidations.info().await.unwrap().state.messages, 1);
 }
+
+#[cfg(feature = "connector-authority")]
+#[tokio::test]
+async fn personal_gateway_refuses_disabled_broker_before_opening_provider_or_custody() {
+    use trogon_connector_control::admin::{AdminAction, AdminContext, AdminParent};
+    use trogon_connector_control::operator_admission::{ActionAuthority, AuthorityError, AuthorityFacts};
+    use trogon_secrets_service::broker::startup::{BrokerStartupError, NativeConnectorExchangeRoute};
+    use trogon_secrets_service::broker_material::ValidityPolicy;
+    use trogon_secrets_service::stage_custody::material_adapter::{
+        StageDestroyContext, StageMaterialAdapterError, StagePromotionContext, StagePromotionContextSource,
+    };
+
+    #[derive(Clone)]
+    struct Unreachable;
+    impl ActionAuthority for Unreachable {
+        fn action_facts(
+            &self,
+            _: &AdminContext,
+            _: AdminAction,
+            _: &AdminParent,
+        ) -> Result<AuthorityFacts, AuthorityError> {
+            panic!("disabled broker queried project authority")
+        }
+    }
+    impl StagePromotionContextSource for Unreachable {
+        async fn promotion_context(
+            &self,
+            _: &StageMaterialPromotion,
+        ) -> Result<StagePromotionContext, StageMaterialAdapterError> {
+            panic!("disabled broker tried to promote a grant")
+        }
+
+        async fn destroy_context(
+            &self,
+            _: &SecretVersionRef,
+        ) -> Result<StageDestroyContext, StageMaterialAdapterError> {
+            panic!("disabled broker tried to destroy a grant")
+        }
+    }
+
+    let tenant = KeyPair::new_account().public_key();
+    let route = NativeConnectorExchangeRoute {
+        tenant: TenantAccount::parse(&tenant).unwrap(),
+        parent: ProjectResourceParent {
+            project_id: ProjectId { value: OWNER.into() }.into(),
+        },
+        provider_app: Default::default(),
+    };
+    let service = service_for(&environment(UNREACHABLE_NATS, "http://127.0.0.1:1"), &tenant);
+    let running = service.run_with_gateway_public_oauth(
+        route,
+        Arc::new(Unreachable),
+        Unreachable,
+        XkeyAccountIdentityProbeSealer::from_xkey(XKey::new()),
+        ValidityPolicy::new(Duration::from_secs(3600), Duration::from_secs(30)),
+        CancellationToken::new(),
+    );
+    assert!(matches!(
+        Box::pin(running).await,
+        Err(SecretsServiceError::BrokerStartup(
+            BrokerStartupError::GatewayBrokerDisabled
+        ))
+    ));
+}

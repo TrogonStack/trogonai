@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex};
 
 use buffa::Message as _;
 use sha2::{Digest as _, Sha256};
-use trogon_connector_control::authorization_attempts::ConsentRedirect;
+use trogon_connector_control::authorization_attempts::{CallbackExchangeRoutes, ConsentRedirect};
 use trogon_connector_control::consent_redirect::{
     AuthorizationMetadata, AuthorizationMetadataSource, ConsentRedirectAuthority, ConsentRedirectError,
-    ConsentStateClaims, ConsentStateSigner, PinnedConsentRedirect, StaticAuthorizationMetadata,
+    ConsentStateClaims, ConsentStateSigner, PinnedConsentRedirect, PinnedConsentRoutes, StaticAuthorizationMetadata,
 };
 use trogonai_proto::connections::authorization_attempts::state::v1alpha1 as state_v1;
 use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
@@ -699,6 +699,20 @@ async fn builds_a_discovered_mcp_redirect_from_the_pinned_snapshot() {
         .into(),
     }
     .into();
+    let routes = PinnedConsentRoutes::new(
+        FakeAuthority {
+            release: Some(release.clone()),
+            app: Some(app.clone()),
+        },
+        metadata(),
+    );
+    let origin = routes
+        .exchange_origin(&attempt, None)
+        .await
+        .expect("lookup")
+        .expect("origin");
+    assert_eq!(origin.host, "mcp-auth.example.invalid");
+    assert_eq!(origin.port, 443);
     let adapter = PinnedConsentRedirect::new(
         FakeAuthority {
             release: Some(release),
@@ -971,11 +985,12 @@ async fn a_metadata_document_client_uses_its_document_url_as_the_client_id() {
     );
 }
 
-#[tokio::test]
-async fn a_dynamic_client_uses_its_registered_redirect() {
-    let release = release(definition());
-    let (digest, discovery) = discovery_snapshot(br#"{"issuer":"https://issuer.example.invalid"}"#.to_vec());
-    let app = ProviderApp {
+fn registered_app(
+    release: &ConnectorRelease,
+    digest: types::Digest,
+    discovery: apps_v1::AuthorizationServerDiscovery,
+) -> ProviderApp {
+    ProviderApp {
         provider_app_id: types::ProviderAppId {
             value: "app".to_owned(),
         }
@@ -1006,8 +1021,78 @@ async fn a_dynamic_client_uses_its_registered_redirect() {
         discovery: discovery.into(),
         resource_parent: app_parent().into(),
         ..Default::default()
-    };
+    }
+}
 
+#[tokio::test]
+async fn callback_correlates_an_already_registered_dynamic_client_and_exact_redirect() {
+    let mut definition = definition();
+    definition.oauth.as_option_mut().unwrap().endpoints =
+        Some(catalog_v1::o_auth_profile::Endpoints::Discovered(Box::default()));
+    let release = release(definition);
+    let (digest, discovery) = discovery_snapshot(
+        serde_json::to_vec(&serde_json::json!({
+            "issuer": ISSUER,
+            "authorization_endpoint": AUTHORIZE,
+            "token_endpoint": format!("{ISSUER}/token"),
+            "code_challenge_methods_supported": ["S256"]
+        }))
+        .unwrap(),
+    );
+    let app = registered_app(&release, digest.clone(), discovery);
+    let mut callback_attempt = attempt(&release, &app, &capsule());
+    callback_attempt.request.as_option_mut().unwrap().discovery = attempts_v1::DiscoveryPin {
+        authorization_server_metadata_digest: digest.into(),
+        protected_resource_metadata_digest: Default::default(),
+    }
+    .into();
+    let routes = PinnedConsentRoutes::new(
+        FakeAuthority {
+            release: Some(release),
+            app: Some(app),
+        },
+        metadata(),
+    );
+    for returned in [None, Some("dynamic-client")] {
+        let origin = routes
+            .exchange_origin(&callback_attempt, returned)
+            .await
+            .expect("lookup")
+            .expect("origin");
+        assert_eq!(origin.host, "issuer.example.invalid");
+        assert_eq!(origin.port, 443);
+    }
+    for other in ["dynamic_agent_client", "other-client", "DYNAMIC-CLIENT"] {
+        assert!(
+            routes
+                .exchange_origin(&callback_attempt, Some(other))
+                .await
+                .expect("lookup")
+                .is_none()
+        );
+    }
+    callback_attempt
+        .request
+        .as_option_mut()
+        .unwrap()
+        .redirect_uri
+        .as_option_mut()
+        .unwrap()
+        .value = "https://other.example.invalid/callback".into();
+    assert!(
+        routes
+            .exchange_origin(&callback_attempt, Some("dynamic-client"))
+            .await
+            .expect("lookup")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn a_dynamic_client_uses_its_registered_redirect() {
+    let release = release(definition());
+    let (digest, discovery) = discovery_snapshot(br#"{"issuer":"https://issuer.example.invalid"}"#.to_vec());
+    let app = registered_app(&release, digest, discovery);
     let redirect = redirect_with(release, app, metadata(), RecordingSigner::new("state"))
         .await
         .expect("redirect");
@@ -1105,4 +1190,53 @@ async fn a_state_signer_failure_is_typed() {
     let error = adapter.redirect(&attempt, &capsule).await.expect_err("signer");
 
     assert!(matches!(error, ConsentRedirectError::StateSigning));
+}
+
+#[tokio::test]
+async fn callback_resolves_the_token_origin_only_from_the_committed_release() {
+    let mut definition = definition();
+    let oauth = definition.oauth.as_option_mut().expect("profile");
+    let Some(catalog_v1::o_auth_profile::Endpoints::Declared(endpoints)) = oauth.endpoints.as_mut() else {
+        panic!("declared endpoints");
+    };
+    endpoints.exchange_url = "https://exchange.example.invalid:9443/token".into();
+    definition.egress_hosts.push(EgressHost {
+        host: "exchange.example.invalid".into(),
+        port: 9443,
+    });
+    let release = release(definition);
+    let app = app(&release);
+    let mut attempt = attempt(&release, &app, &capsule());
+    let routes = PinnedConsentRoutes::new(
+        FakeAuthority {
+            release: Some(release),
+            app: Some(app),
+        },
+        metadata(),
+    );
+    let origin = routes
+        .exchange_origin(&attempt, Some("client"))
+        .await
+        .expect("lookup")
+        .expect("origin");
+    assert_eq!(origin.host, "exchange.example.invalid");
+    assert_eq!(origin.port, 9443);
+    attempt
+        .target
+        .as_option_mut()
+        .unwrap()
+        .connector_release
+        .as_option_mut()
+        .unwrap()
+        .definition_digest
+        .as_option_mut()
+        .unwrap()
+        .value[0] ^= 1;
+    assert!(
+        routes
+            .exchange_origin(&attempt, Some("client"))
+            .await
+            .expect("lookup")
+            .is_none()
+    );
 }

@@ -64,6 +64,7 @@ pub use execution::{
     TransportError, TransportLimits, VerifiedHttpInvocation, WorkloadConfirmationKeyError,
     WorkloadConfirmationKeyFuture, WorkloadConfirmationKeySource,
 };
+pub use execution::{MAX_NATIVE_RESPONSES_ERROR_BYTES, is_native_responses_content_type};
 pub use journal::{
     ClaimInvocation, DeciderJournal, FenceOwner, JetStreamRelayJournal, JournalError, RecordAcceptance,
     RecordSendIntent, RecordTerminal, RelayCommandError, RelayEvolveError, RelayInvocationEvent, RelayInvocationKey,

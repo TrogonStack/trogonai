@@ -236,6 +236,11 @@ where
             });
         }
 
+        if opened.earliest_refresh_at.is_some_and(|earliest| now < earliest) {
+            return Ok(RefreshSettlement::NotDispatched {
+                reason: PreDispatchRefusal::Unavailable,
+            });
+        }
         let profile = match self.profiles.profile(&material, &selected).await {
             Ok(profile) => profile,
             Err(error) => {
@@ -409,6 +414,7 @@ where
             token_type: "Bearer".to_owned(),
             access_expiry: tokens.access_expiry.clone(),
             refresh_token_expires_at,
+            earliest_refresh_at: tokens.earliest_refresh_at,
             granted_scope: tokens.granted_scope.clone(),
             issuer: profile.issuer.clone(),
             resource: profile.resource.clone(),

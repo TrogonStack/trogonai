@@ -383,6 +383,7 @@ async fn a_mapped_response_uses_exact_pointers_and_encodings() {
             fixed_parameters: Vec::new(),
             response: OAuthResponseSpec {
                 mapping: Some(mapping),
+                read_earliest_refresh_at: false,
                 omitted_access_expiry: AccessExpiryPolicy::Unknown,
                 scope_normalization: ScopeNormalization::Exact,
                 scope_separator: ScopeSeparator::Space,
@@ -421,6 +422,7 @@ async fn omitted_access_lifetime_uses_the_reviewed_policy() {
                 fixed_parameters: Vec::new(),
                 response: OAuthResponseSpec {
                     mapping: None,
+                    read_earliest_refresh_at: false,
                     omitted_access_expiry: policy,
                     scope_normalization: ScopeNormalization::Exact,
                     scope_separator: ScopeSeparator::Space,
