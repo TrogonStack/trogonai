@@ -62,19 +62,7 @@ pub struct HookRequest {
     pub call: Option<hook_request::Call>,
 }
 
-pub mod hook_request {
-    #[derive(Clone, PartialEq, prost::Oneof)]
-    pub enum Call {
-        #[prost(message, tag = "1")]
-        Authorize(super::UnsupportedRequest),
-        #[prost(message, tag = "2")]
-        PreReceive(super::PreReceiveRequest),
-        #[prost(message, tag = "3")]
-        PostReceive(super::PostReceiveRequest),
-        #[prost(message, tag = "4")]
-        VisibleRefs(super::UnsupportedRequest),
-    }
-}
+pub mod hook_request;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, prost::Enumeration)]
 #[repr(i32)]
@@ -112,15 +100,7 @@ pub struct HookResponse {
     pub answer: Option<hook_response::Answer>,
 }
 
-pub mod hook_response {
-    #[derive(Clone, PartialEq, prost::Oneof)]
-    pub enum Answer {
-        #[prost(message, tag = "2")]
-        PreReceive(super::PreReceiveResponse),
-        #[prost(message, tag = "3")]
-        PostReceive(super::PostReceiveResponse),
-    }
-}
+pub mod hook_response;
 
 #[cfg(test)]
 mod tests;

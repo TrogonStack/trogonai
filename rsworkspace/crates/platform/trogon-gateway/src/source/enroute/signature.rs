@@ -8,10 +8,7 @@ use subtle::ConstantTimeEq;
 
 use super::EnrouteEndpoint;
 use super::EnrouteHookKey;
-
-/// The only component list a hook may cover. A library verifies whatever list a request names,
-/// so a signature over fewer components would verify and leave the body or the target unbound.
-const COMPONENTS: &str = r#"("@method" "@authority" "@path" "content-digest")"#;
+use super::constants::COMPONENTS;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]

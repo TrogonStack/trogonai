@@ -4,6 +4,9 @@ use crate::credential_runtime_projection::{
     RuntimeCredentialRegistry, RuntimeCredentialResolver, RuntimeIntegrationProjection,
 };
 use crate::source::datadog::constants as datadog_constants;
+use crate::source::enroute::proto::hook_request::Call;
+use crate::source::enroute::proto::{HookRequest, ObjectId, PreReceiveRequest, RefCommand, RepoKey};
+use crate::source::enroute::test_support::{TEST_ENDPOINT_URL, TEST_KEY_ID, TEST_PUBLIC_KEY_PEM, sign};
 use crate::source::github::constants::{HEADER_DELIVERY, HEADER_EVENT, HEADER_SIGNATURE};
 use crate::source::gitlab::GitLabSigningToken;
 use crate::source::gitlab::constants as gitlab_constants;
@@ -22,6 +25,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use buffa::Message as _;
 use hmac::{KeyInit, Mac};
+use prost::Message as _;
 use sha2::Digest as _;
 use std::io::Write;
 use tower::ServiceExt;
@@ -1341,11 +1345,6 @@ api_secret = "{api_secret}"
 
 #[tokio::test]
 async fn enroute_hook_is_mounted_and_publishes_verified_pushes() {
-    use crate::source::enroute::proto::hook_request::Call;
-    use crate::source::enroute::proto::{HookRequest, ObjectId, PreReceiveRequest, RefCommand, RepoKey};
-    use crate::source::enroute::test_support::{TEST_ENDPOINT_URL, TEST_KEY_ID, TEST_PUBLIC_KEY_PEM, sign};
-    use prost::Message as _;
-
     let toml = format!(
         r#"
 [sources.enroute.integrations.acme-main.webhook]

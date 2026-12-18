@@ -23,6 +23,7 @@ use trogon_semconv::span::ENROUTE_HOOK;
 use trogon_std::time::EpochClock;
 use trogon_std::{NonZeroDuration, SystemClock};
 
+use super::constants::CONTENT_TYPE_PROTOBUF;
 use super::constants::{
     HEADER_CONTENT_DIGEST, HEADER_SIGNATURE, HEADER_SIGNATURE_INPUT, HTTP_BODY_SIZE_MAX, NATS_HEADER_CALL,
     NATS_HEADER_REPO, SUBJECT_REF_PROPOSED, SUBJECT_REF_UPDATED,
@@ -33,8 +34,6 @@ use super::proto::{
 };
 use super::signature::{self, SignedHeaders};
 use super::{EnrouteConfig, EnrouteEndpoint, EnrouteHookKey};
-
-const CONTENT_TYPE_PROTOBUF: &str = "application/x-protobuf";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HookKind {
@@ -99,7 +98,7 @@ struct ValidCommand<'a> {
 }
 
 #[derive(Debug, thiserror::Error)]
-enum InvalidHook {
+enum InvalidHookError {
     #[error("hook has no repository key")]
     MissingRepo,
     #[error("a command has no refname")]
@@ -115,16 +114,16 @@ fn non_empty_id(id: &Option<super::proto::ObjectId>) -> Option<&str> {
 fn validate<'a>(
     repo: &'a Option<RepoKey>,
     commands: &'a [RefCommand],
-) -> Result<(&'a str, Vec<ValidCommand<'a>>), InvalidHook> {
+) -> Result<(&'a str, Vec<ValidCommand<'a>>), InvalidHookError> {
     let repo = repo
         .as_ref()
         .map(|repo| repo.key.as_str())
         .filter(|key| !key.is_empty())
-        .ok_or(InvalidHook::MissingRepo)?;
+        .ok_or(InvalidHookError::MissingRepo)?;
     let mut valid = Vec::with_capacity(commands.len());
     for command in commands {
         if command.refname.is_empty() {
-            return Err(InvalidHook::MissingRefname);
+            return Err(InvalidHookError::MissingRefname);
         }
         let old = non_empty_id(&command.old_object_id);
         let new = non_empty_id(&command.new_object_id);
@@ -132,7 +131,7 @@ fn validate<'a>(
             (None, Some(_)) => Change::Created,
             (Some(_), Some(_)) => Change::Updated,
             (Some(_), None) => Change::Deleted,
-            (None, None) => return Err(InvalidHook::NoObjectIds(command.refname.clone())),
+            (None, None) => return Err(InvalidHookError::NoObjectIds(command.refname.clone())),
         };
         valid.push(ValidCommand {
             command,
