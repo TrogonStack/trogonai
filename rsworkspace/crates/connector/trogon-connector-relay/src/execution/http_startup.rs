@@ -32,7 +32,7 @@ use super::http_transport::{EgressPolicy, TransportError};
 use super::journaled_http::{
     AdmittedHttpBinding, HttpAdmissionError, HttpInvocationRevalidator, JournaledHttpExecutor,
 };
-use super::response_policy::{ResponsePolicy, ResponsePolicyError, requires_response_policy};
+use super::response_policy::{ResponsePolicy, ResponsePolicyError, validate_binding_policy};
 use super::{AcquisitionPort, BrokerOnlyAcquisition};
 use crate::journal::RelayJournal;
 
@@ -268,9 +268,6 @@ impl RelayStartupConfig {
                             .map_err(RelayStartupError::ResponsePolicy)?,
                     )
                 }
-                None if requires_response_policy(binding) => {
-                    return Err(RelayStartupError::ResponsePolicyRequired);
-                }
                 None => {
                     if registered.is_some() {
                         return Err(RelayStartupError::UnexpectedResponsePolicy);
@@ -278,6 +275,12 @@ impl RelayStartupConfig {
                     None
                 }
             };
+            validate_binding_policy(binding, profile.response_policy.as_option(), response_policy.as_ref()).map_err(
+                |error| match error {
+                    ResponsePolicyError::MissingPolicy => RelayStartupError::ResponsePolicyRequired,
+                    other => RelayStartupError::ResponsePolicy(other),
+                },
+            )?;
             let mut effect = HttpEffectBinding::new(binding.clone(), profile.clone());
             if let Some(response_policy) = response_policy {
                 effect = effect.with_response_policy(response_policy);
