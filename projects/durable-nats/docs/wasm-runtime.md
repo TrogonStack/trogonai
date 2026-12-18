@@ -228,7 +228,7 @@ tags. The digest gates live execution. The runtime tag provides
 and does not constrain replacement workers.
 
 - Before instantiating, the worker reads the root and compares its tag with the hash of the module it holds. A mismatch is refused with a transient error: the task is released without consuming a retry, so a worker that holds the right module can pick it up, and the journal is untouched. A failure to read the root for the check is also transient, so a resumed run is released for retry and never reported as a divergence. This is proven by the prototype.
-- A root without the tag is accepted, so runs started by other means still work. Whether that should instead be refused is an open question.
+- A root without the tag is accepted, so runs started by other means still work. Keep legacy roots on their original deployment until they finish. The local digest router admits only pinned roots.
 - Only the [offline debugger](how-to/replay-a-wasm-run.md) accepts a patch. The live worker has no pin override. The debugger checks the original hash, replays the original, and compares the patch only after a matching result, reproduced failure or pending wait.
 - The operator supplies the module store and selects the bytes for each worker. A version marker preserves a recorded branch choice within a guest. It cannot authorize a different digest for a pinned run.
 
@@ -321,13 +321,31 @@ and stops before the effect. A fresh worker reuses the retained batch and
 result. This test controls SDK delivery in process. Broker redelivery and
 lease races require separate evidence.
 
-## Open questions
+## Release policy for this prototype
 
-- Should a root without `workflow:module` be refused, and should the pin apply to child runs a guest starts?
-- Large HTTP bodies: responses over the cap are refused today. Should they instead go to an external store with the promise holding a reference?
-- Guest-visible resource errors: a guest cannot catch fuel or memory exhaustion today. Is a soft limit that lets the guest finish worth the nondeterminism risk?
-- How much fuel headroom do retained runs need across Wasmtime upgrades? Compare both debugger builds on the same histories, including runs close to exhaustion.
-- Module size and instantiation cost per resume: the compiled module is cached, but instantiate-and-replay time for long journals is not measured.
-- External promises are created with the longest timeout. Should a guest be able to give a deadline, or cancel a wait?
-- Children are addressed only to the task's own worker group. Targeting another group (`group/fn`) is not supported. Should the guest name a group, and how does the host validate it?
-- A worker that does not register a function ignores its task, so a task for a function no worker in the group registers is never run and never fails. Should the server or the SDK surface it?
+Use these constraints when qualifying the local deployment. They preserve the
+existing guest ABI. See the [rehearsal and measurements](wasm-release-evidence.md)
+for the tested limits.
+
+- Start new Wasm roots with a pin. Isolate older unpinned roots on their
+  original worker and retain its bytes. If the bytes cannot be identified,
+  stop routing that run and reconcile its effects before migration.
+- A function child can run different code from its caller. It keeps its
+  function, arguments and group, without inheriting the caller's module
+  digest. To run another independently pinned guest, start a separate pinned
+  root. Never repoint a pending run on the strength of a version marker.
+- Keep fuel and memory limits hard. Preserve recorded effects on rejection.
+  Qualify each runtime against retained histories at the same limits before
+  changing engines. A single passing boundary gives no universal fuel margin.
+- Keep HTTP responses bounded. After an oversized write response, look up
+  the provider receipt before any retry. Do not copy a large body to external
+  storage implicitly. HTTP arguments use sorted JSON keys. Replay also checks
+  the earlier method, URL and body order against the same request.
+- External waits use the existing promise deadline. Guests have no operation
+  to cancel a wait or choose its deadline. The first settlement wins, even
+  when a late reply arrives after worker replacement. Ending the root does
+  not undo a provider operation.
+- Keep remote children in the caller's group. Inspect the function, subject,
+  version and dispatch count in the observed `version_unavailable` reason
+  for a parked task. Check the deployment registry and live capacity before
+  diagnosing a missing handler. A pending task alone proves neither.
