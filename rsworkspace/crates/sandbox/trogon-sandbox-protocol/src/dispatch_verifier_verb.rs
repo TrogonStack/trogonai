@@ -19,8 +19,8 @@ use crate::constants::{AUTH_HEADER, CLOCK_SKEW, TRANSFER_HEADER};
 use crate::dispatch_envelope::{pointer_str, sha256_hex, unix};
 use crate::subjects::provider_token;
 use crate::{
-    DispatchAuthError, DispatchMalformedError, DispatchVerifier, EnforcementMode, SignedSubject, VerbScope,
-    VerifiedVerbScope, classify_subject,
+    DispatchAuthError, DispatchAuthRefusal, DispatchMalformedError, DispatchVerifier, EnforcementMode, SignedSubject,
+    VerbScope, VerifiedVerbScope, classify_subject,
 };
 
 fn json_error(error: serde_json::Error) -> DispatchAuthError {
@@ -316,6 +316,47 @@ impl DispatchVerifier {
             }
             Ok(()) => Ok(()),
         }
+    }
+
+    /// What a worker's subscription does with one received message: `Ok` to hand it to the worker, with its
+    /// verified scope if it was verified, `Err` to drop it, with the refusal to answer its sender with, `None` when
+    /// the worker stays silent (see [`answers_refusal`](Self::answers_refusal)).
+    pub(crate) fn screen_message(
+        &self,
+        subject: &str,
+        headers: Option<&HeaderMap>,
+        payload: &[u8],
+    ) -> Result<Option<VerifiedVerbScope>, Option<DispatchAuthRefusal>> {
+        self.admit_message_scope(subject, headers, payload).map_err(|error| {
+            self.answers_refusal(subject, headers)
+                .then(|| DispatchAuthRefusal::new(error.to_string()))
+        })
+    }
+
+    /// Whether this worker answers a refused request on `subject` with a refusal. Every worker for a provider hears
+    /// a per-lease verb, and the sender takes the first reply, so a worker that knows the request is addressed to
+    /// another worker stays silent: its refusal could otherwise win the race against the owner's real reply. It
+    /// knows this when it recorded the lease as dispatched to itself and the envelope names a different worker. The
+    /// envelope is read unverified, which is safe because it only decides whether a refused request gets an
+    /// answer.
+    fn answers_refusal(&self, subject: &str, headers: Option<&HeaderMap>) -> bool {
+        let Some(SignedSubject::LeaseVerb { lease }) = classify_subject(subject) else {
+            return true;
+        };
+        let Some(named) = headers
+            .and_then(|headers| headers.get(AUTH_HEADER))
+            .and_then(|value| serde_json::from_str::<DispatchAuth>(value.as_str()).ok())
+            .and_then(|auth| auth.worker_id)
+        else {
+            return true;
+        };
+        if let Some(held) = self.fence().dispatched_worker(&lease)
+            && held != named.as_str()
+        {
+            tracing::debug!(%lease, held, named = %named, "not answering a refused verb addressed to another worker");
+            return false;
+        }
+        true
     }
 
     /// Applies the enforcement mode to one received message. `Ok` means the message may be handled; `Err` is only
