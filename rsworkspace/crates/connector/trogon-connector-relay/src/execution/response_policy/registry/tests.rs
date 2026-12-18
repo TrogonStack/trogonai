@@ -111,3 +111,38 @@ fn required_host_accepts_only_its_own_reviewed_policy() {
     }
     assert!(EXAMPLES.validate_host("unlisted.example.invalid", None).is_ok());
 }
+
+#[test]
+fn registry_rejects_ambiguous_pins_and_unsupported_constraints() {
+    fn entry() -> Entry {
+        serde_json::from_str::<Vec<Entry>>(INDEX).unwrap().pop().unwrap()
+    }
+
+    assert!(Registry::load("[]").is_err());
+    let mut same_id = entry();
+    same_id.sha256 = [1; 32];
+    assert!(Registry::new(vec![entry(), same_id]).is_err());
+    let mut same_digest = entry();
+    same_digest.policy_id = "another-id";
+    assert!(Registry::new(vec![entry(), same_digest]).is_err());
+    for unsupported in [
+        Entry {
+            max_json_depth: MAX_JSON_DEPTH + 1,
+            ..entry()
+        },
+        Entry {
+            response_media_types: vec!["text/plain"],
+            ..entry()
+        },
+        Entry {
+            request_path: "/query?variant=2",
+            ..entry()
+        },
+        Entry {
+            required_host: "https://example.invalid",
+            ..entry()
+        },
+    ] {
+        assert!(Registry::new(vec![unsupported]).is_err());
+    }
+}
