@@ -596,6 +596,16 @@ impl ConnectorAuthorityConfig {
         ))
     }
 
+    pub(crate) async fn open_promotion_owners(
+        &self,
+        js: &Context,
+    ) -> Result<LiveTokenSetOwnerRegistry<KvLiveTokenSetOwnerStore>, ConnectorAuthoritiesError> {
+        open_live_token_set_owners(js, self.locations.live_token_set_owners_bucket.as_deref())
+            .await?
+            .map(|owners| *owners)
+            .ok_or(ConnectorAuthoritiesError::MissingLiveTokenSetOwners)
+    }
+
     pub(super) async fn open_custody_stage_store(
         &self,
         js: &Context,

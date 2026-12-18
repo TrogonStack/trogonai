@@ -116,6 +116,7 @@ mod broker_section_wire;
 pub mod broker_static_material;
 pub mod broker_token_envelope;
 pub mod capsule;
+pub mod chatgpt;
 mod config_command;
 mod config_dump;
 mod config_setting;

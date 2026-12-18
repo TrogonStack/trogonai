@@ -21,7 +21,8 @@ use super::directory::AttemptProjectDirectory;
 use super::state::CallbackStateAuthority;
 
 use super::constants::{
-    MAX_CODE_LEN, MAX_ERROR_LEN, MAX_ISSUER_LEN, MAX_QUERY_LEN, MAX_SESSION_COMPONENT_LEN, MAX_STATE_LEN,
+    MAX_CLIENT_ID_LEN, MAX_CODE_LEN, MAX_ERROR_LEN, MAX_ISSUER_LEN, MAX_QUERY_LEN, MAX_SESSION_COMPONENT_LEN,
+    MAX_STATE_LEN,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -98,6 +99,7 @@ pub struct CallbackQuery {
     pub code: Option<String>,
     pub provider_error: Option<String>,
     pub response_issuer: Option<String>,
+    pub response_client_id: Option<String>,
 }
 
 impl CallbackQuery {
@@ -109,12 +111,14 @@ impl CallbackQuery {
         let mut code = None;
         let mut provider_error = None;
         let mut response_issuer = None;
+        let mut response_client_id = None;
         for (name, value) in url::form_urlencoded::parse(raw_query.as_bytes()) {
             let slot = match name.as_ref() {
                 "state" => &mut state,
                 "code" => &mut code,
                 "error" => &mut provider_error,
                 "iss" => &mut response_issuer,
+                "client_id" => &mut response_client_id,
                 _ => return Err(CallbackQueryError::UnknownParameter),
             };
             if slot.is_some() {
@@ -133,7 +137,15 @@ impl CallbackQuery {
         {
             return Err(CallbackQueryError::Response);
         }
-        if code.is_some() && provider_error.is_some() {
+        if response_client_id.as_ref().is_some_and(|id| {
+            code.as_deref().is_none_or(str::is_empty)
+                || id.is_empty()
+                || id.len() > MAX_CLIENT_ID_LEN
+                || !id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'~' | b'-'))
+        }) || (code.is_some() && provider_error.is_some())
+        {
             return Err(CallbackQueryError::Response);
         }
         Ok(Self {
@@ -141,6 +153,7 @@ impl CallbackQuery {
             code: code.filter(|code| !code.is_empty()),
             provider_error: provider_error.filter(|error| !error.is_empty()),
             response_issuer: response_issuer.filter(|issuer| !issuer.is_empty()),
+            response_client_id,
         })
     }
 }
@@ -152,6 +165,10 @@ impl std::fmt::Debug for CallbackQuery {
             .field("code", &self.code.as_ref().map(|_| "<redacted>"))
             .field("provider_error", &self.provider_error.as_ref().map(|_| "<redacted>"))
             .field("response_issuer", &self.response_issuer)
+            .field(
+                "response_client_id",
+                &self.response_client_id.as_ref().map(|_| "<redacted>"),
+            )
             .finish()
     }
 }
@@ -348,6 +365,7 @@ where
             code: query.code,
             provider_error: query.provider_error,
             response_issuer: query.response_issuer,
+            response_client_id: query.response_client_id,
             browser_cookie: Some(cookie.value().to_owned()),
             session: session.into_callback(),
         };

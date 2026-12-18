@@ -58,6 +58,7 @@ pub struct CallbackRequest {
     pub code: Option<String>,
     pub provider_error: Option<String>,
     pub response_issuer: Option<String>,
+    pub response_client_id: Option<String>,
     pub browser_cookie: Option<String>,
     pub session: CallbackSession,
 }
@@ -70,6 +71,10 @@ impl std::fmt::Debug for CallbackRequest {
             .field("code", &self.code.as_ref().map(|_| "<redacted>"))
             .field("provider_error", &self.provider_error.as_ref().map(|_| "<redacted>"))
             .field("response_issuer", &self.response_issuer.as_ref().map(|_| "<redacted>"))
+            .field(
+                "response_client_id",
+                &self.response_client_id.as_ref().map(|_| "<redacted>"),
+            )
             .field("browser_cookie", &self.browser_cookie.as_ref().map(|_| "<redacted>"))
             .field("session", &self.session)
             .finish()
@@ -118,13 +123,15 @@ pub trait CallbackBindings {
 }
 
 /// Resolves the token endpoint origin from the attempt's pinned release or
-/// discovery snapshot. It never performs a fresh discovery fetch.
+/// discovery snapshot. It never performs a fresh discovery fetch. A response
+/// client ID must exactly match the client pinned by the attempt.
 pub trait CallbackExchangeRoutes {
     type Error: std::error::Error + Send + Sync + 'static;
 
     fn exchange_origin(
         &self,
         attempt: &state_v1::AuthorizationAttempt,
+        response_client_id: Option<&str>,
     ) -> impl Future<Output = Result<Option<attempts_v1::ExchangeOrigin>, Self::Error>> + Send;
 }
 
@@ -407,6 +414,23 @@ where
                 DecisionError::Evolve(error) => Err(CallbackError::Internal(error.to_string())),
             };
         }
+        let exchange_origin =
+            if request.code.as_deref().is_some_and(|code| !code.is_empty()) && request.provider_error.is_none() {
+                let Some(origin) = self
+                    .routes
+                    .exchange_origin(attempt, request.response_client_id.as_deref())
+                    .await
+                    .map_err(|error| CallbackError::Unavailable(error.to_string()))?
+                else {
+                    return Ok(CallbackReply::Neutral);
+                };
+                Some(origin)
+            } else {
+                None
+            };
+        if self.is_expired(attempt) {
+            return Ok(CallbackReply::Neutral);
+        }
         // A recovered append can authorize only the handler that attempted it.
         let claim_id = CommandId::new(uuid::Uuid::new_v4());
         let claimed_revision = match self
@@ -448,7 +472,7 @@ where
                 )
                 .await;
         }
-        let Some(code) = request.code.as_deref().filter(|code| !code.is_empty()) else {
+        let (Some(code), Some(exchange_origin)) = (request.code.as_deref(), exchange_origin) else {
             return self
                 .fail_claimed(
                     &verified.attempt_id,
@@ -461,23 +485,6 @@ where
                 .await;
         };
 
-        let Some(exchange_origin) = self
-            .routes
-            .exchange_origin(attempt)
-            .await
-            .map_err(|error| CallbackError::Unavailable(error.to_string()))?
-        else {
-            return self
-                .fail_claimed(
-                    &verified.attempt_id,
-                    &connection_id,
-                    attempts_v1::AuthorizationFailureReason::ExchangeInputLost,
-                    None,
-                    claimed_revision,
-                    &request.delivery_id,
-                )
-                .await;
-        };
         let start = attempts_v1::StartCodeExchange {
             attempt_id: verified.attempt_id.clone().into(),
             exchange_origin: exchange_origin.into(),

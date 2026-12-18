@@ -265,6 +265,7 @@ fn plaintext(generation: u64, operation: &str, fence: u64, scopes: &[&str]) -> T
             evidence: Some(Evidence::Unknown(Box::default())),
         },
         refresh_token_expires_at: None,
+        earliest_refresh_at: None,
         granted_scope: Some(scopes.iter().map(|scope| (*scope).to_owned()).collect()),
         issuer: "https://issuer.example".to_owned(),
         resource: Some("https://mcp.example".to_owned()),

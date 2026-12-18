@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+#MISE description="Delete only the stopped provider demo data after preserving its public registrations"
+set -euo pipefail
+
+cd "$MISE_PROJECT_ROOT"
+demo=devops/docker/compose/provider-demo
+compose=(docker compose -f "$demo/compose.yaml" --profile worker)
+if [[ $# -ne 1 || "$1" != "--delete-data" ]]; then
+  echo 'This removes local demo grants and history. Use mise run provider-demo:reset -- --delete-data to confirm.' >&2
+  exit 2
+fi
+"${compose[@]}" down
+# Fail closed if the saved installation cannot be read.
+node "$demo/prepare.mjs" --save-registrations
+exec "${compose[@]}" down --volumes
