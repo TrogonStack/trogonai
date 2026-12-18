@@ -247,9 +247,17 @@ pub struct SessionMenuProjection<'a> {
     pub now_ms: i64,
     /// Why the last resume attempt failed, when one did.
     pub selection_failure: Option<ResumeFailure>,
+    /// Whether the selected session is being opened.
+    pub resuming: bool,
 }
 
 impl<'a> SessionMenuProjection<'a> {
+    /// Whether a row beside the selection says how the last choice went.
+    #[must_use]
+    pub const fn has_selection_feedback(self) -> bool {
+        self.resuming || self.selection_failure.is_some()
+    }
+
     /// Number of sessions matching the query.
     #[must_use]
     pub fn filtered_item_count(self) -> usize {

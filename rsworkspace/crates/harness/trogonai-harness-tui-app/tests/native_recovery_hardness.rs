@@ -84,6 +84,10 @@ fn until_large_output(terminal: &pty_harness::AcceptancePty, needle: &str) -> Ve
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn an_eighteen_mebibyte_listing_cannot_poison_later_native_turns_or_resume() {
     const TEST: &str = "an_eighteen_mebibyte_listing_cannot_poison_later_native_turns_or_resume";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -210,6 +214,10 @@ pathlib.Path("listing-produced.bytes").write_text(str(total))'"#
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn rejected_input_is_not_reflushed_by_reopen_or_explicit_pending_queue_resume() {
     const TEST: &str = "rejected_input_is_not_reflushed_by_reopen_or_explicit_pending_queue_resume";
     const POISON: &str = "PERMANENTLY_REJECTED_FIXTURE_INPUT";
@@ -364,6 +372,10 @@ fn seed_large_conversation(profile: &Profile, session: &str) -> String {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_native_resume_from_a_ten_mebibyte_log_accepts_a_new_turn() {
     const TEST: &str = "a_native_resume_from_a_ten_mebibyte_log_accepts_a_new_turn";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -438,6 +450,10 @@ fn a_native_resume_from_a_ten_mebibyte_log_accepts_a_new_turn() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_resume_refused_for_a_recovery_record_from_a_newer_log_says_so_and_leaves_the_session() {
     const TEST: &str = "a_resume_refused_for_a_recovery_record_from_a_newer_log_says_so_and_leaves_the_session";
     if pty_harness::acceptance_child_or_skip(TEST) {

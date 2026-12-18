@@ -27,6 +27,8 @@ enum SignalReply {
 }
 
 struct RemoteExecution {
+    /// Whether the checkpoint probe's namespace checks run, each in a different network namespace.
+    probe_passes: AtomicBool,
     running: AtomicBool,
     started: Notify,
     hold_start: AtomicBool,
@@ -87,6 +89,7 @@ impl DockerApi {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let endpoint = format!("http://{}", listener.local_addr()?);
         let remote = Arc::new(RemoteExecution {
+            probe_passes: AtomicBool::new(false),
             running: AtomicBool::new(false),
             started: Notify::new(),
             hold_start: AtomicBool::new(false),
@@ -336,11 +339,41 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
         json_reply(&mut stream, "200 OK", serde_json::json!({})).await
     } else if path.ends_with("/info") {
         json_reply(&mut stream, "200 OK", serde_json::json!({"ExperimentalBuild":true})).await
-    } else if path.ends_with("/containers/probe-source/exec") {
+    } else if path.ends_with("/containers/probe-source/exec") || path.ends_with("/containers/probe-restored/exec") {
+        if remote.probe_passes.load(Ordering::SeqCst) {
+            let id = if path.contains("probe-source") {
+                "probe-source-ns"
+            } else {
+                "probe-restored-ns"
+            };
+            json_reply(&mut stream, "201 Created", serde_json::json!({"Id":id})).await
+        } else {
+            json_reply(
+                &mut stream,
+                "503 Service Unavailable",
+                serde_json::json!({"message":"probe exec unavailable"}),
+            )
+            .await
+        }
+    } else if path.ends_with("/exec/probe-source-ns/start") || path.ends_with("/exec/probe-restored-ns/start") {
+        let namespace: &[u8] = if path.contains("probe-source") {
+            b"net:[1]\n"
+        } else {
+            b"net:[2]\n"
+        };
+        stream
+            .write_all(b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+            .await?;
+        let mut frame = vec![1, 0, 0, 0];
+        frame.extend_from_slice(&u32::try_from(namespace.len())?.to_be_bytes());
+        frame.extend_from_slice(namespace);
+        stream.write_all(&frame).await?;
+        Ok(())
+    } else if path.ends_with("/exec/probe-source-ns/json") || path.ends_with("/exec/probe-restored-ns/json") {
         json_reply(
             &mut stream,
-            "503 Service Unavailable",
-            serde_json::json!({"message":"probe exec unavailable"}),
+            "200 OK",
+            serde_json::json!({"ID":"probe", "Running":false, "ExitCode":0}),
         )
         .await
     } else if path.ends_with("/containers/sidecar-fixture/json") {

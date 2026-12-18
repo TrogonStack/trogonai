@@ -55,6 +55,7 @@ use crate::capsule::{CapsuleRegistryError, CapsuleServiceRegistry};
 use crate::oauth_state::{OAuthStateAudience, OAuthStateClaims};
 use crate::provider_app_client_authentication::UnavailableCodeExchangeAuthenticationContext;
 use crate::provider_grants::{ProviderGrantEffects, ReqwestProviderHttp};
+use crate::stage_custody::material_adapter::StageMetadata as _;
 use crate::stage_custody::{
     PromotedStageMaterial, StageAuthority, StageCaller, StageError, StageMaterial, StageMaterialAdapterError,
     StageMaterialPromotion, StageMethod, StageWriteContextSource, StagedStoreAssignmentSource,
@@ -480,9 +481,6 @@ material_file = "/fixture/account-identity.key"
     };
     verify_native_exchange_route(&startup, tenant.clone(), other.clone(), parent.clone(), broker_key).await;
     verify_native_identity_route(&startup, &history, &tenant, other, &parent).await;
-    let verify = verify_configured_custody(&startup, &server, &history, &tenant, &parent);
-    let verify = Box::pin(verify);
-    verify.await;
     let method = StageMethod::GetStagedTokenBundle;
     let subject = format!(
         "{tenant}.secrets.v1.service.connector-control.SecretExchangeService.{}",
@@ -497,6 +495,10 @@ material_file = "/fixture/account-identity.key"
         .into(),
     };
     assert!(matches!(stage.admit(&caller, &attempt).await, Err(StageError::Denied)));
+    Box::pin(verify_configured_custody(
+        &startup, &server, &history, &tenant, &parent, &caller, &attempt,
+    ))
+    .await;
     Box::pin(verify_attempt_bound_stage_context(
         &startup, tenant, parent, &caller, &attempt,
     ))
@@ -576,7 +578,10 @@ async fn verify_configured_custody(
     js: &jetstream::Context,
     tenant: &TenantAccount,
     parent: &ProjectResourceParent,
+    caller: &StageCaller,
+    attempt: &AuthorizationAttemptRef,
 ) {
+    #[derive(Clone)]
     struct DeniedMaterial;
 
     impl StageMaterial for DeniedMaterial {
@@ -607,6 +612,11 @@ async fn verify_configured_custody(
     );
     let opening = Box::pin(opening);
     let custody = opening.await.unwrap();
+    let lifecycle = custody.exchange_stage().unwrap();
+    assert!(matches!(
+        lifecycle.staged_metadata(caller, attempt).await,
+        Err(StageError::Denied)
+    ));
     let stop = CancellationToken::new();
     let (ready, started) = oneshot::channel();
     let serving = tokio::spawn(custody.serve_with_ready(

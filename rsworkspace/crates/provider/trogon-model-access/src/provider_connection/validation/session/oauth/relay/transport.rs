@@ -1,10 +1,13 @@
 use futures_util::{StreamExt, stream};
-use trogon_connector_relay::{RelayFetchResponse, RelayTransport, SignedRelayRequest};
+use reqwest::header::{HeaderMap, HeaderValue};
+use trogon_connector_relay::{
+    RelayFetchResponse, RelayTransport, SignedRelayRequest, TransportLimits, is_native_responses_content_type,
+};
 use trogonai_harness_contracts::provider::ProviderError;
 use trogonai_harness_host::http::HttpError;
 
-use super::RelayError;
 use super::constants::MAX_RESPONSE_BYTES;
+use super::{NativeReply, RelayError};
 
 #[derive(Clone)]
 pub(super) struct OneShotHttps(reqwest::Client);
@@ -76,26 +79,77 @@ impl RelayTransport for OneShotHttps {
     }
 }
 
-fn valid_stream_headers(headers: &reqwest::header::HeaderMap) -> bool {
-    let exact = |name: &'static str, expected: &[u8]| {
-        let mut values = headers.get_all(name).iter();
-        values
-            .next()
-            .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(expected))
-            && values.next().is_none()
-    };
-    exact("trogon-connection-response", b"upstream")
-        && exact("content-type", b"text/event-stream")
+fn single<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a HeaderValue> {
+    let mut values = headers.get_all(name).iter();
+    let value = values.next()?;
+    values.next().is_none().then_some(value)
+}
+
+fn confirmed(headers: &HeaderMap) -> bool {
+    single(headers, "trogon-connection-response").is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"upstream"))
+        && !["content-encoding", "trailer", "trogon-connection-failure"]
+            .iter()
+            .any(|name| headers.contains_key(*name))
+}
+
+fn valid_stream_headers(headers: &HeaderMap) -> bool {
+    confirmed(headers)
+        && single(headers, "content-type").is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"text/event-stream"))
         // Only the relay's final zero chunk confirms its journal write.
-        && exact("transfer-encoding", b"chunked")
-        && !["content-length", "content-encoding", "trailer", "trogon-connection-failure"]
-            .iter().any(|name| headers.contains_key(*name))
+        && single(headers, "transfer-encoding").is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"chunked"))
+        && !headers.contains_key("content-length")
 }
 
 impl super::StreamTransport for OneShotHttps {
     async fn open_stream(&self, request: SignedRelayRequest) -> Result<super::ResponseBody, RelayError> {
         stream_body(self.post(request).await?)
     }
+
+    async fn open_responses(&self, request: SignedRelayRequest) -> Result<NativeReply, RelayError> {
+        let reply = self.post(request).await?;
+        if reply.headers().contains_key("transfer-encoding") {
+            return stream_body(reply).map(NativeReply::Stream);
+        }
+        finite_responses(reply).await
+    }
+}
+
+async fn finite_responses(mut reply: reqwest::Response) -> Result<NativeReply, RelayError> {
+    let status = reply.status();
+    let headers = reply.headers();
+    if !confirmed(headers) || headers.contains_key("transfer-encoding") {
+        return Err(RelayError::Response);
+    }
+    let limit = match status.as_u16() {
+        200 => TransportLimits::platform().max_response_content,
+        400..=599 => trogon_connector_relay::MAX_NATIVE_RESPONSES_ERROR_BYTES,
+        _ => return Err(RelayError::Response),
+    };
+    let content_type = single(headers, "content-type")
+        .filter(|value| value.to_str().is_ok_and(is_native_responses_content_type))
+        .ok_or(RelayError::Response)?
+        .clone();
+    let length = single(headers, "content-length")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| value.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|length| *length <= limit)
+        .ok_or(RelayError::Response)?;
+    let mut body = Vec::with_capacity(length);
+    while let Some(chunk) = reply.chunk().await.map_err(|_| RelayError::OutcomeUnknown)? {
+        if chunk.len() > length - body.len() {
+            return Err(RelayError::Response);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    if body.len() != length {
+        return Err(RelayError::OutcomeUnknown);
+    }
+    Ok(NativeReply::Finite {
+        status,
+        content_type,
+        body,
+    })
 }
 
 fn stream_body(reply: reqwest::Response) -> Result<super::ResponseBody, RelayError> {

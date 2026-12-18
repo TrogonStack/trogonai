@@ -8,7 +8,9 @@ Its name is retained for deployment compatibility. The separate
 events only and has no role in provider enrollment, validation or inference.
 
 The default `trogon-provider-gateway` listener serves operational endpoints. For a managed
-personal account, [run the standalone LLM Gateway](#run-the-standalone-llm-gateway). For Claude Code
+personal account, [run the standalone LLM Gateway](#run-the-standalone-llm-gateway).
+For the Compose demo, [run Codex CLI through the local LLM Gateway](#run-codex-cli-through-the-local-llm-gateway).
+For Claude Code
 on your own computer, see [Route Claude CLI through Model Access](#route-claude-cli-through-model-access).
 The `model-request` command
 runs one operator-scoped OpenAI Responses stream through an active Provider
@@ -67,23 +69,91 @@ inference and management paths return `404`.
 ## Run the standalone LLM Gateway
 
 Use `trogonai-llm-gateway serve` to serve one managed personal account on IPv4 loopback.
-The client sends native Messages requests to the gateway. The gateway signs
-each request for the Connector relay. The relay requests credentials from
-the broker and sends the request to the approved provider. No Harness, agent
-Session, or Claude CLI process is needed to run the gateway.
+The client sends native Messages or streaming Responses requests to the gateway.
+The gateway signs each request for the Connector relay. The relay obtains
+credentials from the broker and sends the request to the approved provider.
+The gateway runs independently of the Harness, agent Session and Claude CLI.
 
 ### Test locally without a provider account
 
 From the repository root, run the process test to start the gateway with
 temporary TLS NATS history and a simulated HTTPS relay. The test checks
-client authentication, native streaming, token counts and shutdown after
-account disconnect. It shuts down its local services when it finishes.
+client authentication, native streaming, token counts, Responses grant
+recovery on restart and shutdown after account disconnect. It shuts down
+its local services when it finishes.
 It makes no provider calls and does not exercise the deployed OAuth broker.
 
 ```sh
 mise exec -- bazel test --test_output=errors --test_arg=standalone_binary \
   //rsworkspace/crates/provider/trogon-provider-gateway:trogon-provider-gateway_process_test
 ```
+
+### Check Console recovery on this computer
+
+Start Docker and install the web dependencies, OpenBao (`bao`) and
+`mkcert` with a trusted local CA. Run this from the repository root.
+
+```sh
+mise run check:provider-console
+```
+
+The check builds the Console in a temporary directory. It uses separate
+loopback ports and leaves any existing Console running. A local OAuth
+issuer assigns the first client ID, verifies PKCE and signs the account
+identity. Secrets checks the signature, issuer, audience and nonce before
+pinning the client and subject. Only the initiating Console session can
+redeem the loopback receipt. The check rejects missing or conflicting
+registration choices, a reconnect without a saved registration and a
+request for a different account before redirecting the browser.
+
+The same grant enters the credential broker through a local promotion
+fixture. OpenBao holds the sealed credentials. JetStream records the
+connection and credential history. The Connector relay obtains a fresh
+credential from the broker for model discovery. A test upstream verifies
+the rotated credential on discovery and on prompts through the standalone
+gateway. The check restarts the Console, gateway and broker with the stores
+running. It requires a fresh Console login and checks that there was one
+provider exchange and one refresh across both sessions. It also checks
+owner isolation and disconnect. A separate broker regression checks
+recovery and withdrawal.
+
+#### Check a real ChatGPT account
+
+On a single-user development machine, run the following command and
+approve the browser prompt with your Personal ChatGPT account. On macOS
+the check opens the page. On other platforms open the local URL printed
+by the command within five minutes.
+
+```sh
+TROGONAI_LIVE_CHATGPT=discovery mise run check:provider-console
+```
+
+This opt-in check uses the existing deployment settings and defaults to
+Personal. For Work, run
+`TROGONAI_CHATGPT_SLOT=work TROGONAI_LIVE_CHATGPT=discovery mise run check:provider-console`.
+Each account has its own registration. If OpenAI reports
+`3p_login_workspace_scope_denied`, confirm you selected the account that
+owns the saved registration. [OpenAI binds it to the original workspace](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions).
+A different workspace needs its own registration. The approval page names
+the selected account and says whether approving creates a new registration.
+The check never switches accounts or replaces a saved registration.
+If the browser stays on a provider error page, the check times out after
+about five minutes. Only a returned OAuth error can confirm a workspace
+denial to the Console.
+
+The check reuses the selected registration where available. It reads only
+registration metadata from the local installation. It saves a new registration
+only after identity verification. The browser grants fresh access directly to
+the disposable backend. Its relay grant allows only
+`GET https://api.openai.com/v1/models`.
+The live check sends no prompt and does not force a refresh.
+
+Both checks use temporary tenant and project authorities, an in-memory
+relay journal and local services. The live page creates a one-time local
+test owner. The checks remove temporary custody and connection data on
+exit. A saved registration and any provider-side consent remain. Hosted
+Console deployments still need their configured identity and permission
+services.
 
 ### Prepare the deployment
 
@@ -108,6 +178,11 @@ mise exec -- bazel test --test_output=errors --test_arg=standalone_binary \
   (at most 300 seconds). Grant writing belongs to the control service.
 - Start the broker with `SecretsService::run_with_gateway_stored_oauth`,
   live personal project access, and configured custody and refresh inputs.
+  For a registered public client, a deployment host can instead run
+  `SecretsService::run_with_gateway_public_oauth` to serve protected code
+  exchange and refresh together. Supply the live project authority,
+  stage promotion context and identity probe sealer. For custom exchange
+  adapters use `SecretsService::run_with_gateway_stored_oauth_and_exchange`.
   The default Secrets binary lacks those deployment adapters. The gateway
   cannot enroll an account or refresh OAuth on its own.
 - Configure authenticated TLS access to the tenant's NATS deployment with
@@ -157,6 +232,11 @@ app_prefix = "apps"
 connection_prefix = "connections"
 ```
 
+For a [Responses client](../trogon-model-access/README.md#serve-local-responses-clients),
+set `protocol = "responses"` under `[account]`, replace `model` with the
+approved Responses model ID and allow only `POST /v1/responses` in the
+grant. Omitting `protocol` selects Messages.
+
 For a private relay CA, set `account.relay_ca_pem` to its PEM certificate.
 This replaces public trust roots for the relay connection only.
 
@@ -177,7 +257,7 @@ the telemetry service name `trogonai-llm-gateway`. Start only one per port.
 
 Once the listener starts, point the client at `http://127.0.0.1:8319` and
 use the local bearer. Follow the [native request contract](../trogon-model-access/README.md#native-passthrough)
-for streaming, JSON and token counts. No account headers are required.
+for Messages streaming, JSON and token counts. Responses requires streaming.
 `HEAD /api/hello` checks the local listener only. The first authenticated
 request exercises the relay, broker and provider.
 
@@ -187,6 +267,655 @@ when the local bearer expires or authority is withdrawn or unavailable.
 A changed connection revision or grant requires a fresh approved selection.
 Renewing only the grant expiry lets the next request use the new deadline.
 The gateway never automatically retries an interrupted request.
+
+### Check the listener in the local Console
+
+From the repository root, start the Console development server on the
+gateway machine.
+
+```sh
+cd tsworkspace/apps/console
+mise exec -- pnpm exec vite dev --host 127.0.0.1 --port 3017 --strictPort
+```
+
+Open [the local dashboard](http://127.0.0.1:3017/). The Console checks
+`HEAD /api/hello` on `127.0.0.1:8319` every 10 seconds while the page is
+visible. If the gateway uses another port, set `TROGONAI_LLM_GATEWAY_PORT`
+to that port before starting the Console. A reachable listener returned
+HTTP 204. This check sends no credentials and makes no model calls.
+
+Select **Connect account** to open personal OAuth. Set
+`VITE_PROVIDER_CONSOLE_ORIGIN` to the HTTPS origin of your
+[signed-in Console](#connect-signed-in-provider-settings) before starting
+Vite to go there directly. Otherwise select **Use an existing Console**
+and enter its HTTPS origin. The dashboard sends no account details to Vite.
+The [Console demo](http://127.0.0.1:3017/providers) uses sample data.
+
+### Run the provider demo with Docker Compose
+
+Start Docker with Compose v2.17 or newer. Install the workspace's Node dependencies
+and set up a trusted `mkcert` development CA. Use a trusted, single-user computer.
+From the repository root, run
+
+```sh
+mise run provider-demo:up
+```
+
+Open [Provider Settings](https://localhost:8444/provider-settings?view=personal)
+in the same browser profile each time. On macOS, `mise run provider-demo:open`
+uses the saved Chrome profile for this deployment. Startup leaves the browser
+closed and makes no provider requests. The first image build can take several minutes.
+
+The [Compose stack](../../../../devops/docker/compose/provider-demo/compose.yaml)
+runs the HTTPS Console, Rust backend and a private SPIRE installation in
+separate containers. The backend hosts Connections, Secrets, the credential
+broker and the Connector Relay. It uses one local owner and project.
+**Send test prompt** starts the same authenticated loopback listener used by
+[`trogonai-llm-gateway serve`](#run-the-standalone-llm-gateway) inside the
+backend. It pins the selected account, revision and model and sends a native
+`POST /v1/responses` to that listener. The LLM Gateway signs the request for
+the Connector Relay. Only the relay uses the provider credential. The backend
+keeps the gateway port and client credential private. No separate command is
+needed. **Check connection** reads the model list through a separate grant
+and never starts inference.
+
+The web process uses a private Unix socket. Docker publishes the Console and
+the Personal and Work callback ports on host loopback only. The defaults are
+8444, 18445 and 18446. To change them, set `TROGONAI_LOCAL_CONSOLE_PORT`,
+`PROVIDER_PERSONAL_CALLBACK_PORT` and `PROVIDER_WORK_CALLBACK_PORT` before
+starting. Keep the same Console origin when resuming an active account.
+
+OpenBao and JetStream use named volumes. A separate JetStream server holds
+restore fences. The local bootstrap can unseal OpenBao unattended, so anyone
+with Docker administrator access can also access demo credentials. Keep this
+stack off shared or production machines. The Console stores public registration
+metadata and a TLS leaf in its own volume. The Chrome profile and the development
+CA private key stay on the host.
+
+### Use a saved ChatGPT connection from a local service
+
+Connect the account once in Provider Settings. An authorized worker can use
+the saved connection with the Console stopped, after the browser session
+expires and after the backend restarts. Workers start with no access.
+
+From the repository root, give the agent `worker-a` permission to list models
+on the current Personal connection. Each assignment replaces that agent's
+previous assignment. The example runs the Compose service `worker` as
+`worker-a` and prints the HTTP status without sending a prompt.
+
+```sh
+mise run provider-demo:service worker-a personal models
+mise exec -- docker compose \
+  -f devops/docker/compose/provider-demo/compose.yaml \
+  run --rm --no-deps -T worker <<'JS'
+import { get } from 'node:http';
+import { identity } from '/app/identity.mjs';
+const socketPath = '/run/trogonai-services/gateway.sock';
+const headers = { Authorization: 'Bearer ' + (await identity()) };
+get({ socketPath, path: '/v1/models', headers }, res => {
+  console.log(res.statusCode);
+  res.resume();
+  if (res.statusCode !== 200) process.exitCode = 1;
+});
+JS
+```
+
+For a separate agent, use `worker-b` or `worker-c` in both commands. Each has
+its own SPIFFE identity and permissions. Reassign old numeric UID grants by
+agent name. The backend ignores the old assignments.
+
+For streaming, replace `MODEL_ID` with the exact model the agent may use.
+Choose `responses` for inference alone or `both` to also allow discovery.
+The second command sends one request that can count toward your plan.
+
+```sh
+mise run provider-demo:service worker-a personal responses MODEL_ID
+mise run provider-demo:responses worker-a <<'JSON'
+{
+  "model": "MODEL_ID",
+  "stream": true,
+  "store": false,
+  "input": [{"role": "user", "content": [{"type": "input_text", "text": "Say hello."}]}]
+}
+JSON
+```
+
+The task reads native Responses JSON from standard input. It obtains the
+worker identity inside Compose, generates an idempotency key and writes the
+original server-sent events to standard output. Use
+`mise run provider-demo:responses worker-a UUID < request.json` to supply
+your own key. Keep standard output out of shared logs. A successful command
+means the stream was delivered. Check for `response.completed` and a clean
+end of stream before treating the answer as complete. A provider error,
+an incomplete response or a dropped connection can follow a text delta.
+
+To integrate a service, send `POST /v1/responses` over the same socket. Obtain the
+`Authorization` header with `identity()` for each request. Include
+`Content-Type: application/json`, `stream: true`, the assigned model and a
+fresh lowercase, hyphenated UUID in `Idempotency-Key`. Read the response as
+server-sent events. The backend reserves the key for that worker and connection
+for 24 hours before starting inference. A duplicate returns HTTP 409, including
+after restart. It never replays a saved answer. If delivery is uncertain,
+inspect the event ledger before submitting a new request.
+
+For an approved native Responses stream, the relay also recognizes a complete
+Responses event within the first 64 KiB of an HTTP 200 reply with a missing
+media type, `application/octet-stream` or `text/plain`. It then forwards the
+original bytes as `text/event-stream`. Other accepted generic replies keep
+their finite response handling and full credential check.
+
+To remove access, run `mise run provider-demo:service worker-a off`.
+Disconnecting the account blocks all workers on the next request. Reconnecting
+creates a new connection and requires a fresh assignment, even in the same slot.
+
+### Run Codex CLI through the local LLM Gateway
+
+Start the Compose demo and connect ChatGPT once in Provider Settings. Install
+Codex CLI on the host. From the repository root, assign an unused worker to
+the saved account and launch Codex with the same model. Replace
+`gpt-6.3-astra` with an exact model from **Check connection** if needed.
+Assigning the worker replaces its previous permissions.
+
+```sh
+mise run provider-demo:service worker-a personal responses gpt-6.3-astra
+mise run provider-demo:codex worker-a gpt-6.3-astra
+```
+
+To select a different working directory, append `-- -C /path/to/project` to
+the launch command. For a single read-only turn, run the following command
+instead of starting the interactive session. It uses your plan and sends
+the current project's Codex instructions and context along with the prompt.
+
+```sh
+mise run provider-demo:codex worker-a gpt-6.3-astra -- exec --ephemeral --sandbox read-only "Reply with gateway-ok"
+mise run provider-demo:traces
+```
+
+Look for a worker's `POST /v1/responses` and a completed `chat` client span.
+When Codex exits, the launcher prints a lookup command for the last request
+if the gateway returned a trace reference. HTTP 403 means the worker lacks
+access to this connection or model. When finished, remove the
+assignment. It persists across CLI exits and backend restarts.
+
+```sh
+mise run provider-demo:service worker-a off
+```
+
+The launcher uses a temporary Codex home and an authenticated IPv4 loopback
+address for the [Codex custom provider](https://learn.chatgpt.com/docs/config-file/config-advanced#custom-model-providers).
+The Console port serves the UI. Only the worker has access to the gateway
+socket. Each native `POST /v1/responses` starts a worker and streams the
+original response. The launcher disables automatic retries and uses the
+same request key for byte-identical submissions during one launch.
+
+Your usual Codex settings and sign-in stay untouched. The launcher deletes
+the temporary home and its session history on exit. It supports HTTP
+Responses streaming with a 256 KiB request limit. WebSockets, web search
+and remote compaction are outside this demo.
+
+### How the demo authorizes a worker
+
+SPIRE checks each process against its registered Unix user and group in
+the demo's private PID namespace. The worker obtains a signed, short-lived
+JWT-SVID from the SPIFFE Workload API. The gateway checks its signature,
+expiry, audience and registered agent identity. The gateway removes the
+worker's token before dispatch and uses its own signed identity for
+Connector Control.
+
+TrogonAI checks the agent's current connection permission against the saved
+account, owner, deployment and requested operation. For inference it also
+checks the agent's model ceiling. A model ceiling restricts which model the
+agent may call and cannot grant access to an account. JetStream preserves
+these policies across restarts. SPIRE creates a new signing key when its
+container restarts, so workers should always use the current Workload API.
+
+The worker and gateway have separate permissions. The gateway obtains an
+operation-specific grant from Connector Control. Before releasing a credential,
+the broker rechecks the grant, current delegation, provider connection and
+egress permission for the exact host and port. ChatGPT also requires a
+matching account claim derived from the verified sign-in using OpenBao.
+OpenRouter only supports key verification in this demo.
+
+The platform `AUDIT` stream records the agent and decision. An allow must
+be stored before dispatch. It includes the connection permission revision
+and a shortened hash of the connection ID. An unauthenticated request gets
+no agent attribution. These deployment-wide decisions stay separate from
+the account ledger.
+
+The demo trusts the local Docker administrator to manage worker registrations
+and owner actions. Keep it on a single-user machine. Workers need neither
+the browser session nor the provider credential.
+
+### When the demo renews access
+
+The gateway requests permission for an operation only when it needs to list
+models, check a key or send a prompt. Each permission lasts up to five minutes.
+The gateway reuses it across requests. If a request arrives with 30 seconds or
+less remaining (60 seconds for a prompt), the gateway extends that permission
+within the backend executor's lifetime. After expiry, the next authorized
+request gets a new permission for that operation. The backend replaces an
+expired ChatGPT executor on demand. Closing or unlocking the browser leaves
+the worker's permissions unchanged.
+
+An account is idle while nothing asks the provider for data. Leaving a
+ChatGPT account connected or reading its event ledger generates no renewals.
+Loading an uncached model list, checking the connection or sending a prompt
+ends that idle period. There is no background refresh timer. The backend keeps
+the encrypted ChatGPT credential even when the browser session and gateway
+permissions expire. ChatGPT can still expire or revoke its authorization.
+
+ChatGPT sign-in has a separate clock. When a request needs a credential, the
+broker checks the access token's expiry with a 30-second safety margin. It
+honors the provider's optional `earliest_refresh_at` on exchange and rotation.
+If the access token is already inside the safety margin and refresh is still
+too early, the request is temporarily unavailable. Retry after that window.
+Older saved credentials use the expiry alone until a response supplies the
+new field. The earliest refresh time tells the broker when it can start
+refreshing. The demo has no verified deadline for refresh-token expiry.
+
+### When ChatGPT rejects access
+
+If ChatGPT returns HTTP 401, the local Console backend checks the signed
+request against the relay journal. The broker reuses a newer credential
+for that account if one exists. Otherwise it can attempt one eligible
+refresh. Concurrent requests for the same credential share that refresh.
+
+The gateway checks access with one new, separately authorized model-list
+request. A successful check returns the list for model discovery. For a
+rejected prompt, the Console shows **Access restored** and retains the
+original HTTP 401 in the trace. Send the prompt again if you still want
+an answer. The gateway never resubmits a prompt automatically, including
+after a timeout or an interrupted stream.
+
+A second HTTP 401 stops the check and leaves the account connected. Rate
+limits and temporary provider errors also leave the account connected.
+An uncertain refresh result blocks further use of that credential until
+custody can establish the outcome. An explicit OAuth `invalid_grant`
+requires a new sign-in.
+
+### Test OpenRouter sign-in on this computer
+
+1. Open [Provider Settings](https://localhost:8444/provider-settings?view=personal).
+1. Choose **Personal** or **Work**, select **Connect with OAuth**, then
+   **Open link**. Approving creates an OpenRouter API key. Review the
+   editable $0.01 limit and one-hour expiry before approving. Stay in the
+   same browser for the return to the Console. Use **Cancel sign-in** if
+   you close the provider tab or decline and the Console is still waiting.
+1. Use **Check again** to verify the key with OpenRouter. The server makes
+   no inference calls for OpenRouter. The broker holds the key for up to
+   one hour. The relay verifies it on each status request. Disconnect to
+   remove the local grant. To revoke the key at OpenRouter, use
+   [key settings](https://openrouter.ai/keys).
+
+The dashboard can link directly to this test with
+`VITE_PROVIDER_CONSOLE_ORIGIN=https://localhost:8444`. Stop the test server
+before running signed-in Provider Settings on the same port.
+
+### Reuse a local ChatGPT registration
+
+In [personal accounts](https://localhost:8444/provider-settings?view=personal),
+choose **Personal** or **Work** under **ChatGPT plan**. Use the same choice
+for the same ChatGPT account each time. Each choice has a separate registration
+on this computer. Selecting both for the same account can create two entries.
+
+- **Reconnect ChatGPT** uses the saved client. Select the original account
+  and workspace in ChatGPT. A refusal or a different verified identity
+  leaves the saved registration and other active connections intact.
+- **Create ChatGPT registration** starts a new registration only for the
+  selected account and deployment. Use it for a different workspace only
+  if you want a separate connected app.
+- If the registration changes while the page is open, check the connection
+  again before continuing. The Console cannot see the workspace you select
+  on ChatGPT’s page. It checks the provider response when you return.
+
+After a verified sign-in, the backend pins the client ID and a hash of
+the verified account identity to the installation. **Disconnect ChatGPT**
+revokes the local connection and keeps this public registration available.
+A previous Console that held its own grant requires one reconnect.
+
+### Resume local sign-ins after a restart
+
+From the repository root, run
+
+```sh
+mise run provider-demo:down
+mise run provider-demo:up
+```
+
+Return to the same browser profile to manage the account. Restarting preserves
+the browser deadline. The first authorized ChatGPT operation restores the
+backend executor and opens the relay grant for that operation. A new browser
+cannot take over an active slot.
+OpenRouter keys last up to one hour and require fresh consent after expiry.
+
+### Approve a browser to manage a saved ChatGPT account
+
+After eight hours, the demo locks browser access. Authorized services continue
+working. To manage the account or inspect its ledger in the Console again,
+approve that browser on the computer running Docker.
+
+1. Open [Provider Settings](https://localhost:8444/provider-settings?view=personal).
+   Choose **Personal** or **Work**. Check the organization and environment.
+1. From the repository root, run the `mise run provider-demo:unlock` command
+   shown in your own browser. It selects that browser and account. The request
+   expires after five minutes or a backend restart. Select **Check connection**
+   to get a fresh command if needed.
+1. After approval, select **Check connection** to load your models. Approval
+   alone makes no requests to ChatGPT.
+
+If you disconnected the account or ChatGPT rejected the refresh token,
+use **Reconnect ChatGPT** to sign in again with the original workspace.
+
+### Manage local demo data
+
+Both `pnpm run serve:oauth:backend` and `pnpm run serve:oauth:local` start
+the same Compose stack. The standalone demo backend refuses to launch with
+disposable stores.
+
+Accounts connected before the gateway recorded protected permissions need
+one new authorization. You can inspect their ledger before disconnecting.
+Use **Disconnect ChatGPT**, then **Reconnect ChatGPT** in the same slot to
+reuse the saved registration. Restarting does not grant new access to an old
+connection. Accounts enrolled with the current backend survive restarts.
+
+To remove the demo's volumes, run `mise run provider-demo:reset -- --delete-data`.
+The task stops the services and preserves matching public client registrations on
+the host before deleting local credentials and history. It stops on a conflicting
+installation. Removing Docker volumes manually can lose registrations.
+Disconnect or revoke access at the provider separately if needed.
+
+To test the restart path without your accounts, run `mise run check:provider-demo`.
+It uses separate temporary volumes, ports, browser bindings and simulated providers.
+With the Console stopped it checks worker attestation, JWT-SVID audience,
+per-agent permissions, model restrictions, credential refresh, streaming,
+duplicate suppression and withdrawal. It checks browser expiry, browser
+approval, disconnect and re-enrollment across full container recreation.
+It also checks exported trace IDs against the ledger, including a plan limit
+after partial text, a truncated stream and a tool-only reply.
+Run `PROVIDER_DEMO_VERIFY_IDLE=1 mise run check:provider-demo` to also wait
+five minutes, check that the ledger stayed unchanged and verify that the
+next two prompts share one new grant.
+
+### Separate local ChatGPT registrations by business and environment
+
+Use one [Console settings file](../../../../tsworkspace/apps/console/console.example.toml)
+per deployment. Set `organization` to a stable business ID and `environment`
+to a stable environment ID such as `dev` or `staging`. Each ID starts with a
+lowercase letter and accepts lowercase letters, digits, underscores and
+hyphens up to 48 characters. Use `display_name` for the name you want
+people to see, such as `Acme AI Staging`.
+
+Give each deployment a distinct Compose project name to keep its volumes
+separate. From the repository root, set both variables in the shell you use
+for all demo commands, including shutdown and reset.
+
+```sh
+export COMPOSE_PROJECT_NAME=trogonai-provider-demo-acme-staging
+export TROGONAI_CONSOLE_CONFIG_FILE="$PWD/tsworkspace/apps/console/console.example.toml"
+mise run provider-demo:up
+```
+
+Run `mise run provider-demo:down` before switching to another deployment
+on the same ports. Unset both variables to return to the default local demo.
+
+Check **Application**, **Organization** and **Environment** in the
+**ChatGPT plan** card before connecting. The Console reads settings at
+startup. Missing or invalid files stop startup when you set the variable.
+
+- Each business and environment pair gets its own installation ID and
+  registration files under `~/.local/share/trogonai/console/plan-<organization>.<environment>/`.
+  The sample uses `plan-acme.staging/`. Switching back reuses the saved
+  registration for that account choice.
+- With the variable unset, the Console uses **TrogonAI Local**. Only
+  `trogonai.local` uses the original `~/.local/share/trogonai/console/`
+  directory so existing local registrations keep working.
+- The Compose volume pins the organization, environment and display name
+  at setup. If any of them change, startup stops to protect the existing
+  installation. ChatGPT controls the name shown for a registered client.
+
+These settings isolate local sign-ins for both providers. The application
+display name applies to ChatGPT. Naming an environment `production` does
+not deploy a hosted service or grant access to a business.
+
+### Inspect the local event ledger
+
+In [Provider Settings](https://localhost:8444/provider-settings?view=personal),
+select the connected ChatGPT or OpenRouter account. Under **Event ledger**,
+choose **Show events**. The newest events appear first, grouped by day in
+your local time.
+
+- Choose **Issues** to find warnings and errors, including replies the gateway
+  blocked even when the provider returned HTTP 200.
+- Choose **Requests** to follow gateway and provider activity. Both filters
+  check the entire history, including older pages.
+- Choose **All** to see connector versions, connection changes, gateway
+  permissions, grants, requests, executor registrations and credential
+  activity. Expand a group of automatic access
+  renewals to see each event. These renewals extend gateway permissions.
+  Older history can include timer-driven renewals. A `CredentialRefreshCommitted`
+  event records an actual credential refresh. **Checking access again**
+  marks the separate model-list request after an authentication rejection.
+  It can use an already refreshed credential.
+
+Select an event to see its original name, exact UTC timestamp, stream and
+sequence number. Match the shortened references to follow a request across
+streams. Sequence numbers belong to individual streams. Unknown event types
+keep their position.
+
+Use **Load all events** to read the entire history or **Load older events**
+to go back one page at a time. **Refresh events** includes events recorded
+since you opened the ledger. Reading the ledger does not call the provider.
+
+Compose keeps this history across restarts. An approved browser can also
+inspect requests made by services while the Console was closed.
+Disconnecting or switching accounts removes the old
+history from view. An older installation with ambiguous ownership cannot
+display a shared slot's history. The account ledger excludes deployment-wide
+agent permissions, model ceilings, platform audit records, snapshots,
+prompts, provider payloads and credentials. See **Request traces** for browser sign-in
+failures and errors reported inside a successful HTTP stream.
+
+### Inspect local ChatGPT plan requests
+
+In the [local Console](https://localhost:8444/provider-settings?view=personal),
+open **ChatGPT plan** and look under **Request traces**. **Check connection**
+refreshes the model list. **Send test prompt** uses your plan and may count
+toward its limits. Model discovery can succeed even when inference has no
+remaining quota.
+
+The Console displays incoming text while the request runs. **Stop** cancels
+the local request and clears the preview. The provider may already have
+charged for work. The completed answer replaces the preview.
+
+The same-origin Console form uses `POST /auth/chatgpt/test` with the approved
+browser session, `slot`, `connectionId`, `model` and `prompt`. With
+`Accept: text/event-stream`, it emits `delta` events containing text, then
+`completed` with the final answer and trace or `error` with a safe failure.
+An error before the first delta keeps its HTTP status and JSON body.
+Clients requesting JSON receive a single response. Services use the
+native worker API above, which also carries tool and other provider events.
+
+When the gateway confirms a provider reply, its trace shows **LLM Gateway**
+and the provider's HTTP status. A completed response can contain only tool
+calls or other non-text output. The Console reports completion without
+displaying tool arguments or running tools.
+Each successful prompt shows **Text response**, **Non-text output** or
+**Empty response**. Token counts appear when supplied by the provider.
+**Partial usage** means the provider reported counts for an incomplete response.
+
+After an unsuccessful sign-in, the Console shows up to ten authorization
+failures for that browser session and account choice. A workspace denial
+requires an explicit provider error. If the browser never returns, the
+local Console reports a timeout after ten minutes. Authorization traces
+contain a trace ID, timing and a failure category. They omit callback URLs,
+provider messages, credentials and browser identifiers.
+
+The Console shows the latest ten requests for each active connection.
+Disconnecting, session expiry or restarting the server clears that view.
+A stream can start with HTTP 200 and still end in a provider error. The trace
+shows the final outcome. A 429 alone indicates throttling. The Console reports
+insufficient credits or quota only when the provider identifies that condition.
+
+If a trace says TrogonAI could not safely forward the response, the relay
+received a reply but rejected it. The HTTP status comes from the relay
+journal for that request. HTTP 200 alone cannot confirm that the model
+produced an answer. The connection stays active. The Console never retries
+the prompt automatically because it may already count toward your plan.
+
+### Inspect a request after restarting the Console
+
+The local Compose demo exports OpenTelemetry traces, metrics and completion
+logs to a private collector.
+As the Docker owner, run `mise run provider-demo:traces` to see the latest ten
+traces, including worker calls made while the Console was offline. Allow a
+few seconds for export. Set `trace_id` to the ID from **Request traces** to
+follow one call through the Console and the LLM Gateway.
+
+```sh
+mise run provider-demo:traces -- "$trace_id"
+mise run provider-demo:traces -- --json "$trace_id"
+mise run provider-demo:traces -- --logs "$trace_id"
+mise run provider-demo:traces -- --metrics
+```
+
+The lookup accepts a full trace ID or the 16-character prefix from the Codex
+launcher. Use `--json` with any view. Metrics show cumulative values for
+each set of labels. They reset on process restart and never include request IDs.
+
+Read the gateway HTTP server span for the status returned to the caller.
+The provider HTTP client span under `dispatch request` shows the upstream
+status. A relay rejection can show 200 upstream and 502 at the gateway.
+A denied worker request stops before inference.
+
+Read the `chat` client span for the final outcome, provider-reported token
+counts and seconds to first output. The metrics view shows how long
+subsequent output chunks took to arrive. Keepalives and start events
+do not count as output. Cache reads and reasoning tokens are included in the
+input and output totals respectively. Model names outside the telemetry
+allowlist are omitted. The gateway forwards the original request unchanged.
+An HTTP 200 can still carry a quota error or a truncated stream.
+`completed` with `output=text` confirms the gateway observed text in a
+completed response. `non_text` includes tool calls. `empty` means there was
+no output. A stream can also end early (`incomplete`), fail during transfer
+(`interrupted`) or lose its reader (`cancelled`). Observation stops at
+4 MiB or 4,096 tracked parts, without changing the forwarded bytes.
+
+Use `ledger` to match the short invocation reference in the account ledger.
+Child spans show authentication, authorization, grant checks, dispatch and
+credential acquisition. The Console and gateway share a trace ID. Workers
+start their own traces. The Codex label is diagnostic only. The gateway
+chooses the trace ID and ignores external trace context on the worker socket.
+Neither path records prompts, answers, tool arguments,
+account identifiers, credentials or raw provider errors.
+
+The collector publishes no host port. The reader has read-only access to
+the trace volume and runs without networking. The volume survives ordinary
+restarts and holds one 4 MiB file and up to three rotated backups per signal. Resetting
+the demo deletes it. Export is best effort, so use the ledger for durable
+delivery and custody history.
+
+To send both services' spans to your own collector, set
+`TROGONAI_DEMO_OTLP_TRACES_ENDPOINT` to its full OTLP/HTTP trace URL before
+running `mise run provider-demo:up`. The endpoint must be reachable from Docker.
+Look for services `trogonai-console` and `trogonai-llm-gateway`. This sends
+new spans directly to that endpoint and bypasses local trace storage and
+filtering. The demo continues to send metrics and logs to its private collector.
+
+### Send a test prompt from a managed account
+
+Use [personal OAuth](#enable-personal-oauth) to connect a provider with
+an approved ProviderApp. Start the [standalone LLM Gateway](#run-the-standalone-llm-gateway)
+with the Responses grant for that account. The Console relay and LLM Gateway
+must share IPv4 loopback.
+
+Append a route to the Console's `PROVIDER_OAUTH_POLICY` after the top-level
+fields. Match the gateway's person ID, model and port. Use the account slot
+from the Console policy. Supply the gateway client bearer in an absolute,
+owner-only file. The gateway holds its digest. Neither file contains the
+provider's OAuth credentials.
+
+```toml
+[[gateway_routes]]
+person = "<owner principal ID>"
+slot = "default"
+model = "<approved Responses model ID>"
+port = 8319
+bearer_file = "/run/credentials/console/gateway-client"
+```
+
+Restart the Console relay and sign into the Console. Select the active
+account in **Provider Settings** and check the model before selecting
+**Send test prompt**. A prompt can incur charges. The relay checks the
+signed-in person, slot, current connection ID, revision and expected model
+before dispatch. The LLM Gateway verifies the same selection against
+protected history. A stale selection requires a fresh status check. A
+missing gateway route leaves the existing Session controls in place.
+Session requests require their own approval.
+
+After restarting the relay, sign back into the Console as the same person.
+The relay reads the account link from JetStream. Restarting the gateway
+also rechecks the grant. Neither restart initiates provider consent. If a
+grant expired, renew gateway authority separately. Use **Disconnect** to
+withdraw provider access.
+
+The [disposable ChatGPT check](#check-a-real-chatgpt-account) supports a
+client ID issued during sign-in. The general managed OAuth worker still
+requires a client identity pinned before consent. An existing
+local browser session cannot be imported. Do not configure the placeholder
+`dynamic_agent_client` as a managed client ID.
+
+### Serve signed-in Provider Settings locally
+
+Use a separate development provider app that accepts a loopback HTTPS
+callback. The local HTTPS server serves the built settings page and forwards
+only the [allowed routes](#connect-signed-in-provider-settings) to the
+Console relay. Sign-in still requires a configured issuer, tenant and
+[personal OAuth workers](#enable-personal-oauth).
+
+1. Register `https://localhost:8443/auth/callback` for Console sign-in
+   and `https://localhost:8443/auth/provider/callback` for provider consent.
+   Use the same origin in the Console relay and the provider policy.
+1. Start the relay with its authenticated NATS environment. Use a free
+   loopback port dedicated to that process. With the gateway binary on
+   `PATH` and the variables below configured, the Console package also
+   provides `TROGONAI_PROVIDER_RELAY_PORT=8316 mise exec -- pnpm run serve:relay`
+   for this command.
+
+   ```sh
+   trogon-provider-gateway serve-provider-console \
+     --origin https://localhost:8443 --issuer "$OIDC_ISSUER" \
+     --client-id "$OIDC_CLIENT_ID" --tenant "$TENANT_ACCOUNT" \
+     --provider-oauth "$PROVIDER_OAUTH_POLICY" --port 8316
+   ```
+
+1. In a separate terminal with a trusted local `mkcert` CA, run the managed
+   Console from the repository root. It checks the relay origin and that the
+   relay loaded a provider policy. Keep `POST /internal/provider-ready` on
+   loopback and exclude it from the public proxy.
+
+   ```sh
+   cd tsworkspace/apps/console
+   TROGONAI_PROVIDER_RELAY_PORT=8316 mise exec -- pnpm run serve:oauth
+   ```
+
+   Use `mise exec -- pnpm run open:oauth` in another Console terminal to
+   open the managed server in Chrome. The separate `:local` commands run
+   the in-memory provider experiments.
+1. To supply your own certificate, set `TROGONAI_PROVIDER_TLS_CERT_FILE` and
+   `TROGONAI_PROVIDER_TLS_KEY_FILE` to absolute paths for your trusted
+   localhost certificate and its private key outside the workspace.
+   Keep relay credentials out of the frontend environment. From the
+   repository root, run
+
+   ```sh
+   cd tsworkspace/apps/console
+   TROGONAI_PROVIDER_RELAY_PORT=8316 mise exec -- pnpm run serve:settings
+   ```
+
+1. Open [personal accounts](https://localhost:8443/provider-settings?view=personal)
+   or start the dashboard with `VITE_PROVIDER_CONSOLE_ORIGIN=https://localhost:8443`.
+   Keep the development server on `127.0.0.1` so the sign-in host is separate.
+   Stop the HTTPS server before stopping the relay.
 
 ## Route Claude CLI through Model Access
 
@@ -946,6 +1675,10 @@ Console limited to administrator-managed connections.
    `ConsentControl` with `OperatorAdmission::personal_consent`. Use the
    current initiator key ring and state signing version. Bind the
    attempt directory with `ConsentRuntime::with_callback_directory`.
+   Use `ConsentRuntime::callback_ingress` with the same tenant, approved
+   authorization metadata, state authority, browser bindings, callback
+   sealer and NATS code exchanger. If the provider returns a client ID,
+   it must equal the one already registered for that attempt.
    Configure the callback receiver with the Console sender public key,
    the matching browser binding key and a registered receiver key.
    Start the protected exchange, account verification and promotion
@@ -1087,11 +1820,15 @@ authorized Session host.
 
 ### Complete sign-in from another browser
 
-1. In the original signed-in Console, select the desired account. Expand
-   **Finish sign-in from another browser** and select **Open sign-in in a new tab**.
-   Keep the original tab open. Start only one sign-in at a time per browser.
-1. Complete consent with the provider. If the redirect completes normally,
-   select **Check again** in the original tab.
+1. In the signed-in Console, select a provider and account. Select
+   **Connect with OAuth** or **Reconnect with OAuth**. Verify the provider
+   domain in the dialog, then select **Open link**. The server redirects
+   the new tab directly to the approved sign-in page. Keep the original
+   tab open and start only one sign-in at a time per browser.
+1. Complete consent with the provider. The Console checks the selected
+   account every three seconds for up to ten minutes. Closing the dialog
+   leaves the attempt in progress. Use **Finish sign-in** to reopen it or
+   **Check again** to refresh the account after automatic checks stop.
 1. If the other browser cannot complete the redirect, copy your own complete
    HTTPS callback URL into **Callback URL** in the original tab. Select
    **Submit callback URL**. Treat this URL as private. Never send it to support.

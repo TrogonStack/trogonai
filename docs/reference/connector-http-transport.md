@@ -53,7 +53,28 @@ charset. It checks complete lines for literal credential echoes before
 forwarding them. A bounded queue applies backpressure. The same total
 deadline, byte limits, concurrency and content coding rules apply as
 for finite traffic. The relay emits fixed HTTP/1.1 headers and chunked
-data. Provider error bodies stay inside the relay.
+data. By default, provider error bodies stay inside the relay.
+
+The local Provider Settings demo enables native replies on `/v1/responses`.
+For HTTP 200 with a missing media type, `text/plain` or
+`application/octet-stream`, the relay checks the first complete event
+within 64 KiB, skipping blank lines and comments. It recognizes a single
+`data:` line carrying a JSON object of type `response.*` or `error`. An
+optional `event:` name must match that type. The relay sends the original
+bytes, including the prefix, through the same checked streaming path as
+`text/event-stream`. Other generic replies stay buffered.
+
+If a streaming request returns a finite reply with status 200, 4xx or 5xx,
+the relay preserves the status and body bytes. It accepts JSON, including
+`application/*+json`, plain text and octet streams. A missing content type
+becomes `application/octet-stream`. The relay checks framing, size, coding and
+credential echoes before releasing the buffered data. Error bodies have a
+16 KiB limit. Redirects, HTML and ambiguous framing are refused.
+
+The LLM Gateway forwards verified upstream replies to the authenticated
+client. The Console interprets the result for display and keeps private
+provider diagnostics out of the browser and traces. Messages and the default
+streaming profile retain their original media type requirements.
 
 Text is provisional. After the upstream transfer, the relay writes the
 zero-length HTTP chunk only if its journal confirms the terminal result

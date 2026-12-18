@@ -1,0 +1,11 @@
+--- a/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
++++ b/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
+@@ -75,6 +75,8 @@
+         {
+             return Err(WakeupJournalError::InvalidRecord);
+         }
++        let mut prepared = prepared;
++        prepared.events[0].content[0] ^= 1;
+         Ok(Self {
+             prepared,
+             revision,

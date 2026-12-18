@@ -38,6 +38,8 @@ struct Config {
     provider: Option<String>,
     #[serde(default)]
     additional_providers: Vec<AdditionalProvider>,
+    #[serde(default)]
+    gateway_routes: Vec<super::gateway::RouteConfig>,
     label: String,
     #[serde(default)]
     additional_accounts: Vec<Profile>,
@@ -135,6 +137,7 @@ impl Personal {
         for provider in config.additional_providers {
             provider.install(&mut control, &mut profiles)?;
         }
+        let gateways = super::gateway::Routes::load(config.gateway_routes, &profiles).await?;
         let route = CallbackHandoffRoute::new(tenant.to_string(), config.callback_service)
             .map_err(|_| ConsoleError::Configuration)?;
         let sender = {
@@ -163,7 +166,9 @@ impl Personal {
             .await
             .map_err(|_| ConsoleError::Connection)?;
         Ok(Self {
+            enrollment: None,
             tenant: tenant.to_string(),
+            gateways,
             profiles,
             project: config.project,
             control,

@@ -1226,6 +1226,7 @@ pub struct SessionPicker {
     scope: SessionPickerScope,
     query: String,
     selection_failure: Option<ResumeFailure>,
+    resuming: bool,
     retained_selection: Option<SessionId>,
 }
 
@@ -1287,6 +1288,14 @@ impl SessionPicker {
     /// Records why the selected session could not be resumed.
     pub const fn set_selection_failure(&mut self, failure: ResumeFailure) {
         self.selection_failure = Some(failure);
+        self.resuming = false;
+    }
+
+    /// Whether the selected session is being opened, so the selection and the
+    /// search hold still until it opens or is refused.
+    #[must_use]
+    pub const fn is_resuming(&self) -> bool {
+        self.resuming
     }
 
     /// ID of the selected resumable session.
@@ -1345,7 +1354,7 @@ impl SessionPicker {
     }
 
     fn move_visible_items(&mut self, step: MenuStep, visible_items: u16) -> bool {
-        if !self.active || self.load_state != LoadState::Ready {
+        if !self.active || self.load_state != LoadState::Ready || self.resuming {
             return false;
         }
         self.selection_failure = None;
@@ -1666,6 +1675,18 @@ impl SessionPickerRuntime {
         self.picker.set_selection_failure(failure);
     }
 
+    /// Marks the selected session as being opened; a refusal or closing the
+    /// picker ends it. Returns `false` when nothing is selected or an open is
+    /// already under way.
+    pub fn begin_resume(&mut self) -> bool {
+        if self.picker.resuming || self.picker.selected_id().is_none() {
+            return false;
+        }
+        self.picker.resuming = true;
+        self.picker.selection_failure = None;
+        true
+    }
+
     /// Opens a picker, using a matching cached page before requesting a refresh.
     pub fn open(
         &mut self,
@@ -1724,7 +1745,7 @@ impl SessionPickerRuntime {
     /// A listing still in flight is abandoned, and the rows on screen keep
     /// their selection by id when the matching session is listed again.
     pub fn search(&mut self, query: &str, now: Duration) {
-        if !self.picker.active {
+        if !self.picker.active || self.picker.resuming {
             return;
         }
         let retained = self.picker.selected_id().cloned();

@@ -6,7 +6,7 @@ use trogon_provider_gateway::llm;
 #[derive(Parser)]
 #[command(name = "trogonai-llm-gateway", version, about = "TrogonAI LLM Gateway")]
 enum Command {
-    /// Serve native Messages and token counts for a managed personal account.
+    /// Serve native Responses or Messages for a managed personal account.
     Serve {
         /// Operator policy, grant selection and confirmation key file location.
         #[arg(long)]

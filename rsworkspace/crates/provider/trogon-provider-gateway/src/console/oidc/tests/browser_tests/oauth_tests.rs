@@ -32,6 +32,7 @@ async fn personal_oauth_checks_origin_and_login_before_disclosing_availability()
     let active = login(app, &fixture.issuer, "other=1", "person.example").await;
     let paths = [
         "/auth/provider/status",
+        "/auth/provider/test",
         "/auth/provider/connect",
         "/auth/provider/reconnect",
         "/auth/provider/disconnect",
@@ -78,6 +79,7 @@ impl CallbackMode {
         let reply = send(app, status, StatusCode::OK).await;
         let body = to_bytes(reply.into_body(), 4096).await.unwrap();
         let view: Value = serde_json::from_slice(&body).unwrap();
+        assert!(view.get("authorizationOrigin").is_none());
         let slots = view["accounts"].as_array().unwrap();
         assert_eq!(slots.len(), 2);
         assert_eq!(slots[0]["slot"], "default");
@@ -174,6 +176,27 @@ async fn check_handoff(flow: CallbackMode) {
     );
     let login_cookie = login(&app, &issuer, "other=1", "person.example").await;
     flow.check_profiles(&app, &login_cookie).await;
+    for (accept, expose) in [
+        (&["application/json"][..], true),
+        (&["*/*"][..], false),
+        (&["application/json", "application/json"][..], false),
+        (&["application/json, text/html"][..], false),
+    ] {
+        let mut status = flow.account_post("/auth/provider/status", &login_cookie);
+        for value in accept {
+            status.headers_mut().append(header::ACCEPT, value.parse().unwrap());
+        }
+        let reply = send(&app, status, StatusCode::OK).await;
+        assert!(!reply.headers().contains_key(header::LOCATION));
+        let body = to_bytes(reply.into_body(), 4096).await.unwrap();
+        let view: Value = serde_json::from_slice(&body).unwrap();
+        if expose {
+            assert_eq!(view["authorizationOrigin"], "https://identity.example.org");
+        } else {
+            assert!(view.get("authorizationOrigin").is_none());
+        }
+        assert!(view.get("authorizationUrl").is_none());
+    }
     let reply = send(
         &app,
         flow.account_post("/auth/provider/connect", &login_cookie),
@@ -220,3 +243,10 @@ async fn check_handoff(flow: CallbackMode) {
     assert_eq!(session.tenant_account_id(), tenant.to_string());
     assert_eq!(session.principal_id(), person.principal_id().as_str());
 }
+
+mod gateway_tests;
+
+mod local_gateway;
+mod local_stack;
+#[path = "../../../../../../../credential/trogon-secrets-service/tests/support/managed_broker.rs"]
+mod managed_broker;

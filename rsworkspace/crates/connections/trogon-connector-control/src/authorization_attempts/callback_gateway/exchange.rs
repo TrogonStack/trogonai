@@ -130,6 +130,7 @@ pub enum ExchangeClientError {
 /// operation. A failure is an exchange failure.
 #[derive(Clone)]
 pub struct NatsAuthorizationCodeExchanger {
+    tenant: NatsToken,
     client: async_nats::Client,
     endpoint: EndpointBinding,
     timeout: Duration,
@@ -138,10 +139,15 @@ pub struct NatsAuthorizationCodeExchanger {
 impl NatsAuthorizationCodeExchanger {
     pub fn new(client: async_nats::Client, route: &ExchangeRoute) -> Result<Self, ExchangeRouteError> {
         Ok(Self {
+            tenant: route.tenant.clone(),
             client,
             endpoint: route.endpoint()?,
             timeout: DEFAULT_EXCHANGE_TIMEOUT,
         })
+    }
+
+    pub(crate) fn tenant(&self) -> &str {
+        self.tenant.as_str()
     }
 
     #[must_use]

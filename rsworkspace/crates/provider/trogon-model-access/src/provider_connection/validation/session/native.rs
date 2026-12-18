@@ -14,14 +14,20 @@ pub(crate) struct NativeTarget {
     pub connection: String,
     pub revision: Option<u64>,
     pub id: Uuid,
+    pub observe_responses: Option<fn(&str)>,
+}
+
+/// The relay journal key for a native Responses request with this idempotency key.
+pub fn responses_invocation_id(id: Uuid) -> Uuid {
+    CommandId::derive(&id, b"trogonai.native.responses.generate.v1").as_uuid()
 }
 
 impl NativeTarget {
-    fn invocation(&self, count: bool) -> Uuid {
-        let domain = if count {
-            b"trogonai.native.messages.count.v1".as_slice()
-        } else {
-            b"trogonai.native.messages.generate.v1".as_slice()
+    fn invocation(&self, request: &NativeRequest) -> Uuid {
+        let domain = match request.protocol {
+            oauth::PersonalProtocol::Responses => return responses_invocation_id(self.id),
+            oauth::PersonalProtocol::Messages if request.count => b"trogonai.native.messages.count.v1".as_slice(),
+            oauth::PersonalProtocol::Messages => b"trogonai.native.messages.generate.v1".as_slice(),
         };
         // The relay journal scopes invocation IDs to the grant and binding.
         CommandId::derive(&self.id, domain).as_uuid()
@@ -57,6 +63,7 @@ where
             || caller.tenant != self.tenant
             || caller.tenant != access.tenant
             || caller.person != access.reader
+            || request.protocol != oauth::PersonalProtocol::Messages
             || request.model != access.model
             || !self.supports_messages(&request.model)
             || host.installed_driver != access.driver
@@ -84,7 +91,7 @@ where
                 {
                     return Err(TurnError::Denied);
                 }
-                let id = target.invocation(request.count);
+                let id = target.invocation(&request);
                 let reply = oauth
                     .relay
                     .native(id, request)
@@ -121,8 +128,13 @@ impl oauth::GatewayAccount {
             .authorize(caller, &target.project, &target.connection, target.revision, &request)
             .await
             .map_err(|_| TurnError::Denied)?;
+        if request.protocol == oauth::PersonalProtocol::Responses
+            && let Some(observe) = target.observe_responses
+        {
+            observe(&request.model);
+        }
         let reply = relay
-            .native(target.invocation(request.count), request)
+            .native(target.invocation(&request), request)
             .await
             .map_err(|_| TurnError::OutcomeUnknown)?;
         self.check().await.map_err(|_| TurnError::OutcomeUnknown)?;

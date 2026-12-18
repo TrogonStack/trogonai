@@ -477,9 +477,6 @@ async fn main() -> anyhow::Result<()> {
         Ok(removed) => info!(removed, "removed checkpoint images left by a previous run"),
         Err(error) => warn!(error = %format!("{error:#}"), "could not sweep checkpoint images"),
     }
-    if let Err(error) = provider.probe_live_checkpoint().await {
-        warn!(error = %format!("{error:#}"), "Docker live checkpoint unavailable");
-    }
     if let Some(ledger) = dispatch_ledger {
         provider = provider.with_dispatch_ledger(ledger)?;
     }
@@ -500,6 +497,10 @@ async fn main() -> anyhow::Result<()> {
         provider = provider.with_rollback_state(store);
     }
     let provider = Arc::new(provider.with_lease_limit(args.max_concurrent_leases));
+
+    // The probe takes about a second on rootless Podman, and nothing else waits on it: the heartbeat reports the
+    // result, and a live fork is refused until it passes.
+    drop(provider.spawn_live_checkpoint_probe());
 
     let provider_trait: Arc<dyn trogon_sandbox_protocol::Provider> =
         Arc::clone(&provider) as Arc<dyn trogon_sandbox_protocol::Provider>;

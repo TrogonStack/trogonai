@@ -118,6 +118,47 @@ pub(crate) struct ScanResult {
     boundary: ConversationRecoveryBoundary,
     /// Whether the log already ends on a closed boundary.
     pub(crate) complete: bool,
+    /// The sequence number of the last frame, when the log is whole and ends on
+    /// a context checkpoint inside a turn that is still open.
+    ///
+    /// That is the only open turn the writer keeps: it cuts a turn back to its
+    /// last context checkpoint, so a turn open past one is cut back, and
+    /// whatever else is there is the resume point.
+    ///
+    /// A writable open settles it only when [`OpenTurnFate`] says so.
+    pub(crate) open_turn_at_end: Option<u64>,
+}
+
+/// What a writable open does with a turn the log leaves open.
+///
+/// The recovery checkpoint decides. It is the one place both the open and
+/// `doctor` read, so a sweep and the report that asked for it cannot
+/// disagree about which open turns are settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OpenTurnFate {
+    /// Nothing stands for the turn: the open appends an interruption to close it.
+    Close,
+    /// A prepared compaction's source: the open writes it into history.
+    Restore,
+    /// Any other checkpoint is the turn's resume point: the open leaves the turn as it is.
+    Leave,
+}
+
+impl OpenTurnFate {
+    pub(crate) fn of(checkpoint: Option<&crate::durable_state::RecoveryCheckpoint>) -> Self {
+        match checkpoint {
+            None => Self::Close,
+            Some(checkpoint) if checkpoint.cause == trogonai_harness_types::ModelRecoveryCause::CompactionPrepared => {
+                Self::Restore
+            }
+            Some(_) => Self::Leave,
+        }
+    }
+
+    /// Whether the open changes the log or its sidecars for this turn.
+    pub(crate) fn settles(self) -> bool {
+        self != Self::Leave
+    }
 }
 
 async fn read_events_text(store: &PrivateStore) -> Result<(String, u64), ConversationRecoveryError> {
@@ -163,6 +204,7 @@ pub(crate) fn scan_conversation_recovery(text: &str, length: u64) -> Result<Scan
     let mut canonical = crate::canonical_checkpoint::Scan::default();
     let mut offset = 0u64;
     let mut coverage_seq = 0u64;
+    let mut ended_on_checkpoint = false;
     let mut coverage_progress = ConversationProgress::default();
     let mut history_reader = ConversationHistoryReader::over(text);
     history_reader.set_visible_length(0);
@@ -210,6 +252,7 @@ pub(crate) fn scan_conversation_recovery(text: &str, length: u64) -> Result<Scan
             break 'scan;
         }
         offset = line.next_offset;
+        ended_on_checkpoint = matches!(decoded.event, ConversationEvent::ContextCheckpoint(_));
         if canonical.at_boundary()
             && (!state.turn_open
                 || matches!(
@@ -229,7 +272,11 @@ pub(crate) fn scan_conversation_recovery(text: &str, length: u64) -> Result<Scan
     if !complete && boundary.bytes == 0 {
         return Err(ConversationRecoveryError::BoundaryInvalid);
     }
-    Ok(ScanResult { boundary, complete })
+    Ok(ScanResult {
+        boundary,
+        complete,
+        open_turn_at_end: (offset == length && state.turn_open && ended_on_checkpoint).then_some(state.last_seq),
+    })
 }
 
 /// Finds the recovery boundary for a conversation directory.
