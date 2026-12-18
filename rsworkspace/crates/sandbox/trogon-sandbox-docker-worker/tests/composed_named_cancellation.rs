@@ -498,15 +498,6 @@ async fn settled_cancel(
     .context("named launch cancellation did not settle")?
 }
 
-async fn remove_container(docker: &Docker, id: &str) {
-    let _ = docker
-        .remove_container(
-            id,
-            Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-        )
-        .await;
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires SANDBOX_DOCKER_COMPOSED_NAMED=1, SANDBOX_DOCKER_COMMAND_SUPERVISOR, actual Docker, cached node:22, SpiceDB and egress proxy images, grpcurl and a built trogon-sandbox-broker; run with --ignored"]
 async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -> anyhow::Result<()> {
