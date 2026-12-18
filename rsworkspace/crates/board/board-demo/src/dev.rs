@@ -15,17 +15,7 @@ use anyhow::{Result, bail, ensure};
 use async_nats::ServerAddr;
 use trogon_std::env::{ReadEnv, non_blank_var};
 
-/// Settings only a production gateway has. When one is set, this process is
-/// probably running with a deployment's environment.
-pub const PRODUCTION_SETTINGS: &[&str] = &[
-    "BOARD_TENANT",
-    "BOARD_OIDC_ISSUER",
-    "BOARD_SPICEDB_ENDPOINT",
-    "BOARD_NATS_CREDS",
-];
-
-/// The shortest static token `board-dev` accepts.
-pub const MIN_TOKEN_LEN: usize = 16;
+use crate::constants::{MIN_TOKEN_LEN, PRODUCTION_SETTINGS};
 
 /// Refuse to start when a production gateway's settings are in the environment.
 pub fn ensure_not_production(env: &impl ReadEnv) -> Result<()> {

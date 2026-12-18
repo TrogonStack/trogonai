@@ -104,13 +104,6 @@ fn memory_is_only_checked_against_an_advertised_memory_range() -> TestResult {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the rendered message is the contract under test; typed fields are matched separately"
-    )
-)]
 fn the_refusal_names_the_field_and_the_advertised_range() -> TestResult {
     let error = reject_unsupported_resources(&spec(json!({ "vcpu_millis": 500 }))?, &sized_profile()?)
         .err()
