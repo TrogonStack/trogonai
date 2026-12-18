@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const {signIn} = require("./session.cjs");
 
 module.exports = async function verifyDashboard(page) {
   const board = process.env.BOARD_ID;
@@ -10,8 +11,8 @@ module.exports = async function verifyDashboard(page) {
     assert.ok(response.ok,"dashboard fixture returned "+response.status);
   }
   // Start with a fresh page and no board coordinate.
+  await signIn(page, process.env.BOARD_TOKEN);
   await page.reload();
-  await page.getByLabel("Access token").fill(process.env.BOARD_TOKEN);
   await page.getByRole("button",{name:"Open my issues"}).click();
   const dashboard = page.getByRole("dialog",{name:"My issues"});
   await dashboard.getByRole("button",{name:/Operations #1 · Trace the retry/}).waitFor();
@@ -42,8 +43,8 @@ module.exports = async function verifyDashboard(page) {
   assert.equal((await page.request.post(source+":duplicate",{headers:observer,
     data:{ifRevision:latest.revision,newViewId:"observer-copy"}})).status(),404);
   assert.equal((await all(observer)).length,0);
+  await signIn(page, process.env.BOARD_TOKEN);
   await page.reload();
-  await page.getByLabel("Access token").fill(process.env.BOARD_TOKEN);
   await page.getByRole("button",{name:"Open my issues"}).click();
   await dashboard.getByRole("button",{name:"Follow my retries"}).click();
   assert.equal(await dashboard.getByLabel("Search across boards").inputValue(),"Trace the retry");
