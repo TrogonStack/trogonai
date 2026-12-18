@@ -1,26 +1,41 @@
 use super::*;
 
 #[tokio::test(start_paused = true)]
-async fn a_wait_outside_a_targeted_cleanup_allows_for_the_removals_alongside_it() {
+async fn a_wait_outside_a_targeted_cleanup_runs_until_the_engine_stops_making_progress() {
     let started = Instant::now();
     assert_eq!(removal_wait_limit(), CONTAINER_DISPOSAL_TIMEOUT);
-    assert_eq!(removal_deadline(started, 0), started + CONTAINER_DISPOSAL_TIMEOUT);
+    assert_eq!(removal_deadline(started, None), started + CONTAINER_DISPOSAL_TIMEOUT);
+    let progressed = started + Duration::from_secs(40);
     assert_eq!(
-        removal_deadline(started, 15),
-        started + CONTAINER_DISPOSAL_TIMEOUT + QUEUED_REMOVAL_ALLOWANCE * 15
+        removal_deadline(started, Some(progressed)),
+        progressed + CONTAINER_DISPOSAL_TIMEOUT
     );
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_deep_queue_does_not_overflow_the_deadline() {
+async fn progress_before_a_wait_does_not_shorten_it() {
+    let started = Instant::now() + Duration::from_secs(60);
+    assert_eq!(
+        removal_deadline(started, Some(Instant::now())),
+        started + CONTAINER_DISPOSAL_TIMEOUT
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn steady_progress_stops_at_the_ceiling() {
     let started = Instant::now();
-    assert!(removal_deadline(started, usize::MAX) > removal_deadline(started, 15));
+    let progressed = started + REMOVAL_WAIT_CEILING;
+    assert_eq!(
+        removal_deadline(started, Some(progressed)),
+        started + REMOVAL_WAIT_CEILING
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_cleanup_budget_bounds_a_wait_however_many_removals_are_queued() {
     let started = Instant::now();
-    let deadline = within_cleanup_budget(async { removal_deadline(started, 100) }).await;
+    let deadline =
+        within_cleanup_budget(async { removal_deadline(started, Some(started + REMOVAL_WAIT_CEILING)) }).await;
     assert_eq!(deadline, started + TARGETED_CLEANUP_BUDGET);
 }
 

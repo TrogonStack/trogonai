@@ -321,6 +321,9 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
             )
             .await
         }
+    } else if path.ends_with("/events") {
+        // An event stream that ends at once: the wait resubscribes and counts no progress.
+        json_reply(&mut stream, "200 OK", serde_json::json!({})).await
     } else if path.ends_with("/info") {
         json_reply(&mut stream, "200 OK", serde_json::json!({"ExperimentalBuild":true})).await
     } else if path.ends_with("/containers/probe-source/exec") {
