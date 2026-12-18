@@ -56,6 +56,19 @@ pub enum ConversationStorageError {
     /// The metadata does not describe the session being opened.
     #[error("the metadata does not describe this session")]
     InvalidMetadata,
+    /// A control file beside the log was written for a later state of the log
+    /// than the one on disk, so the log was replaced by an older or foreign one.
+    ///
+    /// Resume refuses rather than ignoring the file: it may hold the open turn
+    /// of the log it was written for, and dropping it would lose that work or
+    /// run its tools a second time.
+    #[error(
+        "{file} was written for a newer log than this session's events.jsonl; the log was restored from an older copy or replaced, so the session was not opened"
+    )]
+    ControlRecordAheadOfLog {
+        /// The control file that is ahead of the log.
+        file: &'static str,
+    },
     /// A legacy snapshot envelope requires a schema this reader does not support.
     #[error("the legacy snapshot requires unsupported schema {version}")]
     UnsupportedLegacySchema {
@@ -1791,7 +1804,7 @@ pub(crate) async fn validate_opened_writer_admission(
                     if text.starts_with("instance-") {
                         let instance = numeric_generation(control)?;
                         if scan.numeric_instance().is_none_or(|observed| instance > observed) {
-                            return Err(ConversationStorageError::InvalidMetadata);
+                            return Err(ConversationStorageError::ControlRecordAheadOfLog { file: name });
                         }
                     }
                 }
