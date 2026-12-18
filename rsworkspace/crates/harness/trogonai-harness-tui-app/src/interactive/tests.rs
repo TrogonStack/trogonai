@@ -6560,9 +6560,10 @@ fn seed_resumable_session(home: &Arc<MemoryPrivateDir>, id: &str, workspace_root
 
 /// The footer session-resume menu, reached through a real [`App`] rather
 /// than the [`trogonai_harness_core::app::AppRuntimeComposition`] test double, opens
-/// with a real listed session, moves its selection, and closes.
+/// with a real listed session, moves its selection, and closes; choosing a
+/// session another run holds names why, and choosing it once free resumes it.
 #[test]
-fn the_session_menu_opens_moves_and_closes_through_a_real_app() {
+fn the_session_menu_opens_moves_chooses_and_closes_through_a_real_app() {
     let clock = Arc::new(FixedClock::new());
     let timer = Arc::new(FixedTimer::on((*clock).clone()));
     let output = trogonai_harness_host::terminal_output::CapturingTerminalOutput::new();
@@ -6827,6 +6828,64 @@ fn the_session_menu_opens_moves_and_closes_through_a_real_app() {
             "the menu must be closed after close_session_menu"
         );
     }
+
+    // Choosing a session another run holds leaves the menu open and says why.
+    let session_dir = home_handle
+        .dir(trogonai_harness_types::Profile::DIR_NAME)
+        .and_then(|profile| profile.dir(trogonai_harness_types::Profile::SESSIONS_DIR))
+        .and_then(|sessions| sessions.dir("seeded-session"))
+        .expect("the seeded session directory");
+    session_dir.put_file(
+        trogonai_harness_session::log_markers::SESSION_LOCK_FILE,
+        Vec::new(),
+        Mode::PRIVATE_FILE,
+    );
+    session_dir.hold_lock(trogonai_harness_session::log_markers::SESSION_LOCK_FILE);
+    block_on(app.open_session_menu(SessionListScope::AllWorkspaces, "")).expect("opening the session menu succeeds");
+    app.handle_byte(b'\r')
+        .expect("choosing a held session reports, not fails");
+    {
+        let persistence = runtime.session_persistence.lock().unwrap();
+        let picker = persistence.session_picker().picker();
+        assert!(picker.is_active(), "a refused choice keeps the menu open");
+        assert_eq!(
+            picker.selection_failure(),
+            Some(trogonai_harness_session::ResumeFailure::OpenElsewhere)
+        );
+    }
+    assert!(
+        runtime.writable.lock().unwrap().is_none(),
+        "a refused choice installs no session"
+    );
+    app.flush_requested_frame().expect("the footer repaints");
+    let painted = output.written_text().expect("the frame is text");
+    assert!(
+        painted.contains("This session is open in another trogonai."),
+        "the footer must say why the choice was refused: {painted:?}"
+    );
+
+    // Once the other run lets go, the same choice resumes the session.
+    session_dir.release_lock(trogonai_harness_session::log_markers::SESSION_LOCK_FILE);
+    app.handle_byte(b'\r').expect("choosing a free session resumes it");
+    assert!(
+        !runtime
+            .session_persistence
+            .lock()
+            .unwrap()
+            .session_picker()
+            .picker()
+            .is_active(),
+        "a resumed choice closes the menu"
+    );
+    assert!(runtime.writable.lock().unwrap().is_some(), "the chosen session is live");
+    assert!(
+        runtime
+            .lifecycle_events
+            .lock()
+            .unwrap()
+            .contains(&"resume_selected_session"),
+        "the choice goes through the typed resume path"
+    );
 }
 
 /// Resuming a saved session by id, with no cached view painted first,

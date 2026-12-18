@@ -864,6 +864,11 @@ pub fn compose_compact_command_menu_hint_row(
         ],
         CompactCommandMenuProjection::Mcp(_) => ["↑↓ navigate     esc close", "↑↓ move  esc", "esc"],
         CompactCommandMenuProjection::Panel(_) => ["↑↓ scroll     esc close", "↑↓ scroll  esc", "esc"],
+        CompactCommandMenuProjection::Session(_) => [
+            "↑↓ navigate     enter resume     esc close",
+            "↑↓ move  enter resume  esc",
+            "enter esc",
+        ],
         CompactCommandMenuProjection::Model(_) => {
             unreachable!("the models hint row is composed by compose_models_menu_hint_row")
         }

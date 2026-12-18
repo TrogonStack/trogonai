@@ -1587,7 +1587,8 @@ pub fn compose_footer_frame_with_theme(
             | CompactCommandMenuProjection::Usage(_)
             | CompactCommandMenuProjection::Workspace(_)
             | CompactCommandMenuProjection::Mcp(_)
-            | CompactCommandMenuProjection::Panel(_) => {
+            | CompactCommandMenuProjection::Panel(_)
+            | CompactCommandMenuProjection::Session(_) => {
                 compose_compact_command_menu_hint_row(theme, plan.layout.cols(), menu)
             }
             CompactCommandMenuProjection::Model(_) => {
