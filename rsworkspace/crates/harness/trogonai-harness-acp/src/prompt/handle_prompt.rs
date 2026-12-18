@@ -1544,7 +1544,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
     }
 }
 
-fn snapshot_failure_as_input(failure: SnapshotFailureError) -> PromptInputFailure {
+pub(crate) fn snapshot_failure_as_input(failure: SnapshotFailureError) -> PromptInputFailure {
     if matches!(failure, SnapshotFailureError::TooLarge) {
         PromptInputFailure::ImageTooLarge
     } else {

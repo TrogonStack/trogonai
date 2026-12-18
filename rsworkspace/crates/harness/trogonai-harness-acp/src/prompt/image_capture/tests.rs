@@ -38,3 +38,64 @@ fn a_session_with_no_durable_store_still_snapshots_an_image() {
         .expect("the same turn reads back the bytes it just captured in memory");
     assert_eq!(verified.bytes(), PNG);
 }
+
+/// Settings for a store no turn ever migrates anything out of.
+#[derive(Debug)]
+struct NoMigration;
+
+#[async_trait::async_trait]
+impl trogonai_harness_session::migration::MigrationSettings for NoMigration {
+    async fn for_workspace(
+        &self,
+        _workspace_root: &trogonai_harness_session::WorkspaceRoot,
+    ) -> trogonai_harness_session::DurableSessionPreferences {
+        trogonai_harness_session::DurableSessionPreferences {
+            provider: None,
+            service_tier: trogonai_harness_types::service_tier::ServiceTierPreference::Off,
+            model: trogonai_harness_types::ModelId::new("session/default").expect("a model name"),
+            effort: trogonai_harness_types::config::ReasoningEffort::Auto,
+            fast_mode: false,
+        }
+    }
+}
+
+fn image_prompt() -> serde_json::Value {
+    serde_json::json!({"prompt": [{"type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png"}]})
+}
+
+#[test]
+fn an_image_prompt_is_refused_when_the_session_store_is_read_only() {
+    let mut state = server_state_writing(Collected::default());
+    let mut session = active_session();
+    let root = trogonai_harness_session::root::SessionsRoot::over(
+        trogonai_harness_host::private_state::PrivateStore::new(
+            trogonai_harness_host::private_state::memory::MemoryPrivateDir::with_mode(
+                trogonai_harness_host::Mode::PRIVATE_DIR,
+            ),
+        ),
+        "/profile/sessions",
+        trogonai_harness_session::log_markers::OpenMode::ReadOnly,
+    );
+    session.store = Some(std::rc::Rc::new(trogonai_harness_session::store::SessionStore::new(
+        root,
+        trogonai_harness_session::WorkspaceRoot::new("/work/project").expect("a workspace root"),
+        std::sync::Arc::new(NoMigration),
+    )));
+    state.active_session = Some(session);
+    let handles = state.prompt_handles().expect("a session to run in");
+
+    let refused = futures_executor::block_on(check_prompt_images(&handles, Some(&image_prompt())));
+    assert_eq!(refused, Err(PromptInputFailure::UnsupportedPromptImage));
+
+    let text_only = serde_json::json!({"prompt": [{"type": "text", "text": "hello"}]});
+    futures_executor::block_on(check_prompt_images(&handles, Some(&text_only)))
+        .expect("a prompt with no image needs no snapshot directory");
+}
+
+#[test]
+fn an_image_prompt_passes_when_the_session_can_snapshot_it() {
+    let handles = handles();
+
+    futures_executor::block_on(check_prompt_images(&handles, Some(&image_prompt())))
+        .expect("an embedded session snapshots in memory");
+}

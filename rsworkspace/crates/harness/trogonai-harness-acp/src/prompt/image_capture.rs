@@ -4,7 +4,38 @@ use trogonai_harness_host::LeafName;
 use trogonai_harness_images::store::{SnapshotDirectory, SnapshotFailureError};
 use trogonai_harness_session::recover_copy::image_snapshot_storage_dir as image_snapshot_display_path;
 
+use crate::prompt::handle_prompt::snapshot_failure_as_input;
+use crate::prompt::prompt_failure::PromptInputFailure;
 use crate::prompt_seam::PromptHandles;
+
+/// Refuses a prompt with an image block when this session has nowhere to
+/// snapshot it, before the turn is admitted or its input journaled.
+///
+/// # Errors
+///
+/// [`PromptInputFailure::UnsupportedPromptImage`] when the session cannot open
+/// its `images` directory, and what the failure to open it amounts to otherwise.
+pub(crate) async fn check_prompt_images<Transport>(
+    handles: &PromptHandles<Transport>,
+    params: Option<&serde_json::Value>,
+) -> Result<(), PromptInputFailure> {
+    let has_image = params
+        .and_then(|params| params.get("prompt"))
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|blocks| {
+            blocks
+                .iter()
+                .any(|block| block.get("type").and_then(serde_json::Value::as_str) == Some("image"))
+        });
+    if !has_image {
+        return Ok(());
+    }
+    match prompt_image_snapshot_directory(handles).await {
+        Ok(_) => Ok(()),
+        Err(SnapshotFailureError::NotFound) => Err(PromptInputFailure::UnsupportedPromptImage),
+        Err(failure) => Err(snapshot_failure_as_input(failure)),
+    }
+}
 
 /// Resolves where this turn's prompt images are snapshotted.
 ///
