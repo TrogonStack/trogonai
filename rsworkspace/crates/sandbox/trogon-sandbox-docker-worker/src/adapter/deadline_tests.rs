@@ -39,6 +39,9 @@ struct RemoteExecution {
     marker_attempts: AtomicUsize,
     pid_attempts: AtomicUsize,
     exit_during_pid_signal: AtomicBool,
+    /// A command that ignores SIGTERM and dies on SIGKILL without its output stream closing: the engine reports the
+    /// exec exited while the collector still waits for the stream.
+    slow_collector: AtomicBool,
     signal_exit_reads: AtomicUsize,
     signal_reply: StdMutex<SignalReply>,
     inspection_exit: StdMutex<Option<i32>>,
@@ -96,6 +99,7 @@ impl DockerApi {
             marker_attempts: AtomicUsize::new(0),
             pid_attempts: AtomicUsize::new(0),
             exit_during_pid_signal: AtomicBool::new(false),
+            slow_collector: AtomicBool::new(false),
             signal_exit_reads: AtomicUsize::new(0),
             signal_reply: StdMutex::new(signal_reply),
             inspection_exit: StdMutex::new(None),
@@ -226,6 +230,11 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
                 return Err("the marker lookup must read the process environments".into());
             }
             remote.marker_attempts.fetch_add(1, Ordering::SeqCst);
+            if remote.slow_collector.load(Ordering::SeqCst)
+                && command.last().and_then(|arg| arg.as_str()) == Some("KILL")
+            {
+                *locked(&remote.inspection_exit) = Some(137);
+            }
         }
         match remote.signal_reply() {
             SignalReply::ApiError => {
@@ -266,7 +275,8 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
                 stream.write_all(&output).await?;
             }
             remote.running.store(false, Ordering::SeqCst);
-        } else if matches!(remote.signal_reply(), SignalReply::Success) {
+        } else if matches!(remote.signal_reply(), SignalReply::Success) && !remote.slow_collector.load(Ordering::SeqCst)
+        {
             remote.release.cancel();
         }
         Ok(())
@@ -728,6 +738,35 @@ async fn kill_waits_for_exec_start_before_signaling_the_command() -> TestResult 
     assert!(!premature, "a created Docker exec has not started: {response:?}");
     assert_eq!(early_marker_attempts, 0, "an unstarted exec must not be signaled");
     assert!(matches!(response, KillCommandResponse::Signaled));
+    Ok(())
+}
+
+/// On a loaded engine the collector records a killed command seconds after the engine reports its exec exited; the
+/// stop reports the kill the engine confirmed instead of a command still running (#3170).
+#[tokio::test]
+async fn stop_reports_a_confirmed_sigkill_before_the_collector_records_it() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::Success).await?;
+    api.remote.slow_collector.store(true, Ordering::SeqCst);
+    let (provider, lease) = provider(&api, server.client().await).await?;
+    let execution = detached(&provider, &lease, 60).await?;
+    api.remote.started.notified().await;
+    let response = provider
+        .stop_command_for_lease(&lease, &execution, Duration::from_millis(100))
+        .await;
+    let collector_pending = matches!(
+        provider.poll_command_for_lease(&lease, &execution).await,
+        Some(PollCommandResponse::Running)
+    );
+    settle_remote(&provider, &lease, &execution, &api).await?;
+    api.shutdown().await?;
+    assert!(collector_pending, "the collector must still be waiting for the stream");
+    assert_eq!(
+        response,
+        StopCommandResponse::Stopped {
+            signal: StopSignal::Kill
+        }
+    );
     Ok(())
 }
 

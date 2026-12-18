@@ -7,9 +7,7 @@
 
 mod docker_support;
 
-use docker_support::{
-    TestResult, build_provider, count_processes, fresh_lease_id, lease_request, wait_for_process_count,
-};
+use docker_support::{TestResult, build_provider, count_processes, fresh_lease_id, lease_request};
 
 use std::time::Duration;
 
@@ -22,9 +20,6 @@ use trogon_sandbox_docker_worker::adapter::DockerWorkerProvider;
 use trogon_sandbox_protocol::Provider;
 
 const SLEEP_300: &str = "^sleep 300 *$";
-
-/// How long a started command may take to show up in the container on a busy engine.
-const RUNNING_LIMIT: Duration = Duration::from_secs(30);
 
 /// How long a readiness wait may take to report `Ready` or `Failed`. The wait's clock starts before the engine has
 /// created the process: on a loaded rootless Podman engine, creating an exec alone took up to 12 s and an exec's
@@ -62,6 +57,16 @@ async fn leased(provider: &DockerWorkerProvider) -> TestResult<LeaseId> {
     Ok(lease_id)
 }
 
+/// Reports the process ready once its output contains `needle`.
+fn ready_on(needle: &str) -> TestResult<ProcessSpec> {
+    Ok(ProcessSpec {
+        name: None,
+        readiness: Some(ReadinessProbe::OutputContains {
+            needle: ReadinessNeedle::new(needle)?,
+        }),
+    })
+}
+
 fn bare_lease_request() -> TestResult<LeaseRequest> {
     lease_request("stop-restart-test", BootMode::Bare)
 }
@@ -70,8 +75,19 @@ fn bare_lease_request() -> TestResult<LeaseRequest> {
 async fn stop_ends_a_cooperative_command_with_sigterm() -> TestResult {
     let provider = build_provider("stop_restart").await?;
     let lease_id = leased(&provider).await?;
-    let execution_id = start(&provider, &lease_id, "sleep 300", None).await?;
-    wait_for_process_count(&provider, &lease_id, SLEEP_300, 1, RUNNING_LIMIT).await?;
+    let execution_id = start(
+        &provider,
+        &lease_id,
+        "echo started; sleep 300",
+        Some(ready_on("started")?),
+    )
+    .await?;
+    assert_eq!(
+        provider
+            .wait_ready_for_lease(&lease_id, &execution_id, READY_LIMIT)
+            .await,
+        WaitReadyResponse::Ready
+    );
 
     let response = provider
         .stop_command_for_lease(&lease_id, &execution_id, Duration::from_secs(10))
@@ -136,9 +152,19 @@ async fn stop_escalates_to_sigkill_when_sigterm_is_ignored() -> TestResult {
     let lease_id = leased(&provider).await?;
     // An ignored SIGTERM disposition is inherited by the children, so only
     // SIGKILL ends this loop.
-    let execution_id = start(&provider, &lease_id, "trap '' TERM; while true; do sleep 1; done", None).await?;
-    // The loop's first `sleep 1` shows the trap is already in place.
-    wait_for_process_count(&provider, &lease_id, "^sleep 1 *$", 1, RUNNING_LIMIT).await?;
+    let execution_id = start(
+        &provider,
+        &lease_id,
+        "trap '' TERM; echo trapped; while true; do sleep 1; done",
+        Some(ready_on("trapped")?),
+    )
+    .await?;
+    assert_eq!(
+        provider
+            .wait_ready_for_lease(&lease_id, &execution_id, READY_LIMIT)
+            .await,
+        WaitReadyResponse::Ready
+    );
 
     let started = std::time::Instant::now();
     let response = provider
@@ -164,9 +190,7 @@ async fn restart_reruns_a_named_process_under_a_new_execution_id() -> TestResult
     let lease_id = leased(&provider).await?;
     let spec = ProcessSpec {
         name: Some(ProcessName::new("server")?),
-        readiness: Some(ReadinessProbe::OutputContains {
-            needle: ReadinessNeedle::new("server-is-up")?,
-        }),
+        ..ready_on("server-is-up")?
     };
     let first = start(&provider, &lease_id, "echo server-is-up; sleep 300", Some(spec)).await?;
     assert_eq!(
