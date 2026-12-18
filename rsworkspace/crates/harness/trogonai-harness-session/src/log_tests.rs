@@ -283,10 +283,11 @@ fn every_point_is_spelled_the_way_the_contract_spells_it() {
         Boundary::AfterCompactionIntentRemove,
         Boundary::BeforeRecoveryProposedValidation,
         Boundary::BeforeRecoveryPriorValidation,
-        Boundary::AfterRecoveryLatestSnapshot,
         Boundary::BeforeRecoveryLatestPublication,
         Boundary::LatestBarrierContended,
         Boundary::LatestBarrierCompleted,
+        Boundary::BeforeStagedSessionPublish,
+        Boundary::BeforeStagedSessionLock,
     ];
 
     let mut seen = std::collections::BTreeSet::new();
@@ -294,7 +295,7 @@ fn every_point_is_spelled_the_way_the_contract_spells_it() {
         assert!(point.label().is_ascii() && !point.label().is_empty(), "{point}");
         assert!(seen.insert(point.label()), "two points share a name: {point}");
     }
-    assert_eq!(seen.len(), 23);
+    assert_eq!(seen.len(), 24);
 }
 
 fn named(seed: u8) -> EventIdentifier {
@@ -1678,6 +1679,68 @@ fn a_log_that_grew_past_the_watermark_is_cut_back_to_it() {
     let held = publishing(PublicationKind::WatermarkAdvance, Standing::Prior);
 
     assert_eq!(published(&held, &Tracer::disabled()), Ok(held.prior));
+    assert_eq!(logged_bytes(&held.dir), held.prior.through_event_log_bytes.get());
+    assert!(!pending(&held));
+}
+
+/// Settles `held`'s publication once with the run stopped at `point`, which must leave the
+/// directory exactly as it was, then once more with nobody stopping it.
+fn stopped_then_settled(held: &Publishing, point: Boundary) -> Result<CommitPosition, PublicationResolutionError> {
+    let before = (held.dir.names(), logged_bytes(&held.dir));
+    let stopping = Options {
+        crash_points: Arc::new(StopsAt::new(point)),
+        ..Options::default()
+    };
+
+    assert_eq!(
+        block_on(resolve_publication_intent(
+            &held.writable,
+            &stopping,
+            &Tracer::disabled()
+        )),
+        Err(PublicationResolutionError::Interrupted(InterruptedError(point)))
+    );
+    assert_eq!(
+        (held.dir.names(), logged_bytes(&held.dir)),
+        before,
+        "a run stopped at {point} changed nothing"
+    );
+    assert!(pending(held));
+
+    published(held, &Tracer::disabled())
+}
+
+#[test]
+fn a_run_stopped_before_checking_the_advance_it_was_settling_settles_it_next_time() {
+    let held = publishing(PublicationKind::WatermarkAdvance, Standing::Proposed);
+
+    assert_eq!(
+        stopped_then_settled(&held, Boundary::BeforeRecoveryProposedValidation),
+        Ok(held.proposed)
+    );
+    assert!(!pending(&held));
+}
+
+#[test]
+fn a_run_stopped_before_checking_the_boundary_it_rolls_back_to_rolls_back_next_time() {
+    let held = publishing(PublicationKind::WatermarkAdvance, Standing::Proposed);
+    cut_back_to(&held.dir, held.prior);
+
+    assert_eq!(
+        stopped_then_settled(&held, Boundary::BeforeRecoveryPriorValidation),
+        Ok(held.prior)
+    );
+    assert!(!pending(&held));
+}
+
+#[test]
+fn a_run_stopped_before_checking_the_boundary_its_watermark_names_cuts_back_next_time() {
+    let held = publishing(PublicationKind::WatermarkAdvance, Standing::Prior);
+
+    assert_eq!(
+        stopped_then_settled(&held, Boundary::BeforeRecoveryPriorValidation),
+        Ok(held.prior)
+    );
     assert_eq!(logged_bytes(&held.dir), held.prior.through_event_log_bytes.get());
     assert!(!pending(&held));
 }

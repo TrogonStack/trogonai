@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use std::error::Error;
 use std::path::PathBuf;
 
@@ -9,7 +11,7 @@ use trogon_sandbox_subprocess_worker::{EgressPolicy, LaunchSpec};
 
 #[tokio::test]
 async fn workspace_bind_allows_writes() -> Result<(), Box<dyn Error>> {
-    let Ok(bwrap) = which::which("bwrap") else {
+    let Some(bwrap) = support::bwrap() else {
         return Ok(());
     };
 

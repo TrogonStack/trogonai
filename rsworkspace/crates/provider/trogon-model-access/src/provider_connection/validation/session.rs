@@ -11,6 +11,7 @@ mod invocations;
 mod journal;
 mod native;
 pub(crate) use native::NativeTarget;
+pub use native::responses_invocation_id;
 pub mod oauth;
 mod object_store;
 mod protocol;
@@ -53,6 +54,7 @@ use super::{
 };
 
 pub(crate) struct NativeRequest {
+    pub protocol: oauth::PersonalProtocol,
     pub model: String,
     pub body: Vec<u8>,
     pub stream: bool,
@@ -62,8 +64,22 @@ pub(crate) struct NativeRequest {
 }
 
 pub(crate) enum NativeReply {
-    Json(Vec<u8>),
+    Finite {
+        status: axum::http::StatusCode,
+        content_type: axum::http::HeaderValue,
+        body: Vec<u8>,
+    },
     Stream(trogonai_harness_host::http::ResponseBody),
+}
+
+impl NativeReply {
+    pub(crate) fn json(body: Vec<u8>) -> Self {
+        Self::Finite {
+            status: axum::http::StatusCode::OK,
+            content_type: axum::http::HeaderValue::from_static("application/json"),
+            body,
+        }
+    }
 }
 
 /// Deployment-owned access to the original Ready attestation. Resolve the

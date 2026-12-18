@@ -1,0 +1,53 @@
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:https';
+import { isAbsolute, resolve } from 'node:path';
+
+import { localhostTLS } from './localhost-tls.ts';
+import { providerConsole } from './provider-console.ts';
+import { RelayStartupError, checkProviderRelay, relayPort } from './provider-relay.ts';
+
+function requiredFile(name: string) {
+  const path = process.env[name];
+  if (!path || !isAbsolute(path)) throw new Error('Missing file');
+  return readFileSync(path);
+}
+
+async function start() {
+  const args = process.argv.slice(2);
+  const development = args.length === 1 && args[0] === '--mkcert';
+  if (args.length && !development) throw new RelayStartupError('Expected only the optional --mkcert flag.');
+  const defaultOrigin = 'https://localhost:8443';
+  const origin = development ? defaultOrigin : (process.env.VITE_PROVIDER_CONSOLE_ORIGIN ?? defaultOrigin);
+  const relay = relayPort(process.env.TROGONAI_PROVIDER_RELAY_PORT, origin);
+  if (development) await checkProviderRelay(relay, origin);
+  const handler = providerConsole({
+    dist: resolve(import.meta.dirname, '../../dist'),
+    origin,
+    relayPort: relay,
+  });
+  const port = Number(new URL(origin).port || 443);
+  const tls = development
+    ? localhostTLS()
+    : { cert: requiredFile('TROGONAI_PROVIDER_TLS_CERT_FILE'), key: requiredFile('TROGONAI_PROVIDER_TLS_KEY_FILE') };
+  const server = createServer(tls, handler);
+  server.on('error', () => {
+    console.error('Could not serve Provider Settings. Check the HTTPS port and certificate.');
+    process.exitCode = 1;
+  });
+  server.listen(port, '127.0.0.1', () => {
+    console.log('Open Provider Settings at %s/provider-settings?view=personal', origin);
+  });
+}
+
+try {
+  await start();
+} catch (error) {
+  console.error(
+    error instanceof RelayStartupError
+      ? error.message
+      : process.argv.includes('--mkcert')
+        ? 'Cannot start managed Provider Settings. Check the Console build and the mkcert development CA.'
+        : 'Cannot start Provider Settings. Check the Console build, HTTPS loopback origin and absolute TROGONAI_PROVIDER_TLS_CERT_FILE and TROGONAI_PROVIDER_TLS_KEY_FILE paths.',
+  );
+  process.exitCode = 1;
+}

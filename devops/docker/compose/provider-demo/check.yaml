@@ -1,0 +1,7 @@
+services:
+  backend:
+    image: trogonai-provider-demo-check:local
+    build:
+      target: check
+    environment:
+      PROVIDER_DEMO_ACCEPTANCE: isolated

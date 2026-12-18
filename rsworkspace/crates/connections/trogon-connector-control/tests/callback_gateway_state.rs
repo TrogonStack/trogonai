@@ -307,3 +307,27 @@ fn shared_state_authority_clones_one_handle() {
     signer.0.store(true, Ordering::SeqCst);
     assert!(verifier.0.load(Ordering::SeqCst));
 }
+
+#[test]
+fn callback_client_id_requires_a_single_bounded_code_response_and_stays_out_of_debug() {
+    let parsed = CallbackQuery::parse("state=abc&code=xyz&client_id=registered.a-b_c~d").expect("callback");
+    assert_eq!(parsed.response_client_id.as_deref(), Some("registered.a-b_c~d"));
+    assert!(!format!("{parsed:?}").contains("registered"));
+    for query in [
+        "state=abc&client_id=client",
+        "state=abc&code=&client_id=client",
+        "state=abc&error=denied&client_id=client",
+        "state=abc&code=xyz&client_id=%FF",
+        "state=abc&code=xyz&client_id=a%20b",
+    ] {
+        assert_eq!(CallbackQuery::parse(query), Err(CallbackQueryError::Response));
+    }
+    assert_eq!(
+        CallbackQuery::parse(&format!("state=abc&code=xyz&client_id={}", "c".repeat(257))),
+        Err(CallbackQueryError::Response)
+    );
+    assert_eq!(
+        CallbackQuery::parse("state=abc&code=xyz&client_id=a&client%5Fid=b"),
+        Err(CallbackQueryError::DuplicateParameter)
+    );
+}

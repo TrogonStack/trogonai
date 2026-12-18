@@ -756,6 +756,17 @@ pub trait AppRuntimeComposition {
     async fn resume_selected_session(&self) -> Result<bool, SessionResumeError> {
         Ok(false)
     }
+    /// Starts resuming the session chosen in the session picker.
+    ///
+    /// `None` means the session opens in the background and
+    /// [`Self::take_session_menu_choice`] hands back how it went; the default opens it in place.
+    fn start_session_menu_choice(&self) -> Option<Result<bool, SessionResumeError>> {
+        Some(futures_executor::block_on(self.resume_selected_session()))
+    }
+    /// Takes how a session-picker choice opening in the background went, once it has.
+    fn take_session_menu_choice(&self) -> Option<Result<bool, SessionResumeError>> {
+        None
+    }
     /// Loads another page into the session picker.
     async fn load_more_session_picker(&self) -> Result<bool, String> {
         Ok(false)
@@ -4435,26 +4446,42 @@ impl<'host> App<'host> {
     ///
     /// A refusal stays in the menu, beside the chosen session, so the person
     /// sees why and can pick another; the draft that searched the menu is kept.
-    /// While a turn runs the choice waits, as the menu's movement does.
+    /// While a turn runs the choice waits, as the menu's movement does. A session the
+    /// runtime opens in the background is finished by [`Self::poll_session_menu_choice`].
     fn accept_session_menu_choice(&mut self) -> Result<(), AppError> {
         if self.providers.runtime.has_active_turn() {
             return Ok(());
         }
-        match futures_executor::block_on(self.resume_selected_session()) {
+        match self.providers.runtime.start_session_menu_choice() {
+            None => Ok(()),
             // Not a session: Enter on the "load more" row loads the next page instead.
-            Ok(false) => futures_executor::block_on(self.load_more_session_picker()).map(|_| ()),
+            Some(Ok(false)) => futures_executor::block_on(self.load_more_session_picker()).map(|_| ()),
+            Some(outcome) => self.finish_session_menu_choice(outcome),
+        }
+    }
+
+    /// Finishes a session-picker choice that opened in the background, if one has.
+    pub fn poll_session_menu_choice(&mut self) -> Result<(), AppError> {
+        match self.providers.runtime.take_session_menu_choice() {
+            Some(outcome) => self.finish_session_menu_choice(outcome),
+            None => Ok(()),
+        }
+    }
+
+    fn finish_session_menu_choice(&mut self, outcome: Result<bool, SessionResumeError>) -> Result<(), AppError> {
+        match outcome {
+            Ok(false) => Ok(()),
             Ok(true) => {
                 self.close_session_menu();
                 self.input_editor.rewrite(self.tracer, "");
                 self.publish_input_editor()
             }
-            Err(AppError::Resume(refused)) => {
+            Err(refused) => {
                 self.providers
                     .runtime
                     .refuse_session_menu_choice(classify_resume_failure(refused.failure_cause()));
                 Ok(())
             }
-            Err(error) => Err(error),
         }
     }
 
@@ -5120,6 +5147,7 @@ impl<'host> App<'host> {
             .collect_worker_events(self.providers.notifications)
             .map_err(AppError::Runtime)?;
         self.providers.runtime.collect_loop_facts().map_err(AppError::Runtime)?;
+        self.poll_session_menu_choice()?;
         if self.terminal_input_runtime.native_clear_probe.active()
             || self.terminal_input_runtime.native_clear_probe.awaiting_late_response()
         {
