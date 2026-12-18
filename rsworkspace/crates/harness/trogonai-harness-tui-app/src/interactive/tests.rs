@@ -2526,9 +2526,13 @@ fn native_runtime_composition_owns_a_worker_and_forwards_queued_prompts() {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(std::sync::Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -3861,9 +3865,13 @@ fn with_native_writable_tool_result_runtime_and_home(
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(std::sync::Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -4338,9 +4346,13 @@ fn with_freshly_bootstrapped_native_runtime_resolving_to(
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -5534,7 +5546,7 @@ fn a_native_upgrade_requires_confirmation_and_hands_the_same_session_to_relaunch
         let resumed = block_on(runtime.session_store.resume_for_write(
             handoff.session_id(),
             &ResumeOptions::default(),
-            &runtime.image_repair,
+            runtime.image_repair.as_ref(),
             &wait,
             &host,
         ))
@@ -5652,9 +5664,13 @@ fn exercise_blocking_worker_fixture(unwind: bool) {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -5904,9 +5920,13 @@ fn configure_frame_geometry_records_a_resize_render_event_only_on_a_real_change(
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -6129,9 +6149,13 @@ fn a_real_resize_names_itself_in_the_rendered_trace_report_not_just_the_recorded
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -6579,15 +6603,105 @@ fn seed_resumable_session_at(
     );
 }
 
+/// The longest a gated sleep holds its thread, so a test whose gate is never released fails
+/// rather than hangs.
+const SLEEP_GATE_BOUND: Duration = Duration::from_secs(5);
+
+/// Holds the first sleep after [`Self::arm`] until [`Self::release`], so a test can see what
+/// the app does while some wait is still in progress.
+#[derive(Default)]
+struct SleepGate {
+    state: Mutex<SleepGateState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct SleepGateState {
+    armed: bool,
+    holding: bool,
+    released: bool,
+}
+
+impl SleepGate {
+    fn arm(&self) {
+        self.state.lock().expect("sleep gate lock").armed = true;
+    }
+
+    /// Holds the calling thread if the gate is armed, until released or [`SLEEP_GATE_BOUND`].
+    fn pass(&self) {
+        let mut state = self.state.lock().expect("sleep gate lock");
+        if !state.armed {
+            return;
+        }
+        state.armed = false;
+        state.holding = true;
+        self.changed.notify_all();
+        let (mut state, _) = self
+            .changed
+            .wait_timeout_while(state, SLEEP_GATE_BOUND, |state| !state.released)
+            .expect("sleep gate lock");
+        state.holding = false;
+        self.changed.notify_all();
+    }
+
+    /// Whether a sleep is held now, waiting up to [`SLEEP_GATE_BOUND`] for one to arrive.
+    fn wait_until_holding(&self) -> bool {
+        let state = self.state.lock().expect("sleep gate lock");
+        let (state, _) = self
+            .changed
+            .wait_timeout_while(state, SLEEP_GATE_BOUND, |state| !state.holding && !state.released)
+            .expect("sleep gate lock");
+        state.holding
+    }
+
+    fn holding(&self) -> bool {
+        self.state.lock().expect("sleep gate lock").holding
+    }
+
+    fn release(&self) {
+        self.state.lock().expect("sleep gate lock").released = true;
+        self.changed.notify_all();
+    }
+}
+
+/// A [`FixedTimer`] whose sleeps a [`SleepGate`] can hold.
+struct GatedTimer {
+    inner: FixedTimer,
+    gate: Arc<SleepGate>,
+}
+
+#[async_trait]
+impl Timer for GatedTimer {
+    async fn sleep(&self, duration: Duration) {
+        self.gate.pass();
+        self.inner.sleep(duration).await;
+    }
+}
+
+/// Spins until `done`, failing after [`SLEEP_GATE_BOUND`] instead of hanging.
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + SLEEP_GATE_BOUND;
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::yield_now();
+    }
+}
+
 /// Builds a real [`InteractiveApp`] over an in-memory host with the footer session menu's
 /// seams wired, binding the names it is given: the capturing `$output`, the `$window` of
 /// `$rows` rows, the seeded private `$home_handle`, the native `$runtime` and the `$app`.
 /// `$seed` runs against `$home_handle` before the sessions root opens, and `$launch` is the
 /// applied launch the runtime starts with.
+/// A `sleep_gate` name binds the [`SleepGate`] every sleep of the runtime's timer passes.
 macro_rules! session_menu_app {
-    ($output:ident, $window:ident, $home_handle:ident, $runtime:ident, $app:ident, rows: $rows:expr, launch: $launch:expr, seed: $seed:expr) => {
+    ($output:ident, $window:ident, $home_handle:ident, $runtime:ident, $app:ident, rows: $rows:expr, launch: $launch:expr, seed: $seed:expr $(, sleep_gate: $gate:ident)?) => {
         let clock = Arc::new(FixedClock::new());
-        let timer = Arc::new(FixedTimer::on((*clock).clone()));
+        let sleep_gate = Arc::new(SleepGate::default());
+        $(let $gate = Arc::clone(&sleep_gate);)?
+        let timer = Arc::new(GatedTimer {
+            inner: FixedTimer::on((*clock).clone()),
+            gate: sleep_gate,
+        });
         let $output = trogonai_harness_host::terminal_output::CapturingTerminalOutput::new();
         let $window = trogonai_harness_host::terminal_window::FixedTerminalWindow::new(
             trogonai_harness_types::WindowSize::new($rows, 80).expect("valid terminal size"),
@@ -6647,9 +6761,10 @@ macro_rules! session_menu_app {
             }),
             session_store,
             session_catalog_warmup: Mutex::new(None),
+            session_menu_choice: Mutex::new(None),
             interrupted_hint: Mutex::new(None),
             writable: Arc::new(Mutex::new(None)),
-            image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+            image_repair: Arc::new(SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new())))),
             transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
             clipboard: &clipboard,
             url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -6891,6 +7006,7 @@ fn the_session_menu_opens_moves_chooses_and_closes_through_a_real_app() {
     block_on(app.open_session_menu(SessionListScope::AllWorkspaces, "")).expect("opening the session menu succeeds");
     app.handle_byte(b'\r')
         .expect("choosing a held session reports, not fails");
+    finish_session_menu_choice(&runtime, &mut app);
     {
         let persistence = runtime.session_persistence.lock().unwrap();
         let picker = persistence.session_picker().picker();
@@ -6914,6 +7030,7 @@ fn the_session_menu_opens_moves_chooses_and_closes_through_a_real_app() {
     // Once the other run lets go, the same choice resumes the session.
     session_dir.release_lock(trogonai_harness_session::log_markers::SESSION_LOCK_FILE);
     app.handle_byte(b'\r').expect("choosing a free session resumes it");
+    finish_session_menu_choice(&runtime, &mut app);
     assert!(
         !runtime
             .session_persistence
@@ -6932,6 +7049,164 @@ fn the_session_menu_opens_moves_chooses_and_closes_through_a_real_app() {
             .unwrap()
             .contains(&"resume_selected_session"),
         "the choice goes through the typed resume path"
+    );
+}
+
+/// Waits for the session the picker chose to finish opening, and lets the app take it.
+fn finish_session_menu_choice(runtime: &NativeAppRuntimeComposition<'_>, app: &mut InteractiveApp<'_>) {
+    wait_for("the chosen session to open", || {
+        runtime
+            .session_menu_choice
+            .lock()
+            .expect("session menu choice lock")
+            .as_ref()
+            .is_some_and(JoinHandle::is_finished)
+    });
+    app.poll_session_menu_choice()
+        .expect("taking the chosen session succeeds");
+}
+
+/// Waits for the picker's background page listing to land, and lets the runtime apply it.
+fn finish_session_page_listing(runtime: &NativeAppRuntimeComposition<'_>) {
+    wait_for("the next page to list", || {
+        runtime
+            .session_catalog_warmup
+            .lock()
+            .expect("session catalog lock")
+            .as_ref()
+            .is_some_and(|task| task.handle.is_finished())
+    });
+    runtime.poll_session_catalog_warmup();
+}
+
+/// Choosing a session another run holds opens it on another thread: while the store waits out
+/// the holder, the picker says it is opening the session and keys still reach the app, and the
+/// refusal lands once the wait gives up (#3162).
+#[test]
+fn choosing_a_held_session_keeps_input_live_while_it_waits() {
+    session_menu_app!(
+        output,
+        window,
+        home_handle,
+        runtime,
+        app,
+        rows: 24,
+        launch: AppliedInteractiveLaunch::default(),
+        seed: seed_resumable_session(&home_handle, "seeded-session", "/workspace"),
+        sleep_gate: sleep_gate
+    );
+    let session_dir = home_handle
+        .dir(trogonai_harness_types::Profile::DIR_NAME)
+        .and_then(|profile| profile.dir(trogonai_harness_types::Profile::SESSIONS_DIR))
+        .and_then(|sessions| sessions.dir("seeded-session"))
+        .expect("the seeded session directory");
+    session_dir.put_file(
+        trogonai_harness_session::log_markers::SESSION_LOCK_FILE,
+        Vec::new(),
+        Mode::PRIVATE_FILE,
+    );
+    session_dir.hold_lock(trogonai_harness_session::log_markers::SESSION_LOCK_FILE);
+    block_on(app.open_session_menu(SessionListScope::AllWorkspaces, "")).expect("opening the session menu succeeds");
+
+    sleep_gate.arm();
+    app.handle_byte(b'\r').expect("choosing a held session is not an error");
+    assert!(
+        sleep_gate.wait_until_holding(),
+        "Enter returned only after the wait for the held session was over"
+    );
+    assert!(
+        runtime
+            .session_persistence
+            .lock()
+            .expect("session persistence lock")
+            .session_picker()
+            .picker()
+            .is_resuming(),
+        "the picker shows the session opening"
+    );
+    app.flush_requested_frame()
+        .expect("the footer repaints while the session opens");
+    let painted = output.written_text().expect("the frame is text");
+    assert!(
+        painted.contains("Opening this session"),
+        "the footer must say the session is opening: {painted:?}"
+    );
+    app.handle_byte(b'x')
+        .expect("a key reaches the app while the session opens");
+    assert!(
+        sleep_gate.holding(),
+        "the key was handled while the held session was still waited on"
+    );
+
+    sleep_gate.release();
+    finish_session_menu_choice(&runtime, &mut app);
+    {
+        let persistence = runtime.session_persistence.lock().expect("session persistence lock");
+        let picker = persistence.session_picker().picker();
+        assert!(picker.is_active(), "a refused choice keeps the menu open");
+        assert!(!picker.is_resuming());
+        assert_eq!(
+            picker.selection_failure(),
+            Some(trogonai_harness_session::ResumeFailure::OpenElsewhere)
+        );
+    }
+    assert!(
+        runtime.writable.lock().expect("writable lock").is_none(),
+        "a refused choice installs no session"
+    );
+}
+
+/// Moving onto the last loaded session lists the next page in the background, so the picker
+/// grows without an Enter on the load-more row (#3206).
+#[test]
+fn moving_onto_the_last_loaded_session_lists_the_next_page() {
+    session_menu_app!(
+        output,
+        window,
+        home_handle,
+        runtime,
+        app,
+        rows: 12,
+        launch: AppliedInteractiveLaunch::default(),
+        seed: seed_numbered_sessions(&home_handle, 25)
+    );
+
+    block_on(app.open_session_menu(SessionListScope::CurrentWorkspace, "")).expect("opening the session menu succeeds");
+    let first_page = picker_page_len(&runtime);
+    assert_eq!(first_page, 10);
+    for _ in 1..first_page {
+        assert!(app.move_session_menu(trogonai_harness_types::MenuStep::Next));
+    }
+    {
+        let persistence = runtime.session_persistence.lock().expect("session persistence lock");
+        let picker = persistence.session_picker().picker();
+        assert_eq!(
+            picker.selected(),
+            first_page - 1,
+            "the selection is on the last loaded session"
+        );
+        assert!(picker.is_loading_more(), "the next page is on its way");
+    }
+    assert!(
+        runtime
+            .session_catalog_warmup
+            .lock()
+            .expect("session catalog lock")
+            .is_some(),
+        "moving onto the last session starts listing the next page"
+    );
+
+    finish_session_page_listing(&runtime);
+    {
+        let persistence = runtime.session_persistence.lock().expect("session persistence lock");
+        let picker = persistence.session_picker().picker();
+        assert!(!picker.is_loading_more());
+        assert_eq!(picker.summaries().len(), 20, "the next page is loaded");
+        assert_eq!(picker.selected(), first_page - 1, "the selection stays put");
+    }
+    assert!(
+        runtime.writable.lock().expect("writable lock").is_none(),
+        "no session was resumed"
     );
 }
 
@@ -7082,6 +7357,7 @@ fn enter_on_the_load_more_row_loads_the_next_page() {
 
     app.handle_byte(b'\r')
         .expect("Enter on the load-more row is not an error");
+    finish_session_page_listing(&runtime);
     {
         let persistence = runtime.session_persistence.lock().unwrap();
         let picker = persistence.session_picker().picker();
@@ -7153,9 +7429,13 @@ fn a_session_resumed_without_a_cached_view_shows_each_saved_turn_once() {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -8322,9 +8602,13 @@ fn the_settings_menu_opens_moves_and_closes_through_a_real_app() {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -8554,9 +8838,13 @@ fn the_statusline_menu_opens_moves_and_closes_through_a_real_app() {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -8785,9 +9073,13 @@ fn a_bare_statusline_command_opens_the_menu_through_a_real_app() {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -9028,9 +9320,13 @@ fn a_composer_typed_login_command_signs_in_through_the_footer_picker() {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -9552,9 +9848,13 @@ fn a_composer_typed_trace_command_writes_the_report_through_the_real_router() {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -10049,9 +10349,13 @@ fn a_bare_usage_command_opens_the_menu_through_a_real_app() {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -10293,9 +10597,13 @@ fn an_open_usage_menu_redraws_when_the_minute_turns() {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -10520,9 +10828,13 @@ fn a_bare_workspace_command_opens_the_menu_through_a_real_app() {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -10750,9 +11062,13 @@ fn opening_usage_then_a_bare_statusline_command_closes_it() {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -10977,9 +11293,13 @@ fn the_workspace_menu_opens_moves_and_closes_through_a_real_app() {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -11210,9 +11530,13 @@ fn the_help_menu_opens_moves_and_closes_through_a_real_app() {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -11532,9 +11856,13 @@ fn the_mcp_menu_opens_moves_and_closes_through_a_real_app() {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -12271,9 +12599,13 @@ fn in_session_mcp_auth_reaches_the_live_runtime_instead_of_reporting_unavailable
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -12686,9 +13018,13 @@ fn exercise_native_authentication(scenario: NativeAuthScenario) {
         }),
         session_store,
         session_catalog_warmup: Mutex::new(None),
+        session_menu_choice: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+        image_repair: Arc::new(SessionImageRepair::new(
+            home.clone(),
+            ImageReader::new(Arc::new(MemoryFileSystem::new())),
+        )),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -13301,9 +13637,13 @@ fn the_skills_menu_opens_moves_and_closes_through_a_real_app() {
             }),
             session_store,
             session_catalog_warmup: Mutex::new(None),
+            session_menu_choice: Mutex::new(None),
             interrupted_hint: Mutex::new(None),
             writable: Arc::new(Mutex::new(None)),
-            image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
+            image_repair: Arc::new(SessionImageRepair::new(
+                home.clone(),
+                ImageReader::new(Arc::new(MemoryFileSystem::new())),
+            )),
             transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
             clipboard: &clipboard,
             url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
