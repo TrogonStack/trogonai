@@ -1,8 +1,27 @@
 use super::*;
 
 #[tokio::test(start_paused = true)]
-async fn a_wait_outside_a_targeted_cleanup_keeps_the_per_wait_timeout() {
+async fn a_wait_outside_a_targeted_cleanup_allows_for_the_removals_alongside_it() {
+    let started = Instant::now();
     assert_eq!(removal_wait_limit(), CONTAINER_DISPOSAL_TIMEOUT);
+    assert_eq!(removal_deadline(started, 0), started + CONTAINER_DISPOSAL_TIMEOUT);
+    assert_eq!(
+        removal_deadline(started, 15),
+        started + CONTAINER_DISPOSAL_TIMEOUT + QUEUED_REMOVAL_ALLOWANCE * 15
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_deep_queue_does_not_overflow_the_deadline() {
+    let started = Instant::now();
+    assert!(removal_deadline(started, usize::MAX) > removal_deadline(started, 15));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_cleanup_budget_bounds_a_wait_however_many_removals_are_queued() {
+    let started = Instant::now();
+    let deadline = within_cleanup_budget(async { removal_deadline(started, 100) }).await;
+    assert_eq!(deadline, started + TARGETED_CLEANUP_BUDGET);
 }
 
 #[tokio::test(start_paused = true)]

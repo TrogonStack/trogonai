@@ -46,8 +46,17 @@ pub(crate) const SIGNAL_EXEC_USER: &str = "0";
 
 pub(crate) const OUTPUT_SETTLE_GRACE: Duration = Duration::from_secs(5);
 
-// Docker auto-removal can continue for several seconds after a batch of desktop tasks exits.
+/// How long a wait outside a targeted cleanup gives one killed container to
+/// disappear when the worker is waiting on no other removal. Removal of a
+/// single container on a loaded rootless Podman engine took up to 7 s.
 pub(crate) const CONTAINER_DISPOSAL_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// How much longer a removal wait outside a targeted cleanup gets for each
+/// removal the worker has in flight alongside it. Rootless Podman removes
+/// containers one at a time and in no fixed order: the last of 16 killed
+/// together was gone up to 32 s after the kill on a shared Linux bench box,
+/// about 2 s for each of the others.
+pub(crate) const QUEUED_REMOVAL_ALLOWANCE: Duration = Duration::from_secs(2);
 
 /// How much of the broker's reply window a targeted cleanup may spend on
 /// removal waits. The rest covers the reply itself and the ledger write after
