@@ -208,6 +208,26 @@ async fn main() -> Result<()> {
             )
             .await
         }
+        #[cfg(feature = "scheduler-target")]
+        Operation::ServeReview {
+            grant,
+            actor,
+            role,
+            public_key,
+        } => {
+            trogon_verification::review::serve(
+                &client,
+                &store,
+                Principal {
+                    project,
+                    actor: &actor,
+                    role: &role,
+                },
+                &grant,
+                &public_key,
+            )
+            .await
+        }
         Operation::Process { limit } => print(service.process(project, limit).await?),
         Operation::Inspect => {
             let state = service.load(project).await?;

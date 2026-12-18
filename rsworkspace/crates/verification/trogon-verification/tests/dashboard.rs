@@ -262,3 +262,58 @@ async fn dashboard_observes_new_decisions_and_exposes_only_public_report_fields(
     operator.process.kill().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn review_writer_rejects_unsigned_broker_requests() -> Result<()> {
+    use prost::Message;
+    use trogon_verification::{
+        Journal,
+        wire::{CommandReply, command_reply},
+    };
+
+    let server = JetStreamTestServer::start().await;
+    let client = server.client().await;
+    let store = JetStreamJournal::open(client.clone(), 1).await?;
+    let root = tempfile::tempdir()?;
+    let file = root.path().join("review.pub");
+    let key = ssh_key::private::Ed25519Keypair::from_seed(&[5; 32]);
+    let public = ssh_key::PublicKey::new(key.public.into(), "");
+    std::fs::write(&file, public.to_openssh()?)?;
+    let mut writer = Command::new(env!("CARGO_BIN_EXE_trogon-verification"))
+        .kill_on_drop(true)
+        .env_clear()
+        .env("NATS_URL", server.address())
+        .env("NATS_TLS_DISABLED", "true")
+        .args([
+            "--project",
+            "demo",
+            "--incarnation",
+            &store.incarnation(),
+            "serve-review",
+            "design",
+            "independent",
+            "design-reviewer",
+        ])
+        .arg(file)
+        .spawn()?;
+    let reply = tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            ensure!(
+                writer.try_wait()?.is_none(),
+                "review writer exited before serving its grant"
+            );
+            if let Ok(response) = client
+                .request("trogonai.verification.v1.command.demo.design", "{}".into())
+                .await
+            {
+                break Ok::<_, anyhow::Error>(CommandReply::decode(response.payload)?);
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await??;
+    assert!(matches!(reply.result, Some(command_reply::Result::Error(_))));
+    assert!(store.read("demo").await?.is_empty());
+    writer.kill().await?;
+    Ok(())
+}

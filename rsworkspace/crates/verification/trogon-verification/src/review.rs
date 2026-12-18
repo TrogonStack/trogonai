@@ -216,7 +216,7 @@ mod tests {
 
     fn signing_key() -> Result<PrivateKey> {
         let mut bytes = [0u8; 32];
-        for half in bytes.chunks_exact_mut(16) {
+        for half in bytes.as_chunks_mut::<16>().0 {
             half.copy_from_slice(uuid::Uuid::new_v4().as_bytes());
         }
         Ok(PrivateKey::new(Ed25519Keypair::from_seed(&bytes).into(), "")?)
