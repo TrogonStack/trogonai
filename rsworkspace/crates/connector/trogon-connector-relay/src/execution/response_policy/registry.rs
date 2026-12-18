@@ -4,8 +4,10 @@ use std::sync::LazyLock;
 use super::{BASE64_STANDARD, ResponsePolicy, ResponsePolicyError, ResponsePolicyRef};
 use base64::Engine as _;
 
-pub(super) const MAX_JSON_DEPTH: usize = 32;
-pub(super) const VERSION: u32 = 1;
+use sha2::{Digest as _, Sha256};
+
+mod constants;
+pub(super) use constants::{MAX_JSON_DEPTH, VERSION};
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -114,8 +116,6 @@ impl Registry {
         reference: Option<&ResponsePolicyRef>,
         bytes: &[u8],
     ) -> Result<ResponsePolicy, ResponsePolicyError> {
-        use sha2::{Digest as _, Sha256};
-
         let digest = Sha256::digest(bytes);
         let policy = if let Some(reference) = reference {
             let id = reference
