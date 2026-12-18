@@ -4,15 +4,17 @@ use trogon_sandbox_contract::{DirectoryMarker, FsPathEntry};
 
 use super::*;
 
-fn denying_reads(paths: &[&str]) -> FsPolicy {
+fn denying_reads(paths: &[&str]) -> anyhow::Result<FsPolicy> {
     let entries = paths
         .iter()
-        .map(|path| FsPathEntry::Literal {
-            path: LiteralPath::new(*path).expect("a literal path"),
-            directory: DirectoryMarker::default(),
+        .map(|path| {
+            Ok(FsPathEntry::Literal {
+                path: LiteralPath::new(*path)?,
+                directory: DirectoryMarker::default(),
+            })
         })
-        .collect();
-    FsPolicy::new(entries, vec![], vec![], vec![], vec![], vec![]).expect("a valid policy")
+        .collect::<anyhow::Result<_>>()?;
+    Ok(FsPolicy::new(entries, vec![], vec![], vec![], vec![], vec![])?)
 }
 
 fn mounted(accounts: &AccountFiles) -> Vec<String> {
@@ -53,33 +55,33 @@ fn group_record_names_the_primary_group() {
 }
 
 #[test]
-fn both_records_are_mounted_without_a_policy_or_a_deny() {
-    for policy in [None, Some(denying_reads(&["/var/secret"]))] {
-        let mut accounts = AccountFiles::open(1000, 100, Path::new("/workspace")).expect("records");
-        if let Some(policy) = &policy {
+fn both_records_are_mounted_without_a_policy_or_a_deny() -> anyhow::Result<()> {
+    let unrelated = denying_reads(&["/var/secret"])?;
+    for policy in [None, Some(&unrelated)] {
+        let mut accounts = AccountFiles::open(1000, 100, Path::new("/workspace"))?;
+        if let Some(policy) = policy {
             accounts = accounts.readable_under(policy);
         }
         assert_eq!(mounted(&accounts), ["/etc/passwd", "/etc/group"]);
         assert_eq!(accounts.inherited_fds().len(), 2);
     }
+    Ok(())
 }
 
 #[test]
-fn a_denied_record_is_not_mounted() {
-    let policy = denying_reads(&["/etc/passwd"]);
-    let accounts = AccountFiles::open(1000, 100, Path::new("/workspace"))
-        .expect("records")
-        .readable_under(&policy);
+fn a_denied_record_is_not_mounted() -> anyhow::Result<()> {
+    let policy = denying_reads(&["/etc/passwd"])?;
+    let accounts = AccountFiles::open(1000, 100, Path::new("/workspace"))?.readable_under(&policy);
     assert_eq!(mounted(&accounts), ["/etc/group"]);
     assert_eq!(accounts.inherited_fds().len(), 1);
+    Ok(())
 }
 
 #[test]
-fn a_denied_etc_hides_both_records() {
-    let policy = denying_reads(&["/etc"]);
-    let accounts = AccountFiles::open(1000, 100, Path::new("/workspace"))
-        .expect("records")
-        .readable_under(&policy);
+fn a_denied_etc_hides_both_records() -> anyhow::Result<()> {
+    let policy = denying_reads(&["/etc"])?;
+    let accounts = AccountFiles::open(1000, 100, Path::new("/workspace"))?.readable_under(&policy);
     assert!(accounts.mount_args().is_empty());
     assert!(accounts.inherited_fds().is_empty());
+    Ok(())
 }
