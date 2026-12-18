@@ -89,13 +89,24 @@ def evaluate(changed, measured):
 
 
 def git_diff(base, head, cwd=None):
+    """Diff `base` against `head`, or against the working tree when `head` is None."""
     return subprocess.run(
         # header_path decodes only fully escaped names, so the setting is pinned.
         # No external diff or textconv driver runs, so the diff is plain data.
         ['git', '-c', 'core.quotePath=true', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=0', '--find-renames',
-         base, head, '--', '*.rs'],
+         base, *([head] if head else []), '--', '*.rs'],
         cwd=cwd, check=True, capture_output=True, text=True, timeout=120,
     ).stdout
+
+
+def untracked_lines(cwd=None):
+    """Map each untracked, unignored Rust file to all of its line numbers: every line is new."""
+    root = Path(subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=cwd, check=True,
+                               capture_output=True, text=True).stdout.strip())
+    names = subprocess.run(['git', 'ls-files', '-z', '--others', '--exclude-standard', '--full-name', '--', '*.rs'],
+                           cwd=cwd, check=True, capture_output=True, text=True).stdout
+    return {name: set(range(1, len((root / name).read_bytes().splitlines()) + 1))
+            for name in names.split('\0') if name}
 
 
 def summary(total, uncovered, waived, missed=None, item=lambda path, number: f'`{path}:{number}`'):
@@ -126,11 +137,15 @@ def main(argv=None):
     parser.add_argument('--source-root', default='rsworkspace', help='repository directory report paths are relative to')
     parser.add_argument('--base', default='HEAD^1', help='commit the pull request is compared with')
     parser.add_argument('--head', default='HEAD', help='measured commit')
+    parser.add_argument('--working-tree', action='store_true',
+                        help='measure the working tree instead of --head, uncommitted and untracked files included')
     parser.add_argument('--waive', action='store_true', default=os.environ.get('COVERAGE_WAIVE') == 'true',
                         help='report uncovered changed lines without failing')
     args = parser.parse_args(argv)
 
-    changed = changed_lines(git_diff(args.base, args.head))
+    changed = changed_lines(git_diff(args.base, None if args.working_tree else args.head))
+    if args.working_tree:
+        changed.update(untracked_lines())
     total, uncovered = evaluate(changed, statements(args.report, args.source_root, changed.keys()))
     text = summary(total, uncovered, args.waive)
     print(text, end='')
