@@ -3233,11 +3233,28 @@ pub(crate) async fn start_prompt<Transport: 'static>(
     let lifecycle = handles.lifecycle.clone();
     let operation_id = operation.as_ref().map(|operation| operation.id.clone());
     let turn_lifecycle = lifecycle.clone();
+    let journal = handles.session.journal.clone();
     let future: Pin<Box<dyn Future<Output = TerminalOutcome>>> = Box::pin(async move {
         let outcome = match handler.handle_prompt(handles, request).await {
             Ok(outcome) => outcome,
             Err(error) => TerminalOutcome::from_failure(&error),
         };
+        // A prompt refused for what it carried, after it was admitted and
+        // journaled, gives both back: nothing ran, so a retry under the same
+        // key starts fresh and a resume has no input to run.
+        if turn_lifecycle.is_refused() {
+            let withdrawn = journal.withdraw_active_input().await;
+            if let Some(operation) = &operation {
+                policy.release(&operation.id).await;
+            }
+            return match withdrawn {
+                Ok(()) => outcome,
+                Err(error) => TerminalOutcome::RpcError(RpcError::new(
+                    journal_error_code(&error),
+                    format!("portable journal: {error}"),
+                )),
+            };
+        }
         // Version 2 records nothing for a prompt refused before its message
         // was accepted, so the same key can be sent again and run.
         if let Some(operation) = &operation

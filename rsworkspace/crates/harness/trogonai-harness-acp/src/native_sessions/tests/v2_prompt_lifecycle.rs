@@ -164,6 +164,18 @@ fn prompt_with(
     blocks: Value,
     meta: Value,
 ) -> Vec<Value> {
+    prompt_with_id(state, sink, backend, 9, blocks, meta)
+}
+
+/// [`prompt_with`], under the request id the test names.
+fn prompt_with_id(
+    state: &mut ServerState<OfflineTransport>,
+    sink: &Collected,
+    backend: &Rc<dyn SessionBackend<OfflineTransport>>,
+    id: i64,
+    blocks: Value,
+    meta: Value,
+) -> Vec<Value> {
     let before = sink.frames().len();
     let session_id = state
         .active_session
@@ -176,7 +188,7 @@ fn prompt_with(
     if !meta.is_null() {
         params["_meta"] = meta;
     }
-    send(state, backend, &request(9, "session/prompt", params));
+    send(state, backend, &request(id, "session/prompt", params));
     block_on(state.reap_active_prompt()).expect("the turn's end reaches the client");
     sink.frames()[before..]
         .iter()
@@ -1288,9 +1300,22 @@ fn journaled_connection(
     Collected,
     Rc<dyn SessionBackend<OfflineTransport>>,
 ) {
+    journaled_connection_over(version, provider, home())
+}
+
+/// [`journaled_connection`], over the profile home the test holds on to.
+fn journaled_connection_over(
+    version: ProtocolVersion,
+    provider: Arc<dyn StreamProvider>,
+    home: ProfileHome,
+) -> (
+    ServerState<OfflineTransport>,
+    Collected,
+    Rc<dyn SessionBackend<OfflineTransport>>,
+) {
     let sink = Collected::default();
     let mut host = fixture::server_host();
-    host.home = Some(home());
+    host.home = Some(home);
     host.entropy = fixture::distinct_entropy();
     let store = Arc::new(trogonai_harness_host::memory::MemoryJournalStore::with_clock(
         host.clock.clone(),
@@ -1451,4 +1476,45 @@ fn an_image_a_journaled_session_cannot_snapshot_is_refused_before_it_is_journale
     );
     assert!(answers_to_prompt(&frames)[0]["error"].is_null(), "{frames:#?}");
     assert_eq!(journaled_inputs(&state), 1);
+}
+
+#[test]
+fn an_image_whose_snapshot_cannot_be_written_leaves_no_input_and_no_claimed_operation() {
+    for version in [ProtocolVersion::V1, ProtocolVersion::V2] {
+        let provider = Arc::new(CountsRequests::default());
+        let dir = empty_home_dir();
+        let (mut state, sink, backend) = journaled_connection_over(version, provider.clone(), home_over(dir.clone()));
+        let meta = json!({"trogonai": {"operationId": "op-1"}});
+        let image = json!([{"type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png"}]);
+
+        // The directory can be opened, so only the write itself fails.
+        dir.faults().fail_file_sync();
+        let frames = prompt_with(&mut state, &sink, &backend, image.clone(), meta.clone());
+
+        let answers = answers_to_prompt(&frames);
+        assert_eq!(answers.len(), 1, "{version:?}: {frames:#?}");
+        assert_eq!(
+            answers[0]["error"]["code"],
+            error_code::INVALID_PARAMS,
+            "{version:?}: {frames:#?}"
+        );
+        assert_eq!(
+            block_on(state.active_session.as_ref().expect("a session").journal.state())
+                .expect("the journal is open")
+                .pending_inputs()
+                .count(),
+            0,
+            "{version:?}: the refused prompt is not left pending"
+        );
+        assert_eq!(provider.requests.load(Ordering::SeqCst), 0, "{version:?}");
+
+        // Had the refusal kept the operation claimed, the retry would be told
+        // the operation is active.
+        dir.faults().heal();
+        let frames = prompt_with_id(&mut state, &sink, &backend, 10, image, meta);
+        let retried: Vec<_> = frames.iter().filter(|frame| frame["id"] == 10).collect();
+        assert_eq!(retried.len(), 1, "{version:?}: {frames:#?}");
+        assert!(retried[0]["error"].is_null(), "{version:?}: {frames:#?}");
+        assert_eq!(provider.requests.load(Ordering::SeqCst), 1, "{version:?}");
+    }
 }
