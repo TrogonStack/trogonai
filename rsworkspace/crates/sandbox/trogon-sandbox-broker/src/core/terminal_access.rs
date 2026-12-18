@@ -26,7 +26,11 @@ impl BrokerCore {
             return PreviewHttpResult::Unavailable;
         };
         match self.bus.request(&subject, body.into()).await {
-            Ok(reply) => serde_json::from_slice(&reply).unwrap_or(PreviewHttpResult::Unavailable),
+            // A refusal carries the worker's reason; any other undecodable reply stays unavailable.
+            Ok(reply) => match super::helpers::worker_refusal("preview_http", &reply) {
+                Some(refusal) => PreviewHttpResult::Denied(refusal),
+                None => serde_json::from_slice(&reply).unwrap_or(PreviewHttpResult::Unavailable),
+            },
             Err(_) => PreviewHttpResult::Unavailable,
         }
     }

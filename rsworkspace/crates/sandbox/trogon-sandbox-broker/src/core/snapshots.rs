@@ -51,6 +51,8 @@ impl BrokerCore {
         };
         let response: Response = match decode_worker_reply("native_snapshot_delete", &reply) {
             Ok(response) => response,
+            // Already a backend error: wrapping its display would repeat the "backend error" prefix.
+            Err(LeaseError::Backend { message }) => return backend(&message),
             Err(error) => return backend(&error),
         };
         if matches!(response, Response::Deleted | Response::NotFound)
