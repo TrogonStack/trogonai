@@ -1,6 +1,9 @@
 //! A pseudo-terminal, the operating-system half of a terminal session.
 //!
-//! What is not here is the trait these primitives will eventually back, [`trogonai_harness_host::terminal_session::TerminalSessions`]: its own module doc says native pty spawning is out of scope everywhere so far, because the launcher's `setsid` and controlling-terminal acquisition have to run as a re-exec'd process's own `main`, not from inside a parent that then waits on it. That entry point belongs to the terminal launcher; this module only gives it the pieces libc requires and `#![forbid(unsafe_code)]` otherwise puts out of reach.
+//! [`lead_session_on_pty`] is this module's only `unsafe`: see its `SAFETY` comment for why.
+
+use std::os::unix::process::CommandExt as _;
+use std::process::Command as OsCommand;
 
 use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{self, Mode, OFlags};
@@ -20,6 +23,37 @@ pub use constants::{IOCTL_SET_CONTROLLING_TERMINAL, IOCTL_SET_WINDOW_SIZE};
 pub use constants::{IOCTL_SET_CONTROLLING_TERMINAL, IOCTL_SET_WINDOW_SIZE};
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub use constants::{IOCTL_SET_CONTROLLING_TERMINAL, IOCTL_SET_WINDOW_SIZE};
+
+/// Starts `os` as the leader of a new session whose controlling terminal is
+/// the terminal already wired to its standard input, as a terminal emulator
+/// starts its shell. Without it `open("/dev/tty")` fails with `ENXIO` and the
+/// line discipline has no foreground process group to send `^C`, `^Z` or
+/// `^\` to.
+///
+/// The new session is also a new process group whose id is the child's pid,
+/// so signals aimed at that group still reach the whole command. Do not also
+/// ask `os` for a process group: `std` would make the child a group leader
+/// first, and `setsid` refuses a group leader with `EPERM`.
+pub(crate) fn lead_session_on_pty(os: &mut OsCommand) {
+    #[allow(
+        unsafe_code,
+        reason = "std offers no stable way to make a child a session leader with a controlling terminal"
+    )]
+    // SAFETY: the hook runs in the forked child between `fork` and `exec`,
+    // where only async-signal-safe work is allowed. It makes two raw system
+    // calls, `setsid` and `ioctl(TIOCSCTTY)`, through rustix, which neither
+    // allocates nor takes a lock. `std::io::stdin` is not used because its
+    // first call allocates a buffer.
+    unsafe {
+        os.pre_exec(|| {
+            rustix::process::setsid()?;
+            // Descriptor 0 stays open for the rest of the hook: `std` has
+            // already pointed it at the pty slave.
+            rustix::process::ioctl_tiocsctty(rustix::fd::BorrowedFd::borrow_raw(0))?;
+            Ok(())
+        });
+    }
+}
 
 /// A pseudo-terminal, master and slave both open.
 #[derive(Debug)]
