@@ -10,8 +10,34 @@ use std::sync::OnceLock;
 
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
+/// Set (to any value) to make a missing `bwrap` fail the real-bubblewrap tests
+/// instead of skipping them, as `TROGONAI_REQUIRE_TOOL_COMPONENTS` does for the
+/// harness tool components.
+const REQUIRE_BWRAP: &str = "TROGONAI_REQUIRE_BWRAP";
+
+/// The host's `bwrap`. A host without it skips the calling test with a message
+/// on stderr, or fails it when `TROGONAI_REQUIRE_BWRAP` is set, so a run that
+/// was meant to exercise the sandbox cannot pass without doing so.
+#[allow(dead_code)]
+pub fn bwrap() -> Option<PathBuf> {
+    resolve_bwrap(which::which("bwrap").ok(), SystemEnv.var(REQUIRE_BWRAP).is_ok())
+}
+
+/// `bwrap()` with the host lookup and the requirement passed in.
+#[allow(dead_code)]
+pub fn resolve_bwrap(found: Option<PathBuf>, required: bool) -> Option<PathBuf> {
+    if found.is_none() {
+        if required {
+            panic!("{REQUIRE_BWRAP} is set but `bwrap` is not on PATH");
+        }
+        eprintln!("skipping: no `bwrap` on PATH (set {REQUIRE_BWRAP}=1 to fail instead)");
+    }
+    found
+}
+
 /// The host's `python3`, only from a directory every lease mounts. `PATH` can
 /// name one under a home directory, which a lease cannot see.
+#[allow(dead_code)]
 pub fn guest_visible_python() -> Option<PathBuf> {
     which::which_in("python3", Some("/usr/bin:/bin"), "/").ok()
 }
