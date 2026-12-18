@@ -40,6 +40,8 @@ pub(super) struct Preassigned {
 pub(super) struct CreateCtx {
     /// A name claimed before provisioning, released if the grant is denied.
     pub name_claim: Option<(TenantId, String, LeaseId)>,
+    /// The record a replayed cached grant was checked against.
+    pub replayed: Option<LeaseRecord>,
     /// Set when a durable operation drives the create.
     pub preassigned: Option<Preassigned>,
     pub operation: Option<OperationHandle>,
@@ -201,6 +203,7 @@ impl BrokerCore {
         &self,
         mut req: LeaseRequest,
         until: Option<tokio::time::Instant>,
+        replayed: &mut Option<LeaseRecord>,
     ) -> LeaseResponse {
         let (Some(operations), Some(operation_id)) = (self.operations.clone(), req.operation_id.take()) else {
             return LeaseResponse::Denied(backend("durable operations are not enabled"));
@@ -255,7 +258,7 @@ impl BrokerCore {
         match outcome {
             Ok((_, OperationResult::Granted(grant))) => {
                 let response = if replay {
-                    self.replay_cached_grant(grant).await
+                    self.replay_cached_grant(grant, replayed).await
                 } else {
                     LeaseResponse::Granted(grant)
                 };
