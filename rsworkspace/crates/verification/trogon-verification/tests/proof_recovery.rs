@@ -1,3 +1,5 @@
+#[path = "proof_recovery/submissions_tests.rs"]
+mod submissions_tests;
 #[path = "proof_recovery/support.rs"]
 mod support;
 
@@ -65,20 +67,7 @@ async fn restarting_after_authorization_times_out_the_missing_dispatch_without_r
     assert_eq!(events(&other.process("proofs", 4).await?), ["CheckRequested"]);
     let authorizer = rig.bind::<120>("checker", "verifier").await?;
     let evidence: ObjectPin = rig.store.stage("proofs", b"checked model").await?.into();
-    let mut support = command(
-        "verify",
-        "second",
-        1,
-        Proof::RecordSupport(RecordSupport {
-            receipt: evidence.digest.clone(),
-            artifact: artifact.digest.clone(),
-            manifest: "source".into(),
-            method: "tlc".into(),
-            inventory: vec!["invariant".into()],
-            controls: vec!["mutation".into()],
-        }),
-    );
-    support.pins.push(evidence);
+    let support = attest("verify", "second", &artifact, &evidence);
     let mut late = support.clone();
     late.id = "late".into();
     late.key = "first".into();
