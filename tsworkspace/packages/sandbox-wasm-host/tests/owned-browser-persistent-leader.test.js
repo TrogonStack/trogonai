@@ -145,6 +145,7 @@ test(
     timeout: 10000,
   },
   async () => {
+    const signals = [];
     const owned = new OwnedBrowserProcess(
       process.execPath,
       [
@@ -152,7 +153,13 @@ test(
         "const { createReadStream, writeSync } = require('node:fs');" +
           "createReadStream(null, { fd: 3 }).once('data', (data) => writeSync(4, data));",
       ],
-      { persistentGroupLeader: true, debuggingPipe: true },
+      {
+        persistentGroupLeader: true,
+        debuggingPipe: true,
+        onCustody: (event) => {
+          if (event.event === 'group-signal') signals.push(event.signal);
+        },
+      },
     );
     try {
       const [request, response] = owned.child.stdio.slice(3, 5);
@@ -164,6 +171,7 @@ test(
       const result = await owned.stop();
       assert.equal(result.parentClosed, true);
       assert.equal(result.groupAbsent, true);
+      assert.deepEqual(signals, ['SIGTERM']);
     } finally {
       await owned.stop();
     }

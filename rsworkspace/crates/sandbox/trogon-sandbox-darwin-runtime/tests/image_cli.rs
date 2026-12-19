@@ -440,3 +440,31 @@ fn enabled_optional_services_stay_true_in_the_operator_manifest() -> Result<()> 
     assert!(spec.get("cold_disk_snapshots").is_none());
     Ok(())
 }
+
+#[test]
+fn ram_template_cli_pins_private_wasm_input_only() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut command = image_command(dir.path())?;
+    let packed = wasm_assets(dir.path())?;
+    let path = dir.path().join("template");
+    fs::write(&path, b"pre-identity template")?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    command.args(["--ram-template", "template"]);
+    assert!(!command.output()?.status.success());
+    command
+        .args(["--module", "core.wasm", "--packed-disk-digest"])
+        .arg(packed.as_str());
+    assert!(!command.output()?.status.success());
+    command.args(["--boot-args", "serial=3 -trgclone"]);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+    assert!(!command.output()?.status.success());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    let output = command.output()?;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let manifest: Value = serde_json::from_slice(&fs::read(dir.path().join("worker.json"))?)?;
+    assert_eq!(
+        manifest["ram_template"],
+        json!({"path":path.canonicalize()?,"digest":digest_boot_file(&path)?})
+    );
+    Ok(())
+}

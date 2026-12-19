@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod boot_entropy_tests;
 mod metal;
 mod runtime;
 
@@ -7,10 +9,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use wasmtime::{
     Caller, Extern, Instance, Linker, Memory, Store, StoreLimits, StoreLimitsBuilder, WasmParams, WasmResults,
 };
+use zeroize::Zeroizing;
 
 #[cfg(feature = "exception-retirement-observation")]
 use crate::ExceptionRetirementObservation as Observation;
-use crate::{ColdBoot, Initrd, MachineDisposition, MachineError, MachineStep, Runtime, SparseDisk, checkpoint};
+use crate::{
+    BootEntropy, ColdBoot, Initrd, MachineDisposition, MachineError, MachineStep, Runtime, SparseDisk, checkpoint,
+};
 
 struct State {
     disk: SparseDisk,
@@ -177,8 +182,13 @@ impl Machine {
         if boot.kernel.is_empty() || initrd.is_empty() {
             return Err(MachineError::EmptyBootImage);
         }
-        let mut seed = [0_u8; 32];
+        let mut seed = Zeroizing::new(vec![0_u8; boot.entropy.seed_len()]);
         getrandom::fill(&mut seed)?;
+        if matches!(boot.entropy, BootEntropy::DarwinXnuRandomSeed)
+            && seed[BootEntropy::LINUX_SEED_LEN..].iter().all(|byte| *byte == 0)
+        {
+            return Err(MachineError::BootEntropy);
+        }
         let epoch = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs_f64();
         self.store.set_fuel(self.fuel)?;
         self.with_input(boot.kernel, |m, kp, kl| {
@@ -202,6 +212,22 @@ impl Machine {
         }
         self.store.set_fuel(self.fuel)?;
         self.with_input(state, |m, p, n| {
+            if state.starts_with(b"TRGARM25") {
+                return Err(MachineError::CheckpointFormat);
+            }
+            if state.starts_with(b"TRGARM26") {
+                let mut seed = Zeroizing::new([0_u8; 32]);
+                getrandom::fill(&mut *seed)?;
+                if seed.iter().all(|byte| *byte == 0) {
+                    return Err(MachineError::BootEntropy);
+                }
+                let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros();
+                let epoch = u64::try_from(now).map_err(|_| MachineError::ManagedBootClock)?;
+                return m.with_input(&*seed, |m, sp, sn| {
+                    let code = m.call("vm_restore_clone", (p, n, epoch, sp, sn))?;
+                    m.check(code)
+                });
+            }
             let code = m.call("vm_restore_snapshot", (p, n))?;
             m.check(code)
         })
@@ -366,6 +392,26 @@ impl Machine {
             let code = machine.call("vm_restore_disk_snapshot", (pointer, length))?;
             machine.check(code)
         })
+    }
+
+    pub(crate) fn prepare_template(mut self, output: &mut Vec<u8>) -> Result<(), MachineError> {
+        // Mode 3 executes up to one million kernel instructions per operation.
+        for _ in 0..2_000 {
+            self.store.set_fuel(self.fuel)?;
+            let code = self.call("vm_save_snapshot", 3_u32)?;
+            self.check(code)?;
+            let len: u32 = self.call("vm_snapshot_len", ())?;
+            if len != 0 {
+                let ptr = self.call("vm_snapshot_ptr", ())?;
+                let state = self.view(ptr, len)?;
+                if !state.starts_with(b"TRGARM26") {
+                    return Err(MachineError::CheckpointFormat);
+                }
+                output.extend_from_slice(state);
+                return Ok(());
+            }
+        }
+        Err(MachineError::CheckpointFormat)
     }
 
     pub fn checkpoint(&mut self) -> Result<Vec<u8>, MachineError> {
