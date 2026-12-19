@@ -1824,6 +1824,7 @@ async fn run_step_loop(
                     .await;
                 break 'step StepFlow::Again;
             }
+            suffix.settle_provider_attempts();
             emit_provider_length_notice(seams.notices, disposition).await;
 
             if disposition == Disposition::LengthLimited && !answer.tool_calls.is_empty() {
