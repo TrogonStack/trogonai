@@ -13,4 +13,8 @@ cargo_build_script(
 
 workspace_crate(
     build_script = ":trogonai-harness-sdk-native_bs",
+    compile_data = [
+        # A unit test includes the shared list of the file-tool components.
+        "//rsworkspace/crates/harness/trogonai-harness-cli:tool_components/constants.rs",
+    ],
 )
