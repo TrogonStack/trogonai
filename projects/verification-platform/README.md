@@ -53,7 +53,7 @@ python3 projects/verification-platform/evidence.py inspect "$RECEIPT"
 
 Preflight lists fixed commands, the direct inputs it can fingerprint and missing launchers. It does not start Docker or certify tool versions. Execution requires the producer to exit successfully and emit the expected inventory and controls. The [Lean laws](Journal.lean) model a newest-first list with one record per command and length as the comparison value. TLC explores the bounded protocol. Hydro exercises actual Scheduler decisions locally and remains disabled in CI.
 
-Each successful run writes private, content-addressed output and an advisory receipt under `.trogonai/verification/evidence`. Keep producer logs private. Inspection verifies both digests, rechecks the inventory and lists changed direct inputs. A clean list cannot establish transitive input equality, independent review or current permission to reuse the result. Repeat checks after a toolchain, external dependency or runtime change.
+Each successful run writes private, content-addressed output and an advisory receipt under `.trogonai/verification/evidence`. Keep producer logs private. Inspection verifies the receipt, output, artifacts and retained direct inputs, rechecks the inventory and lists changes in the checkout. A clean list cannot establish transitive input equality, independent review or current permission to reuse the result. Repeat checks after a toolchain, external dependency or runtime change.
 
 ## Maintain the catalog
 

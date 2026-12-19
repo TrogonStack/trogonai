@@ -2,6 +2,21 @@
 
 Use the [evidence runner](../../evidence.py) from the repository root to retain a producer's output and the exact inputs checked by its adapter. The [producer reference](../reference/producers.md) lists prerequisites and exclusions. Keep the local evidence store private. Logs can include host paths and tool diagnostics.
 
+## Inspect a retained run
+
+Use a private directory on a local filesystem with hard links, directory locks and file synchronization. A run stages each object before linking it under its digest. The receipt becomes visible after the runner reads back the inputs, outputs and artifacts and rechecks the working files. If another run of that producer has already published, the delayed writer must start a fresh run.
+
+```sh
+STORE=.trogonai/verification/evidence
+python3 -B projects/verification-platform/evidence.py --store "$STORE" run journal-lean
+python3 -B projects/verification-platform/evidence.py --store "$STORE" inspect "$RECEIPT"
+python3 -B projects/verification-platform/diagnostics.py --store "$STORE" --json
+```
+
+Set `RECEIPT` to the digest printed by the run. Keep the entire store, including `inputs/`. Version 2 retains each directly tracked input under its SHA-256. Missing or changed bytes invalidate the receipt. Older receipts can describe a historical run when their program definition still matches. A change to the runner requires a fresh check.
+
+[Diagnostics](diagnostics.md) rebuilds the view from stored receipts without launching a checker. An interruption can leave unreferenced objects. Those objects grant no approval. A local receipt covers the recorded inputs and controls. Release decisions stay in the project journal.
+
 ## Check a store implementation
 
 ```sh

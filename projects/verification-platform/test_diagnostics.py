@@ -68,7 +68,7 @@ class Diagnostics(unittest.TestCase):
     def test_latest_drift_and_corruption_never_fall_back(self):
         first, packet = self.receipt()
         os.utime(self.store / first, ns=(1, 1))
-        packet["inputs"][ev.LEAN] = "a" * 64
+        packet["inputs"][ev.LEAN] = ev.put(self.store / "inputs", b"an older model")
         latest = ev.put(self.store, ev.encode(packet))
         row = self.row()
         self.assertEqual(
