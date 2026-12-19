@@ -14,6 +14,9 @@ genrule(
 py_test(
     name = "launcher_test",
     srcs = ["tests/test_launcher.py"],
-    data = [".config/mise/lib/verify"],
+    data = [
+        ".config/mise/lib/verify",
+        ".config/mise/lib/verify-proofs",
+    ],
     main = "tests/test_launcher.py",
 )
