@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 #[path = "support/private_modes.rs"]
 mod private_modes;
@@ -220,7 +221,11 @@ fn agent(fixture: &Fixture, args: &[&str]) -> Command {
         // Nothing of the developer's home, such as an installed skill, may reach the prompt.
         .env_clear()
         // A coverage run names where each child writes its profile.
-        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|profile| ("LLVM_PROFILE_FILE", profile)))
+        .envs(
+            SystemEnv
+                .var_os("LLVM_PROFILE_FILE")
+                .map(|profile| ("LLVM_PROFILE_FILE", profile)),
+        )
         .env("HOME", fixture.dir.join("user-home"))
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .env("SHELL", "/bin/bash")
