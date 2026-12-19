@@ -2,8 +2,8 @@ use std::path::Path;
 
 use futures_executor::block_on;
 use trogonai_harness_config::context_limits::{Limit, LimitSource, Resolved};
-use trogonai_harness_host::FsError;
 use trogonai_harness_host::memory::MemoryFileSystem;
+use trogonai_harness_host::{FileSystem, FsError};
 
 use crate::contract::SkillSource;
 use crate::diagnostic::{SkillDiagnostic, SkillDiagnosticCause, SkillDiagnosticScope};
@@ -54,7 +54,7 @@ fn skill_file(name: &str, body: &str) -> String {
 fn load(files: &MemoryFileSystem, catalog: Catalog<'_>, request: SkillRequest<'_>, limits: &Limits) -> SkillExecution {
     block_on(load_skill(
         LoadEnv {
-            files,
+            host: SkillHost::new(files, Some(files)),
             tracer: &Tracer::disabled(),
             catalog,
             limits,
@@ -75,7 +75,7 @@ fn load_whole(
 ) -> SkillExecution {
     block_on(load_whole_by_location(
         LoadEnv {
-            files,
+            host: SkillHost::new(files, Some(files)),
             tracer: &Tracer::disabled(),
             catalog,
             limits,
@@ -176,7 +176,7 @@ fn a_resource_that_cannot_be_read_is_raised_rather_than_answered() {
 
     let failure = block_on(load_skill(
         LoadEnv {
-            files: &files,
+            host: SkillHost::new(&files, Some(&files)),
             tracer: &Tracer::disabled(),
             catalog: Catalog {
                 skills: &skills,
@@ -340,10 +340,11 @@ fn load_deploy(resource: Option<&str>, offset: usize, chunk: usize) -> String {
 }
 
 fn load_deploy_whole(max_tool_result_bytes: Option<OutputLimit>) -> SkillExecution {
+    let files = skill_with_files();
     let skills = [entry("/work/.agents/skills/deploy", "deploy")];
     block_on(load_whole_by_location(
         LoadEnv {
-            files: &skill_with_files(),
+            host: SkillHost::new(&files, Some(&files)),
             tracer: &Tracer::disabled(),
             catalog: Catalog {
                 skills: &skills,
@@ -495,7 +496,7 @@ fn a_load_cancelled_while_its_files_are_listed_is_cancelled() {
 
     let outcome = block_on(load_whole_by_location(
         LoadEnv {
-            files: &files,
+            host: SkillHost::new(&files, Some(&files.inner)),
             tracer: &Tracer::disabled(),
             catalog: Catalog {
                 skills: &skills,

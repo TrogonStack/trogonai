@@ -6,37 +6,37 @@ use ulid::Ulid;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires Node, Playwright and Chromium"]
 async fn channel_inspector_in_chromium() -> anyhow::Result<()> {
-    run_inspector_browser("inspector.cjs").await
+    run_inspector_browser("inspector.mjs").await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires Node, Playwright and Chromium"]
 async fn inspector_deletes_messages_with_revision_and_authority() -> anyhow::Result<()> {
-    run_inspector_browser("inspector-delete.cjs").await
+    run_inspector_browser("inspector-delete.mjs").await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires Node, Playwright and Chromium"]
 async fn inspector_task_lifecycle_in_chromium() -> anyhow::Result<()> {
-    run_inspector_browser("inspector-task-lifecycle.cjs").await
+    run_inspector_browser("inspector-task-lifecycle.mjs").await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires Node, Playwright and Chromium"]
 async fn inspector_files_in_chromium() -> anyhow::Result<()> {
-    run_inspector_browser("inspector-files.cjs").await
+    run_inspector_browser("inspector-files.mjs").await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires Node, Playwright and Chromium"]
 async fn inspector_schedules_in_chromium() -> anyhow::Result<()> {
-    run_inspector_browser("inspector-schedules.cjs").await
+    run_inspector_browser("inspector-schedules.mjs").await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires Node, Playwright and Chromium"]
 async fn inspector_external_delivery_in_chromium() -> anyhow::Result<()> {
-    run_inspector_browser("inspector-external.cjs").await
+    run_inspector_browser("inspector-external.mjs").await
 }
 
 async fn run_inspector_browser(script: &str) -> anyhow::Result<()> {
@@ -64,7 +64,7 @@ async fn run_inspector_browser(script: &str) -> anyhow::Result<()> {
     let endpoint = format!("http://{}", listener.local_addr()?);
     let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
     let mount = format!("{endpoint}/compat/vercel");
-    let router = if script == "inspector-external.cjs" {
+    let router = if script == "inspector-external.mjs" {
         gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?
     } else {
         gateway.router()

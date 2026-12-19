@@ -310,7 +310,7 @@ async fn run(guest: Option<Arc<ManagedComponent>>, protocol: PersonalProtocol, s
     let (_, _, plan) = plan::managed(project, route.clone());
     let (mut session, routes) = ManagedSession::start(&js, &tenant, project, route, provider, guest).await;
     session.mark_ready(&routes).await;
-    let expiry = SystemTime::now() + Duration::from_secs(90);
+    let expiry = SystemTime::now() + AUTHORITY_LIFETIME;
     let mut grant = ConnectionGrant {
         resource_parent: current.resource_parent.clone(),
         lifecycle: grants_v1::ConnectionGrantLifecycle::Activated.into(),
@@ -408,7 +408,7 @@ async fn run(guest: Option<Arc<ManagedComponent>>, protocol: PersonalProtocol, s
         driver: plan::driver(&model),
         model,
         live,
-        deadline: Instant::now() + Duration::from_secs(60),
+        deadline: Instant::now() + AUTHORITY_LIFETIME,
     };
     // The direct key is a control. Neither OAuth protocol may release it.
     let custody = SessionCustody::for_host(server.client().await, &tenant, project, "api.openai.com").await;

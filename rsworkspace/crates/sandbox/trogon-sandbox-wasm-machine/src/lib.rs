@@ -1,9 +1,12 @@
+mod boot_clock;
 mod checkpoint;
 mod cold_boot;
 mod compression;
 mod disk_import;
 mod machine;
 mod machine_assets;
+mod managed_template;
+pub use managed_template::ManagedTemplate;
 pub mod packed_disk;
 pub use machine_assets::MachineAssets;
 mod artifact_error;
@@ -16,7 +19,8 @@ mod machine_step;
 mod runtime;
 mod sparse_disk;
 
-pub use cold_boot::{ColdBoot, Initrd};
+pub use boot_clock::{managed_darwin_boot_args, managed_darwin_boot_args_now};
+pub use cold_boot::{BootEntropy, ColdBoot, Initrd};
 pub use compression::Compression;
 pub use disk_import::{DiskImportError, pack_raw_disk};
 pub use machine::Machine;

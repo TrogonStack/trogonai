@@ -119,6 +119,24 @@ fn guidance(text: &str, after_tool_steps: usize) -> PersistedContextNote {
 }
 
 #[test]
+fn a_final_status_follows_the_answer_and_leaves_the_next_user_index_intact() {
+    let mut turn = AssistantHistoryTurn::new(UserTurn::new("first"), "done");
+    let mut status = guidance("usage for the answer", 0);
+    status.note.kind = ContextNoteKind::AnswerStatus;
+    let expected = status.note.render();
+    turn.execution.context_notes.push(status);
+    let mut messages = Vec::new();
+    append_history_messages(&mut messages, &[HistoryTurn::Assistant(Box::new(turn))]);
+    messages.push(Message::user("second"));
+    let (projected, current) = project_context_notes(&messages, messages.len() - 1);
+    assert_eq!(current, 3);
+    assert_eq!(projected[0].content(), Some("first"));
+    assert_eq!(projected[1].content(), Some("done"));
+    assert_eq!(projected[2].content(), Some(expected.as_str()));
+    assert_eq!(projected[current].content(), Some("second"));
+}
+
+#[test]
 fn a_replayed_turn_keeps_each_note_on_the_message_that_carried_it_live() {
     let mut turn = AssistantHistoryTurn::new(UserTurn::new("run it"), "done");
     turn.execution.context_notes = vec![guidance("before any round", 0), guidance("after round one", 1)];

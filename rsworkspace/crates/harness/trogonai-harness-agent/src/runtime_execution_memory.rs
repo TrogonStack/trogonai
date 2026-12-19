@@ -561,6 +561,18 @@ pub async fn retain_durable_tool_text(
     execution: &mut ToolExecutionResult,
     limit: OutputLimit,
 ) {
+    retain_tool_text_with_display(capability, call, execution, limit, false).await;
+}
+
+/// Persists the same sanitized bytes under either display policy. A tool set
+/// without a result reader can keep the whole bounded result in the request.
+pub async fn retain_tool_text_with_display(
+    capability: Option<&mut SessionChildCapability>,
+    call: &ToolCall,
+    execution: &mut ToolExecutionResult,
+    limit: OutputLimit,
+    inline: bool,
+) {
     let durable = execution.durable_text.take();
     let Some(capability) = capability else {
         return;
@@ -573,17 +585,28 @@ pub async fn retain_durable_tool_text(
     {
         return;
     }
-    let full = match &durable {
-        Some(text) => ModelText::sanitized(text.as_str()).into_string(),
+    let text = match &durable {
+        Some(text) => text.as_str(),
         None if execution.model_output.len() > trogonai_harness_types::DurableToolText::OUT_OF_LINE_ABOVE_BYTES => {
-            execution.model_output.clone()
+            execution.model_output.as_str()
         }
         None => return,
     };
-    let prepared = prepare_tool_model_output(true, limit, call, &full);
-    if durable.is_none() && prepared.handle().is_none() {
-        return;
-    }
+    let full = ModelText::sanitized(text).into_string();
+    let prepared = if inline && full.len() <= limit.max_bytes {
+        trogonai_harness_tools::result_store::externally_backed_inline_result(
+            call.id.as_str(),
+            call.name.as_str(),
+            text.len(),
+            &full,
+        )
+    } else {
+        let prepared = prepare_tool_model_output(true, limit, call, &full);
+        if durable.is_none() && prepared.handle().is_none() {
+            return;
+        }
+        prepared
+    };
     if trogonai_harness_tools::result_store::store_large_result(capability, call.id.as_str(), call.name.as_str(), &full)
         .await
         .is_err()

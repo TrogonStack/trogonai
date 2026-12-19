@@ -1,7 +1,8 @@
 use crate::air::AirError;
 mod metal;
-use crate::{Fault, Machine, network::Network, rom::Rom};
+use crate::{Fault, Machine, network::Network, ram_clone::CloneGate, rom::Rom};
 use std::{cell::RefCell, collections::BTreeMap};
+use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Default)]
 struct Instance {
@@ -9,6 +10,7 @@ struct Instance {
     disk: Option<Rom>,
     gpu_config: Option<crate::GpuConfig>,
     machine: Option<Machine>,
+    preparing: Option<Machine>,
     network: Option<Network>,
     wisp_frame: Vec<u8>,
     compiled_metal: Vec<u8>,
@@ -21,6 +23,44 @@ struct Instance {
 thread_local! { static STATE:RefCell<Instance>=RefCell::new(Instance::default()); }
 
 impl Instance {
+    // Drain boot output privately. The host repeats bounded batches until a
+    // snapshot exists. No other ABI entry can step the machine between batches.
+    fn prepare_template(&mut self) -> Result<(), Fault> {
+        self.checkpoint.clear();
+        if self.network.is_some() || self.fault.is_some() {
+            return Err(Fault::Snapshot);
+        }
+        let mut machine = match self.preparing.take() {
+            Some(machine) if self.machine.is_none() => machine,
+            None => {
+                let mut machine = self.machine.take().ok_or(Fault::Snapshot)?;
+                if machine.cpu.retired != 0 || !matches!(machine.clone_gate, CloneGate::Ready) {
+                    return Err(Fault::Snapshot);
+                }
+                machine.clone_gate = CloneGate::Seeking;
+                machine
+            }
+            Some(_) => return Err(Fault::Snapshot),
+        };
+        for _ in 0..1_000_000 {
+            if machine.cpu.mode.is_user() || (machine.cpu.idle && !machine.wake_from_interrupt()) {
+                return Err(Fault::Snapshot);
+            }
+            machine.instruction()?;
+            if matches!(machine.clone_gate, CloneGate::Parked) {
+                machine.output.clear();
+                self.checkpoint = machine.try_snapshot()?;
+                self.checkpoint[..8].copy_from_slice(b"TRGARM26");
+                return Ok(());
+            }
+            if machine.output.len() >= 65536 {
+                machine.output.clear();
+            }
+        }
+        self.preparing = Some(machine);
+        Ok(())
+    }
+
     fn input(&self, p: u32, n: u32) -> Result<&[u8], Fault> {
         if n == 0 {
             return Ok(&[]);
@@ -208,6 +248,9 @@ pub extern "C" fn vm_stats(p: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn vm_save_snapshot(mode: u32) -> i32 {
     check(|s| {
+        if mode == 3 {
+            return s.prepare_template();
+        }
         if !matches!(mode, 1 | 2) || s.fault.is_some() {
             return Err(Fault::Snapshot);
         }
@@ -216,6 +259,13 @@ pub extern "C" fn vm_save_snapshot(mode: u32) -> i32 {
             s.checkpoint = machine.block.disk_snapshot();
             return Ok(());
         }
+        if s.network
+            .as_ref()
+            .is_some_and(|network| network.busy() || machine.network_tx_pending())
+        {
+            return Err(Fault::Snapshot);
+        }
+        let parked = machine.park_for_clone()?;
         if let Some(network) = &mut s.network {
             if network.busy() || machine.network_tx_pending() {
                 return Err(Fault::Snapshot);
@@ -226,6 +276,9 @@ pub extern "C" fn vm_save_snapshot(mode: u32) -> i32 {
             s.checkpoint = snapshot?;
         } else {
             s.checkpoint = machine.try_snapshot()?;
+        }
+        if parked {
+            s.checkpoint[..8].copy_from_slice(b"TRGARM26");
         }
         Ok(())
     })
@@ -246,7 +299,30 @@ pub extern "C" fn vm_snapshot_clear() {
 pub extern "C" fn vm_restore_snapshot(p: u32, n: u32) -> i32 {
     check(|s| {
         let m = Machine::restore(s.input(p, n)?)?;
+        if m.board_clock == crate::board_clock::BoardClockSource::DarwinGenericOneGhz {
+            return Err(Fault::Snapshot);
+        }
         s.install(m, true)
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn vm_restore_clone(p: u32, n: u32, epoch_us: u64, sp: u32, sn: u32) -> i32 {
+    check(|s| {
+        let mut seed = Zeroizing::new([0_u8; 32]);
+        let input = s.buffers.get_mut(&sp).ok_or(Fault::Snapshot)?;
+        if sn != 32 || input.len() != 32 || s.machine.is_some() {
+            input.zeroize();
+            return Err(Fault::Snapshot);
+        }
+        seed.copy_from_slice(input);
+        input.zeroize();
+        let machine = Machine::decode_state(s.input(p, n)?, true)?;
+        s.install(machine, true)?;
+        // A failed resume must never leave a step-able machine in this instance.
+        let mut machine = s.machine.take().ok_or(Fault::Snapshot)?;
+        machine.resume_clone(epoch_us, seed)?;
+        s.machine = Some(machine);
+        Ok(())
     })
 }
 #[unsafe(no_mangle)]
@@ -418,7 +494,11 @@ pub extern "C" fn vm_metal_compile_metallib(
 }
 
 #[cfg(test)]
+mod boot_entropy_tests;
+#[cfg(test)]
 mod disk_snapshot_tests;
+#[cfg(test)]
+mod ram_clone_tests;
 
 #[cfg(feature = "boot-observation")]
 #[unsafe(no_mangle)]

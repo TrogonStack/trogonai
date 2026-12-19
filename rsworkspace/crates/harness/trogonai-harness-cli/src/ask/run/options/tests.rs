@@ -26,7 +26,9 @@ fn joins_positional_words_with_spaces() {
 
 #[test]
 fn rejects_repeated_permission_override() {
-    let err = parse_options_with_stdin(&args(&["--auto", "--yolo", "hi"]), StdinSource::Tty).unwrap_err();
+    let err = parse_options_with_stdin(&args(&["--auto", "--yolo", "hi"]), StdinSource::Tty)
+        .unwrap_err()
+        .error;
     assert!(matches!(err, AskOptionsError::InvalidAskArgs(_)), "{err:?}");
 }
 
@@ -67,7 +69,9 @@ fn timeout_and_max_duration_take_whole_positive_seconds() {
     ] {
         assert!(
             matches!(
-                parse_options_with_stdin(&args(argv), StdinSource::Tty).unwrap_err(),
+                parse_options_with_stdin(&args(argv), StdinSource::Tty)
+                    .unwrap_err()
+                    .error,
                 AskOptionsError::InvalidAskArgs(_)
             ),
             "{argv:?}"
@@ -109,7 +113,9 @@ fn a_rule_with_no_permission_or_an_empty_pattern_is_refused() {
     ] {
         assert!(
             matches!(
-                parse_options_with_stdin(&args(argv), StdinSource::Tty).unwrap_err(),
+                parse_options_with_stdin(&args(argv), StdinSource::Tty)
+                    .unwrap_err()
+                    .error,
                 AskOptionsError::InvalidAskArgs(_)
             ),
             "{argv:?}"
@@ -132,7 +138,8 @@ fn a_run_cannot_be_held_to_two_contracts() {
             &args(&["--contract", "a.json", "--contract", "b.json", "hi"]),
             StdinSource::Tty
         )
-        .unwrap_err(),
+        .unwrap_err()
+        .error,
         AskOptionsError::InvalidAskArgs(_)
     ));
 }
@@ -189,7 +196,8 @@ fn a_permissions_file_that_is_missing_oversized_or_not_rules_is_refused() {
                 &args(&["--permissions-file", path.to_str().unwrap(), "hi"]),
                 StdinSource::Tty,
             )
-            .unwrap_err(),
+            .unwrap_err()
+            .error,
             expected,
             "{path:?}"
         );
@@ -236,7 +244,9 @@ fn conflicting_or_unknown_output_formats_are_refused() {
     ] {
         assert!(
             matches!(
-                parse_options_with_stdin(&args(argv), StdinSource::Tty).unwrap_err(),
+                parse_options_with_stdin(&args(argv), StdinSource::Tty)
+                    .unwrap_err()
+                    .error,
                 AskOptionsError::InvalidAskArgs(_)
             ),
             "{argv:?}"
@@ -244,19 +254,71 @@ fn conflicting_or_unknown_output_formats_are_refused() {
     }
 }
 
+/// The JSON format a refused command line is reported in.
+fn refused_format(words: &[&str]) -> Option<OutputFormat> {
+    parse_options_with_stdin(&args(words), StdinSource::Tty)
+        .unwrap_err()
+        .json_format
+}
+
 #[test]
-fn json_format_flag_reads_every_spelling_and_stops_at_dashdash() {
-    assert_eq!(json_format_flag(&args(&["--json"])), Some(OutputFormat::Json));
-    assert_eq!(
-        json_format_flag(&args(&["--output-format", "stream-json"])),
-        Some(OutputFormat::StreamJson)
-    );
-    assert_eq!(
-        json_format_flag(&args(&["--output-format=json"])),
-        Some(OutputFormat::Json)
-    );
-    assert_eq!(json_format_flag(&args(&["--output-format", "text"])), None);
-    assert_eq!(json_format_flag(&args(&["--", "--output-format", "stream-json"])), None);
+fn a_refused_flag_is_reported_in_the_format_every_spelling_asks_for() {
+    for (words, format) in [
+        (&["--json", "--bogus"][..], Some(OutputFormat::Json)),
+        (&["--bogus", "--json"][..], Some(OutputFormat::Json)),
+        (
+            &["--bogus", "--output-format", "stream-json"][..],
+            Some(OutputFormat::StreamJson),
+        ),
+        (&["--bogus", "--output-format=json"][..], Some(OutputFormat::Json)),
+        (&["--output-format", "text", "--json"][..], Some(OutputFormat::Json)),
+        (&["--json", "--output-format", "text"][..], None),
+        (&["--bogus", "--", "--json"][..], None),
+        (&["--bogus"][..], None),
+    ] {
+        assert_eq!(refused_format(words), format, "{words:?}");
+    }
+}
+
+#[test]
+fn a_refused_flag_is_reported_as_json_when_a_flag_value_is_dashdash() {
+    for words in [
+        &["--system", "--", "--json", "--bogus"][..],
+        &["--system", "--", "--bogus", "--json"][..],
+        &["--bogus", "--system", "--", "--json"][..],
+        &["--system", "--", "--json", "--timeout"][..],
+    ] {
+        assert_eq!(refused_format(words), Some(OutputFormat::Json), "{words:?}");
+    }
+}
+
+#[test]
+fn a_repeated_resume_takes_its_value_before_it_is_refused() {
+    for flag in ["--resume", "--resume-id"] {
+        let after_dashdash = ["--resume", "last", flag, "--", "--json"];
+        assert_eq!(refused_format(&after_dashdash), Some(OutputFormat::Json), "{flag}");
+        assert_eq!(refused_format(&["--resume", "last", flag, "--json"]), None, "{flag}");
+    }
+}
+
+#[test]
+fn a_refusal_after_the_flags_keeps_the_format_they_chose_when_a_flag_value_is_dashdash() {
+    for (words, format) in [
+        (&["--system", "--", "--json"][..], Some(OutputFormat::Json)),
+        (
+            &["--system", "--", "--output-format", "stream-json"][..],
+            Some(OutputFormat::StreamJson),
+        ),
+        (
+            &["--system", "--", "--json", "--no-save", "--resume", "last", "x"][..],
+            Some(OutputFormat::Json),
+        ),
+        (&["--system", "--"][..], None),
+    ] {
+        let refused = parse_options_with_stdin(&args(words), StdinSource::Tty).unwrap_err();
+
+        assert_eq!(refused.json_format, format, "{words:?}");
+    }
 }
 
 #[test]
@@ -273,13 +335,17 @@ fn resume_last_is_distinguished_from_resume_id_last() {
 
 #[test]
 fn no_save_and_resume_conflict() {
-    let err = parse_options_with_stdin(&args(&["--no-save", "--resume", "abc", "hi"]), StdinSource::Tty).unwrap_err();
+    let err = parse_options_with_stdin(&args(&["--no-save", "--resume", "abc", "hi"]), StdinSource::Tty)
+        .unwrap_err()
+        .error;
     assert_eq!(err, AskOptionsError::NoSaveResumeConflict);
 }
 
 #[test]
 fn continue_recovery_needs_a_resume_target_and_nothing_else() {
-    let err = parse_options_with_stdin(&args(&["--continue-recovery"]), StdinSource::Tty).unwrap_err();
+    let err = parse_options_with_stdin(&args(&["--continue-recovery"]), StdinSource::Tty)
+        .unwrap_err()
+        .error;
     assert!(matches!(err, AskOptionsError::InvalidAskArgs(_)), "{err:?}");
 
     let ok = parse_options_with_stdin(&args(&["--continue-recovery", "--resume", "abc"]), StdinSource::Tty).unwrap();
@@ -288,37 +354,49 @@ fn continue_recovery_needs_a_resume_target_and_nothing_else() {
 
 #[test]
 fn missing_prompt_falls_back_to_stdin_and_a_tty_source_is_rejected() {
-    let err = parse_options_with_stdin(&args(&[]), StdinSource::Tty).unwrap_err();
+    let err = parse_options_with_stdin(&args(&[]), StdinSource::Tty)
+        .unwrap_err()
+        .error;
     assert_eq!(err, AskOptionsError::MissingPrompt);
 }
 
 #[test]
 fn an_empty_prompt_argument_is_rejected_as_missing() {
-    let err = parse_options_with_stdin(&args(&[""]), StdinSource::Tty).unwrap_err();
+    let err = parse_options_with_stdin(&args(&[""]), StdinSource::Tty)
+        .unwrap_err()
+        .error;
     assert_eq!(err, AskOptionsError::MissingPrompt);
 }
 
 #[test]
 fn a_prompt_of_only_spaces_is_rejected_as_missing() {
-    let err = parse_options_with_stdin(&args(&["   "]), StdinSource::Tty).unwrap_err();
+    let err = parse_options_with_stdin(&args(&["   "]), StdinSource::Tty)
+        .unwrap_err()
+        .error;
     assert_eq!(err, AskOptionsError::MissingPrompt);
 }
 
 #[test]
 fn prompt_arguments_of_only_tabs_and_newlines_are_rejected_as_missing() {
-    let err = parse_options_with_stdin(&args(&["\t", "\n", " \r\n "]), StdinSource::Tty).unwrap_err();
+    let err = parse_options_with_stdin(&args(&["\t", "\n", " \r\n "]), StdinSource::Tty)
+        .unwrap_err()
+        .error;
     assert_eq!(err, AskOptionsError::MissingPrompt);
 }
 
 #[test]
 fn a_blank_prompt_argument_is_not_rescued_by_stdin() {
-    let err = parse_options_with_stdin(&args(&["  "]), StdinSource::Bytes(b"hello".to_vec())).unwrap_err();
+    let err = parse_options_with_stdin(&args(&["  "]), StdinSource::Bytes(b"hello".to_vec()))
+        .unwrap_err()
+        .error;
     assert_eq!(err, AskOptionsError::MissingPrompt);
 }
 
 #[test]
 fn a_blank_prompt_with_an_image_is_rejected_as_missing() {
-    let err = parse_options_with_stdin(&args(&["--image", "shot.png", " "]), StdinSource::Tty).unwrap_err();
+    let err = parse_options_with_stdin(&args(&["--image", "shot.png", " "]), StdinSource::Tty)
+        .unwrap_err()
+        .error;
     assert_eq!(err, AskOptionsError::MissingPrompt);
 }
 
@@ -337,20 +415,18 @@ fn stdin_bytes_source_is_trimmed() {
 #[test]
 fn stdin_bytes_over_the_limit_are_rejected() {
     let big = vec![b'a'; STDIN_PROMPT_RESOURCE_BYTE_LIMIT + 1];
-    let err = parse_options_with_stdin(&args(&[]), StdinSource::Bytes(big)).unwrap_err();
+    let err = parse_options_with_stdin(&args(&[]), StdinSource::Bytes(big))
+        .unwrap_err()
+        .error;
     assert_eq!(err, AskOptionsError::PromptResourceLimitExceeded);
 }
 
 #[test]
 fn rejects_text_that_is_not_model_safe() {
-    let err = parse_options_with_stdin(&args(&[]), StdinSource::Bytes(b"nul\0byte".to_vec())).unwrap_err();
+    let err = parse_options_with_stdin(&args(&[]), StdinSource::Bytes(b"nul\0byte".to_vec()))
+        .unwrap_err()
+        .error;
     assert_eq!(err, AskOptionsError::InvalidPromptText);
-}
-
-#[test]
-fn has_json_flag_stops_at_a_literal_dashdash() {
-    assert!(has_json_flag(&args(&["--json"])));
-    assert!(!has_json_flag(&args(&["--", "--json"])));
 }
 
 #[test]
@@ -410,7 +486,9 @@ fn parse_options_accepts_provider_routing_flags_and_rejects_malformed_values() {
     ] {
         assert!(
             matches!(
-                parse_options_with_stdin(&args(refused), StdinSource::Tty).unwrap_err(),
+                parse_options_with_stdin(&args(refused), StdinSource::Tty)
+                    .unwrap_err()
+                    .error,
                 AskOptionsError::InvalidAskArgs(_)
             ),
             "{refused:?}"
@@ -456,27 +534,39 @@ fn parse_options_preserves_model_effort_and_fast_overrides() {
 #[test]
 fn parse_options_rejects_invalid_model_effort_and_fast_flag_forms() {
     assert!(matches!(
-        parse_options_with_stdin(&args(&["--model"]), StdinSource::Tty).unwrap_err(),
+        parse_options_with_stdin(&args(&["--model"]), StdinSource::Tty)
+            .unwrap_err()
+            .error,
         AskOptionsError::InvalidAskArgs(_)
     ));
     assert!(matches!(
-        parse_options_with_stdin(&args(&["--model", "  ", "hello"]), StdinSource::Tty).unwrap_err(),
+        parse_options_with_stdin(&args(&["--model", "  ", "hello"]), StdinSource::Tty)
+            .unwrap_err()
+            .error,
         AskOptionsError::InvalidAskArgs(_)
     ));
     assert!(matches!(
-        parse_options_with_stdin(&args(&["--effort"]), StdinSource::Tty).unwrap_err(),
+        parse_options_with_stdin(&args(&["--effort"]), StdinSource::Tty)
+            .unwrap_err()
+            .error,
         AskOptionsError::InvalidAskArgs(_)
     ));
     assert!(matches!(
-        parse_options_with_stdin(&args(&["--effort", "not an effort", "hello"]), StdinSource::Tty).unwrap_err(),
+        parse_options_with_stdin(&args(&["--effort", "not an effort", "hello"]), StdinSource::Tty)
+            .unwrap_err()
+            .error,
         AskOptionsError::InvalidAskArgs(_)
     ));
     assert!(matches!(
-        parse_options_with_stdin(&args(&["--fast", "--no-fast", "hello"]), StdinSource::Tty).unwrap_err(),
+        parse_options_with_stdin(&args(&["--fast", "--no-fast", "hello"]), StdinSource::Tty)
+            .unwrap_err()
+            .error,
         AskOptionsError::InvalidAskArgs(_)
     ));
     assert!(matches!(
-        parse_options_with_stdin(&args(&["--no-fast", "--fast", "hello"]), StdinSource::Tty).unwrap_err(),
+        parse_options_with_stdin(&args(&["--no-fast", "--fast", "hello"]), StdinSource::Tty)
+            .unwrap_err()
+            .error,
         AskOptionsError::InvalidAskArgs(_)
     ));
 
@@ -562,7 +652,9 @@ fn every_flag_in_the_ask_help_is_one_ask_parses() {
 }
 
 fn usage_error(words: &[&str]) -> AskOptionsError {
-    parse_options_with_stdin(&args(words), StdinSource::Tty).unwrap_err()
+    parse_options_with_stdin(&args(words), StdinSource::Tty)
+        .unwrap_err()
+        .error
 }
 
 #[test]

@@ -457,6 +457,12 @@ pub enum DoctorIssueKind {
     CleanupCandidate,
     /// The session's path escapes the sessions directory.
     UnsafePath,
+    /// A whole copy a recovery made, which no latest pointer names.
+    ///
+    /// A recovery stopped before it wrote the pointer. The next recovery of the same session takes
+    /// the copy up; until then it is listed and nothing points at it. It is only reported, never
+    /// removed.
+    RecoveredCopyUnreferenced,
 }
 
 /// One `doctor` finding.

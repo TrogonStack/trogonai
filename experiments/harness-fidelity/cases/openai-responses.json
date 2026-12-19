@@ -1,0 +1,362 @@
+{
+  "cases": [
+    {
+      "case_id": "fh.prompt.structure",
+      "critical": false,
+      "family": "prompt",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.bash.schema",
+      "critical": true,
+      "family": "bash",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.bash.description.required",
+      "critical": true,
+      "family": "bash",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.bash.timeout.range",
+      "critical": false,
+      "family": "bash",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.bash.empty-command",
+      "critical": false,
+      "family": "bash",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.bash.login-shell",
+      "critical": false,
+      "family": "bash",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.bash.output-recovery",
+      "critical": true,
+      "family": "bash",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.bash.exit-footer",
+      "critical": false,
+      "family": "bash",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.bash.timeout-partial",
+      "critical": true,
+      "family": "bash",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.bash.parallel-serial",
+      "critical": false,
+      "family": "bash",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.opening.cwd-named",
+      "critical": true,
+      "family": "opening",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.opening.user-and-project",
+      "critical": true,
+      "family": "opening",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.opening.instruction-truncation",
+      "critical": false,
+      "family": "opening",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.opening.skills",
+      "critical": false,
+      "family": "opening",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.opening.untrusted",
+      "critical": true,
+      "family": "opening",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.opening.first-user-once",
+      "critical": true,
+      "family": "opening",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.history.status-line",
+      "critical": true,
+      "family": "history",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.history.notes",
+      "critical": false,
+      "family": "history",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.history.fallback-compaction",
+      "critical": true,
+      "family": "history",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.history.overflow-retry",
+      "critical": true,
+      "family": "recovery",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.loop.max-turns",
+      "critical": false,
+      "family": "loop",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.loop.empty-and-cutoff",
+      "critical": false,
+      "family": "loop",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.recovery.transcript-restore",
+      "critical": true,
+      "family": "recovery",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.history.transcript-write",
+      "critical": false,
+      "family": "history",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.request.defaults",
+      "critical": false,
+      "family": "request",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.loop.tool-pair-repair",
+      "critical": false,
+      "family": "loop",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.history.image-rejection",
+      "critical": false,
+      "family": "history",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "fh.permissions.no-approvals",
+      "critical": false,
+      "family": "permissions",
+      "protocol": "openai-responses",
+      "style": "freehand"
+    },
+    {
+      "case_id": "pi.prompt.layout",
+      "critical": true,
+      "family": "prompt",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.prompt.cwd",
+      "critical": true,
+      "family": "prompt",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.prompt.guidance",
+      "critical": true,
+      "family": "prompt",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.prompt.skills",
+      "critical": false,
+      "family": "prompt",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.prompt.system-overrides",
+      "critical": false,
+      "family": "prompt",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.tools.default-order",
+      "critical": true,
+      "family": "tools",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.edit.edits-array",
+      "critical": true,
+      "family": "edit",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.edit.atomic-and-fuzzy",
+      "critical": false,
+      "family": "edit",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.bash.schema",
+      "critical": true,
+      "family": "bash",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.bash.tail-recovery",
+      "critical": true,
+      "family": "bash",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.bash.timeout-partial",
+      "critical": true,
+      "family": "bash",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.bash.render",
+      "critical": false,
+      "family": "bash",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.bash.nonlogin",
+      "critical": false,
+      "family": "bash",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.bash.session-env",
+      "critical": false,
+      "family": "bash",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.read.head-continuation",
+      "critical": true,
+      "family": "read",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.read.errors-images-empty",
+      "critical": false,
+      "family": "read",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.paths.and-write",
+      "critical": false,
+      "family": "files",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.tools.parallel",
+      "critical": false,
+      "family": "tools",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.history.compaction-before-call",
+      "critical": true,
+      "family": "history",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.recovery.overflow-once",
+      "critical": true,
+      "family": "recovery",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.history.summary-shape",
+      "critical": false,
+      "family": "history",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.request.thinking-medium",
+      "critical": false,
+      "family": "request",
+      "protocol": "openai-responses",
+      "style": "pi"
+    },
+    {
+      "case_id": "pi.session.print-continue",
+      "critical": false,
+      "family": "session",
+      "protocol": "openai-responses",
+      "style": "pi"
+    }
+  ],
+  "comparison_version": "openai-responses/1.1.0"
+}

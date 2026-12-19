@@ -10,7 +10,7 @@ use std::borrow::Cow;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
-use trogonai_harness_contracts::provider::{RequestData, ToolChoice};
+use trogonai_harness_contracts::provider::{RequestData, ResponsesInstructions, ResponsesOutputLimit, ToolChoice};
 use trogonai_harness_contracts::schema::{capped_description, capped_schema_descriptions};
 use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_host::http::{HttpRequest, HttpTransport};
@@ -19,7 +19,7 @@ use trogonai_harness_types::provider::{ProviderId, ProviderSelection};
 use trogonai_harness_types::{ProviderReplay, project_provider_replay};
 
 use crate::chat_completions_protocol::{
-    ChatCompletionsProtocolError, FunctionSchema, select_functions, validate_history, validate_request,
+    ChatCompletionsProtocolError, FunctionSchema, select_functions, validate_history_with_imports, validate_request,
 };
 use crate::chat_stream_types::{
     ChatStreamError, ChatStreamFailure, ConfiguredProviderSpec, ConfiguredStreamTiming, OpenChatStream,
@@ -27,12 +27,12 @@ use crate::chat_stream_types::{
 };
 use crate::openai_responses_error::OpenaiResponsesProtocolError;
 use crate::refusal::read_refusal;
-use crate::responses_protocol::{ReplayLimits, write_input, write_tool_choice};
+use crate::responses_protocol::{ReplayLimits, write_presented_input, write_tool_choice};
 use crate::responses_request::merge_instructions;
 use crate::responses_turn::{ResponsesTurn, framing_limits};
 use crate::stream_decode::{ProtocolReducer, bounded, decode_with};
 use crate::stream_failure::refusal_kind;
-use crate::wire::{ReasoningRequest, to_value};
+use crate::wire::to_value;
 
 /// The conversation's input items, opened by the instructions as a `developer` message.
 ///
@@ -80,14 +80,28 @@ pub(crate) fn is_replay(parts_json: &str) -> bool {
 ///
 /// Returns [`OpenaiResponsesProtocolError`] when the request asks for
 /// something this route cannot send.
-pub(crate) fn encode(provider_id: ProviderId, input: &RequestData) -> Result<String, OpenaiResponsesProtocolError> {
+pub(crate) fn encode(
+    spec: &ConfiguredProviderSpec,
+    provider_id: ProviderId,
+    input: &RequestData,
+) -> Result<String, OpenaiResponsesProtocolError> {
     // The API caches prompt prefixes on its own and has no breakpoint field.
     if input.options.provider.prompt_caching {
         return Err(ChatCompletionsProtocolError::UnsupportedProviderOption.into());
     }
-    // Images a person attached are not written as input items yet, so a
-    // request that carries any is refused rather than sent without them.
-    validate_request(input, false)?;
+    let model = spec.model(input.model.as_str());
+    let supports_vision = model.and_then(|model| model.supports_vision).unwrap_or(false);
+    let options = &input.options.provider;
+    let presentation = options.responses;
+    validate_request(input, supports_vision)?;
+    if !supports_vision
+        && input.messages.iter().any(|message| {
+            matches!(message, Message::ToolResult { status, content, memory: Some(memory), .. }
+            if !memory.images().is_empty() && !crate::tool_result::is_denied(*status, content))
+        })
+    {
+        return Err(ChatCompletionsProtocolError::UnsupportedVision.into());
+    }
     let messages = project_messages(
         &input.messages,
         &ProviderSelection {
@@ -95,7 +109,7 @@ pub(crate) fn encode(provider_id: ProviderId, input: &RequestData) -> Result<Str
             model: input.model.clone(),
         },
     );
-    validate_history(&messages)?;
+    validate_history_with_imports(&messages, &input.options.provider.imported_calls)?;
     // `none` still advertises the tools, as the Messages route does: history
     // may hold calls to them, and a changed tool list breaks the cached
     // prefix.
@@ -107,14 +121,31 @@ pub(crate) fn encode(provider_id: ProviderId, input: &RequestData) -> Result<Str
 
     let mut body = Map::new();
     body.insert("model".to_owned(), Value::from(input.model.as_str()));
-    body.insert(
-        "input".to_owned(),
-        with_instructions_first(
-            merge_instructions(&input.instructions),
-            write_input(&messages, ReplayLimits::default())?,
-        ),
-    );
-    if !functions.is_empty() {
+    let instructions = merge_instructions(&input.instructions);
+    let items = write_presented_input(
+        &messages,
+        ReplayLimits::default(),
+        options.tool_errors,
+        &input.images,
+        presentation,
+        &options.statuses,
+    )?;
+    let items = match presentation.instructions {
+        ResponsesInstructions::Developer => with_instructions_first(instructions, items),
+        ResponsesInstructions::TopLevel => {
+            if !instructions.is_empty() {
+                body.insert("instructions".to_owned(), Value::from(instructions));
+            }
+            items
+        }
+    };
+    body.insert("input".to_owned(), items);
+    if let Some(key) = &options.prompt_cache_key
+        && presentation.session_cache == Some(key.format())
+    {
+        body.insert("prompt_cache_key".to_owned(), Value::from(key.as_str()));
+    }
+    if !functions.is_empty() || presentation.include_empty_tools {
         let tools: Vec<Value> = functions
             .iter()
             .map(|function| {
@@ -129,36 +160,42 @@ pub(crate) fn encode(provider_id: ProviderId, input: &RequestData) -> Result<Str
                     );
                 }
                 tool.insert("parameters".to_owned(), capped_schema_descriptions(schema).into_owned());
-                tool.insert("strict".to_owned(), Value::from(false));
+                if !presentation.omit_tool_strict {
+                    tool.insert("strict".to_owned(), Value::from(false));
+                }
                 Value::Object(tool)
             })
             .collect();
         let count = tools.len();
         body.insert("tools".to_owned(), Value::Array(tools));
-        if let Some(choice) = write_tool_choice(input.tool_choice.clone(), count) {
+        if !(presentation.implicit_auto_choice && input.tool_choice == ToolChoice::Auto)
+            && let Some(choice) = write_tool_choice(input.tool_choice.clone(), count)
+        {
             body.insert("tool_choice".to_owned(), choice);
         }
-        if let Some(parallel) = input.options.provider.parallel_tool_calls {
+        if let Some(parallel) = options.parallel_tool_calls.or(presentation.parallel_tool_calls) {
             body.insert("parallel_tool_calls".to_owned(), Value::from(parallel));
         }
     }
     if let Some(effort) = &input.options.provider.reasoning {
         // The level is sent as the model's metadata names it: the person
         // listed the levels this provider accepts.
-        body.insert(
-            "reasoning".to_owned(),
-            to_value(&ReasoningRequest {
-                effort: effort.as_str(),
-                summary: "auto",
-            }),
-        );
+        let mut reasoning = Map::new();
+        reasoning.insert("effort".to_owned(), Value::from(effort.as_str()));
+        if !presentation.omit_reasoning_summary {
+            reasoning.insert("summary".to_owned(), Value::from("auto"));
+        }
+        body.insert("reasoning".to_owned(), Value::Object(reasoning));
         // With nothing stored server-side, reasoning reaches the next turn
         // only as the encrypted copy the response carries. It is asked for
         // only when reasoning is, because a model that does not reason may
         // refuse the field.
         body.insert("include".to_owned(), Value::from(vec!["reasoning.encrypted_content"]));
     }
-    if let Some(limit) = input.options.max_output_tokens {
+    if let Some(limit) = input.options.max_output_tokens
+        && (presentation.output_limit == ResponsesOutputLimit::Explicit
+            || model.and_then(|model| model.max_output_tokens) != Some(limit))
+    {
         body.insert("max_output_tokens".to_owned(), Value::from(limit));
     }
     // Every turn sends the whole conversation, so the provider is asked to
@@ -218,7 +255,7 @@ pub(crate) async fn open<T: HttpTransport>(
 ) -> Result<OpenChatStream, ChatStreamError> {
     let body = match payload {
         Some(payload) => payload.to_owned(),
-        None => encode(provider_id, input)?,
+        None => encode(spec, provider_id, input)?,
     };
     if cancel.is_cancelled() {
         return Err(ChatStreamError::Cancelled);
@@ -249,7 +286,11 @@ pub(crate) async fn open<T: HttpTransport>(
     }
     Ok(OpenChatStream::Streaming(decode_with(
         response.body,
-        ProtocolReducer::Responses(ResponsesTurn::new(content_capture_limit, credential)),
+        ProtocolReducer::Responses(ResponsesTurn::new(
+            content_capture_limit,
+            credential,
+            input.options.provider.responses.replay_item_ids,
+        )),
         framing_limits(content_capture_limit),
         cancel.clone(),
         timing.clone(),

@@ -1,6 +1,6 @@
 /**
  * Mirrors docs/workflows.md § "Retry" → `ctx.retryAttempt` and `ctx.attempt`.
- * Run: node --experimental-transform-types docs/samples/retry-attempt.ts
+ * Run: node docs/samples/retry-attempt.ts
  */
 import { Client, Exponential } from "@durable-nats/sdk";
 

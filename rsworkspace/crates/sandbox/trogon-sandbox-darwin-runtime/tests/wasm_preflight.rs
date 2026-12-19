@@ -55,7 +55,32 @@ printf '%s\n' '{"available":true,"backend":"wasmtime","guest_arch":"arm64","live
         actual.lines().eq(expected.iter().map(String::as_str)),
         "doctor arguments changed"
     );
+    let template = root.join("template");
+    fs::write(&template, b"pre-identity template")?;
+    fs::set_permissions(&template, fs::Permissions::from_mode(0o600))?;
+    let mut cloned = value.clone();
+    cloned["boot_args"] = json!("serial=3 -trgclone");
+    cloned["ram_template"] = artifact("template")?;
+    fs::write(&manifest, serde_json::to_vec(&cloned)?)?;
+    DarwinRuntime::preflight_manifest(&manifest).await?;
+    expected.pop();
+    expected.extend([
+        "serial=3 -trgclone".to_owned(),
+        "--ram-template".to_owned(),
+        template.canonicalize()?.display().to_string(),
+        "--ram-template-sha256".to_owned(),
+        digest_boot_file(&template)?.hex().to_owned(),
+    ]);
+    let actual = fs::read_to_string(root.join("doctor.args"))?;
+    ensure!(
+        actual.lines().eq(expected.iter().map(String::as_str)),
+        "doctor omitted RAM template pin"
+    );
     fs::remove_file(root.join("doctor.args"))?;
+    fs::write(&template, b"changed template")?;
+    ensure!(DarwinRuntime::preflight_manifest(&manifest).await.is_err());
+    ensure!(!root.join("doctor.args").exists(), "changed template reached doctor");
+    fs::write(&manifest, serde_json::to_vec(&value)?)?;
     fs::write(root.join("module"), "changed after pin")?;
     ensure!(DarwinRuntime::preflight_manifest(&manifest).await.is_err());
     ensure!(!root.join("doctor.args").exists(), "changed module reached doctor");

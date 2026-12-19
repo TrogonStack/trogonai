@@ -726,7 +726,7 @@ fn open_store(store: trogonai_harness_host::PrivateStore) -> LoadedWritableSessi
 }
 
 #[test]
-fn acknowledged_progress_expires_pending_even_when_clear_rename_fails() {
+fn acknowledged_progress_expires_pending_without_clearing_it() {
     let fixture = Fixture::new();
     let session = fixture.seed_nonempty();
     let state = fixture.nonempty_replacement(&session);
@@ -746,8 +746,8 @@ fn acknowledged_progress_expires_pending_even_when_clear_rename_fails() {
     block_on(session.append_event(support::followup(), 21, &Tracer::disabled())).unwrap();
     assert_eq!(
         refusals.load(Ordering::SeqCst),
-        1,
-        "must hit actual best-effort cleanup"
+        0,
+        "a committed turn makes no recovery write"
     );
     assert_eq!(read(&fixture, "recovery.json"), prior_checkpoint);
     assert_eq!(seq(&fixture), before_seq + 3);

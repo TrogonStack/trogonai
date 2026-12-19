@@ -107,11 +107,40 @@ pub async fn list_page(
     host: &SessionHost<'_>,
 ) -> Result<SessionListPage, InvalidSessionListLimitError> {
     let options = page_options(store, scope, continuation, limit)?;
+    list_page_with(store, &options, host).await
+}
+
+/// One page of the sessions there is something to resume in, newest first.
+///
+/// This is the listing a person reads: a session that was opened and left
+/// without a turn, checkpoint, subagent or name is left out, the same way the
+/// resume picker leaves it out. Paging counts only the sessions it keeps.
+///
+/// # Errors
+///
+/// Returns [`InvalidSessionListLimitError`] for a page of no sessions or of more than
+/// [`SESSION_LIST_MAX_LIMIT`].
+pub async fn list_resumable_sessions_page(
+    store: &SessionStore,
+    scope: SessionListScope,
+    continuation: Option<ResumableSessionContinuation>,
+    limit: usize,
+    host: &SessionHost<'_>,
+) -> Result<SessionListPage, InvalidSessionListLimitError> {
+    let options = page_options(store, scope, continuation, limit)?.only_resumable();
+    list_page_with(store, &options, host).await
+}
+
+async fn list_page_with(
+    store: &SessionStore,
+    options: &PageOptions,
+    host: &SessionHost<'_>,
+) -> Result<SessionListPage, InvalidSessionListLimitError> {
     if let Some(sessions) = store.root().sessions()
         && let Ok(index) = summary_index::read_index(sessions).await
         && let Some(reconciled) = reconcile_index(store, sessions, index, DiscoveryMode::ReadOnlyList, host).await
     {
-        let mut page = summary_index::session_list_page(&reconciled.summaries, &options);
+        let mut page = summary_index::session_list_page(&reconciled.summaries, options);
         if !page
             .summaries
             .iter()
@@ -123,7 +152,7 @@ pub async fn list_page(
     }
 
     let scan = scan(store, DiscoveryMode::ReadOnlyList, host).await;
-    let mut page = summary_index::session_list_page(&scan.summaries, &options);
+    let mut page = summary_index::session_list_page(&scan.summaries, options);
     page.skipped_invalid = scan.skipped_invalid;
     Ok(page)
 }

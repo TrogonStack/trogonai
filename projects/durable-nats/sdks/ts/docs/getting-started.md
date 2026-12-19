@@ -17,7 +17,7 @@ listed as a production dependency and installed automatically.
 > Use `import`; `require()` is not supported. Set `"type": "module"` in your
 > own `package.json` or use `.mjs` file extensions.
 
-Use Node.js 22.7 or newer. Run TypeScript examples natively with `node --experimental-transform-types example.ts`.
+Use Node.js 26.15.1 or newer. Run TypeScript examples natively with `node example.ts`.
 
 ## Running the server
 

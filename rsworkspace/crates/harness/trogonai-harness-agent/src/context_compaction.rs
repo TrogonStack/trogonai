@@ -1,5 +1,7 @@
 //! Summarising semantic context into a bounded handoff block.
 
+mod split;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -65,6 +67,9 @@ pub struct ContextCompactionRequest<'a> {
     pub deadline: Option<Duration>,
     /// Optional compactor input budget used to chunk semantic source text.
     pub compactor_input_tokens: Option<usize>,
+    /// Optional wording for standalone legacy summaries. Source selection,
+    /// quoting, output validation and the handoff budget remain runtime-owned.
+    pub summary_prompt: Option<&'a crate::runtime_config::SummaryPrompt>,
     /// Provider knobs the summary call carries.
     pub provider_options: ProviderOptions,
     /// Whether compaction uses legacy or assistant-first framing.
@@ -317,7 +322,11 @@ pub async fn compact(
 
             stage = "summarize";
             let cached = match (policy.as_ref(), request.cached_prefix) {
-                (None, Some(prefix)) if prefix.model == request.model && !semantic_messages.is_empty() => {
+                (None, Some(prefix))
+                    if request.summary_prompt.is_none()
+                        && prefix.model == request.model
+                        && !semantic_messages.is_empty() =>
+                {
                     cached_prefix_summary(provider, &request, prefix, &semantic_messages, summary_budget).await?
                 }
                 _ => None,
@@ -343,6 +352,12 @@ pub async fn compact(
             stage = "finish";
             let handoff = if let Some(ref prepared) = policy {
                 compaction_policy::finish(prepared, &summaries, storage).await?
+            } else if let Some(layout) = request.summary_prompt.and_then(|prompt| prompt.split) {
+                let body = summaries.join("\n\n");
+                if body.trim().is_empty() {
+                    return Err(ContextCompactionError::InvalidCompactionHandoff);
+                }
+                format!("{}{}{}", layout.prefix, body.trim(), layout.suffix)
             } else {
                 let summary_refs = summaries.iter().map(String::as_bytes).collect::<Vec<_>>();
                 render_handoff(&summary_refs).map_err(map_handoff_error)?
@@ -498,7 +513,19 @@ async fn chunked_summaries(
     let mut summaries = Vec::with_capacity(ranges.len());
     let mut total_usage = ToolUsage::default();
     for range in ranges {
-        let source_text = render_semantic_messages(&bounded_messages[range.start..range.end]);
+        let messages = &bounded_messages[range.start..range.end];
+        let source_text = match (&request.policy, request.summary_prompt.and_then(|prompt| prompt.split)) {
+            (CompactionPolicy::Legacy, Some(layout)) => {
+                let text = split::transcript(messages, layout.transcript);
+                if chunk_source_tokens
+                    .is_some_and(|limit| estimate_compaction_source_tokens(&[Message::user(&text)]) > limit)
+                {
+                    return Err(ContextCompactionError::CompactionSourceTooLarge);
+                }
+                text
+            }
+            _ => render_semantic_messages(messages),
+        };
         let call = run_summary_call(provider, request, &source_text, summary_max_bytes(request)).await?;
         let (marked, diagnostics) = mark_summary_diagnostics(
             &call.text,
@@ -1012,11 +1039,26 @@ fn summary_provider_request(
     source_text: &str,
     attempt: usize,
 ) -> ProviderRequest {
-    let summary_input = format!("{source_text}{SUMMARY_TASK_REMINDER}");
-    let system = if matches!(request.policy, CompactionPolicy::AssistantFirst { .. }) {
-        compaction_policy::INSTRUCTIONS
-    } else {
-        summary_system_prompt()
+    let (system, summary_input) = match (&request.policy, request.summary_prompt) {
+        (CompactionPolicy::Legacy, Some(prompt)) => (
+            prompt.system,
+            match prompt.framing {
+                crate::runtime_config::SummaryFraming::Conversation => {
+                    format!("<conversation>\n{source_text}\n</conversation>\n\n{}", prompt.task)
+                }
+                crate::runtime_config::SummaryFraming::Headings => {
+                    format!("# Conversation\n{source_text}\n\n# Instructions\n{}", prompt.task)
+                }
+            },
+        ),
+        (policy, _) => {
+            let system = if matches!(policy, CompactionPolicy::AssistantFirst { .. }) {
+                compaction_policy::INSTRUCTIONS
+            } else {
+                summary_system_prompt()
+            };
+            (system, format!("{source_text}{SUMMARY_TASK_REMINDER}"))
+        }
     };
     ProviderRequest {
         model: request.model.clone(),

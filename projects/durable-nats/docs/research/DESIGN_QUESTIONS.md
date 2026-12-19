@@ -4,7 +4,9 @@
 
 An origin already has an address, an authoritative revision and durable timed wake-ups. A request loads that revision, runs a transition and attempts a conditional write. Oversized state uses immutable chunks referenced by a root manifest. Concurrent requests for the same origin may retry a conflicting write. [Routing](../routing.md) · [State storage](../../src/state_blob.rs) · [Timer recovery](../timer-recovery.md)
 
-Long-lived entities such as rooms, subscriptions or device state often spend most of their time waiting for a message or a deadline. An explicit entity API could expose state transitions and alarms directly. Today only promises, tasks and schedules use this substrate. Making an entity API would require a decision about ownership granularity, activation, serialization, storage limits and recovery. A single active owner per entity would be an additional guarantee. [Dispatch](../../src/handler.rs)
+[Durable objects](../durable-objects.md) expose versioned reads and conditional commits per key. They share the origin commit pipeline with promises, tasks, schedules and [signal inboxes](../signal-inbox.md). [Exclusive calls](../durable-objects.md#exclusive-actor-turns) acquire a renewable lease before invoking the handler. [Actor workers](../durable-actors.md) pull accepted calls for registered methods. Suspension during a wait and committing outgoing message intents with a state update are implemented for actor invocations. Per-key alarms and the recipient delivery and recovery dispatcher remain open design questions. [Dispatch](../../src/handler.rs)
+
+Should a session rebuild its state from a workflow journal or persist it independently under the session key? [Durable objects and durable execution](DURABLE_OBJECTS_AND_EXECUTION.md) explains the recovery choices. Per-key alarms remain open. Actor message delivery is implemented as a same-origin durable recipient invocation with method `message`; recovery retries accepted intents and deduplicates by `messageId`. Recipient handler settlement is recorded on the recipient invocation, separately from the sender's delivery receipt.
 
 ## A decision while work is in flight
 

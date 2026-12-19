@@ -460,7 +460,8 @@ pub async fn replay(
                         protected_value_matches(&transport, &root, &value).unwrap_or(false)
                     })
                 } else {
-                    root.is_settled().then(|| root.value.data == value.data)
+                    root.is_settled()
+                        .then(|| root.is_resolved() && root.value.data == value.data)
                 };
                 #[cfg(not(feature = "payload-protection"))]
                 let matches_stored = root

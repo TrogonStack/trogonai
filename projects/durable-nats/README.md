@@ -5,6 +5,19 @@ Durable-execution server (promises, tasks, schedules) on
 Connect-RPC HTTP transport (Connect + gRPC + gRPC-Web) sharing state with the
 NATS path. Four first-party SDKs (Rust, TypeScript, Python, Elixir).
 
+[Durable objects](docs/durable-objects.md) keep application state under a
+stable key across workflow runs. All four SDKs can read and update the same
+object over NATS or Connect. Supply a command ID to recover the original
+result after a lost reply, even from a different SDK. Use an
+[exclusive actor turn](docs/durable-objects.md#exclusive-actor-turns) when
+a second caller must wait before running a handler on the same key. All
+four SDKs share one FIFO queue per key in engine registration order.
+
+[Durable actors](docs/durable-actors.md) let the caller submit work and exit.
+A registered worker picks up the oldest eligible call. If that worker dies,
+another worker can resume from the last checkpoint before the next call runs.
+Try the [four-SDK crash test](conformance/interop.md#durable-actors).
+
 ## Recover an order on a replacement worker
 
 An order reserves inventory in an independent local ledger and waits for
@@ -120,6 +133,10 @@ For provider retention limits and inconclusive lookups, see
 [Recover an interrupted payment](docs/external-effect-recovery.md) and the
 [worker implementation](sdks/rust/durable-nats-sdk/examples/recovery_quickstart.rs).
 
+The [durable actor capability matrix](docs/research/DURABLE_ACTOR_MATRIX.md)
+tracks implementation gaps and acceptance tests. For proposed agent recovery
+scenarios, see [What a durable agent should survive](docs/research/DURABLE_ACTORS.md).
+
 ## What's in this repo
 
 ```
@@ -183,6 +200,8 @@ same envelopes. A promise created via HTTP is readable via NATS and vice
 versa.
 
 The [RPC protocol reference](docs/rpc-protocols.md) describes the HTTP listener and the shared request handling.
+See [Durable objects and durable execution](docs/research/DURABLE_OBJECTS_AND_EXECUTION.md)
+for how object state and workflow replay share the engine.
 The [request payload limits](docs/payload-limits.md) guide records the measured NATS and HTTP request ceilings, persistence budget, read-back behavior, and guidance for values that belong in external storage.
 The [signal inbox](docs/signal-inbox.md) adds durable named signals with
 per-signal receipts, dedupe, bounded capacity, and rollover carry-forward.
@@ -316,6 +335,7 @@ server error, `501` not implemented.
 Kinds: `promise.{create,get,settle,register_callback,register_listener,search,timeout}`,
 `task.{create,get,acquire,release,heartbeat,fulfill,suspend,fence,halt,continue,search,timeout}`,
 `schedule.{create,get,delete,search,timeout}`,
+`object.{get,commit,turn,turn.commit,invoke}`,
 `signal.{send,receive,bind,receipt,close}`,
 `cancel.{request,get,ack,reconcile}`,
 `compensation.{begin,action_report,intervention_open,resolve,get}`,
@@ -323,8 +343,8 @@ Kinds: `promise.{create,get,settle,register_callback,register_listener,search,ti
 `debug.{start,stop,reset,tick,snap}`.
 
 The Connect-RPC HTTP transport exposes a subset of these as `POST
-/durable_nats.v1.{Promise,Task,Schedule,Signal,Cancel,Compensation,Engine}Service/<Method>`:
-every promise, task, schedule, signal, cancel, and compensation kind above
+/durable_nats.v1.{Promise,Task,Schedule,Object,Signal,Cancel,Compensation,Engine}Service/<Method>`:
+every promise, task, schedule, object, signal, cancel, and compensation kind above
 except the `timeout` kinds, plus `engine.info`. `run.inspect`, the `debug`
 kinds and the `timeout` kinds have no HTTP route and are reachable over NATS
 only. The server accepts

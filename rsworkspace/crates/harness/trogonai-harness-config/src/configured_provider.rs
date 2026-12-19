@@ -890,15 +890,11 @@ enum ProtocolKind {
 
 impl ProtocolKind {
     /// The `model_metadata` keys only some protocols read.
-    ///
-    /// Effort levels mean something wherever the request can carry one. Vision
-    /// does not on Responses, whose encoder writes no attached image: a model
-    /// declared as seeing would be sent turns it is refused.
     const fn foreign_metadata(self) -> &'static [&'static str] {
         match self {
             Self::ChatCompletions => &["reasoning_efforts", "thinking", "refusal_fallback"],
             Self::AnthropicMessages => &[],
-            Self::Responses => &["thinking", "supports_vision", "refusal_fallback"],
+            Self::Responses => &["thinking", "refusal_fallback"],
         }
     }
 }

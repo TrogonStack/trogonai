@@ -121,7 +121,7 @@ use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_session::{
     DurableSessionState, HeldCommitWait, InvalidSessionListLimitError, MigrationOptions, NoLatestSessionError,
     ResumableSessionContinuation, ResumeOptions, SessionListPage, SessionListScope, SessionMigrationResult,
-    SessionRecoveryResult, SessionSummary, SessionTokenUsage, StoredSession, list_page,
+    SessionRecoveryResult, SessionSummary, SessionTokenUsage, StoredSession, list_resumable_sessions_page,
 };
 use trogonai_harness_skills::roots::ROOT_POLICY;
 use trogonai_harness_skills::{FetchFailedError, SkillFetcher};
@@ -1738,10 +1738,19 @@ impl EntryDeps {
             .iter()
             .map(|path| self.machine.working_directory.join(path))
             .collect();
+        // The directories a run lets linked skills resolve into, from the same
+        // settings and environment, so lint checks the skills a run loads.
+        let authorities = block_on(trogonai_harness_skills::SymlinkAuthorities::resolve(
+            self.machine.files.as_ref(),
+            detailed.settings.skill_symlink_authorities.as_ref(),
+            environment,
+        ));
         Ok(block_on(trogonai_harness_guidance::lint_workspace(
             self.machine.files.as_ref(),
+            &NativeDirectoryTree::new(),
             config.workspace_root(),
             &explicit,
+            &authorities,
             options,
             trogonai_harness_guidance::GatherLimits::default(),
         ))?)
@@ -2084,7 +2093,7 @@ impl EntryDeps {
         let cancel = CancelToken::new();
         let tracer = Arc::new(self.machine.tracer());
         let host = self.session_host(&cancel, &tracer);
-        block_on(list_page(&store, scope, continuation, limit, &host))
+        block_on(list_resumable_sessions_page(&store, scope, continuation, limit, &host))
     }
 
     /// The production `RunDeps`.
