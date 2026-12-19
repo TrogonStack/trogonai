@@ -12601,7 +12601,7 @@ fn run_native_interactive(
         trogonai_version: env!("CARGO_PKG_VERSION"),
         record_requested: applied_launch.record_requested,
     };
-    let tracer = &Tracer::disabled();
+    let tracer = runtime.tracer.as_ref();
     let deps = InteractiveDeps {
         start_worker: Rc::new(|app: &mut InteractiveApp| {
             app.start_worker_loop()
