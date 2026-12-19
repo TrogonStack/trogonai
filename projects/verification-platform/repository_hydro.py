@@ -39,6 +39,10 @@ def starter() -> tuple[dict, dict[Path, bytes]]:
         "target": "removal",
         "tests": ["removal_stays_terminal"],
         "controls": ["resurrection_is_detected"],
+        "expected_executions": {
+            "removal_stays_terminal": 6,
+            "resurrection_is_detected": 6,
+        },
     }
     return spec, {
         folder / "Cargo.toml": manifest,

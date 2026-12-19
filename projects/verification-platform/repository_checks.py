@@ -47,9 +47,11 @@ def validate(checks: list) -> None:
     for check in checks:
         _require(isinstance(check, dict), "each check must be an object")
         method = check.get("method")
-        optional = (
-            {"statements"} if method == "lean" and "statements" in check else set()
-        )
+        optional = set()
+        if method == "lean" and "statements" in check:
+            optional.add("statements")
+        if method == "hydro" and "expected_executions" in check:
+            optional.add("expected_executions")
         _require(
             isinstance(method, str)
             and method in _FIELDS
@@ -90,6 +92,14 @@ def validate(checks: list) -> None:
                 set(check["tests"]).isdisjoint(check["controls"]),
                 f"{label}: repeated control",
             )
+            if "expected_executions" in check:
+                counts = check["expected_executions"]
+                _require(
+                    isinstance(counts, dict)
+                    and counts.keys() == set(check["tests"] + check["controls"])
+                    and all(type(n) is int and n > 1 for n in counts.values()),
+                    f"{label}: pin an execution count above one for every Hydro test and control",
+                )
             continue
         suffix = ".lean" if method == "lean" else ".cfg"
         _require(
@@ -351,7 +361,7 @@ def validate_packet(spec: dict, packet: dict, row: dict | None = None) -> None:
         and packet.keys() == {"schema", "check", "inputs", "tools", "observation"}
         and type(packet["schema"]) is int
         and packet["schema"] == 1
-        and packet["check"] == spec,
+        and ev.encode(packet["check"]) == ev.encode(spec),
         "evidence does not match the check definition or schema",
     )
     method = spec["method"]
@@ -416,6 +426,11 @@ def validate_packet(spec: dict, packet: dict, row: dict | None = None) -> None:
             and all(type(n) is int and n > 1 for n in counts.values()),
             "expected Hydro source, lock and execution evidence",
         )
+        for name, expected in spec.get("expected_executions", {}).items():
+            _require(
+                counts[name] == expected,
+                f"{name}: expected {expected} Hydro executions, observed {counts[name]}",
+            )
     if row is not None:
         _require(
             row
