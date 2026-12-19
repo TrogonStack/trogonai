@@ -6,6 +6,7 @@ use testcontainers_modules::testcontainers::{
     TestcontainersError, bollard::errors::Error as BollardError, core::client::ClientError,
 };
 
+use super::ContainerStartError;
 use crate::telemetry::fixture_diagnostics::is_transient_docker_failure;
 
 #[cfg(test)]
@@ -80,6 +81,31 @@ impl StartRetries {
         }
         self.server_errors = self.server_errors.checked_sub(1)?;
         Some(SERVER_ERROR_PAUSE * (SERVER_ERROR_RETRIES - self.server_errors))
+    }
+}
+
+/// Calls `attempt` until a container starts or [`StartRetries::any_server_error`] has none left for the error.
+/// A retry is reported by `what` alone: a Docker error can contain credentials.
+pub(super) async fn start_with_retries<T, Started>(
+    what: &str,
+    attempt: impl Fn() -> Started,
+) -> Result<T, ContainerStartError>
+where
+    Started: Future<Output = Result<T, TestcontainersError>>,
+{
+    let mut retries = StartRetries::any_server_error();
+    loop {
+        let source = match attempt().await {
+            Ok(started) => return Ok(started),
+            Err(source) => source,
+        };
+        let attempts = retries.attempts();
+        if let Some(pause) = retries.retry_after(&source) {
+            eprintln!("{what}: attempt {attempts} met a Docker server error; retrying");
+            tokio::time::sleep(pause).await;
+            continue;
+        }
+        return Err(ContainerStartError { attempts, source });
     }
 }
 

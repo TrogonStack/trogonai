@@ -16,7 +16,7 @@ use testcontainers::{
 };
 
 use tokio::sync::watch;
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::start_tied;
 
 fn random_hex(n: usize) -> String {
     use rand::RngCore;
@@ -51,14 +51,15 @@ async fn post(
 #[ignore = "requires Docker"]
 async fn task_lifecycle_over_http_carries_promise_and_preload() -> anyhow::Result<()> {
     let network_name = format!("durable-connectrpc-{}", random_hex(6));
-    let container = GenericImage::new("nats", "2.14.6")
-        .with_exposed_port(4222.tcp())
-        .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
-        .with_cmd(["-js"])
-        .with_network(network_name.clone())
-        .start_tied()
-        .await
-        .map_err(|e| anyhow::anyhow!("start NATS container: {e}"))?;
+    let container = start_tied(|| {
+        GenericImage::new("nats", "2.14.6")
+            .with_exposed_port(4222.tcp())
+            .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+            .with_cmd(["-js"])
+            .with_network(network_name.clone())
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("start NATS container: {e}"))?;
     let host_port = container
         .get_host_port_ipv4(4222)
         .await

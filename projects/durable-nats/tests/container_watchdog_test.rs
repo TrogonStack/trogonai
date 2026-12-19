@@ -15,7 +15,7 @@ use testcontainers::{
     GenericImage, ImageExt,
 };
 
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::start_tied;
 
 /// Set in the child process to how it ends: `TERM`, `KILL` or `abort`.
 const CHILD: &str = "DURABLE_NATS_TERMINATED_CHILD";
@@ -69,13 +69,14 @@ async fn terminated_child() {
     let Some(how) = std::env::var_os(CHILD) else {
         return;
     };
-    let container = GenericImage::new("nats", "2.14.6")
-        .with_exposed_port(4222.tcp())
-        .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
-        .with_cmd(["-js"])
-        .start_tied()
-        .await
-        .unwrap();
+    let container = start_tied(|| {
+        GenericImage::new("nats", "2.14.6")
+            .with_exposed_port(4222.tcp())
+            .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+            .with_cmd(["-js"])
+    })
+    .await
+    .unwrap();
     eprintln!("{ID_PREFIX}{}", container.id());
     match how.to_str() {
         Some("abort") => std::process::abort(),

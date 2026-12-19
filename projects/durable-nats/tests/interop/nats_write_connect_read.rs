@@ -18,7 +18,7 @@ use testcontainers::{
     GenericImage, ImageExt,
 };
 use tokio::sync::watch;
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::start_tied;
 
 // ---- Wire types (mirrors server_smoke.rs) ---- //
 
@@ -72,15 +72,16 @@ fn random_hex(n: usize) -> String {
 #[ignore = "requires Docker"]
 async fn nats_write_connect_read() -> anyhow::Result<()> {
     // ---- 1. Start NATS container -------------------------------------------
-    let container = GenericImage::new("nats", "2.14.6")
-        .with_exposed_port(4222.tcp())
-        .with_wait_for(WaitFor::Duration {
-            length: Duration::from_secs(3),
-        })
-        .with_cmd(["-js"])
-        .start_tied()
-        .await
-        .map_err(|e| anyhow::anyhow!("start NATS container: {e}"))?;
+    let container = start_tied(|| {
+        GenericImage::new("nats", "2.14.6")
+            .with_exposed_port(4222.tcp())
+            .with_wait_for(WaitFor::Duration {
+                length: Duration::from_secs(3),
+            })
+            .with_cmd(["-js"])
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("start NATS container: {e}"))?;
 
     let host_port = container
         .get_host_port_ipv4(4222)

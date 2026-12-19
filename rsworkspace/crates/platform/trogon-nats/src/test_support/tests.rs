@@ -74,6 +74,24 @@ async fn the_lifeline_starts_past_more_taken_ports_than_other_server_errors_get_
     drop(container);
 }
 
+#[tokio::test]
+async fn a_tied_container_starts_past_taken_ports() {
+    let held: Vec<_> = (0..5).map(|_| failed_start::tests::taken_port()).collect();
+    let attempts = AtomicUsize::new(0);
+
+    let _container = start_tied(|| {
+        let request = image(&NatsServerCmd::default());
+        match held.get(attempts.fetch_add(1, Ordering::Relaxed)) {
+            Some((_, port)) => request.with_mapped_port(*port, NATS_CLIENT_PORT.tcp()),
+            None => request,
+        }
+    })
+    .await
+    .expect("start past the taken ports");
+
+    assert!(attempts.load(Ordering::Relaxed) > held.len());
+}
+
 #[test]
 fn default_jetstream_request_enables_failure_diagnostics() {
     let request = image(&NatsServerCmd::default().with_jetstream());
