@@ -141,29 +141,56 @@ const ORPHAN_HOST: &str = "TROGONAI_AGENT_TEST_ORPHAN_HOST_PIDFILE";
 
 #[test]
 fn orphan_host_that_attaches_a_server_and_waits() {
-    let Some(pidfile) = SystemEnv.var_os(ORPHAN_HOST) else {
-        return;
-    };
+    if let Some(pidfile) = SystemEnv.var_os(ORPHAN_HOST) {
+        attach_a_stubborn_server_and_wait(&pidfile);
+    }
+}
+
+#[test]
+fn orphan_host_that_is_held_before_it_confirms_its_server() {
+    if let Some(pidfile) = SystemEnv.var_os(ORPHAN_HOST) {
+        crate::exit_reaper::BEFORE_CONFIRMING.set(Some(Box::new(wait_to_be_killed)));
+        attach_a_stubborn_server_and_wait(&pidfile);
+    }
+}
+
+/// Ends by itself only if the test that was to kill this process is gone.
+fn wait_to_be_killed() {
+    let _ = std::io::stdin().read(&mut [0_u8; 1]);
+    std::process::exit(0);
+}
+
+fn attach_a_stubborn_server_and_wait(pidfile: &std::ffi::OsStr) {
     let script = format!(
         "trap '' TERM; echo $$ > {}; while :; do sleep 1; done",
         pidfile.to_str().expect("a temp path is text")
     );
     let Attached { process, .. } = block_on(NativeProcessAttach.attach(shell(&script))).expect("sh is on the machine");
     std::mem::forget(process);
-    std::thread::sleep(std::time::Duration::from_secs(120));
+    wait_to_be_killed();
 }
 
 #[test]
 fn a_server_does_not_outlive_a_host_that_is_killed() {
-    let pidfile = std::env::temp_dir().join(format!("trogonai-orphan-{}", std::process::id()));
-    let _ = std::fs::remove_file(&pidfile);
+    assert_a_killed_host_leaves_no_server("orphan_host_that_attaches_a_server_and_waits");
+}
+
+#[test]
+fn a_server_does_not_outlive_a_host_killed_before_it_confirms_the_server() {
+    assert_a_killed_host_leaves_no_server("orphan_host_that_is_held_before_it_confirms_its_server");
+}
+
+fn assert_a_killed_host_leaves_no_server(host_test: &str) {
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let pidfile = scratch.path().join("server.pid");
     let mut host = std::process::Command::new(std::env::current_exe().expect("a test binary"))
         .args([
             "--exact",
-            "attached_process::tests::orphan_host_that_attaches_a_server_and_waits",
+            &format!("attached_process::tests::{host_test}"),
             "--nocapture",
         ])
         .env(ORPHAN_HOST, &pidfile)
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -194,7 +221,6 @@ fn a_server_does_not_outlive_a_host_that_is_killed() {
     {
         let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
     }
-    let _ = std::fs::remove_file(&pidfile);
 
     assert_eq!(survivor, None, "the server outlived the host that started it");
 }
