@@ -8,10 +8,10 @@ verification and validates results; it does not project Rust behavior into
 another semantic model.
 
 The additional `PreparedWakeup::from_request` prototype in [factory.rs](factory.rs)
-is blocked. Actual factory runs fail event-type preservation, while native
-replay of the reported input succeeds. A smaller reproduction involving
-`Vec` cloning, strings and an empty header map also produces inconsistent
-results in the pinned verifier. Changing the MIR setting or disabling the
+is blocked. Factory runs with the pinned official backend fail event-type
+preservation, while native replay of the reported input succeeds. A smaller
+reproduction involving `Vec` cloning, strings and an empty header map also
+produces inconsistent results in the pinned verifier. Changing the MIR setting or disabling the
 dereference cache did not resolve it.
 
 Upstream reports describe both false failures and false successes in this
@@ -154,7 +154,10 @@ The existing constructor harness retains its own declared scope.
 ## Acceptance and evidence
 
 Baseline verification requires the exact named harness inventory, every target
-assertion successful and every cover satisfied. Covers witness satisfiable
+assertion successful and every cover satisfied. Compiler-generated bounds
+assertions are checked separately against the reviewed source-relative sites
+and compiled macro span. Every bounds assertion must succeed; its failure
+cannot satisfy an intended source-mutation failure. Covers witness satisfiable
 preconditions and an actual accepted nonempty return. Both readable
 [revision](mutations/revision.patch) and [payload](mutations/payload.patch)
 patches alter the actual constructor in the disposable snapshot while keeping
