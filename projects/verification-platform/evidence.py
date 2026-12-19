@@ -24,7 +24,20 @@ TLC = {
     "SplitIntent": "violation IntentMatchesDecision",
     "WitnessRecovery": "violation NoRecoveredApproval",
 }
-LAWS = ("stale", "retry", "competing", "recover")
+LAWS = (
+    "stale",
+    "retry",
+    "competing",
+    "recover",
+    "replayReceipt",
+    "conflictingIntent",
+    "reservationBalance",
+    "overspendRefused",
+    "deadlineExcludesSubmission",
+    "renewedIgnoresTimer",
+    "replacementFencesLease",
+    "withdrawnBlocksPublication",
+)
 SCENARIOS = {
     "removal": "removal_stays_terminal_across_client_interleavings",
     "duplicate creation": "duplicate_creation_keeps_one_event_history",
@@ -74,7 +87,9 @@ def programs():
             "lean",
             ("mise", "exec", TOOLCHAIN, "--", "lean", "-DwarningAsError=true", LEAN),
             (LEAN,),
-            "Abstract list model, with no correspondence to a compiled writer.",
+            "Complete list of authenticated decisions, natural numbers for time and budget, "
+            "one required pin and all other admission checks satisfied. "
+            "Rust correspondence and broker behavior remain separate.",
         ),
         "hydro": Program(
             "hydro",

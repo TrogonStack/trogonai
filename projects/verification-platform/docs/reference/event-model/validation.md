@@ -38,6 +38,12 @@ mise run --skip-tools tla:check tlaworkspace/verification-journal/*.cfg
 
 The model starts with one eligible release. It explores one approval command, an independent withdrawal and at most one lost publish reply. The length of the abstract journal represents equality of matching heads. It assumes a complete retained prefix and atomic conditional append. It does not model JetStream internals, broker deduplication, provider calls or the rest of the release workflow.
 
+### Journal transition laws
+
+Run `python3 projects/verification-platform/evidence.py run journal-lean` to check the [Lean model](../../../Journal.lean) and retain its axiom reports. A matching retry must recover its original receipt even after later writes. Reusing a command ID with different intent must produce a conflict. A second reservation must fit the remaining allowance. A submission must arrive before expiry, and a timer must match both the generation and the current deadline. A withdrawal blocks publication for the required pin even after unrelated appends.
+
+The model uses a complete newest-first list, authenticated input, natural numbers for time and budget, and one required evidence pin. It assumes other admission checks have passed. The laws describe those guards in isolation. Run the native tests separately to check the Rust implementation against JetStream.
+
 ### Isolated broker checks
 
 Use a disposable account and fresh file-backed stream with the [journal subjects and retention settings](../coordination.md#channel-and-storage-contract). Pin the server version and capture the publish acknowledgements, stream state and matching messages. Omit `Nats-Msg-Id`. The following checks ran against NATS Server 2.14.10 with illustrative payloads.
