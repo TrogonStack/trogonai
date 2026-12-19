@@ -125,7 +125,7 @@ Hydro explores a finite set of executions. The [JetStream race](evidence.md#race
 
 Use a check ID from the committed configuration. Preflight reports the required version, installed version and corrective action for each tool. A blocked check returns a nonzero exit status. Preflight reads the local tool cache and Docker engine without installing tools, downloading images, running proofs or creating a journal.
 
-For TLC, start a local Docker engine. A cold cache can report a missing jar or Java image. Running the trusted check once can populate these caches. Hydro requires the pinned Rust tools and a local checkout outside CI. For a Scheduler release, use the [release diagnostics](diagnostics.md) instead.
+For TLC, start a local Docker engine. A cold cache can report a missing jar or Java image. Running the trusted check once can populate these caches. Hydro requires the pinned Rust tools and a local checkout outside CI. For a [signed Scheduler release](#run-the-signed-scheduler-path), omit `--only` to inspect the operator prerequisites.
 
 ### Find affected checks before a full run
 
@@ -255,11 +255,14 @@ export ATLAS_CHECKOUT AENEAS_DIR VERIFY_MODEL_FILE
 git add .config/trogon/verify.json
 git commit -s -m "test: bind Scheduler reviews to the Atlas project"
 mise run --skip-tools verification:prepare-dashboard "$ATLAS_CHECKOUT" --signed
+"$TROGON" verify preflight
 "$TROGON" verify submit --trust "$TRUST" --reviewer "$REVIEWER"
 "$TROGON" verify status
 ```
 
-Use absolute paths for the Atlas checkout, Aeneas installation and local GGUF model file. For the optional [local provider checks](report-live.md), prepare with `--signed --providers` and set `VERIFY_DASHBOARD_PROVIDERS=1` before submission. Use disposable local providers only.
+Use absolute paths for the Atlas checkout, Aeneas installation and local GGUF model file. For the optional [local provider checks](report-live.md), prepare with `--signed --providers` and set `VERIFY_DASHBOARD_PROVIDERS=1` before preflight. Use disposable local providers only.
+
+Preflight checks the local model header, Atlas and proof executables, Board and Harness tools, and any selected provider tools. It never starts the model or a provider. Use [release diagnostics](diagnostics.md) to inspect proof receipts and tool versions. Submission rechecks the prerequisites before saving the review policy.
 
 Follow [the same signature procedure](#approve-one-decision) for each decision. The verifier signs the evidence checks. The reviewer handles the remaining review roles, including design, code and release. After design approval, Board assigns work and Harness proposes a change. The operator commits the candidate separately and checks it against the Scheduler proof and controls. Use `status` to follow processing. Review the actual change and source evidence before approving the build.
 

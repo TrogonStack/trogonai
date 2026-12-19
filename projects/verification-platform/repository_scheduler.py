@@ -12,6 +12,7 @@ from pathlib import Path
 
 import release
 from integrations.local import Rejected, run
+from repository_preflight import scheduler_tools
 from repository_project import digest, encode, read, require, unique
 
 TOOLS = {
@@ -148,18 +149,8 @@ def qualify(checkout, store, request, tree):
 
 
 def check_scheduler_inputs():
-    for name, relative in (("ATLAS_CHECKOUT", "rsworkspace"), ("AENEAS_DIR", ""), ("VERIFY_MODEL_FILE", None)):
-        path = Path(os.environ.get(name, ""))
-        require(
-            path.is_absolute() and ((path / relative).is_dir() if relative is not None else path.is_file()),
-            f"Set {name} to an existing absolute path",
-        )
-    require(
-        not (
-            os.environ.get("VERIFY_SHARED_INCARNATION") and os.environ.get("VERIFY_DASHBOARD_PROVIDERS") == "1"
-        ),
-        "Provider exercises require an isolated release",
-    )
+    for tool in scheduler_tools(release.ROOT):
+        require(tool["ready"], f"{tool['name']} unavailable. {tool['advice']}")
 
 
 @dataclass(frozen=True)
