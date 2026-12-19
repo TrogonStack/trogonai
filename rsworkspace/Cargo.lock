@@ -16631,6 +16631,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+ "trogon-std",
  "trogonai-harness-contracts",
  "trogonai-harness-host",
  "trogonai-harness-host-native",
