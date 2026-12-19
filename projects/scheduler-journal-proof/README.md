@@ -12,6 +12,10 @@ event fixture. Its implementation evidence does not discharge the general
 Rust-to-Lean projection correspondence or the codec and persistence premises
 below.
 
+The same project retains a factory-verification prototype that is blocked by
+a discrepancy in the pinned verifier's copy modeling. It has no accepted
+factory result and is not part of the required constructor CI lane.
+
 ## Run the gate
 
 Prepare the [pinned verification tools](../scheduler-proof/SETUP.md), then
