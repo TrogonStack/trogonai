@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import dashboard
+import repository_explain
 import repository_impact
 import repository_preflight
 import repository_service as service
@@ -64,6 +65,13 @@ def parse():
     )
     preflight.add_argument("--only", metavar="ID", help="Inspect tools for one configured check")
     check = command("check", "Run the committed checks without starting a journal or requesting approvals")
+    explain = command(
+        "explain", "Inspect retained check results and their limits without launching a producer"
+    )
+    explain.add_argument("--only", metavar="ID", help="Show one configured check")
+    explain.add_argument(
+        "--submission", action="store_true", help="Read the submission's evidence for this commit"
+    )
     graph = command("graph", "List dependencies, consumer checks and missing implications")
     graph.add_argument("--only", metavar="ID", help="Start from one configured check")
     selection = check.add_mutually_exclusive_group()
@@ -228,6 +236,8 @@ def dispatch(args):
     if args.action == "init":
         default = re.sub("[^a-z0-9]+", "-", root.name.lower())[:44].strip("-")
         return initialize(root, args.project or default, args.profile, args.example, args.github)
+    if args.action == "explain":
+        return repository_explain.explain(Project.load(root, state), args.only, args.submission)
     if args.action == "graph":
         repo = Project.load(root, state)
         require(repo.profile == "checks", "The dependency graph requires the checks profile")
@@ -319,6 +329,9 @@ def show(result, machine):
     ):
         if result.get(name) is not None:
             print(name.replace("_", " ").capitalize(), result[name])
+    if result.get("stage") == "evidence":
+        repository_explain.show(result)
+        return
     for tool in result.get("tools", []):
         print(
             "Ready" if tool["ready"] else "Blocked",

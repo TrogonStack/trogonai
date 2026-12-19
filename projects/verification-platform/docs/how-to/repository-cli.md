@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-dependencies https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-explain https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -41,6 +41,21 @@ git commit -s -m "test: check that a removed schedule stays removed"
 The example proves that a deleted schedule cannot resume in a small model. The broken version allows it to resume. Its proof must fail for that precise reason. Replace the example with your own claims before relying on the results for your application. Omit `--example` to start with an empty list of checks.
 
 `check` runs the committed inputs without starting a service. It returns a nonzero exit code on a failed proof, missing control or dirty checkout. Use `check --json` to compare the commit, tree, configuration digest and check digests on a second machine. The CLI reads regular Git blobs from the current SHA-1 commit. Symlinks, submodule contents and ignored files cannot supply inputs.
+
+### Inspect a retained result
+
+Use the same checkout and commit as the full run. Read the last successful `check` and limit the view to a named check if needed.
+
+```sh
+"$TROGON" verify explain
+"$TROGON" verify explain --only removal --json
+```
+
+The report identifies the committed tree and configuration, toolchain, input digests, evidence location and reproduction command. For Lean, look for the named theorem and its refuted control. For TLC, compare the guarded state count with the expected invariant failure in the mutation. For Hydro, check the execution count for every scenario and control.
+
+A failed or focused run does not replace the last successful full report. The report describes that recorded commit, even if the working files have changed. Use the displayed commit and a clean checkout to reproduce it.
+
+After a [submission](#open-the-dashboard-for-a-commit), run `"$TROGON" verify explain --submission` to read the separate evidence sent for review. This works with the service stopped. The CLI verifies the stored digests before displaying either report. It never falls back from a missing submission to a local check. Use `release` for current publication status.
 
 ### Start with a bounded TLA+ model
 
