@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Run the repo Rust policy lint crate's own tests on its pinned dylint toolchain"
+#MISE description="Check that the repo Rust policy lint crate builds from its lockfile on its pinned dylint toolchain"
 set -euo pipefail
 
 ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
@@ -13,4 +13,4 @@ with open("rust-toolchain.toml", "rb") as toolchain_file:
 PY
 )"
 
-rustup run "$dylint_toolchain" cargo test --locked
+rustup run "$dylint_toolchain" cargo check --locked

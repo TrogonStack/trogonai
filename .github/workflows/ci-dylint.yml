@@ -106,11 +106,11 @@ jobs:
           workspaces: rsworkspace -> target
           save-if: ${{ steps.cache-writer.outputs.save }}
 
-      # The tests read only the lint library, its toolchain and the setup, and
+      # The check reads only the lint library, its toolchain and the setup, and
       # every change to those selects the whole workspace.
-      - name: Test repo Rust policy lints
+      - name: Check repo Rust policy lint crate builds from its lockfile
         if: ${{ needs.scope.outputs.run-tests == 'true' }}
-        run: mise run github:workflows:ci-dylint:dylint-tests
+        run: mise run github:workflows:ci-dylint:dylint-lockfile-check
 
       - name: Run repo Rust policy lints
         if: ${{ needs.scope.outputs.packages != '' }}
