@@ -1173,7 +1173,7 @@
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-actor-agent/Cargo.toml 9a4e8c9c3e5119a655556844cda1b20129d9185695b92c470f7f8d001fa4e7fd",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-admin/Cargo.toml 0601d88282b7869757034e2c80f9e2f10ee97bc7c36b805076939850dc75b09b",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-docker-worker/Cargo.toml 44198cbacb180b88e342e290dea168130fad94fbbbb05d6e69ab50f01defc09d",
-          "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-cosign/Cargo.toml f9fe95ccaa31c4f2e5eff1d0cef07614e3857a88175c0453448de1b89a7a2ed1",
+          "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-cosign/Cargo.toml 0522920a44d696772fd723923a8c0bdb3e97b9a18bddbf83a154f03364ce43d2",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-providers/Cargo.toml a1b6ad2ff783c16a071c73ed089e3ace832ea52b66861182f3f43c0ea5f6dfc3",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-ssh-gateway/Cargo.toml 124ec2816621d34c873ea0ac06d5f9c4d52902d08d2673074dbc0ab80b0e984b",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-substrate-worker/Cargo.toml caa73e56c8c92eb79aba7fdd6f041b5aaacb39062973ff8aee13a9ca3b56634a",
