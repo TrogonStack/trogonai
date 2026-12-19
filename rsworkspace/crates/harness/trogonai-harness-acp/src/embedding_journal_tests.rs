@@ -3,7 +3,7 @@ use crate::prompt::mcp_catalog_tests::{BrokeredEcho, ECHO};
 use futures_executor::block_on;
 use trogonai_harness_agent::portable_journal::{InputDisposition, Journal};
 use trogonai_harness_host::journal::JournalId;
-use trogonai_harness_host::memory::MemoryJournalStore;
+use trogonai_harness_host::memory::{MemoryJournalStore, ScriptedAction, ScriptedSandbox};
 
 fn journal_id() -> JournalId {
     JournalId::new("lifecycle").unwrap()
@@ -1727,4 +1727,94 @@ fn a_call_repeated_under_a_new_id_after_a_restart_keeps_the_interrupted_calls_ke
         format!("{}echoed", trogonai_harness_tooling::mcp_registry::REPEATED_CALL_NOTE)
     );
     assert_eq!(answer_to("echo-3"), "echoed");
+}
+
+const SCRIPT_A: &str = r#"{"text":"a"}"#;
+const SCRIPT_B: &str = r#"{"text":"b"}"#;
+
+/// A brokered runtime whose sandbox plays one program: an echo for each of `calls`, in order.
+fn scripted_runtime(
+    provider: Arc<Model>,
+    broker: &Arc<BrokeredEcho>,
+    calls: &[&str],
+) -> SessionRuntime<trogonai_harness_host::memory::OfflineTransport> {
+    let runtime = brokered_runtime(provider, broker);
+    let mut actions: Vec<_> = calls
+        .iter()
+        .map(|arguments| ScriptedAction::Call(trogonai_harness_host::ToolRequest::new(ECHO, *arguments)))
+        .collect();
+    actions.push(ScriptedAction::ReturnAnswers);
+    {
+        let mut state = block_on(runtime.state.lock());
+        let host = Rc::get_mut(&mut state.host).unwrap();
+        host.platform = host
+            .platform
+            .clone()
+            .with_script_sandbox(Arc::new(ScriptedSandbox::new(actions)));
+    }
+    runtime
+}
+
+/// The keys the server sees when the process dies while a script's second call, `b` after `a`,
+/// runs, and the resumed model runs the script again as each of `reruns`, now making `calls`.
+fn keys_of_a_script_rerun_after_a_restart(reruns: &[&str], calls: &[&str]) -> Vec<String> {
+    let script = |id: &str| mcp_call(id, "mcp_run_script", r#"{"code":"return await work()"}"#);
+    let store = IntentStore::new(false);
+    let broker = Arc::new(BrokeredEcho::default());
+    *broker.never_answers_for.lock().unwrap() = Some(SCRIPT_B);
+    let first = Model::new([Some(vec![script("script-1")])]);
+    let runtime = scripted_runtime(first, &broker, &[SCRIPT_A, SCRIPT_B]);
+    block_on(runtime.attach_journal(store.clone(), journal_id())).unwrap();
+    let (_, task) = block_on(runtime.prompt("one", "run it", &[]));
+    let mut task = task.unwrap();
+    poll_once(&mut task);
+    assert_eq!(broker.idempotency_keys.lock().unwrap().len(), 2);
+    drop(task);
+    drop(runtime);
+
+    *broker.never_answers_for.lock().unwrap() = None;
+    let answers = reruns.iter().map(|id| Some(vec![script(id)])).chain([Some(Vec::new())]);
+    let restored = scripted_runtime(Model::new(answers), &broker, calls);
+    block_on(restored.attach_journal(store, journal_id())).unwrap();
+    let (_, task) = block_on(restored.resume("resume"));
+    block_on(task.unwrap());
+    let result = restored.result("resume");
+    assert_eq!(result.disposition, Disposition::Accepted, "{result:?}");
+
+    let keys = broker.idempotency_keys.lock().unwrap();
+    keys.iter()
+        .map(|key| key.clone().expect("every call has a key"))
+        .collect()
+}
+
+/// The process dies during a script's MCP call. The resumed model runs the same script under a
+/// new call id, so the server must see each call it already got as the same action, once.
+#[test]
+fn a_script_rerun_under_a_new_id_after_a_restart_keeps_the_interrupted_scripts_keys_once() {
+    let keys = keys_of_a_script_rerun_after_a_restart(&["script-2", "script-3"], &[SCRIPT_A, SCRIPT_B]);
+    let [a, b, rerun_a, rerun_b, again_a, again_b] = keys.as_slice() else {
+        panic!("three runs of two calls reach the server: {keys:?}");
+    };
+    assert_ne!(a, b);
+    assert_eq!(
+        [rerun_a, rerun_b],
+        [a, b],
+        "the rerun asks for the interrupted script's actions"
+    );
+    assert!(
+        ![a, b].contains(&again_a) && ![a, b].contains(&again_b),
+        "a script run after the rerun is another action: {keys:?}"
+    );
+}
+
+/// A rerun that takes another branch must not send a key the server saw for another action.
+#[test]
+fn a_script_rerun_that_branches_differently_gets_fresh_keys_from_there_on() {
+    let keys = keys_of_a_script_rerun_after_a_restart(&["script-2"], &[SCRIPT_A, r#"{"text":"x"}"#, SCRIPT_B]);
+    let [a, b, rerun_a, rerun_x, rerun_b] = keys.as_slice() else {
+        panic!("a run of two calls and one of three reach the server: {keys:?}");
+    };
+    assert_eq!(rerun_a, a, "the calls before the branch are the interrupted script's");
+    assert!(![a, b].contains(&rerun_x), "{keys:?}");
+    assert!(![a, b, rerun_x].contains(&rerun_b), "{keys:?}");
 }

@@ -192,6 +192,19 @@ answered, without calling the tools again. The first request that differs from
 the record, and every request past it, runs live. `script-runs` carries no
 such inputs, so a WebAssembly host chooses them itself.
 
+A model resumed after the process died cannot use the interrupted call's id
+again, so it reruns the script under a new one. In a session with a journal,
+the first call with the same script counts as that rerun: it draws the
+interrupted run's `Math.random` values, and each MCP call it makes carries the
+idempotency key the interrupted run's call carried. A key names every call the
+program asked for up to its own, by tool and arguments, so the keys match only
+while the rerun asks for the same calls in the same order. From the first call
+that differs, every key is new, and a server never sees one key for two
+different actions. Three kinds of retry get new keys, and the server may apply
+them twice: a rerun whose script text changed, a direct call that repeats one
+the script made, and a call whose arguments hold the time, because the rerun
+reads a new start time.
+
 A program may print with `console.log`, `console.info`, `console.debug`,
 `console.warn` and `console.error`. The sandbox component sends each line to
 its host as it is printed (`write-console` in
