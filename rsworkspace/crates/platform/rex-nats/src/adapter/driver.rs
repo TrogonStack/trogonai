@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use buffa::MessageField;
 use futures_util::{StreamExt, stream::FuturesUnordered};
-use tokio::task::JoinHandle;
+use tokio::sync::mpsc;
 use trogon_std::time::{EpochClock, SystemClock};
 use trogonai_proto::rex::v1::{Heartbeat, ScreenInvalidated};
 
@@ -24,65 +24,6 @@ use crate::projection::{
 use crate::rex_client::{RexClient, RexClientError, RexConnection, RexEvent};
 use crate::signals::SignalPublisher;
 use crate::subjects::HostAlias;
-
-/// The rebuild lifecycle of one driver run.
-struct Rebuild {
-    task: Option<JoinHandle<Result<PendingRebuild, PipelineError>>>,
-    generation: Option<u64>,
-    discarded_through: u64,
-    /// Whether live events are buffered because the projection is not live.
-    active: bool,
-    /// Whether another rebuild must start once the one in flight ends.
-    dirty: bool,
-    /// Whether the Rex connection dropped and the driver waits for the
-    /// reconnect signal before rebuilding.
-    awaiting_reconnect: bool,
-    reason: RebuildReason,
-    retry: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
-    retry_delay: Duration,
-}
-
-impl Default for Rebuild {
-    fn default() -> Self {
-        Self {
-            task: None,
-            generation: None,
-            discarded_through: 0,
-            active: false,
-            dirty: false,
-            awaiting_reconnect: false,
-            reason: RebuildReason::AdapterStart,
-            retry: None,
-            retry_delay: REBUILD_RETRY_INITIAL,
-        }
-    }
-}
-
-impl Rebuild {
-    fn buffer(&mut self, queue: &mut Vec<RexEvent>, event: RexEvent) {
-        if self.awaiting_reconnect {
-            return;
-        }
-        if self.task.is_some() && !self.dirty {
-            if queue.len() < MAX_REBUILD_EVENTS {
-                queue.push(event);
-                return;
-            }
-            self.dirty = true;
-            self.reason = RebuildReason::RexEventGap;
-        }
-        // During backoff or after overflow, only a newer baseline can replace
-        // the discarded events. Keep their sequence boundary, not their data.
-        self.discarded_through = self.discarded_through.max(event.seq);
-        self.discard(queue);
-    }
-
-    fn discard(&mut self, queue: &mut Vec<RexEvent>) {
-        for event in queue.drain(..) {
-            self.discarded_through = self.discarded_through.max(event.seq);
-        }
-    }
-}
 
 enum Signal {
     Heartbeat,
@@ -110,180 +51,151 @@ where
     where
         F: Future<Output = ()> + Send,
     {
-        let mut events = self.rex_client.subscribe_events().await?;
+        // Install the reconnect listener first. A disconnect during event
+        // subscription must not leave the driver waiting for a missed signal.
         let mut reconnects = self.rex_client.reconnect_signal();
-        let mut heartbeat = tokio::time::interval(self.heartbeat_interval);
-        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-        let mut pending_signals = FuturesUnordered::new();
-        let mut queue = Vec::new();
-        let mut rebuild = Rebuild::default();
-        self.request_rebuild(&mut rebuild, RebuildReason::AdapterStart);
-
+        let mut reason = RebuildReason::AdapterStart;
+        let mut connected = true;
         loop {
             tokio::select! {
-                _ = &mut *shutdown => {
-                    if let Some(task) = rebuild.task.take() {
-                        task.abort();
-                    }
-                    break;
-                }
-                joined = async {
-                    match rebuild.task.as_mut() {
-                        Some(task) => task.await,
-                        None => std::future::pending().await,
-                    }
-                }, if rebuild.task.is_some() => {
-                    rebuild.task = None;
-                    let result = match joined {
-                        Ok(result) => result.map_err(|error| error.to_string()),
-                        Err(error) => Err(error.to_string()),
-                    };
-                    if rebuild.awaiting_reconnect {
-                        // The rebuild may have read state from the dropped
-                        // connection; the reconnect starts the next one.
-                        rebuild.dirty = false;
-                        self.pipeline.projection().mark_resyncing();
-                        continue;
-                    }
-                    if rebuild.dirty {
-                        rebuild.dirty = false;
-                        let reason = rebuild.reason;
-                        self.request_rebuild(&mut rebuild, reason);
-                        continue;
-                    }
-                    let result = match result {
-                        Ok(pending) => {
-                            let generation = rebuild.generation;
-                            let current = || generation.is_some() && self.rex_client.connection_generation() == generation;
-                            if !current() {
-                                self.await_reconnect(&mut rebuild, &mut queue);
-                                continue;
-                            }
-                            if let Some(reason) = self.apply_queued(pending.snapshot_seq, &mut queue).await {
-                                self.request_rebuild(&mut rebuild, reason);
-                                continue;
-                            }
-                            self.pipeline.finish_rebuild(pending, current).await.map_err(|error| error.to_string())
-                        }
-                        Err(error) => Err(error),
-                    };
-                    match result {
-                        Ok(_) => {
-                            rebuild.retry_delay = REBUILD_RETRY_INITIAL;
-                            rebuild.active = false;
-                            rebuild.discarded_through = 0;
-                        }
-                        Err(error) => {
-                            rebuild.discard(&mut queue);
-                            // A rebuild failure is transient: the projection
-                            // stays resyncing and the rebuild is retried.
-                            tracing::warn!(
-                                error = %error,
-                                retry_in_ms = rebuild.retry_delay.as_millis() as u64,
-                                "Rex state rebuild failed; retrying"
-                            );
-                            self.pipeline.projection().mark_resyncing();
-                            rebuild.retry = Some(Box::pin(tokio::time::sleep(rebuild.retry_delay)));
-                            rebuild.retry_delay = (rebuild.retry_delay * 2).min(REBUILD_RETRY_MAX);
-                        }
-                    }
-                }
-                _ = async {
-                    match rebuild.retry.as_mut() {
-                        Some(sleep) => sleep.await,
-                        None => std::future::pending().await,
-                    }
-                }, if rebuild.retry.is_some() => {
-                    rebuild.retry = None;
-                    let reason = rebuild.reason;
-                    self.request_rebuild(&mut rebuild, reason);
-                }
-                item = events.next() => {
-                    match item {
-                        Some(Ok(event)) => {
-                            if pending_signals.len() < MAX_PENDING_SIGNALS
-                                && let Some(screen) = self.pipeline.current_normalizer().screen_invalidated(&event)
-                            {
-                                pending_signals.push(self.publish_signal(Signal::Screen(screen)));
-                            }
-                            if rebuild.active {
-                                rebuild.buffer(&mut queue, event);
-                            } else if let Some(reason) = self.apply_live(event).await {
-                                self.request_rebuild(&mut rebuild, reason);
-                            }
-                        }
-                        Some(Err(RexClientError::Connect(_))) => {
-                            tracing::warn!("Rex control connection dropped; waiting for reconnect");
-                            self.await_reconnect(&mut rebuild, &mut queue);
-                        }
-                        Some(Err(RexClientError::EventSequence { expected, actual })) => {
-                            tracing::warn!(expected, actual, "Rex event sequence discontinuity; waiting for reconnect");
-                            self.await_reconnect(&mut rebuild, &mut queue);
-                        }
-                        Some(Err(error)) => {
-                            tracing::warn!(error = %error, "Rex event stream failed; rebuilding state");
-                            queue.clear();
-                            events = self.rex_client.subscribe_events().await?;
-                            self.request_rebuild(&mut rebuild, RebuildReason::RexEventGap);
-                        }
-                        None => return Err(AdapterError::Rex(RexClientError::EventStreamEnded)),
-                    }
-                }
+                biased;
+                _ = &mut *shutdown => return Ok(()),
                 reconnect = reconnects.next() => {
                     let Some(reconnect) = reconnect else {
                         return Err(AdapterError::Rex(RexClientError::NotConnected));
                     };
                     tracing::info!(generation = reconnect.generation, reason = %reconnect.reason, "Rex reconnected");
-                    rebuild.awaiting_reconnect = false;
-                    rebuild.discarded_through = 0;
-                    queue.clear();
-                    events = self.rex_client.subscribe_events().await?;
-                    self.request_rebuild(&mut rebuild, RebuildReason::RexReconnect);
+                    reason = RebuildReason::RexReconnect;
+                    connected = true;
                 }
-                _ = pending_signals.next(), if !pending_signals.is_empty() => {}
-                _ = heartbeat.tick() => {
-                    if pending_signals.len() < MAX_PENDING_SIGNALS {
-                        pending_signals.push(self.publish_signal(Signal::Heartbeat));
+                result = self.drive_connection(reason), if connected => {
+                    result?;
+                    connected = false;
+                }
+            }
+            self.pipeline.projection().mark_resyncing();
+        }
+    }
+
+    /// The driver owns all work for this connection. Dropping the future on
+    /// reconnect or shutdown cancels pending reads and publishes before cleanup.
+    async fn drive_connection(&self, mut reason: RebuildReason) -> Result<(), AdapterError> {
+        let Some(generation) = self.rex_client.connection_generation() else {
+            return Ok(());
+        };
+        let mut events = self.rex_client.subscribe_events().await?;
+        let mut heartbeat = tokio::time::interval(self.heartbeat_interval);
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut pending_signals = FuturesUnordered::new();
+        let mut discarded_through = 0;
+
+        'rebuild: loop {
+            self.pipeline.projection().mark_resyncing();
+            let (sender, queue) = mpsc::channel(MAX_REBUILD_EVENTS);
+            let work = self.synchronize(generation, reason, discarded_through, queue);
+            tokio::pin!(work);
+            loop {
+                tokio::select! {
+                    () = &mut work => return Ok(()),
+                    item = events.next() => {
+                        let event = match item {
+                            Some(Ok(event)) => event,
+                            Some(Err(RexClientError::Connect(_) | RexClientError::EventSequence { .. })) => return Ok(()),
+                            Some(Err(error)) => {
+                                tracing::warn!(%error, "Rex event stream failed; rebuilding state");
+                                events = self.rex_client.subscribe_events().await?;
+                                reason = RebuildReason::RexEventGap;
+                                continue 'rebuild;
+                            }
+                            None => return Err(AdapterError::Rex(RexClientError::EventStreamEnded)),
+                        };
+                        if self.rex_client.connection_generation() != Some(generation) {
+                            return Ok(());
+                        }
+                        if pending_signals.len() < MAX_PENDING_SIGNALS
+                            && let Some(screen) = self.pipeline.current_normalizer().screen_invalidated(&event)
+                        {
+                            pending_signals.push(self.publish_signal(Signal::Screen(screen)));
+                        }
+                        if let Err(error) = sender.try_send(event) {
+                            // The stream is ordered. A new baseline must cover
+                            // every dropped event, including the one that overflowed.
+                            discarded_through = error.into_inner().seq;
+                            reason = RebuildReason::RexEventGap;
+                            continue 'rebuild;
+                        }
+                    }
+                    _ = pending_signals.next(), if !pending_signals.is_empty() => {}
+                    _ = heartbeat.tick() => {
+                        if pending_signals.len() < MAX_PENDING_SIGNALS {
+                            pending_signals.push(self.publish_signal(Signal::Heartbeat));
+                        }
                     }
                 }
             }
         }
-        Ok(())
     }
 
-    /// Stop following the dropped connection until Rex re-establishes it.
-    fn await_reconnect(&self, rebuild: &mut Rebuild, queue: &mut Vec<RexEvent>) {
-        self.pipeline.projection().mark_resyncing();
-        rebuild.active = true;
-        rebuild.awaiting_reconnect = true;
-        rebuild.retry = None;
-        queue.clear();
-    }
-
-    /// Marks the projection resyncing and starts a rebuild, or schedules one
-    /// after the rebuild already in flight.
-    fn request_rebuild(&self, rebuild: &mut Rebuild, reason: RebuildReason) {
-        self.pipeline.projection().mark_resyncing();
-        rebuild.active = true;
-        rebuild.reason = reason;
-        if rebuild.task.is_some() {
-            rebuild.dirty = true;
-        } else {
-            rebuild.retry = None;
-            rebuild.generation = self.rex_client.connection_generation();
-            rebuild.task = Some(self.spawn_rebuild(reason, rebuild.discarded_through));
-        }
-    }
-
-    fn spawn_rebuild(
+    async fn synchronize(
         &self,
-        reason: RebuildReason,
-        discarded_through: u64,
-    ) -> JoinHandle<Result<PendingRebuild, PipelineError>> {
-        let pipeline = self.pipeline.clone();
-        let source = self.state_source();
-        tokio::spawn(async move { pipeline.prepare_rebuild(reason, &source, discarded_through).await })
+        generation: u64,
+        mut reason: RebuildReason,
+        mut discarded_through: u64,
+        mut queue: mpsc::Receiver<RexEvent>,
+    ) {
+        let current = || self.rex_client.connection_generation() == Some(generation);
+        let mut retry_delay = REBUILD_RETRY_INITIAL;
+        'rebuild: while current() {
+            self.pipeline.projection().mark_resyncing();
+            let mut source = self.state_source();
+            let result = async {
+                let server_revision = source.refresh_version().await?;
+                let pending: PendingRebuild = self
+                    .pipeline
+                    .prepare_rebuild(reason, &source, discarded_through, Some(server_revision), current)
+                    .await?;
+                while let Ok(event) = queue.try_recv() {
+                    if event.seq > pending.snapshot_seq
+                        && let Some(retry) = self.apply_live(event, &source, current).await
+                    {
+                        return Ok(Some(retry));
+                    }
+                }
+                self.pipeline.finish_rebuild(pending, current).await?;
+                Ok::<_, PipelineError>(None)
+            }
+            .await;
+            match result {
+                Ok(None) => retry_delay = REBUILD_RETRY_INITIAL,
+                Ok(Some(retry)) => {
+                    reason = retry;
+                    continue;
+                }
+                Err(error) => {
+                    if !current() {
+                        return;
+                    }
+                    self.pipeline.projection().mark_resyncing();
+                    tracing::warn!(%error, retry_in_ms = retry_delay.as_millis() as u64, "Rex state rebuild failed; retrying");
+                    tokio::time::sleep(retry_delay).await;
+                    retry_delay = (retry_delay * 2).min(REBUILD_RETRY_MAX);
+                    while let Ok(event) = queue.try_recv() {
+                        discarded_through = discarded_through.max(event.seq);
+                    }
+                    continue;
+                }
+            }
+            while let Some(event) = queue.recv().await {
+                if !current() {
+                    return;
+                }
+                if let Some(retry) = self.apply_live(event, &source, current).await {
+                    reason = retry;
+                    continue 'rebuild;
+                }
+            }
+            return;
+        }
     }
 
     fn state_source(&self) -> RexClientStateSource<R> {
@@ -300,9 +212,13 @@ where
     /// Applies one live Rex event. Returns the reason to rebuild when the
     /// projection can no longer follow Rex from live events alone. No error
     /// here stops the driver.
-    async fn apply_live(&self, event: RexEvent) -> Option<RebuildReason> {
-        let source = self.state_source();
-        match self.pipeline.apply_rex_event(&event, &source).await {
+    async fn apply_live(
+        &self,
+        event: RexEvent,
+        source: &RexClientStateSource<R>,
+        current: impl Fn() -> bool,
+    ) -> Option<RebuildReason> {
+        match self.pipeline.apply_rex_event_if_current(&event, source, current).await {
             Ok(_) => None,
             Err(PipelineError::Normalize(NormalizeError::Enrichment(error))) => {
                 tracing::warn!(seq = event.seq, error = %error, "Rex enrichment failed; rebuilding state");
@@ -325,22 +241,6 @@ where
                 Some(RebuildReason::RexEventGap)
             }
         }
-    }
-
-    /// Applies the events buffered during a rebuild. On a failure the events
-    /// not yet applied stay queued for the next rebuild to filter.
-    async fn apply_queued(&self, snapshot_seq: u64, queue: &mut Vec<RexEvent>) -> Option<RebuildReason> {
-        queue.sort_by_key(|event| event.seq);
-        queue.dedup_by_key(|event| event.seq);
-        queue.retain(|event| event.seq > snapshot_seq);
-        let mut pending = std::mem::take(queue).into_iter();
-        while let Some(event) = pending.next() {
-            if let Some(reason) = self.apply_live(event).await {
-                queue.extend(pending);
-                return Some(reason);
-            }
-        }
-        None
     }
 
     async fn publish_signal(&self, signal: Signal) {

@@ -106,8 +106,10 @@ The policy is enforced twice:
 
 - NATS subject permissions prevent a caller from publishing an unauthorized
   method and target.
-- The adapter's method-and-target authorizer repeats the decision before the
-  request body is decoded and before any Rex call.
+- The adapter checks the subject's principal, method, and target before
+  decoding the request. A session grant can defer the decision until the
+  handler decodes the session ID. The handler then checks the grant and
+  verifies that the block belongs to that session before calling Rex.
 
 The adapter also verifies that the reply inbox belongs to the principal derived
 from the request subject. A request cannot direct a screen or input result to
@@ -122,6 +124,14 @@ discontinuity starts a new `state_epoch` and publishes
 `GetStateSnapshot`, and resume an ordered consumer at
 `host_revision + 1`, where `host_revision` is the JetStream stream sequence
 reflected by the snapshot.
+
+A durable `adapter.started` record describes a rebuild attempt. Rex may
+disconnect while JetStream is acknowledging that record. Consumers MUST
+confirm that `GetHostStatus` reports `LIVE` for the same `state_epoch`
+and Rex instance before treating the adapter as ready. They MUST discard
+a snapshot from a different epoch and retry from the current live epoch.
+The adapter checks the connection generation again after acknowledgement
+before making that epoch available to readers.
 
 The first version has no persistent projection. A reconnect cannot resume a
 stale in-memory view, and a publish failure marks the projection resyncing

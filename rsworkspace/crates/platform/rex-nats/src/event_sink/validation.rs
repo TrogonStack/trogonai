@@ -89,6 +89,7 @@ where
         })?;
     let config = info.config;
     expect_eq("subjects", vec![EVENT_STREAM_FILTER.to_owned()], config.subjects)?;
+    expect_eq("subject_transform", None, config.subject_transform)?;
     expect_eq("retention", RetentionPolicy::Limits, config.retention)?;
     expect_eq("storage", StorageType::File, config.storage)?;
     expect_eq("max_age", STREAM_MAX_AGE, config.max_age)?;

@@ -139,3 +139,22 @@ fn block_list_marks_detached_blocks_and_uses_the_host_fallback() {
 fn missing_block_ids_are_skipped() {
     assert!(block_list(&json!({"blocks": [{"label": "nameless"}]}), "session:s", "host").is_empty());
 }
+
+#[test]
+fn inventory_allows_omitted_optional_windows_but_rejects_malformed_children() {
+    let mut value = json!({"session_id":"session:s","revision":0});
+    assert!(
+        inventory_view(&value, "host", "session:s")
+            .expect("no windows")
+            .windows
+            .is_empty()
+    );
+    for windows in [
+        json!([{"window_id":"window:w","layers":[null]}]),
+        json!([{"window_id":"window:w","layers":[{"layer_id":"layer:1","blocks":[{}]}]}]),
+        json!([{"window_id":"window:w","layers":"bad"}]),
+    ] {
+        value["windows"] = windows;
+        assert!(inventory_view(&value, "host", "session:s").is_err());
+    }
+}

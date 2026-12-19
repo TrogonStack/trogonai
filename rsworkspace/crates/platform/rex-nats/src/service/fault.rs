@@ -138,21 +138,23 @@ fn rex_fault_with(error: RexClientError, mut metadata: Vec<(&'static str, String
 
 fn rex_code_fault(message: &str, mut metadata: Vec<(&'static str, String)>) -> ServiceFault {
     let message = message.to_ascii_lowercase();
-    let matched = [
+    let codes = [
+        ("method_not_found", Code::UNIMPLEMENTED, "REX_METHOD_UNSUPPORTED"),
         ("session_not_found", Code::NOT_FOUND, "REX_NOT_FOUND"),
         ("not_found", Code::NOT_FOUND, "REX_NOT_FOUND"),
         ("bad_request", Code::INVALID_ARGUMENT, "REX_BAD_REQUEST"),
         ("conflict", Code::ABORTED, "REX_CONFLICT"),
-        ("method_not_found", Code::UNIMPLEMENTED, "REX_METHOD_UNSUPPORTED"),
         ("not_supported", Code::UNIMPLEMENTED, "REX_METHOD_UNSUPPORTED"),
         ("too_large", Code::RESOURCE_EXHAUSTED, "REX_LIMIT_REACHED"),
         ("timeout", Code::DEADLINE_EXCEEDED, "REX_TIMEOUT"),
         ("client_unavailable", Code::UNAVAILABLE, "REX_CLIENT_UNAVAILABLE"),
         ("refused", Code::PERMISSION_DENIED, "REX_REFUSED"),
         ("unavailable", Code::UNAVAILABLE, "REX_UNAVAILABLE"),
-    ]
-    .into_iter()
-    .find(|(needle, _, _)| message.contains(needle));
+    ];
+    let matched = codes
+        .into_iter()
+        .find(|(needle, _, _)| message == *needle)
+        .or_else(|| codes.into_iter().find(|(needle, _, _)| message.contains(needle)));
 
     match matched {
         Some((rex_code, code, reason)) => {
@@ -179,4 +181,29 @@ fn rex_unavailable(metadata: Vec<(&'static str, String)>) -> ServiceFault {
         "Rex is temporarily unavailable.",
         metadata,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round2_specific_rex_error_codes_precede_generic_matches() {
+        for (name, code, reason) in [
+            ("method_not_found", Code::UNIMPLEMENTED, "REX_METHOD_UNSUPPORTED"),
+            ("session_not_found", Code::NOT_FOUND, "REX_NOT_FOUND"),
+        ] {
+            let fault = rex_fault(RexClientError::Rex {
+                code: name.to_owned(),
+                status: 404,
+            });
+            assert_eq!(fault.code().code(), code);
+            let info = fault.status().details[0]
+                .unpack_if::<ErrorInfo>(ErrorInfo::TYPE_URL)
+                .expect("decode")
+                .expect("ErrorInfo");
+            assert_eq!(info.reason, reason);
+            assert_eq!(info.metadata["rex_code"], name);
+        }
+    }
 }

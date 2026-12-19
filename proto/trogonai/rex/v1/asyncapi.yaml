@@ -515,7 +515,7 @@ channels:
         $ref: '#/components/parameters/sessionKey'
     x-nats-delivery: jetstream
     x-nats-stream: REX_EVENTS
-    x-nats-event-type: session.created
+    x-nats-event-type: created
     messages:
       EventEnvelope:
         $ref: '#/components/messages/EventEnvelope'
@@ -529,7 +529,7 @@ channels:
         $ref: '#/components/parameters/sessionKey'
     x-nats-delivery: jetstream
     x-nats-stream: REX_EVENTS
-    x-nats-event-type: session.destroyed
+    x-nats-event-type: destroyed
     messages:
       EventEnvelope:
         $ref: '#/components/messages/EventEnvelope'
@@ -543,7 +543,7 @@ channels:
         $ref: '#/components/parameters/sessionKey'
     x-nats-delivery: jetstream
     x-nats-stream: REX_EVENTS
-    x-nats-event-type: session.renamed
+    x-nats-event-type: renamed
     messages:
       EventEnvelope:
         $ref: '#/components/messages/EventEnvelope'
@@ -557,7 +557,7 @@ channels:
         $ref: '#/components/parameters/sessionKey'
     x-nats-delivery: jetstream
     x-nats-stream: REX_EVENTS
-    x-nats-event-type: session.view_changed
+    x-nats-event-type: view_changed
     messages:
       EventEnvelope:
         $ref: '#/components/messages/EventEnvelope'
@@ -571,7 +571,7 @@ channels:
         $ref: '#/components/parameters/sessionKey'
     x-nats-delivery: jetstream
     x-nats-stream: REX_EVENTS
-    x-nats-event-type: session.resync_required
+    x-nats-event-type: resync_required
     messages:
       EventEnvelope:
         $ref: '#/components/messages/EventEnvelope'
@@ -587,7 +587,7 @@ channels:
         $ref: '#/components/parameters/windowKey'
     x-nats-delivery: jetstream
     x-nats-stream: REX_EVENTS
-    x-nats-event-type: window.created
+    x-nats-event-type: created
     messages:
       EventEnvelope:
         $ref: '#/components/messages/EventEnvelope'
@@ -603,7 +603,7 @@ channels:
         $ref: '#/components/parameters/windowKey'
     x-nats-delivery: jetstream
     x-nats-stream: REX_EVENTS
-    x-nats-event-type: window.closed
+    x-nats-event-type: closed
     messages:
       EventEnvelope:
         $ref: '#/components/messages/EventEnvelope'
@@ -619,7 +619,7 @@ channels:
         $ref: '#/components/parameters/windowKey'
     x-nats-delivery: jetstream
     x-nats-stream: REX_EVENTS
-    x-nats-event-type: window.renamed
+    x-nats-event-type: renamed
     messages:
       EventEnvelope:
         $ref: '#/components/messages/EventEnvelope'
@@ -635,7 +635,7 @@ channels:
         $ref: '#/components/parameters/windowKey'
     x-nats-delivery: jetstream
     x-nats-stream: REX_EVENTS
-    x-nats-event-type: window.active_changed
+    x-nats-event-type: active_changed
     messages:
       EventEnvelope:
         $ref: '#/components/messages/EventEnvelope'
@@ -651,7 +651,7 @@ channels:
         $ref: '#/components/parameters/blockKey'
     x-nats-delivery: jetstream
     x-nats-stream: REX_EVENTS
-    x-nats-event-type: block.created
+    x-nats-event-type: created
     messages:
       EventEnvelope:
         $ref: '#/components/messages/EventEnvelope'
@@ -667,7 +667,7 @@ channels:
         $ref: '#/components/parameters/blockKey'
     x-nats-delivery: jetstream
     x-nats-stream: REX_EVENTS
-    x-nats-event-type: block.closed
+    x-nats-event-type: closed
     messages:
       EventEnvelope:
         $ref: '#/components/messages/EventEnvelope'
@@ -683,7 +683,7 @@ channels:
         $ref: '#/components/parameters/blockKey'
     x-nats-delivery: jetstream
     x-nats-stream: REX_EVENTS
-    x-nats-event-type: block.renamed
+    x-nats-event-type: renamed
     messages:
       EventEnvelope:
         $ref: '#/components/messages/EventEnvelope'
@@ -699,7 +699,7 @@ channels:
         $ref: '#/components/parameters/blockKey'
     x-nats-delivery: jetstream
     x-nats-stream: REX_EVENTS
-    x-nats-event-type: block.cwd_changed
+    x-nats-event-type: cwd_changed
     messages:
       EventEnvelope:
         $ref: '#/components/messages/EventEnvelope'
@@ -715,7 +715,7 @@ channels:
         $ref: '#/components/parameters/blockKey'
     x-nats-delivery: jetstream
     x-nats-stream: REX_EVENTS
-    x-nats-event-type: block.child_exited
+    x-nats-event-type: child_exited
     messages:
       EventEnvelope:
         $ref: '#/components/messages/EventEnvelope'
@@ -786,8 +786,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/ListSessionsResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/ListSessionsResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveOpenSession:
     action: receive
@@ -802,8 +802,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/OpenSessionResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/OpenSessionResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveGetHostStatus:
     action: receive
@@ -818,8 +818,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/GetHostStatusResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/GetHostStatusResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveHostGetStateSnapshot:
     action: receive
@@ -834,8 +834,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/GetStateSnapshotResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/GetStateSnapshotResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveSessionGetStateSnapshot:
     action: receive
@@ -850,8 +850,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/GetStateSnapshotResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/GetStateSnapshotResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveListWindows:
     action: receive
@@ -866,8 +866,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/ListWindowsResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/ListWindowsResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveListBlocks:
     action: receive
@@ -882,8 +882,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/ListBlocksResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/ListBlocksResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveOpenWindow:
     action: receive
@@ -898,8 +898,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/OpenWindowResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/OpenWindowResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveOpenPane:
     action: receive
@@ -914,8 +914,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/OpenPaneResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/OpenPaneResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveCloseSession:
     action: receive
@@ -930,8 +930,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/CloseSessionResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/CloseSessionResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveRenameSession:
     action: receive
@@ -946,8 +946,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/RenameSessionResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/RenameSessionResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveCloseWindow:
     action: receive
@@ -962,8 +962,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/CloseWindowResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/CloseWindowResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveRenameWindow:
     action: receive
@@ -978,8 +978,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/RenameWindowResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/RenameWindowResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveCloseBlock:
     action: receive
@@ -994,8 +994,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/CloseBlockResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/CloseBlockResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveReadScreen:
     action: receive
@@ -1010,8 +1010,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/ReadScreenResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/ReadScreenResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveSendInput:
     action: receive
@@ -1026,8 +1026,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/SendInputResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/SendInputResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveSendKeys:
     action: receive
@@ -1042,8 +1042,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/SendKeysResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/SendKeysResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveRenameBlock:
     action: receive
@@ -1058,8 +1058,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/RenameBlockResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/RenameBlockResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   receiveGetProgramStatus:
     action: receive
@@ -1074,8 +1074,8 @@ operations:
       channel:
         $ref: '#/channels/replyInbox'
       messages:
-        - $ref: '#/components/messages/GetProgramStatusResponse'
-        - $ref: '#/components/messages/ServiceError'
+        - $ref: '#/channels/replyInbox/messages/GetProgramStatusResponse'
+        - $ref: '#/channels/replyInbox/messages/ServiceError'
 
   publishAdapterStarted:
     action: send

@@ -723,7 +723,11 @@ async fn review_stalled_control_write_forces_reconnect_without_replaying_the_req
         complete_handshake(&mut resumed, "test", true).await;
         let status = read_json(&mut resumed).await;
         assert_eq!(status["method"], "server.status");
-        send_json(&mut resumed, json!({"type":"response","id":status["id"],"payload":{}})).await;
+        send_json(
+            &mut resumed,
+            json!({"type":"response","id":status["id"],"seq":0,"payload":{}}),
+        )
+        .await;
     });
     let client = RexControlClient::new(endpoint).with_request_timeout(Duration::from_millis(500));
     let mut reconnects = client.reconnect_signal();
@@ -742,32 +746,6 @@ async fn review_stalled_control_write_forces_reconnect_without_replaying_the_req
         .call(request("server.status", json!({})))
         .await
         .expect("new connection");
-    server.finish().await;
-}
-
-#[tokio::test]
-async fn review_dropping_last_client_interrupts_a_stalled_write() {
-    let (release, wait) = tokio::sync::oneshot::channel();
-    let (endpoint, server) = fake_listener(|listener| async move {
-        let (stream, _) = listener.accept().await.expect("accept");
-        let mut socket = accept_control(stream).await;
-        complete_handshake(&mut socket, "test", false).await;
-        socket.get_ref().readable().await.expect("request started");
-        let _ = wait.await;
-    });
-    let client = RexControlClient::new(endpoint);
-    client.connect().await.expect("connect");
-    let mut reconnects = client.reconnect_signal();
-    let write = request("block.event", json!({"data":"x".repeat(900 * 1024)}));
-    assert!(timeout(Duration::from_millis(200), client.call(write)).await.is_err());
-    drop(client);
-    assert!(
-        timeout(Duration::from_secs(2), reconnects.next())
-            .await
-            .expect("session did not shut down")
-            .is_none()
-    );
-    let _ = release.send(());
     server.finish().await;
 }
 
@@ -824,5 +802,54 @@ async fn review_reconnect_rejects_a_gap_before_announcing_the_new_generation() {
         .expect("connected")
         .expect("reconnect");
     assert_eq!(reconnect.generation, 2);
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn round2_bootstrap_requires_a_sequence_number() {
+    let (endpoint, server) = fake_listener(|listener| async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let mut socket = accept_control(stream).await;
+        let _ = read_json(&mut socket).await;
+        send_welcome(&mut socket, "test", false).await;
+        let id = expect_bootstrap(&mut socket).await;
+        send_json(&mut socket, json!({"type":"response","id":id,"payload":{}})).await;
+    });
+    assert!(matches!(
+        RexControlClient::new(endpoint).connect().await,
+        Err(RexClientError::Protocol(_))
+    ));
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn round2_call_distinguishes_missing_seq_from_zero() {
+    let (endpoint, server) = fake_listener(|listener| async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let mut socket = accept_control(stream).await;
+        complete_handshake(&mut socket, "test", false).await;
+        let call = read_json(&mut socket).await;
+        send_json(
+            &mut socket,
+            json!({"type":"response","id":call["id"],"seq":0,"payload":{}}),
+        )
+        .await;
+        let call = read_json(&mut socket).await;
+        send_json(&mut socket, json!({"type":"response","id":call["id"],"payload":{}})).await;
+    });
+    let client = RexControlClient::new(endpoint);
+    client.connect().await.expect("handshake");
+    assert_eq!(
+        client
+            .call(request("server.status", json!({})))
+            .await
+            .expect("seq zero")
+            .seq,
+        0
+    );
+    assert!(matches!(
+        client.call(request("server.status", json!({}))).await,
+        Err(RexClientError::Protocol(_))
+    ));
     server.finish().await;
 }

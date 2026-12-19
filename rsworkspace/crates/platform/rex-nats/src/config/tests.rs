@@ -177,3 +177,42 @@ unknown_setting = true
         Err(ConfigError::Load(_))
     ));
 }
+
+#[test]
+fn round2_rex_settings_read_only_the_injected_environment() {
+    const CHECK: &str = "REX_NATS_CHECK_INJECTED_ENV";
+    if std::env::var_os(CHECK).is_none() {
+        let result = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "config::tests::round2_rex_settings_read_only_the_injected_environment",
+            ])
+            .env(CHECK, "yes")
+            .env("REX_HOST_ALIAS", "process-host")
+            .env("REX_SOCKET", "process.sock")
+            .output()
+            .expect("child test");
+        assert!(result.status.success(), "process environment overrode injection");
+        return;
+    }
+    let env = InMemoryEnv::new();
+    env.set("REX_HOST_ALIAS", "injected");
+    env.set("REX_SOCKET", "injected.sock");
+    let empty = config_file("");
+    let settings = Settings::from_file(empty.path(), &env).expect("injected settings");
+    assert_eq!(settings.host_alias.as_str(), "injected");
+    assert_eq!(settings.rex_socket, PathBuf::from("injected.sock"));
+    let explicit = config_file("host_alias = 'from-file'\nrex_socket = 'file.sock'");
+    let settings = Settings::from_file(explicit.path(), &env).expect("explicit settings");
+    assert_eq!(settings.host_alias.as_str(), "from-file");
+    assert_eq!(settings.rex_socket, PathBuf::from("file.sock"));
+}
+
+#[test]
+fn malformed_toml_is_rejected() {
+    let file = config_file("host_alias = [");
+    assert!(matches!(
+        Settings::from_file(file.path(), &InMemoryEnv::new()),
+        Err(ConfigError::Load(_))
+    ));
+}

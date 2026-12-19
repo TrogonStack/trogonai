@@ -8,6 +8,8 @@ use trogonai_proto::rex::v1::{
     ProgramStatusRecord, SessionSnapshot, WindowSummary, WindowView,
 };
 
+use crate::events::{ProcessIdentityWire, parse_timestamp, process_identity};
+
 use super::fault::request_malformed;
 
 pub(crate) fn json_string(value: &Value, key: &str) -> Option<String> {
@@ -156,8 +158,18 @@ pub(crate) fn program_status_records(value: &Value) -> Vec<ProgramStatusRecord> 
                 .get("progress")
                 .and_then(Value::as_u64)
                 .and_then(|value| u32::try_from(value).ok()),
-            owner: MessageField::none(),
-            updated_at: MessageField::none(),
+            owner: record
+                .get("owner")
+                .and_then(|owner| serde_json::from_value::<ProcessIdentityWire>(owner.clone()).ok())
+                .map(process_identity)
+                .map(MessageField::some)
+                .unwrap_or_default(),
+            updated_at: record
+                .get("updated_at")
+                .and_then(Value::as_str)
+                .and_then(parse_timestamp)
+                .map(MessageField::some)
+                .unwrap_or_default(),
         })
         .collect()
 }

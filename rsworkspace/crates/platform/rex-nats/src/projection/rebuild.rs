@@ -163,12 +163,27 @@ where
 
     pub async fn publish(&self, event: NormalizedEvent) -> Result<PublishReceipt, PipelineError> {
         let _gate = self.write_gate.lock().await;
-        self.publish_locked(event).await
+        self.publish_locked(event, &|| true).await
     }
 
-    async fn publish_locked(&self, event: NormalizedEvent) -> Result<PublishReceipt, PipelineError> {
+    fn ensure_current(&self, current: &impl Fn() -> bool) -> Result<(), PipelineError> {
+        if current() {
+            Ok(())
+        } else {
+            self.projection.mark_resyncing();
+            Err(ProjectionError::StateEpochMismatch.into())
+        }
+    }
+
+    async fn publish_locked(
+        &self,
+        event: NormalizedEvent,
+        current: &impl Fn() -> bool,
+    ) -> Result<PublishReceipt, PipelineError> {
+        self.ensure_current(current)?;
         match self.sink.publish(event.clone()).await {
             Ok(receipt) => {
+                self.ensure_current(current)?;
                 if let Err(error) = self.projection.apply(&event, receipt.stream_sequence) {
                     self.projection.mark_resyncing();
                     return Err(PipelineError::Projection(error));
@@ -189,7 +204,17 @@ where
         raw: &RexEvent,
         enrichment: &dyn EventEnrichment,
     ) -> Result<Vec<PublishReceipt>, PipelineError> {
+        self.apply_rex_event_if_current(raw, enrichment, || true).await
+    }
+
+    pub(crate) async fn apply_rex_event_if_current(
+        &self,
+        raw: &RexEvent,
+        enrichment: &dyn EventEnrichment,
+        current: impl Fn() -> bool,
+    ) -> Result<Vec<PublishReceipt>, PipelineError> {
         let _gate = self.write_gate.lock().await;
+        self.ensure_current(&current)?;
         let session_id = raw_session_id(raw);
         let block_id = raw_block_id(raw);
         let held = session_id
@@ -202,7 +227,7 @@ where
         let mut receipts = Vec::with_capacity(events.len());
         for event in events {
             let resync = event.subject.event() == EventKind::SessionResyncRequired;
-            receipts.push(self.publish_locked(event).await?);
+            receipts.push(self.publish_locked(event, &current).await?);
             if resync {
                 return Err(PipelineError::StateSource(StateSourceError(
                     "Rex session requires a fresh view".to_owned(),
@@ -218,7 +243,7 @@ where
     where
         Src: StateSource,
     {
-        let pending = self.prepare_rebuild(reason, source, 0).await?;
+        let pending = self.prepare_rebuild(reason, source, 0, None, || true).await?;
         self.finish_rebuild(pending, || true).await
     }
 
@@ -227,7 +252,10 @@ where
         reason: RebuildReason,
         source: &Src,
         discarded_through: u64,
+        server_revision: Option<u32>,
+        current: impl Fn() -> bool,
     ) -> Result<PendingRebuild, PipelineError> {
+        self.ensure_current(&current)?;
         let state = match source.read_state().await {
             Ok(state) => state,
             Err(error) => {
@@ -252,6 +280,7 @@ where
                 }
             }
         }
+        self.ensure_current(&current)?;
         let state_epoch = self.projection.begin_epoch();
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let normalizer = self
@@ -265,19 +294,20 @@ where
             .current_normalizer
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = normalizer.clone();
-        self.projection.set_adapter_identity(
+        self.projection.set_adapter_identity_with_server_revision(
             self.adapter_instance.clone(),
             state.connection.host_id.clone(),
             state.connection.rex_instance_id.clone(),
             state.rex_version.clone(),
             state.api_revision,
+            server_revision.unwrap_or(state.api_revision),
         );
 
         let reset = normalizer.adapter_state_reset(reason.as_str(), true)?;
-        self.publish_locked(reset).await?;
+        self.publish_locked(reset, &current).await?;
 
         for event in baseline_events(&normalizer, &state)? {
-            self.publish_locked(event).await?;
+            self.publish_locked(event, &current).await?;
         }
 
         Ok(PendingRebuild {
@@ -304,17 +334,9 @@ where
             ProjectionState::Live,
             self.projection.host_revision(),
         )?;
-        // Only applying the acknowledged started event makes snapshots available.
-        let receipt = self
-            .sink
-            .publish(started.clone())
-            .await
-            .inspect_err(|_| self.projection.mark_resyncing())?;
-        if !current() {
-            self.projection.mark_resyncing();
-            return Err(ProjectionError::StateEpochMismatch.into());
-        }
-        self.projection.apply(&started, receipt.stream_sequence)?;
+        // A stored announcement can outlive its connection. Only an ACK
+        // observed on the same generation can make the projection live.
+        self.publish_locked(started, &current).await?;
         Ok(RebuildOutcome {
             state_epoch: pending.state_epoch,
             host_revision: self.projection.host_revision(),
@@ -484,6 +506,24 @@ where
         }
     }
 
+    pub(crate) async fn refresh_version(&mut self) -> Result<u32, StateSourceError> {
+        let reply = self.call("server.version", Empty {}).await?;
+        self.rex_version = reply
+            .payload
+            .get("rex_version")
+            .or_else(|| reply.payload.get("version"))
+            .and_then(serde_json::Value::as_str)
+            .filter(|version| !version.is_empty())
+            .ok_or_else(|| StateSourceError("server.version did not report a Rex version".to_owned()))?
+            .to_owned();
+        Ok(reply
+            .payload
+            .get("api_revision")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .unwrap_or(self.api_revision))
+    }
+
     async fn call(&self, method: &str, payload: impl Serialize) -> Result<RexReply, StateSourceError> {
         self.call_rex(method, payload)
             .await
@@ -599,17 +639,12 @@ where
         let mut snapshot_seq = u64::MAX;
         let sessions_reply = self.call("session.list", Empty {}).await?;
         snapshot_seq = snapshot_seq.min(sessions_reply.seq);
-        let sessions = sessions_reply
-            .payload
-            .get("sessions")
-            .and_then(|sessions| sessions.as_array())
-            .cloned()
-            .unwrap_or_default();
+        let sessions = rex_wire::inventory(&sessions_reply.payload, "sessions", "session_id")?;
         let mut state_sessions = Vec::with_capacity(sessions.len());
         for session in sessions {
-            let Some(session_id) = session.get("session_id").and_then(|value| value.as_str()) else {
-                continue;
-            };
+            let session_id = session["session_id"]
+                .as_str()
+                .ok_or_else(|| StateSourceError("invalid session_id during rebuild".to_owned()))?;
             let display_name = session
                 .get("label")
                 .and_then(|value| value.as_str())
@@ -619,13 +654,12 @@ where
                 continue;
             };
             snapshot_seq = snapshot_seq.min(view_reply.seq);
-            let view = rex_wire::session_view(&view_reply.payload, &self.connection.host_id)
-                .filter(|view| view.session_id.as_deref() == Some(session_id))
-                .ok_or_else(|| StateSourceError("missing session view during rebuild".to_owned()))?;
+            let view = rex_wire::inventory_view(&view_reply.payload, &self.connection.host_id, session_id)?;
             let Some(blocks_reply) = self.session_read("session.list_blocks", session_id).await? else {
                 continue;
             };
             snapshot_seq = snapshot_seq.min(blocks_reply.seq);
+            rex_wire::inventory(&blocks_reply.payload, "blocks", "block_id")?;
             let block_values = rex_wire::block_list(&blocks_reply.payload, session_id, &self.connection.host_id);
             let mut blocks = Vec::with_capacity(block_values.len());
             for block in block_values {

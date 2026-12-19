@@ -170,3 +170,28 @@ async fn stream_filter_is_disjoint_from_requests_replies_input_and_signals() {
     wait_for_messages(&stream, 1).await;
     assert_eq!(stream.get_info().await.expect("info").state.messages, 1);
 }
+
+#[tokio::test]
+async fn round2_rejects_rewritten_event_subjects() {
+    let mut config = single_node_config();
+    config.subject_transform = Some(async_nats::jetstream::stream::SubjectTransform {
+        source: EVENT_STREAM_FILTER.to_owned(),
+        destination: "other.>".to_owned(),
+    });
+    assert!(matches!(
+        validate_event_stream(&stream_client(config)).await,
+        Err(StreamValidationError::Mismatch {
+            field: "subject_transform",
+            ..
+        })
+    ));
+}
+
+#[tokio::test]
+async fn provisioned_stream_passes_startup_validation() {
+    let config: Config =
+        serde_json::from_str(include_str!("../../../provisioning/rex-events-stream.json")).expect("shipped stream");
+    validate_event_stream(&stream_client(config))
+        .await
+        .expect("startup stream contract");
+}

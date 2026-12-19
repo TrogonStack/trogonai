@@ -74,12 +74,22 @@ pub struct SnapshotPage {
     pub payload: Bytes,
 }
 
-/// The position and readiness of the projection at a single instant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectionIdentity {
+    pub host_id: String,
+    pub rex_instance_id: String,
+    pub rex_version: String,
+    pub api_revision: u32,
+    pub api_server_revision: u32,
+}
+
+/// The position, readiness and Rex identity of the projection at a single instant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectionStatus {
     pub state_epoch: StateEpoch,
     pub host_revision: HostRevision,
     pub state: ProjectionState,
+    pub identity: Option<ProjectionIdentity>,
 }
 
 /// Serves a consistent projection snapshot.

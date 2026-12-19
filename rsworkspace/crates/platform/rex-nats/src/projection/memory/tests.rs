@@ -6,12 +6,13 @@ use sha2::{Digest, Sha256};
 use trogonai_proto::rex::v1::{
     AdapterStarted, AdapterStateReset, BlockCreated, BlockSummary, ChildExited, EventEnvelope, HostSnapshot,
     ProgramStatusChanged, ProgramStatusKey, ProgramStatusRecord, ProgramStatusRemoved, SessionCreated,
-    SessionResyncRequired, SessionSnapshot, SessionView, SessionViewChanged, WindowView, event_envelope,
+    SessionResyncRequired, SessionSnapshot, SessionView, SessionViewChanged, WindowActiveChanged, WindowClosed,
+    WindowView, event_envelope,
 };
 
 use super::*;
 use crate::event_sink::NormalizedEvent;
-use crate::subjects::{BlockKey, EventKind, EventSubject, EventTarget, HostAlias, SessionKey};
+use crate::subjects::{BlockKey, EventKind, EventSubject, EventTarget, HostAlias, SessionKey, WindowKey};
 
 const SESSION_ID: &str = "session:8f4c6d4e-2d0f-4b0d-9a1b-6e4df3ef6d01";
 const SESSION_KEY: &str = "8f4c6d4e-2d0f-4b0d-9a1b-6e4df3ef6d01";
@@ -159,6 +160,198 @@ async fn host_snapshot(projection: &InMemoryProjection) -> HostSnapshot {
     assert_eq!(page.parts, 1);
     let mut payload = page.payload;
     HostSnapshot::decode(&mut payload).expect("decode snapshot")
+}
+
+#[test]
+fn status_identity_is_absent_before_the_first_rebuild_and_tracks_the_new_epoch() {
+    let projection = InMemoryProjection::new(StateEpoch::new("epoch-1").expect("epoch"), "instance-1");
+    let mut identities = projection.subscribe_identity();
+    assert!(projection.status().identity.is_none());
+    assert!(identities.borrow().is_none());
+    projection.set_adapter_identity("adapter-1", "rex-host-a", "instance-1", "1.0.1", 31);
+    assert!(!identities.has_changed().expect("initializing"));
+    let first = event(adapter_subject(EventKind::AdapterStarted), started());
+    projection.apply(&first, 1).expect("initial start");
+    assert!(identities.has_changed().expect("started"));
+    assert_eq!(*identities.borrow_and_update(), projection.status().identity);
+    projection.apply(&first, 2).expect("same identity");
+    assert!(!identities.has_changed().expect("unchanged"));
+    let epoch = projection.begin_epoch();
+    projection.set_adapter_identity_with_server_revision("adapter-1", "rex-host-b", "instance-2", "1.0.2", 32, 34);
+    assert!(!identities.has_changed().expect("rebuilding"));
+    let replacement = event(
+        adapter_subject(EventKind::AdapterStarted),
+        event_envelope::Data::AdapterStarted(Box::new(AdapterStarted {
+            host_id: Some("rex-host-b".to_owned()),
+            rex_instance_id: Some("instance-2".to_owned()),
+            rex_version: Some("1.0.2".to_owned()),
+            api_revision: Some(32),
+            ..AdapterStarted::default()
+        })),
+    );
+    projection.apply(&replacement, 3).expect("replacement start");
+    assert!(identities.has_changed().expect("replacement"));
+    assert_eq!(*identities.borrow_and_update(), projection.status().identity);
+    assert_eq!(
+        projection.status(),
+        ProjectionStatus {
+            state_epoch: epoch,
+            host_revision: HostRevision::new(3),
+            state: ProjectionState::Live,
+            identity: Some(ProjectionIdentity {
+                host_id: "rex-host-b".to_owned(),
+                rex_instance_id: "instance-2".to_owned(),
+                rex_version: "1.0.2".to_owned(),
+                api_revision: 32,
+                api_server_revision: 34,
+            }),
+        }
+    );
+}
+
+#[tokio::test]
+async fn round2_first_zero_revision_view_is_applied_only_once() {
+    let projection = projection();
+    projection.set_live();
+    projection
+        .apply(&event(session_subject(EventKind::SessionCreated), session_created()), 1)
+        .expect("session");
+    for (sequence, name) in [(2, "initial"), (3, "duplicate")] {
+        projection
+            .apply(
+                &event(session_subject(EventKind::SessionViewChanged), view_changed(0, name)),
+                sequence,
+            )
+            .expect("apply view");
+    }
+    let snapshot = host_snapshot(&projection).await;
+    assert_eq!(snapshot.sessions[0].view.as_option(), Some(&view(0, "initial")));
+}
+
+#[tokio::test]
+async fn round2_snapshot_active_window_tracks_switch_and_close() {
+    let projection = projection();
+    projection.set_live();
+    let other = "window:second";
+    let mut initial = view(1, "work");
+    initial.windows.push(WindowView {
+        window_id: Some(other.to_owned()),
+        ..WindowView::default()
+    });
+    projection
+        .apply(
+            &event(
+                session_subject(EventKind::SessionViewChanged),
+                event_envelope::Data::SessionViewChanged(Box::new(SessionViewChanged {
+                    view: MessageField::some(initial),
+                })),
+            ),
+            1,
+        )
+        .expect("initial view");
+    let subject = |window: &str, kind| {
+        EventSubject::new(
+            HostAlias::new("host-a").expect("host"),
+            EventTarget::Window {
+                session: session_key(),
+                window: WindowKey::new(key_part(window)).expect("window"),
+            },
+            kind,
+        )
+        .expect("window subject")
+    };
+    let activate = event(
+        subject(other, EventKind::WindowActiveChanged),
+        event_envelope::Data::WindowActiveChanged(Box::new(WindowActiveChanged {
+            session_id: Some(SESSION_ID.to_owned()),
+            active_window_id: Some(other.to_owned()),
+            session_revision: Some(2),
+        })),
+    );
+    let close = |window: &str| {
+        event(
+            subject(window, EventKind::WindowClosed),
+            event_envelope::Data::WindowClosed(Box::new(WindowClosed {
+                session_id: Some(SESSION_ID.to_owned()),
+                window_id: Some(window.to_owned()),
+                ..WindowClosed::default()
+            })),
+        )
+    };
+    for (seq, change, active, count) in [
+        (2, activate, Some(other), 2),
+        (3, close(WINDOW_ID), Some(other), 1),
+        (4, close(other), None, 0),
+    ] {
+        projection.apply(&change, seq).expect("apply window change");
+        let snapshot = host_snapshot(&projection).await;
+        let view = snapshot.sessions[0].view.as_option().expect("session view");
+        assert_eq!(view.active_window_id.as_deref(), active);
+        assert_eq!(view.windows.len(), count);
+    }
+}
+
+#[tokio::test]
+async fn round2_cached_pages_require_the_original_host_or_session_scope() {
+    let projection = InMemoryProjection::with_config(
+        StateEpoch::new("epoch-1").expect("epoch"),
+        "instance-1",
+        ProjectionConfig {
+            snapshot_page_bytes: 8,
+            ..ProjectionConfig::default()
+        },
+    );
+    projection.set_live();
+    projection
+        .apply(&event(session_subject(EventKind::SessionCreated), session_created()), 1)
+        .expect("session");
+    for scope in [None, Some(session_key())] {
+        let first = projection
+            .snapshot(SnapshotRequest {
+                session: scope.clone(),
+                ..SnapshotRequest::first_page()
+            })
+            .await
+            .expect("first page");
+        assert!(first.parts > 1);
+        let next = |session| SnapshotRequest {
+            session,
+            snapshot_id: Some(first.snapshot_id.clone()),
+            part: 1,
+        };
+        for requested in [None, Some(session_key()), Some(SessionKey::new("other").expect("key"))] {
+            if requested != scope {
+                assert_eq!(
+                    projection.snapshot(next(requested)).await,
+                    Err(ProjectionError::SnapshotExpired)
+                );
+            }
+        }
+        let page = projection.snapshot(next(scope)).await.expect("same scope");
+        assert_eq!(page.host_revision, first.host_revision);
+        assert_eq!(page.sha256, first.sha256);
+    }
+}
+
+#[tokio::test]
+async fn round2_cached_page_stays_pinned_while_live_and_rejects_resync() {
+    let projection = projection();
+    projection.set_live();
+    let first = projection
+        .snapshot(SnapshotRequest::first_page())
+        .await
+        .expect("first page");
+    let request = SnapshotRequest {
+        snapshot_id: Some(first.snapshot_id.clone()),
+        ..SnapshotRequest::first_page()
+    };
+    projection
+        .apply(&event(session_subject(EventKind::SessionCreated), session_created()), 1)
+        .expect("session");
+    assert_ne!(first.host_revision, projection.host_revision());
+    assert_eq!(projection.snapshot(request.clone()).await.expect("pinned page"), first);
+    projection.mark_resyncing();
+    assert_eq!(projection.snapshot(request).await, Err(ProjectionError::Unavailable));
 }
 
 #[tokio::test]

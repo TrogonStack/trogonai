@@ -25,8 +25,8 @@ use trogon_nats::test_support::JetStreamTestServer;
 use trogon_nats::{DottedNatsToken, NatsConfig, NatsTls, connect_with_inbox_prefix};
 use trogonai_proto::google::rpc::ErrorInfo;
 use trogonai_proto::rex::v1::{
-    EventEnvelope, GetStateSnapshotRequest, GetStateSnapshotResponse, ListSessionsRequest, ListSessionsResponse,
-    OpenSessionRequest, OpenSessionResponse, ScreenInvalidated,
+    EventEnvelope, GetHostStatusRequest, GetHostStatusResponse, GetStateSnapshotRequest, GetStateSnapshotResponse,
+    ListSessionsRequest, ListSessionsResponse, OpenSessionRequest, OpenSessionResponse, ScreenInvalidated,
 };
 
 const BOUND: Duration = Duration::from_secs(15);
@@ -268,7 +268,11 @@ async fn serve_connection(
     .await;
     let bootstrap = read_json(&mut socket).await;
     assert_eq!(bootstrap["method"], "session.bootstrap");
-    let snapshot_seq = if connection_index == 1 { 0 } else { 10 };
+    let (snapshot_seq, host_id, instance_id, version, server_revision) = if connection_index == 1 {
+        (0, "host-a", "instance-a", "1.0.1", 31)
+    } else {
+        (10, "host-b", "instance-b", "1.1.0", 32)
+    };
     send_json(
         &mut socket,
         json!({
@@ -277,7 +281,7 @@ async fn serve_connection(
             "seq": snapshot_seq,
             "payload": {
                 "client_id": "client:test",
-                "server_status": {"host_id": "host-a", "instance_id": "instance-a"},
+                "server_status": {"host_id": host_id, "instance_id": instance_id},
                 "attach_all": {"sessions": []},
                 "selected_session": null
             }
@@ -338,9 +342,9 @@ async fn serve_connection(
         }
         let payload = match method {
             "server.version" => json!({
-                "rex_version": "1.0.1",
-                "version": "1.0.1",
-                "api_revision": 31
+                "rex_version": version,
+                "version": version,
+                "api_revision": server_revision
             }),
             "session.list" => json!({
                 "sessions": [{"session_id": SESSION_ID, "label": "work"}]
@@ -679,12 +683,14 @@ async fn wired_adapter_round_trips_requests_and_rebuilds_without_losing_events()
     let second_epoch = resets[1].state_epoch.clone().expect("second epoch");
     assert_ne!(first_epoch, second_epoch);
     let stored = stored_events(&jetstream, ">").await;
-    assert!(
-        !stored
-            .iter()
-            .any(|event| event.state_epoch.as_ref() == Some(&first_epoch) && event.rex_event_seq == Some(2)),
-        "screen invalidations must never reach the durable stream"
-    );
+    for (epoch, seq) in [(&first_epoch, 2), (&second_epoch, 12)] {
+        assert!(
+            !stored
+                .iter()
+                .any(|event| event.state_epoch.as_ref() == Some(epoch) && event.rex_event_seq == Some(seq)),
+            "screen invalidation {seq} must never reach the durable stream"
+        );
+    }
     let current: Vec<_> = stored
         .iter()
         .filter(|event| event.state_epoch.as_ref() == Some(&second_epoch))
@@ -777,4 +783,100 @@ async fn invalid_rex_endpoint_stops_startup_without_retry() {
         .await
         .expect("permanent failure was retried");
     assert!(matches!(result, Err(rex_nats::AdapterError::Rex(_))));
+}
+
+async fn wait_for_discovery(client: &async_nats::Client, instance_id: &str) -> Value {
+    timeout(BOUND, async {
+        loop {
+            if let Ok(reply) = client.request("$SRV.INFO.RexAdapter", bytes::Bytes::new()).await {
+                let info: Value = serde_json::from_slice(&reply.payload).expect("service info");
+                if info["metadata"]["rex_instance_id"] == instance_id
+                    && info["endpoints"]
+                        .as_array()
+                        .is_some_and(|endpoints| endpoints.len() == 19)
+                {
+                    return info;
+                }
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("updated service identity")
+}
+
+#[tokio::test]
+async fn round2_reconnect_refreshes_discovery_and_host_status() {
+    let server = startup_server().await;
+    let rex = FakeRex::start();
+    let adapter = Adapter::connect(settings(&server, rex.socket_path.clone()))
+        .await
+        .expect("connect");
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let task = tokio::spawn(async move {
+        adapter
+            .run_until(async { shutdown_rx.await.expect("shutdown signal") })
+            .await
+    });
+    let caller = connect(&server, "agent.build-agent").await;
+    wait_for_sessions(&caller, &[SESSION_ID]).await;
+    let original = wait_for_discovery(&caller, "instance-a").await;
+    rex.close_connection();
+    rex.wait_for_connections(2).await;
+    let updated = wait_for_discovery(&caller, "instance-b").await;
+    assert_ne!(original["id"], updated["id"]);
+    let metadata = &updated["metadata"];
+    assert_eq!(metadata["host_alias"], "host-a");
+    assert_eq!(metadata["host_id"], "host-b");
+    assert_eq!(metadata["rex_version"], "1.1.0");
+    assert_eq!(metadata["api_revision"], "31");
+    assert_eq!(metadata["api_server_revision"], "32");
+    let status: GetHostStatusResponse = call(
+        &caller,
+        subject(AdapterMethod::GetHostStatus),
+        &GetHostStatusRequest::default(),
+    )
+    .await;
+    assert_eq!(status.host_id.as_deref(), metadata["host_id"].as_str());
+    assert_eq!(status.rex_instance_id.as_deref(), metadata["rex_instance_id"].as_str());
+    assert_eq!(status.rex_version.as_deref(), metadata["rex_version"].as_str());
+    assert_eq!(status.api_revision, Some(31));
+    assert_eq!(status.api_server_revision, Some(32));
+    let _: OpenSessionResponse = call(
+        &caller,
+        subject(AdapterMethod::OpenSession),
+        &OpenSessionRequest::default(),
+    )
+    .await;
+    assert_eq!(
+        rex.requests
+            .lock()
+            .expect("requests")
+            .iter()
+            .filter(|request| request["method"] == "session.create")
+            .count(),
+        1
+    );
+    shutdown_tx.send(()).expect("shutdown");
+    timeout(BOUND, task)
+        .await
+        .expect("adapter shutdown")
+        .expect("adapter join")
+        .expect("adapter run");
+}
+
+#[tokio::test]
+async fn startup_reports_failed_stream_validation_before_connecting_to_rex() {
+    let server = JetStreamTestServer::start().await;
+    let rex = FakeRex::start();
+    let result = timeout(
+        BOUND,
+        Adapter::start_until(settings(&server, rex.socket_path.clone()), std::future::pending()),
+    )
+    .await
+    .expect("missing stream must fail startup");
+    assert!(
+        matches!(result, Err(rex_nats::AdapterError::Stream(rex_nats::StreamValidationError::Missing(name))) if name == "REX_EVENTS")
+    );
+    assert_eq!(rex.connections.load(Ordering::Acquire), 0);
 }

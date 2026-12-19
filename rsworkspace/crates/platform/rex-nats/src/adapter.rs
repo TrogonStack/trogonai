@@ -3,7 +3,8 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use tokio::time::sleep;
+use tokio::sync::watch;
+use tokio::time::{sleep, timeout};
 use trogon_nats::ConnectError;
 use trogon_nats::jetstream::NatsJetStreamClient;
 use trogon_std::time::SystemClock;
@@ -17,7 +18,9 @@ use crate::constants::{
 };
 use crate::event_sink::{JetStreamEventSink, StreamValidationError, validate_event_stream};
 use crate::events::{EventContext, EventNormalizer};
-use crate::projection::{EventPipeline, InMemoryProjection, PipelineError, ProjectionError, StateEpoch};
+use crate::projection::{
+    EventPipeline, InMemoryProjection, PipelineError, ProjectionError, ProjectionIdentity, StateEpoch,
+};
 use crate::rex_client::{RexClient, RexClientError, RexConnection, RexControlClient, RexEndpoint, RexReply};
 use crate::service::{RexAdapterService, RexAdapterServiceConfig, ServiceError as RexAdapterServiceError};
 use crate::signals::CoreSignalPublisher;
@@ -153,23 +156,74 @@ impl Adapter {
     where
         F: Future<Output = ()> + Send,
     {
-        let service = RexAdapterService::new(
-            self.service_config.clone(),
-            self.rex_client.clone(),
-            self.projection.clone(),
-            self.authorizer.clone(),
-        )
-        .serve(&self.nats_client)
-        .await?;
-        if let Err(error) = self.nats_client.flush().await {
-            let _ = service.stop().await;
-            return Err(AdapterError::NatsFlush(error.to_string()));
-        }
-
+        let identities = self.projection.subscribe_identity();
+        let mut service = None;
         let mut shutdown = Box::pin(shutdown);
-        let result = self.drive(&mut shutdown).await;
-        self.stop(service).await?;
-        result
+        let result = async {
+            tokio::select! {
+                biased;
+                () = &mut shutdown => return Ok(()),
+                registered = self.register(&mut service, self.service_config.clone()) => registered?,
+            }
+            tokio::select! {
+                result = self.drive(&mut shutdown) => result,
+                result = self.refresh_discovery(&mut service, identities) => result,
+            }
+        }
+        .await;
+        let stopped = self.stop(service).await;
+        result.and(stopped)
+    }
+
+    async fn register(
+        &self,
+        service: &mut Option<async_nats::service::Service>,
+        config: RexAdapterServiceConfig,
+    ) -> Result<(), AdapterError> {
+        timeout(NATS_CONNECT_TIMEOUT, async {
+            let adapter = RexAdapterService::new(
+                config,
+                self.rex_client.clone(),
+                self.projection.clone(),
+                self.authorizer.clone(),
+            );
+            *service = Some(adapter.serve(&self.nats_client).await?);
+            self.nats_client
+                .flush()
+                .await
+                .map_err(|error| AdapterError::NatsFlush(error.to_string()))
+        })
+        .await
+        .map_err(|_| AdapterError::ServiceRegistrationTimeout)?
+    }
+
+    async fn refresh_discovery(
+        &self,
+        service: &mut Option<async_nats::service::Service>,
+        mut identities: watch::Receiver<Option<ProjectionIdentity>>,
+    ) -> Result<(), AdapterError> {
+        let mut current = self.service_config.clone();
+        while identities.changed().await.is_ok() {
+            let Some(identity) = identities.borrow_and_update().clone() else {
+                continue;
+            };
+            let next = RexAdapterServiceConfig {
+                rex_host_id: identity.host_id,
+                rex_instance_id: identity.rex_instance_id,
+                rex_version: identity.rex_version,
+                api_revision: identity.api_revision,
+                api_server_revision: identity.api_server_revision,
+                ..self.service_config.clone()
+            };
+            if next == current {
+                continue;
+            }
+            // Micro service metadata is immutable. Retire the old discovery responder before registering its replacement.
+            stop_service(service.take()).await?;
+            self.register(service, next.clone()).await?;
+            current = next;
+        }
+        Err(AdapterError::Projection(ProjectionError::Unavailable))
     }
 
     async fn drive<F>(&self, shutdown: &mut std::pin::Pin<Box<F>>) -> Result<(), AdapterError>
@@ -189,27 +243,35 @@ impl Adapter {
         driver.run(shutdown).await
     }
 
-    async fn stop(&self, service: async_nats::service::Service) -> Result<(), AdapterError> {
-        let stop_result = service
-            .stop()
-            .await
-            .map_err(|error| AdapterError::ServiceStop(error.to_string()));
-        if let Ok(event) = self
-            .pipeline
-            .current_normalizer()
-            .adapter_stopping(&self.adapter_instance, "shutdown")
+    async fn stop(&self, service: Option<async_nats::service::Service>) -> Result<(), AdapterError> {
+        let started = service.is_some();
+        let stop_result = stop_service(service).await;
+        if started
+            && let Ok(event) = self
+                .pipeline
+                .current_normalizer()
+                .adapter_stopping(&self.adapter_instance, "shutdown")
         {
             let _ = self.pipeline.publish(event).await;
         }
-        let drain_result = self
-            .nats_client
-            .drain()
+        let drain_result = timeout(NATS_CONNECT_TIMEOUT, self.nats_client.drain())
             .await
+            .map_err(|_| AdapterError::NatsDrain("drain timed out".to_owned()))?
             .map_err(|error| AdapterError::NatsDrain(error.to_string()));
         stop_result?;
         drain_result?;
         Ok(())
     }
+}
+
+async fn stop_service(service: Option<async_nats::service::Service>) -> Result<(), AdapterError> {
+    if let Some(service) = service {
+        service
+            .stop()
+            .await
+            .map_err(|error| AdapterError::ServiceStop(error.to_string()))?;
+    }
+    Ok(())
 }
 
 async fn connect_rex(
@@ -258,6 +320,8 @@ pub enum AdapterError {
     RexVersion,
     #[error("RexAdapter service failed: {0}")]
     Service(#[from] RexAdapterServiceError),
+    #[error("RexAdapter service registration timed out")]
+    ServiceRegistrationTimeout,
     #[error("RexAdapter service shutdown failed: {0}")]
     ServiceStop(String),
     #[error("event pipeline failed: {0}")]

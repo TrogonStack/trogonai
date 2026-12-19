@@ -12,8 +12,8 @@ use grpc_nats_micro::ContentType;
 use grpc_nats_micro::status_codec::{self, ReplyError, ServiceError as ReplyServiceError};
 use rex_nats::authorizer::{Authorizer, DefaultAuthorizer, Grant, GrantSet};
 use rex_nats::projection::{
-    HostRevision, Projection, ProjectionError, ProjectionState, ProjectionStatus, SnapshotId, SnapshotPage,
-    SnapshotRequest, StateEpoch,
+    HostRevision, Projection, ProjectionError, ProjectionIdentity, ProjectionState, ProjectionStatus, SnapshotId,
+    SnapshotPage, SnapshotRequest, StateEpoch,
 };
 use rex_nats::rex_client::{
     Reconnect, RexClient, RexClientError, RexConnection, RexEvent, RexEventStream, RexReply, RexRequest,
@@ -108,7 +108,10 @@ impl RexClient for FakeRex {
                     .map_or(0, str::len);
                 serde_json::json!({"bytes_written": written})
             }
-            "com.superlogical.terminal.program_status" => serde_json::json!({"records": []}),
+            "com.superlogical.terminal.program_status" => serde_json::json!({"records": [
+                {"id": "build", "owner": {"pid": 123, "name": "cargo"}, "updated_at": "1970-01-01T00:01:00.123Z"},
+                {"id": "no-metadata"}
+            ]}),
             other => return Err(RexClientError::Call(format!("unexpected method {other}"))),
         };
         Ok(RexReply { seq: 1, payload })
@@ -127,7 +130,8 @@ impl RexClient for FakeRex {
 
 struct FakeProjection {
     status_reads: AtomicUsize,
-    state_epoch: StateEpoch,
+    state_epoch: Mutex<StateEpoch>,
+    identity: Option<ProjectionIdentity>,
     session: SessionSnapshot,
     page_bytes: usize,
 }
@@ -136,7 +140,8 @@ impl Default for FakeProjection {
     fn default() -> Self {
         Self {
             status_reads: AtomicUsize::new(0),
-            state_epoch: StateEpoch::new("epoch-1").expect("epoch"),
+            state_epoch: Mutex::new(StateEpoch::new("epoch-1").expect("epoch")),
+            identity: None,
             session: session_snapshot(),
             page_bytes: usize::MAX,
         }
@@ -190,6 +195,7 @@ impl Projection for FakeProjection {
             state_epoch: self.state_epoch(),
             host_revision: self.host_revision(),
             state: self.state(),
+            identity: self.identity.clone(),
         }
     }
 
@@ -202,7 +208,7 @@ impl Projection for FakeProjection {
     }
 
     fn state_epoch(&self) -> StateEpoch {
-        self.state_epoch.clone()
+        self.state_epoch.lock().expect("epoch").clone()
     }
 
     async fn snapshot(&self, request: SnapshotRequest) -> Result<SnapshotPage, ProjectionError> {
@@ -1427,5 +1433,267 @@ async fn service_review_reassembles_pinned_pages_for_lists_and_session_grants() 
     )
     .await;
     assert_eq!(input.bytes_written, Some(2));
+    service.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round2_host_status_uses_the_recovered_identity_and_revision_together() {
+    let projection = Arc::new(FakeProjection {
+        identity: Some(ProjectionIdentity {
+            host_id: "rex-host-2".to_owned(),
+            rex_instance_id: "rex-instance-2".to_owned(),
+            rex_version: "1.0.2".to_owned(),
+            api_revision: 32,
+            api_server_revision: 33,
+        }),
+        ..FakeProjection::default()
+    });
+    let (server, _service_client, service) =
+        start_service(Arc::new(FakeRex::default()), projection.clone(), block_grants(&[])).await;
+    let principal = "agent.build-agent";
+    let client = connect(&server, principal).await;
+    let status: GetHostStatusResponse = call(
+        &client,
+        subject(principal, "", AdapterMethod::GetHostStatus),
+        &GetHostStatusRequest {
+            context: buffa::MessageField::some(RequestContext {
+                host_id: Some("rex-host-2".to_owned()),
+                state_epoch: Some("epoch-1".to_owned()),
+                ..RequestContext::default()
+            }),
+        },
+    )
+    .await;
+    assert_eq!(status.host_id.as_deref(), Some("rex-host-2"));
+    assert_eq!(status.rex_instance_id.as_deref(), Some("rex-instance-2"));
+    assert_eq!(status.rex_version.as_deref(), Some("1.0.2"));
+    assert_eq!(status.api_revision, Some(32));
+    assert_eq!(status.api_server_revision, Some(33));
+    assert_eq!(status.host_revision, Some(41));
+    assert_eq!(projection.status_reads.load(Ordering::Relaxed), 1);
+    service.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round2_asserted_epoch_must_match_the_snapshot_returned() {
+    let projection = Arc::new(FakeProjection::default());
+    // Admission sees a different epoch from the page supplied by the read.
+    *projection.state_epoch.lock().expect("epoch") = StateEpoch::new("previous").expect("epoch");
+    let (server, _service_client, service) =
+        start_service(Arc::new(FakeRex::default()), projection, block_grants(&[])).await;
+    let principal = "agent.build-agent";
+    let client = connect(&server, principal).await;
+    let context = buffa::MessageField::some(RequestContext {
+        state_epoch: Some("previous".to_owned()),
+        ..RequestContext::default()
+    });
+    let snapshot = call_error::<_, GetStateSnapshotResponse>(
+        &client,
+        subject(principal, "", AdapterMethod::GetStateSnapshot),
+        &GetStateSnapshotRequest {
+            context: context.clone(),
+            ..GetStateSnapshotRequest::default()
+        },
+    )
+    .await;
+    let sessions = call_error::<_, ListSessionsResponse>(
+        &client,
+        subject(principal, "", AdapterMethod::ListSessions),
+        &ListSessionsRequest {
+            context: context.clone(),
+        },
+    )
+    .await;
+    let windows = call_error::<_, ListWindowsResponse>(
+        &client,
+        subject(principal, &session_suffix(), AdapterMethod::ListWindows),
+        &ListWindowsRequest {
+            context: context.clone(),
+            session_id: Some(SESSION_ID.to_owned()),
+        },
+    )
+    .await;
+    let blocks = call_error::<_, ListBlocksResponse>(
+        &client,
+        subject(principal, &session_suffix(), AdapterMethod::ListBlocks),
+        &ListBlocksRequest {
+            context,
+            session_id: Some(SESSION_ID.to_owned()),
+            ..ListBlocksRequest::default()
+        },
+    )
+    .await;
+    for error in [snapshot, sessions, windows, blocks] {
+        assert_eq!(error.code().code(), Code::FAILED_PRECONDITION);
+        assert_eq!(error_info(&error).reason, "STATE_EPOCH_MISMATCH");
+    }
+    service.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round2_direct_rex_replies_do_not_claim_a_projection_cursor() {
+    let projection = Arc::new(FakeProjection::default());
+    let (server, _service_client, service) =
+        start_service(Arc::new(FakeRex::default()), projection.clone(), block_grants(&[])).await;
+    let principal = "agent.build-agent";
+    let client = connect(&server, principal).await;
+    let status: GetProgramStatusResponse = call(
+        &client,
+        subject(principal, &block_suffix(), AdapterMethod::GetProgramStatus),
+        &GetProgramStatusRequest {
+            session_id: Some(SESSION_ID.to_owned()),
+            block_id: Some(BLOCK_ID.to_owned()),
+            ..GetProgramStatusRequest::default()
+        },
+    )
+    .await;
+    let opened: OpenSessionResponse = call(
+        &client,
+        subject(principal, "", AdapterMethod::OpenSession),
+        &OpenSessionRequest::default(),
+    )
+    .await;
+    assert!(status.freshness.as_option().is_none());
+    assert!(opened.freshness.as_option().is_none());
+    assert_eq!(projection.status_reads.load(Ordering::Relaxed), 0);
+    service.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round2_program_status_preserves_optional_owner_and_timestamp() {
+    let (server, _service_client, service) = start_service(
+        Arc::new(FakeRex::default()),
+        Arc::new(FakeProjection::default()),
+        block_grants(&[]),
+    )
+    .await;
+    let principal = "agent.build-agent";
+    let client = connect(&server, principal).await;
+    let status: GetProgramStatusResponse = call(
+        &client,
+        subject(principal, &block_suffix(), AdapterMethod::GetProgramStatus),
+        &GetProgramStatusRequest {
+            session_id: Some(SESSION_ID.to_owned()),
+            block_id: Some(BLOCK_ID.to_owned()),
+            ..GetProgramStatusRequest::default()
+        },
+    )
+    .await;
+    let owner = status.records[0].owner.as_option().expect("owner");
+    assert_eq!(owner.pid, Some(123));
+    assert_eq!(owner.name.as_deref(), Some("cargo"));
+    let updated = status.records[0].updated_at.as_option().expect("timestamp");
+    assert_eq!((updated.seconds, updated.nanos), (60, 123_000_000));
+    assert!(status.records[1].owner.as_option().is_none());
+    assert!(status.records[1].updated_at.as_option().is_none());
+    service.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round2_create_keys_follow_the_operation_across_retries() {
+    let rex = Arc::new(FakeRex::default());
+    let projection = Arc::new(FakeProjection::default());
+    let (server, _service_client, service) = start_service(rex.clone(), projection.clone(), block_grants(&[])).await;
+    let principal = "agent.build-agent";
+    let client = connect(&server, principal).await;
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert("Content-Type", ContentType::Protobuf.header_value());
+    let mut keys = Vec::new();
+    for (method, suffix, operation, key, changed) in [
+        (
+            AdapterMethod::OpenSession,
+            String::new(),
+            OpenSessionRequest {
+                display_name: Some("work".to_owned()),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+            OpenSessionRequest {
+                idempotency_key: Some("retry".to_owned()),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+            OpenSessionRequest {
+                display_name: Some("other".to_owned()),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        ),
+        (
+            AdapterMethod::OpenWindow,
+            session_suffix(),
+            OpenWindowRequest {
+                session_id: Some(SESSION_ID.to_owned()),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+            OpenWindowRequest {
+                idempotency_key: Some("retry".to_owned()),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+            OpenWindowRequest {
+                session_id: Some(SESSION_ID.to_owned()),
+                focus: Some(false),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        ),
+        (
+            AdapterMethod::OpenPane,
+            session_suffix(),
+            OpenPaneRequest {
+                session_id: Some(SESSION_ID.to_owned()),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+            OpenPaneRequest {
+                idempotency_key: Some("retry".to_owned()),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+            OpenPaneRequest {
+                session_id: Some(SESSION_ID.to_owned()),
+                focus: Some(true),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        ),
+    ] {
+        let target = subject(principal, &suffix, method);
+        let first = [operation.as_slice(), &key].concat();
+        // Protobuf unknown field 100, varint 1. The operation is unchanged.
+        let reordered = [key.as_slice(), &[0xa0, 0x06, 0x01], &operation].concat();
+        let other = [key.as_slice(), &changed].concat();
+        for (epoch, encoded) in [("epoch-1", first), ("epoch-2", reordered), ("epoch-2", other)] {
+            *projection.state_epoch.lock().expect("epoch") = StateEpoch::new(epoch).expect("epoch");
+            // Field 1 carries RequestContext on all three create methods.
+            let mut payload = ListSessionsRequest {
+                context: buffa::MessageField::some(RequestContext {
+                    state_epoch: Some(epoch.to_owned()),
+                    ..Default::default()
+                }),
+            }
+            .encode_to_vec();
+            payload.extend(encoded);
+            client
+                .request_with_headers(target.clone(), headers.clone(), payload.into())
+                .await
+                .expect("reply");
+            let calls = rex.calls();
+            assert_eq!(calls.len(), keys.len() + 1);
+            keys.push(
+                calls.last().expect("call").payload["idempotency_key"]
+                    .as_str()
+                    .expect("key")
+                    .to_owned(),
+            );
+        }
+    }
+    for group in keys.chunks_exact(3) {
+        assert_eq!(group[0], group[1]);
+        assert_ne!(group[0], group[2]);
+    }
+    assert_ne!(keys[3], keys[6]);
     service.stop().await.expect("stop");
 }

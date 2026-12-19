@@ -13,18 +13,20 @@ use buffa::Message;
 use buffa::MessageField;
 use bytes::Bytes;
 use sha2::{Digest, Sha256};
+use tokio::sync::watch;
 use trogonai_proto::rex::v1::{
     BlockState, BlockSummary, ChildExit, HostSnapshot, ProcessIdentity, ProgramStatusKey, ProgramStatusRecord,
     SessionSnapshot, SessionView, event_envelope,
 };
 
 use super::{
-    HostRevision, Projection, ProjectionError, ProjectionState, ProjectionStatus, SnapshotId, SnapshotPage,
-    SnapshotRequest, StateEpoch,
+    HostRevision, Projection, ProjectionError, ProjectionIdentity, ProjectionState, ProjectionStatus, SnapshotId,
+    SnapshotPage, SnapshotRequest, StateEpoch,
 };
 use crate::constants::{DEFAULT_SNAPSHOT_PAGE_BYTES, SNAPSHOT_CACHE_CAPACITY};
 use crate::event_sink::NormalizedEvent;
 use crate::events::{HeldState, key_part, minimal_block};
+use crate::subjects::SessionKey;
 
 #[derive(Clone, Debug)]
 pub struct ProjectionConfig {
@@ -91,7 +93,6 @@ struct SessionState {
     session_id: String,
     display_name: String,
     revision: u64,
-    active_window_id: Option<String>,
     view: Option<SessionView>,
     blocks: BTreeMap<String, BlockStateEntry>,
     required_view_revision: Option<u64>,
@@ -103,7 +104,6 @@ impl SessionState {
             session_id,
             display_name,
             revision: 0,
-            active_window_id: None,
             view: None,
             blocks: BTreeMap::new(),
             required_view_revision: None,
@@ -129,10 +129,11 @@ struct ProjectionData {
     state: ProjectionState,
     state_epoch: StateEpoch,
     host_revision: HostRevision,
-    rex_host_id: String,
+    rex_host_id: Option<String>,
     rex_instance_id: String,
     rex_version: String,
     api_revision: u32,
+    api_server_revision: Option<u32>,
     adapter_instance: String,
     sessions: BTreeMap<String, SessionState>,
 }
@@ -143,18 +144,30 @@ impl ProjectionData {
             state: ProjectionState::Rebuilding,
             state_epoch,
             host_revision: HostRevision::ZERO,
-            rex_host_id: String::new(),
+            rex_host_id: None,
             rex_instance_id,
             rex_version: String::new(),
             api_revision: 0,
+            api_server_revision: None,
             adapter_instance: String::new(),
             sessions: BTreeMap::new(),
         }
+    }
+
+    fn identity(&self) -> Option<ProjectionIdentity> {
+        self.rex_host_id.as_ref().map(|host_id| ProjectionIdentity {
+            host_id: host_id.clone(),
+            rex_instance_id: self.rex_instance_id.clone(),
+            rex_version: self.rex_version.clone(),
+            api_revision: self.api_revision,
+            api_server_revision: self.api_server_revision.unwrap_or(self.api_revision),
+        })
     }
 }
 
 #[derive(Clone, Debug)]
 struct SnapshotCacheEntry {
+    session: Option<SessionKey>,
     created_at: Instant,
     state_epoch: StateEpoch,
     host_revision: HostRevision,
@@ -168,6 +181,7 @@ struct SnapshotCacheEntry {
 pub struct InMemoryProjection {
     data: Arc<RwLock<ProjectionData>>,
     snapshots: Arc<Mutex<BTreeMap<String, SnapshotCacheEntry>>>,
+    identity: watch::Sender<Option<ProjectionIdentity>>,
     config: ProjectionConfig,
 }
 
@@ -184,6 +198,7 @@ impl InMemoryProjection {
         Self {
             data: Arc::new(RwLock::new(ProjectionData::new(state_epoch, rex_instance_id.into()))),
             snapshots: Arc::new(Mutex::new(BTreeMap::new())),
+            identity: watch::Sender::new(None),
             config,
         }
     }
@@ -224,12 +239,32 @@ impl InMemoryProjection {
         rex_version: impl Into<String>,
         api_revision: u32,
     ) {
+        self.set_adapter_identity_with_server_revision(
+            adapter_instance,
+            rex_host_id,
+            rex_instance_id,
+            rex_version,
+            api_revision,
+            api_revision,
+        );
+    }
+
+    pub(crate) fn set_adapter_identity_with_server_revision(
+        &self,
+        adapter_instance: impl Into<String>,
+        rex_host_id: impl Into<String>,
+        rex_instance_id: impl Into<String>,
+        rex_version: impl Into<String>,
+        api_revision: u32,
+        api_server_revision: u32,
+    ) {
         let mut data = self.write();
         data.adapter_instance = adapter_instance.into();
-        data.rex_host_id = rex_host_id.into();
+        data.rex_host_id = Some(rex_host_id.into());
         data.rex_instance_id = rex_instance_id.into();
         data.rex_version = rex_version.into();
         data.api_revision = api_revision;
+        data.api_server_revision = Some(api_server_revision);
     }
 
     pub fn mark_resyncing(&self) {
@@ -242,6 +277,10 @@ impl InMemoryProjection {
 
     pub fn adapter_instance(&self) -> String {
         self.read().adapter_instance.clone()
+    }
+
+    pub(crate) fn subscribe_identity(&self) -> watch::Receiver<Option<ProjectionIdentity>> {
+        self.identity.subscribe()
     }
 
     pub(super) fn required_view_revision(&self, session_id: &str) -> Option<u64> {
@@ -286,7 +325,7 @@ impl InMemoryProjection {
                     data.adapter_instance = instance.clone();
                 }
                 if let Some(host_id) = &started.host_id {
-                    data.rex_host_id = host_id.clone();
+                    data.rex_host_id = Some(host_id.clone());
                 }
                 if let Some(instance) = &started.rex_instance_id {
                     data.rex_instance_id = instance.clone();
@@ -385,13 +424,13 @@ impl InMemoryProjection {
                     if let Some(view) = &mut session.view {
                         view.windows
                             .retain(|window| window.window_id.as_deref() != Some(window_id.as_str()));
+                        if view.active_window_id.as_deref() == Some(window_id.as_str()) {
+                            view.active_window_id = None;
+                        }
                     }
                     session
                         .blocks
                         .retain(|_, block| block.block.window_id.as_deref() != Some(window_id.as_str()));
-                    if session.active_window_id.as_deref() == Some(window_id.as_str()) {
-                        session.active_window_id = None;
-                    }
                 }
             }
             Some(event_envelope::Data::WindowRenamed(renamed)) => {
@@ -409,8 +448,9 @@ impl InMemoryProjection {
             Some(event_envelope::Data::WindowActiveChanged(changed)) => {
                 if let Some(session_id) = &changed.session_id
                     && let Some(session) = data.sessions.get_mut(session_id)
+                    && let Some(view) = &mut session.view
                 {
-                    session.active_window_id = changed.active_window_id.clone();
+                    view.active_window_id = changed.active_window_id.clone();
                 }
             }
             Some(event_envelope::Data::BlockCreated(created)) => {
@@ -534,29 +574,41 @@ impl InMemoryProjection {
             None => {}
         }
         data.host_revision = HostRevision::new(stream_sequence);
+        if matches!(envelope.data, Some(event_envelope::Data::AdapterStarted(_))) {
+            let identity = data.identity();
+            drop(data);
+            self.identity.send_if_modified(|current| {
+                if *current == identity {
+                    return false;
+                }
+                *current = identity;
+                true
+            });
+        }
         Ok(())
     }
 
-    fn make_snapshot(&self, session: Option<String>) -> Result<SnapshotCacheEntry, ProjectionError> {
+    fn make_snapshot(&self, session: Option<SessionKey>) -> Result<SnapshotCacheEntry, ProjectionError> {
         let data = self.read();
         if data.state != ProjectionState::Live {
             return Err(ProjectionError::Unavailable);
         }
         let payload = match &session {
-            Some(session_id) => {
+            Some(key) => {
+                let session_id = key.as_str();
                 let session = data.sessions.get(session_id).or_else(|| {
                     data.sessions
                         .values()
                         .find(|session| key_part(&session.session_id) == session_id)
                 });
                 let Some(session) = session else {
-                    return Err(ProjectionError::SessionNotFound(session_id.clone()));
+                    return Err(ProjectionError::SessionNotFound(session_id.to_owned()));
                 };
                 session.to_public()?.encode_to_vec()
             }
             None => {
                 let snapshot = HostSnapshot {
-                    host_id: Some(data.rex_host_id.clone()),
+                    host_id: data.rex_host_id.clone(),
                     rex_instance_id: Some(data.rex_instance_id.clone()),
                     rex_version: Some(data.rex_version.clone()),
                     api_revision: Some(data.api_revision),
@@ -579,6 +631,7 @@ impl InMemoryProjection {
                 .collect()
         };
         Ok(SnapshotCacheEntry {
+            session,
             created_at: Instant::now(),
             state_epoch: data.state_epoch.clone(),
             host_revision: data.host_revision,
@@ -621,14 +674,17 @@ impl InMemoryProjection {
         }
     }
 
-    /// Returns a page from an existing cache entry, replacing the placeholder
-    /// snapshot id with the caller's id.
-    fn cached_page(&self, snapshot_id: &SnapshotId, part: u32) -> Result<SnapshotPage, ProjectionError> {
+    fn cached_page(
+        &self,
+        snapshot_id: &SnapshotId,
+        session: Option<&SessionKey>,
+        part: u32,
+    ) -> Result<SnapshotPage, ProjectionError> {
         let cache = self.snapshot_cache();
         let Some(entry) = cache.get(snapshot_id.as_str()) else {
             return Err(ProjectionError::SnapshotExpired);
         };
-        if entry.created_at.elapsed() > self.config.snapshot_ttl {
+        if entry.session.as_ref() != session || entry.created_at.elapsed() > self.config.snapshot_ttl {
             return Err(ProjectionError::SnapshotExpired);
         }
         self.page(snapshot_id, entry, part)
@@ -650,6 +706,7 @@ impl Projection for InMemoryProjection {
     fn status(&self) -> ProjectionStatus {
         let data = self.read();
         ProjectionStatus {
+            identity: data.identity(),
             state_epoch: data.state_epoch.clone(),
             host_revision: data.host_revision,
             state: data.state,
@@ -670,10 +727,13 @@ impl Projection for InMemoryProjection {
 
     async fn snapshot(&self, request: SnapshotRequest) -> Result<SnapshotPage, ProjectionError> {
         if let Some(snapshot_id) = &request.snapshot_id {
-            let page = self.cached_page(snapshot_id, request.part)?;
+            let page = self.cached_page(snapshot_id, request.session.as_ref(), request.part)?;
             let data = self.read();
             if data.state_epoch != page.state_epoch {
                 return Err(ProjectionError::StateEpochMismatch);
+            }
+            if data.state != ProjectionState::Live {
+                return Err(ProjectionError::Unavailable);
             }
             return Ok(page);
         }
@@ -683,7 +743,7 @@ impl Projection for InMemoryProjection {
                 parts: 1,
             });
         }
-        let entry = self.make_snapshot(request.session.as_ref().map(|session| session.as_str().to_owned()))?;
+        let entry = self.make_snapshot(request.session)?;
         let mut cache = self.snapshot_cache();
         let snapshot_id = SnapshotId::new(uuid::Uuid::now_v7().to_string())?;
         let page = self.page(&snapshot_id, &entry, 0)?;
@@ -708,7 +768,13 @@ fn apply_view(data: &mut ProjectionData, view: SessionView) {
         return;
     }
     if let Some(revision) = view.revision {
-        if revision < session.revision || (revision == session.revision && session.required_view_revision.is_none()) {
+        if revision < session.revision
+            || session
+                .view
+                .as_ref()
+                .and_then(|held| held.revision)
+                .is_some_and(|held| held >= revision)
+        {
             return;
         }
         session.revision = revision;
@@ -718,7 +784,6 @@ fn apply_view(data: &mut ProjectionData, view: SessionView) {
     if let Some(display_name) = &view.display_name {
         session.display_name = display_name.clone();
     }
-    session.active_window_id = view.active_window_id.clone();
     for window in &view.windows {
         for layer in &window.layers {
             for block in &layer.blocks {

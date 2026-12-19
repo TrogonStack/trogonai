@@ -497,7 +497,7 @@ impl<C: EpochClock> EventNormalizer<C> {
                     self.event_id(raw.seq, 0, event, &target),
                     event,
                     raw.seq,
-                    Some(payload.revision),
+                    view.revision,
                     EventSource::Rex,
                     event_envelope::Data::SessionViewChanged(Box::new(data)),
                     observed_at.clone(),
@@ -972,9 +972,10 @@ pub(crate) fn timestamp_from_system_time(time: std::time::SystemTime) -> Timesta
         },
         Err(error) => {
             let duration = error.duration();
+            let nanos = duration.subsec_nanos() as i32;
             Timestamp {
-                seconds: -(duration.as_secs() as i64),
-                nanos: -(duration.subsec_nanos() as i32),
+                seconds: -(duration.as_secs() as i64) - i64::from(nanos != 0),
+                nanos: if nanos == 0 { 0 } else { 1_000_000_000 - nanos },
                 ..Default::default()
             }
         }

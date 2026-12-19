@@ -21,9 +21,7 @@ use crate::subjects::{HostAlias, SubjectError};
 pub struct RexNatsConfig {
     #[config(nested)]
     pub nats: NatsConfigSection,
-    #[config(env = "REX_HOST_ALIAS")]
     pub host_alias: Option<String>,
-    #[config(env = "REX_SOCKET")]
     pub rex_socket: Option<PathBuf>,
     #[config(default = [])]
     pub grants: Vec<GrantConfig>,

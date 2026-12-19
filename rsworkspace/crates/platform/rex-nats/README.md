@@ -13,6 +13,10 @@ the event pipeline that publishes durable events and updates the in-memory
 projection. Every start and Rex reconnect starts a fresh state epoch and
 rebuilds the projection before it serves snapshots. The adapter publishes
 `adapter.started` after applying buffered updates for the current connection.
+A disconnect can race the JetStream acknowledgement. Before using a
+replayed `adapter.started` as a readiness signal, check that `GetHostStatus`
+reports `LIVE` with the same epoch and Rex instance. Restart snapshot
+retrieval if the epoch changes.
 If the buffer fills, the adapter reads a fresh baseline before going live.
 
 When the Rex socket is unavailable at startup, the adapter retries with

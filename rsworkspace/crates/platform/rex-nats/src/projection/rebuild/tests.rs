@@ -413,6 +413,16 @@ async fn jetstream_ack_precedes_projection_visibility() {
 
 #[tokio::test]
 async fn snapshots_stitch_to_concurrent_events() {
+    fn session_ids(snapshot: &HostSnapshot) -> Vec<&str> {
+        let mut ids: Vec<_> = snapshot
+            .sessions
+            .iter()
+            .map(|session| session.session_id.as_deref().expect("session id"))
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
     let server = JetStreamTestServer::start().await;
     let sink = jetstream_sink(&server).await;
     let (pipeline, projection) = jetstream_pipeline(sink);
@@ -427,7 +437,7 @@ async fn snapshots_stitch_to_concurrent_events() {
         .await
         .expect("baseline");
     let (before, before_page) = host_snapshot(&projection).await;
-    assert_eq!(before.sessions.len(), 1);
+    assert_eq!(session_ids(&before), [SESSION_ID]);
 
     let publisher = {
         let pipeline = pipeline.clone();
@@ -443,29 +453,14 @@ async fn snapshots_stitch_to_concurrent_events() {
     let (after, after_page) = host_snapshot(&projection).await;
 
     assert!(receipt.stream_sequence > before_page.host_revision.get());
-    assert!(during_page.host_revision <= after_page.host_revision);
     if during_page.host_revision == before_page.host_revision {
-        assert_eq!(
-            during.sessions.len(),
-            1,
-            "a snapshot at the old revision is still valid"
-        );
+        assert_eq!(session_ids(&during), [SESSION_ID]);
     } else {
-        assert!(during.sessions.len() >= before.sessions.len());
+        assert_eq!(during_page.host_revision.get(), receipt.stream_sequence);
+        assert_eq!(session_ids(&during), [OTHER_SESSION_ID, SESSION_ID]);
     }
     assert_eq!(after_page.host_revision.get(), receipt.stream_sequence);
-    assert!(
-        after
-            .sessions
-            .iter()
-            .any(|session| session.session_id.as_deref() == Some(OTHER_SESSION_ID))
-    );
-    assert!(
-        !before
-            .sessions
-            .iter()
-            .any(|session| session.session_id.as_deref() == Some(OTHER_SESSION_ID))
-    );
+    assert_eq!(session_ids(&after), [OTHER_SESSION_ID, SESSION_ID]);
 }
 
 #[tokio::test]

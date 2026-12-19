@@ -236,11 +236,28 @@ struct WelcomeClient {
 #[derive(Debug, Deserialize)]
 struct WireResponse {
     id: String,
-    #[serde(default)]
-    seq: u64,
+    seq: Option<u64>,
     #[serde(default)]
     payload: Value,
     error: Option<WireError>,
+}
+
+impl WireResponse {
+    fn into_reply(self) -> Result<RexReply, RexClientError> {
+        if let Some(error) = self.error {
+            return Err(RexClientError::Rex {
+                code: error.code,
+                status: error.status,
+            });
+        }
+        let seq = self
+            .seq
+            .ok_or_else(|| RexClientError::Protocol("Rex success response is missing seq".to_owned()))?;
+        Ok(RexReply {
+            seq,
+            payload: self.payload,
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -514,12 +531,7 @@ async fn open_session(
             _ => {}
         }
     };
-    if let Some(error) = response.error {
-        return Err(RexClientError::Rex {
-            code: error.code,
-            status: error.status,
-        });
-    }
+    let response = response.into_reply()?;
 
     initial_events.retain(|event| event.seq > response.seq);
     initial_events.sort_by_key(|event| event.seq);
@@ -683,17 +695,7 @@ async fn run_session(
                         match parse_inbound(text.as_str()) {
                             Ok(Some(Inbound::Response(response))) => {
                                 if let Some(reply) = pending.take(&response.id) {
-                                    let result = match response.error {
-                                        Some(error) => Err(RexClientError::Rex {
-                                            code: error.code,
-                                            status: error.status,
-                                        }),
-                                        None => Ok(RexReply {
-                                            seq: response.seq,
-                                            payload: response.payload,
-                                        }),
-                                    };
-                                    let _ = reply.send(result);
+                                    let _ = reply.send(response.into_reply());
                                 }
                             }
                             Ok(Some(Inbound::Event(event))) => {
@@ -847,4 +849,35 @@ async fn shutdown_signal(shutdown: &Weak<Shutdown>) {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn dropping_the_last_client_interrupts_a_pending_control_write() {
+        let client = RexControlClient::new(RexEndpoint {
+            socket_path: "unused.sock".into(),
+            api_revision: 31,
+            api_min_revision: 31,
+        });
+        let shutdown = Arc::downgrade(&client.shutdown);
+        let (started, pending) = oneshot::channel();
+        let blocked = async {
+            started.send(()).expect("signal pending write");
+            std::future::pending::<Result<(), SocketError>>().await
+        };
+        let task =
+            tokio::spawn(
+                async move { write_control(blocked, Instant::now() + Duration::from_secs(30), &shutdown).await },
+            );
+        pending.await.expect("the write was polled");
+        drop(client);
+        let result = tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .expect("write did not stop")
+            .expect("writer task");
+        assert_eq!(result, Err(CLIENT_DROPPED.to_owned()));
+    }
 }

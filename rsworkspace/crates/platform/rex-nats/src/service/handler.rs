@@ -17,7 +17,10 @@ use trogonai_proto::rex::v1::*;
 
 use crate::authorizer::{AuthorizationRequest, Authorizer, Decision};
 use crate::constants::{DEFAULT_SCREEN_PAGE_BYTES, MAX_INPUT_BYTES};
-use crate::projection::{Projection, ProjectionError, ProjectionState, SnapshotId, SnapshotPage, SnapshotRequest};
+use crate::projection::{
+    Projection, ProjectionError, ProjectionState, ProjectionStatus, SnapshotId, SnapshotPage, SnapshotRequest,
+    StateEpoch,
+};
 use crate::rex_client::{RexClient, RexMethod, RexRequest, params};
 use crate::subjects::{AdapterMethod, SessionKey, SubjectTarget};
 
@@ -38,8 +41,12 @@ macro_rules! dispatch {
             $(
                 AdapterMethod::$method => {
                     let request: $request = $content_type.decode($bytes).map_err(|_| request_malformed())?;
-                    $handler.validate_context(&request.context)?;
-                    let response = $handler.$operation(request, $bytes).await?;
+                    if $handler.method != AdapterMethod::GetHostStatus
+                        && let Some(context) = request.context.as_option()
+                    {
+                        $handler.validate_context(context, &$handler.projection.status())?;
+                    }
+                    let response = $handler.$operation(request).await?;
                     $content_type.encode(&response).map_err(|_| {
                         fault::fault(
                             trogonai_proto::google::rpc::Code::INTERNAL,
@@ -101,12 +108,10 @@ impl EndpointHandler for RexHandler {
 }
 
 impl RexHandler {
-    async fn list_sessions(
-        &self,
-        _request: ListSessionsRequest,
-        _raw: &[u8],
-    ) -> Result<ListSessionsResponse, ServiceFault> {
-        let (snapshot, freshness) = self.read_snapshot::<HostSnapshot>(None).await?;
+    async fn list_sessions(&self, request: ListSessionsRequest) -> Result<ListSessionsResponse, ServiceFault> {
+        let (snapshot, freshness) = self
+            .read_snapshot::<HostSnapshot>(None, request.context.as_option())
+            .await?;
         let sessions = snapshot
             .sessions
             .iter()
@@ -121,18 +126,14 @@ impl RexHandler {
         })
     }
 
-    async fn open_session(&self, request: OpenSessionRequest, raw: &[u8]) -> Result<OpenSessionResponse, ServiceFault> {
-        let idempotency_key = self.idempotency_key(request.idempotency_key.as_deref(), raw);
-        let reply = self
-            .call_rex(
-                "session.create",
-                command::CreateSession {
-                    label: request.display_name,
-                    initial_windows: mapping::initial_windows(&request.initial_windows),
-                    idempotency_key,
-                },
-            )
-            .await?;
+    async fn open_session(&self, request: OpenSessionRequest) -> Result<OpenSessionResponse, ServiceFault> {
+        let mut command = command::CreateSession {
+            label: request.display_name,
+            initial_windows: mapping::initial_windows(&request.initial_windows),
+            idempotency_key: None,
+        };
+        command.idempotency_key = self.idempotency_key(request.idempotency_key.as_deref(), &command)?;
+        let reply = self.call_rex("session.create", command).await?;
         let initial_windows = reply
             .get("initial_windows")
             .and_then(Value::as_array)
@@ -151,23 +152,27 @@ impl RexHandler {
             session_revision: initial_windows
                 .first()
                 .and_then(|window| mapping::json_u64(window, "revision")),
-            freshness: MessageField::some(self.freshness()),
+            freshness: MessageField::none(),
         })
     }
 
-    async fn get_host_status(
-        &self,
-        _request: GetHostStatusRequest,
-        _raw: &[u8],
-    ) -> Result<GetHostStatusResponse, ServiceFault> {
+    async fn get_host_status(&self, request: GetHostStatusRequest) -> Result<GetHostStatusResponse, ServiceFault> {
         let status = self.projection.status();
+        if let Some(context) = request.context.as_option() {
+            self.validate_context(context, &status)?;
+        }
+        let identity = status.identity.as_ref();
         Ok(GetHostStatusResponse {
-            host_id: Some(self.config.rex_host_id.clone()),
-            rex_instance_id: Some(self.config.rex_instance_id.clone()),
-            rex_version: Some(self.config.rex_version.clone()),
-            api_revision: Some(self.config.api_revision),
+            host_id: Some(self.host_id(&status).to_owned()),
+            rex_instance_id: Some(
+                identity
+                    .map_or(&self.config.rex_instance_id, |id| &id.rex_instance_id)
+                    .clone(),
+            ),
+            rex_version: Some(identity.map_or(&self.config.rex_version, |id| &id.rex_version).clone()),
+            api_revision: Some(identity.map_or(self.config.api_revision, |id| id.api_revision)),
             api_min_revision: Some(self.config.api_min_revision),
-            api_server_revision: Some(self.config.api_server_revision),
+            api_server_revision: Some(identity.map_or(self.config.api_server_revision, |id| id.api_server_revision)),
             adapter_version: Some(self.config.adapter_version.clone()),
             state_epoch: Some(status.state_epoch.to_string()),
             projection_state: Some(projection_state(status.state).into()),
@@ -180,7 +185,6 @@ impl RexHandler {
     async fn get_state_snapshot(
         &self,
         request: GetStateSnapshotRequest,
-        _raw: &[u8],
     ) -> Result<GetStateSnapshotResponse, ServiceFault> {
         let session = match &self.target {
             SubjectTarget::Host => match request.session_id.as_deref().filter(|value| !value.is_empty()) {
@@ -206,6 +210,7 @@ impl RexHandler {
             .map(|value| SnapshotId::new(value).map_err(|_| request_malformed()))
             .transpose()?;
         let page = self.snapshot(session, snapshot_id, request.part.unwrap_or(0)).await?;
+        check_epoch(request.context.as_option(), &page.state_epoch)?;
         Ok(GetStateSnapshotResponse {
             freshness: MessageField::some(snapshot_freshness(&page)),
             snapshot_id: Some(page.snapshot_id.to_string()),
@@ -219,14 +224,12 @@ impl RexHandler {
         })
     }
 
-    async fn list_windows(
-        &self,
-        request: ListWindowsRequest,
-        _raw: &[u8],
-    ) -> Result<ListWindowsResponse, ServiceFault> {
+    async fn list_windows(&self, request: ListWindowsRequest) -> Result<ListWindowsResponse, ServiceFault> {
         let expected = self.session_target()?;
         self.require_session_target(request.session_id.as_deref(), expected)?;
-        let (snapshot, freshness) = self.read_snapshot::<SessionSnapshot>(Some(expected.clone())).await?;
+        let (snapshot, freshness) = self
+            .read_snapshot::<SessionSnapshot>(Some(expected.clone()), request.context.as_option())
+            .await?;
         Ok(ListWindowsResponse {
             session_id: request.session_id,
             session_revision: snapshot.session_revision,
@@ -235,10 +238,12 @@ impl RexHandler {
         })
     }
 
-    async fn list_blocks(&self, request: ListBlocksRequest, _raw: &[u8]) -> Result<ListBlocksResponse, ServiceFault> {
+    async fn list_blocks(&self, request: ListBlocksRequest) -> Result<ListBlocksResponse, ServiceFault> {
         let expected = self.session_target()?;
         self.require_session_target(request.session_id.as_deref(), expected)?;
-        let (snapshot, freshness) = self.read_snapshot::<SessionSnapshot>(Some(expected.clone())).await?;
+        let (snapshot, freshness) = self
+            .read_snapshot::<SessionSnapshot>(Some(expected.clone()), request.context.as_option())
+            .await?;
         Ok(ListBlocksResponse {
             blocks: mapping::block_summaries(&snapshot, &request)?,
             session_id: request.session_id,
@@ -246,22 +251,18 @@ impl RexHandler {
         })
     }
 
-    async fn open_window(&self, request: OpenWindowRequest, raw: &[u8]) -> Result<OpenWindowResponse, ServiceFault> {
+    async fn open_window(&self, request: OpenWindowRequest) -> Result<OpenWindowResponse, ServiceFault> {
         let expected = self.session_target()?;
         let session_id = self.require_session_target(request.session_id.as_deref(), expected)?;
-        let idempotency_key = self.idempotency_key(request.idempotency_key.as_deref(), raw);
-        let reply = self
-            .call_rex(
-                "session.new_window",
-                command::NewWindow {
-                    session_id,
-                    window_label: request.display_name,
-                    layout: request.layout.as_option().and_then(mapping::layout),
-                    focus: request.focus.unwrap_or(true),
-                    idempotency_key,
-                },
-            )
-            .await?;
+        let mut command = command::NewWindow {
+            session_id,
+            window_label: request.display_name,
+            layout: request.layout.as_option().and_then(mapping::layout),
+            focus: request.focus.unwrap_or(true),
+            idempotency_key: None,
+        };
+        command.idempotency_key = self.idempotency_key(request.idempotency_key.as_deref(), &command)?;
+        let reply = self.call_rex("session.new_window", command).await?;
         Ok(OpenWindowResponse {
             window_id: mapping::json_string(&reply, "window_id"),
             block_ids: string_array(&reply, "block_ids"),
@@ -269,30 +270,26 @@ impl RexHandler {
         })
     }
 
-    async fn open_pane(&self, request: OpenPaneRequest, raw: &[u8]) -> Result<OpenPaneResponse, ServiceFault> {
+    async fn open_pane(&self, request: OpenPaneRequest) -> Result<OpenPaneResponse, ServiceFault> {
         let expected = self.session_target()?;
         let session_id = self.require_session_target(request.session_id.as_deref(), expected)?;
-        let idempotency_key = self.idempotency_key(request.idempotency_key.as_deref(), raw);
-        let reply = self
-            .call_rex(
-                "session.new_split",
-                command::NewSplit {
-                    session_id,
-                    anchor_id: request.anchor_id,
-                    window_id: request.window_id,
-                    direction: request
-                        .direction
-                        .as_ref()
-                        .and_then(|value| value.as_known())
-                        .map(mapping::split_direction_name),
-                    side: request.side.as_ref().and_then(|value| value.as_known()).map(split_side),
-                    layout: request.layout.as_option().and_then(mapping::layout),
-                    ratio: request.ratio,
-                    focus: request.focus.unwrap_or(false),
-                    idempotency_key,
-                },
-            )
-            .await?;
+        let mut command = command::NewSplit {
+            session_id,
+            anchor_id: request.anchor_id,
+            window_id: request.window_id,
+            direction: request
+                .direction
+                .as_ref()
+                .and_then(|value| value.as_known())
+                .map(mapping::split_direction_name),
+            side: request.side.as_ref().and_then(|value| value.as_known()).map(split_side),
+            layout: request.layout.as_option().and_then(mapping::layout),
+            ratio: request.ratio,
+            focus: request.focus.unwrap_or(false),
+            idempotency_key: None,
+        };
+        command.idempotency_key = self.idempotency_key(request.idempotency_key.as_deref(), &command)?;
+        let reply = self.call_rex("session.new_split", command).await?;
         Ok(OpenPaneResponse {
             anchor_id: mapping::json_string(&reply, "anchor_id"),
             block_ids: string_array(&reply, "block_ids"),
@@ -301,11 +298,7 @@ impl RexHandler {
         })
     }
 
-    async fn close_session(
-        &self,
-        request: CloseSessionRequest,
-        _raw: &[u8],
-    ) -> Result<CloseSessionResponse, ServiceFault> {
+    async fn close_session(&self, request: CloseSessionRequest) -> Result<CloseSessionResponse, ServiceFault> {
         let expected = self.session_target()?;
         let session_id = self.require_session_target(request.session_id.as_deref(), expected)?;
         self.call_rex(
@@ -319,11 +312,7 @@ impl RexHandler {
         Ok(CloseSessionResponse::default())
     }
 
-    async fn rename_session(
-        &self,
-        request: RenameSessionRequest,
-        _raw: &[u8],
-    ) -> Result<RenameSessionResponse, ServiceFault> {
+    async fn rename_session(&self, request: RenameSessionRequest) -> Result<RenameSessionResponse, ServiceFault> {
         let expected = self.session_target()?;
         let session_id = self.require_session_target(request.session_id.as_deref(), expected)?;
         let reply = self
@@ -341,11 +330,7 @@ impl RexHandler {
         })
     }
 
-    async fn close_window(
-        &self,
-        request: CloseWindowRequest,
-        _raw: &[u8],
-    ) -> Result<CloseWindowResponse, ServiceFault> {
+    async fn close_window(&self, request: CloseWindowRequest) -> Result<CloseWindowResponse, ServiceFault> {
         let session_id = self.require_session_id(request.session_id.as_deref())?;
         let expected = self.window_target()?;
         let window_id = self.require_window_target(request.window_id.as_deref(), expected)?;
@@ -364,11 +349,7 @@ impl RexHandler {
         })
     }
 
-    async fn rename_window(
-        &self,
-        request: RenameWindowRequest,
-        _raw: &[u8],
-    ) -> Result<RenameWindowResponse, ServiceFault> {
+    async fn rename_window(&self, request: RenameWindowRequest) -> Result<RenameWindowResponse, ServiceFault> {
         let session_id = self.require_session_id(request.session_id.as_deref())?;
         let expected = self.window_target()?;
         let window_id = self.require_window_target(request.window_id.as_deref(), expected)?;
@@ -388,7 +369,7 @@ impl RexHandler {
         })
     }
 
-    async fn close_block(&self, request: CloseBlockRequest, _raw: &[u8]) -> Result<CloseBlockResponse, ServiceFault> {
+    async fn close_block(&self, request: CloseBlockRequest) -> Result<CloseBlockResponse, ServiceFault> {
         let session_id = self.require_session_id(request.session_id.as_deref())?;
         let expected = self.block_target()?;
         let block_id = self.require_block_target(request.block_id.as_deref(), expected)?;
@@ -414,11 +395,12 @@ impl RexHandler {
         Ok(CloseBlockResponse::default())
     }
 
-    async fn read_screen(&self, request: ReadScreenRequest, _raw: &[u8]) -> Result<ReadScreenResponse, ServiceFault> {
+    async fn read_screen(&self, request: ReadScreenRequest) -> Result<ReadScreenResponse, ServiceFault> {
         let session_id = self.require_session_id(request.session_id.as_deref())?;
         let expected = self.block_target()?;
         let block_id = self.require_block_target(request.block_id.as_deref(), expected)?;
-        self.authorize_session(request.session_id.as_deref()).await?;
+        self.authorize_session(request.session_id.as_deref(), request.context.as_option())
+            .await?;
         let max_bytes = request
             .max_bytes
             .unwrap_or(DEFAULT_SCREEN_PAGE_BYTES)
@@ -465,11 +447,12 @@ impl RexHandler {
         })
     }
 
-    async fn send_input(&self, request: SendInputRequest, _raw: &[u8]) -> Result<SendInputResponse, ServiceFault> {
+    async fn send_input(&self, request: SendInputRequest) -> Result<SendInputResponse, ServiceFault> {
         let session_id = self.require_session_id(request.session_id.as_deref())?;
         let expected = self.block_target()?;
         let block_id = self.require_block_target(request.block_id.as_deref(), expected)?;
-        self.authorize_session(request.session_id.as_deref()).await?;
+        self.authorize_session(request.session_id.as_deref(), request.context.as_option())
+            .await?;
         let text = request.text.as_deref().unwrap_or("");
         validate_input(text)?;
         let reply = self
@@ -487,11 +470,12 @@ impl RexHandler {
         })
     }
 
-    async fn send_keys(&self, request: SendKeysRequest, _raw: &[u8]) -> Result<SendKeysResponse, ServiceFault> {
+    async fn send_keys(&self, request: SendKeysRequest) -> Result<SendKeysResponse, ServiceFault> {
         let session_id = self.require_session_id(request.session_id.as_deref())?;
         let expected = self.block_target()?;
         let block_id = self.require_block_target(request.block_id.as_deref(), expected)?;
-        self.authorize_session(request.session_id.as_deref()).await?;
+        self.authorize_session(request.session_id.as_deref(), request.context.as_option())
+            .await?;
         // Lower every key before sending any so one malformed key never leaves a partial delivery.
         let events = request
             .keys
@@ -518,11 +502,7 @@ impl RexHandler {
         })
     }
 
-    async fn rename_block(
-        &self,
-        request: RenameBlockRequest,
-        _raw: &[u8],
-    ) -> Result<RenameBlockResponse, ServiceFault> {
+    async fn rename_block(&self, request: RenameBlockRequest) -> Result<RenameBlockResponse, ServiceFault> {
         let session_id = self.require_session_id(request.session_id.as_deref())?;
         let expected = self.block_target()?;
         let block_id = self.require_block_target(request.block_id.as_deref(), expected)?;
@@ -545,7 +525,6 @@ impl RexHandler {
     async fn get_program_status(
         &self,
         request: GetProgramStatusRequest,
-        _raw: &[u8],
     ) -> Result<GetProgramStatusResponse, ServiceFault> {
         let session_id = self.require_session_id(request.session_id.as_deref())?;
         let expected = self.block_target()?;
@@ -564,15 +543,17 @@ impl RexHandler {
             session_id: request.session_id,
             block_id: request.block_id,
             records: mapping::program_status_records(&reply),
-            freshness: MessageField::some(self.freshness()),
+            freshness: MessageField::none(),
         })
     }
 
     async fn read_snapshot<M: Message>(
         &self,
         session: Option<SessionKey>,
+        context: Option<&RequestContext>,
     ) -> Result<(M, ProjectionFreshness), ServiceFault> {
         let first = self.snapshot(session.clone(), None, 0).await?;
+        check_epoch(context, &first.state_epoch)?;
         if first.part != 0 || first.parts == 0 {
             return Err(projection_fault(ProjectionError::Unavailable));
         }
@@ -696,7 +677,11 @@ impl RexHandler {
         SessionKey::new(key).map(|_| value).map_err(|_| target_mismatch())
     }
 
-    async fn authorize_session(&self, session_id: Option<&str>) -> Result<(), ServiceFault> {
+    async fn authorize_session(
+        &self,
+        session_id: Option<&str>,
+        context: Option<&RequestContext>,
+    ) -> Result<(), ServiceFault> {
         if self.authorization != AuthorizationState::NeedsSession {
             return Ok(());
         }
@@ -711,7 +696,8 @@ impl RexHandler {
             target: &self.target,
         };
         if self.authorizer.decide_with_session(request, &session) == Decision::Allow {
-            self.verify_session_contains_target_block(session_id, &session).await
+            self.verify_session_contains_target_block(session_id, &session, context)
+                .await
         } else {
             Err(permission_denied(self.method))
         }
@@ -721,12 +707,13 @@ impl RexHandler {
         &self,
         session_id: &str,
         session: &SessionKey,
+        context: Option<&RequestContext>,
     ) -> Result<(), ServiceFault> {
         let SubjectTarget::Block(block) = &self.target else {
             return Err(permission_denied(self.method));
         };
         let (snapshot, _) = self
-            .read_snapshot::<SessionSnapshot>(Some(session.clone()))
+            .read_snapshot::<SessionSnapshot>(Some(session.clone()), context)
             .await
             .map_err(|_| permission_denied(self.method))?;
         let expected_block = format!("block:{block}");
@@ -740,40 +727,38 @@ impl RexHandler {
         }
     }
 
-    fn idempotency_key(&self, caller_key: Option<&str>, canonical_request: &[u8]) -> Option<String> {
-        let caller_key = caller_key.filter(|value| !value.is_empty())?;
-        let mut digest = Sha256::new();
-        digest.update(self.principal.kind().as_str().as_bytes());
-        digest.update([0]);
-        digest.update(self.principal.id().as_str().as_bytes());
-        digest.update([0]);
-        digest.update(self.method.as_str().as_bytes());
-        digest.update([0]);
-        digest.update(caller_key.as_bytes());
-        digest.update([0]);
-        digest.update(canonical_request);
-        Some(format!("rex-nats:{}", hex::encode(digest.finalize())))
-    }
-
-    fn freshness(&self) -> ProjectionFreshness {
-        let status = self.projection.status();
-        ProjectionFreshness {
-            state_epoch: Some(status.state_epoch.to_string()),
-            host_revision: Some(status.host_revision.get()),
-            observed_at: MessageField::some(now()),
-            resyncing: Some(status.state != ProjectionState::Live),
-        }
-    }
-
-    fn validate_context(
+    fn idempotency_key(
         &self,
-        context: &MessageField<RequestContext, buffa::Inline<RequestContext>>,
-    ) -> Result<(), ServiceFault> {
-        let Some(context) = context.as_option() else {
-            return Ok(());
+        caller_key: Option<&str>,
+        command: &impl Serialize,
+    ) -> Result<Option<String>, ServiceFault> {
+        let Some(caller_key) = caller_key.filter(|value| !value.is_empty()) else {
+            return Ok(None);
         };
+        // Hash the effective Rex operation, independent of protobuf field order and request context.
+        let mut operation = params::to_json(command).map_err(fault::rex_fault)?;
+        operation.sort_all_objects();
+        let canonical = serde_json::to_vec(&(
+            self.principal.kind().as_str(),
+            self.principal.id().as_str(),
+            self.method.as_str(),
+            caller_key,
+            operation,
+        ))
+        .map_err(|_| fault::host_internal(Vec::new()))?;
+        Ok(Some(format!("rex-nats:{}", hex::encode(Sha256::digest(canonical)))))
+    }
+
+    fn host_id<'a>(&'a self, status: &'a ProjectionStatus) -> &'a str {
+        status
+            .identity
+            .as_ref()
+            .map_or(self.config.rex_host_id.as_str(), |identity| identity.host_id.as_str())
+    }
+
+    fn validate_context(&self, context: &RequestContext, status: &ProjectionStatus) -> Result<(), ServiceFault> {
         if let Some(host_id) = context.host_id.as_deref().filter(|value| !value.is_empty())
-            && host_id != self.config.rex_host_id
+            && host_id != self.host_id(status)
             && host_id != self.config.host_alias.as_str()
         {
             return Err(fault::fault(
@@ -783,13 +768,19 @@ impl RexHandler {
                 [],
             ));
         }
-        if let Some(state_epoch) = context.state_epoch.as_deref().filter(|value| !value.is_empty())
-            && state_epoch != self.projection.state_epoch().as_str()
-        {
-            return Err(projection_fault(ProjectionError::StateEpochMismatch));
-        }
-        Ok(())
+        check_epoch(Some(context), &status.state_epoch)
     }
+}
+
+fn check_epoch(context: Option<&RequestContext>, actual: &StateEpoch) -> Result<(), ServiceFault> {
+    if let Some(state_epoch) = context
+        .and_then(|value| value.state_epoch.as_deref())
+        .filter(|value| !value.is_empty())
+        && state_epoch != actual.as_str()
+    {
+        return Err(projection_fault(ProjectionError::StateEpochMismatch));
+    }
+    Ok(())
 }
 
 fn snapshot_freshness(page: &SnapshotPage) -> ProjectionFreshness {

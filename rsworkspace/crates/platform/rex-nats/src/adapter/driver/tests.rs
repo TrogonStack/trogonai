@@ -15,7 +15,7 @@ use crate::events::{EventContext, EventNormalizer, key_part};
 use crate::projection::{InMemoryProjection, ProjectionState, SnapshotRequest, StateEpoch};
 use crate::rex_client::{Reconnect, ReconnectSignal, RexEventStream, RexReply, RexRequest};
 use crate::signals::SignalError;
-use crate::subjects::SessionKey;
+use crate::subjects::{EventKind, SessionKey};
 
 const BOUND: Duration = Duration::from_secs(5);
 const SESSION_ID: &str = "session:8f4c6d4e-2d0f-4b0d-9a1b-6e4df3ef6d01";
@@ -33,6 +33,9 @@ struct FakeRex {
     calls: Mutex<Vec<String>>,
     reply_seq: AtomicU64,
     connection: Mutex<RexConnection>,
+    generation: AtomicU64,
+    observed_generation: AtomicU64,
+    reconnect_on_subscribe: AtomicBool,
 }
 
 impl FakeRex {
@@ -54,6 +57,9 @@ impl FakeRex {
             calls: Mutex::new(Vec::new()),
             reply_seq: AtomicU64::new(0),
             connection: Mutex::new(connection()),
+            generation: AtomicU64::new(1),
+            observed_generation: AtomicU64::new(0),
+            reconnect_on_subscribe: AtomicBool::new(false),
         });
         rex.set_sessions(&[SESSION_ID]);
         rex
@@ -103,6 +109,7 @@ impl FakeRex {
     }
 
     fn reconnect(&self, generation: u64) {
+        self.generation.store(generation, Ordering::SeqCst);
         let _ = self.reconnects.send(Reconnect {
             generation,
             reason: "connection reset".to_owned(),
@@ -130,6 +137,13 @@ impl RexClient for FakeRex {
             .lock()
             .expect("calls")
             .push(request.method.as_str().to_owned());
+        if request.method.as_str() == "server.version" {
+            let generation = self.generation.load(Ordering::SeqCst);
+            return Ok(RexReply {
+                seq: self.reply_seq.load(Ordering::SeqCst),
+                payload: json!({"rex_version": format!("1.0.{generation}"), "api_revision": 33}),
+            });
+        }
         if request.method.as_str() == "session.list" && self.pause_list.swap(false, Ordering::SeqCst) {
             self.resume.notified().await;
         }
@@ -142,6 +156,10 @@ impl RexClient for FakeRex {
 
     async fn subscribe_events(&self) -> Result<RexEventStream, RexClientError> {
         let receiver = self.events.subscribe();
+        if self.reconnect_on_subscribe.swap(false, Ordering::SeqCst) {
+            self.send_error(RexClientError::Connect("subscription race".to_owned()));
+            self.reconnect(2);
+        }
         Ok(Box::pin(stream::unfold(
             (receiver, self.received.clone()),
             |(mut receiver, received)| async move {
@@ -175,6 +193,12 @@ impl RexClient for FakeRex {
     fn connection(&self) -> Option<RexConnection> {
         Some(self.connection.lock().expect("connection").clone())
     }
+
+    fn connection_generation(&self) -> Option<u64> {
+        let generation = self.generation.load(Ordering::SeqCst);
+        self.observed_generation.store(generation, Ordering::SeqCst);
+        Some(generation)
+    }
 }
 
 #[derive(Clone, Default)]
@@ -182,9 +206,15 @@ struct FakeSink {
     events: Arc<Mutex<Vec<NormalizedEvent>>>,
     next_sequence: Arc<AtomicU64>,
     fail: Arc<AtomicBool>,
+    pause_ack: Arc<Mutex<Option<EventKind>>>,
+    release_ack: Arc<tokio::sync::Notify>,
 }
 
 impl FakeSink {
+    fn pause(&self, kind: EventKind) {
+        *self.pause_ack.lock().expect("pause") = Some(kind);
+    }
+
     fn events(&self) -> Vec<NormalizedEvent> {
         self.events.lock().expect("sink").clone()
     }
@@ -205,9 +235,16 @@ impl EventSink for FakeSink {
         if self.fail.load(Ordering::SeqCst) {
             return Err(EventSinkError::AckTimeout);
         }
-        let mut events = self.events.lock().expect("sink");
+        let pause = self
+            .pause_ack
+            .lock()
+            .expect("pause")
+            .take_if(|kind| *kind == event.subject.event());
         let stream_sequence = self.next_sequence.fetch_add(1, Ordering::SeqCst) + 1;
-        events.push(event);
+        self.events.lock().expect("sink").push(event);
+        if pause.is_some() {
+            self.release_ack.notified().await;
+        }
         Ok(PublishReceipt {
             stream_sequence,
             duplicate: false,
@@ -902,5 +939,173 @@ async fn review_rebuild_skips_a_terminal_that_vanished_during_the_read() {
             .iter()
             .any(|event| event.subject.event() == crate::subjects::EventKind::BlockCreated)
     );
+    running.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round2_malformed_inventory_fails_the_entire_read() {
+    use crate::projection::StateSource;
+    for (method, invalid) in [
+        ("session.list", json!({})),
+        ("session.list", json!({"sessions":[{}]})),
+        ("session.view", json!({"session_id":SESSION_ID,"windows":[]})),
+        (
+            "session.view",
+            json!({"session_id":SESSION_ID,"revision":1,"windows":{}}),
+        ),
+        (
+            "session.view",
+            json!({"session_id":SESSION_ID,"revision":1,"windows":[{}]}),
+        ),
+        ("session.list_blocks", json!({"blocks":false})),
+        ("session.list_blocks", json!({"blocks":[{}]})),
+    ] {
+        let rex = FakeRex::new();
+        rex.set_handler(move |request| match request.method.as_str() {
+            name if name == method => Ok(invalid.clone()),
+            "session.list" => Ok(json!({"sessions":[{"session_id":SESSION_ID}]})),
+            "session.view" => Ok(view_payload(SESSION_ID, 1)),
+            "session.list_blocks" => Ok(json!({"blocks":[]})),
+            "server.version" => Ok(json!({"version":"1.0.0","api_revision":31})),
+            _ => Err(not_found()),
+        });
+        let source = RexClientStateSource::new(rex, connection(), "1.0.0", 31);
+        assert!(
+            source.read_state().await.is_err(),
+            "{method} must fail on malformed inventory"
+        );
+    }
+}
+
+#[tokio::test]
+async fn round2_reconnect_during_subscription_is_observed() {
+    let rex = FakeRex::new();
+    rex.reconnect_on_subscribe.store(true, Ordering::SeqCst);
+    let sink = Arc::new(FakeSink::default());
+    let running = start(rex, sink.clone());
+    running.wait_live().await;
+    assert_eq!(reset_reasons(&sink), ["rex_reconnect"]);
+    running.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round2_reconnect_refreshes_the_server_release() {
+    let rex = FakeRex::new();
+    let sink = Arc::new(FakeSink::default());
+    let running = start(rex.clone(), sink.clone());
+    running.wait_live().await;
+    rex.reconnect(2);
+    running
+        .wait_until("replacement generation", |p| {
+            p.state() == ProjectionState::Live && sink.count("adapter.started") == 2
+        })
+        .await;
+    let versions: Vec<_> = sink
+        .events()
+        .into_iter()
+        .filter_map(|event| match event.envelope.data {
+            Some(trogonai_proto::rex::v1::event_envelope::Data::AdapterStarted(started)) => started.rex_version,
+            _ => None,
+        })
+        .collect();
+    assert_eq!(versions, ["1.0.1", "1.0.2"]);
+    running.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round2_stale_read_is_rejected_before_publishing_reset() {
+    let (rex, sink, running) = paused_rebuild().await;
+    rex.generation.store(2, Ordering::SeqCst);
+    rex.resume.notify_one();
+    running
+        .wait_until("generation change before notification", |_| {
+            rex.observed_generation.load(Ordering::SeqCst) == 2
+        })
+        .await;
+    assert!(sink.events().is_empty());
+    assert_ne!(running.projection.state(), ProjectionState::Live);
+    rex.reconnect(2);
+    running.wait_live().await;
+    assert_eq!(reset_reasons(&sink), ["rex_reconnect"]);
+    running.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round2_reset_ack_from_superseded_generation_cannot_publish_baseline() {
+    let rex = FakeRex::new();
+    let sink = Arc::new(FakeSink::default());
+    sink.pause(EventKind::AdapterStateReset);
+    let running = start(rex.clone(), sink.clone());
+    running
+        .wait_until("unacknowledged reset", |_| sink.count("adapter.state_reset") == 1)
+        .await;
+    rex.generation.store(2, Ordering::SeqCst);
+    sink.release_ack.notify_one();
+    running
+        .wait_until("generation change after reset", |_| {
+            rex.observed_generation.load(Ordering::SeqCst) == 2
+        })
+        .await;
+    assert_eq!(sink.events().len(), 1);
+    assert!(running.projection.session_ids().is_empty());
+    running.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round2_reconnect_during_started_ack_keeps_old_epoch_unavailable() {
+    let rex = FakeRex::new();
+    let sink = Arc::new(FakeSink::default());
+    sink.pause(EventKind::AdapterStarted);
+    let running = start(rex.clone(), sink.clone());
+    running
+        .wait_until("unacknowledged started", |_| sink.count("adapter.started") == 1)
+        .await;
+    let old = running.projection.state_epoch();
+    assert_ne!(running.projection.state(), ProjectionState::Live);
+    rex.reconnect(2);
+    running
+        .wait_until("replacement live without an old ack", |p| {
+            p.state() == ProjectionState::Live && p.state_epoch() != old
+        })
+        .await;
+    let started: Vec<_> = sink
+        .events()
+        .into_iter()
+        .filter(|event| event.subject.event() == EventKind::AdapterStarted)
+        .map(|event| event.envelope.state_epoch.expect("epoch"))
+        .collect();
+    assert_eq!(started, [old.to_string(), running.projection.state_epoch().to_string()]);
+    running.stop().await.expect("stop");
+}
+
+async fn paused_catch_up() -> (Arc<FakeRex>, Arc<FakeSink>, Running) {
+    let (rex, sink, running) = paused_rebuild().await;
+    sink.pause(EventKind::SessionDestroyed);
+    rex.send(1, session_destroyed(SESSION_ID));
+    running
+        .wait_until("queued destroy", |_| rex.received.load(Ordering::SeqCst) == 1)
+        .await;
+    rex.resume.notify_one();
+    running
+        .wait_until("unacknowledged destroy", |_| sink.count("destroyed") == 1)
+        .await;
+    (rex, sink, running)
+}
+
+#[tokio::test]
+async fn round2_shutdown_interrupts_queued_catch_up() {
+    let (_rex, sink, running) = paused_catch_up().await;
+    running.stop().await.expect("stop");
+    assert_eq!(sink.count("adapter.started"), 0);
+}
+
+#[tokio::test]
+async fn round2_reconnect_interrupts_queued_catch_up() {
+    let (rex, sink, running) = paused_catch_up().await;
+    rex.reconnect(2);
+    running.wait_live().await;
+    assert_eq!(reset_reasons(&sink), ["adapter_start", "rex_reconnect"]);
+    assert_eq!(sink.count("adapter.started"), 1);
+    assert_eq!(running.projection.session_ids(), [SESSION_ID]);
     running.stop().await.expect("stop");
 }

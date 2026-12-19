@@ -510,3 +510,32 @@ async fn active_window_cleared_publishes_nothing() {
 
     assert!(events.is_empty());
 }
+
+#[test]
+fn round2_pre_epoch_timestamp_has_nonnegative_nanos() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let fraction = timestamp_from_system_time(UNIX_EPOCH - Duration::from_nanos(1));
+    assert_eq!((fraction.seconds, fraction.nanos), (-1, 999_999_999));
+    let whole = timestamp_from_system_time(UNIX_EPOCH - Duration::from_secs(1));
+    assert_eq!((whole.seconds, whole.nanos), (-1, 0));
+}
+
+#[tokio::test]
+async fn round2_view_revision_tracks_the_enriched_view() {
+    let notice = raw(
+        14,
+        json!({
+            "type":"session_event", "payload":{"session_id":SESSION_ID,
+            "event":{"type":"session_view_changed","payload":{"revision":9}}}
+        }),
+    );
+    let enrichment = FakeEnrichment {
+        view: Some(view(10, "new")),
+        block: None,
+    };
+    let events = normalizer()
+        .normalize(&notice, &HeldState::default(), &enrichment)
+        .await
+        .expect("normalize");
+    assert_eq!(events[0].envelope.session_revision, Some(10));
+}
