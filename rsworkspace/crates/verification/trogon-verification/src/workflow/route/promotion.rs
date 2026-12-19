@@ -1,17 +1,8 @@
+use super::constants::REQUIRED;
 use super::*;
 use crate::wire::command::Action;
 use std::{collections::BTreeMap, io::Write, path::PathBuf};
 use trogon_std::env::{ReadEnv, SystemEnv};
-
-const REQUIRED: [&str; 7] = [
-    "scheduler-proof",
-    "journal-source-proof",
-    "decider-store",
-    "scheduler-journal",
-    "journal-tlc",
-    "journal-lean",
-    "hydro",
-];
 
 #[derive(clap::Args)]
 pub struct Prepare {
