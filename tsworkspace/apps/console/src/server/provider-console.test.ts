@@ -119,14 +119,21 @@ it('forwards the well-known authentication configuration without forwarding brow
     seen(req.method, req.url, req.headers.origin, req.headers.cookie, req.headers.authorization);
     res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"kind":"DashboardAuthentication"}');
   });
-  for (const path of ['/.well-known/trogonai-authentication', '/auth/config']) {
+  for (const path of ['/.well-known/trogonai-authentication?source=console', '/auth/config?source=console']) {
     const reply = await call('GET', path, { cookie: 'session=private' });
     expect(reply.status).toBe(200);
     expect(reply.text).toBe('{"kind":"DashboardAuthentication"}');
     expect(reply.headers['content-type']).toBe('application/json');
   }
-  expect(seen).toHaveBeenNthCalledWith(1, 'GET', '/.well-known/trogonai-authentication', undefined, undefined, undefined);
-  expect(seen).toHaveBeenNthCalledWith(2, 'GET', '/auth/config', undefined, undefined, undefined);
+  expect(seen).toHaveBeenNthCalledWith(
+    1,
+    'GET',
+    '/.well-known/trogonai-authentication?source=console',
+    undefined,
+    undefined,
+    undefined,
+  );
+  expect(seen).toHaveBeenNthCalledWith(2, 'GET', '/auth/config?source=console', undefined, undefined, undefined);
 });
 
 it('preserves manual callback completion, account forms and Connect request bodies', async () => {

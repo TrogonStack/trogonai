@@ -204,7 +204,7 @@ pub enum ValidationError {
     TrustedProxyRequiresExternalSession,
     #[error("only one trusted-proxy method is supported")]
     MultipleTrustedProxies,
-    #[error("issuer must be an HTTPS URL or an HTTP loopback URL without credentials, query, or fragment")]
+    #[error("issuer must be an HTTPS URL without credentials, query, or fragment")]
     Issuer,
     #[error("clientId must not be blank or contain whitespace or control characters")]
     ClientId,
@@ -439,12 +439,7 @@ fn validate_public_origin(raw: &str) -> Result<(), ValidationError> {
 
 fn validate_issuer(raw: &str) -> Result<(), ValidationError> {
     let url = Url::parse(raw).map_err(|_| ValidationError::Issuer)?;
-    let loopback = matches!(
-        url.host(),
-        Some(url::Host::Domain(host)) if host == "localhost"
-    ) || matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback())
-        || matches!(url.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback());
-    if !(url.scheme() == "https" || (url.scheme() == "http" && loopback))
+    if url.scheme() != "https"
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
@@ -625,6 +620,16 @@ mod tests {
             spec.callback_path = "/auth/../callback".to_owned();
         }
         assert_eq!(auth.validate(), Err(ValidationError::CallbackPath));
+    }
+
+    #[test]
+    fn rejects_http_loopback_issuer() {
+        let mut auth = gateway_auth(vec![oidc()]);
+        let AuthenticationMechanism::Oidc(spec) = &mut auth.spec.methods[0].mechanism else {
+            panic!("expected oidc")
+        };
+        spec.issuer = "http://127.0.0.1:8080".to_owned();
+        assert_eq!(auth.validate(), Err(ValidationError::Issuer));
     }
 
     #[test]
