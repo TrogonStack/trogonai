@@ -341,13 +341,13 @@ pub enum StoreError {
 /// is [`StoreError::Corrupt`] rather than a directory the runtime writes more into.
 ///
 /// Opening the store makes nothing: a session that never fetches anything has no
-/// `artifacts/` directory. The first write makes the directories and syncs each
-/// into its parent before the file that depends on them is written.
+/// `artifacts/` directory. The first write makes whatever is missing and syncs each
+/// directory into its parent before the file that depends on them is written.
 pub struct Store {
     session_dir: PrivateStore,
     dir: Option<PrivateStore>,
-    /// A directory creation that did not finish, so its names may not be durable yet.
-    creation_interrupted: bool,
+    /// Whether this store has synced the directory names its writes depend on.
+    names_durable: bool,
     display_dir: String,
     quota: Quota,
 }
@@ -382,7 +382,7 @@ impl Store {
         let mut store = Self {
             session_dir: session_dir.clone(),
             dir: Self::existing_dir(session_dir).await?,
-            creation_interrupted: false,
+            names_durable: false,
             display_dir: format!("{}/{RELATIVE_DIR}", session_path.trim_end_matches('/')),
             quota: Quota::new(limits),
         };
@@ -403,27 +403,24 @@ impl Store {
             .await?)
     }
 
-    /// The directory a write is about to land in, made and synced into its parent if it is not there yet.
+    /// The directory a write is about to land in, made if missing and synced into its parents.
     ///
-    /// A creation that failed part way left a directory whose name may not have reached storage, and
-    /// asking for it again finds the directory there and does not sync it. So the retry syncs both
-    /// parents itself: a write is never acknowledged on top of a directory nobody confirmed.
-    async fn writable_dir(&mut self) -> Result<&PrivateStore, StoreError> {
-        if let Some(dir) = self.dir.take() {
-            return Ok(self.dir.insert(dir));
+    /// Finding a directory there does not say its name reached storage: a creation that failed, or a
+    /// process that died, between making it and syncing it leaves one that looks complete. So the
+    /// first write through a store syncs both parents whatever it found.
+    async fn writable_dir(&mut self) -> Result<PrivateStore, StoreError> {
+        if let Some(dir) = self.dir.as_ref().filter(|_| self.names_durable) {
+            return Ok(dir.clone());
         }
-        let retrying = std::mem::replace(&mut self.creation_interrupted, true);
         let artifacts = self
             .session_dir
             .child(&crate::own_names::fixed_leaf("artifacts"))
             .await?;
         let dir = artifacts.child(&crate::own_names::fixed_leaf("web-fetch")).await?;
-        if retrying {
-            self.session_dir.sync().await?;
-            artifacts.sync().await?;
-        }
-        self.creation_interrupted = false;
-        Ok(self.dir.insert(dir))
+        self.session_dir.sync().await?;
+        artifacts.sync().await?;
+        self.names_durable = true;
+        Ok(self.dir.insert(dir).clone())
     }
 
     /// What this store is called where two stores have to be told apart.

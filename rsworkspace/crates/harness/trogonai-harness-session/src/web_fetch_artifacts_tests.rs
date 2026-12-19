@@ -267,6 +267,71 @@ fn a_fetch_whose_directory_could_not_be_synced_gives_its_room_back_and_is_retrie
 }
 
 #[test]
+fn a_directory_a_crashed_creation_left_is_synced_into_its_parents_before_the_first_write() {
+    let (dir, session_dir) = session();
+    let artifacts = dir.put_isolated_dir("artifacts", Mode::PRIVATE_DIR);
+    artifacts.put_dir("web-fetch", Mode::PRIVATE_DIR);
+    let mut store = opened(&session_dir);
+    let clock = FixedClock::new();
+    let entropy = FixedEntropy::repeating([0xab, 0x07]);
+
+    block_on(store.write(&clock, &entropy, "application/pdf", b"bytes")).expect("a write");
+
+    assert_eq!(dir.faults().dir_syncs(), 1, "the name `artifacts` is synced");
+    assert_eq!(
+        artifacts.faults().dir_syncs(),
+        2,
+        "the name `web-fetch` is synced, then the file's own name"
+    );
+
+    block_on(store.write(&clock, &entropy, "application/pdf", b"more")).expect("a second write");
+    assert_eq!(dir.faults().dir_syncs(), 1, "the parents are synced once");
+    assert_eq!(artifacts.faults().dir_syncs(), 3);
+}
+
+#[test]
+fn a_crash_that_left_only_the_parent_directory_still_has_its_name_synced() {
+    let (dir, session_dir) = session();
+    dir.put_isolated_dir("artifacts", Mode::PRIVATE_DIR);
+    let mut store = opened(&session_dir);
+    let clock = FixedClock::new();
+    let entropy = FixedEntropy::repeating([0xab, 0x07]);
+
+    block_on(store.write(&clock, &entropy, "application/pdf", b"bytes")).expect("a write");
+
+    assert_eq!(dir.faults().dir_syncs(), 1, "the name `artifacts` is synced");
+}
+
+#[test]
+fn a_reopened_store_that_cannot_sync_refuses_the_write_and_keeps_what_it_holds() {
+    let (dir, session_dir) = session();
+    let store_dir = seeded(&dir);
+    store_dir.put_file("artifact-1-aa.pdf", b"four".to_vec(), Mode::PRIVATE_FILE);
+    let mut store = opened(&session_dir);
+    let clock = FixedClock::new();
+    let entropy = FixedEntropy::repeating([0xab, 0x07]);
+
+    dir.faults().fail_dir_sync_at(1);
+    let failure = block_on(store.write(&clock, &entropy, "application/pdf", b"bytes"))
+        .expect_err("a directory nobody could sync takes no write");
+
+    assert!(matches!(failure, StoreError::Durable(_)));
+    assert_eq!(
+        store_dir.names(),
+        vec!["artifact-1-aa.pdf".to_owned()],
+        "nothing is written"
+    );
+    assert_eq!(store.quota().file_count(), 1);
+    assert_eq!(store.quota().used_bytes(), 4);
+    let held = ArtifactHandle::parse("artifact-1-aa.pdf").expect("a handle");
+    assert_eq!(
+        block_on(store.read(&held, 16)).expect("what was already there"),
+        b"four"
+    );
+    block_on(store.write(&clock, &entropy, "application/pdf", b"bytes")).expect("the retry goes through");
+}
+
+#[test]
 fn a_handle_names_a_file_in_this_directory_and_nothing_else() {
     let handle = ArtifactHandle::parse("artifact-17-0011aabb.pdf").expect("a handle");
     assert_eq!(handle.as_str(), "artifact-17-0011aabb.pdf");
