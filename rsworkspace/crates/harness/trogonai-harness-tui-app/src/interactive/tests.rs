@@ -2049,7 +2049,7 @@ fn interactive_startup_discovers_skills_and_a_dollar_menu_shows_a_non_zero_count
 
     let mut discovered = discover_interactive_skill_runtime(
         &environment,
-        &files,
+        SkillHost::new(&files, Some(&files)),
         std::path::Path::new("/home/ada/workspace"),
         &tracer,
         &trogonai_harness_skills::SymlinkAuthorities::default(),

@@ -6209,17 +6209,19 @@ fn a_skill_call_is_dispatched_loaded_and_reported_in_the_final_json() {
             trogonai_harness_skills::ROOT_POLICY,
         )))
         .expect("an empty registry has no name to collide with");
+    let skill_files = Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new().with_bytes(
+        "/tmp/trogonai-test/.trogonai-agent/skills/reviewer/SKILL.md",
+        b"---\nname: reviewer\ndescription: Reviews changes.\n---\n\nReview the diff.\n" as &[u8],
+    ));
     deps.host = trogonai_harness_host::Host::builder(
         trogonai_harness_host::Capabilities::current(),
         Arc::new(trogonai_harness_host::memory::FixedClock::new()) as Arc<dyn Clock>,
-        Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new().with_bytes(
-            "/tmp/trogonai-test/.trogonai-agent/skills/reviewer/SKILL.md",
-            b"---\nname: reviewer\ndescription: Reviews changes.\n---\n\nReview the diff.\n" as &[u8],
-        )) as Arc<dyn trogonai_harness_host::fs::FileSystem>,
+        Arc::clone(&skill_files) as Arc<dyn trogonai_harness_host::fs::FileSystem>,
         Arc::new(trogonai_harness_host::memory::OfflineTransport) as Arc<dyn trogonai_harness_host::HttpTransport>,
         Arc::new(trogonai_harness_host::secrets::NoSecretStore) as Arc<dyn trogonai_harness_host::secrets::SecretStore>,
         Arc::new(trogonai_harness_host::secrets::NoUrlOpener) as Arc<dyn trogonai_harness_host::secrets::UrlOpener>,
     )
+    .with_directories(skill_files)
     .build();
     let (write_stdout, stdout) = capturing_write();
     let (write_stderr, _stderr) = capturing_write();
@@ -6351,17 +6353,19 @@ fn two_skill_calls_one_real_and_one_impossible_are_told_apart_in_the_final_json(
             trogonai_harness_skills::ROOT_POLICY,
         )))
         .expect("an empty registry has no name to collide with");
+    let skill_files = Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new().with_bytes(
+        "/tmp/trogonai-test/.trogonai-agent/skills/reviewer/SKILL.md",
+        b"---\nname: reviewer\ndescription: Reviews changes.\n---\n\nReview the diff.\n" as &[u8],
+    ));
     deps.host = trogonai_harness_host::Host::builder(
         trogonai_harness_host::Capabilities::current(),
         Arc::new(trogonai_harness_host::memory::FixedClock::new()) as Arc<dyn Clock>,
-        Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new().with_bytes(
-            "/tmp/trogonai-test/.trogonai-agent/skills/reviewer/SKILL.md",
-            b"---\nname: reviewer\ndescription: Reviews changes.\n---\n\nReview the diff.\n" as &[u8],
-        )) as Arc<dyn trogonai_harness_host::fs::FileSystem>,
+        Arc::clone(&skill_files) as Arc<dyn trogonai_harness_host::fs::FileSystem>,
         Arc::new(trogonai_harness_host::memory::OfflineTransport) as Arc<dyn trogonai_harness_host::HttpTransport>,
         Arc::new(trogonai_harness_host::secrets::NoSecretStore) as Arc<dyn trogonai_harness_host::secrets::SecretStore>,
         Arc::new(trogonai_harness_host::secrets::NoUrlOpener) as Arc<dyn trogonai_harness_host::secrets::UrlOpener>,
     )
+    .with_directories(skill_files)
     .build();
     let (write_stdout, stdout) = capturing_write();
     let (write_stderr, _stderr) = capturing_write();
@@ -6485,6 +6489,7 @@ fn a_skill_call_reaches_tool_calls_through_the_real_unsubstituted_turn_loop() {
         Arc::new(trogonai_harness_host::secrets::NoSecretStore) as Arc<dyn trogonai_harness_host::secrets::SecretStore>,
         Arc::new(trogonai_harness_host::secrets::NoUrlOpener) as Arc<dyn trogonai_harness_host::secrets::UrlOpener>,
     )
+    .with_directories(Arc::clone(&skill_files) as Arc<dyn trogonai_harness_host::DirectoryTree>)
     .build();
     // The seam the two direct-dispatch skill tests above never touch,
     // because they call `ToolExecutor::execute` by hand instead of
@@ -6513,7 +6518,7 @@ fn a_skill_call_reaches_tool_calls_through_the_real_unsubstituted_turn_loop() {
             let environment = trogonai_harness_host::MapEnvironment::new().with("HOME", "/tmp/trogonai-test");
             trogonai_harness_agent::startup_skills::load_skills(
                 &environment,
-                files.as_ref(),
+                SkillHost::new(files.as_ref(), Some(files.as_ref())),
                 &root,
                 &trogonai_harness_skills::ROOT_POLICY,
                 &authorities,

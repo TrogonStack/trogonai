@@ -15,7 +15,9 @@
 //! Every kind is read without following a link, so a name that is a link is a
 //! link here and not the directory it leads to. That is what makes the read
 //! authority mean anything: a link is followed only where an ancestor of the
-//! root said it may be, and only as far as that ancestor.
+//! root said it may be, and only as far as that ancestor. Names only decide
+//! which directory a skill is in: the `SKILL.md` inside is judged again once it
+//! is open, so a link swapped in meanwhile is not followed either.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -25,12 +27,13 @@ use trogonai_harness_types::FileKind;
 
 use crate::authority::{SymlinkAuthorities, canonical_path_has_read_authority};
 use crate::contract::{
-    InvalidMetadataCause, MetadataPrefixError, RootPolicy, SkillMetadataResult, parse_skill_file, read_metadata_prefix,
-    resolve_metadata,
+    InvalidMetadataCause, MetadataPrefixError, RootPolicy, SkillMetadataResult, parse_skill_file,
+    read_opened_metadata_prefix, resolve_metadata,
 };
 use crate::diagnostic::{SKILL_FILE_NAME, SkillDiagnostic, SkillDiagnosticCause, SkillDiagnosticScope};
 use crate::roots::{SkillRoot, visible_skill_roots_within};
 use crate::skill::{Skill, SkillName};
+use crate::skill_host::{OpenedSkillFile, SkillDirectory, SkillHost};
 
 /// Everything one walk over the visible roots found, and everything it lost.
 ///
@@ -51,14 +54,14 @@ pub struct SkillDiscovery {
 /// wants to know where discovery would look without touching the filesystem
 /// asks that function directly.
 pub async fn load_visible_skills(
-    files: &dyn FileSystem,
+    host: SkillHost<'_>,
     workspace_root: Option<&Path>,
     home: Option<&Path>,
     managed_skills_dir: &Path,
     policy: &RootPolicy<'_>,
 ) -> SkillDiscovery {
     load_visible_skills_with_authorities(
-        files,
+        host,
         workspace_root,
         home,
         managed_skills_dir,
@@ -70,7 +73,7 @@ pub async fn load_visible_skills(
 
 /// Reads every visible root, letting linked skills also resolve into `authorities`.
 pub async fn load_visible_skills_with_authorities(
-    files: &dyn FileSystem,
+    host: SkillHost<'_>,
     workspace_root: Option<&Path>,
     home: Option<&Path>,
     managed_skills_dir: &Path,
@@ -80,7 +83,7 @@ pub async fn load_visible_skills_with_authorities(
     let mut discovery = SkillDiscovery::default();
     let mut canonical_skill_paths = CanonicalSkillPaths::default();
     let project_boundary = match workspace_root {
-        Some(workspace_root) => project_boundary(files, workspace_root, home).await,
+        Some(workspace_root) => project_boundary(host.files(), workspace_root, home).await,
         None => None,
     };
     for root in visible_skill_roots_within(
@@ -90,7 +93,7 @@ pub async fn load_visible_skills_with_authorities(
         policy,
         project_boundary.as_deref(),
     ) {
-        append_skills_from_root(files, authorities, &mut discovery, &mut canonical_skill_paths, &root).await;
+        append_skills_from_root(host, authorities, &mut discovery, &mut canonical_skill_paths, &root).await;
     }
     discovery
 }
@@ -124,11 +127,8 @@ struct CanonicalSkillPaths {
 
 impl CanonicalSkillPaths {
     /// Remembers a candidate's canonical directory, or says it was seen already.
-    async fn remember(&mut self, files: &dyn FileSystem, logical_path: &Path) -> bool {
-        match files.canonicalize(logical_path).await {
-            Ok(canonical) => self.paths.insert(canonical),
-            Err(_) => true,
-        }
+    fn remember(&mut self, directory: &SkillDirectory) -> bool {
+        self.paths.insert(directory.real().to_path_buf())
     }
 }
 
@@ -159,13 +159,22 @@ fn refusal_for(error: &FsError) -> Refusal {
     }
 }
 
+/// An entry of a root that may be a skill's directory.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ListedCandidate {
+    name: String,
+    /// Whether the entry was a link when the root was listed.
+    linked: bool,
+}
+
 async fn append_skills_from_root(
-    files: &dyn FileSystem,
+    host: SkillHost<'_>,
     authorities: &SymlinkAuthorities,
     discovery: &mut SkillDiscovery,
     canonical_skill_paths: &mut CanonicalSkillPaths,
     root: &SkillRoot,
 ) {
+    let files = host.files();
     let listing = match root_directory(files, authorities, root).await {
         Ok(listing) => listing,
         Err(Refusal::Absent) => return,
@@ -180,7 +189,7 @@ async fn append_skills_from_root(
         }
     };
 
-    let Ok(entries) = files.read_dir(&listing).await else {
+    let Ok(entries) = files.read_dir(listing.path()).await else {
         discovery.diagnostics.push(SkillDiagnostic::new(
             root.path.clone(),
             root.source,
@@ -190,7 +199,7 @@ async fn append_skills_from_root(
         return;
     };
 
-    let mut candidates: Vec<(String, bool)> = Vec::new();
+    let mut candidates = Vec::new();
     for entry in entries {
         let Some(name) = entry.file_name().and_then(|name| name.to_str()) else {
             continue;
@@ -204,19 +213,22 @@ async fn append_skills_from_root(
         if identity.kind != FileKind::Directory && !(linked && root.read_authority.is_some()) {
             continue;
         }
-        candidates.push((name.to_owned(), linked));
+        candidates.push(ListedCandidate {
+            name: name.to_owned(),
+            linked,
+        });
     }
     candidates.sort();
 
-    for (name, linked) in candidates {
+    for candidate in &candidates {
         append_skill_candidate(
-            files,
+            host,
             authorities,
             discovery,
             canonical_skill_paths,
             root,
-            &name,
-            linked,
+            &listing,
+            candidate,
         )
         .await;
     }
@@ -232,36 +244,67 @@ async fn root_directory(
     files: &dyn FileSystem,
     authorities: &SymlinkAuthorities,
     root: &SkillRoot,
-) -> Result<PathBuf, Refusal> {
-    let path = match &root.read_authority {
-        Some(authority) => {
-            let canonical = files
-                .canonicalize(&root.path)
-                .await
-                .map_err(|error| refusal_for(&error))?;
-            if !canonical_path_has_read_authority(authorities, authority, &canonical) {
-                return Err(Refusal::Unreadable);
-            }
-            canonical
-        }
-        None => root.path.clone(),
-    };
+) -> Result<SkillDirectory, Refusal> {
+    match &root.read_authority {
+        Some(authority) => authorized_directory(files, authorities, authority, &root.path).await,
+        None => unlinked_root(files, &root.path).await,
+    }
+}
 
-    directory_at(files, &path).await
+/// The directory `path` resolves to, when it stays within `read_authority`.
+async fn authorized_directory(
+    files: &dyn FileSystem,
+    authorities: &SymlinkAuthorities,
+    read_authority: &Path,
+    path: &Path,
+) -> Result<SkillDirectory, Refusal> {
+    let canonical = files.canonicalize(path).await.map_err(|error| refusal_for(&error))?;
+    if !canonical_path_has_read_authority(authorities, read_authority, &canonical) {
+        return Err(Refusal::Unreadable);
+    }
+    directory_at(files, &canonical).await?;
+    Ok(SkillDirectory::resolved(canonical))
+}
+
+/// A root with no read authority, which is read exactly where it was named.
+///
+/// Links above it are whoever named it's own business; a link in its place is not.
+async fn unlinked_root(files: &dyn FileSystem, path: &Path) -> Result<SkillDirectory, Refusal> {
+    let parent = path.parent().ok_or(Refusal::Unreadable)?;
+    let real_parent = files.canonicalize(parent).await.map_err(|error| refusal_for(&error))?;
+    unlinked_directory(files, path, &real_parent).await
+}
+
+/// The directory at `path`, when it is no link and really is in `real_parent`.
+///
+/// The second question catches a link put in its place after the first one.
+async fn unlinked_directory(
+    files: &dyn FileSystem,
+    path: &Path,
+    real_parent: &Path,
+) -> Result<SkillDirectory, Refusal> {
+    directory_at(files, path).await?;
+    let real = files.canonicalize(path).await.map_err(|error| refusal_for(&error))?;
+    if real.parent() != Some(real_parent) {
+        return Err(Refusal::Unreadable);
+    }
+    Ok(SkillDirectory::new(path.to_path_buf(), real))
 }
 
 async fn append_skill_candidate(
-    files: &dyn FileSystem,
+    host: SkillHost<'_>,
     authorities: &SymlinkAuthorities,
     discovery: &mut SkillDiscovery,
     canonical_skill_paths: &mut CanonicalSkillPaths,
     root: &SkillRoot,
-    name: &str,
-    linked: bool,
+    listing: &SkillDirectory,
+    candidate: &ListedCandidate,
 ) {
+    let ListedCandidate { name, linked } = candidate;
+    let files = host.files();
     let candidate_path = root.path.join(name);
 
-    let directory = match candidate_directory(files, authorities, root, &candidate_path, linked).await {
+    let directory = match candidate_directory(files, authorities, root, listing, &candidate_path, *linked).await {
         Ok(directory) => directory,
         Err(CandidateDirectoryError::Absent) => return,
         Err(CandidateDirectoryError::Unreadable) => {
@@ -277,8 +320,7 @@ async fn append_skill_candidate(
         }
     };
 
-    let skill_file = directory.join(SKILL_FILE_NAME);
-    match skill_file_entry(files, &skill_file).await {
+    match skill_file_entry(files, &directory).await {
         SkillFileEntry::Regular => {}
         SkillFileEntry::Absent => return,
         SkillFileEntry::NotRegular => {
@@ -286,9 +328,9 @@ async fn append_skill_candidate(
         }
     }
 
-    match inspect_skill_file(files, &skill_file, name).await {
+    match inspect_skill_file(host, &directory, name).await {
         Inspection::Valid { name, description } => {
-            if !canonical_skill_paths.remember(files, &candidate_path).await {
+            if !canonical_skill_paths.remember(&directory) {
                 return;
             }
             let skill = Skill::new(name, description, candidate_path, root.source);
@@ -332,11 +374,12 @@ async fn candidate_directory(
     files: &dyn FileSystem,
     authorities: &SymlinkAuthorities,
     root: &SkillRoot,
+    listing: &SkillDirectory,
     candidate_path: &Path,
     linked: bool,
-) -> Result<PathBuf, CandidateDirectoryError> {
+) -> Result<SkillDirectory, CandidateDirectoryError> {
     if !linked {
-        return directory_at(files, candidate_path)
+        return unlinked_directory(files, candidate_path, listing.real())
             .await
             .map_err(|refusal| match refusal {
                 Refusal::Absent => CandidateDirectoryError::Absent,
@@ -347,24 +390,9 @@ async fn candidate_directory(
     let Some(authority) = root.read_authority.as_ref() else {
         return Err(CandidateDirectoryError::Absent);
     };
-    linked_candidate_directory(files, authorities, authority, candidate_path)
+    authorized_directory(files, authorities, authority, candidate_path)
         .await
-        .ok_or(CandidateDirectoryError::LinkedUnavailable)
-}
-
-/// The directory a linked candidate resolves to, when it stays within
-/// `read_authority` and opens as a directory.
-async fn linked_candidate_directory(
-    files: &dyn FileSystem,
-    authorities: &SymlinkAuthorities,
-    read_authority: &Path,
-    candidate_path: &Path,
-) -> Option<PathBuf> {
-    let canonical = files.canonicalize(candidate_path).await.ok()?;
-    if !canonical_path_has_read_authority(authorities, read_authority, &canonical) {
-        return None;
-    }
-    directory_at(files, &canonical).await.ok()
+        .map_err(|_| CandidateDirectoryError::LinkedUnavailable)
 }
 
 /// Why discovery would skip the skill directory at `candidate_path`, reached
@@ -381,9 +409,9 @@ pub async fn linked_candidate_refusal(
     read_authority: &Path,
     candidate_path: &Path,
 ) -> Option<SkillDiagnosticCause> {
-    match linked_candidate_directory(files, authorities, read_authority, candidate_path).await {
-        Some(_) => None,
-        None => Some(SkillDiagnosticCause::LinkedCandidateUnavailable),
+    match authorized_directory(files, authorities, read_authority, candidate_path).await {
+        Ok(_) => None,
+        Err(_) => Some(SkillDiagnosticCause::LinkedCandidateUnavailable),
     }
 }
 
@@ -405,8 +433,8 @@ enum Inspection {
     Oversized,
 }
 
-/// Why discovery would skip the skill file at `path`, or `None` when it would
-/// load it.
+/// Why discovery would skip the skill file in `directory`, or `None` when it
+/// would load it.
 ///
 /// This is the verdict discovery itself reaches for one `SKILL.md` once its
 /// candidate directory is open, so a checker that reports skipped skills
@@ -414,16 +442,16 @@ enum Inspection {
 /// [`linked_candidate_refusal`] does that for a linked candidate. `fallback_name` is the
 /// candidate directory's own name.
 pub async fn skill_file_refusal(
-    files: &dyn FileSystem,
-    path: &Path,
+    host: SkillHost<'_>,
+    directory: &SkillDirectory,
     fallback_name: &str,
 ) -> Option<SkillDiagnosticCause> {
-    match skill_file_entry(files, path).await {
+    match skill_file_entry(host.files(), directory).await {
         SkillFileEntry::Regular => {}
         SkillFileEntry::Absent => return None,
         SkillFileEntry::NotRegular => return Some(SkillDiagnosticCause::Unreadable),
     }
-    match inspect_skill_file(files, path, fallback_name).await {
+    match inspect_skill_file(host, directory, fallback_name).await {
         Inspection::Valid { .. } => None,
         Inspection::Invalid(cause) => Some(SkillDiagnosticCause::InvalidMetadata(cause)),
         Inspection::Unreadable => Some(SkillDiagnosticCause::Unreadable),
@@ -443,8 +471,8 @@ enum SkillFileEntry {
 }
 
 /// Asks about the entry rather than its target, so a link is never followed.
-async fn skill_file_entry(files: &dyn FileSystem, path: &Path) -> SkillFileEntry {
-    match files.entry_identity(path).await {
+async fn skill_file_entry(files: &dyn FileSystem, directory: &SkillDirectory) -> SkillFileEntry {
+    match files.entry_identity(&directory.path().join(SKILL_FILE_NAME)).await {
         Ok(identity) if identity.kind == FileKind::File => SkillFileEntry::Regular,
         Err(FsError::NotFound(_)) => SkillFileEntry::Absent,
         Ok(_) | Err(_) => SkillFileEntry::NotRegular,
@@ -455,15 +483,12 @@ async fn skill_file_entry(files: &dyn FileSystem, path: &Path) -> SkillFileEntry
 ///
 /// `fallback_name` is the candidate directory's own name, which is what a file
 /// written before frontmatter existed is called.
-async fn inspect_skill_file(files: &dyn FileSystem, path: &Path, fallback_name: &str) -> Inspection {
-    let Ok(metadata) = files.metadata(path).await else {
+async fn inspect_skill_file(host: SkillHost<'_>, directory: &SkillDirectory, fallback_name: &str) -> Inspection {
+    let Ok(OpenedSkillFile { file, .. }) = host.open(directory, Path::new(SKILL_FILE_NAME)).await else {
         return Inspection::Unreadable;
     };
-    if !metadata.is_file {
-        return Inspection::Unreadable;
-    }
 
-    let content = match read_metadata_prefix(files, path, metadata.len).await {
+    let content = match read_opened_metadata_prefix(file.as_ref()).await {
         Ok(content) => content,
         Err(MetadataPrefixError::StreamTooLong) => return Inspection::Oversized,
         Err(_) => return Inspection::Unreadable,
@@ -492,7 +517,7 @@ pub enum SkillCandidateOpening {
     /// Still there, and still the skill the catalog named.
     Current {
         /// The directory the skill's files are read from.
-        directory: PathBuf,
+        directory: SkillDirectory,
         /// What it is called, read again rather than trusted.
         name: SkillName,
         /// What it says it does, read again rather than trusted.
@@ -516,13 +541,13 @@ pub enum SkillCandidateOpening {
 /// A skill with no read authority is checked at its parent as well as at
 /// itself, so a link put in place of either since discovery is refused rather
 /// than followed.
-pub async fn open_validated_skill_candidate(files: &dyn FileSystem, skill: &Skill) -> SkillCandidateOpening {
-    open_validated_skill_candidate_with_authorities(files, skill, &SymlinkAuthorities::default()).await
+pub async fn open_validated_skill_candidate(host: SkillHost<'_>, skill: &Skill) -> SkillCandidateOpening {
+    open_validated_skill_candidate_with_authorities(host, skill, &SymlinkAuthorities::default()).await
 }
 
 /// Checks an advertised skill against the filesystem under the authorities discovery used.
 pub async fn open_validated_skill_candidate_with_authorities(
-    files: &dyn FileSystem,
+    host: SkillHost<'_>,
     skill: &Skill,
     authorities: &SymlinkAuthorities,
 ) -> SkillCandidateOpening {
@@ -530,6 +555,7 @@ pub async fn open_validated_skill_candidate_with_authorities(
         return SkillCandidateOpening::Skipped(SkillDiagnosticCause::Unreadable);
     };
 
+    let files = host.files();
     let directory = match advertised_directory(files, authorities, skill).await {
         Ok(directory) => directory,
         Err(Refusal::Absent) => return SkillCandidateOpening::Missing,
@@ -538,16 +564,15 @@ pub async fn open_validated_skill_candidate_with_authorities(
         }
     };
 
-    let skill_file = directory.join(SKILL_FILE_NAME);
-    match files.entry_identity(&skill_file).await {
-        Ok(identity) if identity.kind == FileKind::File => {}
-        Err(FsError::NotFound(_)) => return SkillCandidateOpening::Missing,
-        Ok(_) | Err(_) => {
+    match skill_file_entry(files, &directory).await {
+        SkillFileEntry::Regular => {}
+        SkillFileEntry::Absent => return SkillCandidateOpening::Missing,
+        SkillFileEntry::NotRegular => {
             return SkillCandidateOpening::Skipped(SkillDiagnosticCause::Unreadable);
         }
     }
 
-    match inspect_skill_file(files, &skill_file, candidate_name).await {
+    match inspect_skill_file(host, &directory, candidate_name).await {
         Inspection::Valid { name, description } => {
             if &name != skill.name() {
                 return SkillCandidateOpening::NameMismatch;
@@ -568,30 +593,21 @@ async fn advertised_directory(
     files: &dyn FileSystem,
     authorities: &SymlinkAuthorities,
     skill: &Skill,
-) -> Result<PathBuf, Refusal> {
+) -> Result<SkillDirectory, Refusal> {
     let Some(authority) = skill.read_authority() else {
-        let parent = skill.path().parent().ok_or(Refusal::Unreadable)?;
-        directory_at(files, parent).await?;
-        return directory_at(files, skill.path()).await;
+        let root = unlinked_root(files, skill.path().parent().ok_or(Refusal::Unreadable)?).await?;
+        return unlinked_directory(files, skill.path(), root.real()).await;
     };
-
-    let canonical = files
-        .canonicalize(skill.path())
-        .await
-        .map_err(|error| refusal_for(&error))?;
-    if !canonical_path_has_read_authority(authorities, authority, &canonical) {
-        return Err(Refusal::Unreadable);
-    }
-    directory_at(files, &canonical).await
+    authorized_directory(files, authorities, authority, skill.path()).await
 }
 
-/// The path itself, once the host confirms a directory is what is there.
+/// Whether the host confirms a directory is what is at `path`.
 ///
 /// The kind is read without following a link, so a link standing where a
 /// directory was is refused rather than resolved.
-async fn directory_at(files: &dyn FileSystem, path: &Path) -> Result<PathBuf, Refusal> {
+async fn directory_at(files: &dyn FileSystem, path: &Path) -> Result<(), Refusal> {
     match files.entry_identity(path).await {
-        Ok(identity) if identity.kind == FileKind::Directory => Ok(path.to_path_buf()),
+        Ok(identity) if identity.kind == FileKind::Directory => Ok(()),
         Ok(_) => Err(Refusal::Unreadable),
         Err(error) => Err(refusal_for(&error)),
     }

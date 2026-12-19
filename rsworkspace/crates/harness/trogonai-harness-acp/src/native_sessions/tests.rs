@@ -1227,6 +1227,8 @@ pub(crate) fn rebinding_state(
     let mut host = fixture::server_host();
     host.home = home;
     host.files = files;
+    // Skill files are read through the platform's directory handles.
+    host.platform = trogonai_harness_host::memory::memory_host(two_workspaces());
     host.entropy = Arc::new(trogonai_harness_host::memory::SequentialEntropy::default());
     host.environment = Arc::new(trogonai_harness_host::MapEnvironment::new().with("HOME", "/home/ada"));
     let state = ServerState::new(fixture::launch_config(), Box::new(sink), host);
