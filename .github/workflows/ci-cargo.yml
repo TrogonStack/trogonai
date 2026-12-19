@@ -319,7 +319,7 @@ jobs:
   docker-execution:
     name: Docker execution tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -328,6 +328,8 @@ jobs:
       # Installs mise, which every task below runs through.
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
+        with:
+          install-args: rust node pnpm
 
       - name: Require Docker
         run: mise run --skip-tools github:workflows:ci-cargo:docker-require
@@ -348,3 +350,8 @@ jobs:
           # Keep scratch space under the runner's temp directory so the bind
           # mounts the tests hand the daemon resolve.
           TMPDIR: ${{ runner.temp }}
+
+      # Bazel declares no test target for an example, so nothing else compiles
+      # or runs these.
+      - name: Run the local Console example tests
+        run: mise run --skip-tools github:workflows:ci-cargo:provider-console-tests
