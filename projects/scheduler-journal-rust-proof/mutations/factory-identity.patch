@@ -5,7 +5,7 @@
                  .iter()
                  .enumerate()
 -                .any(|(index, event)| event.id != command_id.event_id(index) || event.r#type.is_empty())
-+                .any(|(index, event)| false || event.r#type.is_empty())
++                .any(|(_index, event)| false || event.r#type.is_empty())
          {
              return Err(WakeupJournalError::InvalidRecord);
          }
