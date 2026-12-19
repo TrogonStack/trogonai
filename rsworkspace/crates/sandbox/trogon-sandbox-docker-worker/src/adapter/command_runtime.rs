@@ -16,10 +16,9 @@ use bollard::query_parameters::{
     RemoveContainerOptionsBuilder, RemoveVolumeOptionsBuilder, UploadToContainerOptionsBuilder,
 };
 use bytes::Bytes;
-use futures::StreamExt;
 use sha2::{Digest as _, Sha256};
 use tokio::sync::OnceCell;
-use trogon_sandbox_providers::is_missing_container;
+use trogon_sandbox_providers::{is_missing_container, next_within_idle};
 
 #[cfg(test)]
 mod tests;
@@ -228,12 +227,12 @@ impl CommandRuntime {
     }
 
     async fn verify_bytes(&self, docker: &Docker, container: &str, path: &str) -> anyhow::Result<()> {
-        let mut stream = docker.download_from_container(
+        let mut stream = std::pin::pin!(docker.download_from_container(
             container,
             Some(DownloadFromContainerOptionsBuilder::new().path(path).build()),
-        );
+        ));
         let mut archive = Vec::new();
-        while let Some(chunk) = stream.next().await {
+        while let Some(chunk) = next_within_idle(&mut stream, "download_from_container", docker.timeout()).await? {
             let chunk = chunk?;
             ensure!(
                 archive
