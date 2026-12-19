@@ -255,6 +255,7 @@ impl Invocation {
         mark_pending(&mut self.task);
         if !retry || self.task.attempt.unwrap_or(0) >= self.max_attempts.into() {
             self.task.state = "failed".into();
+            self.resume_value = None;
         }
     }
 
@@ -339,6 +340,7 @@ impl Inbox {
             head.task.pid = None;
             head.wait_id = None;
             head.wait_timeout_at = None;
+            head.resume_value = None;
             self.pending.pop_front();
             return;
         }
@@ -636,12 +638,14 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
         Action::Cancel {} => {
             if !entry.terminal() {
                 entry.task.state = "cancelled".into();
+                entry.resume_value = None;
             }
         }
         Action::Suspend {
             turn_token,
             wait_id,
         } => {
+            let owned = turn_token.is_some();
             if turn_token
                 .as_deref()
                 .is_some_and(|token| !entry.owns(token))
@@ -655,11 +659,16 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             entry.task.pid = None;
             entry.wait_id = Some(wait_id);
             entry.wait_timeout_at = Some(now.saturating_add(SUSPENDED_INVOCATION_TTL_MS));
-            entry.resume_value = None;
+            if owned {
+                entry.resume_value = None;
+            }
         }
         Action::Resume { wait_id, value } => {
             if entry.task.state != "suspended" || entry.wait_id.as_ref() != wait_id.as_ref() {
                 return conflict(corr_id, "not_suspended");
+            }
+            if entry.resume_value.is_some() && value.is_some() {
+                return conflict(corr_id, "resume_pending");
             }
             // A resumed suspension continues the same attempt. `mark_pending`
             // intentionally ends an attempt and would turn this into a retry.
@@ -669,7 +678,9 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             entry.task.pid = None;
             entry.wait_id = None;
             entry.wait_timeout_at = None;
-            entry.resume_value = value;
+            if value.is_some() {
+                entry.resume_value = value;
+            }
         }
         Action::Steer {
             turn_token,
@@ -733,6 +744,7 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             if !entry.owns(&turn_token) {
                 return conflict(corr_id, "turn_lost");
             }
+            entry.resume_value = None;
             entry.end_attempt(retryable);
         }
         Action::Checkpoint {
@@ -804,6 +816,7 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             if object.version >= MAX_OBJECT_VERSION {
                 return conflict(corr_id, "version_exhausted");
             }
+            entry.resume_value = None;
             // Insert only after every validation and collision check succeeds.
             for intent in intents {
                 origin
@@ -955,6 +968,43 @@ mod tests {
         let replacement = invoke(&mut origin, claim(), 1005);
         assert_eq!(replacement["attempt"], 2);
         assert_eq!(replacement["resumeValue"], json!({"data":"b2s"}));
+    }
+
+    #[test]
+    fn an_unclaimed_resume_value_survives_external_repark_until_checkpoint() {
+        let mut origin = OriginState::new("origin");
+        invoke(&mut origin, submit("a"), 0);
+        let grant = invoke(&mut origin, claim(), 1);
+        let mut suspend = action("a", "suspend");
+        suspend["turnToken"] = grant["turnToken"].clone();
+        suspend["waitId"] = json!("approval-1");
+        assert_eq!(invoke(&mut origin, suspend, 2)["status"], "suspended");
+
+        let mut resume = action("a", "resume");
+        resume["waitId"] = json!("approval-1");
+        resume["value"] = json!({"data":"b2s"});
+        assert_eq!(invoke(&mut origin, resume, 3)["status"], "queued");
+
+        let mut external_suspend = action("a", "suspend");
+        external_suspend["waitId"] = json!("approval-2");
+        assert_eq!(
+            invoke(&mut origin, external_suspend, 4)["status"],
+            "suspended"
+        );
+        let mut external_resume = action("a", "resume");
+        external_resume["waitId"] = json!("approval-2");
+        assert_eq!(invoke(&mut origin, external_resume, 5)["status"], "queued");
+
+        let replacement = invoke(&mut origin, claim(), 6);
+        assert_eq!(replacement["resumeValue"], json!({"data":"b2s"}));
+        let mut checkpoint = action("a", "checkpoint");
+        checkpoint["turnToken"] = replacement["turnToken"].clone();
+        checkpoint["checkpointIndex"] = replacement["checkpointIndex"].clone();
+        checkpoint["state"] = json!({"data":"Mw"});
+        checkpoint["progress"] = json!({"data":"Mw"});
+        assert_eq!(invoke(&mut origin, checkpoint, 7)["status"], "running");
+        let reclaimed = invoke(&mut origin, claim(), 1007);
+        assert!(reclaimed.get("resumeValue").is_none());
     }
 
     #[test]
