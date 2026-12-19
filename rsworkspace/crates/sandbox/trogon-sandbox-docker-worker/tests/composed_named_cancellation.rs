@@ -329,13 +329,6 @@ struct Scope<'a> {
     container: &'a str,
 }
 
-fn process_script() -> anyhow::Result<String> {
-    Ok(format!(
-        "{PARENT_HEAD}{}{PARENT_TAIL}",
-        serde_json::to_string(CHILD_SCRIPT)?
-    ))
-}
-
 fn paths_for(root: &str, name: &str) -> [String; 3] {
     [
         format!("{root}/{name}.root.json"),
@@ -347,7 +340,12 @@ fn paths_for(root: &str, name: &str) -> [String; 3] {
 /// A detached named launch of the two-process family script; `strong` asks for an assigned, cancelable launch.
 fn named_launch(lease: &LeaseId, name: &str, paths: &[String; 3], strong: bool) -> anyhow::Result<RunCommandRequest> {
     let options = CommandOptions::default();
-    let mut command = vec!["node".to_owned(), "--input-type=module".to_owned(), "-e".to_owned(), process_script()?];
+    let mut command = vec![
+        "node".to_owned(),
+        "--input-type=module".to_owned(),
+        "-e".to_owned(),
+        process_script()?,
+    ];
     command.extend(paths.iter().cloned());
     command.push(name.to_owned());
     Ok(RunCommandRequest {
