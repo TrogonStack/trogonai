@@ -104,6 +104,53 @@ impl Dashboard {
 }
 
 #[tokio::test]
+async fn dashboard_accepts_only_signed_workflow_inputs() -> Result<()> {
+    let help = Command::new(env!("CARGO_BIN_EXE_trogon-verification"))
+        .env_clear()
+        .args(["--project", "demo", "dashboard", "operate", "--help"])
+        .output()
+        .await?;
+    assert!(help.status.success());
+    let help = String::from_utf8(help.stdout)?;
+    for option in ["--release-dir", "--checkout", "--products", "--reviewer"] {
+        assert!(help.contains(option), "missing {option}");
+    }
+    for option in ["--rehearsal", "--incident", "--approve", "--source", "--component"] {
+        assert!(!help.contains(option), "unexpected {option}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn dashboard_refuses_fixture_journals_even_for_observation() -> Result<()> {
+    let server = JetStreamTestServer::start().await;
+    let store = JetStreamJournal::open(server.client().await, 1).await?;
+    let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port();
+    let output = tokio::time::timeout(
+        Duration::from_secs(12),
+        Command::new(env!("CARGO_BIN_EXE_trogon-verification"))
+            .kill_on_drop(true)
+            .env_clear()
+            .env("NATS_URL", server.address())
+            .env("NATS_TLS_DISABLED", "true")
+            .args([
+                "--project",
+                "rehearsal-demo",
+                "--incarnation",
+                &store.incarnation(),
+                "dashboard",
+                "--port",
+                &port.to_string(),
+            ])
+            .output(),
+    )
+    .await??;
+    assert!(!output.status.success());
+    assert!(String::from_utf8(output.stderr)?.contains("fixture projects cannot be opened"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn dashboard_observes_new_decisions_and_exposes_only_public_report_fields() -> Result<()> {
     let server = JetStreamTestServer::start().await;
     let store = JetStreamJournal::open(server.client().await, 1).await?;
@@ -113,6 +160,9 @@ async fn dashboard_observes_new_decisions_and_exposes_only_public_report_fields(
         &archive,
         serde_json::to_vec(&json!({
             "report_incarnation":"different-account","schedule_id":"demo-report","occurrence_sequence":4,
+            "comparison":{"schedule_id":"demo-report","position":1,"generation":1,
+                "artifact":"a".repeat(64),"deployment":"b".repeat(64),
+                "command_digest":"c".repeat(64),"event_digest":"d".repeat(64)},
             "view":{"state":"completed","due_at":"2026-01-01","spec":{"provider":"kubernetes"},
                 "result_ref":"private-result","cleanup_receipt":"private-cleanup","diagnostic":"private-error"}
         }))?,
@@ -123,6 +173,7 @@ async fn dashboard_observes_new_decisions_and_exposes_only_public_report_fields(
     assert_eq!(first["incarnation"], store.incarnation());
     assert_eq!(first["mode"], "observe");
     assert_eq!(first["reports"][0]["archived"], true);
+    assert!(first["reports"][0]["comparison"].is_null());
     assert_eq!(first["reports"][0]["cleaned"], true);
     assert_eq!(first["missing_reports"], 1);
     assert!(!first.to_string().contains("private-"));
@@ -178,6 +229,21 @@ async fn dashboard_observes_new_decisions_and_exposes_only_public_report_fields(
     assert_eq!(pin_route(&app).send().await?.status(), StatusCode::CONFLICT);
     app.process.kill().await?;
     let mut operator = Dashboard::start(&server, &store, &archive, true).await?;
+    let state = operator.snapshot().await?;
+    assert_eq!(state["mode"], "operator");
+    assert_eq!(state["product_mode"], "Atlas · Board · local Harness · signed reviews");
+    assert_eq!(
+        operator
+            .http
+            .post(format!("{}/api/rehearsal/decide", operator.url))
+            .header(header::ORIGIN, &operator.url)
+            .header("x-verification-action", "review")
+            .json(&json!({}))
+            .send()
+            .await?
+            .status(),
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(pin_route(&operator).send().await?.status(), StatusCode::CONFLICT);
     assert_eq!(
         operator

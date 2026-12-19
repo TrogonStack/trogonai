@@ -12,7 +12,7 @@ For the complete design, start with [From an Atlas rule to a running Decider](do
 
 [Package the Scheduler with Docker and Helm](docs/how-to/package-scheduler.md) to recover a signed release from a shared JetStream account. The optional dashboard shows the destination, approved component and readiness of that pod.
 
-[Inspect evidence and input drift](docs/how-to/diagnostics.md) or [practice the review steps](docs/how-to/dashboard.md#start-a-local-rehearsal) with local identities and a scripted Harness provider.
+[Inspect evidence and input drift](docs/how-to/diagnostics.md) or [follow the active decision](docs/how-to/dashboard.md#inspect-the-active-decision) from the repository CLI.
 
 ## Use the catalog
 

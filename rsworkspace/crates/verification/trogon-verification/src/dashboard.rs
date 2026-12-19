@@ -44,8 +44,52 @@ pub(super) struct Options {
 
 #[derive(Subcommand)]
 enum Mode {
-    /// Allow explicit operator actions against one pinned Scheduler workflow.
-    Operate(workflow::Options),
+    /// Reconcile one Scheduler workflow with signed reviews and a signed build.
+    Operate(SignedRelease),
+}
+
+#[derive(Args)]
+struct SignedRelease {
+    /// Private local target directory.
+    #[arg(long)]
+    root: PathBuf,
+    /// Trusted keys, signed product inputs and build output.
+    #[arg(long)]
+    release_dir: PathBuf,
+    /// Committed Scheduler candidate checkout.
+    #[arg(long)]
+    checkout: PathBuf,
+    /// Producer evidence directory.
+    #[arg(long, default_value = ".trogonai/verification/evidence")]
+    evidence: PathBuf,
+    /// Scheduler design receipt digest.
+    #[arg(long)]
+    design: String,
+    /// Atlas, Board and Harness run directory.
+    #[arg(long)]
+    products: PathBuf,
+    /// Independent reviewer authorized on a separate broker grant.
+    #[arg(long)]
+    reviewer: String,
+}
+
+impl SignedRelease {
+    fn workflow(&self) -> workflow::Options {
+        workflow::Options {
+            root: self.root.clone(),
+            release_dir: Some(self.release_dir.clone()),
+            checkout: Some(self.checkout.clone()),
+            evidence: self.evidence.clone(),
+            design: self.design.clone(),
+            products: Some(self.products.clone()),
+            reviewer: Some(self.reviewer.clone()),
+            component: None,
+            source: None,
+            rehearsal: false,
+            incident: false,
+            approve: None,
+        }
+    }
 }
 
 struct App {
@@ -102,6 +146,10 @@ pub(super) async fn serve(
     options: Options,
 ) -> Result<()> {
     ensure!(
+        project != "rehearsal" && !project.starts_with("rehearsal-"),
+        "fixture projects cannot be opened in the dashboard"
+    );
+    ensure!(
         (options.runtime_directory.is_none() || options.mode.is_none())
             && options.port > 0
             && options.report_receipt.len() + options.report_archive.len() <= 32,
@@ -111,16 +159,6 @@ pub(super) async fn serve(
         ensure!(
             project == "signed-test" && options.mode.is_none() && path.join("scheduler").is_dir(),
             "expected the read-only test project and its retained target"
-        );
-    }
-    if let Some(Mode::Operate(config)) = &options.mode {
-        ensure!(
-            config.approve.is_none() && !config.incident,
-            "review from the dashboard after loading the current state"
-        );
-        ensure!(
-            config.rehearsal == project.starts_with("rehearsal-"),
-            "rehearsal requires an isolated project"
         );
     }
     let port = options.port;
@@ -166,7 +204,6 @@ pub(super) async fn serve(
         )
         .route("/api/project", get(projection::snapshot))
         .route("/api/evidence", get(diagnostics::read))
-        .route("/api/rehearsal/decide", post(schedule::decide))
         .route("/api/scheduler/route", post(schedule::route))
         .route("/api/action", post(action))
         .layer(DefaultBodyLimit::max(2048))
@@ -184,8 +221,8 @@ pub(super) async fn serve(
 #[serde(rename_all = "snake_case")]
 enum Intent {
     Resume,
-    Approve,
-    Incident,
+    #[serde(other)]
+    Unsupported,
 }
 
 #[derive(Deserialize)]
@@ -213,13 +250,12 @@ async fn advance(app: Arc<App>, input: Action) -> Response {
     let Some(Mode::Operate(config)) = &app.options.mode else {
         return error(StatusCode::FORBIDDEN, "This dashboard is read-only.");
     };
-    if !config.rehearsal && !matches!(input.intent, Intent::Resume) {
-        return error(StatusCode::FORBIDDEN, "Use an independent grant to submit a review.");
+    if !matches!(input.intent, Intent::Resume) {
+        return error(StatusCode::FORBIDDEN, "Only workflow reconciliation is available.");
     }
     let Ok(mut progress) = app.progress.try_lock() else {
         return error(StatusCode::CONFLICT, "Another operation is in progress.");
     };
-    let mut options = config.clone();
     let Ok(project) = trogon_verification::Service::new(app.store.clone())
         .load(&app.project)
         .await
@@ -234,22 +270,13 @@ async fn advance(app: Arc<App>, input: Action) -> Response {
         || input.incarnation != app.store.incarnation()
         || input.position != project.position
         || input.stage != stage
-        || (!matches!(input.intent, Intent::Resume) && progress.as_ref().is_none_or(|p| p.position != project.position))
     {
         return error(
             StatusCode::CONFLICT,
             "This project has changed. Refresh and review the current decision.",
         );
     }
-    match input.intent {
-        Intent::Resume => {}
-        Intent::Incident if config.rehearsal && stage == "complete" => options.incident = true,
-        Intent::Approve if config.rehearsal && progress.as_ref().is_some_and(|p| p.role.is_some()) => {
-            options.approve = Some(stage.into())
-        }
-        _ => return error(StatusCode::FORBIDDEN, "Action unavailable at this stage."),
-    }
-    match workflow::run(&app.store, &app.project, &options).await {
+    match workflow::run(&app.store, &app.project, &config.workflow()).await {
         Ok(result) => {
             *progress = Some(result);
             StatusCode::NO_CONTENT.into_response()

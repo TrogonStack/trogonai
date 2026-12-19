@@ -144,6 +144,9 @@ class SignedRelease(unittest.TestCase):
                     timeout=3000)
             else:
                 self.action(view, "approve", 403)
+                if not reviews:
+                    run(["node", ROOT / "tsworkspace/apps/console/test/verification-dashboard.mjs",
+                         self.url.split(":")[-1], "review"], env=self.env, timeout=90)
                 reviews.append(step["role"])
                 self.sign(view)
         self.assertEqual(reviews, ["reviewer", "verifier", "reviewer", "reviewer", "design-reviewer",
@@ -163,6 +166,8 @@ class SignedRelease(unittest.TestCase):
                 self.assertTrue(report["cleaned"] and report["result"] and report["comparison"]["routed"])
                 self.assertEqual(report["comparison"]["artifact"], pin["artifact"])
                 self.assertEqual(report["phase"], "completed")
+        run(["node", ROOT / "tsworkspace/apps/console/test/verification-dashboard.mjs", self.url.split(":")[-1]],
+            env=self.env, timeout=90)
         self.stop()
         # Copy a closed journal only. Never retain an agent, a live route or a candidate checkout.
         if archive := os.environ.get("VERIFY_SIGNED_ARCHIVE"):

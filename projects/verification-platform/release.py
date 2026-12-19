@@ -17,7 +17,6 @@ from urllib.parse import urlsplit
 
 import dashboard
 import diagnostics
-import rehearsal
 
 HERE = Path(__file__).resolve().parent
 ADAPTER = HERE / "integrations"
@@ -107,7 +106,7 @@ def operate(args, env, verify, incarnation, children):
     reports = session / "reports"
     while all(p.poll() is None for p in children):
         time.sleep(1)
-        view = rehearsal.request(args.port)
+        view = dashboard.request(args.port)
         if not available(view, args.project, incarnation):
             continue
         step = view["progress"]
@@ -115,7 +114,7 @@ def operate(args, env, verify, incarnation, children):
         if step.get("review"):
             if not signed_review(session, step, env, verify):
                 continue
-            view = rehearsal.request(args.port)
+            view = dashboard.request(args.port)
             require(view and view["incarnation"] == incarnation and view["project"] == args.project,
                     "Reconnect the original dashboard")
         elif stage == "implementation" and view["receipts"][-1]["event"] == "ImplementationRequested":
@@ -125,7 +124,7 @@ def operate(args, env, verify, incarnation, children):
                                      "--model-file", args.model_file]))
             require(packet["request_ref"] == step["request_ref"] and packet["provider"] == "harness",
                     "Wrong implementation packet")
-            current = rehearsal.request(args.port)
+            current = dashboard.request(args.port)
             require(available(current, args.project, incarnation) and current["position"] == view["position"],
                     "Review the changed project before proving this candidate")
             if not (session / "source.receipt").exists():
@@ -152,7 +151,7 @@ def operate(args, env, verify, incarnation, children):
             continue
         else:
             continue
-        require(rehearsal.request(args.port, view), "Workflow stopped. Inspect the inputs and journal before resuming.")
+        require(dashboard.request(args.port, view), "Workflow stopped. Inspect the inputs and journal before resuming.")
     raise SystemExit("One of the release services stopped. Inspect before resuming.")
 
 

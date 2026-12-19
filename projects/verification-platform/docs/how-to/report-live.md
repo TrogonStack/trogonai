@@ -36,7 +36,7 @@ REPORT_ROUTE_PORT=9150 REPORT_PROJECT="$PROJECT" REPORT_INCARNATION="$INCARNATIO
   mise exec -- bash projects/verification-platform/integrations/report-live.sh both
 ```
 
-The launcher pins the completed project position, generation, artifact, deployment and expiry. It starts the Scheduler with `--verified-route` and a private JSON file containing the pin, target root and port. A missing project, expired route, changed generation, unreadable component, lost dashboard or hold blocks use. An unrelated journal decision requires a new check. A rehearsal cannot authorize this mode.
+The launcher pins the completed project position, generation, artifact, deployment and expiry. It starts the Scheduler with `--verified-route` and a private JSON file containing the pin, target root and port. A missing project, expired route, changed generation, unreadable component, lost dashboard or hold blocks use. An unrelated journal decision requires a new check.
 
 The Scheduler loads the installed bytes once and checks the route before admission and immediately before each external command append. For Create, Pause, Resume and Remove it supplies the same authorized history to the native implementation and Wasm. Only a matching guest append may commit. The store preserves the command identity, headers and optimistic concurrency guard. Native Scheduler code still owns timer arming, occurrence recording and delivery. The host checks authorization before admitting each event and wakeup, and checks periodically while idle. It exits on failure. The authorization read and Scheduler append use separate journals. A withdrawal cannot undo an append already in flight or recall a dispatched delivery.
 
@@ -49,12 +49,6 @@ mise run --skip-tools artifacts:wasm-components
 (cd rsworkspace && mise exec -- cargo test --locked -p trogon-scheduler \
   --features command-host --test command_host routed_guest -- --ignored)
 ```
-
-## Compare during a rehearsal
-
-[Start a dashboard rehearsal](dashboard.md) with `--providers` to link the report run to local routing. For a separate invocation, set `REPORT_REHEARSAL_PORT` to the loopback port of a completed rehearsal and `REPORT_ARCHIVE_DIR` to a new private directory. If the dashboard restarted, resume its release first.
-
-Before requesting each schedule, the adapter runs the actual CreateSchedule bytes on a fresh instance of the routed component. The rehearsal checks current claims, project position, route receipt, generation and approval expiry. The adapter compares the returned stream and event expectation with the native Scheduler's first event. A mismatch stops the report exercise. When comparing a routed component, the schedule is due 80 seconds after command construction to allow for a cold Wasmtime start. A late comparison stops before native submission. The saved comparison includes the artifact, deployment, generation, command and event digests. The native Scheduler remains responsible for all timer and delivery work.
 
 ## What the check verifies
 
